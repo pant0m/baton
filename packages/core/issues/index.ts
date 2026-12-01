@@ -20,4 +20,5 @@ export * from "./swimlane-grouping";
 export * from "./handoff-swimlane";
 export * from "./summons-schema";
 export * from "./environments";
+export * from "./deliverables";
 export type { IssueDependencies } from "./dependencies-schema";

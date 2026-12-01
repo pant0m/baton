@@ -53,7 +53,21 @@ const (
 	EventIssuePRChanged          = "issue_pr:changed"
 	EventRuntimeProfileChanged   = "runtime_profile:changed"
 	EventIssueEnvironmentChanged = "issue_environment:changed"
+	EventDocChanged              = "doc:changed"
+	EventDocDeleted              = "doc:deleted"
+	EventDocCommentChanged       = "doc_comment:changed"
+	EventIssueDeliverableChanged = "issue_deliverable:changed"
 )
+
+type DocCommentChanged struct {
+	ID    uuid.UUID `json:"id"`
+	DocID uuid.UUID `json:"doc_id"`
+}
+
+type IssueDeliverableChanged struct {
+	ID      uuid.UUID `json:"id"`
+	IssueID uuid.UUID `json:"issue_id"`
+}
 
 type CommentDeletion struct {
 	ID, IssueID uuid.UUID

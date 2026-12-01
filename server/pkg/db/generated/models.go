@@ -256,6 +256,57 @@ type DaemonSetupToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type Doc struct {
+	ID            uuid.UUID          `json:"id"`
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+	ParentID      pgtype.UUID        `json:"parent_id"`
+	Title         string             `json:"title"`
+	Content       string             `json:"content"`
+	Icon          string             `json:"icon"`
+	Position      float64            `json:"position"`
+	Revision      int32              `json:"revision"`
+	CreatedByType string             `json:"created_by_type"`
+	CreatedByID   uuid.UUID          `json:"created_by_id"`
+	UpdatedByType string             `json:"updated_by_type"`
+	UpdatedByID   uuid.UUID          `json:"updated_by_id"`
+	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type DocComment struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	DocID        uuid.UUID          `json:"doc_id"`
+	ParentID     pgtype.UUID        `json:"parent_id"`
+	AnchorQuote  string             `json:"anchor_quote"`
+	AnchorPrefix string             `json:"anchor_prefix"`
+	AnchorSuffix string             `json:"anchor_suffix"`
+	Body         string             `json:"body"`
+	AuthorType   string             `json:"author_type"`
+	AuthorID     uuid.UUID          `json:"author_id"`
+	ResolvedAt   pgtype.Timestamptz `json:"resolved_at"`
+	ResolvedBy   pgtype.UUID        `json:"resolved_by"`
+	ChatID       pgtype.UUID        `json:"chat_id"`
+	RunID        pgtype.UUID        `json:"run_id"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+type DocRevision struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Revision    int32     `json:"revision"`
+	Title       string    `json:"title"`
+	Content     string    `json:"content"`
+	Summary     string    `json:"summary"`
+	AuthorType  string    `json:"author_type"`
+	AuthorID    uuid.UUID `json:"author_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type InboxItem struct {
 	ID           uuid.UUID          `json:"id"`
 	WorkspaceID  uuid.UUID          `json:"workspace_id"`
@@ -311,6 +362,49 @@ type IssueActivity struct {
 	Details     []byte    `json:"details"`
 	CreatedAt   time.Time `json:"created_at"`
 	PublicID    uuid.UUID `json:"public_id"`
+}
+
+type IssueDeliverable struct {
+	ID                  uuid.UUID          `json:"id"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	IssueID             uuid.UUID          `json:"issue_id"`
+	SlotKey             string             `json:"slot_key"`
+	Title               string             `json:"title"`
+	Kind                string             `json:"kind"`
+	CurrentVersion      int32              `json:"current_version"`
+	CurrentAttachmentID pgtype.UUID        `json:"current_attachment_id"`
+	CurrentDocID        pgtype.UUID        `json:"current_doc_id"`
+	CurrentDocRevision  pgtype.Int4        `json:"current_doc_revision"`
+	CurrentUrl          string             `json:"current_url"`
+	CurrentFilename     string             `json:"current_filename"`
+	CurrentContentType  string             `json:"current_content_type"`
+	CurrentSize         int64              `json:"current_size"`
+	AcceptedVersion     pgtype.Int4        `json:"accepted_version"`
+	AcceptedReviewID    pgtype.UUID        `json:"accepted_review_id"`
+	AcceptedAt          pgtype.Timestamptz `json:"accepted_at"`
+	CreatedByType       string             `json:"created_by_type"`
+	CreatedByID         uuid.UUID          `json:"created_by_id"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
+}
+
+type IssueDeliverableVersion struct {
+	ID            uuid.UUID   `json:"id"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	DeliverableID uuid.UUID   `json:"deliverable_id"`
+	IssueID       uuid.UUID   `json:"issue_id"`
+	Version       int32       `json:"version"`
+	AttachmentID  pgtype.UUID `json:"attachment_id"`
+	DocID         pgtype.UUID `json:"doc_id"`
+	DocRevision   pgtype.Int4 `json:"doc_revision"`
+	ExternalUrl   string      `json:"external_url"`
+	Filename      string      `json:"filename"`
+	ContentType   string      `json:"content_type"`
+	Size          int64       `json:"size"`
+	ChangeNote    string      `json:"change_note"`
+	AuthorType    string      `json:"author_type"`
+	AuthorID      uuid.UUID   `json:"author_id"`
+	CreatedAt     time.Time   `json:"created_at"`
 }
 
 type IssueDependency struct {
@@ -373,31 +467,32 @@ type IssuePullRequest struct {
 }
 
 type IssueReview struct {
-	ID              uuid.UUID          `json:"id"`
-	WorkspaceID     uuid.UUID          `json:"workspace_id"`
-	IssueID         uuid.UUID          `json:"issue_id"`
-	WorkflowID      uuid.UUID          `json:"workflow_id"`
-	StatusKey       string             `json:"status_key"`
-	RoundNo         int32              `json:"round_no"`
-	ReviewerID      uuid.UUID          `json:"reviewer_id"`
-	SubmittedByType string             `json:"submitted_by_type"`
-	SubmittedByID   uuid.UUID          `json:"submitted_by_id"`
-	ReturnToType    string             `json:"return_to_type"`
-	ReturnToID      uuid.UUID          `json:"return_to_id"`
-	StepCriteria    string             `json:"step_criteria"`
-	IssueCriteria   string             `json:"issue_criteria"`
-	Delivery        string             `json:"delivery"`
-	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
-	CommentRevision pgtype.Int4        `json:"comment_revision"`
-	SourceRunID     pgtype.UUID        `json:"source_run_id"`
-	NextStatusKey   string             `json:"next_status_key"`
-	BackStatusKey   pgtype.Text        `json:"back_status_key"`
-	SubmittedAt     time.Time          `json:"submitted_at"`
-	State           string             `json:"state"`
-	DecisionBy      pgtype.UUID        `json:"decision_by"`
-	DecisionReason  string             `json:"decision_reason"`
-	DecidedAt       pgtype.Timestamptz `json:"decided_at"`
-	InvalidatedAt   pgtype.Timestamptz `json:"invalidated_at"`
+	ID                 uuid.UUID          `json:"id"`
+	WorkspaceID        uuid.UUID          `json:"workspace_id"`
+	IssueID            uuid.UUID          `json:"issue_id"`
+	WorkflowID         uuid.UUID          `json:"workflow_id"`
+	StatusKey          string             `json:"status_key"`
+	RoundNo            int32              `json:"round_no"`
+	ReviewerID         uuid.UUID          `json:"reviewer_id"`
+	SubmittedByType    string             `json:"submitted_by_type"`
+	SubmittedByID      uuid.UUID          `json:"submitted_by_id"`
+	ReturnToType       string             `json:"return_to_type"`
+	ReturnToID         uuid.UUID          `json:"return_to_id"`
+	StepCriteria       string             `json:"step_criteria"`
+	IssueCriteria      string             `json:"issue_criteria"`
+	Delivery           string             `json:"delivery"`
+	SourceCommentID    pgtype.UUID        `json:"source_comment_id"`
+	CommentRevision    pgtype.Int4        `json:"comment_revision"`
+	SourceRunID        pgtype.UUID        `json:"source_run_id"`
+	NextStatusKey      string             `json:"next_status_key"`
+	BackStatusKey      pgtype.Text        `json:"back_status_key"`
+	SubmittedAt        time.Time          `json:"submitted_at"`
+	State              string             `json:"state"`
+	DecisionBy         pgtype.UUID        `json:"decision_by"`
+	DecisionReason     string             `json:"decision_reason"`
+	DecidedAt          pgtype.Timestamptz `json:"decided_at"`
+	InvalidatedAt      pgtype.Timestamptz `json:"invalidated_at"`
+	FrozenDeliverables []byte             `json:"frozen_deliverables"`
 }
 
 type IssueStatus struct {

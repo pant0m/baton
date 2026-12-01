@@ -1,0 +1,115 @@
+import {
+  createDocBody,
+  createDocCommentBody,
+  DeleteDocResultSchema,
+  DocCommentListSchema,
+  DocListSchema,
+  DocRevisionListSchema,
+  moveDocBody,
+  parseDocCommentResponse,
+  parseDocDetailResponse,
+  rollbackDocBody,
+  updateDocBody,
+  updateDocCommentBody,
+} from "../../docs/schema";
+import type { ApiClient } from "../client-contract";
+import { type RequestContext, withQuery } from "../request";
+import {
+  docCommentPath,
+  docCommentsPath,
+  docMovePath,
+  docPath,
+  docRevisionsPath,
+  docRollbackPath,
+  docsPath,
+} from "./paths";
+
+/** Workspace knowledge base documents, revision history, rollback, and inline anchored comments. */
+export function docEndpoints({ request }: RequestContext) {
+  return {
+    listDocs({ projectId, includeArchived } = {}, scope = {}) {
+      return request(
+        () => withQuery(docsPath, { project_id: projectId, include_archived: includeArchived }),
+        scope,
+        (data) => DocListSchema.parse(data),
+      );
+    },
+    createDoc(input, scope = {}) {
+      return request(
+        docsPath,
+        { ...scope, method: "POST", body: createDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    getDoc(id, scope = {}) {
+      return request(
+        () => docPath(id),
+        scope,
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    updateDoc(id, input, scope = {}) {
+      return request(
+        () => docPath(id),
+        { ...scope, method: "PATCH", body: updateDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    moveDoc(id, input, scope = {}) {
+      return request(
+        () => docMovePath(id),
+        { ...scope, method: "POST", body: moveDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    deleteDoc(id, scope = {}) {
+      return request(
+        () => docPath(id),
+        { ...scope, method: "DELETE" },
+        (data) => DeleteDocResultSchema.parse(data),
+      );
+    },
+    listDocRevisions(id, scope = {}) {
+      return request(
+        () => docRevisionsPath(id),
+        scope,
+        (data) => DocRevisionListSchema.parse(data),
+      );
+    },
+    rollbackDoc(id, input, scope = {}) {
+      return request(
+        () => docRollbackPath(id),
+        { ...scope, method: "POST", body: rollbackDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    listDocComments(id, scope = {}) {
+      return request(
+        () => docCommentsPath(id),
+        scope,
+        (data) => DocCommentListSchema.parse(data),
+      );
+    },
+    createDocComment(id, input, scope = {}) {
+      return request(
+        () => docCommentsPath(id),
+        { ...scope, method: "POST", body: createDocCommentBody(input) },
+        (data) => parseDocCommentResponse(data),
+      );
+    },
+    updateDocComment(docId, commentId, input, scope = {}) {
+      return request(
+        () => docCommentPath(docId, commentId),
+        { ...scope, method: "PATCH", body: updateDocCommentBody(input) },
+        (data) => parseDocCommentResponse(data),
+      );
+    },
+    deleteDocComment(docId, commentId, scope = {}) {
+      return request(
+        () => docCommentPath(docId, commentId),
+        { ...scope, method: "DELETE" },
+        (data) => DeleteDocResultSchema.parse(data),
+      );
+    },
+  } satisfies Partial<ApiClient>;
+}

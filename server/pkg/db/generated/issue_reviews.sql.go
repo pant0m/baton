@@ -21,7 +21,7 @@ VALUES ($1, $2, $3, $4,
     (SELECT COALESCE(max(r.round_no), 0) + 1 FROM issue_reviews r WHERE r.workspace_id = $1 AND r.issue_id = $2),
     $5, $6, $7, $8, $9, $10, $11,
     $12, $13, $14, $15, $16, $17, $18)
-RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at
+RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables
 `
 
 type CreateIssueReviewParams struct {
@@ -93,24 +93,26 @@ func (q *Queries) CreateIssueReview(ctx context.Context, arg CreateIssueReviewPa
 		&i.DecisionReason,
 		&i.DecidedAt,
 		&i.InvalidatedAt,
+		&i.FrozenDeliverables,
 	)
 	return i, err
 }
 
 const decideIssueReview = `-- name: DecideIssueReview :one
-UPDATE issue_reviews SET state = $1, decision_by = $2, decision_reason = $3, decided_at = $4
-WHERE workspace_id = $5 AND issue_id = $6 AND id = $7 AND state = 'pending'
-RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at
+UPDATE issue_reviews SET state = $1, decision_by = $2, decision_reason = $3, decided_at = $4, frozen_deliverables = $5
+WHERE workspace_id = $6 AND issue_id = $7 AND id = $8 AND state = 'pending'
+RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables
 `
 
 type DecideIssueReviewParams struct {
-	State          string             `json:"state"`
-	DecisionBy     pgtype.UUID        `json:"decision_by"`
-	DecisionReason string             `json:"decision_reason"`
-	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
-	WorkspaceID    uuid.UUID          `json:"workspace_id"`
-	IssueID        uuid.UUID          `json:"issue_id"`
-	ID             uuid.UUID          `json:"id"`
+	State              string             `json:"state"`
+	DecisionBy         pgtype.UUID        `json:"decision_by"`
+	DecisionReason     string             `json:"decision_reason"`
+	DecidedAt          pgtype.Timestamptz `json:"decided_at"`
+	FrozenDeliverables []byte             `json:"frozen_deliverables"`
+	WorkspaceID        uuid.UUID          `json:"workspace_id"`
+	IssueID            uuid.UUID          `json:"issue_id"`
+	ID                 uuid.UUID          `json:"id"`
 }
 
 func (q *Queries) DecideIssueReview(ctx context.Context, arg DecideIssueReviewParams) (IssueReview, error) {
@@ -119,6 +121,7 @@ func (q *Queries) DecideIssueReview(ctx context.Context, arg DecideIssueReviewPa
 		arg.DecisionBy,
 		arg.DecisionReason,
 		arg.DecidedAt,
+		arg.FrozenDeliverables,
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.ID,
@@ -150,6 +153,7 @@ func (q *Queries) DecideIssueReview(ctx context.Context, arg DecideIssueReviewPa
 		&i.DecisionReason,
 		&i.DecidedAt,
 		&i.InvalidatedAt,
+		&i.FrozenDeliverables,
 	)
 	return i, err
 }
@@ -169,7 +173,7 @@ func (q *Queries) DeleteIssueReviews(ctx context.Context, arg DeleteIssueReviews
 }
 
 const getIssueReview = `-- name: GetIssueReview :one
-SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 AND id = $3
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 AND id = $3
 `
 
 type GetIssueReviewParams struct {
@@ -207,6 +211,7 @@ func (q *Queries) GetIssueReview(ctx context.Context, arg GetIssueReviewParams) 
 		&i.DecisionReason,
 		&i.DecidedAt,
 		&i.InvalidatedAt,
+		&i.FrozenDeliverables,
 	)
 	return i, err
 }
@@ -310,7 +315,7 @@ func (q *Queries) LatestRunDelivery(ctx context.Context, arg LatestRunDeliveryPa
 }
 
 const listIssueReviews = `-- name: ListIssueReviews :many
-SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 ORDER BY round_no DESC
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 ORDER BY round_no DESC
 `
 
 type ListIssueReviewsParams struct {
@@ -353,6 +358,7 @@ func (q *Queries) ListIssueReviews(ctx context.Context, arg ListIssueReviewsPara
 			&i.DecisionReason,
 			&i.DecidedAt,
 			&i.InvalidatedAt,
+			&i.FrozenDeliverables,
 		); err != nil {
 			return nil, err
 		}
@@ -473,7 +479,7 @@ func (q *Queries) ListOpenWorkflowReviewPlacements(ctx context.Context, arg List
 }
 
 const listWorkflowReviewRounds = `-- name: ListWorkflowReviewRounds :many
-SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at FROM issue_reviews
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables FROM issue_reviews
 WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])
 ORDER BY issue_id, round_no DESC
 `
@@ -518,6 +524,7 @@ func (q *Queries) ListWorkflowReviewRounds(ctx context.Context, arg ListWorkflow
 			&i.DecisionReason,
 			&i.DecidedAt,
 			&i.InvalidatedAt,
+			&i.FrozenDeliverables,
 		); err != nil {
 			return nil, err
 		}

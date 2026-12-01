@@ -3,6 +3,7 @@ import type { Agent } from "../agents/schema";
 import type { Me } from "../api/schema";
 import { authKeys } from "../auth/queries";
 import type { CommentList } from "../comments/schema";
+import type { DocDetail } from "../docs/schema";
 import type { SavedIssueView, SavedIssueViewList } from "../issue-views/schema";
 import type { IssueDetail } from "../issues/schema";
 import { notificationKeys } from "../notifications/queries";
@@ -80,6 +81,30 @@ export function refreshRuntimeProfiles(client: QueryClient, wsId: string): Promi
 
 export function refreshIssueEnvironments(client: QueryClient, wsId: string, issueId: string): Promise<void> {
   return refreshQueries(client, [{ queryKey: workKeys.issueEnvironments(wsId, issueId) }]);
+}
+
+export function refreshIssueDeliverables(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workKeys.issueDeliverables(wsId, issueId) }]);
+}
+
+export function refreshDocs(client: QueryClient, wsId: string, docId?: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workPrefixes.docs(wsId) },
+    ...(docId
+      ? [
+        { queryKey: workKeys.doc(wsId, docId), exact: true },
+        { queryKey: workKeys.docRevisions(wsId, docId), exact: true },
+      ]
+      : []),
+  ]);
+}
+
+export function adoptDocDetail(client: QueryClient, wsId: string, doc: DocDetail): void {
+  const key = workKeys.doc(wsId, doc.id);
+  void client.cancelQueries({ queryKey: key, exact: true });
+  client.setQueryData<DocDetail>(key, doc);
+  void client.invalidateQueries({ queryKey: workPrefixes.docs(wsId) });
+  void client.invalidateQueries({ queryKey: workKeys.docRevisions(wsId, doc.id), exact: true });
 }
 
 export function refreshIssueTypes(client: QueryClient, wsId: string): Promise<void> {
@@ -168,6 +193,7 @@ export function invalidateGraphViews(client: QueryClient, wsId: string): Promise
 export async function invalidateIssueReviewState(client: QueryClient, wsId: string, issueId: string): Promise<void> {
   await Promise.all([
     client.invalidateQueries({ queryKey: workPrefixes.issueReviews(wsId) }),
+    client.invalidateQueries({ queryKey: workPrefixes.issueDeliverables(wsId) }),
     client.invalidateQueries({ queryKey: workPrefixes.issue(wsId) }),
     client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
     client.invalidateQueries({ queryKey: workPrefixes.issueSubtaskGraph(wsId) }),

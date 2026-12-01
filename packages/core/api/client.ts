@@ -2,6 +2,7 @@ import { agentSkillMCPEndpoints } from "./endpoints/agents-skills-mcp";
 import { authAndWorkspaceEndpoints } from "./endpoints/auth-and-workspace";
 import { automationAndInboxEndpoints } from "./endpoints/automation-and-inbox";
 import { collaborationEndpoints } from "./endpoints/collaboration";
+import { docEndpoints } from "./endpoints/docs";
 import { runtimeAndRunEndpoints } from "./endpoints/runtimes-and-runs";
 import { workItemEndpoints } from "./endpoints/work-items";
 import { createRequestContext, type ApiClientOptions } from "./request";
@@ -22,6 +23,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     ...authAndWorkspaceEndpoints(context),
     ...workItemEndpoints(context),
     ...collaborationEndpoints(context),
+    ...docEndpoints(context),
     ...runtimeAndRunEndpoints(context),
     ...agentSkillMCPEndpoints(context),
     ...automationAndInboxEndpoints(context),

@@ -333,4 +333,7 @@ export const commonMessages = {
   shortcutIssueAssignee: "指派执行者",
   shortcutIssuePriority: "修改优先级",
   shortcutIssueClearFocus: "取消聚焦",
+  navDocs: "文档库",
+  commandKeywordsDocs: "文档 知识库 手册 方案 wiki",
+  docRevisionConflictError: "文档已被其他成员或智能体更新，请核对最新版本后再保存。",
 } as const;

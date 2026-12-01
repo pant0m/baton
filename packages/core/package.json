@@ -17,6 +17,7 @@
     "./issue-types": "./issue-types/index.ts",
     "./workflows": "./workflows/index.ts",
     "./projects": "./projects/index.ts",
+    "./docs": "./docs/index.ts",
     "./issues": "./issues/index.ts",
     "./issue-views": "./issue-views/index.ts",
     "./comments": "./comments/index.ts",

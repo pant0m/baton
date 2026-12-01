@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DocDetailSchema, type DocDetail } from "../docs/schema";
 import { RunStatusSchema } from "../runs/schema";
 import { statusUsageSchema } from "./work-fields";
 
@@ -8,6 +9,11 @@ const staleRevisionSchema = z.object({
 const staleCommentRevisionSchema = z.object({
   current: z.object({ body: z.string(), revision: z.number().int() }),
 });
+const docRevisionConflictSchema = z
+  .object({
+    current_doc: DocDetailSchema.optional(),
+  })
+  .transform(({ current_doc }) => ({ currentDoc: current_doc }));
 const stepsInUseSchema = z.object({ statuses: z.array(statusUsageSchema) });
 
 const skillNameConflictSchema = z.object({
@@ -44,15 +50,21 @@ export type BusyRunConflict = {
 
 const envelopeDetailsSchema = z.object({ details: z.unknown() });
 
+export type DocRevisionConflictDetails = {
+  currentDoc?: DocDetail;
+};
+
 export type ApiErrorDetails =
   | z.infer<typeof staleRevisionSchema>
   | z.infer<typeof staleCommentRevisionSchema>
+  | DocRevisionConflictDetails
   | z.infer<typeof stepsInUseSchema>
   | z.infer<typeof skillNameConflictSchema>
   | BusyRunConflictDetails;
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
+  if (code === "revision_conflict") return docRevisionConflictSchema.safeParse(body).data;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
   if (BusyRunConflictCodeSchema.safeParse(code).success) {
@@ -61,6 +73,14 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
     return BusyRunConflictDetailsSchema.safeParse(nested.data.details).data;
   }
   return undefined;
+}
+
+export function parseDocRevisionConflict(err: unknown): { message: string; currentDoc: DocDetail | null } | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  if (err.code !== "revision_conflict" && err.code !== "stale_revision") return null;
+  const currentDoc =
+    err.details && "currentDoc" in err.details && err.details.currentDoc ? err.details.currentDoc : null;
+  return { message: err.message, currentDoc };
 }
 
 export function parseBusyRunConflict(err: unknown): BusyRunConflict | null {

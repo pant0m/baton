@@ -134,6 +134,7 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/issue-views") return Response.json({ views: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
+    if (path === "/api/docs") return Response.json({ docs: [] });
     if (path === "/api/members") return Response.json({
       members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" }],
     });
@@ -166,6 +167,7 @@ export function mountIssues(children: ReactNode, options: {
       });
     }
     if (path.startsWith("/api/issues/")) {
+      if (path.endsWith("/deliverables")) return Response.json({ deliverables: [] });
       const row = rows.find(row => path.endsWith("/" + row.identifier));
       return row ? Response.json(row) : failure("not_found", 404);
     }

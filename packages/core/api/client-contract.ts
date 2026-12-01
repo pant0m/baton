@@ -72,6 +72,14 @@ import type {
   ControlIssueEnvironmentInput, IssueEnvironmentList, IssueEnvironmentLogs,
 } from "../issues/environments-schema";
 import type {
+  CreateIssueDeliverableInput, CreateIssueDeliverableVersionInput, DeleteIssueDeliverableResult,
+  IssueDeliverable, IssueDeliverableList,
+} from "../issues/deliverables-schema";
+import type {
+  CreateDocCommentInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail, DocList,
+  DocRevisionList, ListDocsInput, MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocInput,
+} from "../docs/schema";
+import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
@@ -275,6 +283,27 @@ export interface ApiClient {
   listIssueEnvironments(issueId: string, scope?: RequestScope): Promise<IssueEnvironmentList>;
   controlIssueEnvironment(issueId: string, input: ControlIssueEnvironmentInput, scope?: WriteScope): Promise<void>;
   getIssueEnvironmentLogs(issueId: string, envId: string, scope?: RequestScope): Promise<IssueEnvironmentLogs>;
+  listIssueDeliverables(issueId: string, scope?: RequestScope): Promise<IssueDeliverableList>;
+  createIssueDeliverable(issueId: string, input: CreateIssueDeliverableInput, scope?: WriteScope): Promise<IssueDeliverable>;
+  createIssueDeliverableVersion(
+    issueId: string,
+    deliverableId: string,
+    input: CreateIssueDeliverableVersionInput,
+    scope?: WriteScope,
+  ): Promise<IssueDeliverable>;
+  deleteIssueDeliverable(issueId: string, deliverableId: string, scope?: WriteScope): Promise<DeleteIssueDeliverableResult>;
+  listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
+  createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
+  getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;
+  updateDoc(id: string, input: UpdateDocInput, scope?: WriteScope): Promise<DocDetail>;
+  moveDoc(id: string, input: MoveDocInput, scope?: WriteScope): Promise<DocDetail>;
+  deleteDoc(id: string, scope?: WriteScope): Promise<DeleteDocResult>;
+  listDocRevisions(id: string, scope?: RequestScope): Promise<DocRevisionList>;
+  rollbackDoc(id: string, input: RollbackDocInput, scope?: WriteScope): Promise<DocDetail>;
+  listDocComments(id: string, scope?: RequestScope): Promise<DocCommentList>;
+  createDocComment(id: string, input: CreateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
+  updateDocComment(docId: string, commentId: string, input: UpdateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
+  deleteDocComment(docId: string, commentId: string, scope?: WriteScope): Promise<DeleteDocResult>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;

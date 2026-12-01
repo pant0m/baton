@@ -75,7 +75,12 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issuePullRequests: ["issue-1"],
   issueEnvironments: ["issue-1"],
   issueEnvironmentLogs: ["issue-1", "env-1"],
+  issueDeliverables: ["issue-1"],
   issueSummons: ["issue-1"],
+  docs: [{ projectId: "project-1", includeArchived: true }],
+  doc: ["doc-1"],
+  docRevisions: ["doc-1"],
+  docComments: ["doc-1"],
   inbox: ["inbox"],
   plugins: [],
   pluginCatalog: [],
@@ -131,6 +136,11 @@ test("keys sit under their prefixes", () => {
   under(workKeys.issueEnvironments(ws, "issue-1"), workPrefixes.issueEnvironments(ws));
   under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workPrefixes.issueEnvironments(ws));
   under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workKeys.issueEnvironments(ws, "issue-1"));
+  under(workKeys.issueDeliverables(ws, "issue-1"), workPrefixes.issueDeliverables(ws));
+  under(workKeys.docs(ws, { projectId: "project-1" }), workPrefixes.docs(ws));
+  under(workKeys.doc(ws, "doc-1"), workPrefixes.doc(ws));
+  under(workKeys.docRevisions(ws, "doc-1"), workPrefixes.docRevisions(ws));
+  under(workKeys.docComments(ws, "doc-1"), workPrefixes.docComments(ws));
   under(workKeys.runtimeProfiles(ws), workPrefixes.runtimeProfiles(ws));
   under(workKeys.issueSummons(ws, "issue-1"), workPrefixes.issueSummons(ws));
   under(workKeys.issueTypes(ws), workPrefixes.issueTypes(ws));

@@ -31,6 +31,7 @@ const runInputChangeSchema = z.object({
 });
 const commentDeleteSchema = issueRefSchema.extend({ id: z.string(), placeholder: z.boolean() });
 const projectRefSchema = z.object({ project_id: z.string() });
+const docRefSchema = z.object({ doc_id: z.string() });
 const positionChangeSchema = z.object({ status_key: z.string() });
 
 const pendingLogRefresh = new WeakSet<Query>();
@@ -121,6 +122,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
             include(workKeys.comments(wsId, id));
             include(workKeys.issueAttachments(wsId, id));
             include(workKeys.issueEnvironments(wsId, id), false);
+            include(workKeys.issueDeliverables(wsId, id));
           }
         }
         allLists = true;
@@ -460,6 +462,57 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           if (alias) include(workKeys.issueEnvironments(wsId, alias), false);
         } else {
           include(workPrefixes.issueEnvironments(wsId), false);
+        }
+        break;
+      }
+      case "doc:changed": {
+        include(workPrefixes.docs(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) {
+          include(workKeys.doc(wsId, parsed.data.id));
+          include(workKeys.docRevisions(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.doc(wsId), false);
+          include(workPrefixes.docRevisions(wsId), false);
+        }
+        break;
+      }
+      case "doc:deleted": {
+        include(workPrefixes.docs(wsId), false);
+        const parsed = deleteSchema.safeParse(payload);
+        if (parsed.success) {
+          const detail = workKeys.doc(wsId, parsed.data.id);
+          const filter = { queryKey: detail, exact: true };
+          deletedFilters.push(filter);
+          removeIdleDetail(filter);
+          include(detail);
+          include(workKeys.docRevisions(wsId, parsed.data.id));
+          include(workKeys.docComments(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.doc(wsId), false);
+          include(workPrefixes.docRevisions(wsId), false);
+          include(workPrefixes.docComments(wsId), false);
+        }
+        break;
+      }
+      case "doc_comment:changed": {
+        const parsed = docRefSchema.safeParse(payload);
+        if (parsed.success) {
+          include(workKeys.docComments(wsId, parsed.data.doc_id));
+        } else {
+          include(workPrefixes.docComments(wsId), false);
+        }
+        break;
+      }
+      case "issue_deliverable:changed": {
+        const parsed = issueRefSchema.safeParse(payload);
+        if (parsed.success) {
+          const issueId = parsed.data.issue_id;
+          const alias = cachedIssue(client, wsId, issueId)?.identifier;
+          include(workKeys.issueDeliverables(wsId, issueId));
+          if (alias) include(workKeys.issueDeliverables(wsId, alias));
+        } else {
+          include(workPrefixes.issueDeliverables(wsId), false);
         }
         break;
       }

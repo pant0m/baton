@@ -1,5 +1,6 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from "../chats/schema";
+import { normalizeDocListFilters, type ListDocsInput } from "../docs/schema";
 import type { InboxTab } from "../inbox/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
@@ -61,7 +62,12 @@ export const workPrefixes = {
   issueReviews: (wsId: string) => work(wsId, "issue-reviews"),
   issuePullRequests: (wsId: string) => work(wsId, "issue-pull-requests"),
   issueEnvironments: (wsId: string) => work(wsId, "issue-environments"),
+  issueDeliverables: (wsId: string) => work(wsId, "issue-deliverables"),
   issueSummons: (wsId: string) => work(wsId, "issue-summons"),
+  docs: (wsId: string) => work(wsId, "docs"),
+  doc: (wsId: string) => work(wsId, "doc"),
+  docRevisions: (wsId: string) => work(wsId, "doc-revisions"),
+  docComments: (wsId: string) => work(wsId, "doc-comments"),
   issueTypes: (wsId: string) => work(wsId, "issue-types"),
   messagingChannels: (wsId: string) => work(wsId, "messaging-channels"),
   inbox: (wsId: string) => work(wsId, "inbox"),
@@ -148,7 +154,12 @@ export const workKeys = {
   issueEnvironments: (wsId: string, issueId: string) => [...workPrefixes.issueEnvironments(wsId), issueId] as const,
   issueEnvironmentLogs: (wsId: string, issueId: string, envId: string) =>
     [...workPrefixes.issueEnvironments(wsId), issueId, "logs", envId] as const,
+  issueDeliverables: (wsId: string, issueId: string) => [...workPrefixes.issueDeliverables(wsId), issueId] as const,
   issueSummons: (wsId: string, issueId: string) => [...workPrefixes.issueSummons(wsId), issueId] as const,
+  docs: (wsId: string, filters: ListDocsInput = {}) => [...workPrefixes.docs(wsId), normalizeDocListFilters(filters)] as const,
+  doc: (wsId: string, id: string) => [...workPrefixes.doc(wsId), id] as const,
+  docRevisions: (wsId: string, docId: string) => [...workPrefixes.docRevisions(wsId), docId] as const,
+  docComments: (wsId: string, docId: string) => [...workPrefixes.docComments(wsId), docId] as const,
   inbox: (wsId: string, tab: InboxTab = "inbox") => [...workPrefixes.inbox(wsId), tab] as const,
   plugins: workPrefixes.plugins,
   pluginCatalog: (wsId: string) => work(wsId, "plugin-catalog"),

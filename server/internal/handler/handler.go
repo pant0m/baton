@@ -86,6 +86,8 @@ type Handler struct {
 	autopilots        *service.AutopilotService
 	runtimeProfiles   *service.RuntimeProfileService
 	issueEnvironments *service.IssueEnvironmentService
+	docs              *service.DocService
+	issueDeliverables *service.IssueDeliverableService
 }
 
 func New(deps Deps) *Handler {
@@ -121,38 +123,46 @@ func New(deps Deps) *Handler {
 	runs.OnRunSteer = func(wsID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string) {
 		deps.DaemonHub.NotifySteerRunForGeneration(wsID, runtimeID, generation, runID, inputID, text)
 	}
+	chats := service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs)
+	inbox := service.NewInboxService(deps.Pool, deps.Queries, deps.Now)
+	docs := service.NewDocService(deps.Pool, deps.Queries, chats, inbox, deps.Now)
+	issueDeliverables := service.NewIssueDeliverableService(deps.Pool, deps.Queries, deps.Storage, deps.Now)
 	issueHooks := &service.IssueDeleteHooks{
-		Attachments: attachments.OnIssueDeleted,
-		RunService:  runs,
-		Runs:        deps.OnIssueDeleted,
-		Pins:        pins.OnIssueDeleted,
+		Deliverables: issueDeliverables.OnIssueDeleted,
+		Attachments:  attachments.OnIssueDeleted,
+		RunService:   runs,
+		Runs:         deps.OnIssueDeleted,
+		Pins:         pins.OnIssueDeleted,
 	}
 	issueViews := service.NewIssueViewService(deps.Pool, deps.Queries, deps.Now)
-	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted, issueViews.OnProjectDeleted)
+	projectHooks := append(slices.Clone(deps.OnProjectDeleted), pins.OnProjectDeleted, issueViews.OnProjectDeleted, docs.OnProjectDeleted)
 	h := &Handler{
-		DaemonHub:   deps.DaemonHub,
-		attachments: attachments,
-		runs:        runs,
-		runtimes:    service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
-		agents:      service.NewAgentService(deps.Pool, deps.Queries, deps.Now),
-		skills:      service.NewSkillService(deps.Pool, deps.Queries, deps.Now),
-		mcp:         service.NewMCPService(deps.Pool, deps.Queries, deps.Now),
-		pins:        pins,
-		deps:        deps,
-		account:     service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
-		workspaces:  service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
-		tokens:      service.NewTokenService(deps.Queries, deps.Now),
-		setupTokens: service.NewSetupTokenService(deps.Pool, deps.Queries, deps.Now),
-		statuses:    statuses,
-		workflows:   service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
-		projects:    service.NewProjectService(deps.Pool, deps.Queries, deps.Now, projectHooks),
-		issues:      service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
-		comments:    service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
-		squads:      service.NewSquadService(deps.Pool, deps.Queries, deps.Now),
-		chats:       service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs),
-		usage:       service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
-		labels:      service.NewLabelService(deps.Pool, deps.Queries, deps.Now),
-		issueViews:  issueViews,
+		DaemonHub:         deps.DaemonHub,
+		attachments:       attachments,
+		runs:              runs,
+		runtimes:          service.NewRuntimeService(deps.Pool, deps.Queries, deps.Now),
+		agents:            service.NewAgentService(deps.Pool, deps.Queries, deps.Now),
+		skills:            service.NewSkillService(deps.Pool, deps.Queries, deps.Now),
+		mcp:               service.NewMCPService(deps.Pool, deps.Queries, deps.Now),
+		pins:              pins,
+		deps:              deps,
+		account:           service.NewAccountService(deps.Pool, deps.Queries, deps.Config, deps.Now, deps.Logger),
+		workspaces:        service.NewWorkspaceService(deps.Pool, deps.Queries, deps.Now),
+		tokens:            service.NewTokenService(deps.Queries, deps.Now),
+		setupTokens:       service.NewSetupTokenService(deps.Pool, deps.Queries, deps.Now),
+		statuses:          statuses,
+		workflows:         service.NewWorkflowService(deps.Pool, deps.Queries, deps.Now, statuses, deps.WorkflowUsage),
+		projects:          service.NewProjectService(deps.Pool, deps.Queries, deps.Now, projectHooks),
+		issues:            service.NewIssueService(deps.Pool, deps.Queries, deps.Now, statuses, issueHooks),
+		comments:          service.NewCommentService(deps.Pool, deps.Queries, deps.Now, commentHooks),
+		squads:            service.NewSquadService(deps.Pool, deps.Queries, deps.Now),
+		chats:             chats,
+		inbox:             inbox,
+		docs:              docs,
+		issueDeliverables: issueDeliverables,
+		usage:             service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
+		labels:            service.NewLabelService(deps.Pool, deps.Queries, deps.Now),
+		issueViews:        issueViews,
 	}
 	if deps.Realtime == nil {
 		h.deps.Realtime = realtime.NewHub()
@@ -168,7 +178,6 @@ func New(deps Deps) *Handler {
 	h.workspaces.SetJWTSecret(deps.Config.JWTSecret)
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
 	h.weixin = service.NewWeixinService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
-	h.inbox = service.NewInboxService(deps.Pool, deps.Queries, deps.Now)
 	h.plugins = service.NewPluginService(deps.Pool, deps.Queries, deps.Now)
 	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
@@ -185,6 +194,10 @@ func New(deps Deps) *Handler {
 	h.issueEnvironments = service.NewIssueEnvironmentService(deps.Pool, deps.Queries, h.daemonRPC, h.runtimes, deps.Now)
 	h.issueEnvironments.SetPublisher(publisher)
 	h.issueEnvironments.SetEventLogger(deps.Logger)
+	h.docs.SetPublisher(publisher)
+	h.docs.SetEventLogger(deps.Logger)
+	h.issueDeliverables.SetPublisher(publisher)
+	h.issueDeliverables.SetEventLogger(deps.Logger)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
@@ -361,7 +374,10 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/runs/{id}", h.getRun)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
+	h.docRoutes(actor)
+	h.issueDeliverableRoutes(actor)
 	requireUser := middleware.RequireUser(authDeps)
+	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))
 	setup.Get("/api/daemon/setup/context", h.getDaemonSetupContext)
 	// A newer daemon may send fields this server does not know.
@@ -370,6 +386,7 @@ func (h *Handler) Routes() http.Handler {
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
 	router.With(middleware.RequireUser(authDeps), middleware.RequirePAT, workspace).Get("/api/daemon/ws", h.upgradeDaemon)
 	router.With(attachmentDownloadHeaders, requireUser).Get("/api/attachments/{id}", h.downloadAttachment)
+	router.With(attachmentDownloadHeaders, requireActor).Get("/api/deliverables/{id}/download", h.downloadDeliverable)
 	router.Group(func(protected chi.Router) {
 		protected.Use(requireUser, middleware.RequireCSRF)
 		protected.Post("/api/auth/logout", h.logout)

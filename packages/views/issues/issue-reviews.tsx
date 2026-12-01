@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  deliverableDownloadUrl,
   invalidateIssueReviewState,
   issueReviewsQuery,
   issueRunsInfiniteQueryOptions,
@@ -22,7 +23,7 @@ import {
   type Status,
   type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Field, Select, Textarea } from "@baton/ui";
+import { Badge, Button, buttonClassName, Callout, ConfirmDialog, Field, Select, Textarea } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -61,18 +62,21 @@ function RoundDetails({
   agents,
   squads,
   prUrl,
+  apiBase,
 }: {
   round: Round;
   members: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   prUrl?: string;
+  apiBase: string;
 }) {
   const { slug } = useWorkspace();
   const submitter =
     round.submittedBy.type === "member"
       ? memberName(round.submittedBy.id, members)
       : (findById(agents, round.submittedBy.id)?.name ?? round.submittedBy.id);
+  const frozenDeliverables = round.frozenDeliverables ?? [];
   return (
     <div id={`review-${round.id}`} className="grid scroll-mt-4 gap-2">
       <p className="text-caption text-muted">
@@ -99,6 +103,59 @@ function RoundDetails({
             <Markdown source={text} slug={slug} members={members} agents={agents} squads={squads} />
           </div>
         ))}
+      {frozenDeliverables.length > 0 && (
+        <div className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/40 p-2.5">
+          <p className="text-caption font-medium text-muted">{t("reviewFrozenDeliverables")}</p>
+          <ul className="grid gap-1.5">
+            {frozenDeliverables.map((snap, index) => {
+              const displayTitle = snap.title || snap.filename || snap.slotKey || snap.deliverableId;
+              return (
+                <li
+                  key={`${snap.deliverableId || index}-v${snap.version}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-divider/70 bg-surface px-2.5 py-1.5 text-caption"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-ink wrap-anywhere">{displayTitle}</span>
+                    {snap.slotKey && (
+                      <code className="rounded-control border border-divider bg-surface-subtle px-1 py-0.2 font-mono text-dense text-muted">
+                        {snap.slotKey}
+                      </code>
+                    )}
+                    <Badge tone="success">{t("docRevisionBadge", { revision: snap.version })}</Badge>
+                    {snap.docId && (
+                      <NavigationLink
+                        href={paths.doc(slug, snap.docId)}
+                        className="text-dense font-medium text-action"
+                      >
+                        {t("deliverableDocRevisionRef", { revision: snap.docRevision ?? 1 })}
+                      </NavigationLink>
+                    )}
+                  </div>
+                  {snap.deliverableId ? (
+                    <a
+                      href={deliverableDownloadUrl(apiBase, snap.deliverableId, snap.version)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={buttonClassName({ variant: "secondary", size: "sm" })}
+                    >
+                      {t("reviewFrozenDeliverableDownload", { version: snap.version })}
+                    </a>
+                  ) : snap.externalUrl ? (
+                    <a
+                      href={snap.externalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={buttonClassName({ variant: "secondary", size: "sm" })}
+                    >
+                      {t("reviewFrozenDeliverableDownload", { version: snap.version })}
+                    </a>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       {round.commentId && (
         <a className="justify-self-start text-caption text-info-ink underline" href={`#comment-${round.commentId}`}>
           {t("reviewSource", { version: round.commentRevision ?? 1 })}
@@ -258,13 +315,16 @@ export function IssueReviewPanel({
   statuses,
   members,
   agents,
+  apiBase = "",
 }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
   agents?: readonly Agent[];
+  apiBase?: string;
 }) {
   const api = useApi();
+  const effectiveApiBase = apiBase || api.baseUrl || "";
   const ws = useWorkspace();
   const { me } = useAuth();
   const cache = useQueryClient();
@@ -381,7 +441,7 @@ export function IssueReviewPanel({
           <h3 className="font-medium">
             {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
           </h3>
-          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} />
+          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} apiBase={effectiveApiBase} />
           <ReviewDiffPanel
             issueId={issue.id}
             reviewId={pending.id}
@@ -453,7 +513,7 @@ export function IssueReviewPanel({
               {t("reviewVersion", { round: r.round })} · {t(stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} />
+            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
             {r.id === latestHistoricalId && (
               <div className="mt-2">
                 <ReviewDiffPanel

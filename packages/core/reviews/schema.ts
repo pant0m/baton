@@ -1,5 +1,118 @@
 import { z } from "zod";
 import { timestamp, withUnknown } from "../api/work-fields";
+import { DeliverableKindSchema } from "../issues/deliverables-schema";
+
+export const FrozenDeliverableSnapshotSchema = z
+  .object({
+    deliverable_id: z.string().nullish(),
+    id: z.string().nullish(),
+    slot_key: z.string().nullish().transform((value) => value ?? ""),
+    title: z.string().nullish().transform((value) => value ?? ""),
+    kind: DeliverableKindSchema.nullish().transform((value) => value ?? "file"),
+    version: z.number().int().positive().nullish(),
+    accepted_version: z.number().int().positive().nullish(),
+    current_version: z.number().int().positive().nullish(),
+    attachment_id: z.string().nullish().transform((value) => value ?? null),
+    doc_id: z.string().nullish().transform((value) => value ?? null),
+    doc_revision: z.number().int().nullish().transform((value) => value ?? null),
+    external_url: z.string().nullish(),
+    url: z.string().nullish(),
+    current_url: z.string().nullish(),
+    filename: z.string().nullish(),
+    current_filename: z.string().nullish(),
+    content_type: z.string().nullish(),
+    current_content_type: z.string().nullish(),
+    size: z.number().int().nonnegative().nullish(),
+    current_size: z.number().int().nonnegative().nullish(),
+    change_note: z.string().nullish().transform((value) => value ?? ""),
+  })
+  .transform((raw) => ({
+    deliverableId: raw.deliverable_id ?? raw.id ?? "",
+    slotKey: raw.slot_key,
+    title: raw.title,
+    kind: raw.kind,
+    version: raw.version ?? raw.accepted_version ?? raw.current_version ?? 1,
+    attachmentId: raw.attachment_id,
+    docId: raw.doc_id,
+    docRevision: raw.doc_revision,
+    externalUrl: raw.external_url ?? raw.url ?? raw.current_url ?? "",
+    filename: raw.filename ?? raw.current_filename ?? "",
+    contentType: raw.content_type ?? raw.current_content_type ?? "",
+    size: raw.size ?? raw.current_size ?? 0,
+    changeNote: raw.change_note,
+  }));
+
+export type FrozenDeliverableSnapshot = z.infer<typeof FrozenDeliverableSnapshotSchema>;
+
+const frozenDeliverableSnapshotArray = z.preprocess((val) => {
+  if (typeof val === "string") {
+    if (!val.trim()) return [];
+    try {
+      return JSON.parse(val) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  return val;
+}, z.array(FrozenDeliverableSnapshotSchema).nullish().transform((v) => v ?? []));
+
+export const IssueReviewSchema = z
+  .object({
+    id: z.string(),
+    issue_id: z.string(),
+    workflow_id: z.string(),
+    round_no: z.number().int(),
+    status_key: z.string(),
+    state: z.enum(["pending", "approved", "returned", "cancelled", "unknown"]).catch("unknown"),
+    reviewer_id: z.string(),
+    submitted_by_type: z.string(),
+    submitted_by_id: z.string(),
+    return_to_type: z.string(),
+    return_to_id: z.string(),
+    step_criteria: z.string(),
+    issue_criteria: z.string(),
+    delivery: z.string(),
+    source_comment_id: z.string().nullable(),
+    comment_revision: z.number().int().nullable(),
+    source_run_id: z.string().nullable(),
+    pr_url: z.string().nullish(),
+    next_status_key: z.string(),
+    back_status_key: z.string().nullable(),
+    decision_by: z.string().nullable(),
+    decision_reason: z.string(),
+    frozen_deliverables: frozenDeliverableSnapshotArray,
+    submitted_at: timestamp,
+    decided_at: timestamp.nullable(),
+    invalidated_at: timestamp.nullable(),
+  })
+  .transform((r) => ({
+    id: r.id,
+    issueId: r.issue_id,
+    workflowId: r.workflow_id,
+    round: r.round_no,
+    statusKey: r.status_key,
+    state: r.state,
+    reviewerId: r.reviewer_id,
+    submittedBy: { type: r.submitted_by_type, id: r.submitted_by_id },
+    squadId: r.return_to_type === "squad" ? r.return_to_id : null,
+    stepCriteria: r.step_criteria,
+    issueCriteria: r.issue_criteria,
+    delivery: r.delivery,
+    commentId: r.source_comment_id,
+    commentRevision: r.comment_revision,
+    runId: r.source_run_id,
+    ...(r.pr_url ? { prUrl: r.pr_url } : {}),
+    nextStatusKey: r.next_status_key,
+    backStatusKey: r.back_status_key,
+    decidedBy: r.decision_by,
+    reason: r.decision_reason,
+    frozenDeliverables: r.frozen_deliverables,
+    submittedAt: r.submitted_at,
+    decidedAt: r.decided_at,
+    invalidatedAt: r.invalidated_at,
+  }));
+
+export type IssueReview = z.infer<typeof IssueReviewSchema>;
 
 export const RunDiffFileStatusSchema = withUnknown(["A", "M", "D", "R"]);
 

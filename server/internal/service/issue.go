@@ -81,10 +81,11 @@ var ErrChatIssueDeleted = errors.New("the previously published issue was deleted
 type IssueDeletedHook func(ctx context.Context, tx pgx.Tx, workspaceID, issueID uuid.UUID) error
 
 type IssueDeleteHooks struct {
-	Attachments IssueDeletedHook
-	RunService  *RunService
-	Runs        []IssueDeletedHook
-	Pins        IssueDeletedHook
+	Deliverables IssueDeletedHook
+	Attachments  IssueDeletedHook
+	RunService   *RunService
+	Runs         []IssueDeletedHook
+	Pins         IssueDeletedHook
 }
 
 type IssueService struct {
@@ -685,6 +686,18 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("lock issue and children for delete: %w", err)
+		}
+		if s.deleteHooks.Deliverables != nil {
+			if err := s.deleteHooks.Deliverables(ctx, tx, wsID, row.ID); err != nil {
+				return fmt.Errorf("clean up issue deliverables: %w", err)
+			}
+		} else {
+			if err := q.DeleteIssueDeliverableVersionsByIssue(ctx, db.DeleteIssueDeliverableVersionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+				return fmt.Errorf("clean up issue deliverable versions: %w", err)
+			}
+			if err := q.DeleteIssueDeliverablesByIssue(ctx, db.DeleteIssueDeliverablesByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+				return fmt.Errorf("clean up issue deliverables: %w", err)
+			}
 		}
 		for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
 			if hook != nil {

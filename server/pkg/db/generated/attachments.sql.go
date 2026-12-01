@@ -414,9 +414,13 @@ func (q *Queries) ListIssueAttachments(ctx context.Context, arg ListIssueAttachm
 }
 
 const listOrphanAttachmentWorkspaces = `-- name: ListOrphanAttachmentWorkspaces :many
-SELECT DISTINCT workspace_id FROM attachments
-WHERE issue_id IS NULL AND created_at < $1
-ORDER BY workspace_id
+SELECT DISTINCT a.workspace_id FROM attachments a
+WHERE a.issue_id IS NULL AND a.created_at < $1
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_deliverable_versions v
+      WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+  )
+ORDER BY a.workspace_id
 `
 
 func (q *Queries) ListOrphanAttachmentWorkspaces(ctx context.Context, cutoff time.Time) ([]uuid.UUID, error) {
@@ -512,6 +516,10 @@ const sweepOrphanAttachments = `-- name: SweepOrphanAttachments :execrows
 WITH locked AS MATERIALIZED (
     SELECT a.id FROM attachments a
     WHERE a.workspace_id = $2 AND a.issue_id IS NULL AND a.created_at < $3
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_deliverable_versions v
+          WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+      )
     ORDER BY a.id LIMIT $4 FOR UPDATE SKIP LOCKED
 ), removed AS (
     DELETE FROM attachments a

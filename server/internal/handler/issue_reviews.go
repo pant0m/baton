@@ -4,11 +4,31 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"encoding/json"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"net/http"
 )
+
+type reviewResponse struct {
+	db.IssueReview
+	FrozenDeliverables []service.FrozenDeliverableSnapshot `json:"frozen_deliverables"`
+}
+
+func toReviewResponse(row db.IssueReview) reviewResponse {
+	frozen := []service.FrozenDeliverableSnapshot{}
+	if len(row.FrozenDeliverables) > 0 {
+		_ = json.Unmarshal(row.FrozenDeliverables, &frozen)
+		if frozen == nil {
+			frozen = []service.FrozenDeliverableSnapshot{}
+		}
+	}
+	return reviewResponse{
+		IssueReview:        row,
+		FrozenDeliverables: frozen,
+	}
+}
 
 func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
@@ -17,9 +37,13 @@ func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "read review history", err)
 		return
 	}
+	out := make([]reviewResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toReviewResponse(row))
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Reviews []db.IssueReview `json:"reviews"`
-	}{rows})
+		Reviews []reviewResponse `json:"reviews"`
+	}{out})
 }
 
 func (h *Handler) myIssueReviews(w http.ResponseWriter, r *http.Request) {

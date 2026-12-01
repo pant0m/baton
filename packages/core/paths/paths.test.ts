@@ -25,6 +25,8 @@ test("paths match the web routes", () => {
   expect(paths.workspace("acme")).toBe("/acme");
   expect(paths.projects("acme")).toBe("/acme/projects");
   expect(paths.project("acme", "id / x")).toBe("/acme/projects/id%20%2F%20x");
+  expect(paths.docs("acme")).toBe("/acme/docs");
+  expect(paths.doc("acme", "doc / 1")).toBe("/acme/docs/doc%20%2F%201");
   expect(paths.settings("acme")).toBe("/acme/settings");
   expect(paths.inbox("acme")).toBe("/acme/inbox");
   expect(paths.myIssues("acme")).toBe("/acme/my-issues");

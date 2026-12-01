@@ -62,6 +62,19 @@ export const issueEnvironmentsPath = (issueId: string) => `${issuePath(issueId)}
 export const issueEnvironmentsControlPath = (issueId: string) => `${issueEnvironmentsPath(issueId)}/control`;
 export const issueEnvironmentLogsPath = (issueId: string, envId: string) =>
   `${issueEnvironmentsPath(issueId)}/${encodeURIComponent(envId)}/logs`;
+export const issueDeliverablesPath = (issueId: string) => `${issuePath(issueId)}/deliverables`;
+export const issueDeliverablePath = (issueId: string, id: string) =>
+  `${issueDeliverablesPath(issueId)}/${encodeURIComponent(id)}`;
+export const issueDeliverableVersionsPath = (issueId: string, id: string) =>
+  `${issueDeliverablePath(issueId, id)}/versions`;
+export const docsPath = "/api/docs";
+export const docPath = (id: string) => `${docsPath}/${encodeURIComponent(id)}`;
+export const docMovePath = (id: string) => `${docPath(id)}/move`;
+export const docRevisionsPath = (id: string) => `${docPath(id)}/revisions`;
+export const docRollbackPath = (id: string) => `${docPath(id)}/rollback`;
+export const docCommentsPath = (id: string) => `${docPath(id)}/comments`;
+export const docCommentPath = (docId: string, commentId: string) =>
+  `${docCommentsPath(docId)}/${encodeURIComponent(commentId)}`;
 export const quickActionsPath = "/api/quick-actions";
 export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIComponent(id)}`;
 export const autopilotsPath = "/api/autopilots";

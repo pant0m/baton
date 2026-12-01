@@ -517,7 +517,7 @@ func isReadOnlyChatScope() bool {
 
 func isReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster":
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update":
 		return true
 	default:
 		return false
@@ -941,6 +941,69 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "baton_doc_get",
+			Description: "Read a workspace document (including its Markdown content and current revision) by document UUID.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id"},
+				"properties": map[string]any{
+					"doc_id": map[string]any{
+						"type":        "string",
+						"description": "Workspace document UUID.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_doc_update",
+			Description: "Update a workspace document with optimistic concurrency control using expected_revision.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id", "expected_revision"},
+				"properties": map[string]any{
+					"doc_id": map[string]any{
+						"type":        "string",
+						"description": "Workspace document UUID.",
+					},
+					"expected_revision": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Expected current document revision for optimistic concurrency.",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "Optional updated document title.",
+					},
+					"content": map[string]any{
+						"type":        "string",
+						"description": "Optional updated Markdown content.",
+					},
+					"icon": map[string]any{
+						"type":        "string",
+						"description": "Optional updated document icon.",
+					},
+					"summary": map[string]any{
+						"type":        "string",
+						"description": "Optional change summary stored on the new document revision.",
+					},
+					"archived": map[string]any{
+						"type":        "boolean",
+						"description": "Optional archive flag.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -1037,6 +1100,10 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callAddComment(ctx, params.Arguments)
 	case "baton_list_roster":
 		result = s.callListRoster(ctx, params.Arguments)
+	case "baton_doc_get":
+		result = s.callDocGet(ctx, params.Arguments)
+	case "baton_doc_update":
+		result = s.callDocUpdate(ctx, params.Arguments)
 	default:
 		known = false
 	}
@@ -1658,6 +1725,82 @@ func (s *mcpStdioServer) callListRoster(ctx context.Context, raw json.RawMessage
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(roster)
+}
+
+func (s *mcpStdioServer) callDocGet(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		DocID     string `json:"doc_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	id, err := uuid.Parse(strings.TrimSpace(args.DocID))
+	if err != nil || id == uuid.Nil {
+		return toolErrorResult(usageError("doc_id must be a valid UUID"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var doc json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, docPath(id.String()), nil, &doc); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(doc)
+}
+
+func (s *mcpStdioServer) callDocUpdate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		DocID            string  `json:"doc_id"`
+		ExpectedRevision int     `json:"expected_revision"`
+		Title            *string `json:"title"`
+		Content          *string `json:"content"`
+		Icon             *string `json:"icon"`
+		Summary          *string `json:"summary"`
+		Archived         *bool   `json:"archived"`
+		Workspace        string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	id, err := uuid.Parse(strings.TrimSpace(args.DocID))
+	if err != nil || id == uuid.Nil {
+		return toolErrorResult(usageError("doc_id must be a valid UUID"))
+	}
+	if args.ExpectedRevision < 1 {
+		return toolErrorResult(usageError("expected_revision must be a positive integer"))
+	}
+	if args.Title == nil && args.Content == nil && args.Icon == nil && args.Archived == nil {
+		return toolErrorResult(usageError("provide at least one field to update (title, content, icon, or archived)"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	payload := map[string]any{
+		"expected_revision": args.ExpectedRevision,
+	}
+	if args.Title != nil {
+		payload["title"] = *args.Title
+	}
+	if args.Content != nil {
+		payload["content"] = *args.Content
+	}
+	if args.Icon != nil {
+		payload["icon"] = *args.Icon
+	}
+	if args.Summary != nil {
+		payload["summary"] = *args.Summary
+	}
+	if args.Archived != nil {
+		payload["archived"] = *args.Archived
+	}
+	var updated json.RawMessage
+	if err := client.Do(ctx, http.MethodPatch, docPath(id.String()), payload, &updated); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(updated)
 }
 
 func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map[string]any, error) {

@@ -19,12 +19,20 @@ import { IssueSummonListSchema, issueSummonBody, parseIssueSummonResponse } from
 import {
   controlIssueEnvironmentBody, IssueEnvironmentListSchema, IssueEnvironmentLogsSchema,
 } from "../../issues/environments-schema";
+import {
+  createIssueDeliverableBody,
+  createIssueDeliverableVersionBody,
+  DeleteIssueDeliverableResultSchema,
+  IssueDeliverableListSchema,
+  parseIssueDeliverableResponse,
+} from "../../issues/deliverables-schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
   statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
+  issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
 } from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
@@ -226,6 +234,34 @@ export function workItemEndpoints({ request }: RequestContext) {
         () => issueEnvironmentLogsPath(issueId, envId),
         scope,
         (data) => IssueEnvironmentLogsSchema.parse(data),
+      );
+    },
+    listIssueDeliverables(issueId, scope = {}) {
+      return request(
+        () => issueDeliverablesPath(issueId),
+        scope,
+        (data) => IssueDeliverableListSchema.parse(data),
+      );
+    },
+    createIssueDeliverable(issueId, input, scope = {}) {
+      return request(
+        () => issueDeliverablesPath(issueId),
+        { ...scope, method: "POST", body: createIssueDeliverableBody(input) },
+        (data) => parseIssueDeliverableResponse(data),
+      );
+    },
+    createIssueDeliverableVersion(issueId, deliverableId, input, scope = {}) {
+      return request(
+        () => issueDeliverableVersionsPath(issueId, deliverableId),
+        { ...scope, method: "POST", body: createIssueDeliverableVersionBody(input) },
+        (data) => parseIssueDeliverableResponse(data),
+      );
+    },
+    deleteIssueDeliverable(issueId, deliverableId, scope = {}) {
+      return request(
+        () => issueDeliverablePath(issueId, deliverableId),
+        { ...scope, method: "DELETE" },
+        (data) => DeleteIssueDeliverableResultSchema.parse(data),
       );
     },
     listPins(scope = {}) {

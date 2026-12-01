@@ -10,6 +10,7 @@ export * from "./labels/index";
 export * from "./issue-types/index";
 export * from "./workflows/index";
 export * from "./projects/index";
+export * from "./docs/index";
 export * from "./issues/index";
 export * from "./issue-views/index";
 export * from "./workspace/work-keys";

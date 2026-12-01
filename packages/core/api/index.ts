@@ -6,11 +6,13 @@ export {
   BusyRunConflictCodeSchema,
   BusyRunConflictDetailsSchema,
   parseBusyRunConflict,
+  parseDocRevisionConflict,
   type ApiErrorDetails,
   type BusyRecipient,
   type BusyRunConflict,
   type BusyRunConflictCode,
   type BusyRunConflictDetails,
+  type DocRevisionConflictDetails,
 } from "./errors";
 export * from "./schema";
 export type { Actor, ActorInput, Priority, StatusUsage } from "./work-fields";

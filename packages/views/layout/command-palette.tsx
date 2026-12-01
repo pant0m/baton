@@ -4,7 +4,7 @@ import {
   issueSearchQueryOptions, paths, projectsQueryOptions, skillsQueryOptions, statusesQueryOptions, type ThemePreference,
 } from "@baton/core";
 import {
-  BadgeRibbonIcon, BotIcon, CheckIcon, ChecklistIcon, InboxIcon, MonitorIcon, MoonIcon, PlusIcon, ProjectBoardIcon,
+  BadgeRibbonIcon, BotIcon, CheckIcon, ChecklistIcon, Icon, InboxIcon, MonitorIcon, MoonIcon, PlusIcon, ProjectBoardIcon,
   SearchIcon, SpeechIcon, SunIcon, TeamIcon, TerminalIcon, useModalDialog,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -50,12 +50,23 @@ type Command = {
 
 type PageEntry = { key: string; label: string; keywords: string; href: (slug: string) => string; icon: () => ReactNode };
 
+function DocsBookIcon() {
+  return (
+    <Icon>
+      <path d="M5.5 4.5A2 2 0 0 1 7.5 2.5h11v17h-11a2 2 0 0 0-2 2v-17Z" />
+      <path d="M5.5 19.5h13v2h-11a2 2 0 0 1-2-2Z" />
+      <path d="M9 7.5h6M9 11h6" />
+    </Icon>
+  );
+}
+
 const basePageEntries: readonly PageEntry[] = [
   { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
   { key: "inbox", label: t("inboxTitle"), keywords: `inbox notifications unread ${t("commandKeywordsInbox")}`, href: paths.inbox, icon: InboxIcon },
   { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
   { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
   { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
+  { key: "docs", label: t("navDocs"), keywords: `docs documents wiki knowledge base ${t("commandKeywordsDocs")}`, href: paths.docs, icon: DocsBookIcon },
   { key: "chats", label: t("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
   { key: "agents", label: t("agents"), keywords: "agents bots", href: paths.agents, icon: BotIcon },
   { key: "squads", label: t("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },

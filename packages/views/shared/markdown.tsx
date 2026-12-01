@@ -1,4 +1,6 @@
-import { paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow } from "@baton/core";
+import {
+  createDocHeadingSlugger, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
+} from "@baton/core";
 import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -113,6 +115,7 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
 
 export function Markdown({
   source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
+  headingIdPrefix,
 }: {
   source: string;
   slug: string;
@@ -124,12 +127,16 @@ export function Markdown({
   membersReady?: boolean;
   membersTruncated?: boolean;
   apiBase?: string;
+  headingIdPrefix?: string;
 }) {
   const normalized = source.replace(/^\uFEFF/, "");
+  const nextHeadingSlug = createDocHeadingSlugger();
+  const headingId = (node: MarkdownElement | undefined) =>
+    headingIdPrefix && node ? `${headingIdPrefix}${nextHeadingSlug(plainText(node))}` : undefined;
   const components: Components = {
-    h1: ({ children }) => <h3 className="text-heading font-semibold">{children}</h3>,
-    h2: ({ children }) => <h4 className="font-semibold">{children}</h4>,
-    h3: ({ children }) => <h5 className="font-semibold">{children}</h5>,
+    h1: ({ children, node }) => <h3 id={headingId(node)} className="scroll-mt-4 text-heading font-semibold">{children}</h3>,
+    h2: ({ children, node }) => <h4 id={headingId(node)} className="scroll-mt-4 font-semibold">{children}</h4>,
+    h3: ({ children, node }) => <h5 id={headingId(node)} className="scroll-mt-4 font-semibold">{children}</h5>,
     h4: SmallHeading,
     h5: SmallHeading,
     h6: SmallHeading,

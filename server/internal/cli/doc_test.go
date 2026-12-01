@@ -1,0 +1,181 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestV100Phase2DocCLIAndMCPTools(t *testing.T) {
+	cfgPath := testHome(t)
+	const docUUID = "99999999-1111-2222-3333-444444444444"
+
+	var (
+		mu       sync.Mutex
+		revision = 1
+		title    = "Initial Title"
+		content  = "Initial content"
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/docs":
+			var body map[string]any
+			data, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(data, &body)
+			title, _ = body["title"].(string)
+			content, _ = body["content"].(string)
+			revision = 1
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           docUUID,
+				"workspace_id": workspaceID,
+				"title":        title,
+				"content":      content,
+				"icon":         "doc",
+				"revision":     revision,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/docs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"docs": []map[string]any{{
+					"id":           docUUID,
+					"workspace_id": workspaceID,
+					"title":        title,
+					"icon":         "doc",
+					"revision":     revision,
+				}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/docs/"+docUUID:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           docUUID,
+				"workspace_id": workspaceID,
+				"title":        title,
+				"content":      content,
+				"icon":         "doc",
+				"revision":     revision,
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/docs/"+docUUID:
+			var body map[string]any
+			data, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(data, &body)
+			expFloat, _ := body["expected_revision"].(float64)
+			if int(expFloat) != revision {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error": map[string]any{
+						"code":    "revision_conflict",
+						"message": "document has been updated by another actor",
+					},
+					"current_doc": map[string]any{
+						"id":       docUUID,
+						"title":    title,
+						"content":  content,
+						"revision": revision,
+					},
+				})
+				return
+			}
+			if newTitle, ok := body["title"].(string); ok {
+				title = newTitle
+			}
+			if newContent, ok := body["content"].(string); ok {
+				content = newContent
+			}
+			revision++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           docUUID,
+				"workspace_id": workspaceID,
+				"title":        title,
+				"content":      content,
+				"icon":         "doc",
+				"revision":     revision,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	writeTestConfig(t, cfgPath, Config{
+		ServerURL:   srv.URL,
+		Token:       testToken,
+		WorkspaceID: workspaceID,
+	})
+
+	mdPath := filepath.Join(t.TempDir(), "spec.md")
+	if err := os.WriteFile(mdPath, []byte("# Spec v1\nFrom file."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. CLI create, list, get, update.
+	out, err := runCLI(t.Context(), Deps{}, "", "doc", "create", "--title", "CLI Spec", "--content-file", mdPath)
+	if err != nil || !strings.Contains(out, docUUID) || !strings.Contains(out, "CLI Spec") {
+		t.Fatalf("doc create = %q, %v", out, err)
+	}
+
+	out, err = runCLI(t.Context(), Deps{}, "", "doc", "list")
+	if err != nil || !strings.Contains(out, "CLI Spec") {
+		t.Fatalf("doc list = %q, %v", out, err)
+	}
+
+	out, err = runCLI(t.Context(), Deps{}, "", "doc", "get", docUUID)
+	if err != nil || !strings.Contains(out, "# Spec v1") {
+		t.Fatalf("doc get = %q, %v", out, err)
+	}
+
+	out, err = runCLI(t.Context(), Deps{}, "", "doc", "update", docUUID, "--expected-revision", "1", "--content", "# Spec v2\nUpdated via CLI.", "--summary", "CLI edit")
+	if err != nil || !strings.Contains(out, "2") {
+		t.Fatalf("doc update = %q, %v", out, err)
+	}
+
+	// 2. MCP baton_doc_get and baton_doc_update in chat run scope (simulating @Agent doc comment wakeup!).
+	t.Setenv("BATON_RUN_SCOPE", "chat")
+	t.Setenv("BATON_IS_CHIEF", "")
+	h := startMCPServeHarness(t, Deps{Version: "1.5.0"})
+
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "baton_doc_get",
+			"arguments": map[string]any{"doc_id": docUUID},
+		},
+	})
+	_, gotDoc := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if gotDoc["content"] != "# Spec v2\nUpdated via CLI." || int(gotDoc["revision"].(float64)) != 2 {
+		t.Fatalf("MCP baton_doc_get = %v", gotDoc)
+	}
+
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "baton_doc_update",
+			"arguments": map[string]any{
+				"doc_id":            docUUID,
+				"expected_revision": 2,
+				"content":           "# Spec v3\nUpdated via MCP in chat scope!",
+				"summary":           "MCP revision",
+			},
+		},
+	})
+	_, updatedDoc := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if updatedDoc["content"] != "# Spec v3\nUpdated via MCP in chat scope!" || int(updatedDoc["revision"].(float64)) != 3 {
+		t.Fatalf("MCP baton_doc_update = %v", updatedDoc)
+	}
+
+	if err := h.closeAndWait(); err != nil {
+		t.Fatal(err)
+	}
+}

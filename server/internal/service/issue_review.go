@@ -329,8 +329,48 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 			}
 		}
 	}
+	frozenDeliverables := []byte("[]")
+	if decision.State == "approved" {
+		deliverables, err := q.LockIssueDeliverablesForIssue(ctx, db.LockIssueDeliverablesForIssueParams{
+			WorkspaceID: r.WorkspaceID,
+			IssueID:     r.IssueID,
+		})
+		if err != nil {
+			return r, fmt.Errorf("lock deliverables for review freeze: %w", err)
+		}
+		snapshots := make([]FrozenDeliverableSnapshot, 0, len(deliverables))
+		for _, d := range deliverables {
+			snapshots = append(snapshots, FrozenDeliverableSnapshot{
+				DeliverableID: d.ID,
+				SlotKey:       d.SlotKey,
+				Title:         d.Title,
+				Kind:          d.Kind,
+				Version:       d.CurrentVersion,
+				AttachmentID:  pgconv.PtrUUID(d.CurrentAttachmentID),
+				DocID:         pgconv.PtrUUID(d.CurrentDocID),
+				DocRevision:   ptrInt4(d.CurrentDocRevision),
+				ExternalURL:   d.CurrentUrl,
+				Filename:      d.CurrentFilename,
+			})
+		}
+		frozenDeliverables, err = json.Marshal(snapshots)
+		if err != nil {
+			return r, fmt.Errorf("marshal frozen deliverables: %w", err)
+		}
+		if len(deliverables) > 0 {
+			if err := q.AcceptIssueDeliverablesForIssue(ctx, db.AcceptIssueDeliverablesForIssueParams{
+				AcceptedReviewID: pgconv.UUID(r.ID),
+				AcceptedAt:       pgconv.Timestamptz(now),
+				UpdatedAt:        now,
+				WorkspaceID:      r.WorkspaceID,
+				IssueID:          r.IssueID,
+			}); err != nil {
+				return r, fmt.Errorf("freeze accepted deliverables: %w", err)
+			}
+		}
+	}
 	r, err = q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
-		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now)})
+		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
 	if err != nil {
 		return r, err
 	}
@@ -385,7 +425,16 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	if latest != nil && latest.State == "returned" && latest.WorkflowID == workflowID && latest.StatusKey == step.StatusKey &&
 		latest.Delivery == p.Delivery && latest.SourceCommentID == p.SourceCommentID && latest.CommentRevision == p.CommentRevision &&
 		latest.IssueCriteria == p.IssueCriteria && latest.StepCriteria == p.StepCriteria {
-		return ErrValidation{Field: "review_delivery", Message: "revise the returned delivery or its acceptance criteria before submitting again"}
+		deliverables, dErr := q.ListIssueDeliverables(ctx, db.ListIssueDeliverablesParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
+		if dErr != nil {
+			return dErr
+		}
+		hasNewDeliverable := slices.ContainsFunc(deliverables, func(d db.IssueDeliverable) bool {
+			return !latest.DecidedAt.Valid || d.UpdatedAt.After(latest.DecidedAt.Time)
+		})
+		if !hasNewDeliverable {
+			return ErrValidation{Field: "review_delivery", Message: "revise the returned delivery or its acceptance criteria before submitting again"}
+		}
 	}
 	round, err := q.CreateIssueReview(ctx, p)
 	if err != nil {

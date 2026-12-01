@@ -43,8 +43,10 @@ export interface RequestContext {
 }
 
 const errorWithDetailsSchema = ErrorResponseSchema.extend({
+  current_doc: z.unknown().optional(),
   error: ErrorResponseSchema.shape.error.extend({
     current: z.unknown().optional(),
+    current_doc: z.unknown().optional(),
     statuses: z.unknown().optional(),
     existing_id: z.unknown().optional(),
     details: z.unknown().optional(),
@@ -84,7 +86,12 @@ export function responseError(status: number, body: unknown, retryAfterValue: st
     status,
     code: parsed.data.error.code,
     field: parsed.data.error.field,
-    details: parseErrorDetails(parsed.data.error.code, parsed.data.error),
+    details: parseErrorDetails(parsed.data.error.code, {
+      ...parsed.data.error,
+      ...(parsed.data.current_doc !== undefined && parsed.data.error.current_doc === undefined
+        ? { current_doc: parsed.data.current_doc }
+        : {}),
+    }),
     retryAfter,
   });
 }

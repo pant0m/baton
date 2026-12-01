@@ -60,6 +60,10 @@ SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM r
 WITH locked AS MATERIALIZED (
     SELECT a.id FROM attachments a
     WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_deliverable_versions v
+          WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+      )
     ORDER BY a.id LIMIT @batch_size FOR UPDATE SKIP LOCKED
 ), removed AS (
     DELETE FROM attachments a
@@ -70,9 +74,13 @@ INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at
 SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
 
 -- name: ListOrphanAttachmentWorkspaces :many
-SELECT DISTINCT workspace_id FROM attachments
-WHERE issue_id IS NULL AND created_at < @cutoff
-ORDER BY workspace_id;
+SELECT DISTINCT a.workspace_id FROM attachments a
+WHERE a.issue_id IS NULL AND a.created_at < @cutoff
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_deliverable_versions v
+      WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+  )
+ORDER BY a.workspace_id;
 
 -- name: ListAttachmentDeletionWorkspaces :many
 SELECT DISTINCT workspace_id FROM attachment_file_deletions ORDER BY workspace_id;

@@ -207,6 +207,16 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrAttachmentForbidden
 		}
+		referenced, err := q.IsAttachmentReferencedByDeliverable(ctx, db.IsAttachmentReferencedByDeliverableParams{
+			WorkspaceID:  wsID,
+			AttachmentID: id,
+		})
+		if err != nil {
+			return fmt.Errorf("check deliverable attachment reference: %w", err)
+		}
+		if referenced {
+			return ErrAttachmentForbidden
+		}
 		issueID = row.IssueID
 		now := s.now()
 		if err := queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{

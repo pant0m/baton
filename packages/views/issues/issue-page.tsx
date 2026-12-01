@@ -25,6 +25,7 @@ import { IssueTitle } from "./issue-title";
 import { SubIssues } from "./sub-issues";
 import { IssueSummonSection } from "./issue-summon-section";
 import { IssueStatusHandoffSwimlane } from "./issue-handoff-swimlane";
+import { IssueDeliverablesSection } from "./issue-deliverables-section";
 import { IssueReviewPanel } from "./issue-reviews";
 import { Timeline } from "./timeline";
 
@@ -156,7 +157,8 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
         <SubIssues issue={issue} {...references} />
         <IssueSummonSection issue={issue} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
         <IssueStatusHandoffSwimlane issue={issue} {...references} />
-        <IssueReviewPanel key={issue.id} issue={issue} statuses={references.statuses} members={references.members} agents={agents} />
+        <IssueDeliverablesSection issue={issue} apiBase={apiBase} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
+        <IssueReviewPanel key={issue.id} issue={issue} statuses={references.statuses} members={references.members} agents={agents} apiBase={apiBase} />
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}

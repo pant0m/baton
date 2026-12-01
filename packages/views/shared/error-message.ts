@@ -25,6 +25,7 @@ const messages = new Map<string, MessageKey>([
   ["duplicate_resource", "errorDuplicateResource"],
   ["status_not_in_workflow", "errorStatusNotInWorkflow"],
   ["stale_revision", "errorStaleRevision"],
+  ["revision_conflict", "docRevisionConflictError"],
   ["review_required", "reviewRequiredError"],
   ["review_conflict", "reviewConflictError"],
   ["stale_neighbours", "errorStaleNeighbours"],

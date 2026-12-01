@@ -3,7 +3,7 @@
 import { inboxQueryOptions, matchesSection, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
-  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
+  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy, UserIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -41,12 +41,23 @@ type NavItem = {
   icon: () => ReactNode;
 };
 
+function DocsBookIcon() {
+  return (
+    <Icon>
+      <path d="M5.5 4.5A2 2 0 0 1 7.5 2.5h11v17h-11a2 2 0 0 0-2 2v-17Z" />
+      <path d="M5.5 19.5h13v2h-11a2 2 0 0 1-2-2Z" />
+      <path d="M9 7.5h6M9 11h6" />
+    </Icon>
+  );
+}
+
 const primaryNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
   { key: "inbox", href: paths.inbox, label: t("inboxTitle"), icon: InboxIcon },
   { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: UserIcon },
   { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
   { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
+  { key: "docs", href: paths.docs, label: t("navDocs"), icon: DocsBookIcon },
   { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
   {
     key: "workforce",
@@ -429,6 +440,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       m: paths.myIssues,
       r: paths.myReviews,
       p: paths.projects,
+      d: paths.docs,
       c: paths.chats,
       a: paths.agents,
       s: paths.settings,

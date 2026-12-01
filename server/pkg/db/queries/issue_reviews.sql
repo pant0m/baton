@@ -26,7 +26,7 @@ VALUES (@workspace_id, @issue_id, @workflow_id, @status_key,
 RETURNING *;
 
 -- name: DecideIssueReview :one
-UPDATE issue_reviews SET state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at
+UPDATE issue_reviews SET state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at, frozen_deliverables = @frozen_deliverables
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'pending'
 RETURNING *;
 

@@ -2,6 +2,7 @@ import { agentMessages } from "./catalog/agents";
 import { chatMessages } from "./catalog/chats";
 import { collabMessages } from "./catalog/collab";
 import { commonMessages } from "./catalog/common";
+import { docMessages } from "./catalog/docs";
 import { issueMessages } from "./catalog/issues";
 import { projectMessages } from "./catalog/projects";
 import { runMessages } from "./catalog/runs";
@@ -15,6 +16,7 @@ export * from "./format";
 /** Domain slices of the zh-CN catalog. Each key must live in exactly one slice. */
 export const catalogSlices = {
   common: commonMessages,
+  docs: docMessages,
   issues: issueMessages,
   projects: projectMessages,
   agents: agentMessages,
@@ -38,10 +40,10 @@ type DuplicateKeys = {
 type AssertNoDuplicateKeys<Duplicates extends never> = Duplicates;
 export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
 
-export const zh: Readonly<typeof commonMessages & typeof issueMessages & typeof projectMessages
+export const zh: Readonly<typeof commonMessages & typeof docMessages & typeof issueMessages & typeof projectMessages
   & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
   & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages> = Object.freeze({
-  ...commonMessages, ...issueMessages, ...projectMessages, ...agentMessages, ...runMessages,
+  ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...agentMessages, ...runMessages,
   ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...usageMessages, ...viewMessages,
 });
 
