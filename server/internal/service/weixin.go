@@ -36,7 +36,7 @@ const (
 	DefaultWeixinILinkBaseURL  = "https://ilinkai.weixin.qq.com"
 	weixinProviderName         = "weixin"
 	weixinUserAgent            = "Baton/0.6"
-	weixinChannelVersion       = "0.8.0"
+	weixinChannelVersion       = "0.8.1"
 	weixinQRSessionTTL         = 5 * time.Minute
 	weixinQRSessionTTLSeconds  = 300
 	weixinMaxPendingSessions   = 1000

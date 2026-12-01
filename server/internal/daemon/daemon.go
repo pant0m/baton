@@ -1416,6 +1416,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			workspaceMCP = append(pluginMCP, workspaceMCP...)
 		}
 	}
+	var pluginHooks extractedPluginHooks
+	if len(stagedPlugins) > 0 {
+		pluginHooks = extractPluginHooks(stagedPlugins, engine.Capabilities.NativeHooks)
+	}
 	skills := skillPathsOf(stagedSkills)
 
 	resumed := sessionID != "" && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(dir, sessionID, work.Name()))
@@ -1461,6 +1465,15 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 
 	instructions := buildRunInstructions(bundle, scope)
+	if scope != "chat" {
+		if hookBlock := formatPluginHookInstructions(pluginHooks); hookBlock != "" {
+			if strings.TrimSpace(instructions) != "" {
+				instructions += "\n\n" + hookBlock
+			} else {
+				instructions = hookBlock
+			}
+		}
+	}
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
@@ -1781,9 +1794,16 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
 		checkWorktreeDelivery()
-		if scope != "chat" && bundle.Verification != nil && len(bundle.Verification.Checks) > 0 {
-			if repaired := d.runPreCompleteVerification(parent, ctx, runID, work, bundle, options, &outcome, runRedactor, &eventSeq); repaired {
-				checkWorktreeDelivery()
+		if scope != "chat" {
+			if pluginHooks.hasEnforcedPromptTurns() {
+				if reviewed := d.runPluginHookReviewTurn(parent, ctx, runID, work, options, &outcome, pluginHooks, runRedactor, &eventSeq); reviewed {
+					checkWorktreeDelivery()
+				}
+			}
+			if effectivePolicy := mergeVerificationPolicy(bundle.Verification, pluginHooks); effectivePolicy != nil && len(effectivePolicy.Checks) > 0 {
+				if repaired := d.runPreCompleteVerification(parent, ctx, runID, work, bundle, effectivePolicy, options, &outcome, runRedactor, &eventSeq); repaired {
+					checkWorktreeDelivery()
+				}
 			}
 		}
 	}

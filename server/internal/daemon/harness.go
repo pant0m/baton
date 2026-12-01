@@ -69,22 +69,30 @@ func buildVerificationRepairPrompt(failing []protocol.VerificationCheckResult, a
 	return b.String()
 }
 
-// runPreCompleteVerification executes bundle.Verification checks deterministically
+// runPreCompleteVerification executes deterministic verification checks (from
+// project verification policy and bridged plugin PreComplete/Stop command hooks)
 // inside work.Name() (or inside options.Container when docker_worktree is active),
 // emits canonical tool_start/tool_end events, optionally runs bounded repair turns,
-// and updates outcome.Verification and failure state when BlockOnFailure is set.
+// and updates outcome.Verification and failure state when any blocking check fails.
 // It returns true if at least one repair turn ran.
 func (d *daemon) runPreCompleteVerification(
 	parent, ctx context.Context,
 	runID uuid.UUID,
 	work *workspace,
 	bundle *protocol.RunExecutionBundle,
+	policy *effectiveVerificationPolicy,
 	options agent.RunOptions,
 	outcome *runExecutionOutcome,
 	runRedactor *agent.Redactor,
 	eventSeq *atomic.Int64,
 ) (ranRepair bool) {
-	if bundle == nil || bundle.Verification == nil || len(bundle.Verification.Checks) == 0 || work == nil || outcome == nil {
+	if bundle == nil || work == nil || outcome == nil {
+		return false
+	}
+	if policy == nil {
+		policy = mergeVerificationPolicy(bundle.Verification, extractedPluginHooks{})
+	}
+	if policy == nil || len(policy.Checks) == 0 {
 		return false
 	}
 	if outcome.Outcome != "completed" || ctx.Err() != nil {
@@ -94,7 +102,6 @@ func (d *daemon) runPreCompleteVerification(
 		return false
 	}
 
-	policy := bundle.Verification
 	maxRepairs := policy.MaxRepairAttempts
 	if maxRepairs < 0 {
 		maxRepairs = 0
@@ -104,7 +111,8 @@ func (d *daemon) runPreCompleteVerification(
 	}
 
 	var allResults []protocol.VerificationCheckResult
-	var lastFailing []protocol.VerificationCheckResult
+	var lastRepairableFailing []protocol.VerificationCheckResult
+	var lastBlockingFailing []protocol.VerificationCheckResult
 
 	for attempt := 1; attempt <= maxRepairs+1; attempt++ {
 		if ctx.Err() != nil {
@@ -113,9 +121,11 @@ func (d *daemon) runPreCompleteVerification(
 			return ranRepair
 		}
 		codeChanged := hasWorktreeCodeChanges(ctx, WorkspaceConfig{AllowFileGitURLs: d.cfg.AllowFileGitURLs}, work)
-		lastFailing = nil
+		lastRepairableFailing = nil
+		lastBlockingFailing = nil
 
-		for idx, check := range policy.Checks {
+		for idx, ec := range policy.Checks {
+			check := ec.Check
 			if ctx.Err() != nil {
 				outcome.Outcome = "cancelled"
 				outcome.FinalText = ""
@@ -186,15 +196,20 @@ func (d *daemon) runPreCompleteVerification(
 			}
 			allResults = append(allResults, res)
 			if !passed {
-				lastFailing = append(lastFailing, res)
+				if ec.TriggerRepair {
+					lastRepairableFailing = append(lastRepairableFailing, res)
+				}
+				if ec.BlockOnFailure {
+					lastBlockingFailing = append(lastBlockingFailing, res)
+				}
 			}
 		}
 
-		if len(lastFailing) == 0 || attempt > maxRepairs {
+		if len(lastRepairableFailing) == 0 || attempt > maxRepairs {
 			break
 		}
 		ranRepair = true
-		d.runVerificationRepairTurn(parent, ctx, runID, options, outcome, lastFailing, attempt, maxRepairs, runRedactor, eventSeq)
+		d.runVerificationRepairTurn(parent, ctx, runID, options, outcome, lastRepairableFailing, attempt, maxRepairs, runRedactor, eventSeq)
 	}
 
 	if len(allResults) > maxVerificationResults {
@@ -202,9 +217,9 @@ func (d *daemon) runPreCompleteVerification(
 	}
 	outcome.Verification = allResults
 
-	if len(lastFailing) > 0 && policy.BlockOnFailure {
-		names := make([]string, 0, len(lastFailing))
-		for _, f := range lastFailing {
+	if len(lastBlockingFailing) > 0 {
+		names := make([]string, 0, len(lastBlockingFailing))
+		for _, f := range lastBlockingFailing {
 			names = append(names, f.Name)
 		}
 		outcome.Outcome = "failed"
@@ -272,15 +287,38 @@ func (d *daemon) runVerificationRepairTurn(
 	runRedactor *agent.Redactor,
 	eventSeq *atomic.Int64,
 ) {
+	_ = d.runFollowUpTurn(
+		parent, ctx, runID, base, outcome,
+		buildVerificationRepairPrompt(failing, attempt, maxRepairs),
+		verificationRepairTurnTimeout,
+		fmt.Sprintf("verification repair turn %d", attempt),
+		runRedactor, eventSeq,
+	)
+}
+
+func (d *daemon) runFollowUpTurn(
+	parent, ctx context.Context,
+	runID uuid.UUID,
+	base agent.RunOptions,
+	outcome *runExecutionOutcome,
+	prompt string,
+	timeout time.Duration,
+	label string,
+	runRedactor *agent.Redactor,
+	eventSeq *atomic.Int64,
+) error {
 	if d.adapter == nil || ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
-	repairCtx, cancel := context.WithTimeout(ctx, verificationRepairTurnTimeout)
+	if timeout <= 0 {
+		timeout = verificationRepairTurnTimeout
+	}
+	turnCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	repairOpts := base
-	repairOpts.Mode = "json"
-	repairOpts.Prompt = buildVerificationRepairPrompt(failing, attempt, maxRepairs)
+	turnOpts := base
+	turnOpts.Mode = "json"
+	turnOpts.Prompt = prompt
 
 	engine, _ := agent.LookupEngine(d.adapter.Kind())
 	sid := ""
@@ -288,15 +326,15 @@ func (d *daemon) runVerificationRepairTurn(
 		sid = outcome.SessionID
 	}
 	if validSessionID(sid) && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(base.SessionDir, sid, base.WorkDir)) {
-		repairOpts.SessionID = sid
+		turnOpts.SessionID = sid
 	} else {
-		repairOpts.SessionID = ""
+		turnOpts.SessionID = ""
 	}
 
-	session, err := d.adapter.Start(repairCtx, repairOpts)
+	session, err := d.adapter.Start(turnCtx, turnOpts)
 	if err != nil {
-		d.log(fmt.Errorf("start verification repair turn %d: %w", attempt, err))
-		return
+		d.log(fmt.Errorf("start %s: %w", label, err))
+		return err
 	}
 
 	var drain sync.WaitGroup
@@ -304,9 +342,9 @@ func (d *daemon) runVerificationRepairTurn(
 	go func() {
 		defer drain.Done()
 		if d.client != nil && eventSeq != nil {
-			deliveryCtx, stop := context.WithTimeout(parent, verificationRepairTurnTimeout+deliveryWindow)
+			deliveryCtx, stop := context.WithTimeout(parent, timeout+deliveryWindow)
 			defer stop()
-			if err := d.sendEventsWithGuardrailsAndSeq(deliveryCtx, repairCtx, runID, session.Events(), runRedactor, nil, eventSeq); err != nil {
+			if err := d.sendEventsWithGuardrailsAndSeq(deliveryCtx, turnCtx, runID, session.Events(), runRedactor, nil, eventSeq); err != nil {
 				for range session.Events() {
 				}
 			}
@@ -350,8 +388,10 @@ func (d *daemon) runVerificationRepairTurn(
 		}
 	}()
 
-	if _, err := session.Wait(); err != nil {
-		d.log(fmt.Errorf("verification repair turn %d failed: %w", attempt, err))
+	_, waitErr := session.Wait()
+	if waitErr != nil {
+		d.log(fmt.Errorf("%s failed: %w", label, waitErr))
 	}
 	drain.Wait()
+	return waitErr
 }
