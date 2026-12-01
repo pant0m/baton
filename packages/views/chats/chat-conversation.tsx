@@ -2,6 +2,7 @@
 
 import {
   ApiError,
+  generateClientOpId,
   membersQueryOptions,
   paths,
   projectsQueryOptions,
@@ -41,8 +42,9 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
-import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
+import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
@@ -821,6 +823,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   } = conversation;
   const [scrolledUp, setScrolledUp] = useState(false);
   const [inspectedRun, setInspectedRun] = useState<{ runId: string; runSummary?: ChatRunSummary; initialRun?: Run } | null>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
   const linkedRunId = compact ? null : (new URLSearchParams(navigation.search).get("run")?.trim() || null);
   const openedLinkedRunRef = useRef<string | null>(null);
 
@@ -897,6 +900,27 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const membersReady = !membersQuery.isPending;
   const membersTruncated = membersQuery.data?.truncated ?? false;
   const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
+  const conversationVoiceTerms = useMemo(() => {
+    const terms: string[] = [];
+    if (agentLabel) terms.push(agentLabel);
+    for (const item of agentsQuery.data?.agents ?? []) {
+      if (!item.archivedAt) terms.push(item.name);
+    }
+    for (const member of members) terms.push(member.name);
+    for (const squad of squadsQuery.data?.squads ?? []) {
+      if (!squad.archivedAt) terms.push(squad.name);
+    }
+    for (const project of projectsQuery.data?.projects ?? []) terms.push(project.name);
+    for (const workflow of workflowsQuery.data?.workflows ?? []) terms.push(workflow.name);
+    return terms;
+  }, [
+    agentLabel,
+    agentsQuery.data?.agents,
+    members,
+    squadsQuery.data?.squads,
+    projectsQuery.data?.projects,
+    workflowsQuery.data?.workflows,
+  ]);
 
   return (
     <>
@@ -1008,6 +1032,25 @@ export function ChatConversationPane({ conversation, compact = false }: {
               );
             })}
 
+            {!chat.archivedAt && (agent === undefined || agent.archivedAt === null) && executor.canProceed && (
+              <ChatFollowUpChips
+                workspaceId={workspace.id}
+                chatId={chat.id}
+                latestMessage={orderedMessages[orderedMessages.length - 1]}
+                activeRun={activeRun}
+                queuedRunsCount={queuedRuns.length}
+                isSending={sendMessage.isPending}
+                onSendPrompt={prompt => send({ body: prompt, client_op_id: generateClientOpId() })}
+                onInsertPrompt={prompt => {
+                  if (composerRef.current) {
+                    composerRef.current.setPromptAndFocus(prompt);
+                  } else {
+                    draftStore.getState().setDraft(prompt);
+                  }
+                }}
+              />
+            )}
+
             {activeRun && (
               <ChatStreamTurn
                 chatId={chat.id}
@@ -1093,6 +1136,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
         {!chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
         <ChatComposer
           draftScope={draftScope}
+          composerRef={composerRef}
+          knownVoiceTerms={conversationVoiceTerms}
           compact={compact}
           chatArchived={chat.archivedAt !== null}
           agentArchived={agent !== undefined && agent.archivedAt !== null}

@@ -10,8 +10,14 @@ SELECT count(*) FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id
 -- name: CreateMCPServer :one
 INSERT INTO mcp_servers (
     workspace_id, name, normalized_name, transport, description, command,
-    args, env, cwd, url, headers, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
+    args, env, cwd, url, headers,
+    oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status,
+    created_by, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+    $12, $13, $14, $15, $16, $17, $18,
+    $19, $20, $20
+)
 RETURNING *;
 
 -- name: LockMCPServerForWrite :one
@@ -20,9 +26,45 @@ SELECT * FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
 -- name: UpdateMCPServer :one
 UPDATE mcp_servers SET name = $3, normalized_name = $4, transport = $5,
     description = $6, command = $7, args = $8, env = $9, cwd = $10, url = $11,
-    headers = $12, updated_at = $13
+    headers = $12,
+    oauth_enabled = $13, oauth_client_id = $14, oauth_client_secret_enc = $15,
+    oauth_auth_url = $16, oauth_token_url = $17, oauth_scopes = $18,
+    oauth_status = $19, oauth_access_token_enc = $20, oauth_refresh_token_enc = $21,
+    oauth_expires_at = $22, oauth_last_error = $23,
+    updated_at = $24
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
+
+-- name: UpdateMCPOAuthTokens :one
+UPDATE mcp_servers
+SET oauth_status = @oauth_status,
+    oauth_access_token_enc = @oauth_access_token_enc,
+    oauth_refresh_token_enc = @oauth_refresh_token_enc,
+    oauth_expires_at = @oauth_expires_at,
+    oauth_last_error = @oauth_last_error,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: InsertMCPOAuthState :one
+INSERT INTO mcp_oauth_states (
+    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at
+) VALUES (
+    @state, @workspace_id, @mcp_server_id, @user_id, @code_verifier, @expires_at, @created_at
+)
+RETURNING *;
+
+-- name: LockMCPOAuthState :one
+SELECT * FROM mcp_oauth_states WHERE state = $1 FOR UPDATE;
+
+-- name: ConsumeMCPOAuthState :one
+DELETE FROM mcp_oauth_states WHERE state = $1 RETURNING *;
+
+-- name: DeleteExpiredMCPOAuthStates :exec
+DELETE FROM mcp_oauth_states WHERE expires_at <= $1;
+
+-- name: DeleteMCPOAuthStatesByServer :exec
+DELETE FROM mcp_oauth_states WHERE workspace_id = $1 AND mcp_server_id = $2;
 
 -- name: DeleteMCPAssignments :exec
 DELETE FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id = $2;

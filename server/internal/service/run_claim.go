@@ -389,6 +389,11 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		RouteIndex: int(claim.RouteIndex), RoutedFromRunID: pgconv.PtrUUID(claim.RoutedFromRunID),
 		RouteReason: claim.RouteReason, EffectiveModel: claim.EffectiveModel,
 	}}
+	if s.MCP != nil {
+		if _, _, refreshErr := s.MCP.LoadAgentMCPLayersForRun(ctx, wsID, claim.AgentID); refreshErr != nil {
+			return nil, refreshErr
+		}
+	}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: claim.ID})
@@ -515,9 +520,37 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
-		out.WorkspaceMCPServers, out.AgentPrivateMCPServers, err = LoadAgentMCPLayers(ctx, q, wsID, agent.ID)
-		if err != nil {
-			return err
+		if s.MCP != nil {
+			sharedRows, err := q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: wsID, AgentID: agent.ID})
+			if err != nil {
+				return fmt.Errorf("load enabled workspace MCP servers: %w", err)
+			}
+			privateRows, err := q.ListEnabledPrivateMCPServers(ctx, db.ListEnabledPrivateMCPServersParams{WorkspaceID: wsID, AgentID: agent.ID})
+			if err != nil {
+				return fmt.Errorf("load enabled private MCP servers: %w", err)
+			}
+			opts := s.MCP.oauthOpts()
+			out.WorkspaceMCPServers = make([]protocol.MCPServerConfig, 0, len(sharedRows))
+			for _, mcpRow := range sharedRows {
+				cfg, err := workspaceMCPConfigForRun(ctx, nil, q, mcpRow, opts)
+				if err != nil {
+					return err
+				}
+				out.WorkspaceMCPServers = append(out.WorkspaceMCPServers, cfg)
+			}
+			out.AgentPrivateMCPServers = make([]protocol.MCPServerConfig, 0, len(privateRows))
+			for _, privRow := range privateRows {
+				cfg, err := privateMCPConfig(privRow)
+				if err != nil {
+					return err
+				}
+				out.AgentPrivateMCPServers = append(out.AgentPrivateMCPServers, cfg)
+			}
+		} else {
+			out.WorkspaceMCPServers, out.AgentPrivateMCPServers, err = LoadAgentMCPLayers(ctx, q, wsID, agent.ID)
+			if err != nil {
+				return err
+			}
 		}
 		if row.ChatID.Valid {
 			return loadChatExecution(ctx, q, row, out)

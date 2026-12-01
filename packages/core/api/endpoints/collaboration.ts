@@ -6,7 +6,7 @@ import { CommentSchema, CommentListSchema, CommentReactionsResponseSchema, Creat
 import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import {
-  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
+  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, ChatSuggestionListSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
   PublishedIssueBundleSchema, parseSynthesizedChatDraftResponse, publishChatIssueBundleBody, synthesizeChatDraftBody,
 } from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
@@ -15,7 +15,7 @@ import { IssueDetailSchema, issueBody } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
 import {
-  issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath,
+  issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath, chatSuggestionsPath,
   issueCommentResolvePath, issueCommentReactionsPath, chatWakeupsPath,
 } from "./paths";
 
@@ -106,6 +106,13 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     ackChatDraftRecovery(chatId, runId) {
       return request(() => `${chatPath(chatId)}/draft-recovery/ack`, { method: "POST", body: { run_id: runId } });
+    },
+    listChatSuggestions(chatId, scope = {}) {
+      return request(
+        () => chatSuggestionsPath(chatId),
+        scope,
+        data => ChatSuggestionListSchema.parse(data),
+      );
     },
     archiveChat(id) {
       return request(() => `${chatPath(id)}/archive`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));

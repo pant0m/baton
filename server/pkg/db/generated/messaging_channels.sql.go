@@ -31,8 +31,26 @@ func (q *Queries) DeleteAgentMessagingChannel(ctx context.Context, arg DeleteAge
 	return result.RowsAffected(), nil
 }
 
+const deleteIMInboundDedupByChannel = `-- name: DeleteIMInboundDedupByChannel :exec
+DELETE FROM im_inbound_dedup WHERE channel_id = $1
+`
+
+func (q *Queries) DeleteIMInboundDedupByChannel(ctx context.Context, channelID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteIMInboundDedupByChannel, channelID)
+	return err
+}
+
+const deleteIMThreadSessionsByChannel = `-- name: DeleteIMThreadSessionsByChannel :exec
+DELETE FROM im_thread_sessions WHERE channel_id = $1
+`
+
+func (q *Queries) DeleteIMThreadSessionsByChannel(ctx context.Context, channelID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteIMThreadSessionsByChannel, channelID)
+	return err
+}
+
 const getAgentMessagingChannel = `-- name: GetAgentMessagingChannel :one
-SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at FROM agent_messaging_channels
+SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token FROM agent_messaging_channels
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -61,12 +79,91 @@ func (q *Queries) GetAgentMessagingChannel(ctx context.Context, arg GetAgentMess
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AppID,
+		&i.SigningSecretEnc,
+		&i.WebhookToken,
 	)
 	return i, err
 }
 
+const getIMThreadSession = `-- name: GetIMThreadSession :one
+SELECT id, workspace_id, channel_id, external_thread_key, chat_id, updated_at FROM im_thread_sessions
+WHERE channel_id = $1 AND external_thread_key = $2
+`
+
+type GetIMThreadSessionParams struct {
+	ChannelID         uuid.UUID `json:"channel_id"`
+	ExternalThreadKey string    `json:"external_thread_key"`
+}
+
+func (q *Queries) GetIMThreadSession(ctx context.Context, arg GetIMThreadSessionParams) (ImThreadSession, error) {
+	row := q.db.QueryRow(ctx, getIMThreadSession, arg.ChannelID, arg.ExternalThreadKey)
+	var i ImThreadSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChannelID,
+		&i.ExternalThreadKey,
+		&i.ChatID,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getMessagingChannelByWebhookToken = `-- name: GetMessagingChannelByWebhookToken :one
+SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token FROM agent_messaging_channels
+WHERE webhook_token = $1 AND webhook_token <> ''
+`
+
+func (q *Queries) GetMessagingChannelByWebhookToken(ctx context.Context, webhookToken string) (AgentMessagingChannel, error) {
+	row := q.db.QueryRow(ctx, getMessagingChannelByWebhookToken, webhookToken)
+	var i AgentMessagingChannel
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.OwnerUserID,
+		&i.Provider,
+		&i.ExternalBotID,
+		&i.ExternalUserID,
+		&i.BaseUrl,
+		&i.BotTokenEnc,
+		&i.UpdatesBuf,
+		&i.ActiveChatID,
+		&i.Status,
+		&i.LastMessageAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AppID,
+		&i.SigningSecretEnc,
+		&i.WebhookToken,
+	)
+	return i, err
+}
+
+const insertIMInboundDedup = `-- name: InsertIMInboundDedup :execrows
+INSERT INTO im_inbound_dedup (channel_id, event_key, created_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (channel_id, event_key) DO NOTHING
+`
+
+type InsertIMInboundDedupParams struct {
+	ChannelID uuid.UUID `json:"channel_id"`
+	EventKey  string    `json:"event_key"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) InsertIMInboundDedup(ctx context.Context, arg InsertIMInboundDedupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertIMInboundDedup, arg.ChannelID, arg.EventKey, arg.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listAgentMessagingChannels = `-- name: ListAgentMessagingChannels :many
-SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at FROM agent_messaging_channels
+SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token FROM agent_messaging_channels
 WHERE workspace_id = $1
     AND ($2::uuid IS NULL OR agent_id = $2)
 ORDER BY created_at DESC, id DESC
@@ -103,6 +200,62 @@ func (q *Queries) ListAgentMessagingChannels(ctx context.Context, arg ListAgentM
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AppID,
+			&i.SigningSecretEnc,
+			&i.WebhookToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentProviderMessagingChannels = `-- name: ListAgentProviderMessagingChannels :many
+SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token FROM agent_messaging_channels
+WHERE workspace_id = $1 AND agent_id = $2 AND provider = $3
+ORDER BY created_at ASC, id ASC
+FOR UPDATE
+`
+
+type ListAgentProviderMessagingChannelsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	Provider    string    `json:"provider"`
+}
+
+func (q *Queries) ListAgentProviderMessagingChannels(ctx context.Context, arg ListAgentProviderMessagingChannelsParams) ([]AgentMessagingChannel, error) {
+	rows, err := q.db.Query(ctx, listAgentProviderMessagingChannels, arg.WorkspaceID, arg.AgentID, arg.Provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMessagingChannel{}
+	for rows.Next() {
+		var i AgentMessagingChannel
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.AgentID,
+			&i.OwnerUserID,
+			&i.Provider,
+			&i.ExternalBotID,
+			&i.ExternalUserID,
+			&i.BaseUrl,
+			&i.BotTokenEnc,
+			&i.UpdatesBuf,
+			&i.ActiveChatID,
+			&i.Status,
+			&i.LastMessageAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AppID,
+			&i.SigningSecretEnc,
+			&i.WebhookToken,
 		); err != nil {
 			return nil, err
 		}
@@ -115,7 +268,7 @@ func (q *Queries) ListAgentMessagingChannels(ctx context.Context, arg ListAgentM
 }
 
 const listConnectedWeixinChannels = `-- name: ListConnectedWeixinChannels :many
-SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at FROM agent_messaging_channels
+SELECT id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token FROM agent_messaging_channels
 WHERE provider = 'weixin' AND status = 'connected'
 ORDER BY created_at ASC, id ASC
 `
@@ -146,6 +299,9 @@ func (q *Queries) ListConnectedWeixinChannels(ctx context.Context) ([]AgentMessa
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AppID,
+			&i.SigningSecretEnc,
+			&i.WebhookToken,
 		); err != nil {
 			return nil, err
 		}
@@ -155,6 +311,67 @@ func (q *Queries) ListConnectedWeixinChannels(ctx context.Context) ([]AgentMessa
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateIMBotMessagingChannelByID = `-- name: UpdateIMBotMessagingChannelByID :one
+UPDATE agent_messaging_channels
+SET app_id = $1,
+    base_url = $2,
+    bot_token_enc = $3,
+    signing_secret_enc = $4,
+    webhook_token = $5,
+    status = 'connected',
+    last_error = '',
+    updated_at = $6
+WHERE workspace_id = $7 AND id = $8
+RETURNING id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token
+`
+
+type UpdateIMBotMessagingChannelByIDParams struct {
+	AppID            string    `json:"app_id"`
+	BaseUrl          string    `json:"base_url"`
+	BotTokenEnc      string    `json:"bot_token_enc"`
+	SigningSecretEnc string    `json:"signing_secret_enc"`
+	WebhookToken     string    `json:"webhook_token"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	ID               uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateIMBotMessagingChannelByID(ctx context.Context, arg UpdateIMBotMessagingChannelByIDParams) (AgentMessagingChannel, error) {
+	row := q.db.QueryRow(ctx, updateIMBotMessagingChannelByID,
+		arg.AppID,
+		arg.BaseUrl,
+		arg.BotTokenEnc,
+		arg.SigningSecretEnc,
+		arg.WebhookToken,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i AgentMessagingChannel
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.OwnerUserID,
+		&i.Provider,
+		&i.ExternalBotID,
+		&i.ExternalUserID,
+		&i.BaseUrl,
+		&i.BotTokenEnc,
+		&i.UpdatesBuf,
+		&i.ActiveChatID,
+		&i.Status,
+		&i.LastMessageAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AppID,
+		&i.SigningSecretEnc,
+		&i.WebhookToken,
+	)
+	return i, err
 }
 
 const updateMessagingChannelActiveChat = `-- name: UpdateMessagingChannelActiveChat :exec
@@ -249,7 +466,7 @@ ON CONFLICT (workspace_id, agent_id, owner_user_id, provider) DO UPDATE SET
     status = 'connected',
     last_error = '',
     updated_at = excluded.updated_at
-RETURNING id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at
+RETURNING id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token
 `
 
 type UpsertAgentMessagingChannelParams struct {
@@ -293,6 +510,118 @@ func (q *Queries) UpsertAgentMessagingChannel(ctx context.Context, arg UpsertAge
 		&i.LastMessageAt,
 		&i.LastError,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AppID,
+		&i.SigningSecretEnc,
+		&i.WebhookToken,
+	)
+	return i, err
+}
+
+const upsertIMBotMessagingChannel = `-- name: UpsertIMBotMessagingChannel :one
+INSERT INTO agent_messaging_channels (
+    workspace_id, agent_id, owner_user_id, provider,
+    app_id, base_url, bot_token_enc, signing_secret_enc, webhook_token,
+    status, last_error, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8, $9,
+    'connected', '', $10, $10
+)
+ON CONFLICT (workspace_id, agent_id, owner_user_id, provider) DO UPDATE SET
+    app_id = excluded.app_id,
+    base_url = excluded.base_url,
+    bot_token_enc = excluded.bot_token_enc,
+    signing_secret_enc = excluded.signing_secret_enc,
+    webhook_token = excluded.webhook_token,
+    status = 'connected',
+    last_error = '',
+    updated_at = excluded.updated_at
+RETURNING id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token
+`
+
+type UpsertIMBotMessagingChannelParams struct {
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	AgentID          uuid.UUID `json:"agent_id"`
+	OwnerUserID      uuid.UUID `json:"owner_user_id"`
+	Provider         string    `json:"provider"`
+	AppID            string    `json:"app_id"`
+	BaseUrl          string    `json:"base_url"`
+	BotTokenEnc      string    `json:"bot_token_enc"`
+	SigningSecretEnc string    `json:"signing_secret_enc"`
+	WebhookToken     string    `json:"webhook_token"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+func (q *Queries) UpsertIMBotMessagingChannel(ctx context.Context, arg UpsertIMBotMessagingChannelParams) (AgentMessagingChannel, error) {
+	row := q.db.QueryRow(ctx, upsertIMBotMessagingChannel,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.OwnerUserID,
+		arg.Provider,
+		arg.AppID,
+		arg.BaseUrl,
+		arg.BotTokenEnc,
+		arg.SigningSecretEnc,
+		arg.WebhookToken,
+		arg.CreatedAt,
+	)
+	var i AgentMessagingChannel
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AgentID,
+		&i.OwnerUserID,
+		&i.Provider,
+		&i.ExternalBotID,
+		&i.ExternalUserID,
+		&i.BaseUrl,
+		&i.BotTokenEnc,
+		&i.UpdatesBuf,
+		&i.ActiveChatID,
+		&i.Status,
+		&i.LastMessageAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AppID,
+		&i.SigningSecretEnc,
+		&i.WebhookToken,
+	)
+	return i, err
+}
+
+const upsertIMThreadSession = `-- name: UpsertIMThreadSession :one
+INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, chat_id, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (channel_id, external_thread_key) DO UPDATE
+SET chat_id = excluded.chat_id, updated_at = excluded.updated_at
+RETURNING id, workspace_id, channel_id, external_thread_key, chat_id, updated_at
+`
+
+type UpsertIMThreadSessionParams struct {
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
+	ChannelID         uuid.UUID `json:"channel_id"`
+	ExternalThreadKey string    `json:"external_thread_key"`
+	ChatID            uuid.UUID `json:"chat_id"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpsertIMThreadSession(ctx context.Context, arg UpsertIMThreadSessionParams) (ImThreadSession, error) {
+	row := q.db.QueryRow(ctx, upsertIMThreadSession,
+		arg.WorkspaceID,
+		arg.ChannelID,
+		arg.ExternalThreadKey,
+		arg.ChatID,
+		arg.UpdatedAt,
+	)
+	var i ImThreadSession
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChannelID,
+		&i.ExternalThreadKey,
+		&i.ChatID,
 		&i.UpdatedAt,
 	)
 	return i, err

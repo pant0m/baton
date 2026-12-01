@@ -5,7 +5,7 @@ import {
   activeIssueRunsQueryOptions, activitiesQueryOptions, agentMCPServersQueryOptions, agentPluginsQueryOptions,
   agentPrivateMCPServersQueryOptions, agentQueryOptions, agentSkillsQueryOptions, agentsQueryOptions,
   agentWorkloadQueryOptions, autopilotRunsQueryOptions, autopilotsQueryOptions, chatIssueReceiptQueryOptions,
-  chatQueryOptions, chatsInfiniteQueryOptions, chatsQueryOptions, commentsQueryOptions, createApiClient,
+  chatQueryOptions, chatsInfiniteQueryOptions, chatsQueryOptions, chatSuggestionsQueryOptions, commentsQueryOptions, createApiClient,
   docCommentsQueryOptions, docQueryOptions, docRevisionsQueryOptions, docsQueryOptions,
   inboxQueryOptions, issueAttachmentsQueryOptions, issueChildrenQueryOptions, issueDeliverablesQueryOptions,
   issueDependenciesQueryOptions,
@@ -19,7 +19,7 @@ import {
   savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions, squadActiveGraphQueryOptions, squadQueryOptions,
   squadsQueryOptions, statusesQueryOptions, subtaskGraphQueryOptions, usageBudgetQueryOptions, usageSummaryQueryOptions,
   webhooksQueryOptions, workflowQueryOptions, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
-  workspaceRepositoriesQueryOptions, type ApiClient,
+  workspaceRepositoriesQueryOptions, workspaceSearchQueryOptions, type ApiClient,
 } from "../index";
 
 const ws = "ws-explicit";
@@ -116,6 +116,8 @@ const queries: Array<[string, (api: ApiClient) => Options, string]> = [
   ["quick actions", api => quickActionsQueryOptions(api, ws), "listQuickActions"],
   ["autopilots", api => autopilotsQueryOptions(api, ws), "listAutopilots"],
   ["autopilot runs", api => autopilotRunsQueryOptions(api, ws, "ap-1"), "listAutopilotRuns"],
+  ["workspace search", api => workspaceSearchQueryOptions(api, ws, { q: "auth", category: "doc", limit: 12 }), "searchWorkspace"],
+  ["chat suggestions", api => chatSuggestionsQueryOptions(api, ws, "chat-1"), "listChatSuggestions"],
 ];
 
 test.each(queries)("the %s query passes its workspace and abort signal to the API", async (_, build, method) => {

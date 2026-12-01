@@ -1,9 +1,9 @@
 import { AgentSchema, AgentListSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody } from "../../agents/schema";
-import { MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
+import { MCPServerSchema, MCPServerListSchema, MCPOAuthStartResponseSchema, parseMCPServerResponse, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
 import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, parseCreateInput } from "../request";
-import { agentsPath, skillsPath, mcpServersPath, agentPath, skillPath, mcpServerPath, agentSkillsPath, agentMCPPath, agentPrivateMCPPath } from "./paths";
+import { agentsPath, skillsPath, mcpServersPath, agentPath, skillPath, mcpServerPath, mcpServerOAuthStartPath, mcpServerOAuthDisconnectPath, agentSkillsPath, agentMCPPath, agentPrivateMCPPath } from "./paths";
 
 /** Agents, skills and their bindings, and shared and agent-private MCP servers. */
 export function agentSkillMCPEndpoints({ request }: RequestContext) {
@@ -105,6 +105,20 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     },
     deleteMCPServer(id) {
       return request(() => mcpServerPath(id), { method: "DELETE" });
+    },
+    startMCPOAuth(id, scope = {}) {
+      return request(
+        () => mcpServerOAuthStartPath(id),
+        { ...scope, method: "POST" },
+        data => MCPOAuthStartResponseSchema.parse(data),
+      );
+    },
+    disconnectMCPOAuth(id, scope = {}) {
+      return request(
+        () => mcpServerOAuthDisconnectPath(id),
+        { ...scope, method: "POST" },
+        data => parseMCPServerResponse(data),
+      );
     },
     listAgentMCPServers(agentId, scope = {}) {
       return request(() => agentMCPPath(agentId), scope, data => AgentMCPListSchema.parse(data));

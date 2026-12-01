@@ -192,6 +192,16 @@ export const PublishedIssueBundleSchema = z.object({
   dependenciesCreated: dependencies_created,
 }));
 
+export const ChatSuggestionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  prompt: z.string(),
+});
+
+export const ChatSuggestionListSchema = z.object({
+  suggestions: z.array(ChatSuggestionSchema).nullish().transform(items => items ?? []),
+});
+
 export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;
 export type ChatVisibilityFilter = "all" | ChatVisibility;
 export type PendingDraftRecovery = z.infer<typeof PendingDraftRecoverySchema>;
@@ -208,6 +218,8 @@ export type StopChatRunResponse = z.infer<typeof StopChatRunResponseSchema>;
 export type SynthesizedSubtask = z.infer<typeof SynthesizedSubtaskSchema>;
 export type SynthesizedChatDraft = z.infer<typeof SynthesizedChatDraftSchema>;
 export type PublishedIssueBundle = z.infer<typeof PublishedIssueBundleSchema>;
+export type ChatSuggestion = z.infer<typeof ChatSuggestionSchema>;
+export type ChatSuggestionList = z.infer<typeof ChatSuggestionListSchema>;
 
 export interface SynthesizeChatDraftInput {
   messageIds?: readonly string[];

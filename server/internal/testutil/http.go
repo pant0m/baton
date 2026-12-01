@@ -57,6 +57,11 @@ func NewServer(t *testing.T, opts ...Option) *Server {
 	return newServer(t, handler.Deps{}, opts...)
 }
 
+func NewServerWithDeps(t *testing.T, deps handler.Deps, opts ...Option) *Server {
+	t.Helper()
+	return newServer(t, deps, opts...)
+}
+
 func NewServerWithAttachmentStore(t *testing.T, pool *pgxpool.Pool, files storage.Storage) *Server {
 	t.Helper()
 	return newServer(t, handler.Deps{Pool: pool, Storage: files})

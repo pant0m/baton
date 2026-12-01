@@ -563,6 +563,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         allLists = true;
         break;
       }
+      case "messaging_channel:changed": {
+        include(workPrefixes.messagingChannels(wsId), false);
+        break;
+      }
+      case "autopilot:changed": {
+        include(workKeys.autopilots(wsId));
+        include(workPrefixes.autopilotRuns(wsId), false);
+        break;
+      }
     }
   }
 

@@ -243,8 +243,10 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, toCommentResponse)
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		return mapRealtimeValue(event, toProjectResponse)
-	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventRuntimeProfileChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventIssueTypeChanged, service.EventWorkspaceChanged, service.EventMemberChanged, service.EventInviteChanged, service.EventIssueViewChanged, service.EventDocChanged, service.EventDocDeleted:
+	case service.EventIssueDeleted, service.EventProjectDeleted, service.EventRuntimeChanged, service.EventRuntimeProfileChanged, service.EventAgentChanged, service.EventSkillChanged, service.EventMCPChanged, service.EventSquadChanged, service.EventChatDeleted, service.EventLabelChanged, service.EventIssueTypeChanged, service.EventWorkspaceChanged, service.EventMemberChanged, service.EventInviteChanged, service.EventIssueViewChanged, service.EventDocChanged, service.EventDocDeleted, service.EventAutopilotChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"id": id} })
+	case service.EventMessagingChannelChanged:
+		return mapRealtimeValue(event, func(row service.MessagingChannelChanged) service.MessagingChannelChanged { return row })
 	case service.EventDocCommentChanged:
 		return mapRealtimeValue(event, func(row service.DocCommentChanged) service.DocCommentChanged { return row })
 	case service.EventIssueDeliverableChanged:

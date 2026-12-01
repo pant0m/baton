@@ -60,19 +60,24 @@ var (
 )
 
 type MessagingChannelView struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	AgentID        uuid.UUID  `json:"agent_id"`
-	OwnerUserID    uuid.UUID  `json:"owner_user_id"`
-	Provider       string     `json:"provider"`
-	ExternalBotID  string     `json:"external_bot_id"`
-	ExternalUserID string     `json:"external_user_id"`
-	ActiveChatID   *uuid.UUID `json:"active_chat_id"`
-	Status         string     `json:"status"`
-	LastMessageAt  *time.Time `json:"last_message_at"`
-	LastError      string     `json:"last_error"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID               uuid.UUID  `json:"id"`
+	WorkspaceID      uuid.UUID  `json:"workspace_id"`
+	AgentID          uuid.UUID  `json:"agent_id"`
+	OwnerUserID      uuid.UUID  `json:"owner_user_id"`
+	Provider         string     `json:"provider"`
+	AppID            string     `json:"app_id"`
+	ExternalBotID    string     `json:"external_bot_id"`
+	ExternalUserID   string     `json:"external_user_id"`
+	BaseURL          string     `json:"base_url"`
+	HasBotToken      bool       `json:"has_bot_token"`
+	HasSigningSecret bool       `json:"has_signing_secret"`
+	WebhookURL       string     `json:"webhook_url"`
+	ActiveChatID     *uuid.UUID `json:"active_chat_id"`
+	Status           string     `json:"status"`
+	LastMessageAt    *time.Time `json:"last_message_at"`
+	LastError        string     `json:"last_error"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type WeixinQRStartResult struct {
@@ -103,9 +108,11 @@ type weixinPollerHandle struct {
 }
 
 type WeixinService struct {
+	eventSource
 	pool         *pgxpool.Pool
 	queries      *db.Queries
 	chats        *ChatService
+	appOrigin    string
 	jwtSecret    []byte
 	now          func() time.Time
 	logger       *slog.Logger
@@ -146,12 +153,14 @@ func NewWeixinService(
 	if baseURL == "" {
 		baseURL = DefaultWeixinILinkBaseURL
 	}
+	appOrigin := strings.TrimRight(config.Origin(cfg.AppURL), "/")
 	secret := append([]byte(nil), cfg.JWTSecret...)
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	return &WeixinService{
 		pool:            pool,
 		queries:         queries,
 		chats:           chats,
+		appOrigin:       appOrigin,
 		jwtSecret:       secret,
 		now:             now,
 		logger:          logger,
@@ -169,20 +178,34 @@ func NewWeixinService(
 }
 
 func toMessagingChannelView(row db.AgentMessagingChannel) MessagingChannelView {
+	return toMessagingChannelViewForViewer(row, "", uuid.Nil, "")
+}
+
+func toMessagingChannelViewForViewer(row db.AgentMessagingChannel, appOrigin string, viewerUserID uuid.UUID, viewerRole string) MessagingChannelView {
+	webhookURL := ""
+	if row.WebhookToken != "" && (row.OwnerUserID == viewerUserID || CanAdministerWorkspace(viewerRole)) {
+		prefix := strings.TrimRight(appOrigin, "/")
+		webhookURL = prefix + "/api/im/inbound/" + row.Provider + "/" + row.WebhookToken
+	}
 	return MessagingChannelView{
-		ID:             row.ID,
-		WorkspaceID:    row.WorkspaceID,
-		AgentID:        row.AgentID,
-		OwnerUserID:    row.OwnerUserID,
-		Provider:       row.Provider,
-		ExternalBotID:  row.ExternalBotID,
-		ExternalUserID: row.ExternalUserID,
-		ActiveChatID:   pgconv.PtrUUID(row.ActiveChatID),
-		Status:         row.Status,
-		LastMessageAt:  pgconv.PtrTimestamptz(row.LastMessageAt),
-		LastError:      row.LastError,
-		CreatedAt:      row.CreatedAt,
-		UpdatedAt:      row.UpdatedAt,
+		ID:               row.ID,
+		WorkspaceID:      row.WorkspaceID,
+		AgentID:          row.AgentID,
+		OwnerUserID:      row.OwnerUserID,
+		Provider:         row.Provider,
+		AppID:            row.AppID,
+		ExternalBotID:    row.ExternalBotID,
+		ExternalUserID:   row.ExternalUserID,
+		BaseURL:          row.BaseUrl,
+		HasBotToken:      row.BotTokenEnc != "",
+		HasSigningSecret: row.SigningSecretEnc != "",
+		WebhookURL:       webhookURL,
+		ActiveChatID:     pgconv.PtrUUID(row.ActiveChatID),
+		Status:           row.Status,
+		LastMessageAt:    pgconv.PtrTimestamptz(row.LastMessageAt),
+		LastError:        row.LastError,
+		CreatedAt:        row.CreatedAt,
+		UpdatedAt:        row.UpdatedAt,
 	}
 }
 
@@ -353,6 +376,10 @@ type ilinkQRStatusResponse struct {
 }
 
 func (s *WeixinService) ListChannels(ctx context.Context, wsID uuid.UUID, agentID *uuid.UUID) ([]MessagingChannelView, error) {
+	return s.ListChannelsForViewer(ctx, wsID, agentID, uuid.Nil, "owner")
+}
+
+func (s *WeixinService) ListChannelsForViewer(ctx context.Context, wsID uuid.UUID, agentID *uuid.UUID, viewerUserID uuid.UUID, viewerRole string) ([]MessagingChannelView, error) {
 	rows, err := s.queries.ListAgentMessagingChannels(ctx, db.ListAgentMessagingChannelsParams{
 		WorkspaceID: wsID,
 		AgentID:     pgconv.UUIDPtr(agentID),
@@ -362,7 +389,7 @@ func (s *WeixinService) ListChannels(ctx context.Context, wsID uuid.UUID, agentI
 	}
 	out := make([]MessagingChannelView, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toMessagingChannelView(row))
+		out = append(out, toMessagingChannelViewForViewer(row, s.appOrigin, viewerUserID, viewerRole))
 	}
 	return out, nil
 }
@@ -538,7 +565,11 @@ func (s *WeixinService) PollQRLogin(ctx context.Context, wsID, agentID, ownerUse
 		s.sessionsMu.Unlock()
 
 		s.StartChannel(row)
-		view := toMessagingChannelView(row)
+		s.publish(wsID, Actor{Type: ActorMember, ID: ownerUserID}, EventMessagingChannelChanged, MessagingChannelChanged{
+			ID:      row.ID,
+			AgentID: row.AgentID,
+		})
+		view := toMessagingChannelViewForViewer(row, s.appOrigin, ownerUserID, "")
 		return WeixinQRPollResult{Status: "confirmed", Channel: &view}, nil
 	default:
 		return WeixinQRPollResult{Status: "wait"}, nil
@@ -560,16 +591,33 @@ func (s *WeixinService) DeleteChannel(ctx context.Context, wsID, channelID, call
 		return ErrMessagingChannelForbidden
 	}
 	s.StopChannel(channelID)
-	affected, err := s.queries.DeleteAgentMessagingChannel(ctx, db.DeleteAgentMessagingChannelParams{
-		WorkspaceID: wsID,
-		ID:          channelID,
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := q.DeleteIMThreadSessionsByChannel(ctx, channelID); err != nil {
+			return err
+		}
+		if err := q.DeleteIMInboundDedupByChannel(ctx, channelID); err != nil {
+			return err
+		}
+		affected, err := q.DeleteAgentMessagingChannel(ctx, db.DeleteAgentMessagingChannelParams{
+			WorkspaceID: wsID,
+			ID:          channelID,
+		})
+		if err != nil {
+			return fmt.Errorf("delete messaging channel: %w", err)
+		}
+		if affected == 0 {
+			return ErrMessagingChannelNotFound
+		}
+		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("delete messaging channel: %w", err)
+		return err
 	}
-	if affected == 0 {
-		return ErrMessagingChannelNotFound
-	}
+	s.publish(wsID, Actor{Type: ActorMember, ID: callerUserID}, EventMessagingChannelChanged, MessagingChannelChanged{
+		ID:      row.ID,
+		AgentID: row.AgentID,
+	})
 	return nil
 }
 

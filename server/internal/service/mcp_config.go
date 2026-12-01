@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -9,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
@@ -19,16 +23,32 @@ var (
 	mcpHeaderKey = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 )
 
+type MCPOAuthConfigInput struct {
+	Enabled      *bool   `json:"enabled"`
+	ClientID     *string `json:"client_id"`
+	ClientSecret *string `json:"client_secret"`
+	AuthURL      *string `json:"auth_url"`
+	TokenURL     *string `json:"token_url"`
+	Scopes       *string `json:"scopes"`
+}
+
 type MCPInput struct {
-	Name        *string            `json:"name"`
-	Transport   *string            `json:"transport"`
-	Description *string            `json:"description"`
-	Command     *string            `json:"command"`
-	Args        []string           `json:"args"`
-	Env         map[string]*string `json:"env"`
-	Cwd         *string            `json:"cwd"`
-	URL         *string            `json:"url"`
-	Headers     map[string]*string `json:"headers"`
+	Name              *string              `json:"name"`
+	Transport         *string              `json:"transport"`
+	Description       *string              `json:"description"`
+	Command           *string              `json:"command"`
+	Args              []string             `json:"args"`
+	Env               map[string]*string   `json:"env"`
+	Cwd               *string              `json:"cwd"`
+	URL               *string              `json:"url"`
+	Headers           map[string]*string   `json:"headers"`
+	OAuth             *MCPOAuthConfigInput `json:"oauth"`
+	OAuthEnabled      *bool                `json:"oauth_enabled"`
+	OAuthClientID     *string              `json:"oauth_client_id"`
+	OAuthClientSecret *string              `json:"oauth_client_secret"`
+	OAuthAuthURL      *string              `json:"oauth_auth_url"`
+	OAuthTokenURL     *string              `json:"oauth_token_url"`
+	OAuthScopes       *string              `json:"oauth_scopes"`
 }
 
 type PrivateMCPInput struct {
@@ -111,6 +131,133 @@ func applyMCPInput(config *protocol.MCPServerConfig, in MCPInput) error {
 	return nil
 }
 
+type mcpOAuthFields struct {
+	Enabled         bool
+	ClientID        string
+	ClientSecretEnc string
+	AuthURL         string
+	TokenURL        string
+	Scopes          string
+	Status          string
+	AccessTokenEnc  string
+	RefreshTokenEnc string
+	ExpiresAt       pgtype.Timestamptz
+	LastError       string
+}
+
+func applyMCPOAuthInput(transport string, cur mcpOAuthFields, in MCPInput, opts mcpOAuthRuntimeOpts) (mcpOAuthFields, error) {
+	if in.OAuth != nil {
+		if in.OAuthEnabled == nil {
+			in.OAuthEnabled = in.OAuth.Enabled
+		}
+		if in.OAuthClientID == nil {
+			in.OAuthClientID = in.OAuth.ClientID
+		}
+		if in.OAuthClientSecret == nil {
+			in.OAuthClientSecret = in.OAuth.ClientSecret
+		}
+		if in.OAuthAuthURL == nil {
+			in.OAuthAuthURL = in.OAuth.AuthURL
+		}
+		if in.OAuthTokenURL == nil {
+			in.OAuthTokenURL = in.OAuth.TokenURL
+		}
+		if in.OAuthScopes == nil {
+			in.OAuthScopes = in.OAuth.Scopes
+		}
+	}
+	out := cur
+	if out.Status == "" {
+		out.Status = "none"
+	}
+	if transport == "stdio" {
+		if in.OAuthEnabled != nil && *in.OAuthEnabled {
+			return out, ErrValidation{Field: "oauth_enabled", Message: "OAuth is only supported for http and sse MCP servers"}
+		}
+		return mcpOAuthFields{Status: "none"}, nil
+	}
+
+	if in.OAuthEnabled != nil {
+		out.Enabled = *in.OAuthEnabled
+	}
+	if in.OAuthClientID != nil {
+		cid := strings.TrimSpace(*in.OAuthClientID)
+		if len(cid) > 512 || strings.ContainsFunc(cid, unicode.IsControl) {
+			return out, ErrValidation{Field: "oauth_client_id", Message: "oauth_client_id must be at most 512 bytes without control characters"}
+		}
+		out.ClientID = cid
+	}
+	if in.OAuthClientSecret != nil {
+		sec := strings.TrimSpace(*in.OAuthClientSecret)
+		if len(sec) > 4096 || strings.ContainsRune(sec, 0) {
+			return out, ErrValidation{Field: "oauth_client_secret", Message: "oauth_client_secret must be at most 4096 bytes without NUL"}
+		}
+		if sec == "" {
+			out.ClientSecretEnc = ""
+		} else {
+			enc, err := EncryptMCPToken(opts.jwtSecret, sec)
+			if err != nil {
+				return out, err
+			}
+			out.ClientSecretEnc = enc
+		}
+	}
+	if in.OAuthScopes != nil {
+		sc := strings.TrimSpace(*in.OAuthScopes)
+		if len(sc) > 1024 || strings.ContainsFunc(sc, unicode.IsControl) {
+			return out, ErrValidation{Field: "oauth_scopes", Message: "oauth_scopes must be at most 1024 bytes without control characters"}
+		}
+		out.Scopes = sc
+	}
+	if in.OAuthAuthURL != nil {
+		raw := strings.TrimSpace(*in.OAuthAuthURL)
+		if raw == "" {
+			out.AuthURL = ""
+		} else {
+			validated, err := validateMCPOAuthURL("oauth_auth_url", raw, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+			if err != nil {
+				return out, err
+			}
+			out.AuthURL = validated
+		}
+	}
+	if in.OAuthTokenURL != nil {
+		raw := strings.TrimSpace(*in.OAuthTokenURL)
+		if raw == "" {
+			out.TokenURL = ""
+		} else {
+			validated, err := validateMCPOAuthURL("oauth_token_url", raw, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+			if err != nil {
+				return out, err
+			}
+			out.TokenURL = validated
+		}
+	}
+
+	if out.Enabled {
+		if out.ClientID == "" {
+			return out, ErrValidation{Field: "oauth_client_id", Message: "oauth_client_id is required when OAuth is enabled"}
+		}
+		validatedAuth, err := validateMCPOAuthURL("oauth_auth_url", out.AuthURL, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+		if err != nil {
+			return out, err
+		}
+		out.AuthURL = validatedAuth
+		validatedToken, err := validateMCPOAuthURL("oauth_token_url", out.TokenURL, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+		if err != nil {
+			return out, err
+		}
+		out.TokenURL = validatedToken
+	} else {
+		out.Status = "none"
+		out.AccessTokenEnc = ""
+		out.RefreshTokenEnc = ""
+		out.ExpiresAt = pgtype.Timestamptz{}
+		out.LastError = ""
+	}
+	return out, nil
+}
+
 func invalidMCPURL() ErrValidation {
 	return ErrValidation{Field: "url", Message: "url must be an HTTP or HTTPS URL of at most 2000 bytes with no whitespace or control characters"}
 }
@@ -176,6 +323,52 @@ func workspaceMCPConfig(row db.McpServer) (protocol.MCPServerConfig, error) {
 		Name: row.Name, Transport: row.Transport, Description: row.Description,
 		Command: row.Command, Cwd: row.Cwd, URL: row.Url,
 	}, row.Args, row.Env, row.Headers)
+}
+
+func workspaceMCPConfigForRun(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	q *db.Queries,
+	row db.McpServer,
+	opts mcpOAuthRuntimeOpts,
+) (protocol.MCPServerConfig, error) {
+	config, err := workspaceMCPConfig(row)
+	if err != nil {
+		return protocol.MCPServerConfig{}, err
+	}
+	if !row.OauthEnabled || row.OauthAccessTokenEnc == "" {
+		return config, nil
+	}
+	now := opts.now()
+	expired := row.OauthExpiresAt.Valid && !now.Add(mcpOAuthRefreshGrace).Before(row.OauthExpiresAt.Time)
+	var accessToken string
+	if expired && row.OauthRefreshTokenEnc != "" && pool != nil {
+		refreshed, refErr := refreshMCPOAuthTokenUnderLock(ctx, pool, q, row.WorkspaceID, row.ID, opts)
+		if refErr == nil && refreshed != "" {
+			accessToken = refreshed
+		}
+	}
+	if accessToken == "" {
+		dec, decErr := DecryptMCPToken(opts.jwtSecret, row.OauthAccessTokenEnc)
+		if decErr != nil {
+			return protocol.MCPServerConfig{}, decErr
+		}
+		accessToken = dec
+	}
+	if accessToken != "" {
+		cloned := maps.Clone(config.Headers)
+		if cloned == nil {
+			cloned = make(map[string]string, 1)
+		}
+		for existing := range cloned {
+			if strings.EqualFold(existing, "Authorization") {
+				delete(cloned, existing)
+			}
+		}
+		cloned["Authorization"] = "Bearer " + accessToken
+		config.Headers = cloned
+	}
+	return config, nil
 }
 
 func privateMCPConfig(row db.AgentPrivateMcpServer) (protocol.MCPServerConfig, error) {

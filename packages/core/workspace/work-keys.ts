@@ -5,6 +5,7 @@ import type { InboxTab } from "../inbox/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
+import type { SearchCategory } from "../search/schema";
 import type { UsageRange, UsageScope } from "../usage/schema";
 
 /**
@@ -78,6 +79,8 @@ export const workPrefixes = {
   quickActions: (wsId: string) => work(wsId, "quick-actions"),
   autopilots: (wsId: string) => work(wsId, "autopilots"),
   autopilotRuns: (wsId: string) => work(wsId, "autopilot-runs"),
+  workspaceSearch: (wsId: string) => work(wsId, "workspace-search"),
+  chatSuggestions: (wsId: string) => work(wsId, "chat-suggestions"),
 };
 
 export const workKeys = {
@@ -171,6 +174,9 @@ export const workKeys = {
   quickActions: workPrefixes.quickActions,
   autopilots: workPrefixes.autopilots,
   autopilotRuns: (wsId: string, autopilotId: string) => [...workPrefixes.autopilotRuns(wsId), autopilotId] as const,
+  workspaceSearch: (wsId: string, q: string, category: SearchCategory = "all", limit = 24) =>
+    [...workPrefixes.workspaceSearch(wsId), q, category, limit] as const,
+  chatSuggestions: (wsId: string, chatId: string) => [...workPrefixes.chatSuggestions(wsId), chatId] as const,
 };
 
 // Key inspectors. Cache predicates read key segments through these instead of positional indexes.

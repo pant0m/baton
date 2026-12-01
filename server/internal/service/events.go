@@ -61,7 +61,14 @@ const (
 	EventWakeupChanged           = "wakeup:changed"
 	EventIssueSubscriberChanged  = "issue_subscriber:changed"
 	EventIssueReadChanged        = "issue_read:changed"
+	EventMessagingChannelChanged = "messaging_channel:changed"
+	EventAutopilotChanged        = "autopilot:changed"
 )
+
+type MessagingChannelChanged struct {
+	ID      uuid.UUID `json:"id"`
+	AgentID uuid.UUID `json:"agent_id"`
+}
 
 type DocCommentChanged struct {
 	ID    uuid.UUID `json:"id"`

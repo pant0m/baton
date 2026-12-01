@@ -76,22 +76,25 @@ type AgentMcpServer struct {
 }
 
 type AgentMessagingChannel struct {
-	ID             uuid.UUID          `json:"id"`
-	WorkspaceID    uuid.UUID          `json:"workspace_id"`
-	AgentID        uuid.UUID          `json:"agent_id"`
-	OwnerUserID    uuid.UUID          `json:"owner_user_id"`
-	Provider       string             `json:"provider"`
-	ExternalBotID  string             `json:"external_bot_id"`
-	ExternalUserID string             `json:"external_user_id"`
-	BaseUrl        string             `json:"base_url"`
-	BotTokenEnc    string             `json:"bot_token_enc"`
-	UpdatesBuf     string             `json:"updates_buf"`
-	ActiveChatID   pgtype.UUID        `json:"active_chat_id"`
-	Status         string             `json:"status"`
-	LastMessageAt  pgtype.Timestamptz `json:"last_message_at"`
-	LastError      string             `json:"last_error"`
-	CreatedAt      time.Time          `json:"created_at"`
-	UpdatedAt      time.Time          `json:"updated_at"`
+	ID               uuid.UUID          `json:"id"`
+	WorkspaceID      uuid.UUID          `json:"workspace_id"`
+	AgentID          uuid.UUID          `json:"agent_id"`
+	OwnerUserID      uuid.UUID          `json:"owner_user_id"`
+	Provider         string             `json:"provider"`
+	ExternalBotID    string             `json:"external_bot_id"`
+	ExternalUserID   string             `json:"external_user_id"`
+	BaseUrl          string             `json:"base_url"`
+	BotTokenEnc      string             `json:"bot_token_enc"`
+	UpdatesBuf       string             `json:"updates_buf"`
+	ActiveChatID     pgtype.UUID        `json:"active_chat_id"`
+	Status           string             `json:"status"`
+	LastMessageAt    pgtype.Timestamptz `json:"last_message_at"`
+	LastError        string             `json:"last_error"`
+	CreatedAt        time.Time          `json:"created_at"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+	AppID            string             `json:"app_id"`
+	SigningSecretEnc string             `json:"signing_secret_enc"`
+	WebhookToken     string             `json:"webhook_token"`
 }
 
 type AgentPlugin struct {
@@ -176,6 +179,7 @@ type Autopilot struct {
 	CreatedBy                uuid.UUID          `json:"created_by"`
 	CreatedAt                time.Time          `json:"created_at"`
 	UpdatedAt                time.Time          `json:"updated_at"`
+	Conditions               []byte             `json:"conditions"`
 }
 
 type AutopilotRun struct {
@@ -188,6 +192,9 @@ type AutopilotRun struct {
 	IssueIdentifier string      `json:"issue_identifier"`
 	ErrorMessage    string      `json:"error_message"`
 	CreatedAt       time.Time   `json:"created_at"`
+	TriggerSource   string      `json:"trigger_source"`
+	SourceIssueID   pgtype.UUID `json:"source_issue_id"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
 }
 
 type Chat struct {
@@ -317,6 +324,21 @@ type DocRevision struct {
 	AuthorType  string    `json:"author_type"`
 	AuthorID    uuid.UUID `json:"author_id"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type ImInboundDedup struct {
+	ChannelID uuid.UUID `json:"channel_id"`
+	EventKey  string    `json:"event_key"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type ImThreadSession struct {
+	ID                uuid.UUID `json:"id"`
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
+	ChannelID         uuid.UUID `json:"channel_id"`
+	ExternalThreadKey string    `json:"external_thread_key"`
+	ChatID            uuid.UUID `json:"chat_id"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 type InboxItem struct {
@@ -591,22 +613,43 @@ type Label struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+type McpOauthState struct {
+	State        string    `json:"state"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	McpServerID  uuid.UUID `json:"mcp_server_id"`
+	UserID       uuid.UUID `json:"user_id"`
+	CodeVerifier string    `json:"code_verifier"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 type McpServer struct {
-	ID             uuid.UUID `json:"id"`
-	WorkspaceID    uuid.UUID `json:"workspace_id"`
-	Name           string    `json:"name"`
-	NormalizedName string    `json:"normalized_name"`
-	Transport      string    `json:"transport"`
-	Description    string    `json:"description"`
-	Command        string    `json:"command"`
-	Args           []byte    `json:"args"`
-	Env            []byte    `json:"env"`
-	Cwd            string    `json:"cwd"`
-	Url            string    `json:"url"`
-	Headers        []byte    `json:"headers"`
-	CreatedBy      uuid.UUID `json:"created_by"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID                   uuid.UUID          `json:"id"`
+	WorkspaceID          uuid.UUID          `json:"workspace_id"`
+	Name                 string             `json:"name"`
+	NormalizedName       string             `json:"normalized_name"`
+	Transport            string             `json:"transport"`
+	Description          string             `json:"description"`
+	Command              string             `json:"command"`
+	Args                 []byte             `json:"args"`
+	Env                  []byte             `json:"env"`
+	Cwd                  string             `json:"cwd"`
+	Url                  string             `json:"url"`
+	Headers              []byte             `json:"headers"`
+	CreatedBy            uuid.UUID          `json:"created_by"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	OauthEnabled         bool               `json:"oauth_enabled"`
+	OauthClientID        string             `json:"oauth_client_id"`
+	OauthClientSecretEnc string             `json:"oauth_client_secret_enc"`
+	OauthAuthUrl         string             `json:"oauth_auth_url"`
+	OauthTokenUrl        string             `json:"oauth_token_url"`
+	OauthScopes          string             `json:"oauth_scopes"`
+	OauthStatus          string             `json:"oauth_status"`
+	OauthAccessTokenEnc  string             `json:"oauth_access_token_enc"`
+	OauthRefreshTokenEnc string             `json:"oauth_refresh_token_enc"`
+	OauthExpiresAt       pgtype.Timestamptz `json:"oauth_expires_at"`
+	OauthLastError       string             `json:"oauth_last_error"`
 }
 
 type Member struct {

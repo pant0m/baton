@@ -21,11 +21,11 @@ import type {
 } from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
-  Chat, ChatDetail, ChatListPage, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
+  Chat, ChatDetail, ChatListPage, ChatSuggestionList, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
   StopChatRunResponse, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
-import type { MCPServer, MCPServerList, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
+import type { MCPServer, MCPServerList, MCPOAuthStartResponse, WorkspaceMCPServer, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
 import type {
   BrowseDirsResponse, CreateRuntimeProfileInput, DaemonSetupTokenResponse, DeleteRuntimeProfileResult,
   DeleteRuntimeResult, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
@@ -48,8 +48,9 @@ import type {
   NotificationPreferences, UpdateNotificationPreferencesInput,
 } from "../notifications/schema";
 import type {
-  MessagingChannelList, WeixinQRPoll, WeixinQRSession,
+  MessagingChannel, MessagingChannelList, MessagingChannelProvider, UpsertMessagingChannelInput, WeixinQRPoll, WeixinQRSession,
 } from "../messaging-channels/schema";
+import type { SearchWorkspaceInput, SearchWorkspaceResponse } from "../search/schema";
 import type { InboxList, InboxTab } from "../inbox/schema";
 import type {
   AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
@@ -145,9 +146,16 @@ export interface ApiClient {
   deleteWebhook(id: string): Promise<void>;
   testWebhook(id: string): Promise<Webhook>;
   listMessagingChannels(agentId?: string, scope?: RequestScope): Promise<MessagingChannelList>;
+  upsertAgentMessagingChannel(
+    agentId: string,
+    provider: MessagingChannelProvider,
+    body: UpsertMessagingChannelInput,
+    scope?: WriteScope,
+  ): Promise<MessagingChannel>;
   startWeixinQR(agentId: string, scope?: WriteScope): Promise<WeixinQRSession>;
   pollWeixinQR(agentId: string, sessionId: string, scope?: RequestScope): Promise<WeixinQRPoll>;
   deleteMessagingChannel(id: string, scope?: WriteScope): Promise<void>;
+  searchWorkspace(input: SearchWorkspaceInput, scope?: RequestScope): Promise<SearchWorkspaceResponse>;
   listMembers(scope?: RequestScope): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
@@ -236,6 +244,7 @@ export interface ApiClient {
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   stopChatRun(chatId: string, runId: string): Promise<StopChatRunResponse>;
   ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
+  listChatSuggestions(chatId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
   archiveChat(id: string): Promise<Chat>;
   restoreChat(id: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;
@@ -257,6 +266,8 @@ export interface ApiClient {
   createMCPServer(input: CreateMCPServerInput): Promise<MCPServer>;
   updateMCPServer(id: string, input: UpdateMCPServerInput): Promise<MCPServer>;
   deleteMCPServer(id: string): Promise<void>;
+  startMCPOAuth(id: string, scope?: WriteScope): Promise<MCPOAuthStartResponse>;
+  disconnectMCPOAuth(id: string, scope?: WriteScope): Promise<WorkspaceMCPServer>;
   listAgentMCPServers(agentId: string, scope?: RequestScope): Promise<AgentMCPList>;
   bindAgentMCP(agentId: string, mcpServerId: string, enabled: boolean): Promise<AgentMCPBinding>;
   unbindAgentMCP(agentId: string, mcpServerId: string): Promise<void>;

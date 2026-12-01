@@ -103,6 +103,7 @@ type IssueService struct {
 	deleteHooks IssueDeleteHooks
 	Runs        *RunService
 	Inbox       *InboxService
+	Autopilots  *AutopilotService
 }
 
 func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, statuses *StatusService, hooks *IssueDeleteHooks) *IssueService {
@@ -462,6 +463,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var queued []db.Run
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
 	var beforeStatus string
+	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
@@ -625,6 +627,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		handoffActor = trigger.handoff
 		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
@@ -702,6 +705,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		if statusChanged {
 			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
+			if s.Autopilots != nil {
+				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, issue, handoffActor, queued)
+			}
 		}
 	}
 	return issue, err

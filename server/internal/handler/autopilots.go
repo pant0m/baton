@@ -72,19 +72,20 @@ func (h *Handler) getAutopilot(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                     string     `json:"name"`
-		Description              string     `json:"description"`
-		TriggerKind              string     `json:"trigger_kind"`
-		Enabled                  *bool      `json:"enabled"`
-		CronExpression           string     `json:"cron_expression"`
-		Timezone                 string     `json:"timezone"`
-		PayloadFilterPath        string     `json:"payload_filter_path"`
-		PayloadFilterValue       string     `json:"payload_filter_value"`
-		ProjectID                *uuid.UUID `json:"project_id"`
-		AssigneeType             string     `json:"assignee_type"`
-		AssigneeID               *uuid.UUID `json:"assignee_id"`
-		IssueTitleTemplate       string     `json:"issue_title_template"`
-		IssueDescriptionTemplate string     `json:"issue_description_template"`
+		Name                     string                      `json:"name"`
+		Description              string                      `json:"description"`
+		TriggerKind              string                      `json:"trigger_kind"`
+		Enabled                  *bool                       `json:"enabled"`
+		CronExpression           string                      `json:"cron_expression"`
+		Timezone                 string                      `json:"timezone"`
+		PayloadFilterPath        string                      `json:"payload_filter_path"`
+		PayloadFilterValue       string                      `json:"payload_filter_value"`
+		Conditions               *service.AutopilotConditions `json:"conditions"`
+		ProjectID                *uuid.UUID                  `json:"project_id"`
+		AssigneeType             string                      `json:"assignee_type"`
+		AssigneeID               *uuid.UUID                  `json:"assignee_id"`
+		IssueTitleTemplate       string                      `json:"issue_title_template"`
+		IssueDescriptionTemplate string                      `json:"issue_description_template"`
 	}
 	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
 		return
@@ -99,6 +100,7 @@ func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 		Timezone:                 in.Timezone,
 		PayloadFilterPath:        in.PayloadFilterPath,
 		PayloadFilterValue:       in.PayloadFilterValue,
+		Conditions:               in.Conditions,
 		ProjectID:                in.ProjectID,
 		AssigneeType:             in.AssigneeType,
 		AssigneeID:               in.AssigneeID,
@@ -118,19 +120,20 @@ func (h *Handler) updateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Name                     *string         `json:"name"`
-		Description              *string         `json:"description"`
-		TriggerKind              *string         `json:"trigger_kind"`
-		Enabled                  *bool           `json:"enabled"`
-		CronExpression           *string         `json:"cron_expression"`
-		Timezone                 *string         `json:"timezone"`
-		PayloadFilterPath        *string         `json:"payload_filter_path"`
-		PayloadFilterValue       *string         `json:"payload_filter_value"`
-		ProjectID                json.RawMessage `json:"project_id"`
-		AssigneeType             *string         `json:"assignee_type"`
-		AssigneeID               json.RawMessage `json:"assignee_id"`
-		IssueTitleTemplate       *string         `json:"issue_title_template"`
-		IssueDescriptionTemplate *string         `json:"issue_description_template"`
+		Name                     *string                      `json:"name"`
+		Description              *string                      `json:"description"`
+		TriggerKind              *string                      `json:"trigger_kind"`
+		Enabled                  *bool                        `json:"enabled"`
+		CronExpression           *string                      `json:"cron_expression"`
+		Timezone                 *string                      `json:"timezone"`
+		PayloadFilterPath        *string                      `json:"payload_filter_path"`
+		PayloadFilterValue       *string                      `json:"payload_filter_value"`
+		Conditions               *service.AutopilotConditions `json:"conditions"`
+		ProjectID                json.RawMessage              `json:"project_id"`
+		AssigneeType             *string                      `json:"assignee_type"`
+		AssigneeID               json.RawMessage              `json:"assignee_id"`
+		IssueTitleTemplate       *string                      `json:"issue_title_template"`
+		IssueDescriptionTemplate *string                      `json:"issue_description_template"`
 	}
 	if !h.readCollaborationJSON(w, r, &payload, 128<<10) {
 		return
@@ -144,6 +147,7 @@ func (h *Handler) updateAutopilot(w http.ResponseWriter, r *http.Request) {
 		Timezone:                 payload.Timezone,
 		PayloadFilterPath:        payload.PayloadFilterPath,
 		PayloadFilterValue:       payload.PayloadFilterValue,
+		Conditions:               payload.Conditions,
 		AssigneeType:             payload.AssigneeType,
 		IssueTitleTemplate:       payload.IssueTitleTemplate,
 		IssueDescriptionTemplate: payload.IssueDescriptionTemplate,

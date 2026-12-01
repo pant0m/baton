@@ -347,7 +347,7 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 	}
 	// Verify stored token is encrypted at rest and never exposed in view JSON.
 	rawView, _ := json.Marshal(p3.Channel)
-	if strings.Contains(string(rawView), fakeBotToken) || strings.Contains(string(rawView), "bot_token") {
+	if strings.Contains(string(rawView), fakeBotToken) || strings.Contains(string(rawView), `"bot_token"`) || strings.Contains(string(rawView), `"bot_token_enc"`) {
 		t.Fatalf("channel view leaked token: %s", rawView)
 	}
 	stored, err := q.GetAgentMessagingChannel(t.Context(), db.GetAgentMessagingChannelParams{WorkspaceID: ws, ID: p3.Channel.ID})

@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -15,6 +15,7 @@ import {
   formatMentionMarkdown, groupMentionOptions, UnifiedComposerPopover,
   type MentionEntityType, type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
+import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
 const COMMENT_MENTION_ORDER: readonly MentionEntityType[] = [
   "member", "agent", "squad", "issue", "project", "workflow",
@@ -57,6 +58,8 @@ export function CommentEditor({
   const text = useRef(initial);
   const selection = useRef({ start: initial.length, end: initial.length });
   const restore = useRef(false);
+  const composing = useRef(false);
+  const pendingDictation = useRef<string[]>([]);
   const [files, setFiles] = useState(() => initialDraftFiles(attachments));
   const [preview, setPreview] = useState(false);
   const [invalid, setInvalid] = useState<string>();
@@ -69,6 +72,19 @@ export function CommentEditor({
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
   const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
+  const knownVoiceTerms = useMemo(() => {
+    const names: string[] = [];
+    for (const member of members) names.push(member.name);
+    for (const agent of agents.data?.agents ?? []) {
+      if (!agent.archivedAt) names.push(agent.name);
+    }
+    for (const squad of squads.data?.squads ?? []) {
+      if (!squad.archivedAt) names.push(squad.name);
+    }
+    for (const project of projects.data?.projects ?? []) names.push(project.name);
+    for (const workflow of workflows.data?.workflows ?? []) names.push(workflow.name);
+    return names;
+  }, [members, agents.data?.agents, squads.data?.squads, projects.data?.projects, workflows.data?.workflows]);
   const rawSuggestions: UnifiedMentionOption[] = [];
   if (mention) {
     const term = mention.term.toLowerCase();
@@ -157,6 +173,34 @@ export function CommentEditor({
     textarea.current?.focus();
   }
 
+  function applyVoiceChunk(chunk: string) {
+    const trimmed = chunk.trim();
+    if (!trimmed) return;
+    const at = selection.current;
+    const before = text.current.slice(0, at.start);
+    const needsSpace = before.length > 0 && !/\s$/u.test(before);
+    insert(needsSpace ? ` ${trimmed}` : trimmed, at);
+    textarea.current?.focus();
+  }
+
+  function handleVoiceTranscript(dictated: string) {
+    const trimmed = dictated.trim();
+    if (!trimmed) return;
+    if (composing.current) {
+      pendingDictation.current.push(trimmed);
+      return;
+    }
+    applyVoiceChunk(trimmed);
+  }
+
+  function flushPendingDictation() {
+    if (pendingDictation.current.length === 0) return;
+    const combined = pendingDictation.current.splice(0).join(" ");
+    const endPos = text.current.length;
+    selection.current = { start: endPos, end: endPos };
+    applyVoiceChunk(combined);
+  }
+
   const removeLink = (source: string) => {
     change(text.current.replaceAll(source, ""));
     const caret = Math.min(selection.current.start, text.current.length);
@@ -182,6 +226,14 @@ export function CommentEditor({
   const compactToolbarActions = <>
     {comment === "create" && <span className="hidden min-w-0 truncate text-caption text-muted sm:inline">{t("commentNoteHint")}</span>}
     <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+      {!preview && (
+        <VoiceDictationButton
+          workspaceId={id}
+          knownTerms={knownVoiceTerms}
+          disabled={pending}
+          onTranscript={handleVoiceTranscript}
+        />
+      )}
       {previewBase !== undefined && <Button variant="ghost" size="sm" disabled={pending} onClick={() => {
         setPreview(!preview);
         setMention(undefined);
@@ -207,6 +259,14 @@ export function CommentEditor({
           className={compact ? "min-h-[3.25rem]! max-h-44 resize-y" : undefined}
           value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"
           aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={event => {
+            composing.current = false;
+            text.current = event.currentTarget.value;
+            flushPendingDictation();
+          }}
           onChange={event => {
             change(event.target.value);
             capture(event.target, true);
@@ -263,7 +323,7 @@ export function CommentEditor({
       }} insert={insert} disabled={pending}
         onRemoveStoredAttachment={onRemoveStoredAttachment}
         removeLink={removeLink} />}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" loading={pending} disabled={submitDisabled}>
           {submitLabel}
         </Button>
@@ -271,6 +331,14 @@ export function CommentEditor({
           setPreview(!preview);
           setMention(undefined);
         }}>{t(preview ? "issueEditMarkdown" : "issuePreview")}</Button>}
+        {!preview && (
+          <VoiceDictationButton
+            workspaceId={id}
+            knownTerms={knownVoiceTerms}
+            disabled={pending}
+            onTranscript={handleVoiceTranscript}
+          />
+        )}
         {onCancel && <Button variant="ghost" disabled={pending} onClick={onCancel}>{t("cancel")}</Button>}
       </div>
     </>}

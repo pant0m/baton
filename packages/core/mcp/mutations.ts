@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ApiClient } from "../api/client";
+import type { ApiClient, WriteScope } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { CreateAgentPrivateMCPServerInput, CreateMCPServerInput, UpdateAgentPrivateMCPInput, UpdateMCPServerInput } from "./schema";
@@ -21,6 +21,14 @@ function useMCPServerWrite<TInput, TData>(wsId: string, mutationFn: (input: TInp
   });
 }
 
+export function startMCPOAuth(api: ApiClient, id: string, scope?: WriteScope) {
+  return api.startMCPOAuth(id, scope);
+}
+
+export function disconnectMCPOAuth(api: ApiClient, id: string, scope?: WriteScope) {
+  return api.disconnectMCPOAuth(id, scope);
+}
+
 export function useCreateMCPServerMutation(api: ApiClient, wsId: string) {
   return useMCPServerWrite(wsId, (input: CreateMCPServerInput) => api.createMCPServer(input));
 }
@@ -31,6 +39,14 @@ export function useUpdateMCPServerMutation(api: ApiClient, wsId: string) {
 
 export function useDeleteMCPServerMutation(api: ApiClient, wsId: string) {
   return useMCPServerWrite(wsId, (id: string) => api.deleteMCPServer(id), true);
+}
+
+export function useStartMCPOAuthMutation(api: ApiClient, wsId: string) {
+  return useMCPServerWrite(wsId, (id: string) => api.startMCPOAuth(id, { workspaceId: wsId }), true);
+}
+
+export function useDisconnectMCPOAuthMutation(api: ApiClient, wsId: string) {
+  return useMCPServerWrite(wsId, (id: string) => api.disconnectMCPOAuth(id, { workspaceId: wsId }), true);
 }
 
 function useAgentMCPWrite<TInput extends { agentId: string }, TData>(

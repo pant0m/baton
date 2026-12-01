@@ -1,0 +1,475 @@
+"use client";
+
+import {
+  refreshMessagingChannels,
+  useDeleteMessagingChannelMutation,
+  type MessagingChannel,
+} from "@baton/core";
+import {
+  Badge,
+  Button,
+  Callout,
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogForm,
+  Field,
+  Input,
+  StatusDot,
+} from "@baton/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { formatDateTimeShort, t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+
+export const IM_BOT_PROVIDERS = ["feishu", "wecom", "dingtalk", "telegram", "slack"] as const;
+export type IMBotProvider = (typeof IM_BOT_PROVIDERS)[number];
+
+export function isIMBotProvider(provider: string): provider is IMBotProvider {
+  return (IM_BOT_PROVIDERS as readonly string[]).includes(provider);
+}
+
+export function imProviderLabel(provider: string): string {
+  switch (provider.toLowerCase()) {
+    case "weixin":
+      return t("agentSettingsChannelProviderWeixin");
+    case "feishu":
+      return t("imProviderFeishu");
+    case "wecom":
+      return t("imProviderWecom");
+    case "dingtalk":
+      return t("imProviderDingtalk");
+    case "telegram":
+      return t("imProviderTelegram");
+    case "slack":
+      return t("imProviderSlack");
+    default:
+      return provider;
+  }
+}
+
+function providerMonogram(provider: IMBotProvider): { short: string; className: string } {
+  switch (provider) {
+    case "feishu":
+      return { short: "FS", className: "bg-sky-500/15 text-sky-600 dark:text-sky-400" };
+    case "wecom":
+      return { short: "WC", className: "bg-blue-500/15 text-blue-600 dark:text-blue-400" };
+    case "dingtalk":
+      return { short: "DT", className: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400" };
+    case "telegram":
+      return { short: "TG", className: "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400" };
+    case "slack":
+      return { short: "SL", className: "bg-purple-500/15 text-purple-600 dark:text-purple-400" };
+  }
+}
+
+function channelStatusBadge(channel?: MessagingChannel) {
+  if (!channel || channel.status === "disconnected") {
+    return <Badge tone="neutral">{t("agentSettingsChannelStatusDisconnected")}</Badge>;
+  }
+  if (channel.status === "connected") {
+    return (
+      <Badge tone="success">
+        <StatusDot tone="online" />
+        {t("agentSettingsChannelStatusConnected")}
+      </Badge>
+    );
+  }
+  return <Badge tone="danger">{t("agentSettingsChannelStatusError")}</Badge>;
+}
+
+export function IMChannelConnectDialog({
+  agentId,
+  agentName,
+  provider,
+  channel,
+  open,
+  onClose,
+  onSaved,
+}: {
+  agentId: string;
+  agentName: string;
+  provider: IMBotProvider;
+  channel?: MessagingChannel;
+  open: boolean;
+  onClose: () => void;
+  onSaved?: (channel: MessagingChannel) => void;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const queryClient = useQueryClient();
+
+  const [appId, setAppId] = useState(channel?.appId ?? "");
+  const [botToken, setBotToken] = useState("");
+  const [signingSecret, setSigningSecret] = useState("");
+  const [baseUrl, setBaseUrl] = useState(channel?.baseUrl ?? "");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+
+  if (!open) return null;
+
+  const providerName = imProviderLabel(provider);
+  const hasStoredBotToken = Boolean(channel?.hasBotToken);
+  const hasStoredSigningSecret = Boolean(channel?.hasSigningSecret);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+
+    const trimmedAppId = appId.trim();
+    const trimmedBotToken = botToken.trim();
+    const trimmedSigningSecret = signingSecret.trim();
+    const trimmedBaseUrl = baseUrl.trim();
+
+    if (!hasStoredBotToken && !trimmedBotToken) {
+      setError(t("imChannelCredentialsRequired"));
+      return;
+    }
+
+    setError(undefined);
+    setPending(true);
+    try {
+      // Send secret tokens directly so write-only values never enter TanStack's mutation cache.
+      const saved = await api.upsertAgentMessagingChannel(
+        agentId,
+        provider,
+        {
+          app_id: trimmedAppId,
+          ...(trimmedBotToken ? { bot_token: trimmedBotToken } : {}),
+          ...(trimmedSigningSecret ? { signing_secret: trimmedSigningSecret } : {}),
+          base_url: trimmedBaseUrl,
+        },
+        { workspaceId: workspace.id },
+      );
+      await refreshMessagingChannels(queryClient, workspace.id);
+      onSaved?.(saved);
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title={t("imChannelDialogTitle", { provider: providerName })}
+      busy={pending}
+      onClose={onClose}
+    >
+      <DialogForm noValidate onSubmit={event => { void handleSubmit(event); }}>
+        <DialogBody>
+          <div className="grid min-w-0 gap-4">
+            <p className="text-caption text-muted">
+              {t("imChannelDialogSubtitle", { agentName })}
+            </p>
+            {error && <Callout tone="warning" role="alert">{error}</Callout>}
+
+            <Field label={t("imChannelAppIdLabel")}>
+              {control => (
+                <Input
+                  {...control}
+                  autoFocus
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={pending}
+                  value={appId}
+                  onChange={event => setAppId(event.currentTarget.value)}
+                />
+              )}
+            </Field>
+
+            <Field
+              label={t("imChannelBotTokenLabel")}
+              hint={hasStoredBotToken ? t("imChannelSecretStoredHint") : undefined}
+            >
+              {control => (
+                <Input
+                  {...control}
+                  type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  required={!hasStoredBotToken}
+                  disabled={pending}
+                  value={botToken}
+                  onChange={event => {
+                    setBotToken(event.currentTarget.value);
+                    setError(undefined);
+                  }}
+                />
+              )}
+            </Field>
+
+            <Field
+              label={t("imChannelSigningSecretLabel")}
+              hint={hasStoredSigningSecret ? t("imChannelSecretStoredHint") : undefined}
+            >
+              {control => (
+                <Input
+                  {...control}
+                  type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  disabled={pending}
+                  value={signingSecret}
+                  onChange={event => setSigningSecret(event.currentTarget.value)}
+                />
+              )}
+            </Field>
+
+            <Field label={t("imChannelBaseUrlLabel")}>
+              {control => (
+                <Input
+                  {...control}
+                  spellCheck={false}
+                  autoComplete="off"
+                  disabled={pending}
+                  value={baseUrl}
+                  onChange={event => setBaseUrl(event.currentTarget.value)}
+                />
+              )}
+            </Field>
+
+            {channel?.webhookUrl && (
+              <div className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/40 p-3">
+                <span className="text-caption font-medium text-muted">{t("imChannelWebhookUrlLabel")}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-2 py-1 font-mono text-dense text-ink wrap-anywhere">
+                    {channel.webhookUrl}
+                  </code>
+                  <CopyButton
+                    variant="secondary"
+                    size="sm"
+                    value={channel.webhookUrl}
+                    copyLabel={t("imChannelCopyWebhook")}
+                    copiedLabel={t("imChannelWebhookCopied")}
+                    failedLabel={t("imChannelWebhookCopyFailed")}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="submit" loading={pending}>{t("imChannelSaveSubmit")}</Button>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
+  );
+}
+
+export function AgentIMChannelsSection({
+  agentId,
+  agentName,
+  canManage,
+  channels,
+  embedded = false,
+}: {
+  agentId: string;
+  agentName: string;
+  canManage: boolean;
+  channels: readonly MessagingChannel[];
+  embedded?: boolean;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const queryClient = useQueryClient();
+  const deleteChannel = useDeleteMessagingChannelMutation(api, workspace.id);
+
+  const [editingProvider, setEditingProvider] = useState<IMBotProvider>();
+  const [disconnecting, setDisconnecting] = useState<MessagingChannel>();
+  const [rotatingProvider, setRotatingProvider] = useState<IMBotProvider>();
+  const [actionError, setActionError] = useState<string>();
+
+  const byProvider = new Map<IMBotProvider, MessagingChannel>();
+  for (const ch of channels) {
+    if (isIMBotProvider(ch.provider)) {
+      byProvider.set(ch.provider, ch);
+    }
+  }
+
+  async function handleRotateWebhook(provider: IMBotProvider) {
+    if (!canManage || rotatingProvider) return;
+    setActionError(undefined);
+    setRotatingProvider(provider);
+    try {
+      await api.upsertAgentMessagingChannel(
+        agentId,
+        provider,
+        { rotate_webhook_token: true },
+        { workspaceId: workspace.id },
+      );
+      await refreshMessagingChannels(queryClient, workspace.id);
+    } catch (cause) {
+      setActionError(errorMessage(cause));
+    } finally {
+      setRotatingProvider(undefined);
+    }
+  }
+
+  const editingChannel = editingProvider ? byProvider.get(editingProvider) : undefined;
+  const wrapperClass = embedded
+    ? "grid gap-3 border-t border-divider pt-5"
+    : "grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)";
+
+  return (
+    <section className={wrapperClass}>
+      <div className="grid gap-1">
+        <h2 className={embedded ? "text-body font-semibold text-ink" : "text-heading font-semibold"}>
+          {t("imChannelsSectionTitle")}
+        </h2>
+        <p className="text-caption text-muted">{t("imChannelsSectionIntro")}</p>
+      </div>
+
+      {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
+
+      <div className="grid gap-2.5">
+        {IM_BOT_PROVIDERS.map(provider => {
+          const channel = byProvider.get(provider);
+          const label = imProviderLabel(provider);
+          const monogram = providerMonogram(provider);
+          const isConfigured = Boolean(channel && channel.status !== "disconnected");
+
+          return (
+            <div
+              key={provider}
+              data-im-provider={provider}
+              className="grid gap-2.5 rounded-panel border border-divider bg-surface p-3.5 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={`mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg font-mono text-dense font-semibold ${monogram.className}`}
+                  >
+                    {monogram.short}
+                  </span>
+                  <div className="grid min-w-0 gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-control font-semibold text-ink">{label}</span>
+                      {channelStatusBadge(channel)}
+                      {channel?.hasBotToken && (
+                        <Badge tone="neutral">{t("imChannelBotTokenConfigured")}</Badge>
+                      )}
+                      {channel?.hasSigningSecret && (
+                        <Badge tone="neutral">{t("imChannelSigningSecretConfigured")}</Badge>
+                      )}
+                    </div>
+                    {channel && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted tabular-nums">
+                        {channel.appId && <span>App ID: {channel.appId}</span>}
+                        {channel.lastMessageAt && (
+                          <span>{t("agentSettingsChannelLastMessage", { time: formatDateTimeShort(channel.lastMessageAt) })}</span>
+                        )}
+                      </div>
+                    )}
+                    {channel?.lastError && (
+                      <p className="text-caption text-danger-ink wrap-anywhere">{channel.lastError}</p>
+                    )}
+                  </div>
+                </div>
+
+                {canManage && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      variant={isConfigured ? "secondary" : "primary"}
+                      size="sm"
+                      aria-label={t("imChannelConnectNamed", { provider: label })}
+                      onClick={() => setEditingProvider(provider)}
+                    >
+                      {t(isConfigured ? "imChannelConfigure" : "imChannelConnect")}
+                    </Button>
+                    {channel && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={t("imChannelDisconnectNamed", { provider: label })}
+                        className="text-danger-ink! hover:bg-danger-surface!"
+                        onClick={() => {
+                          deleteChannel.reset();
+                          setDisconnecting(channel);
+                        }}
+                      >
+                        {t("agentSettingsChannelDisconnect")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {channel?.webhookUrl && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-divider/70 pt-2.5">
+                  <span className="text-caption text-muted">{t("imChannelWebhookUrlLabel")}</span>
+                  <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-2 py-0.5 font-mono text-dense text-ink wrap-anywhere">
+                    {channel.webhookUrl}
+                  </code>
+                  <CopyButton
+                    variant="secondary"
+                    size="sm"
+                    value={channel.webhookUrl}
+                    copyLabel={t("imChannelCopyWebhook")}
+                    copiedLabel={t("imChannelWebhookCopied")}
+                    failedLabel={t("imChannelWebhookCopyFailed")}
+                  />
+                  {canManage && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-label={t("imChannelRotateTokenNamed", { provider: label })}
+                      loading={rotatingProvider === provider}
+                      disabled={Boolean(rotatingProvider)}
+                      onClick={() => { void handleRotateWebhook(provider); }}
+                    >
+                      {t("imChannelRotateToken")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {canManage && editingProvider && (
+        <IMChannelConnectDialog
+          key={`${editingProvider}:${editingChannel?.updatedAt ?? "new"}`}
+          agentId={agentId}
+          agentName={agentName}
+          provider={editingProvider}
+          channel={editingChannel}
+          open
+          onClose={() => setEditingProvider(undefined)}
+        />
+      )}
+
+      {canManage && disconnecting && (
+        <ConfirmDialog
+          title={t("agentSettingsChannelDisconnectConfirm")}
+          cancelLabel={t("cancel")}
+          pending={deleteChannel.isPending}
+          error={deleteChannel.isError ? errorMessage(deleteChannel.error) : undefined}
+          onClose={() => {
+            deleteChannel.reset();
+            setDisconnecting(undefined);
+          }}
+          onConfirm={() => {
+            deleteChannel.mutate(disconnecting.id, {
+              onSuccess: () => setDisconnecting(undefined),
+            });
+          }}
+        >
+          <p className="text-muted">
+            {t("agentSettingsChannelDisconnectWarning", {
+              provider: imProviderLabel(disconnecting.provider),
+            })}
+          </p>
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}

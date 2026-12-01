@@ -77,6 +77,8 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventWakeupChanged:           {value: service.WakeupChanged{ID: id, IssueID: &id}},
 		service.EventIssueSubscriberChanged:  {value: service.IssueSubscriberChanged{IssueID: id, UserID: id}},
 		service.EventIssueReadChanged:        {value: id},
+		service.EventMessagingChannelChanged: {value: service.MessagingChannelChanged{ID: id, AgentID: id}},
+		service.EventAutopilotChanged:        {value: id},
 	}
 }
 

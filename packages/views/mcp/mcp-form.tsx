@@ -1,4 +1,11 @@
-import type { AgentPrivateMCPServer, CreateAgentPrivateMCPInput, MCPServer, MCPTransport, UpdateAgentPrivateMCPInput } from "@baton/core";
+import type {
+  AgentPrivateMCPServer,
+  CreateAgentPrivateMCPInput,
+  MCPOAuthConfigInput,
+  MCPServer,
+  MCPTransport,
+  UpdateAgentPrivateMCPInput,
+} from "@baton/core";
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState, type FormEvent } from "react";
 import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
@@ -16,6 +23,10 @@ function configuredKeys(server: MCPServer | AgentPrivateMCPServer | undefined, t
   return keys.map(key => ({ id: `existing:${key}`, key, existing: true }));
 }
 
+function isWorkspaceMCPServer(server: MCPServer | AgentPrivateMCPServer | undefined): server is MCPServer {
+  return Boolean(server && "oauthEnabled" in server);
+}
+
 type MCPSave =
   | { kind: "create"; input: CreateAgentPrivateMCPInput }
   | { kind: "edit"; id: string; input: UpdateAgentPrivateMCPInput };
@@ -27,15 +38,26 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
   onClose: () => void;
 }) {
   const [server] = useState(initialServer);
+  const initialWorkspaceServer = isWorkspaceMCPServer(server) ? server : undefined;
   const [transport, setTransport] = useState<MCPTransport>(parseTransport(server?.transport));
   const [args, setArgs] = useState<{ id: number; value: string }[]>([]);
   const [replaceArgs, setReplaceArgs] = useState(false);
   const [replaceCwd, setReplaceCwd] = useState(false);
   const [rows, setRows] = useState(() => configuredKeys(server, transport));
+
+  const [oauthEnabled, setOauthEnabled] = useState(Boolean(initialWorkspaceServer?.oauthEnabled));
+  const [oauthClientId, setOauthClientId] = useState(initialWorkspaceServer?.oauthClientId ?? "");
+  const [oauthClientSecret, setOauthClientSecret] = useState("");
+  const [oauthAuthUrl, setOauthAuthUrl] = useState(initialWorkspaceServer?.oauthAuthUrl ?? "");
+  const [oauthTokenUrl, setOauthTokenUrl] = useState(initialWorkspaceServer?.oauthTokenUrl ?? "");
+  const [oauthScopes, setOauthScopes] = useState(initialWorkspaceServer?.oauthScopes ?? "");
+
   const nextId = useRef(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const keepsTransport = server?.transport === transport;
+  const isRemote = transport === "http" || transport === "sse";
+  const supportsOAuth = !isPrivate && isRemote;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +67,6 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
     const command = String(form.get("command") ?? "");
     const url = String(form.get("url") ?? "").trim();
     const keys = rows.map(row => row.key.trim());
-    const isRemote = transport === "http" || transport === "sse";
     const keyPattern = isRemote ? /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u : /^[A-Za-z_][A-Za-z0-9_]*$/u;
     if (keys.some(key => !keyPattern.test(key))) {
       setError(t(isRemote ? "mcpHeaderInvalid" : "agentEnvKeyInvalid"));
@@ -55,6 +76,54 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
       setError(t(isRemote ? "mcpHeaderDuplicate" : "agentEnvKeyDuplicate"));
       return;
     }
+
+    let oauthPatch: MCPOAuthConfigInput | undefined;
+    if (supportsOAuth) {
+      const trimmedClientId = oauthClientId.trim();
+      const trimmedClientSecret = oauthClientSecret.trim();
+      const trimmedAuthUrl = oauthAuthUrl.trim();
+      const trimmedTokenUrl = oauthTokenUrl.trim();
+      const trimmedScopes = oauthScopes.trim();
+
+      if (oauthEnabled && (!trimmedClientId || !trimmedAuthUrl || !trimmedTokenUrl)) {
+        setError(t("mcpOAuthValidationRequired"));
+        return;
+      }
+
+      const wasEnabled = Boolean(initialWorkspaceServer?.oauthEnabled);
+      if (server) {
+        if (!oauthEnabled && wasEnabled) {
+          oauthPatch = { enabled: false, client_id: "", auth_url: "", token_url: "" };
+        } else if (oauthEnabled) {
+          const changed = !wasEnabled
+            || trimmedClientId !== (initialWorkspaceServer?.oauthClientId ?? "")
+            || Boolean(trimmedClientSecret)
+            || trimmedAuthUrl !== (initialWorkspaceServer?.oauthAuthUrl ?? "")
+            || trimmedTokenUrl !== (initialWorkspaceServer?.oauthTokenUrl ?? "")
+            || trimmedScopes !== (initialWorkspaceServer?.oauthScopes ?? "");
+          if (changed) {
+            oauthPatch = {
+              enabled: true,
+              client_id: trimmedClientId,
+              ...(trimmedClientSecret ? { client_secret: trimmedClientSecret } : {}),
+              auth_url: trimmedAuthUrl,
+              token_url: trimmedTokenUrl,
+              scopes: trimmedScopes,
+            };
+          }
+        }
+      } else if (oauthEnabled) {
+        oauthPatch = {
+          enabled: true,
+          client_id: trimmedClientId,
+          ...(trimmedClientSecret ? { client_secret: trimmedClientSecret } : {}),
+          auth_url: trimmedAuthUrl,
+          token_url: trimmedTokenUrl,
+          ...(trimmedScopes ? { scopes: trimmedScopes } : {}),
+        };
+      }
+    }
+
     const patch = Object.fromEntries(rows.flatMap((row, index) =>
       row.value === undefined ? [] : [[keys[index], row.value] as const]));
     const values = Object.keys(patch).length ? patch : undefined;
@@ -77,13 +146,15 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
           description: fields.description !== server.description.replace(/\r\n?/g, "\n") ? fields.description : undefined,
           enabled: fields.enabled !== initialEnabled ? fields.enabled : undefined,
           transport: !keepsTransport ? transport : undefined,
-          ...(isRemote ? { url: url || undefined, headers: values } : { command: command || undefined, ...stdio }),
+          ...(isRemote
+            ? { url: url || undefined, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
+            : { command: command || undefined, ...stdio }),
         } });
       } else {
         await save({ kind: "create", input: transport === "http"
-          ? { ...fields, transport: "http", url, headers: values }
+          ? { ...fields, transport: "http", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
           : transport === "sse"
-            ? { ...fields, transport: "sse", url, headers: values }
+            ? { ...fields, transport: "sse", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
             : { ...fields, transport: "stdio", command, ...stdio } });
       }
       onClose();
@@ -154,8 +225,91 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
               {control => <Input {...control} key="url" name="url" type="password" autoComplete="new-password" required={!keepsTransport} />}
             </Field>
           )}
-          <AgentEnvFields rows={rows} change={setRows} headers={transport === "http" || transport === "sse"}
+          <AgentEnvFields rows={rows} change={setRows} headers={isRemote}
             add={() => setRows([...rows, { id: `new:${nextId.current++}`, key: "", existing: false, value: "" }])} />
+          {supportsOAuth && (
+            <fieldset className="grid min-w-0 gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3.5">
+              <legend className="px-1 text-caption font-semibold text-ink">{t("mcpOAuthSectionTitle")}</legend>
+              <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                <Checkbox
+                  checked={oauthEnabled}
+                  onChange={event => {
+                    setOauthEnabled(event.currentTarget.checked);
+                    setError(undefined);
+                  }}
+                />
+                <span>{t("mcpOAuthEnable")}</span>
+              </label>
+              {oauthEnabled && (
+                <div className="grid gap-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label={t("mcpOAuthClientId")}>
+                      {control => (
+                        <Input
+                          {...control}
+                          required
+                          spellCheck={false}
+                          autoComplete="off"
+                          value={oauthClientId}
+                          onChange={event => setOauthClientId(event.currentTarget.value)}
+                        />
+                      )}
+                    </Field>
+                    <Field
+                      label={t("mcpOAuthClientSecret")}
+                      hint={initialWorkspaceServer?.oauthEnabled ? t("mcpKeepStored") : undefined}
+                    >
+                      {control => (
+                        <Input
+                          {...control}
+                          type="password"
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          value={oauthClientSecret}
+                          onChange={event => setOauthClientSecret(event.currentTarget.value)}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <Field label={t("mcpOAuthAuthUrl")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        required
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={oauthAuthUrl}
+                        onChange={event => setOauthAuthUrl(event.currentTarget.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label={t("mcpOAuthTokenUrl")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        required
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={oauthTokenUrl}
+                        onChange={event => setOauthTokenUrl(event.currentTarget.value)}
+                      />
+                    )}
+                  </Field>
+                  <Field label={t("mcpOAuthScopes")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={oauthScopes}
+                        onChange={event => setOauthScopes(event.currentTarget.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )}
+            </fieldset>
+          )}
           {isPrivate && <label className="flex items-center gap-2">
             <Checkbox name="enabled" defaultChecked={server && "enabled" in server ? server.enabled : true} />
             {t("bindingEnabled")}

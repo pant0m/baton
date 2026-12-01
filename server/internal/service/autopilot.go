@@ -35,14 +35,25 @@ var (
 	templateTokenPattern       = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
 )
 
+type autopilotExecutionKey struct{}
+
+func withAutopilotExecution(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autopilotExecutionKey{}, true)
+}
+
+func isAutopilotExecution(ctx context.Context) bool {
+	active, _ := ctx.Value(autopilotExecutionKey{}).(bool)
+	return active
+}
+
 type CronSchedule struct {
-	minutes    [60]bool
-	hours      [24]bool
-	dom        [32]bool
-	months     [13]bool
-	dow        [7]bool
-	domWild    bool
-	dowWild    bool
+	minutes [60]bool
+	hours   [24]bool
+	dom     [32]bool
+	months  [13]bool
+	dow     [7]bool
+	domWild bool
+	dowWild bool
 }
 
 func parseCronField(field string, minVal, maxVal int, isDOW bool) ([]bool, bool, error) {
@@ -230,30 +241,49 @@ func PreviewCron(expr, tz string, now time.Time, count int) CronPreviewResult {
 	return CronPreviewResult{Valid: true, NextRuns: runs, Error: ""}
 }
 
+type AutopilotStatusTrigger struct {
+	Enabled       bool   `json:"enabled"`
+	FromStatusKey string `json:"from_status_key,omitempty"`
+	ToStatusKey   string `json:"to_status_key"`
+}
+
+type AutopilotCommentTrigger struct {
+	Enabled bool   `json:"enabled"`
+	Phrase  string `json:"phrase"`
+}
+
+type AutopilotConditions struct {
+	EnableSchedule bool                     `json:"enable_schedule"`
+	EnableWebhook  bool                     `json:"enable_webhook"`
+	StatusTrigger  *AutopilotStatusTrigger  `json:"status_trigger,omitempty"`
+	CommentTrigger *AutopilotCommentTrigger `json:"comment_trigger,omitempty"`
+}
+
 type AutopilotView struct {
-	ID                       uuid.UUID  `json:"id"`
-	WorkspaceID              uuid.UUID  `json:"workspace_id"`
-	Name                     string     `json:"name"`
-	Description              string     `json:"description"`
-	TriggerKind              string     `json:"trigger_kind"`
-	Enabled                  bool       `json:"enabled"`
-	CronExpression           string     `json:"cron_expression"`
-	Timezone                 string     `json:"timezone"`
-	WebhookToken             string     `json:"webhook_token,omitempty"`
-	WebhookPath              string     `json:"webhook_path,omitempty"`
-	PayloadFilterPath        string     `json:"payload_filter_path"`
-	PayloadFilterValue       string     `json:"payload_filter_value"`
-	ProjectID                *uuid.UUID `json:"project_id"`
-	AssigneeType             string     `json:"assignee_type"`
-	AssigneeID               *uuid.UUID `json:"assignee_id"`
-	IssueTitleTemplate       string     `json:"issue_title_template"`
-	IssueDescriptionTemplate string     `json:"issue_description_template"`
-	LastRunAt                *time.Time `json:"last_run_at"`
-	NextRunAt                *time.Time `json:"next_run_at"`
-	RunCount                 int32      `json:"run_count"`
-	CreatedBy                uuid.UUID  `json:"created_by"`
-	CreatedAt                time.Time  `json:"created_at"`
-	UpdatedAt                time.Time  `json:"updated_at"`
+	ID                       uuid.UUID           `json:"id"`
+	WorkspaceID              uuid.UUID           `json:"workspace_id"`
+	Name                     string              `json:"name"`
+	Description              string              `json:"description"`
+	TriggerKind              string              `json:"trigger_kind"`
+	Enabled                  bool                `json:"enabled"`
+	CronExpression           string              `json:"cron_expression"`
+	Timezone                 string              `json:"timezone"`
+	WebhookToken             string              `json:"webhook_token,omitempty"`
+	WebhookPath              string              `json:"webhook_path,omitempty"`
+	PayloadFilterPath        string              `json:"payload_filter_path"`
+	PayloadFilterValue       string              `json:"payload_filter_value"`
+	Conditions               AutopilotConditions `json:"conditions"`
+	ProjectID                *uuid.UUID          `json:"project_id"`
+	AssigneeType             string              `json:"assignee_type"`
+	AssigneeID               *uuid.UUID          `json:"assignee_id"`
+	IssueTitleTemplate       string              `json:"issue_title_template"`
+	IssueDescriptionTemplate string              `json:"issue_description_template"`
+	LastRunAt                *time.Time          `json:"last_run_at"`
+	NextRunAt                *time.Time          `json:"next_run_at"`
+	RunCount                 int32               `json:"run_count"`
+	CreatedBy                uuid.UUID           `json:"created_by"`
+	CreatedAt                time.Time           `json:"created_at"`
+	UpdatedAt                time.Time           `json:"updated_at"`
 }
 
 type AutopilotRunView struct {
@@ -261,9 +291,12 @@ type AutopilotRunView struct {
 	WorkspaceID     uuid.UUID  `json:"workspace_id"`
 	AutopilotID     uuid.UUID  `json:"autopilot_id"`
 	Source          string     `json:"source"`
+	TriggerSource   string     `json:"trigger_source"`
 	Status          string     `json:"status"`
 	IssueID         *uuid.UUID `json:"issue_id"`
 	IssueIdentifier string     `json:"issue_identifier"`
+	SourceIssueID   *uuid.UUID `json:"source_issue_id"`
+	SourceCommentID *uuid.UUID `json:"source_comment_id"`
 	ErrorMessage    string     `json:"error_message"`
 	CreatedAt       time.Time  `json:"created_at"`
 }
@@ -277,6 +310,7 @@ type CreateAutopilotInput struct {
 	Timezone                 string
 	PayloadFilterPath        string
 	PayloadFilterValue       string
+	Conditions               *AutopilotConditions
 	ProjectID                *uuid.UUID
 	AssigneeType             string
 	AssigneeID               *uuid.UUID
@@ -293,6 +327,7 @@ type UpdateAutopilotInput struct {
 	Timezone                 *string
 	PayloadFilterPath        *string
 	PayloadFilterValue       *string
+	Conditions               *AutopilotConditions
 	ProjectID                *pgtype.UUID
 	AssigneeType             *string
 	AssigneeID               *pgtype.UUID
@@ -301,6 +336,7 @@ type UpdateAutopilotInput struct {
 }
 
 type AutopilotService struct {
+	eventSource
 	pool          *pgxpool.Pool
 	q             *db.Queries
 	issues        *IssueService
@@ -322,7 +358,7 @@ func NewAutopilotService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &AutopilotService{
+	s := &AutopilotService{
 		pool:          pool,
 		q:             q,
 		issues:        issues,
@@ -331,6 +367,10 @@ func NewAutopilotService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService
 		TickInterval:  defaultAutopilotTickInterval,
 		CatchUpWindow: defaultAutopilotCatchUpWindow,
 	}
+	if issues != nil {
+		issues.Autopilots = s
+	}
+	return s
 }
 
 func (s *AutopilotService) Start(ctx context.Context) <-chan struct{} {
@@ -382,6 +422,20 @@ func (s *AutopilotService) Close() {
 	s.wg.Wait()
 }
 
+func decodeAutopilotConditions(row db.Autopilot) AutopilotConditions {
+	var conds AutopilotConditions
+	if len(row.Conditions) > 0 {
+		_ = json.Unmarshal(row.Conditions, &conds)
+	}
+	switch row.TriggerKind {
+	case "schedule":
+		conds.EnableSchedule = true
+	case "webhook":
+		conds.EnableWebhook = true
+	}
+	return conds
+}
+
 func toAutopilotView(row db.Autopilot) AutopilotView {
 	webhookPath := ""
 	if row.WebhookToken != "" {
@@ -400,6 +454,7 @@ func toAutopilotView(row db.Autopilot) AutopilotView {
 		WebhookPath:              webhookPath,
 		PayloadFilterPath:        row.PayloadFilterPath,
 		PayloadFilterValue:       row.PayloadFilterValue,
+		Conditions:               decodeAutopilotConditions(row),
 		ProjectID:                pgconv.PtrUUID(row.ProjectID),
 		AssigneeType:             row.AssigneeType,
 		AssigneeID:               pgconv.PtrUUID(row.AssigneeID),
@@ -415,14 +470,21 @@ func toAutopilotView(row db.Autopilot) AutopilotView {
 }
 
 func toAutopilotRunView(row db.AutopilotRun) AutopilotRunView {
+	triggerSource := row.TriggerSource
+	if triggerSource == "" {
+		triggerSource = row.Source
+	}
 	return AutopilotRunView{
 		ID:              row.ID,
 		WorkspaceID:     row.WorkspaceID,
 		AutopilotID:     row.AutopilotID,
 		Source:          row.Source,
+		TriggerSource:   triggerSource,
 		Status:          row.Status,
 		IssueID:         pgconv.PtrUUID(row.IssueID),
 		IssueIdentifier: row.IssueIdentifier,
+		SourceIssueID:   pgconv.PtrUUID(row.SourceIssueID),
+		SourceCommentID: pgconv.PtrUUID(row.SourceCommentID),
 		ErrorMessage:    row.ErrorMessage,
 		CreatedAt:       row.CreatedAt,
 	}
@@ -442,6 +504,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 	name, desc, triggerKind string,
 	enabled bool,
 	cronExpr, tz, filterPath, filterVal string,
+	inConds AutopilotConditions,
 	projectID pgtype.UUID,
 	assigneeType string,
 	assigneeID pgtype.UUID,
@@ -449,6 +512,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 	existingToken string,
 ) (
 	cleanName, cleanDesc, cleanTrigger, cleanCron, cleanTZ, cleanToken, cleanFilterPath, cleanFilterVal, cleanAssigneeType, cleanTitleTpl, cleanDescTpl string,
+	condBytes []byte,
 	nextRun pgtype.Timestamptz,
 	err error,
 ) {
@@ -462,10 +526,47 @@ func (s *AutopilotService) validateAutopilotConfig(
 	}
 	cleanDesc = strings.TrimSpace(desc)
 	cleanTrigger = strings.TrimSpace(triggerKind)
-	if cleanTrigger != "schedule" && cleanTrigger != "webhook" {
-		err = ErrValidation{Field: "trigger_kind", Message: "trigger_kind must be schedule or webhook"}
+	switch cleanTrigger {
+	case "schedule", "webhook", "issue_status", "comment_phrase", "multi":
+	default:
+		err = ErrValidation{Field: "trigger_kind", Message: "trigger_kind must be schedule, webhook, issue_status, comment_phrase or multi"}
 		return
 	}
+
+	conds := inConds
+	switch cleanTrigger {
+	case "schedule":
+		conds.EnableSchedule = true
+	case "webhook":
+		conds.EnableWebhook = true
+	case "issue_status":
+		if conds.StatusTrigger == nil {
+			err = ErrValidation{Field: "conditions", Message: "status_trigger is required when trigger_kind is issue_status"}
+			return
+		}
+		st := *conds.StatusTrigger
+		st.Enabled = true
+		conds.StatusTrigger = &st
+	case "comment_phrase":
+		if conds.CommentTrigger == nil {
+			err = ErrValidation{Field: "conditions", Message: "comment_trigger is required when trigger_kind is comment_phrase"}
+			return
+		}
+		ct := *conds.CommentTrigger
+		ct.Enabled = true
+		conds.CommentTrigger = &ct
+	}
+
+	scheduleActive := cleanTrigger == "schedule" || (cleanTrigger == "multi" && conds.EnableSchedule)
+	webhookActive := cleanTrigger == "webhook" || (cleanTrigger == "multi" && conds.EnableWebhook)
+	statusActive := (cleanTrigger == "issue_status" || cleanTrigger == "multi") && conds.StatusTrigger != nil && conds.StatusTrigger.Enabled
+	commentActive := (cleanTrigger == "comment_phrase" || cleanTrigger == "multi") && conds.CommentTrigger != nil && conds.CommentTrigger.Enabled
+
+	if cleanTrigger == "multi" && !scheduleActive && !webhookActive && !statusActive && !commentActive {
+		err = ErrValidation{Field: "conditions", Message: "multi trigger_kind requires at least one enabled trigger condition"}
+		return
+	}
+
 	cleanTZ = strings.TrimSpace(tz)
 	if cleanTZ == "" {
 		cleanTZ = "UTC"
@@ -477,7 +578,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 	}
 	cleanCron = strings.TrimSpace(cronExpr)
 	cleanToken = existingToken
-	if cleanTrigger == "schedule" {
+	if scheduleActive {
 		sched, parseErr := ParseCron(cleanCron)
 		if parseErr != nil {
 			err = ErrValidation{Field: "cron_expression", Message: parseErr.Error()}
@@ -491,14 +592,64 @@ func (s *AutopilotService) validateAutopilotConfig(
 			}
 			nextRun = pgconv.Timestamptz(next.UTC())
 		}
-	} else {
-		if cleanToken == "" {
-			cleanToken, err = newAutopilotWebhookToken()
-			if err != nil {
+	}
+	if webhookActive && cleanToken == "" {
+		cleanToken, err = newAutopilotWebhookToken()
+		if err != nil {
+			return
+		}
+	}
+
+	if conds.StatusTrigger != nil {
+		st := *conds.StatusTrigger
+		st.FromStatusKey = strings.TrimSpace(st.FromStatusKey)
+		st.ToStatusKey = strings.TrimSpace(st.ToStatusKey)
+		if st.Enabled {
+			if st.ToStatusKey == "" || len(st.ToStatusKey) > 64 || strings.ContainsRune(st.ToStatusKey, 0) {
+				err = ErrValidation{Field: "conditions", Message: "status_trigger.to_status_key is required"}
+				return
+			}
+			if _, stErr := s.q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.ToStatusKey}); stErr != nil {
+				if errors.Is(stErr, pgx.ErrNoRows) {
+					err = ErrValidation{Field: "conditions", Message: "status_trigger.to_status_key must be an active workspace status"}
+					return
+				}
+				err = fmt.Errorf("validate autopilot to_status_key: %w", stErr)
+				return
+			}
+			if st.FromStatusKey != "" {
+				if _, stErr := s.q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.FromStatusKey}); stErr != nil {
+					if errors.Is(stErr, pgx.ErrNoRows) {
+						err = ErrValidation{Field: "conditions", Message: "status_trigger.from_status_key must be an active workspace status"}
+						return
+					}
+					err = fmt.Errorf("validate autopilot from_status_key: %w", stErr)
+					return
+				}
+			}
+		}
+		conds.StatusTrigger = &st
+	}
+
+	if conds.CommentTrigger != nil {
+		ct := *conds.CommentTrigger
+		ct.Phrase = strings.TrimSpace(ct.Phrase)
+		if ct.Enabled {
+			rc := utf8.RuneCountInString(ct.Phrase)
+			if rc < 3 || rc > 200 || strings.ContainsRune(ct.Phrase, 0) {
+				err = ErrValidation{Field: "conditions", Message: "comment_trigger.phrase must be between 3 and 200 characters"}
 				return
 			}
 		}
+		conds.CommentTrigger = &ct
 	}
+
+	condBytes, err = json.Marshal(conds)
+	if err != nil {
+		err = fmt.Errorf("encode autopilot conditions: %w", err)
+		return
+	}
+
 	cleanFilterPath = strings.TrimSpace(filterPath)
 	cleanFilterVal = strings.TrimSpace(filterVal)
 	if len(cleanFilterPath) > 256 || strings.ContainsRune(cleanFilterPath, 0) {
@@ -591,12 +742,16 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
+	var inConds AutopilotConditions
+	if in.Conditions != nil {
+		inConds = *in.Conditions
+	}
 	projID := pgconv.UUIDPtr(in.ProjectID)
 	assigneeID := pgconv.UUIDPtr(in.AssigneeID)
-	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, nextRun, err := s.validateAutopilotConfig(
+	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
 		ctx, wsID, in.Name, in.Description, in.TriggerKind, enabled,
 		in.CronExpression, in.Timezone, in.PayloadFilterPath, in.PayloadFilterValue,
-		projID, in.AssigneeType, assigneeID, in.IssueTitleTemplate, in.IssueDescriptionTemplate, "",
+		inConds, projID, in.AssigneeType, assigneeID, in.IssueTitleTemplate, in.IssueDescriptionTemplate, "",
 	)
 	if err != nil {
 		return AutopilotView{}, err
@@ -612,6 +767,7 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 		WebhookToken:             token,
 		PayloadFilterPath:        filterPath,
 		PayloadFilterValue:       filterVal,
+		Conditions:               condBytes,
 		ProjectID:                projID,
 		AssigneeType:             assigneeType,
 		AssigneeID:               assigneeID,
@@ -624,6 +780,7 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	if err != nil {
 		return AutopilotView{}, fmt.Errorf("create autopilot: %w", err)
 	}
+	s.publish(wsID, Actor{Type: ActorMember, ID: actorID}, EventAutopilotChanged, row.ID)
 	return toAutopilotView(row), nil
 }
 
@@ -638,6 +795,7 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	name, desc, triggerKind, enabled := cur.Name, cur.Description, cur.TriggerKind, cur.Enabled
 	cronExpr, tz := cur.CronExpression, cur.Timezone
 	filterPath, filterVal := cur.PayloadFilterPath, cur.PayloadFilterValue
+	conds := decodeAutopilotConditions(cur)
 	projID, assigneeType, assigneeID := cur.ProjectID, cur.AssigneeType, cur.AssigneeID
 	titleTpl, descTpl := cur.IssueTitleTemplate, cur.IssueDescriptionTemplate
 
@@ -665,6 +823,9 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	if in.PayloadFilterValue != nil {
 		filterVal = *in.PayloadFilterValue
 	}
+	if in.Conditions != nil {
+		conds = *in.Conditions
+	}
 	if in.ProjectID != nil {
 		projID = *in.ProjectID
 	}
@@ -681,10 +842,10 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 		descTpl = *in.IssueDescriptionTemplate
 	}
 
-	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, nextRun, err := s.validateAutopilotConfig(
+	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
 		ctx, wsID, name, desc, triggerKind, enabled,
 		cronExpr, tz, filterPath, filterVal,
-		projID, assigneeType, assigneeID, titleTpl, descTpl, cur.WebhookToken,
+		conds, projID, assigneeType, assigneeID, titleTpl, descTpl, cur.WebhookToken,
 	)
 	if err != nil {
 		return AutopilotView{}, err
@@ -699,6 +860,7 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 		WebhookToken:             token,
 		PayloadFilterPath:        filterPath,
 		PayloadFilterValue:       filterVal,
+		Conditions:               condBytes,
 		ProjectID:                projID,
 		AssigneeType:             assigneeType,
 		AssigneeID:               assigneeID,
@@ -715,11 +877,12 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	if err != nil {
 		return AutopilotView{}, fmt.Errorf("update autopilot: %w", err)
 	}
+	s.publishByContext(ctx, wsID, EventAutopilotChanged, updated.ID)
 	return toAutopilotView(updated), nil
 }
 
 func (s *AutopilotService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		affected, err := q.DeleteAutopilot(ctx, db.DeleteAutopilotParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
@@ -730,6 +893,10 @@ func (s *AutopilotService) Delete(ctx context.Context, wsID, id uuid.UUID) error
 		}
 		return q.DeleteAutopilotRuns(ctx, db.DeleteAutopilotRunsParams{WorkspaceID: wsID, AutopilotID: id})
 	})
+	if err == nil {
+		s.publishByContext(ctx, wsID, EventAutopilotChanged, id)
+	}
+	return err
 }
 
 func (s *AutopilotService) ListRuns(ctx context.Context, wsID, autopilotID uuid.UUID, limit int32) ([]AutopilotRunView, error) {
@@ -768,7 +935,20 @@ func (s *AutopilotService) TriggerManual(ctx context.Context, wsID, id uuid.UUID
 	if err != nil {
 		return AutopilotRunView{}, fmt.Errorf("get autopilot for trigger: %w", err)
 	}
-	return s.executeAutopilot(ctx, ap, "manual", payload)
+	return s.executeAutopilotWithProvenance(ctx, ap, "manual", payload, nil, nil)
+}
+
+func autopilotWebhookAllowed(ap db.Autopilot) bool {
+	if !ap.Enabled {
+		return false
+	}
+	if ap.TriggerKind == "webhook" {
+		return true
+	}
+	if ap.TriggerKind == "multi" {
+		return decodeAutopilotConditions(ap).EnableWebhook
+	}
+	return false
 }
 
 func (s *AutopilotService) TriggerWebhook(ctx context.Context, token string, payload map[string]any) (AutopilotRunView, error) {
@@ -777,7 +957,7 @@ func (s *AutopilotService) TriggerWebhook(ctx context.Context, token string, pay
 		return AutopilotRunView{}, ErrAutopilotWebhookInvalid
 	}
 	ap, err := s.q.GetAutopilotByWebhookToken(ctx, token)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!ap.Enabled || ap.TriggerKind != "webhook")) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !autopilotWebhookAllowed(ap)) {
 		return AutopilotRunView{}, ErrAutopilotWebhookInvalid
 	}
 	if err != nil {
@@ -787,19 +967,155 @@ func (s *AutopilotService) TriggerWebhook(ctx context.Context, token string, pay
 		val, found := extractPayloadPath(payload, ap.PayloadFilterPath)
 		if !found || val != ap.PayloadFilterValue {
 			runRow, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
-				WorkspaceID: ap.WorkspaceID,
-				AutopilotID: ap.ID,
-				Source:      "webhook",
-				Status:      "skipped",
-				CreatedAt:   s.now(),
+				WorkspaceID:   ap.WorkspaceID,
+				AutopilotID:   ap.ID,
+				Source:        "webhook",
+				TriggerSource: "webhook",
+				Status:        "skipped",
+				CreatedAt:     s.now(),
 			})
 			if recErr != nil {
 				return AutopilotRunView{}, fmt.Errorf("record skipped autopilot webhook run: %w", recErr)
 			}
+			s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
 			return toAutopilotRunView(runRow), nil
 		}
 	}
-	return s.executeAutopilot(ctx, ap, "webhook", payload)
+	return s.executeAutopilotWithProvenance(ctx, ap, "webhook", payload, nil, nil)
+}
+
+func shouldEvaluateAutopilotEvent(ctx context.Context, actor Actor) bool {
+	if isAutopilotExecution(ctx) {
+		return false
+	}
+	if _, fromRun := RunPrincipalFrom(ctx); fromRun {
+		return false
+	}
+	return actor.Type == ActorMember && actor.ID != uuid.Nil
+}
+
+// OnIssueStatusChanged evaluates enabled status-triggered autopilots when a human
+// member transitions an issue's status, skipping any autopilot whose target
+// assignee already had a run queued by workflow handoff.
+func (s *AutopilotService) OnIssueStatusChanged(
+	ctx context.Context,
+	wsID uuid.UUID,
+	actor Actor,
+	fromStatus string,
+	issue Issue,
+	handoffActor *Actor,
+	queuedRuns []db.Run,
+) {
+	if !shouldEvaluateAutopilotEvent(ctx, actor) || fromStatus == issue.StatusKey {
+		return
+	}
+	list, err := s.q.ListEnabledEventAutopilots(ctx, wsID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "list event autopilots for status change", "workspace_id", wsID, "error", err)
+		return
+	}
+	payload := map[string]any{
+		"from_status_key": fromStatus,
+		"to_status_key":   issue.StatusKey,
+		"issue": map[string]any{
+			"id":         issue.ID.String(),
+			"identifier": issue.Identifier,
+			"title":      issue.Title,
+			"status_key": issue.StatusKey,
+		},
+	}
+	for _, ap := range list {
+		conds := decodeAutopilotConditions(ap)
+		if conds.StatusTrigger == nil || !conds.StatusTrigger.Enabled {
+			continue
+		}
+		if ap.TriggerKind != "issue_status" && ap.TriggerKind != "multi" {
+			continue
+		}
+		if ap.ProjectID.Valid && (!issue.ProjectID.Valid || issue.ProjectID.Bytes != ap.ProjectID.Bytes) {
+			continue
+		}
+		if conds.StatusTrigger.ToStatusKey != issue.StatusKey {
+			continue
+		}
+		if conds.StatusTrigger.FromStatusKey != "" && conds.StatusTrigger.FromStatusKey != fromStatus {
+			continue
+		}
+		if ap.AssigneeID.Valid && handoffAlreadyQueuedForAssignee(ap.AssigneeID.Bytes, handoffActor, queuedRuns) {
+			continue
+		}
+		sourceIssueID := issue.ID
+		if _, execErr := s.executeAutopilotWithProvenance(ctx, ap, "status_change", payload, &sourceIssueID, nil); execErr != nil {
+			s.logger.WarnContext(ctx, "execute status_change autopilot", "autopilot_id", ap.ID, "error", execErr)
+		}
+	}
+}
+
+func handoffAlreadyQueuedForAssignee(targetAssigneeID uuid.UUID, handoffActor *Actor, queuedRuns []db.Run) bool {
+	if handoffActor != nil && handoffActor.ID == targetAssigneeID {
+		return true
+	}
+	for _, r := range queuedRuns {
+		if r.AgentID == targetAssigneeID || (r.SquadID.Valid && r.SquadID.Bytes == targetAssigneeID) {
+			return true
+		}
+	}
+	return false
+}
+
+// OnCommentCreated evaluates enabled comment-phrase autopilots when a human
+// member posts an issue comment matching the configured phrase.
+func (s *AutopilotService) OnCommentCreated(
+	ctx context.Context,
+	wsID uuid.UUID,
+	actor Actor,
+	issuePrefix string,
+	issue db.Issue,
+	comment Comment,
+) {
+	if !shouldEvaluateAutopilotEvent(ctx, actor) || comment.DeletedAt.Valid || comment.IsNote {
+		return
+	}
+	list, err := s.q.ListEnabledEventAutopilots(ctx, wsID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "list event autopilots for comment", "workspace_id", wsID, "error", err)
+		return
+	}
+	bodyLower := strings.ToLower(comment.Body)
+	identifier := FormatIssueIdentifier(issuePrefix, issue.Number)
+	payload := map[string]any{
+		"issue": map[string]any{
+			"id":         issue.ID.String(),
+			"identifier": identifier,
+			"title":      issue.Title,
+			"status_key": issue.StatusKey,
+		},
+		"comment": map[string]any{
+			"id":   comment.ID.String(),
+			"body": comment.Body,
+		},
+	}
+	for _, ap := range list {
+		conds := decodeAutopilotConditions(ap)
+		if conds.CommentTrigger == nil || !conds.CommentTrigger.Enabled {
+			continue
+		}
+		if ap.TriggerKind != "comment_phrase" && ap.TriggerKind != "multi" {
+			continue
+		}
+		if ap.ProjectID.Valid && (!issue.ProjectID.Valid || issue.ProjectID.Bytes != ap.ProjectID.Bytes) {
+			continue
+		}
+		phrase := strings.ToLower(strings.TrimSpace(conds.CommentTrigger.Phrase))
+		if phrase == "" || !strings.Contains(bodyLower, phrase) {
+			continue
+		}
+		sourceIssueID := issue.ID
+		sourceCommentID := comment.ID
+		if _, execErr := s.executeAutopilotWithProvenance(ctx, ap, "comment_phrase", payload, &sourceIssueID, &sourceCommentID); execErr != nil {
+			s.logger.WarnContext(ctx, "execute comment_phrase autopilot", "autopilot_id", ap.ID, "error", execErr)
+		}
+	}
 }
 
 func extractPayloadPath(payload map[string]any, dotPath string) (string, bool) {
@@ -871,12 +1187,22 @@ func renderAutopilotTemplate(tpl string, ap db.Autopilot, now time.Time, payload
 			}
 			return ""
 		default:
+			if val, ok := extractPayloadPath(payload, key); ok {
+				return val
+			}
 			return ""
 		}
 	})
 }
 
-func (s *AutopilotService) executeAutopilot(ctx context.Context, ap db.Autopilot, source string, payload map[string]any) (AutopilotRunView, error) {
+func (s *AutopilotService) executeAutopilotWithProvenance(
+	ctx context.Context,
+	ap db.Autopilot,
+	triggerSource string,
+	payload map[string]any,
+	sourceIssueID *uuid.UUID,
+	sourceCommentID *uuid.UUID,
+) (AutopilotRunView, error) {
 	now := s.now()
 	title := strings.TrimSpace(renderAutopilotTemplate(ap.IssueTitleTemplate, ap, now, payload))
 	if title == "" {
@@ -904,21 +1230,25 @@ func (s *AutopilotService) executeAutopilot(ctx context.Context, ap db.Autopilot
 		in.Assignee = &Actor{Type: ap.AssigneeType, ID: ap.AssigneeID.Bytes}
 	}
 
-	actorCtx := WithMemberActor(ctx, ap.CreatedBy)
+	actorCtx := withAutopilotExecution(WithMemberActor(ctx, ap.CreatedBy))
 	created, createErr := s.issues.Create(actorCtx, ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, in)
 	if createErr != nil {
 		errMsg := truncateInboxText(createErr.Error(), 500)
 		runRow, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
-			WorkspaceID:  ap.WorkspaceID,
-			AutopilotID:  ap.ID,
-			Source:       source,
-			Status:       "failed",
-			ErrorMessage: errMsg,
-			CreatedAt:    now,
+			WorkspaceID:     ap.WorkspaceID,
+			AutopilotID:     ap.ID,
+			Source:          triggerSource,
+			TriggerSource:   triggerSource,
+			Status:          "failed",
+			SourceIssueID:   pgconv.UUIDPtr(sourceIssueID),
+			SourceCommentID: pgconv.UUIDPtr(sourceCommentID),
+			ErrorMessage:    errMsg,
+			CreatedAt:       now,
 		})
 		if recErr != nil {
 			return AutopilotRunView{}, fmt.Errorf("record failed autopilot run: %w", recErr)
 		}
+		s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
 		return toAutopilotRunView(runRow), nil
 	}
 	_ = s.q.RecordAutopilotExecution(ctx, db.RecordAutopilotExecutionParams{
@@ -930,15 +1260,19 @@ func (s *AutopilotService) executeAutopilot(ctx context.Context, ap db.Autopilot
 	runRow, err := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
 		WorkspaceID:     ap.WorkspaceID,
 		AutopilotID:     ap.ID,
-		Source:          source,
+		Source:          triggerSource,
+		TriggerSource:   triggerSource,
 		Status:          "completed",
 		IssueID:         pgconv.UUID(created.ID),
 		IssueIdentifier: created.Identifier,
+		SourceIssueID:   pgconv.UUIDPtr(sourceIssueID),
+		SourceCommentID: pgconv.UUIDPtr(sourceCommentID),
 		CreatedAt:       now,
 	})
 	if err != nil {
 		return AutopilotRunView{}, fmt.Errorf("record completed autopilot run: %w", err)
 	}
+	s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
 	return toAutopilotRunView(runRow), nil
 }
 
@@ -959,6 +1293,9 @@ func (s *AutopilotService) RunDueOnce(ctx context.Context) {
 	for _, ap := range dueList {
 		if ctx.Err() != nil {
 			return
+		}
+		if ap.TriggerKind == "multi" && !decodeAutopilotConditions(ap).EnableSchedule {
+			continue
 		}
 		loc, err := time.LoadLocation(ap.Timezone)
 		if err != nil {
@@ -988,18 +1325,20 @@ func (s *AutopilotService) RunDueOnce(ctx context.Context) {
 		dueAt := ap.NextRunAt.Time
 		if now.Sub(dueAt) > catchUpWindow {
 			if _, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
-				WorkspaceID:  claimed.WorkspaceID,
-				AutopilotID:  claimed.ID,
-				Source:       "schedule",
-				Status:       "skipped",
-				ErrorMessage: "missed schedule lateness window; advanced to latest next run",
-				CreatedAt:    now,
+				WorkspaceID:   claimed.WorkspaceID,
+				AutopilotID:   claimed.ID,
+				Source:        "schedule",
+				TriggerSource: "schedule",
+				Status:        "skipped",
+				ErrorMessage:  "missed schedule lateness window; advanced to latest next run",
+				CreatedAt:     now,
 			}); recErr != nil {
 				s.logger.WarnContext(ctx, "record skipped stale autopilot run", "autopilot_id", claimed.ID, "error", recErr)
 			}
+			s.publish(claimed.WorkspaceID, Actor{Type: ActorMember, ID: claimed.CreatedBy}, EventAutopilotChanged, claimed.ID)
 			continue
 		}
-		if _, execErr := s.executeAutopilot(ctx, claimed, "schedule", nil); execErr != nil {
+		if _, execErr := s.executeAutopilotWithProvenance(ctx, claimed, "schedule", nil, nil, nil); execErr != nil {
 			s.logger.WarnContext(ctx, "execute scheduled autopilot", "autopilot_id", claimed.ID, "error", execErr)
 		}
 	}

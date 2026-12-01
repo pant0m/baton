@@ -6,8 +6,10 @@ import {
   PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
-  MessagingChannelListSchema, parseWeixinQRSessionResponse, WeixinQRPollSchema,
+  MessagingChannelListSchema, parseMessagingChannelResponse, parseWeixinQRSessionResponse,
+  upsertMessagingChannelBody, WeixinQRPollSchema,
 } from "../../messaging-channels/schema";
+import { SearchWorkspaceResponseSchema } from "../../search/schema";
 import {
   parseNotificationPreferencesResponse, updateNotificationPreferencesBody,
 } from "../../notifications/schema";
@@ -21,8 +23,8 @@ import {
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
 import {
-  agentWeixinQRPath, agentWeixinQRSessionPath, messagingChannelPath, messagingChannelsPath,
-  notificationPreferencesPath, webhookPath, webhooksPath, workspaceCodeSettingsPath, workspaceRepositoriesPath,
+  agentMessagingChannelPath, agentWeixinQRPath, agentWeixinQRSessionPath, messagingChannelPath, messagingChannelsPath,
+  notificationPreferencesPath, searchPath, webhookPath, webhooksPath, workspaceCodeSettingsPath, workspaceRepositoriesPath,
 } from "./paths";
 
 const updateNameResponseSchema = MeSchema.pick({ user: true });
@@ -198,6 +200,13 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => MessagingChannelListSchema.parse(data),
       );
     },
+    upsertAgentMessagingChannel(agentId, provider, body, scope = {}) {
+      return request(
+        () => agentMessagingChannelPath(agentId, provider),
+        { ...scope, method: "PUT", body: upsertMessagingChannelBody(body) },
+        (data) => parseMessagingChannelResponse(data),
+      );
+    },
     startWeixinQR(agentId, scope = {}) {
       return request(
         () => agentWeixinQRPath(agentId),
@@ -216,6 +225,17 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       return request(
         () => messagingChannelPath(id),
         { ...scope, method: "DELETE" },
+      );
+    },
+    searchWorkspace(input, scope = {}) {
+      return request(
+        () => withQuery(searchPath, {
+          q: input.q,
+          category: input.category && input.category !== "all" ? input.category : undefined,
+          limit: input.limit,
+        }),
+        scope,
+        (data) => SearchWorkspaceResponseSchema.parse(data),
       );
     },
     listMembers(scope = {}) {

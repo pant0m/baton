@@ -27,6 +27,7 @@ import { formatAgentRelativeTime } from "./agent-relative-time";
 import { AgentSettingsDialog } from "./agent-settings-dialog";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
+import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
 import { findById, findMember } from "../shared/actor-directory";
 import { TeamShell } from "../shared/team-shell";
 
@@ -68,6 +69,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const canUseActions = !agent.archivedAt;
   const connectedWeixin = Boolean(
     messagingChannels.data?.channels.some(channel => channel.provider.toLowerCase() === "weixin" && channel.status === "connected"),
+  );
+  const connectedIMChannels = (messagingChannels.data?.channels ?? []).filter(
+    channel => isIMBotProvider(channel.provider) && channel.status === "connected",
   );
   const quickChat = useQuickChat();
   const archive = useArchiveAgentMutation(api, workspace.id);
@@ -112,6 +116,12 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                   {t("agentWeixinConnectedBadge")}
                 </Badge>
               )}
+              {connectedIMChannels.map(channel => (
+                <Badge key={channel.id} tone="success">
+                  <StatusDot tone="online" />
+                  {imProviderLabel(channel.provider)}
+                </Badge>
+              ))}
             </div>
           </div>
           {canManage && (
@@ -203,6 +213,12 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           </section>
           <AgentSkillsPanel agentId={agent.id} canManage={canManage} runtime={runtime} />
           <AgentMCPPanel agentId={agent.id} canManage={canManage} />
+          <AgentIMChannelsSection
+            agentId={agent.id}
+            agentName={agent.name}
+            canManage={canManage}
+            channels={messagingChannels.data?.channels ?? []}
+          />
         </div>
         <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <h2 className="text-heading font-semibold">{t("agentExecutionConfig")}</h2>

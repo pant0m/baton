@@ -67,7 +67,21 @@ const importView = { action: "overwritten", skill: skillView };
 const metadata = { name: "Docs", description: "", transport: "http", env_keys: [], header_keys: ["Authorization"] };
 const metadataView = { name: "Docs", description: "", transport: "http", envKeys: [], headerKeys: ["Authorization"] };
 const mcp = { ...metadata, id: "server", assigned_agent_count: 2, ...dates };
-const mcpView = { ...metadataView, id: "server", assignedAgentCount: 2, createdAt: now, updatedAt: now };
+const mcpView = {
+  ...metadataView,
+  id: "server",
+  assignedAgentCount: 2,
+  oauthEnabled: false,
+  oauthStatus: "none",
+  oauthClientId: "",
+  oauthAuthUrl: "",
+  oauthTokenUrl: "",
+  oauthScopes: "",
+  oauthExpiresAt: null,
+  oauthLastError: "",
+  createdAt: now,
+  updatedAt: now,
+};
 const mcpBinding = { ...metadata, mcp_server_id: "server", enabled: false, updated_at: now };
 const mcpBindingView = { ...metadataView, mcpServerId: "server", enabled: false, updatedAt: now };
 const privateMcp = { ...metadata, id: "private", agent_id: "agent", enabled: false, ...dates };

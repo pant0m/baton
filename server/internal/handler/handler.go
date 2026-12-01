@@ -48,6 +48,7 @@ type Deps struct {
 	GitLabAPIBase     string
 	OAuthHTTPClient   *http.Client
 	WeixinHTTPClient  *http.Client
+	IMHTTPClient      *http.Client
 	Mailer            mailer.Sender
 }
 
@@ -79,6 +80,8 @@ type Handler struct {
 	issueViews        *service.IssueViewService
 	webhooks          *service.WebhookService
 	weixin            *service.WeixinService
+	imChannels        *service.IMChannelService
+	search            *service.SearchService
 	inbox             *service.InboxService
 	plugins           *service.PluginService
 	vcsPRs            *service.VCSPRService
@@ -179,15 +182,30 @@ func New(deps Deps) *Handler {
 	h.workspaces.SetJWTSecret(deps.Config.JWTSecret)
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
 	h.weixin = service.NewWeixinService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
+	h.imChannels = service.NewIMChannelService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
+	h.search = service.NewSearchService(deps.Pool, deps.Queries)
 	h.plugins = service.NewPluginService(deps.Pool, deps.Queries, deps.Now)
 	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
 	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
+	h.issues.Autopilots = h.autopilots
+	h.comments.Autopilots = h.autopilots
 	h.wakeups = service.NewWakeupService(deps.Pool, deps.Queries, runs, deps.Now, deps.Logger)
 	if deps.WeixinHTTPClient != nil {
 		h.weixin.HTTPClient = deps.WeixinHTTPClient
 	}
+	if deps.IMHTTPClient != nil {
+		h.imChannels.HTTPClient = deps.IMHTTPClient
+	}
+	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
+	h.runs.MCP = h.mcp
 	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, issues: h.issues, logger: deps.Logger}
+	h.weixin.SetPublisher(publisher)
+	h.weixin.SetEventLogger(deps.Logger)
+	h.imChannels.SetPublisher(publisher)
+	h.imChannels.SetEventLogger(deps.Logger)
+	h.autopilots.SetPublisher(publisher)
+	h.autopilots.SetEventLogger(deps.Logger)
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runtimeProfiles = service.NewRuntimeProfileService(deps.Pool, deps.Queries, deps.Now)
 	h.runtimeProfiles.Runs = runs
@@ -269,6 +287,13 @@ func (h *Handler) CloseWeixin() {
 	if h.weixin != nil {
 		h.weixin.Close()
 	}
+	h.CloseIMChannels()
+}
+
+func (h *Handler) CloseIMChannels() {
+	if h.imChannels != nil {
+		h.imChannels.Close()
+	}
 }
 
 func (h *Handler) CloseAutopilots() {
@@ -341,11 +366,14 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/hooks/inbound/{token}", h.handleInboundWebhook)
 	router.With(rejectRun).Post("/api/vcs/webhooks/{slug}", h.handleVCSWebhook)
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/webhooks/autopilots/{token}", h.handleAutopilotWebhook)
+	router.With(rejectRun).Get("/api/im/inbound/{provider}/{token}", h.handleIMInbound)
+	router.With(rejectRun).Post("/api/im/inbound/{provider}/{token}", h.handleIMInbound)
 	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
 	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
 	// to; they tolerate fields added by a newer CLI. Browser-only routes stay
 	// strict.
+	actor.Get("/api/search", h.searchWorkspace)
 	actor.Get("/api/members", h.listMembers)
 	actor.Get("/api/squads", h.listSquads)
 	actor.Get("/api/squads/{id}", h.getSquad)
@@ -422,6 +450,7 @@ func (h *Handler) Routes() http.Handler {
 		sessions.Post("/api/sessions/revoke-others", h.revokeOtherSessions)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
+		protected.Get("/api/mcp/oauth/callback", h.callbackMCPOAuth)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)

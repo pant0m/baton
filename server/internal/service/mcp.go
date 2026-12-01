@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
@@ -22,10 +24,18 @@ var (
 
 type WorkspaceMCPServer struct {
 	MCPMetadata
-	ID                 uuid.UUID `json:"id"`
-	AssignedAgentCount int64     `json:"assigned_agent_count"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	ID                 uuid.UUID  `json:"id"`
+	AssignedAgentCount int64      `json:"assigned_agent_count"`
+	OAuthEnabled       bool       `json:"oauth_enabled"`
+	OAuthClientID      string     `json:"oauth_client_id"`
+	OAuthAuthURL       string     `json:"oauth_auth_url"`
+	OAuthTokenURL      string     `json:"oauth_token_url"`
+	OAuthScopes        string     `json:"oauth_scopes"`
+	OAuthStatus        string     `json:"oauth_status"`
+	OAuthExpiresAt     *time.Time `json:"oauth_expires_at"`
+	OAuthLastError     string     `json:"oauth_last_error"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 type AgentMCPAssignment struct {
@@ -46,13 +56,49 @@ type PrivateMCPServer struct {
 
 type MCPService struct {
 	eventSource
-	pool *pgxpool.Pool
-	q    *db.Queries
-	now  func() time.Time
+	pool             *pgxpool.Pool
+	q                *db.Queries
+	now              func() time.Time
+	JWTSecret        []byte
+	Env              string
+	AllowPrivateURLs bool
+	OAuthHTTPClient  *http.Client
+	safeClient       *http.Client
 }
 
 func NewMCPService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *MCPService {
-	return &MCPService{pool: pool, q: q, now: now}
+	return &MCPService{
+		pool:       pool,
+		q:          q,
+		now:        now,
+		safeClient: newWebhookHTTPClient(false),
+	}
+}
+
+func (s *MCPService) SetOAuthConfig(jwtSecret []byte, env string, allowPrivate bool, client *http.Client) {
+	s.JWTSecret = append([]byte(nil), jwtSecret...)
+	s.Env = env
+	s.AllowPrivateURLs = allowPrivate
+	s.OAuthHTTPClient = client
+	s.safeClient = newWebhookHTTPClient(allowPrivate)
+}
+
+func (s *MCPService) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *MCPService) oauthOpts() mcpOAuthRuntimeOpts {
+	return mcpOAuthRuntimeOpts{
+		jwtSecret:        s.JWTSecret,
+		env:              s.Env,
+		allowPrivateURLs: s.AllowPrivateURLs,
+		httpClient:       s.OAuthHTTPClient,
+		safeClient:       s.safeClient,
+		now:              s.clock,
+	}
 }
 
 func (s *MCPService) finishWrite(ctx context.Context, wsID, id uuid.UUID, err error) error {
@@ -74,9 +120,24 @@ func (s *MCPService) finishWrite(ctx context.Context, wsID, id uuid.UUID, err er
 }
 
 func workspaceMCPView(row db.McpServer, config protocol.MCPServerConfig, count int64) WorkspaceMCPServer {
+	status := row.OauthStatus
+	if status == "" {
+		status = "none"
+	}
 	return WorkspaceMCPServer{
-		MCPMetadata: mcpMetadata(config), ID: row.ID, AssignedAgentCount: count,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		MCPMetadata:        mcpMetadata(config),
+		ID:                 row.ID,
+		AssignedAgentCount: count,
+		OAuthEnabled:       row.OauthEnabled,
+		OAuthClientID:      row.OauthClientID,
+		OAuthAuthURL:       row.OauthAuthUrl,
+		OAuthTokenURL:      row.OauthTokenUrl,
+		OAuthScopes:        row.OauthScopes,
+		OAuthStatus:        status,
+		OAuthExpiresAt:     pgconv.PtrTimestamptz(row.OauthExpiresAt),
+		OAuthLastError:     row.OauthLastError,
+		CreatedAt:          row.CreatedAt,
+		UpdatedAt:          row.UpdatedAt,
 	}
 }
 
@@ -108,12 +169,20 @@ func (s *MCPService) Create(ctx context.Context, wsID, actorID uuid.UUID, in MCP
 	if err := applyMCPInput(&config, in); err != nil {
 		return WorkspaceMCPServer{}, err
 	}
+	oauthFields, err := applyMCPOAuthInput(config.Transport, mcpOAuthFields{Status: "none"}, in, s.oauthOpts())
+	if err != nil {
+		return WorkspaceMCPServer{}, err
+	}
 	args, env, headers := encodeMCPFields(config)
 	row, err := s.q.CreateMCPServer(ctx, db.CreateMCPServerParams{
 		WorkspaceID: wsID, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 		Transport: config.Transport, Description: config.Description, Command: config.Command,
 		Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers,
-		CreatedBy: actorID, CreatedAt: s.now(),
+		OauthEnabled: oauthFields.Enabled, OauthClientID: oauthFields.ClientID,
+		OauthClientSecretEnc: oauthFields.ClientSecretEnc, OauthAuthUrl: oauthFields.AuthURL,
+		OauthTokenUrl: oauthFields.TokenURL, OauthScopes: oauthFields.Scopes,
+		OauthStatus: oauthFields.Status,
+		CreatedBy:   actorID, CreatedAt: s.clock(),
 	})
 	if err := s.finishWrite(ctx, wsID, row.ID, err); err != nil {
 		return WorkspaceMCPServer{}, err
@@ -143,11 +212,35 @@ func (s *MCPService) Update(ctx context.Context, wsID, id uuid.UUID, in MCPInput
 		if err := applyMCPInput(&config, in); err != nil {
 			return err
 		}
+		curOAuth := mcpOAuthFields{
+			Enabled:         row.OauthEnabled,
+			ClientID:        row.OauthClientID,
+			ClientSecretEnc: row.OauthClientSecretEnc,
+			AuthURL:         row.OauthAuthUrl,
+			TokenURL:        row.OauthTokenUrl,
+			Scopes:          row.OauthScopes,
+			Status:          row.OauthStatus,
+			AccessTokenEnc:  row.OauthAccessTokenEnc,
+			RefreshTokenEnc: row.OauthRefreshTokenEnc,
+			ExpiresAt:       row.OauthExpiresAt,
+			LastError:       row.OauthLastError,
+		}
+		nextOAuth, err := applyMCPOAuthInput(config.Transport, curOAuth, in, s.oauthOpts())
+		if err != nil {
+			return err
+		}
 		args, env, headers := encodeMCPFields(config)
 		row, err = q.UpdateMCPServer(ctx, db.UpdateMCPServerParams{
 			WorkspaceID: wsID, ID: id, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 			Transport: config.Transport, Description: config.Description, Command: config.Command,
-			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers, UpdatedAt: s.now(),
+			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers,
+			OauthEnabled: nextOAuth.Enabled, OauthClientID: nextOAuth.ClientID,
+			OauthClientSecretEnc: nextOAuth.ClientSecretEnc, OauthAuthUrl: nextOAuth.AuthURL,
+			OauthTokenUrl: nextOAuth.TokenURL, OauthScopes: nextOAuth.Scopes,
+			OauthStatus: nextOAuth.Status, OauthAccessTokenEnc: nextOAuth.AccessTokenEnc,
+			OauthRefreshTokenEnc: nextOAuth.RefreshTokenEnc, OauthExpiresAt: nextOAuth.ExpiresAt,
+			OauthLastError: nextOAuth.LastError,
+			UpdatedAt:      s.clock(),
 		})
 		if err != nil {
 			return err
@@ -164,6 +257,9 @@ func (s *MCPService) Update(ctx context.Context, wsID, id uuid.UUID, in MCPInput
 
 func (s *MCPService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 	return s.writeWorkspaceServer(ctx, wsID, id, func(q *db.Queries, _ db.McpServer) error {
+		if err := q.DeleteMCPOAuthStatesByServer(ctx, db.DeleteMCPOAuthStatesByServerParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
+			return err
+		}
 		if err := q.DeleteMCPAssignments(ctx, db.DeleteMCPAssignmentsParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
 			return err
 		}
@@ -224,7 +320,7 @@ func (s *MCPService) Assign(ctx context.Context, wsID, agentID, id uuid.UUID, en
 			return err
 		}
 		assignment, err := q.UpsertAgentMCPAssignment(ctx, db.UpsertAgentMCPAssignmentParams{
-			WorkspaceID: wsID, AgentID: agentID, McpServerID: id, Enabled: enabled, CreatedAt: s.now(),
+			WorkspaceID: wsID, AgentID: agentID, McpServerID: id, Enabled: enabled, CreatedAt: s.clock(),
 		})
 		if err != nil {
 			return err
@@ -270,6 +366,9 @@ func (s *MCPService) ListPrivate(ctx context.Context, wsID, agentID uuid.UUID) (
 }
 
 func (s *MCPService) CreatePrivate(ctx context.Context, wsID, agentID uuid.UUID, in PrivateMCPInput) (PrivateMCPServer, error) {
+	if in.OAuthEnabled != nil && *in.OAuthEnabled {
+		return PrivateMCPServer{}, ErrValidation{Field: "oauth_enabled", Message: "OAuth is only supported for workspace MCP servers"}
+	}
 	var config protocol.MCPServerConfig
 	if err := applyMCPInput(&config, in.MCPInput); err != nil {
 		return PrivateMCPServer{}, err
@@ -282,7 +381,7 @@ func (s *MCPService) CreatePrivate(ctx context.Context, wsID, agentID uuid.UUID,
 			WorkspaceID: wsID, AgentID: agentID, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 			Transport: config.Transport, Description: config.Description, Command: config.Command,
 			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers,
-			Enabled: in.Enabled == nil || *in.Enabled, CreatedAt: s.now(),
+			Enabled: in.Enabled == nil || *in.Enabled, CreatedAt: s.clock(),
 		})
 		return err
 	})
@@ -293,6 +392,9 @@ func (s *MCPService) CreatePrivate(ctx context.Context, wsID, agentID uuid.UUID,
 }
 
 func (s *MCPService) UpdatePrivate(ctx context.Context, wsID, agentID, id uuid.UUID, in PrivateMCPInput) (PrivateMCPServer, error) {
+	if in.OAuthEnabled != nil && *in.OAuthEnabled {
+		return PrivateMCPServer{}, ErrValidation{Field: "oauth_enabled", Message: "OAuth is only supported for workspace MCP servers"}
+	}
 	var view PrivateMCPServer
 	err := s.writeAgentConfig(ctx, wsID, agentID, func(q *db.Queries) error {
 		row, err := q.LockPrivateMCPServerForWrite(ctx, db.LockPrivateMCPServerForWriteParams{WorkspaceID: wsID, AgentID: agentID, ID: id})
@@ -313,7 +415,7 @@ func (s *MCPService) UpdatePrivate(ctx context.Context, wsID, agentID, id uuid.U
 		row, err = q.UpdatePrivateMCPServer(ctx, db.UpdatePrivateMCPServerParams{
 			WorkspaceID: wsID, AgentID: agentID, ID: id, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 			Transport: config.Transport, Description: config.Description, Command: config.Command,
-			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers, Enabled: row.Enabled, UpdatedAt: s.now(),
+			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers, Enabled: row.Enabled, UpdatedAt: s.clock(),
 		})
 		if err != nil {
 			return err
@@ -335,6 +437,38 @@ func (s *MCPService) DeletePrivate(ctx context.Context, wsID, agentID, id uuid.U
 	return s.finishWrite(ctx, wsID, id, err)
 }
 
+// LoadAgentMCPLayersForRun resolves workspace and private MCP layers for a run,
+// decrypting OAuth access tokens (refreshing under row lock when expired) and
+// injecting Authorization Bearer headers.
+func (s *MCPService) LoadAgentMCPLayersForRun(ctx context.Context, wsID, agentID uuid.UUID) (workspace []protocol.MCPServerConfig, private []protocol.MCPServerConfig, err error) {
+	shared, err := s.q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: wsID, AgentID: agentID})
+	if err != nil {
+		return nil, nil, fmt.Errorf("load enabled workspace MCP servers: %w", err)
+	}
+	privateRows, err := s.q.ListEnabledPrivateMCPServers(ctx, db.ListEnabledPrivateMCPServersParams{WorkspaceID: wsID, AgentID: agentID})
+	if err != nil {
+		return nil, nil, fmt.Errorf("load enabled private MCP servers: %w", err)
+	}
+	opts := s.oauthOpts()
+	workspace = make([]protocol.MCPServerConfig, 0, len(shared))
+	for _, row := range shared {
+		config, err := workspaceMCPConfigForRun(ctx, s.pool, s.q, row, opts)
+		if err != nil {
+			return nil, nil, err
+		}
+		workspace = append(workspace, config)
+	}
+	private = make([]protocol.MCPServerConfig, 0, len(privateRows))
+	for _, row := range privateRows {
+		config, err := privateMCPConfig(row)
+		if err != nil {
+			return nil, nil, err
+		}
+		private = append(private, config)
+	}
+	return workspace, private, nil
+}
+
 // LoadAgentMCPLayers reads enabled configurations from the caller's execution snapshot.
 func LoadAgentMCPLayers(ctx context.Context, q *db.Queries, wsID, agentID uuid.UUID) (workspace []protocol.MCPServerConfig, private []protocol.MCPServerConfig, err error) {
 	shared, err := q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: wsID, AgentID: agentID})
@@ -346,9 +480,10 @@ func LoadAgentMCPLayers(ctx context.Context, q *db.Queries, wsID, agentID uuid.U
 		return nil, nil, fmt.Errorf("load enabled private MCP servers: %w", err)
 	}
 
+	opts := defaultMCPOAuthRuntimeOpts()
 	workspace = make([]protocol.MCPServerConfig, 0, len(shared))
 	for _, row := range shared {
-		config, err := workspaceMCPConfig(row)
+		config, err := workspaceMCPConfigForRun(ctx, nil, q, row, opts)
 		if err != nil {
 			return nil, nil, err
 		}

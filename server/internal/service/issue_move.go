@@ -43,6 +43,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var queued []db.Run
 	var moved, statusChanged bool
 	var beforeStatus string
+	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -202,6 +203,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return err
 			}
+			handoffActor = trigger.handoff
 			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: trigger.handoff}); err != nil {
 				return err
 			}
@@ -263,6 +265,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		if statusChanged {
 			s.notifySubscribersOnStatusChange(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
+			if s.Autopilots != nil {
+				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, result.Issue, handoffActor, queued)
+			}
 		}
 	}
 	return result, err

@@ -11,15 +11,20 @@ WHERE workspace_id = $1 AND id = $2;
 SELECT * FROM autopilots
 WHERE webhook_token = $1 AND webhook_token <> '';
 
+-- name: ListEnabledEventAutopilots :many
+SELECT * FROM autopilots
+WHERE workspace_id = $1 AND enabled AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
+ORDER BY created_at ASC, id ASC;
+
 -- name: CreateAutopilot :one
 INSERT INTO autopilots (
     workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone,
-    webhook_token, payload_filter_path, payload_filter_value, project_id,
+    webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
 ) VALUES (
     @workspace_id, @name, @description, @trigger_kind, @enabled, @cron_expression, @timezone,
-    @webhook_token, @payload_filter_path, @payload_filter_value, @project_id,
+    @webhook_token, @payload_filter_path, @payload_filter_value, @conditions, @project_id,
     @assignee_type, @assignee_id, @issue_title_template, @issue_description_template,
     @next_run_at, @created_by, @created_at, @created_at
 )
@@ -30,7 +35,7 @@ UPDATE autopilots
 SET name = @name, description = @description, trigger_kind = @trigger_kind, enabled = @enabled,
     cron_expression = @cron_expression, timezone = @timezone, webhook_token = @webhook_token,
     payload_filter_path = @payload_filter_path, payload_filter_value = @payload_filter_value,
-    project_id = @project_id, assignee_type = @assignee_type, assignee_id = @assignee_id,
+    conditions = @conditions, project_id = @project_id, assignee_type = @assignee_type, assignee_id = @assignee_id,
     issue_title_template = @issue_title_template, issue_description_template = @issue_description_template,
     next_run_at = @next_run_at, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
@@ -44,14 +49,20 @@ DELETE FROM autopilot_runs WHERE workspace_id = $1 AND autopilot_id = $2;
 
 -- name: ListDueAutopilots :many
 SELECT * FROM autopilots
-WHERE enabled AND trigger_kind = 'schedule' AND next_run_at IS NOT NULL AND next_run_at <= $1
+WHERE enabled
+    AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
+    AND next_run_at IS NOT NULL
+    AND next_run_at <= $1
 ORDER BY next_run_at ASC, id ASC
 LIMIT 50;
 
 -- name: ClaimDueAutopilot :one
 UPDATE autopilots
 SET next_run_at = @next_run_at, updated_at = @updated_at
-WHERE id = @id AND enabled AND trigger_kind = 'schedule' AND next_run_at = @expected_next_run_at
+WHERE id = @id
+    AND enabled
+    AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
+    AND next_run_at = @expected_next_run_at
 RETURNING *;
 
 -- name: RecordAutopilotExecution :exec
@@ -61,9 +72,13 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: CreateAutopilotRun :one
 INSERT INTO autopilot_runs (
-    workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at
+    workspace_id, autopilot_id, source, trigger_source, status,
+    issue_id, issue_identifier, source_issue_id, source_comment_id,
+    error_message, created_at
 ) VALUES (
-    @workspace_id, @autopilot_id, @source, @status, @issue_id, @issue_identifier, @error_message, @created_at
+    @workspace_id, @autopilot_id, @source, @trigger_source, @status,
+    @issue_id, @issue_identifier, @source_issue_id, @source_comment_id,
+    @error_message, @created_at
 )
 RETURNING *;
 

@@ -4,23 +4,30 @@ import {
   autopilotRunsQueryOptions,
   autopilotsQueryOptions,
   decodeActorKey,
+  encodeActorKey,
   fetchCronPreview,
   paths,
   projectsQueryOptions,
+  statusesQueryOptions,
   useCreateAutopilotMutation,
   useDeleteAutopilotMutation,
   useTriggerAutopilotMutation,
   useUpdateAutopilotMutation,
   type Agent,
   type Autopilot,
+  type AutopilotConditionsInput,
   type AutopilotRun,
+  type AutopilotTriggerKind,
+  type CreateAutopilotInput,
   type Project,
   type Squad,
+  type Status,
 } from "@baton/core";
 import {
   Badge,
   Button,
   Callout,
+  Checkbox,
   ConfirmDialog,
   CopyButton,
   Dialog,
@@ -46,6 +53,7 @@ import { findById } from "../shared/actor-directory";
 import { ActorOptions, agentName, squadName, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { ToggleSwitch } from "./settings-controls";
 
 function ClockIcon() {
@@ -73,6 +81,16 @@ const COMMON_TIMEZONES = [
   "Europe/London",
 ] as const;
 
+const FALLBACK_STATUS_KEYS = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "blocked",
+  "done",
+  "cancelled",
+] as const;
+
 function defaultTimezone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
@@ -91,6 +109,22 @@ function webhookOrigin(): string {
   return typeof window === "undefined" ? "" : window.location.origin;
 }
 
+function triggerKindMeta(kind: AutopilotTriggerKind): { labelKey: MessageKey; tone: BadgeTone } {
+  switch (kind) {
+    case "webhook":
+      return { labelKey: "autopilotTriggerWebhook", tone: "info" };
+    case "issue_status":
+      return { labelKey: "autopilotTriggerIssueStatus", tone: "warning" };
+    case "comment_phrase":
+      return { labelKey: "autopilotTriggerCommentPhrase", tone: "info" };
+    case "multi":
+      return { labelKey: "autopilotTriggerMulti", tone: "info" };
+    case "schedule":
+    default:
+      return { labelKey: "autopilotTriggerSchedule", tone: "neutral" };
+  }
+}
+
 function runStatusMeta(status: string): { labelKey: MessageKey; tone: BadgeTone } {
   if (status === "completed" || status === "succeeded") {
     return { labelKey: "autopilotRunStatusCompleted", tone: "success" };
@@ -101,10 +135,26 @@ function runStatusMeta(status: string): { labelKey: MessageKey; tone: BadgeTone 
   return { labelKey: "autopilotRunStatusSkipped", tone: "neutral" };
 }
 
-function runSourceLabel(source: string): string {
-  if (source === "schedule") return t("autopilotRunSourceSchedule");
-  if (source === "webhook") return t("autopilotRunSourceWebhook");
-  return t("autopilotRunSourceManual");
+function runTriggerSourceMeta(source: string): { label: string; tone: BadgeTone } {
+  switch (source) {
+    case "schedule":
+      return { label: t("autopilotRunSourceSchedule"), tone: "neutral" };
+    case "webhook":
+      return { label: t("autopilotRunSourceWebhook"), tone: "info" };
+    case "status_change":
+      return { label: t("autopilotRunSourceStatusChange"), tone: "warning" };
+    case "comment_phrase":
+      return { label: t("autopilotRunSourceCommentPhrase"), tone: "info" };
+    case "manual":
+    default:
+      return { label: t("autopilotRunSourceManual"), tone: "neutral" };
+  }
+}
+
+function formatStatusName(key: string, statusByKey: ReadonlyMap<string, Status>): string {
+  if (!key) return t("autopilotStatusFromAny");
+  const found = statusByKey.get(key);
+  return found ? statusLabel(found) : statusKeyLabel(key);
 }
 
 function assigneeLabel(autopilot: Autopilot, agents?: readonly Agent[], squads?: readonly Squad[]): string | null {
@@ -121,6 +171,7 @@ export function AutopilotsPage() {
 
   const autopilotsQuery = useQuery(autopilotsQueryOptions(api, workspace.id));
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
+  const statusesQuery = useQuery({ ...statusesQueryOptions(api, workspace.id), retry: false });
   const agentsQuery = useWorkspaceAgents();
   const squadsQuery = useWorkspaceSquads();
 
@@ -129,6 +180,7 @@ export function AutopilotsPage() {
   const triggerAutopilot = useTriggerAutopilotMutation(api, workspace.id);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<Autopilot>();
   const [deleting, setDeleting] = useState<Autopilot>();
   const [expandedRunsId, setExpandedRunsId] = useState<string>();
   const [togglingId, setTogglingId] = useState<string>();
@@ -138,6 +190,8 @@ export function AutopilotsPage() {
 
   const autopilots = autopilotsQuery.data?.autopilots ?? [];
   const projects = projectsQuery.data?.projects ?? [];
+  const statuses = statusesQuery.data?.statuses;
+  const statusByKey = new Map((statuses ?? []).map(status => [status.key, status]));
   const agents = agentsQuery.data?.agents;
   const squads = squadsQuery.data?.squads;
   const origin = webhookOrigin();
@@ -206,7 +260,13 @@ export function AutopilotsPage() {
       {autopilots.length > 0 && (
         <ul aria-label={t("settingsAutopilots")} className="grid gap-3">
           {autopilots.map(autopilot => {
-            const isWebhook = autopilot.triggerKind === "webhook";
+            const kindMeta = triggerKindMeta(autopilot.triggerKind);
+            const hasSchedule = autopilot.triggerKind === "schedule"
+              || (autopilot.triggerKind === "multi" && Boolean(autopilot.conditions?.enableSchedule));
+            const hasWebhook = autopilot.triggerKind === "webhook"
+              || (autopilot.triggerKind === "multi" && Boolean(autopilot.conditions?.enableWebhook));
+            const statusTrigger = autopilot.conditions?.statusTrigger;
+            const commentTrigger = autopilot.conditions?.commentTrigger;
             const project = findById(projects, autopilot.projectId);
             const assignee = assigneeLabel(autopilot, agents, squads);
             const runsExpanded = expandedRunsId === autopilot.id;
@@ -227,9 +287,20 @@ export function AutopilotsPage() {
                     <div className="grid min-w-0 flex-1 gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-body font-semibold text-ink wrap-anywhere">{autopilot.name}</strong>
-                        <Badge tone={isWebhook ? "info" : "neutral"}>
-                          {t(isWebhook ? "autopilotTriggerWebhook" : "autopilotTriggerSchedule")}
-                        </Badge>
+                        <Badge tone={kindMeta.tone}>{t(kindMeta.labelKey)}</Badge>
+                        {statusTrigger?.enabled && statusTrigger.toStatusKey && (
+                          <Badge tone="neutral">
+                            {t("autopilotStatusTransitionBadge", {
+                              from: formatStatusName(statusTrigger.fromStatusKey, statusByKey),
+                              to: formatStatusName(statusTrigger.toStatusKey, statusByKey),
+                            })}
+                          </Badge>
+                        )}
+                        {commentTrigger?.enabled && commentTrigger.phrase && (
+                          <Badge tone="neutral">
+                            {t("autopilotCommentPhraseBadge", { phrase: commentTrigger.phrase })}
+                          </Badge>
+                        )}
                         {project && (
                           <Badge tone="neutral">
                             {project.icon ? `${project.icon} ${project.name}` : project.name}
@@ -240,7 +311,7 @@ export function AutopilotsPage() {
                       {autopilot.description && (
                         <p className="text-caption text-muted wrap-anywhere">{autopilot.description}</p>
                       )}
-                      {!isWebhook && autopilot.cronExpression && (
+                      {hasSchedule && autopilot.cronExpression && (
                         <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
                           <code className="rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-dense text-ink">
                             {autopilot.cronExpression}
@@ -248,7 +319,7 @@ export function AutopilotsPage() {
                           <span>{autopilot.timezone}</span>
                         </div>
                       )}
-                      {isWebhook && maskedWebhookUrl && (
+                      {hasWebhook && maskedWebhookUrl && (
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-caption text-muted">{t("autopilotWebhookUrlLabel")}</span>
                           <code className="rounded-control border border-divider bg-canvas px-2 py-0.5 font-mono text-dense text-ink wrap-anywhere">
@@ -279,7 +350,7 @@ export function AutopilotsPage() {
                             ? t("autopilotLastRun", { time: formatDateTimeShort(autopilot.lastRunAt) })
                             : t("autopilotNeverRun")}
                         </span>
-                        {!isWebhook && autopilot.nextRunAt && (
+                        {hasSchedule && autopilot.nextRunAt && (
                           <span>{t("autopilotNextRun", { time: formatDateTimeShort(autopilot.nextRunAt) })}</span>
                         )}
                       </div>
@@ -317,6 +388,16 @@ export function AutopilotsPage() {
                         <Button
                           variant="ghost"
                           size="sm"
+                          aria-label={t("autopilotEditNamed", { name: autopilot.name })}
+                          onClick={() => setEditing(autopilot)}
+                        >
+                          {t("autopilotEdit")}
+                        </Button>
+                      )}
+                      {canManage && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           aria-label={t("autopilotDeleteNamed", { name: autopilot.name })}
                           className="text-danger-ink! hover:bg-danger-surface!"
                           onClick={() => {
@@ -348,11 +429,24 @@ export function AutopilotsPage() {
       )}
 
       {canManage && createOpen && (
-        <CreateAutopilotDialog
+        <AutopilotFormDialog
           projects={projects}
+          statuses={statuses}
           agents={agents}
           squads={squads}
           onClose={() => setCreateOpen(false)}
+        />
+      )}
+
+      {canManage && editing && (
+        <AutopilotFormDialog
+          key={editing.id}
+          autopilot={editing}
+          projects={projects}
+          statuses={statuses}
+          agents={agents}
+          squads={squads}
+          onClose={() => setEditing(undefined)}
         />
       )}
 
@@ -395,11 +489,12 @@ function AutopilotRunsDrawer({ autopilotId, slug }: { autopilotId: string; slug:
         <ul aria-label={t("autopilotRunsButton")} className="divide-y divide-divider">
           {runs.map((run: AutopilotRun) => {
             const status = runStatusMeta(run.status);
+            const sourceMeta = runTriggerSourceMeta(run.triggerSource || run.source);
             return (
               <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-caption">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <Badge tone={status.tone}>{t(status.labelKey)}</Badge>
-                  <Badge tone="neutral">{runSourceLabel(run.source)}</Badge>
+                  <Badge tone={sourceMeta.tone}>{sourceMeta.label}</Badge>
                   {run.issueIdentifier && (
                     <NavigationLink href={paths.issue(slug, run.issueIdentifier)}>
                       {run.issueIdentifier}
@@ -421,13 +516,17 @@ function AutopilotRunsDrawer({ autopilotId, slug }: { autopilotId: string; slug:
   );
 }
 
-function CreateAutopilotDialog({
+function AutopilotFormDialog({
+  autopilot,
   projects,
+  statuses,
   agents,
   squads,
   onClose,
 }: {
+  autopilot?: Autopilot;
   projects: readonly Pick<Project, "id" | "name" | "icon">[];
+  statuses?: readonly Status[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   onClose: () => void;
@@ -435,20 +534,48 @@ function CreateAutopilotDialog({
   const api = useApi();
   const workspace = useWorkspace();
   const createAutopilot = useCreateAutopilotMutation(api, workspace.id);
+  const updateAutopilot = useUpdateAutopilotMutation(api, workspace.id);
+  const isEdit = Boolean(autopilot);
+  const pending = createAutopilot.isPending || updateAutopilot.isPending;
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [triggerKind, setTriggerKind] = useState<"schedule" | "webhook">("schedule");
-  const [cronExpression, setCronExpression] = useState("0 9 * * *");
-  const [debouncedCron, setDebouncedCron] = useState("0 9 * * *");
-  const [timezone, setTimezone] = useState(defaultTimezone);
-  const [payloadFilterPath, setPayloadFilterPath] = useState("");
-  const [payloadFilterValue, setPayloadFilterValue] = useState("");
-  const [projectId, setProjectId] = useState("");
-  const [assigneeKey, setAssigneeKey] = useState("");
-  const [issueTitleTemplate, setIssueTitleTemplate] = useState("");
-  const [issueDescriptionTemplate, setIssueDescriptionTemplate] = useState("");
-  const [errors, setErrors] = useState<{ name?: string; cron?: string; title?: string; general?: string }>({});
+  const initialAssigneeKey = autopilot?.assigneeId && (autopilot.assigneeType === "agent" || autopilot.assigneeType === "squad")
+    ? encodeActorKey(autopilot.assigneeType, autopilot.assigneeId)
+    : "";
+
+  const [name, setName] = useState(autopilot?.name ?? "");
+  const [description, setDescription] = useState(autopilot?.description ?? "");
+  const [triggerKind, setTriggerKind] = useState<AutopilotTriggerKind>(autopilot?.triggerKind ?? "schedule");
+  const [cronExpression, setCronExpression] = useState(autopilot?.cronExpression || "0 9 * * *");
+  const [debouncedCron, setDebouncedCron] = useState(autopilot?.cronExpression || "0 9 * * *");
+  const [timezone, setTimezone] = useState(autopilot?.timezone || defaultTimezone);
+  const [payloadFilterPath, setPayloadFilterPath] = useState(autopilot?.payloadFilterPath ?? "");
+  const [payloadFilterValue, setPayloadFilterValue] = useState(autopilot?.payloadFilterValue ?? "");
+
+  const [fromStatusKey, setFromStatusKey] = useState(autopilot?.conditions?.statusTrigger?.fromStatusKey ?? "");
+  const [toStatusKey, setToStatusKey] = useState(autopilot?.conditions?.statusTrigger?.toStatusKey ?? "in_review");
+  const [commentPhrase, setCommentPhrase] = useState(autopilot?.conditions?.commentTrigger?.phrase ?? "");
+
+  const [multiSchedule, setMultiSchedule] = useState(Boolean(autopilot?.conditions?.enableSchedule));
+  const [multiWebhook, setMultiWebhook] = useState(Boolean(autopilot?.conditions?.enableWebhook));
+  const [multiStatus, setMultiStatus] = useState(
+    autopilot?.conditions ? Boolean(autopilot.conditions.statusTrigger?.enabled) : true,
+  );
+  const [multiComment, setMultiComment] = useState(
+    autopilot?.conditions ? Boolean(autopilot.conditions.commentTrigger?.enabled) : true,
+  );
+
+  const [projectId, setProjectId] = useState(autopilot?.projectId ?? "");
+  const [assigneeKey, setAssigneeKey] = useState(initialAssigneeKey);
+  const [issueTitleTemplate, setIssueTitleTemplate] = useState(autopilot?.issueTitleTemplate ?? "");
+  const [issueDescriptionTemplate, setIssueDescriptionTemplate] = useState(autopilot?.issueDescriptionTemplate ?? "");
+  const [errors, setErrors] = useState<{
+    name?: string;
+    cron?: string;
+    statusTo?: string;
+    phrase?: string;
+    title?: string;
+    general?: string;
+  }>({});
 
   useEffect(() => {
     const trimmed = cronExpression.trim();
@@ -460,10 +587,15 @@ function CreateAutopilotDialog({
     return () => window.clearTimeout(timer);
   }, [cronExpression]);
 
+  const scheduleActive = triggerKind === "schedule" || (triggerKind === "multi" && multiSchedule);
+  const webhookActive = triggerKind === "webhook" || (triggerKind === "multi" && multiWebhook);
+  const statusActive = triggerKind === "issue_status" || (triggerKind === "multi" && multiStatus);
+  const commentActive = triggerKind === "comment_phrase" || (triggerKind === "multi" && multiComment);
+
   const cronPreviewQuery = useQuery({
     queryKey: ["autopilots", "cron-preview", workspace.id, debouncedCron, timezone],
     queryFn: ({ signal }) => fetchCronPreview(api, debouncedCron, timezone, { workspaceId: workspace.id, signal }),
-    enabled: triggerKind === "schedule" && debouncedCron.length > 0,
+    enabled: scheduleActive && debouncedCron.length > 0,
     retry: false,
   });
 
@@ -471,43 +603,109 @@ function CreateAutopilotDialog({
     ? COMMON_TIMEZONES
     : [timezone, ...COMMON_TIMEZONES];
 
+  const statusOptions = statuses && statuses.length > 0
+    ? statuses.map(status => ({ key: status.key, label: statusLabel(status) }))
+    : FALLBACK_STATUS_KEYS.map(key => ({ key, label: statusKeyLabel(key) }));
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (createAutopilot.isPending) return;
+    if (pending) return;
 
     const trimmedName = name.trim();
     const trimmedCron = cronExpression.trim();
     const trimmedTitle = issueTitleTemplate.trim();
+    const trimmedPhrase = commentPhrase.trim();
     const nextErrors: typeof errors = {};
 
     if (!trimmedName) nextErrors.name = t("autopilotNameRequired");
-    if (triggerKind === "schedule" && !trimmedCron) nextErrors.cron = t("autopilotCronRequired");
+    if (triggerKind === "multi" && !multiSchedule && !multiWebhook && !multiStatus && !multiComment) {
+      nextErrors.general = t("autopilotMultiAtLeastOneRequired");
+    }
+    if (scheduleActive && !trimmedCron) nextErrors.cron = t("autopilotCronRequired");
+    if (statusActive && !toStatusKey) nextErrors.statusTo = t("autopilotStatusToRequired");
+    if (commentActive && Array.from(trimmedPhrase).length < 3) {
+      nextErrors.phrase = t("autopilotCommentPhraseTooShort");
+    }
     if (!trimmedTitle) nextErrors.title = t("autopilotTitleTemplateRequired");
-    if (nextErrors.name || nextErrors.cron || nextErrors.title) {
+
+    if (
+      nextErrors.name
+      || nextErrors.cron
+      || nextErrors.statusTo
+      || nextErrors.phrase
+      || nextErrors.title
+      || nextErrors.general
+    ) {
       setErrors(nextErrors);
       return;
     }
 
+    let conditions: AutopilotConditionsInput | null | undefined;
+    if (triggerKind === "issue_status") {
+      conditions = {
+        status_trigger: {
+          enabled: true,
+          ...(fromStatusKey ? { from_status_key: fromStatusKey } : {}),
+          to_status_key: toStatusKey,
+        },
+      };
+    } else if (triggerKind === "comment_phrase") {
+      conditions = {
+        comment_trigger: {
+          enabled: true,
+          phrase: trimmedPhrase,
+        },
+      };
+    } else if (triggerKind === "multi") {
+      conditions = {
+        enable_schedule: multiSchedule,
+        enable_webhook: multiWebhook,
+        status_trigger: multiStatus
+          ? {
+              enabled: true,
+              ...(fromStatusKey ? { from_status_key: fromStatusKey } : {}),
+              to_status_key: toStatusKey,
+            }
+          : null,
+        comment_trigger: multiComment
+          ? {
+              enabled: true,
+              phrase: trimmedPhrase,
+            }
+          : null,
+      };
+    } else if (autopilot?.conditions) {
+      conditions = null;
+    }
+
     const decodedAssignee = decodeActorKey(assigneeKey);
-    setErrors({});
-    try {
-      await createAutopilot.mutateAsync({
-        name: trimmedName,
-        description: description.trim() || undefined,
-        triggerKind,
-        enabled: true,
-        ...(triggerKind === "schedule"
-          ? { cronExpression: trimmedCron, timezone }
-          : {
+    const payload: CreateAutopilotInput = {
+      name: trimmedName,
+      description: description.trim() || undefined,
+      triggerKind,
+      enabled: autopilot ? autopilot.enabled : true,
+      ...(scheduleActive ? { cronExpression: trimmedCron, timezone } : {}),
+      ...(webhookActive
+        ? {
             payloadFilterPath: payloadFilterPath.trim() || undefined,
             payloadFilterValue: payloadFilterValue.trim() || undefined,
-          }),
-        projectId: projectId || null,
-        assigneeType: decodedAssignee ? decodedAssignee.type : "",
-        assigneeId: decodedAssignee ? decodedAssignee.id : null,
-        issueTitleTemplate: trimmedTitle,
-        issueDescriptionTemplate: issueDescriptionTemplate.trim() || undefined,
-      });
+          }
+        : {}),
+      ...(conditions !== undefined ? { conditions } : {}),
+      projectId: projectId || null,
+      assigneeType: decodedAssignee ? decodedAssignee.type : "",
+      assigneeId: decodedAssignee ? decodedAssignee.id : null,
+      issueTitleTemplate: trimmedTitle,
+      issueDescriptionTemplate: issueDescriptionTemplate.trim() || undefined,
+    };
+
+    setErrors({});
+    try {
+      if (autopilot) {
+        await updateAutopilot.mutateAsync({ id: autopilot.id, input: payload });
+      } else {
+        await createAutopilot.mutateAsync(payload);
+      }
       onClose();
     } catch (cause) {
       setErrors({ general: errorMessage(cause) });
@@ -515,7 +713,12 @@ function CreateAutopilotDialog({
   }
 
   return (
-    <Dialog title={t("autopilotDialogTitle")} busy={createAutopilot.isPending} size="lg" onClose={onClose}>
+    <Dialog
+      title={t(isEdit ? "autopilotEditDialogTitle" : "autopilotDialogTitle")}
+      busy={pending}
+      size="lg"
+      onClose={onClose}
+    >
       <DialogForm noValidate onSubmit={event => { void submit(event); }}>
         <DialogBody>
           <div className="grid min-w-0 gap-4">
@@ -529,11 +732,20 @@ function CreateAutopilotDialog({
                 value={triggerKind}
                 onChange={next => {
                   setTriggerKind(next);
-                  setErrors(prev => ({ ...prev, cron: undefined, general: undefined }));
+                  setErrors(prev => ({
+                    ...prev,
+                    cron: undefined,
+                    statusTo: undefined,
+                    phrase: undefined,
+                    general: undefined,
+                  }));
                 }}
                 options={[
                   { value: "schedule", label: t("autopilotTriggerKindSchedule") },
                   { value: "webhook", label: t("autopilotTriggerKindWebhook") },
+                  { value: "issue_status", label: t("autopilotTriggerKindIssueStatus") },
+                  { value: "comment_phrase", label: t("autopilotTriggerKindCommentPhrase") },
+                  { value: "multi", label: t("autopilotTriggerKindMulti") },
                 ]}
               />
             </div>
@@ -544,7 +756,7 @@ function CreateAutopilotDialog({
                   {...props}
                   autoFocus
                   required
-                  disabled={createAutopilot.isPending}
+                  disabled={pending}
                   value={name}
                   onChange={event => {
                     setName(event.currentTarget.value);
@@ -558,14 +770,63 @@ function CreateAutopilotDialog({
               {props => (
                 <Input
                   {...props}
-                  disabled={createAutopilot.isPending}
+                  disabled={pending}
                   value={description}
                   onChange={event => setDescription(event.currentTarget.value)}
                 />
               )}
             </Field>
 
-            {triggerKind === "schedule" ? (
+            {triggerKind === "multi" && (
+              <div className="grid gap-2 rounded-control border border-divider bg-surface-subtle/40 p-3.5 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                  <Checkbox
+                    checked={multiSchedule}
+                    disabled={pending}
+                    onChange={event => {
+                      setMultiSchedule(event.currentTarget.checked);
+                      setErrors(prev => ({ ...prev, general: undefined }));
+                    }}
+                  />
+                  <span>{t("autopilotMultiEnableSchedule")}</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                  <Checkbox
+                    checked={multiWebhook}
+                    disabled={pending}
+                    onChange={event => {
+                      setMultiWebhook(event.currentTarget.checked);
+                      setErrors(prev => ({ ...prev, general: undefined }));
+                    }}
+                  />
+                  <span>{t("autopilotMultiEnableWebhook")}</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                  <Checkbox
+                    checked={multiStatus}
+                    disabled={pending}
+                    onChange={event => {
+                      setMultiStatus(event.currentTarget.checked);
+                      setErrors(prev => ({ ...prev, general: undefined }));
+                    }}
+                  />
+                  <span>{t("autopilotMultiEnableStatus")}</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
+                  <Checkbox
+                    checked={multiComment}
+                    disabled={pending}
+                    onChange={event => {
+                      setMultiComment(event.currentTarget.checked);
+                      setErrors(prev => ({ ...prev, general: undefined }));
+                    }}
+                  />
+                  <span>{t("autopilotMultiEnableComment")}</span>
+                </label>
+              </div>
+            )}
+
+            {scheduleActive && (
               <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3.5">
                 <div className="grid gap-1.5">
                   <span className="text-caption font-medium text-muted">{t("autopilotCronPresetsLabel")}</span>
@@ -576,7 +837,7 @@ function CreateAutopilotDialog({
                         type="button"
                         size="sm"
                         variant={cronExpression.trim() === preset.expr ? "primary" : "secondary"}
-                        disabled={createAutopilot.isPending}
+                        disabled={pending}
                         onClick={() => {
                           setCronExpression(preset.expr);
                           setDebouncedCron(preset.expr);
@@ -596,7 +857,7 @@ function CreateAutopilotDialog({
                         {...props}
                         required
                         spellCheck={false}
-                        disabled={createAutopilot.isPending}
+                        disabled={pending}
                         value={cronExpression}
                         onChange={event => {
                           setCronExpression(event.currentTarget.value);
@@ -609,7 +870,7 @@ function CreateAutopilotDialog({
                     {props => (
                       <Select
                         {...props}
-                        disabled={createAutopilot.isPending}
+                        disabled={pending}
                         value={timezone}
                         onChange={event => setTimezone(event.currentTarget.value)}
                       >
@@ -645,7 +906,9 @@ function CreateAutopilotDialog({
                   )}
                 </div>
               </div>
-            ) : (
+            )}
+
+            {webhookActive && (
               <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3.5">
                 <p className="text-caption text-muted">{t("autopilotWebhookHint")}</p>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -654,7 +917,7 @@ function CreateAutopilotDialog({
                       <Input
                         {...props}
                         spellCheck={false}
-                        disabled={createAutopilot.isPending}
+                        disabled={pending}
                         placeholder={t("autopilotFilterPathPlaceholder")}
                         value={payloadFilterPath}
                         onChange={event => setPayloadFilterPath(event.currentTarget.value)}
@@ -666,7 +929,7 @@ function CreateAutopilotDialog({
                       <Input
                         {...props}
                         spellCheck={false}
-                        disabled={createAutopilot.isPending}
+                        disabled={pending}
                         placeholder={t("autopilotFilterValuePlaceholder")}
                         value={payloadFilterValue}
                         onChange={event => setPayloadFilterValue(event.currentTarget.value)}
@@ -677,12 +940,69 @@ function CreateAutopilotDialog({
               </div>
             )}
 
+            {statusActive && (
+              <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3.5 sm:grid-cols-2">
+                <Field label={t("autopilotStatusFromLabel")}>
+                  {props => (
+                    <Select
+                      {...props}
+                      disabled={pending}
+                      value={fromStatusKey}
+                      onChange={event => setFromStatusKey(event.currentTarget.value)}
+                    >
+                      <option value="">{t("autopilotStatusFromAny")}</option>
+                      {statusOptions.map(option => (
+                        <option key={option.key} value={option.key}>{option.label}</option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+                <Field label={t("autopilotStatusToLabel")} error={errors.statusTo}>
+                  {props => (
+                    <Select
+                      {...props}
+                      disabled={pending}
+                      value={toStatusKey}
+                      onChange={event => {
+                        setToStatusKey(event.currentTarget.value);
+                        setErrors(prev => ({ ...prev, statusTo: undefined, general: undefined }));
+                      }}
+                    >
+                      {statusOptions.map(option => (
+                        <option key={option.key} value={option.key}>{option.label}</option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            )}
+
+            {commentActive && (
+              <div className="grid gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3.5">
+                <Field label={t("autopilotCommentPhraseLabel")} error={errors.phrase}>
+                  {props => (
+                    <Input
+                      {...props}
+                      spellCheck={false}
+                      disabled={pending}
+                      placeholder={t("autopilotCommentPhrasePlaceholder")}
+                      value={commentPhrase}
+                      onChange={event => {
+                        setCommentPhrase(event.currentTarget.value);
+                        setErrors(prev => ({ ...prev, phrase: undefined, general: undefined }));
+                      }}
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t("autopilotProjectLabel")}>
                 {props => (
                   <Select
                     {...props}
-                    disabled={createAutopilot.isPending}
+                    disabled={pending}
                     value={projectId}
                     onChange={event => setProjectId(event.currentTarget.value)}
                   >
@@ -697,7 +1017,7 @@ function CreateAutopilotDialog({
                 {props => (
                   <Select
                     {...props}
-                    disabled={createAutopilot.isPending}
+                    disabled={pending}
                     value={assigneeKey}
                     onChange={event => setAssigneeKey(event.currentTarget.value)}
                   >
@@ -713,7 +1033,7 @@ function CreateAutopilotDialog({
                 <Input
                   {...props}
                   required
-                  disabled={createAutopilot.isPending}
+                  disabled={pending}
                   placeholder={t("autopilotTitleTemplatePlaceholder")}
                   value={issueTitleTemplate}
                   onChange={event => {
@@ -729,7 +1049,7 @@ function CreateAutopilotDialog({
                 <Textarea
                   {...props}
                   rows={4}
-                  disabled={createAutopilot.isPending}
+                  disabled={pending}
                   value={issueDescriptionTemplate}
                   onChange={event => setIssueDescriptionTemplate(event.currentTarget.value)}
                 />
@@ -738,8 +1058,10 @@ function CreateAutopilotDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button type="submit" loading={createAutopilot.isPending}>{t("autopilotCreateSubmit")}</Button>
-          <Button variant="ghost" disabled={createAutopilot.isPending} onClick={onClose}>{t("cancel")}</Button>
+          <Button type="submit" loading={pending}>
+            {t(isEdit ? "save" : "autopilotCreateSubmit")}
+          </Button>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
         </DialogFooter>
       </DialogForm>
     </Dialog>

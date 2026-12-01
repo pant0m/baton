@@ -51,6 +51,23 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Post("/api/chats/{id}/draft-recovery/ack", h.ackChatDraftRecovery)
 	scoped.Post("/api/chats/{id}/archive", h.setChatArchived(h.chats.Archive))
 	scoped.Post("/api/chats/{id}/restore", h.setChatArchived(h.chats.Restore))
+	scoped.Get("/api/chats/{id}/suggestions", h.getChatSuggestions)
+}
+
+func (h *Handler) getChatSuggestions(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	ws, userID := chatScope(r)
+	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID)
+	if err != nil {
+		h.collaborationError(w, "get chat suggestions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Suggestions []service.ChatSuggestion `json:"suggestions"`
+	}{Suggestions: suggestions})
 }
 
 func (h *Handler) getChatIssueReceipt(w http.ResponseWriter, r *http.Request) {

@@ -28,6 +28,9 @@ export const workspaceRepositoriesPath = "/api/workspace/repositories";
 export const notificationPreferencesPath = "/api/me/notification-preferences";
 export const messagingChannelsPath = "/api/messaging-channels";
 export const messagingChannelPath = (id: string) => `${messagingChannelsPath}/${encodeURIComponent(id)}`;
+export const agentMessagingChannelPath = (agentId: string, provider: string) =>
+  `${agentPath(agentId)}/messaging-channels/${encodeURIComponent(provider)}`;
+export const searchPath = "/api/search";
 export const agentWeixinQRPath = (agentId: string) => `${agentPath(agentId)}/weixin/qr`;
 export const agentWeixinQRSessionPath = (agentId: string, sessionId: string) =>
   `${agentWeixinQRPath(agentId)}/${encodeURIComponent(sessionId)}`;
@@ -38,6 +41,9 @@ export const chatPath = (id: string) => `${chatsPath}/${encodeURIComponent(id)}`
 export const chatIssuePath = (chatId: string, messageId: string) => `${chatPath(chatId)}/messages/${encodeURIComponent(messageId)}/issue`;
 export const skillPath = (id: string) => `${skillsPath}/${encodeURIComponent(id)}`;
 export const mcpServerPath = (id: string) => `${mcpServersPath}/${encodeURIComponent(id)}`;
+export const mcpServerOAuthStartPath = (id: string) => `${mcpServerPath(id)}/oauth/start`;
+export const mcpServerOAuthDisconnectPath = (id: string) => `${mcpServerPath(id)}/oauth/disconnect`;
+export const chatSuggestionsPath = (chatId: string) => `${chatPath(chatId)}/suggestions`;
 export const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
 export const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
 export const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;

@@ -10,7 +10,27 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const consumeMCPOAuthState = `-- name: ConsumeMCPOAuthState :one
+DELETE FROM mcp_oauth_states WHERE state = $1 RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at
+`
+
+func (q *Queries) ConsumeMCPOAuthState(ctx context.Context, state string) (McpOauthState, error) {
+	row := q.db.QueryRow(ctx, consumeMCPOAuthState, state)
+	var i McpOauthState
+	err := row.Scan(
+		&i.State,
+		&i.WorkspaceID,
+		&i.McpServerID,
+		&i.UserID,
+		&i.CodeVerifier,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
 
 const countMCPAssignments = `-- name: CountMCPAssignments :one
 SELECT count(*) FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id = $2
@@ -31,25 +51,38 @@ func (q *Queries) CountMCPAssignments(ctx context.Context, arg CountMCPAssignmen
 const createMCPServer = `-- name: CreateMCPServer :one
 INSERT INTO mcp_servers (
     workspace_id, name, normalized_name, transport, description, command,
-    args, env, cwd, url, headers, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
-RETURNING id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at
+    args, env, cwd, url, headers,
+    oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status,
+    created_by, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+    $12, $13, $14, $15, $16, $17, $18,
+    $19, $20, $20
+)
+RETURNING id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at, oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status, oauth_access_token_enc, oauth_refresh_token_enc, oauth_expires_at, oauth_last_error
 `
 
 type CreateMCPServerParams struct {
-	WorkspaceID    uuid.UUID `json:"workspace_id"`
-	Name           string    `json:"name"`
-	NormalizedName string    `json:"normalized_name"`
-	Transport      string    `json:"transport"`
-	Description    string    `json:"description"`
-	Command        string    `json:"command"`
-	Args           []byte    `json:"args"`
-	Env            []byte    `json:"env"`
-	Cwd            string    `json:"cwd"`
-	Url            string    `json:"url"`
-	Headers        []byte    `json:"headers"`
-	CreatedBy      uuid.UUID `json:"created_by"`
-	CreatedAt      time.Time `json:"created_at"`
+	WorkspaceID          uuid.UUID `json:"workspace_id"`
+	Name                 string    `json:"name"`
+	NormalizedName       string    `json:"normalized_name"`
+	Transport            string    `json:"transport"`
+	Description          string    `json:"description"`
+	Command              string    `json:"command"`
+	Args                 []byte    `json:"args"`
+	Env                  []byte    `json:"env"`
+	Cwd                  string    `json:"cwd"`
+	Url                  string    `json:"url"`
+	Headers              []byte    `json:"headers"`
+	OauthEnabled         bool      `json:"oauth_enabled"`
+	OauthClientID        string    `json:"oauth_client_id"`
+	OauthClientSecretEnc string    `json:"oauth_client_secret_enc"`
+	OauthAuthUrl         string    `json:"oauth_auth_url"`
+	OauthTokenUrl        string    `json:"oauth_token_url"`
+	OauthScopes          string    `json:"oauth_scopes"`
+	OauthStatus          string    `json:"oauth_status"`
+	CreatedBy            uuid.UUID `json:"created_by"`
+	CreatedAt            time.Time `json:"created_at"`
 }
 
 func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams) (McpServer, error) {
@@ -65,6 +98,13 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		arg.Cwd,
 		arg.Url,
 		arg.Headers,
+		arg.OauthEnabled,
+		arg.OauthClientID,
+		arg.OauthClientSecretEnc,
+		arg.OauthAuthUrl,
+		arg.OauthTokenUrl,
+		arg.OauthScopes,
+		arg.OauthStatus,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -85,6 +125,17 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OauthEnabled,
+		&i.OauthClientID,
+		&i.OauthClientSecretEnc,
+		&i.OauthAuthUrl,
+		&i.OauthTokenUrl,
+		&i.OauthScopes,
+		&i.OauthStatus,
+		&i.OauthAccessTokenEnc,
+		&i.OauthRefreshTokenEnc,
+		&i.OauthExpiresAt,
+		&i.OauthLastError,
 	)
 	return i, err
 }
@@ -171,6 +222,15 @@ func (q *Queries) DeleteAgentMCPAssignment(ctx context.Context, arg DeleteAgentM
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredMCPOAuthStates = `-- name: DeleteExpiredMCPOAuthStates :exec
+DELETE FROM mcp_oauth_states WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredMCPOAuthStates(ctx context.Context, expiresAt time.Time) error {
+	_, err := q.db.Exec(ctx, deleteExpiredMCPOAuthStates, expiresAt)
+	return err
+}
+
 const deleteMCPAssignments = `-- name: DeleteMCPAssignments :exec
 DELETE FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id = $2
 `
@@ -182,6 +242,20 @@ type DeleteMCPAssignmentsParams struct {
 
 func (q *Queries) DeleteMCPAssignments(ctx context.Context, arg DeleteMCPAssignmentsParams) error {
 	_, err := q.db.Exec(ctx, deleteMCPAssignments, arg.WorkspaceID, arg.McpServerID)
+	return err
+}
+
+const deleteMCPOAuthStatesByServer = `-- name: DeleteMCPOAuthStatesByServer :exec
+DELETE FROM mcp_oauth_states WHERE workspace_id = $1 AND mcp_server_id = $2
+`
+
+type DeleteMCPOAuthStatesByServerParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	McpServerID uuid.UUID `json:"mcp_server_id"`
+}
+
+func (q *Queries) DeleteMCPOAuthStatesByServer(ctx context.Context, arg DeleteMCPOAuthStatesByServerParams) error {
+	_, err := q.db.Exec(ctx, deleteMCPOAuthStatesByServer, arg.WorkspaceID, arg.McpServerID)
 	return err
 }
 
@@ -217,8 +291,50 @@ func (q *Queries) DeletePrivateMCPServer(ctx context.Context, arg DeletePrivateM
 	return result.RowsAffected(), nil
 }
 
+const insertMCPOAuthState = `-- name: InsertMCPOAuthState :one
+INSERT INTO mcp_oauth_states (
+    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7
+)
+RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at
+`
+
+type InsertMCPOAuthStateParams struct {
+	State        string    `json:"state"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	McpServerID  uuid.UUID `json:"mcp_server_id"`
+	UserID       uuid.UUID `json:"user_id"`
+	CodeVerifier string    `json:"code_verifier"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+func (q *Queries) InsertMCPOAuthState(ctx context.Context, arg InsertMCPOAuthStateParams) (McpOauthState, error) {
+	row := q.db.QueryRow(ctx, insertMCPOAuthState,
+		arg.State,
+		arg.WorkspaceID,
+		arg.McpServerID,
+		arg.UserID,
+		arg.CodeVerifier,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	var i McpOauthState
+	err := row.Scan(
+		&i.State,
+		&i.WorkspaceID,
+		&i.McpServerID,
+		&i.UserID,
+		&i.CodeVerifier,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const listAgentMCPAssignments = `-- name: ListAgentMCPAssignments :many
-SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at, a.enabled, a.updated_at
+SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at, mcp_servers.oauth_enabled, mcp_servers.oauth_client_id, mcp_servers.oauth_client_secret_enc, mcp_servers.oauth_auth_url, mcp_servers.oauth_token_url, mcp_servers.oauth_scopes, mcp_servers.oauth_status, mcp_servers.oauth_access_token_enc, mcp_servers.oauth_refresh_token_enc, mcp_servers.oauth_expires_at, mcp_servers.oauth_last_error, a.enabled, a.updated_at
 FROM agent_mcp_servers a
 JOIN mcp_servers ON mcp_servers.workspace_id = a.workspace_id AND mcp_servers.id = a.mcp_server_id
 WHERE a.workspace_id = $1 AND a.agent_id = $2
@@ -261,6 +377,17 @@ func (q *Queries) ListAgentMCPAssignments(ctx context.Context, arg ListAgentMCPA
 			&i.McpServer.CreatedBy,
 			&i.McpServer.CreatedAt,
 			&i.McpServer.UpdatedAt,
+			&i.McpServer.OauthEnabled,
+			&i.McpServer.OauthClientID,
+			&i.McpServer.OauthClientSecretEnc,
+			&i.McpServer.OauthAuthUrl,
+			&i.McpServer.OauthTokenUrl,
+			&i.McpServer.OauthScopes,
+			&i.McpServer.OauthStatus,
+			&i.McpServer.OauthAccessTokenEnc,
+			&i.McpServer.OauthRefreshTokenEnc,
+			&i.McpServer.OauthExpiresAt,
+			&i.McpServer.OauthLastError,
 			&i.Enabled,
 			&i.UpdatedAt,
 		); err != nil {
@@ -322,7 +449,7 @@ func (q *Queries) ListEnabledPrivateMCPServers(ctx context.Context, arg ListEnab
 }
 
 const listEnabledWorkspaceMCPServers = `-- name: ListEnabledWorkspaceMCPServers :many
-SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at FROM agent_mcp_servers a
+SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at, mcp_servers.oauth_enabled, mcp_servers.oauth_client_id, mcp_servers.oauth_client_secret_enc, mcp_servers.oauth_auth_url, mcp_servers.oauth_token_url, mcp_servers.oauth_scopes, mcp_servers.oauth_status, mcp_servers.oauth_access_token_enc, mcp_servers.oauth_refresh_token_enc, mcp_servers.oauth_expires_at, mcp_servers.oauth_last_error FROM agent_mcp_servers a
 JOIN mcp_servers ON mcp_servers.workspace_id = a.workspace_id AND mcp_servers.id = a.mcp_server_id
 WHERE a.workspace_id = $1 AND a.agent_id = $2 AND a.enabled
 ORDER BY mcp_servers.normalized_name, mcp_servers.id
@@ -358,6 +485,17 @@ func (q *Queries) ListEnabledWorkspaceMCPServers(ctx context.Context, arg ListEn
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.OauthEnabled,
+			&i.OauthClientID,
+			&i.OauthClientSecretEnc,
+			&i.OauthAuthUrl,
+			&i.OauthTokenUrl,
+			&i.OauthScopes,
+			&i.OauthStatus,
+			&i.OauthAccessTokenEnc,
+			&i.OauthRefreshTokenEnc,
+			&i.OauthExpiresAt,
+			&i.OauthLastError,
 		); err != nil {
 			return nil, err
 		}
@@ -370,7 +508,7 @@ func (q *Queries) ListEnabledWorkspaceMCPServers(ctx context.Context, arg ListEn
 }
 
 const listMCPServers = `-- name: ListMCPServers :many
-SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at,
+SELECT mcp_servers.id, mcp_servers.workspace_id, mcp_servers.name, mcp_servers.normalized_name, mcp_servers.transport, mcp_servers.description, mcp_servers.command, mcp_servers.args, mcp_servers.env, mcp_servers.cwd, mcp_servers.url, mcp_servers.headers, mcp_servers.created_by, mcp_servers.created_at, mcp_servers.updated_at, mcp_servers.oauth_enabled, mcp_servers.oauth_client_id, mcp_servers.oauth_client_secret_enc, mcp_servers.oauth_auth_url, mcp_servers.oauth_token_url, mcp_servers.oauth_scopes, mcp_servers.oauth_status, mcp_servers.oauth_access_token_enc, mcp_servers.oauth_refresh_token_enc, mcp_servers.oauth_expires_at, mcp_servers.oauth_last_error,
     (SELECT count(*) FROM agent_mcp_servers a
      WHERE a.workspace_id = mcp_servers.workspace_id AND a.mcp_server_id = mcp_servers.id) AS assigned_agent_count
 FROM mcp_servers WHERE mcp_servers.workspace_id = $1 ORDER BY normalized_name, id
@@ -406,6 +544,17 @@ func (q *Queries) ListMCPServers(ctx context.Context, workspaceID uuid.UUID) ([]
 			&i.McpServer.CreatedBy,
 			&i.McpServer.CreatedAt,
 			&i.McpServer.UpdatedAt,
+			&i.McpServer.OauthEnabled,
+			&i.McpServer.OauthClientID,
+			&i.McpServer.OauthClientSecretEnc,
+			&i.McpServer.OauthAuthUrl,
+			&i.McpServer.OauthTokenUrl,
+			&i.McpServer.OauthScopes,
+			&i.McpServer.OauthStatus,
+			&i.McpServer.OauthAccessTokenEnc,
+			&i.McpServer.OauthRefreshTokenEnc,
+			&i.McpServer.OauthExpiresAt,
+			&i.McpServer.OauthLastError,
 			&i.AssignedAgentCount,
 		); err != nil {
 			return nil, err
@@ -481,8 +630,27 @@ func (q *Queries) LockAgentForMCP(ctx context.Context, arg LockAgentForMCPParams
 	return id, err
 }
 
+const lockMCPOAuthState = `-- name: LockMCPOAuthState :one
+SELECT state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at FROM mcp_oauth_states WHERE state = $1 FOR UPDATE
+`
+
+func (q *Queries) LockMCPOAuthState(ctx context.Context, state string) (McpOauthState, error) {
+	row := q.db.QueryRow(ctx, lockMCPOAuthState, state)
+	var i McpOauthState
+	err := row.Scan(
+		&i.State,
+		&i.WorkspaceID,
+		&i.McpServerID,
+		&i.UserID,
+		&i.CodeVerifier,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lockMCPServerForAssignment = `-- name: LockMCPServerForAssignment :one
-SELECT id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at, oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status, oauth_access_token_enc, oauth_refresh_token_enc, oauth_expires_at, oauth_last_error FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 type LockMCPServerForAssignmentParams struct {
@@ -509,12 +677,23 @@ func (q *Queries) LockMCPServerForAssignment(ctx context.Context, arg LockMCPSer
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OauthEnabled,
+		&i.OauthClientID,
+		&i.OauthClientSecretEnc,
+		&i.OauthAuthUrl,
+		&i.OauthTokenUrl,
+		&i.OauthScopes,
+		&i.OauthStatus,
+		&i.OauthAccessTokenEnc,
+		&i.OauthRefreshTokenEnc,
+		&i.OauthExpiresAt,
+		&i.OauthLastError,
 	)
 	return i, err
 }
 
 const lockMCPServerForWrite = `-- name: LockMCPServerForWrite :one
-SELECT id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at, oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status, oauth_access_token_enc, oauth_refresh_token_enc, oauth_expires_at, oauth_last_error FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockMCPServerForWriteParams struct {
@@ -541,6 +720,17 @@ func (q *Queries) LockMCPServerForWrite(ctx context.Context, arg LockMCPServerFo
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OauthEnabled,
+		&i.OauthClientID,
+		&i.OauthClientSecretEnc,
+		&i.OauthAuthUrl,
+		&i.OauthTokenUrl,
+		&i.OauthScopes,
+		&i.OauthStatus,
+		&i.OauthAccessTokenEnc,
+		&i.OauthRefreshTokenEnc,
+		&i.OauthExpiresAt,
+		&i.OauthLastError,
 	)
 	return i, err
 }
@@ -580,28 +770,110 @@ func (q *Queries) LockPrivateMCPServerForWrite(ctx context.Context, arg LockPriv
 	return i, err
 }
 
+const updateMCPOAuthTokens = `-- name: UpdateMCPOAuthTokens :one
+UPDATE mcp_servers
+SET oauth_status = $1,
+    oauth_access_token_enc = $2,
+    oauth_refresh_token_enc = $3,
+    oauth_expires_at = $4,
+    oauth_last_error = $5,
+    updated_at = $6
+WHERE workspace_id = $7 AND id = $8
+RETURNING id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at, oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status, oauth_access_token_enc, oauth_refresh_token_enc, oauth_expires_at, oauth_last_error
+`
+
+type UpdateMCPOAuthTokensParams struct {
+	OauthStatus          string             `json:"oauth_status"`
+	OauthAccessTokenEnc  string             `json:"oauth_access_token_enc"`
+	OauthRefreshTokenEnc string             `json:"oauth_refresh_token_enc"`
+	OauthExpiresAt       pgtype.Timestamptz `json:"oauth_expires_at"`
+	OauthLastError       string             `json:"oauth_last_error"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	WorkspaceID          uuid.UUID          `json:"workspace_id"`
+	ID                   uuid.UUID          `json:"id"`
+}
+
+func (q *Queries) UpdateMCPOAuthTokens(ctx context.Context, arg UpdateMCPOAuthTokensParams) (McpServer, error) {
+	row := q.db.QueryRow(ctx, updateMCPOAuthTokens,
+		arg.OauthStatus,
+		arg.OauthAccessTokenEnc,
+		arg.OauthRefreshTokenEnc,
+		arg.OauthExpiresAt,
+		arg.OauthLastError,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i McpServer
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.NormalizedName,
+		&i.Transport,
+		&i.Description,
+		&i.Command,
+		&i.Args,
+		&i.Env,
+		&i.Cwd,
+		&i.Url,
+		&i.Headers,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OauthEnabled,
+		&i.OauthClientID,
+		&i.OauthClientSecretEnc,
+		&i.OauthAuthUrl,
+		&i.OauthTokenUrl,
+		&i.OauthScopes,
+		&i.OauthStatus,
+		&i.OauthAccessTokenEnc,
+		&i.OauthRefreshTokenEnc,
+		&i.OauthExpiresAt,
+		&i.OauthLastError,
+	)
+	return i, err
+}
+
 const updateMCPServer = `-- name: UpdateMCPServer :one
 UPDATE mcp_servers SET name = $3, normalized_name = $4, transport = $5,
     description = $6, command = $7, args = $8, env = $9, cwd = $10, url = $11,
-    headers = $12, updated_at = $13
+    headers = $12,
+    oauth_enabled = $13, oauth_client_id = $14, oauth_client_secret_enc = $15,
+    oauth_auth_url = $16, oauth_token_url = $17, oauth_scopes = $18,
+    oauth_status = $19, oauth_access_token_enc = $20, oauth_refresh_token_enc = $21,
+    oauth_expires_at = $22, oauth_last_error = $23,
+    updated_at = $24
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at
+RETURNING id, workspace_id, name, normalized_name, transport, description, command, args, env, cwd, url, headers, created_by, created_at, updated_at, oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status, oauth_access_token_enc, oauth_refresh_token_enc, oauth_expires_at, oauth_last_error
 `
 
 type UpdateMCPServerParams struct {
-	WorkspaceID    uuid.UUID `json:"workspace_id"`
-	ID             uuid.UUID `json:"id"`
-	Name           string    `json:"name"`
-	NormalizedName string    `json:"normalized_name"`
-	Transport      string    `json:"transport"`
-	Description    string    `json:"description"`
-	Command        string    `json:"command"`
-	Args           []byte    `json:"args"`
-	Env            []byte    `json:"env"`
-	Cwd            string    `json:"cwd"`
-	Url            string    `json:"url"`
-	Headers        []byte    `json:"headers"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	WorkspaceID          uuid.UUID          `json:"workspace_id"`
+	ID                   uuid.UUID          `json:"id"`
+	Name                 string             `json:"name"`
+	NormalizedName       string             `json:"normalized_name"`
+	Transport            string             `json:"transport"`
+	Description          string             `json:"description"`
+	Command              string             `json:"command"`
+	Args                 []byte             `json:"args"`
+	Env                  []byte             `json:"env"`
+	Cwd                  string             `json:"cwd"`
+	Url                  string             `json:"url"`
+	Headers              []byte             `json:"headers"`
+	OauthEnabled         bool               `json:"oauth_enabled"`
+	OauthClientID        string             `json:"oauth_client_id"`
+	OauthClientSecretEnc string             `json:"oauth_client_secret_enc"`
+	OauthAuthUrl         string             `json:"oauth_auth_url"`
+	OauthTokenUrl        string             `json:"oauth_token_url"`
+	OauthScopes          string             `json:"oauth_scopes"`
+	OauthStatus          string             `json:"oauth_status"`
+	OauthAccessTokenEnc  string             `json:"oauth_access_token_enc"`
+	OauthRefreshTokenEnc string             `json:"oauth_refresh_token_enc"`
+	OauthExpiresAt       pgtype.Timestamptz `json:"oauth_expires_at"`
+	OauthLastError       string             `json:"oauth_last_error"`
+	UpdatedAt            time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams) (McpServer, error) {
@@ -618,6 +890,17 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		arg.Cwd,
 		arg.Url,
 		arg.Headers,
+		arg.OauthEnabled,
+		arg.OauthClientID,
+		arg.OauthClientSecretEnc,
+		arg.OauthAuthUrl,
+		arg.OauthTokenUrl,
+		arg.OauthScopes,
+		arg.OauthStatus,
+		arg.OauthAccessTokenEnc,
+		arg.OauthRefreshTokenEnc,
+		arg.OauthExpiresAt,
+		arg.OauthLastError,
 		arg.UpdatedAt,
 	)
 	var i McpServer
@@ -637,6 +920,17 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.OauthEnabled,
+		&i.OauthClientID,
+		&i.OauthClientSecretEnc,
+		&i.OauthAuthUrl,
+		&i.OauthTokenUrl,
+		&i.OauthScopes,
+		&i.OauthStatus,
+		&i.OauthAccessTokenEnc,
+		&i.OauthRefreshTokenEnc,
+		&i.OauthExpiresAt,
+		&i.OauthLastError,
 	)
 	return i, err
 }

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
+	"baton/server/internal/config"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
@@ -21,6 +23,8 @@ func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
 	writes.Post("/api/mcp-servers", h.createMCPServer)
 	writes.Patch("/api/mcp-servers/{id}", h.updateMCPServer)
 	writes.Delete("/api/mcp-servers/{id}", h.deleteMCPServer)
+	writes.Post("/api/mcp-servers/{id}/oauth/start", h.startMCPServerOAuth)
+	writes.Post("/api/mcp-servers/{id}/oauth/disconnect", h.disconnectMCPServerOAuth)
 	writes.Put("/api/agents/{id}/mcp-servers/{mcp_id}", h.assignMCPServer)
 	writes.Delete("/api/agents/{id}/mcp-servers/{mcp_id}", h.unassignMCPServer)
 	writes.Post("/api/agents/{id}/private-mcp-servers", h.createPrivateMCPServer)
@@ -68,6 +72,9 @@ func (h *Handler) writeMCPError(w http.ResponseWriter, action string, err error)
 		serviceError{service.ErrMCPNotFound, http.StatusNotFound, "not_found", service.ErrMCPNotFound.Error()},
 		serviceError{service.ErrAgentNotFound, http.StatusNotFound, "not_found", service.ErrAgentNotFound.Error()},
 		serviceError{service.ErrMCPNameConflict, http.StatusConflict, "mcp_name_conflict", service.ErrMCPNameConflict.Error()},
+		serviceError{service.ErrMCPOAuthStateInvalid, http.StatusBadRequest, "invalid_oauth_state", service.ErrMCPOAuthStateInvalid.Error()},
+		serviceError{service.ErrMCPOAuthForbidden, http.StatusForbidden, "forbidden", service.ErrMCPOAuthForbidden.Error()},
+		serviceError{service.ErrMCPOAuthExchangeFailed, http.StatusBadGateway, "oauth_error", service.ErrMCPOAuthExchangeFailed.Error()},
 	)
 }
 
@@ -254,4 +261,57 @@ func (h *Handler) deletePrivateMCPServer(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) startMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrMCPNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	redirectURI := config.Origin(h.deps.Config.AppURL) + "/api/mcp/oauth/callback"
+	res, err := h.mcp.StartOAuth(r.Context(), ws.ID, id, member.UserID, redirectURI)
+	if err != nil {
+		h.writeMCPError(w, "start MCP OAuth", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
+	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
+		writeError(w, http.StatusUnauthorized, "oauth_denied", "OAuth authorization was denied")
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	state := r.URL.Query().Get("state")
+	code := r.URL.Query().Get("code")
+	redirectURI := config.Origin(h.deps.Config.AppURL) + "/api/mcp/oauth/callback"
+	res, err := h.mcp.CompleteOAuthCallback(r.Context(), user.ID, state, code, redirectURI)
+	if err != nil {
+		h.writeMCPError(w, "complete MCP OAuth callback", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.URL.Query().Get("format") == "json" {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	target := config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/settings/mcp?oauth=connected"
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+func (h *Handler) disconnectMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrMCPNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.mcp.DisconnectOAuth(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeMCPError(w, "disconnect MCP OAuth", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, row)
 }

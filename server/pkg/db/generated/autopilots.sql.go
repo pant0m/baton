@@ -16,8 +16,11 @@ import (
 const claimDueAutopilot = `-- name: ClaimDueAutopilot :one
 UPDATE autopilots
 SET next_run_at = $1, updated_at = $2
-WHERE id = $3 AND enabled AND trigger_kind = 'schedule' AND next_run_at = $4
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
+WHERE id = $3
+    AND enabled
+    AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
+    AND next_run_at = $4
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
 `
 
 type ClaimDueAutopilotParams struct {
@@ -58,6 +61,7 @@ func (q *Queries) ClaimDueAutopilot(ctx context.Context, arg ClaimDueAutopilotPa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Conditions,
 	)
 	return i, err
 }
@@ -65,16 +69,16 @@ func (q *Queries) ClaimDueAutopilot(ctx context.Context, arg ClaimDueAutopilotPa
 const createAutopilot = `-- name: CreateAutopilot :one
 INSERT INTO autopilots (
     workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone,
-    webhook_token, payload_filter_path, payload_filter_value, project_id,
+    webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11,
-    $12, $13, $14, $15,
-    $16, $17, $18, $18
+    $8, $9, $10, $11, $12,
+    $13, $14, $15, $16,
+    $17, $18, $19, $19
 )
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
 `
 
 type CreateAutopilotParams struct {
@@ -88,6 +92,7 @@ type CreateAutopilotParams struct {
 	WebhookToken             string             `json:"webhook_token"`
 	PayloadFilterPath        string             `json:"payload_filter_path"`
 	PayloadFilterValue       string             `json:"payload_filter_value"`
+	Conditions               []byte             `json:"conditions"`
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	AssigneeType             string             `json:"assignee_type"`
 	AssigneeID               pgtype.UUID        `json:"assignee_id"`
@@ -110,6 +115,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		arg.WebhookToken,
 		arg.PayloadFilterPath,
 		arg.PayloadFilterValue,
+		arg.Conditions,
 		arg.ProjectID,
 		arg.AssigneeType,
 		arg.AssigneeID,
@@ -143,26 +149,34 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Conditions,
 	)
 	return i, err
 }
 
 const createAutopilotRun = `-- name: CreateAutopilotRun :one
 INSERT INTO autopilot_runs (
-    workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at
+    workspace_id, autopilot_id, source, trigger_source, status,
+    issue_id, issue_identifier, source_issue_id, source_comment_id,
+    error_message, created_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9,
+    $10, $11
 )
-RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at
+RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id
 `
 
 type CreateAutopilotRunParams struct {
 	WorkspaceID     uuid.UUID   `json:"workspace_id"`
 	AutopilotID     uuid.UUID   `json:"autopilot_id"`
 	Source          string      `json:"source"`
+	TriggerSource   string      `json:"trigger_source"`
 	Status          string      `json:"status"`
 	IssueID         pgtype.UUID `json:"issue_id"`
 	IssueIdentifier string      `json:"issue_identifier"`
+	SourceIssueID   pgtype.UUID `json:"source_issue_id"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
 	ErrorMessage    string      `json:"error_message"`
 	CreatedAt       time.Time   `json:"created_at"`
 }
@@ -172,9 +186,12 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 		arg.WorkspaceID,
 		arg.AutopilotID,
 		arg.Source,
+		arg.TriggerSource,
 		arg.Status,
 		arg.IssueID,
 		arg.IssueIdentifier,
+		arg.SourceIssueID,
+		arg.SourceCommentID,
 		arg.ErrorMessage,
 		arg.CreatedAt,
 	)
@@ -189,6 +206,9 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 		&i.IssueIdentifier,
 		&i.ErrorMessage,
 		&i.CreatedAt,
+		&i.TriggerSource,
+		&i.SourceIssueID,
+		&i.SourceCommentID,
 	)
 	return i, err
 }
@@ -225,7 +245,7 @@ func (q *Queries) DeleteAutopilotRuns(ctx context.Context, arg DeleteAutopilotRu
 }
 
 const getAutopilot = `-- name: GetAutopilot :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -260,12 +280,13 @@ func (q *Queries) GetAutopilot(ctx context.Context, arg GetAutopilotParams) (Aut
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Conditions,
 	)
 	return i, err
 }
 
 const getAutopilotByWebhookToken = `-- name: GetAutopilotByWebhookToken :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
 WHERE webhook_token = $1 AND webhook_token <> ''
 `
 
@@ -295,12 +316,13 @@ func (q *Queries) GetAutopilotByWebhookToken(ctx context.Context, webhookToken s
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Conditions,
 	)
 	return i, err
 }
 
 const listAutopilotRuns = `-- name: ListAutopilotRuns :many
-SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at FROM autopilot_runs
+SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id FROM autopilot_runs
 WHERE workspace_id = $1 AND autopilot_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
@@ -331,6 +353,9 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 			&i.IssueIdentifier,
 			&i.ErrorMessage,
 			&i.CreatedAt,
+			&i.TriggerSource,
+			&i.SourceIssueID,
+			&i.SourceCommentID,
 		); err != nil {
 			return nil, err
 		}
@@ -343,7 +368,7 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 }
 
 const listAutopilots = `-- name: ListAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
 WHERE workspace_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -380,6 +405,7 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Conditions,
 		); err != nil {
 			return nil, err
 		}
@@ -392,8 +418,11 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 }
 
 const listDueAutopilots = `-- name: ListDueAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at FROM autopilots
-WHERE enabled AND trigger_kind = 'schedule' AND next_run_at IS NOT NULL AND next_run_at <= $1
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+WHERE enabled
+    AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
+    AND next_run_at IS NOT NULL
+    AND next_run_at <= $1
 ORDER BY next_run_at ASC, id ASC
 LIMIT 50
 `
@@ -430,6 +459,57 @@ func (q *Queries) ListDueAutopilots(ctx context.Context, nextRunAt pgtype.Timest
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Conditions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnabledEventAutopilots = `-- name: ListEnabledEventAutopilots :many
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+WHERE workspace_id = $1 AND enabled AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
+ORDER BY created_at ASC, id ASC
+`
+
+func (q *Queries) ListEnabledEventAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]Autopilot, error) {
+	rows, err := q.db.Query(ctx, listEnabledEventAutopilots, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Autopilot{}
+	for rows.Next() {
+		var i Autopilot
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.TriggerKind,
+			&i.Enabled,
+			&i.CronExpression,
+			&i.Timezone,
+			&i.WebhookToken,
+			&i.PayloadFilterPath,
+			&i.PayloadFilterValue,
+			&i.ProjectID,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.IssueTitleTemplate,
+			&i.IssueDescriptionTemplate,
+			&i.LastRunAt,
+			&i.NextRunAt,
+			&i.RunCount,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Conditions,
 		); err != nil {
 			return nil, err
 		}
@@ -469,11 +549,11 @@ UPDATE autopilots
 SET name = $1, description = $2, trigger_kind = $3, enabled = $4,
     cron_expression = $5, timezone = $6, webhook_token = $7,
     payload_filter_path = $8, payload_filter_value = $9,
-    project_id = $10, assignee_type = $11, assignee_id = $12,
-    issue_title_template = $13, issue_description_template = $14,
-    next_run_at = $15, updated_at = $16
-WHERE workspace_id = $17 AND id = $18
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at
+    conditions = $10, project_id = $11, assignee_type = $12, assignee_id = $13,
+    issue_title_template = $14, issue_description_template = $15,
+    next_run_at = $16, updated_at = $17
+WHERE workspace_id = $18 AND id = $19
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
 `
 
 type UpdateAutopilotParams struct {
@@ -486,6 +566,7 @@ type UpdateAutopilotParams struct {
 	WebhookToken             string             `json:"webhook_token"`
 	PayloadFilterPath        string             `json:"payload_filter_path"`
 	PayloadFilterValue       string             `json:"payload_filter_value"`
+	Conditions               []byte             `json:"conditions"`
 	ProjectID                pgtype.UUID        `json:"project_id"`
 	AssigneeType             string             `json:"assignee_type"`
 	AssigneeID               pgtype.UUID        `json:"assignee_id"`
@@ -508,6 +589,7 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		arg.WebhookToken,
 		arg.PayloadFilterPath,
 		arg.PayloadFilterValue,
+		arg.Conditions,
 		arg.ProjectID,
 		arg.AssigneeType,
 		arg.AssigneeID,
@@ -542,6 +624,7 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Conditions,
 	)
 	return i, err
 }

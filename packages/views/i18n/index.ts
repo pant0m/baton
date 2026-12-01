@@ -11,6 +11,7 @@ import { settingsMessages } from "./catalog/settings-and-runtimes";
 import { squadMessages } from "./catalog/squads";
 import { usageMessages } from "./catalog/usage";
 import { viewMessages } from "./catalog/views";
+import { voiceAndSuggestionMessages } from "./catalog/voice-and-suggestions";
 
 export * from "./format";
 
@@ -29,6 +30,7 @@ export const catalogSlices = {
   squads: squadMessages,
   usage: usageMessages,
   views: viewMessages,
+  voiceAndSuggestions: voiceAndSuggestionMessages,
 } as const;
 
 type Slices = typeof catalogSlices;
@@ -44,9 +46,11 @@ export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
 
 export const zh: Readonly<typeof commonMessages & typeof docMessages & typeof issueMessages & typeof projectMessages
   & typeof richMediaMessages & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
-  & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages> = Object.freeze({
+  & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages
+  & typeof voiceAndSuggestionMessages> = Object.freeze({
   ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...richMediaMessages, ...agentMessages, ...runMessages,
   ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...usageMessages, ...viewMessages,
+  ...voiceAndSuggestionMessages,
 });
 
 export type MessageKey = keyof typeof zh;

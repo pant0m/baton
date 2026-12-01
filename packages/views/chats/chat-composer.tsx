@@ -20,7 +20,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, CloseIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -38,6 +38,7 @@ import {
   type SkillSlashOption,
   type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
+import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
 
@@ -227,8 +228,15 @@ export const chatErrorMessage = errorDescriber({
   agent_already_archived: "errorAgentAlreadyArchived",
 });
 
+export interface ChatComposerHandle {
+  focusInput: () => void;
+  setPromptAndFocus: (prompt: string) => void;
+}
+
 export function ChatComposer({
   draftScope,
+  composerRef,
+  knownVoiceTerms: externalVoiceTerms,
   compact = false,
   chatArchived,
   agentArchived,
@@ -248,6 +256,8 @@ export function ChatComposer({
   onRestoreChat,
 }: {
   draftScope: ChatDraftScope;
+  composerRef?: Ref<ChatComposerHandle>;
+  knownVoiceTerms?: readonly string[];
   /** Tighter spacing for narrow surfaces such as the quick-chat drawer. */
   compact?: boolean;
   chatArchived: boolean;
@@ -288,12 +298,33 @@ export function ChatComposer({
 
   const pendingOpIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const composingRef = useRef(false);
+  const pendingDictationRef = useRef<string[]>([]);
   const selectionRef = useRef({ start: draft.length, end: draft.length });
   const restoreCaretRef = useRef(false);
   const composerId = useId();
   const listId = useId();
   const errorId = useId();
   const displayError = validationError ?? error;
+
+  useImperativeHandle(composerRef, () => ({
+    focusInput: () => {
+      textareaRef.current?.focus();
+    },
+    setPromptAndFocus: (prompt: string) => {
+      draftRef.current = prompt;
+      selectionRef.current = { start: prompt.length, end: prompt.length };
+      restoreCaretRef.current = true;
+      pendingOpIdRef.current = null;
+      setTrigger(undefined);
+      setProjectMenuOpen(false);
+      setDraft(prompt);
+      setValidationError(undefined);
+      textareaRef.current?.focus();
+    },
+  }));
 
   useEffect(() => {
     pendingOpIdRef.current = null;
@@ -341,6 +372,27 @@ export function ChatComposer({
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: mentionActive || projectMenuOpen });
   const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: mentionActive });
   const skillsQuery = useQuery({ ...skillsQueryOptions(api, workspace.id), enabled: skillActive });
+
+  const knownVoiceTerms = useMemo(() => {
+    const names: string[] = [...(externalVoiceTerms ?? [])];
+    for (const agent of agentsQuery.data?.agents ?? []) {
+      if (!agent.archivedAt) names.push(agent.name);
+    }
+    for (const squad of squadsQuery.data?.squads ?? []) {
+      if (!squad.archivedAt) names.push(squad.name);
+    }
+    for (const member of membersQuery.data?.members ?? []) names.push(member.name);
+    for (const project of projectsQuery.data?.projects ?? []) names.push(project.name);
+    for (const workflow of workflowsQuery.data?.workflows ?? []) names.push(workflow.name);
+    return names;
+  }, [
+    externalVoiceTerms,
+    agentsQuery.data?.agents,
+    squadsQuery.data?.squads,
+    membersQuery.data?.members,
+    projectsQuery.data?.projects,
+    workflowsQuery.data?.workflows,
+  ]);
 
   const rawMentionOptions: UnifiedMentionOption[] = [];
   if (mentionActive) {
@@ -463,6 +515,40 @@ export function ChatComposer({
     setTrigger({ kind: char === "@" ? "mention" : "skill", start: caret - 1, end: caret, term: "" });
     setActiveIndexRaw(0);
     element?.focus();
+  }
+
+  function applyVoiceChunk(chunk: string) {
+    if (readOnly || sending) return;
+    const trimmed = chunk.trim();
+    if (!trimmed) return;
+    const current = draftRef.current;
+    const element = textareaRef.current;
+    const start = element?.selectionStart ?? current.length;
+    const end = element?.selectionEnd ?? current.length;
+    const before = current.slice(0, start);
+    const needsSpace = before.length > 0 && !/\s$/u.test(before);
+    const insertion = needsSpace ? ` ${trimmed}` : trimmed;
+    const next = before + insertion + current.slice(end);
+    const caret = start + insertion.length;
+    draftRef.current = next;
+    selectionRef.current = { start: caret, end: caret };
+    restoreCaretRef.current = true;
+    pendingOpIdRef.current = null;
+    setTrigger(undefined);
+    setProjectMenuOpen(false);
+    setDraft(next);
+    if (validationError) setValidationError(undefined);
+    element?.focus();
+  }
+
+  function handleVoiceTranscript(dictated: string) {
+    const trimmed = dictated.trim();
+    if (!trimmed) return;
+    if (composingRef.current) {
+      pendingDictationRef.current.push(trimmed);
+      return;
+    }
+    applyVoiceChunk(trimmed);
   }
 
   async function submit() {
@@ -639,8 +725,28 @@ export function ChatComposer({
             aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
             placeholder={t("chatComposerPlaceholder")}
             className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={event => {
+              composingRef.current = false;
+              draftRef.current = event.currentTarget.value;
+              if (pendingDictationRef.current.length > 0) {
+                const combined = pendingDictationRef.current.splice(0).join(" ");
+                const before = draftRef.current;
+                const needsSpace = before.length > 0 && !/\s$/u.test(before);
+                const next = before + (needsSpace ? ` ${combined}` : combined);
+                draftRef.current = next;
+                selectionRef.current = { start: next.length, end: next.length };
+                restoreCaretRef.current = true;
+                pendingOpIdRef.current = null;
+                setDraft(next);
+                if (validationError) setValidationError(undefined);
+              }
+            }}
             onChange={event => {
               pendingOpIdRef.current = null;
+              draftRef.current = event.target.value;
               setDraft(event.target.value);
               if (validationError) setValidationError(undefined);
               captureTrigger(event.target, true);
@@ -744,6 +850,12 @@ export function ChatComposer({
                       <span>{t(autoMode ? "chatAutoModeOn" : "chatAutoModeOff")}</span>
                     </button>
                   )}
+                  <VoiceDictationButton
+                    workspaceId={workspace.id}
+                    knownTerms={knownVoiceTerms}
+                    disabled={sending}
+                    onTranscript={handleVoiceTranscript}
+                  />
                   {projectMenuOpen && (
                     <ul
                       role="listbox"

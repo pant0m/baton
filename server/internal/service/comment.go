@@ -60,12 +60,13 @@ type CommentHooks struct {
 
 type CommentService struct {
 	eventSource
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	now     func() time.Time
-	hooks   CommentHooks
-	Runs    *RunService
-	Inbox   *InboxService
+	pool       *pgxpool.Pool
+	queries    *db.Queries
+	now        func() time.Time
+	hooks      CommentHooks
+	Runs       *RunService
+	Inbox      *InboxService
+	Autopilots *AutopilotService
 }
 
 func NewCommentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, hooks CommentHooks) *CommentService {
@@ -333,6 +334,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		if s.Inbox != nil && notifyIssue.ID != uuid.Nil {
 			s.notifyCommentInbox(ctx, wsID, notifyPrefix, notifyIssue, actor, out.Comment, notifyParentAuthor)
+		}
+		if s.Autopilots != nil && notifyIssue.ID != uuid.Nil {
+			s.Autopilots.OnCommentCreated(ctx, wsID, actor, notifyPrefix, notifyIssue, out.Comment)
 		}
 	}
 	return out, nil

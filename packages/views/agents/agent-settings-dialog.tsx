@@ -72,6 +72,7 @@ import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-
 import { agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields } from "./agent-fields";
 import { AgentModelField } from "./agent-model-field";
 import { useSaveScope } from "./agent-save";
+import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
 
 export type AgentSettingsTab =
   | "general"
@@ -1575,7 +1576,7 @@ function PluginsSettingsSection({
 }
 
 function channelProviderLabel(provider: string): string {
-  return provider.toLowerCase() === "weixin" ? t("agentSettingsChannelProviderWeixin") : provider;
+  return imProviderLabel(provider);
 }
 
 function channelStatusBadge(status: MessagingChannel["status"]) {
@@ -1599,7 +1600,8 @@ function ChannelsSettingsSection({ agent, canManage }: { agent: Agent; canManage
   const [weixinOpen, setWeixinOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState<MessagingChannel>();
 
-  const channels = channelsQuery.data?.channels ?? [];
+  const allChannels = channelsQuery.data?.channels ?? [];
+  const channels = allChannels.filter(channel => !isIMBotProvider(channel.provider));
 
   return (
     <div className="grid max-w-3xl gap-5">
@@ -1678,6 +1680,14 @@ function ChannelsSettingsSection({ agent, canManage }: { agent: Agent; canManage
         agentName={agent.name}
         open={weixinOpen}
         onClose={() => setWeixinOpen(false)}
+      />
+
+      <AgentIMChannelsSection
+        agentId={agent.id}
+        agentName={agent.name}
+        canManage={canManage}
+        channels={allChannels}
+        embedded
       />
 
       {disconnecting && (

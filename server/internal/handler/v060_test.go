@@ -472,7 +472,7 @@ func TestWeixinMessagingChannelHTTPFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("poll 3 = %d %s", resp.StatusCode, body)
 	}
-	if strings.Contains(body, "super-secret-bot-token") || strings.Contains(body, "bot_token") {
+	if strings.Contains(body, "super-secret-bot-token") || strings.Contains(body, `"bot_token"`) || strings.Contains(body, `"bot_token_enc"`) {
 		t.Fatalf("poll 3 leaked secret token: %s", body)
 	}
 	var confirmed struct {
@@ -499,7 +499,7 @@ func TestWeixinMessagingChannelHTTPFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET messaging-channels = %d %s", resp.StatusCode, body)
 	}
-	if strings.Contains(body, "super-secret-bot-token") || strings.Contains(body, "bot_token") {
+	if strings.Contains(body, "super-secret-bot-token") || strings.Contains(body, `"bot_token"`) || strings.Contains(body, `"bot_token_enc"`) {
 		t.Fatalf("GET messaging-channels leaked secret token: %s", body)
 	}
 	if !strings.Contains(body, confirmed.Channel.ID.String()) {

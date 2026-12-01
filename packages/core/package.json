@@ -42,7 +42,8 @@
     "./pull-requests": "./pull-requests/index.ts",
     "./quick-actions": "./quick-actions/index.ts",
     "./autopilots": "./autopilots/index.ts",
-    "./reviews": "./reviews/index.ts"
+    "./reviews": "./reviews/index.ts",
+    "./search": "./search/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
