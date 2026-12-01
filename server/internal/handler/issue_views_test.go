@@ -97,7 +97,9 @@ func TestIssueViewCRUD(t *testing.T) {
 	}
 	_, minimal := f.createView(t, `{"name":"All","layout":"board","filters":{}}`)
 	issueField(t, minimal, "filters", `{"status_keys":[],"hidden_columns":[]}`)
-	if names := f.viewNames(t, ""); !slices.Equal(names, []string{"All", "Release triage"}) {
+	_, swimlane := f.createView(t, `{"name":"Parent lanes","layout":"swimlane","filters":{}}`)
+	issueField(t, swimlane, "layout", `"swimlane"`)
+	if names := f.viewNames(t, ""); !slices.Equal(names, []string{"All", "Parent lanes", "Release triage"}) {
 		t.Errorf("views = %v, want name order", names)
 	}
 

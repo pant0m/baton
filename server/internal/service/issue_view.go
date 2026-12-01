@@ -510,8 +510,8 @@ func (s *IssueViewService) publishView(wsID, ownerID, id uuid.UUID, shared bool)
 }
 
 func validateIssueViewLayout(layout string) error {
-	if layout != "board" && layout != "list" {
-		return ErrValidation{Field: "layout", Message: "layout must be board or list"}
+	if layout != "board" && layout != "swimlane" && layout != "list" {
+		return ErrValidation{Field: "layout", Message: "layout must be board, swimlane, or list"}
 	}
 	return nil
 }

@@ -27,7 +27,7 @@ export const SavedIssueViewSchema = z.object({
   id: z.string(),
   name: z.string(),
   project_id: z.string().nullable().default(null),
-  layout: z.enum(["board", "list"]).catch("board"),
+  layout: z.enum(["board", "swimlane", "list"]).catch("board"),
   filters: filtersSchema,
   unavailable_filters: z.array(z.string()).default([]),
   shared: z.boolean(),

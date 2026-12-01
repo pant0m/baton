@@ -19,11 +19,13 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
+import { BoardSwimlanes } from "./board-swimlanes";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
 import { HandoffConfirm } from "./handoff-confirm";
 import type { MoveTarget } from "./issue-card";
 import { memberName } from "./issue-display";
+import { IssueFamilyProvider } from "./issue-family-context";
 import { IssueFilters } from "./issue-filters";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
@@ -153,7 +155,10 @@ function OtherColumns({ keys, cardsIn, discoveryComplete, noWorkflowColumns, lis
   children: ReactNode;
 }) {
   const cache = useQueryClient().getQueryCache();
-  const state = useSyncExternalStore(cache.subscribe.bind(cache),
+  const state = useSyncExternalStore(
+    onChange => cache.subscribe(event => {
+      if (event.type === "updated" || event.type === "removed") onChange();
+    }),
     () => keys.some(key => !!cardsIn(key)?.length) ? "populated" : discoveryComplete() ? "empty" : "loading",
     () => "loading");
   const hasCards = state === "populated";
@@ -191,6 +196,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const selectedProjectId = effectiveProject && effectiveProject !== "none" ? effectiveProject : null;
   const apiFilters: BoardColumnFilters = { ...columnFilters, projectId: effectiveProject, q: search };
   const list = view === "list";
+  const swimlane = view === "swimlane";
   const statusesQuery = useQuery(statusesQueryOptions(api, wsId));
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
@@ -248,7 +254,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
 
   const cache = client.getQueryCache();
   const guideSnapshot = useSyncExternalStore(
-    cache.subscribe.bind(cache),
+    onChange => cache.subscribe(event => {
+      if (event.type === "updated" || event.type === "removed") onChange();
+    }),
     () => {
       if (!showSetupGuide) return "0|0|";
       const seen = new Set<string>();
@@ -308,8 +316,10 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         cardsIn(key)?.some(card => card.id === request.issueId));
       const card = cardFor(request.issueId);
       if (card?.closest<HTMLElement>("[data-issue-column]")?.dataset.issueColumn !== expected) return;
-      const index = card && Array.from(card.parentElement?.children ?? []).indexOf(card);
-      if (expected && index !== null && cardsIn(expected)?.[index]?.id !== request.issueId) return;
+      if (!swimlane) {
+        const index = card && Array.from(card.parentElement?.children ?? []).indexOf(card);
+        if (expected && index !== null && cardsIn(expected)?.[index]?.id !== request.issueId) return;
+      }
     }
     const node = buttonFor(request.issueId) ?? request.neighbours.map(buttonFor).find(Boolean) ??
       surface.querySelector<HTMLElement>(`[data-issue-column="${CSS.escape(request.source)}"] h3`) ??
@@ -450,6 +460,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           </div>}
           <SegmentedControl label={t("issueViewChoice")} value={view} onChange={setView} options={[
             { value: "board", label: t("issueBoardView") },
+            { value: "swimlane", label: t("issueSwimlaneView") },
             { value: "list", label: t("issueListView") },
           ]} />
           <Button onClick={() => setCreating({})}>{t("issueNew")}</Button>
@@ -471,15 +482,41 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     </div>
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
       <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
-    {steps && (list ? <IssueList>{showColumns(null)}</IssueList> : (
-      <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
-        {dragged => (
-          <BoardScrollContainer layoutKey={`${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
-            {showColumns(dragged)}
-          </BoardScrollContainer>
+    {steps && (
+      <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
+        {list ? (
+          <IssueList>{showColumns(null)}</IssueList>
+        ) : (
+          <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
+            {dragged => {
+              const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
+              return (
+                <BoardScrollContainer layoutKey={`${view}|${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
+                  {swimlane ? (
+                    <BoardSwimlanes
+                      workflowKeys={visibleWorkflow}
+                      otherKeys={visibleOther}
+                      filters={apiFilters}
+                      blockedStatus={(statusKey, other) => !!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
+                      members={members}
+                      membersTruncated={membersTruncated}
+                      agents={agents}
+                      statusName={statusName}
+                      statusColor={statusColor}
+                      destinations={destinations}
+                      onMove={onMove}
+                      restoreMenuFocus={restoreMenuFocus}
+                    />
+                  ) : (
+                    showColumns(dragged)
+                  )}
+                </BoardScrollContainer>
+              );
+            }}
+          </Board>
         )}
-      </Board>
-    ))}
+      </IssueFamilyProvider>
+    )}
     {creating && <CreateIssueDialog
       initialProjectId={projectId}
       fixedProject={projectId ? getProject(projectId) : undefined}

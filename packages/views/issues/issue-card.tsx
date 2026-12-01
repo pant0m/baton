@@ -1,13 +1,14 @@
 import { paths, type Agent, type Issue, type Member } from "@baton/core";
 import { Avatar, Badge, Button, Menu, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
-import { type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { actorLabel } from "./issue-display";
+import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
 import { findById, findMember } from "../shared/actor-directory";
 import { issuePriorityLabel } from "./issue-priority";
 import type { DropSlot } from "./drop-plan";
@@ -23,6 +24,7 @@ type CardProps = {
   statusName: (key: string) => string;
   previous?: string;
   next?: string;
+  inSwimlane?: boolean;
   onMove: (target: MoveTarget) => void;
 };
 
@@ -33,11 +35,18 @@ export const priorityTones: Record<Issue["priority"], BadgeTone> = {
 // Quiet icon-sized trigger; it stays in the DOM and clickable so keyboard and pointer users always reach it.
 const moveTrigger = "min-h-0! px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
 
-function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, onMove, handle, row }: CardProps & {
+function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, inSwimlane, onMove, handle, row }: CardProps & {
   handle?: ReactNode;
   row?: boolean;
 }) {
   const { slug } = useWorkspace();
+  const familyCtx = useIssueFamilyContext();
+  const familyId = familyCtx?.familyIdFor(issue) ?? null;
+  const directParent = familyCtx?.directParentFor(issue);
+  const isRootInSwimlane = Boolean(inSwimlane && familyId && issue.id === familyId);
+  const showParentPill = issue.parentId !== null && (!inSwimlane || (directParent && directParent.id !== familyId));
+  const familyTone = familyId ? getFamilyTone(familyId) : null;
+
   const assignee = issue.assignee;
   const assigneeName = assignee && (assignee.type === "squad" ? t("issueSquadAssignee") :
     assignee.type === "unknown" ? t("issueUnknownAssignee") : actorLabel(assignee, members, membersTruncated, agents));
@@ -51,6 +60,48 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   const identifier = <span className={`shrink-0 font-mono tabular-nums text-muted ${row ? "min-w-16 text-caption" : "text-[11.5px] leading-4"}`}>
     {issue.identifier}
   </span>;
+  const parentBadge = isRootInSwimlane && <Badge tone="info">{t("issueParentBadge")}</Badge>;
+  const parentLineage = showParentPill && (() => {
+    const parentIdentifier = directParent?.identifier;
+    const parentTitle = directParent?.title ?? t("swimlaneUnknownParentTitle");
+    const tooltip = parentIdentifier
+      ? t("issueParentLineageTitle", { identifier: parentIdentifier, title: parentTitle })
+      : parentTitle;
+    const pillStyle: CSSProperties | undefined = familyTone
+      ? { backgroundColor: familyTone.softBg, borderColor: familyTone.ring }
+      : undefined;
+    if (parentIdentifier) {
+      return (
+        <span
+          data-parent-lineage={parentIdentifier}
+          title={tooltip}
+          style={pillStyle}
+          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-divider px-2 py-0.5 text-[11px] leading-4 font-medium text-muted"
+        >
+          <NavigationLink
+            href={paths.issue(slug, parentIdentifier)}
+            title={tooltip}
+            className="inline-flex shrink-0 items-center gap-1 text-muted! no-underline! hover:text-ink!"
+          >
+            <span aria-hidden="true" className="shrink-0 font-mono text-[10px]">↳</span>
+            <span className="shrink-0 font-mono tabular-nums text-ink/85">{parentIdentifier}</span>
+          </NavigationLink>
+          {!row && <span className="truncate text-muted">· {parentTitle}</span>}
+        </span>
+      );
+    }
+    return (
+      <span
+        title={tooltip}
+        style={pillStyle}
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-divider px-2 py-0.5 text-[11px] leading-4 font-medium text-muted"
+      >
+        <span aria-hidden="true" className="font-mono text-[10px]">↳</span>
+        <span>{parentTitle}</span>
+      </span>
+    );
+  })();
+
   const title = <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} title={row ? issue.title : undefined}
     className={row ? "min-w-0 flex-1 basis-40 truncate text-[13.5px] leading-5" : "block text-[13.5px] leading-snug wrap-anywhere"}>
     {issue.title}
@@ -87,6 +138,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 
   if (row) return <>
     {identifier}
+    {parentLineage}
     {title}
     <div className="flex shrink-0 items-center gap-2.5">
       {labels}
@@ -100,9 +152,13 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 
   return <>
     <div className="flex min-w-0 items-center justify-between gap-2">
-      {identifier}
+      <div className="flex min-w-0 items-center gap-1.5">
+        {identifier}
+        {parentBadge}
+      </div>
       <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{menu}{handle}</div>
     </div>
+    {parentLineage && <div className="min-w-0">{parentLineage}</div>}
     {title}
     {labels}
     <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -113,24 +169,74 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 }
 
 export function IssueRow(props: CardProps) {
-  return <li data-issue-id={props.issue.id} className="group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-colors
-    last:rounded-b-[calc(var(--radius-panel)-1px)] hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 sm:flex-nowrap">
+  const familyCtx = useIssueFamilyContext();
+  const familyId = familyCtx?.familyIdFor(props.issue) ?? null;
+  const hoveredFamilyId = familyCtx?.hoveredFamilyId ?? null;
+  const isHighlighted = Boolean(familyId && hoveredFamilyId === familyId);
+  const isDimmed = Boolean(hoveredFamilyId && hoveredFamilyId !== familyId);
+  const familyTone = familyId ? getFamilyTone(familyId) : null;
+  const style: CSSProperties | undefined = familyTone
+    ? {
+      borderInlineStartWidth: "3px",
+      borderInlineStartStyle: "solid",
+      borderInlineStartColor: familyTone.accent,
+      ...(isHighlighted ? { backgroundColor: familyTone.softBg } : {}),
+    }
+    : undefined;
+
+  return <li
+    data-issue-id={props.issue.id}
+    data-family-id={familyId ?? undefined}
+    data-family-highlighted={isHighlighted ? "true" : undefined}
+    style={style}
+    onMouseEnter={familyId ? () => familyCtx?.setHoveredFamilyId(familyId) : undefined}
+    onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
+    className={`group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-[background-color,opacity]
+      last:rounded-b-[calc(var(--radius-panel)-1px)] hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 sm:flex-nowrap
+      ${isDimmed ? "opacity-60" : ""}`}>
     <CardContent {...props} row />
   </li>;
 }
 
 export function IssueCard({ other, blocked, ...props }: CardProps & { other?: boolean; blocked: boolean }) {
   const { issue } = props;
+  const familyCtx = useIssueFamilyContext();
+  const familyId = familyCtx?.familyIdFor(issue) ?? null;
+  const hoveredFamilyId = familyCtx?.hoveredFamilyId ?? null;
+  const isHighlighted = Boolean(familyId && hoveredFamilyId === familyId);
+  const isDimmed = Boolean(hoveredFamilyId && hoveredFamilyId !== familyId);
+  const familyTone = familyId ? getFamilyTone(familyId) : null;
+
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } = useSortable({
     id: issue.id,
     data: { issue, target: { statusKey: issue.statusKey, other, slot: { kind: "card", id: issue.id } } satisfies MoveTarget },
     disabled: { droppable: !!other || blocked },
   });
 
-  return <li ref={setNodeRef} data-issue-id={issue.id}
-    className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow]
-      hover:border-border-strong hover:shadow-sm ${isDragging ? "border-divider/90 opacity-50" : isOver ? "border-action" : "border-divider/90"}`}
-    style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
+  const cardStyle: CSSProperties = {
+    transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+    transition,
+    ...(familyTone ? {
+      borderInlineStartWidth: "3px",
+      borderInlineStartColor: familyTone.accent,
+    } : {}),
+    ...(isHighlighted && familyTone ? {
+      boxShadow: `0 0 0 2px ${familyTone.ring}`,
+      backgroundColor: familyTone.softBg,
+    } : {}),
+  };
+
+  return <li
+    ref={setNodeRef}
+    data-issue-id={issue.id}
+    data-family-id={familyId ?? undefined}
+    data-family-highlighted={isHighlighted ? "true" : undefined}
+    onMouseEnter={familyId ? () => familyCtx?.setHoveredFamilyId(familyId) : undefined}
+    onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
+    className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow,opacity,background-color]
+      hover:border-border-strong hover:shadow-sm ${isDragging ? "border-divider/90 opacity-50" : isOver ? "border-action" : "border-divider/90"}
+      ${isDimmed && !isDragging ? "opacity-60" : ""}`}
+    style={cardStyle}>
     <CardContent {...props} handle={<Button ref={setActivatorNodeRef} {...attributes} {...listeners} variant="ghost"
       className="h-6 min-h-0! w-6 cursor-grab touch-none px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
       aria-label={t("issueDrag", { name: issue.identifier })}

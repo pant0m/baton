@@ -48,7 +48,7 @@ export const labelSummary = (id: string) => {
 };
 
 export function issue(number: number, status_key = "todo", fields: Partial<{
-  project_id: string; priority: string; title: string; assignee: typeof alice; creator: { type: string; id: string };
+  project_id: string; parent_id: string | null; priority: string; title: string; assignee: typeof alice; creator: { type: string; id: string };
   sub_issue_count: number; sub_issue_done_count: number; labels: { id: string; name: string; color: string }[];
   updated_at: string; waiting_count: number; has_cancelled_blocker: boolean;
 }> = {}) {
