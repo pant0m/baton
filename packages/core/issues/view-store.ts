@@ -2,10 +2,13 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { z } from "zod";
 import { createStore } from "zustand/vanilla";
 import type { StorageAdapter } from "../platform/storage";
-import type { IssueListFilters } from "./schema";
+import { IssueDateWindowSchema, type IssueListFilters } from "./schema";
 
 export type IssueView = "board" | "swimlane" | "list";
-export type IssueViewFilters = Pick<IssueListFilters, "projectId" | "assignee" | "priority" | "labelId" | "typeKey" | "q"> & {
+export type IssueViewFilters = Pick<
+  IssueListFilters,
+  "projectId" | "assignee" | "priority" | "labelId" | "typeKey" | "createdWindow" | "updatedWindow" | "q"
+> & {
   statusKey?: readonly string[];
 };
 
@@ -44,6 +47,8 @@ const savedFilter = z.object({
   projectId: z.string().optional(), labelId: z.string().optional(), typeKey: z.string().optional(), q: z.string().optional(),
   statusKey: z.array(z.string()).optional(), priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional(),
   assignee: z.union([z.literal("none"), z.templateLiteral([z.enum(["member", "agent", "squad"]), ":", z.string()])]).optional(),
+  createdWindow: IssueDateWindowSchema.optional(),
+  updatedWindow: IssueDateWindowSchema.optional(),
 });
 const savedFilters = z.object({ workspace: savedFilter, projects: z.record(z.string(), savedFilter) });
 const savedActiveViews = z.object({ workspace: z.string().optional(), projects: z.record(z.string(), z.string()) });

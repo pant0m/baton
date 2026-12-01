@@ -222,3 +222,60 @@ test("issue_view:changed and project:deleted refresh saved views in the matching
   applyRealtimeEvents(queryClient, ws, [event("project:deleted")]);
   expect(invalidated(keys).slice(0, 3)).toEqual(keys.slice(0, 3));
 });
+
+test("saved views round-trip created_window and updated_window, omit unset windows, and compare snapshots", async () => {
+  const parsed = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { ...wire.filters, created_window: "7d", updated_window: "24h" },
+  });
+  expect(parsed.filters.createdWindow).toBe("7d");
+  expect(parsed.filters.updatedWindow).toBe("24h");
+
+  // Unknown window values gracefully fall back to undefined instead of throwing.
+  const unknownWindow = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], created_window: "365d", updated_window: "1h" },
+  });
+  expect(unknownWindow.filters).toEqual({ statusKey: [] });
+
+  const withWindows: IssueViewSnapshot = {
+    layout: "board",
+    hiddenColumns: [],
+    filters: { createdWindow: "30d", updatedWindow: "7d" },
+  };
+  const create = client(() => Response.json(wire, { status: 201 }));
+  await create.api.createIssueView({ name: "Recent", snapshot: withWindows });
+  expect(sent(create.fetch).body).toEqual({
+    name: "Recent",
+    layout: "board",
+    filters: {
+      created_window: "30d",
+      updated_window: "7d",
+      status_keys: [],
+      hidden_columns: [],
+    },
+  });
+
+  const withoutWindows = client(() => Response.json(wire, { status: 201 }));
+  await withoutWindows.api.createIssueView({
+    name: "AllTime",
+    snapshot: { layout: "board", hiddenColumns: [], filters: {} },
+  });
+  const emptyBodyFilters = (sent(withoutWindows.fetch).body as { filters: Record<string, unknown> }).filters;
+  expect("created_window" in emptyBodyFilters).toBe(false);
+  expect("updated_window" in emptyBodyFilters).toBe(false);
+
+  expect(sameIssueViewSnapshot(withWindows, { ...withWindows })).toBe(true);
+  expect(
+    sameIssueViewSnapshot(withWindows, {
+      ...withWindows,
+      filters: { createdWindow: "90d", updatedWindow: "7d" },
+    }),
+  ).toBe(false);
+  expect(
+    sameIssueViewSnapshot(withWindows, {
+      ...withWindows,
+      filters: { createdWindow: "30d", updatedWindow: undefined },
+    }),
+  ).toBe(false);
+});

@@ -553,7 +553,7 @@ func daemonStartCommand(deps Deps) *cobra.Command {
 		Short: "Run the execution daemon",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton daemon start requires a personal access token")
 			}
 			if df.maxConcurrency < 1 || df.maxConcurrency > 16 {

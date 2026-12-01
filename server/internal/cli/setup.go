@@ -34,7 +34,7 @@ func setupCommand(deps Deps) *cobra.Command {
 			if fromToken && fromSetupToken {
 				return usageError("cannot combine --token and --setup-token")
 			}
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton setup requires a personal access token")
 			}
 			if df.maxConcurrency < 1 || df.maxConcurrency > 16 {

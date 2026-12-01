@@ -86,9 +86,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	container, effectiveWorkDir := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, allSkillPaths)
 	var args []string
 	if opts.SessionID != "" {
-		args = []string{"exec", "resume", opts.SessionID, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"}
+		args = []string{"exec", "resume", opts.SessionID, "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-c", "project_doc_max_bytes=131072"}
 	} else {
-		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", effectiveWorkDir}
+		args = []string{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", effectiveWorkDir, "-c", "project_doc_max_bytes=131072"}
 	}
 	model := cliModel(opts.Model)
 	if model != "" {

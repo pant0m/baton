@@ -231,7 +231,7 @@ func daemonAutostartEnableCommand(deps Deps) *cobra.Command {
 		Short: "Enable daemon autostart for the current user",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton daemon autostart requires a personal access token")
 			}
 			if df.maxConcurrency < 1 || df.maxConcurrency > 16 {
@@ -326,7 +326,7 @@ func daemonAutostartDisableCommand(deps Deps) *cobra.Command {
 		Short: "Disable daemon autostart for the current user",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton daemon autostart requires a personal access token")
 			}
 			target, err := autostartPaths(deps.targetOS())

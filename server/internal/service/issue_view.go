@@ -32,15 +32,32 @@ var (
 )
 
 const (
-	maxIssueViewNameRunes  = 60
-	maxIssueViewQueryRunes = 200
-	maxIssueViewKeys       = 100
-	issueViewLimit         = 50
+	maxIssueViewNameRunes            = 60
+	maxIssueViewQueryRunes           = 200
+	maxIssueViewKeys                 = 100
+	issueViewLimit                   = 50
+	issueTimeWindowValidationMessage = "must be one of 24h, 7d, 30d, 90d"
 	// IssueViewListLimit bounds the unpaged view list.
 	IssueViewListLimit = 500
 )
 
 var issueViewStatusKeyPattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// IssueTimeWindowDuration returns the rolling lookback duration for a non-empty window token.
+func IssueTimeWindowDuration(window string) (time.Duration, bool) {
+	switch window {
+	case "24h":
+		return 24 * time.Hour, true
+	case "7d":
+		return 7 * 24 * time.Hour, true
+	case "30d":
+		return 30 * 24 * time.Hour, true
+	case "90d":
+		return 90 * 24 * time.Hour, true
+	default:
+		return 0, false
+	}
+}
 
 // IssueViewFilters mirrors what the issue toolbar can express. A view stores these conditions, never results.
 type IssueViewFilters struct {
@@ -52,6 +69,8 @@ type IssueViewFilters struct {
 	Priority      string   `json:"priority,omitempty"`
 	TypeKey       string   `json:"type_key,omitempty"`
 	LabelID       string   `json:"label_id,omitempty"`
+	CreatedWindow string   `json:"created_window,omitempty"`
+	UpdatedWindow string   `json:"updated_window,omitempty"`
 	StatusKeys    []string `json:"status_keys"`
 	HiddenColumns []string `json:"hidden_columns"`
 }
@@ -162,6 +181,21 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 					return invalid("label_id must be a UUID")
 				}
 				out.LabelID = id.String()
+			}
+		case "created_window", "updated_window":
+			var text *string
+			if err := json.Unmarshal(value, &text); err != nil || text == nil {
+				return invalid(issueTimeWindowValidationMessage)
+			}
+			if *text != "" {
+				if _, ok := IssueTimeWindowDuration(*text); !ok {
+					return invalid(issueTimeWindowValidationMessage)
+				}
+			}
+			if key == "created_window" {
+				out.CreatedWindow = *text
+			} else {
+				out.UpdatedWindow = *text
 			}
 		case "status_keys", "hidden_columns":
 			var keys []*string

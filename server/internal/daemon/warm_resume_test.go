@@ -1,0 +1,225 @@
+//go:build unix
+
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"baton/server/pkg/agent"
+	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+)
+
+func TestPrepareSessionResumeRelocatesPrivateSessionAcrossWorktrees(t *testing.T) {
+	sessionDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt1, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt2, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sessionID := "sess-wt-relocate"
+	file := filepath.Join(sessionDir, "2026-12-01_"+sessionID+".jsonl")
+	writeTestFile(t, file, piSessionHeaderLine(t, sessionID, wt1)+"{\"type\":\"message\",\"text\":\"keep me\"}\n")
+
+	// Without relocate (in_place mode), mismatched workDir must still be rejected.
+	if agent.PrepareSessionResume(agent.KindPi, sessionDir, sessionID, wt2, false, hasLocalSession) {
+		t.Fatal("PrepareSessionResume with relocate=false unexpectedly matched wrong cwd")
+	}
+
+	// With relocate=true (local_worktree continuation), header.Cwd is retargeted to wt2 and hasLocalSession succeeds!
+	if !agent.PrepareSessionResume(agent.KindPi, sessionDir, sessionID, wt2, true, hasLocalSession) {
+		t.Fatal("PrepareSessionResume with relocate=true failed to relocate session across worktrees")
+	}
+	if !hasLocalSession(sessionDir, sessionID, wt2) {
+		t.Fatal("hasLocalSession still false after relocation")
+	}
+}
+
+func TestDaemonRunnerReusesWarmClaudeProcessAcrossTurnsAndClosesOnShutdown(t *testing.T) {
+	recordDir := t.TempDir()
+	script := `
+if [ "${1-}" = --version ]; then printf '2.1.332 (Claude Code)\n'; exit; fi
+if [ "${1-} ${2-}" = "auth status" ]; then printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'; exit; fi
+printf '%s\n' "$$" >> "` + recordDir + `/pids.txt"
+field() { printf '%s' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+read_env_var() { sed -n 's/^'"$1"'=//p' "$BATON_RUN_ENV_FILE" | tail -n 1; }
+printf '{"type":"system","subtype":"init","session_id":"daemon-warm-sess","model":"claude-sonnet-4-6"}\n'
+turn=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  case "$line" in
+    *'"type":"user"'*) ;;
+    *) continue ;;
+  esac
+  turn=$((turn + 1))
+  uuid=$(field "$line" uuid)
+  tok=$(read_env_var BATON_RUN_TOKEN)
+  printf '%s\n' "$tok" >> "` + recordDir + `/tokens.txt"
+  printf '{"type":"user","uuid":"%s","isReplay":true,"session_id":"daemon-warm-sess","message":{"role":"user","content":[{"type":"text","text":"replayed"}]}}\n' "$uuid"
+  printf '{"type":"assistant","session_id":"daemon-warm-sess","message":{"model":"claude-sonnet-4-6","content":[{"type":"text","text":"turn-%d pid-%s"}]}}\n' "$turn" "$$"
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"turn-%d pid-%s","session_id":"daemon-warm-sess","total_cost_usd":0.1,"usage":{"input_tokens":5,"output_tokens":3}}\n' "$turn" "$$"
+done
+`
+
+	runtimeID := uuid.New()
+	workspaceID := uuid.New()
+	agentID := uuid.New()
+	issueID := uuid.New()
+	run1ID := uuid.New()
+	run2ID := uuid.New()
+	tok1 := "bat_run_1111111111111111111111111111111111111111"
+	tok2 := "bat_run_2222222222222222222222222222222222222222"
+
+	var claims atomic.Int32
+	finished := make(chan protocol.FinishRunRequest, 2)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/register":
+			respond(t, w, protocol.RegisterResponse{
+				Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, CLIKind: agent.KindClaude, Generation: 1}},
+			})
+		case "/api/daemon/ws":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			for {
+				var msg protocol.Envelope
+				if conn.ReadJSON(&msg) != nil {
+					return
+				}
+				if msg.Type == protocol.TypeHeartbeat {
+					_ = conn.WriteJSON(frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true}))
+				}
+			}
+		case "/api/daemon/runs/claim":
+			switch claims.Add(1) {
+			case 1:
+				respond(t, w, protocol.RunExecutionBundle{
+					Run:      protocol.RunDescriptor{ID: run1ID, AgentID: agentID, WorkspaceID: workspaceID, IssueID: issueID},
+					RunToken: tok1,
+					Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "WARM-1", Title: "Turn 1", StatusKey: "in_progress", Priority: "high"},
+				})
+			case 2:
+				respond(t, w, protocol.RunExecutionBundle{
+					Run:      protocol.RunDescriptor{ID: run2ID, AgentID: agentID, WorkspaceID: workspaceID, IssueID: issueID, SessionID: "daemon-warm-sess"},
+					RunToken: tok2,
+					Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "WARM-1", Title: "Turn 2", StatusKey: "in_progress", Priority: "high"},
+				})
+			default:
+				w.WriteHeader(http.StatusNoContent)
+			}
+		case runRoute(run1ID, "start"), runRoute(run2ID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			runID := run1ID
+			if strings.Contains(r.URL.Path, run2ID.String()) {
+				runID = run2ID
+			}
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(run1ID, "heartbeat"), runRoute(run2ID, "heartbeat"):
+			runID := run1ID
+			if strings.Contains(r.URL.Path, run2ID.String()) {
+				runID = run2ID
+			}
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case runRoute(run1ID, "events"), runRoute(run2ID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(run1ID, "usage"), runRoute(run2ID, "usage"), runRoute(run1ID, "session"), runRoute(run2ID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(run1ID, "finish"), runRoute(run2ID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{Status: in.Outcome})
+			finished <- in
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	cfg := Config{
+		APIURL:               server.URL,
+		PAT:                  testPAT,
+		WorkspaceID:          workspaceID.String(),
+		DataDir:              t.TempDir(),
+		BrowseRoot:           t.TempDir(),
+		MachineName:          "warm-daemon-test",
+		MaxConcurrency:       1,
+		SkillScanDirs:        []string{},
+		LocalUserConfigDir:   t.TempDir(),
+		CLIs:                 []string{agent.KindClaude},
+		Binaries:             map[string]string{agent.KindClaude: fakeCLI(t, agent.KindClaude, script)},
+		PollInterval:         40 * time.Millisecond,
+		WSHeartbeatInterval:  80 * time.Millisecond,
+		RunHeartbeatInterval: 40 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+
+	fin1 := receive(t, finished)
+	fin2 := receive(t, finished)
+	if fin1.Outcome != "completed" || fin1.SessionID != "daemon-warm-sess" {
+		t.Fatalf("fin1 = %+v", fin1)
+	}
+	if fin2.Outcome != "completed" || fin2.SessionID != "daemon-warm-sess" {
+		t.Fatalf("fin2 = %+v", fin2)
+	}
+
+	pidsRaw, err := os.ReadFile(filepath.Join(recordDir, "pids.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Split(strings.TrimSpace(string(pidsRaw)), "\n")
+	if len(pids) != 1 {
+		t.Fatalf("expected daemon warm pool to spawn 1 OS PID across 2 runs, got %v", pids)
+	}
+	pid, err := strconv.Atoi(pids[0])
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid pid %q: %v", pids[0], err)
+	}
+
+	tokensRaw, err := os.ReadFile(filepath.Join(recordDir, "tokens.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := strings.Split(strings.TrimSpace(string(tokensRaw)), "\n")
+	if len(tokens) != 2 || tokens[0] != tok1 || tokens[1] != tok2 {
+		t.Fatalf("tokens across warm daemon runs = %v, want [%s, %s]", tokens, tok1, tok2)
+	}
+
+	// Shut down daemon and assert parked warm process is terminated!
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("daemon Run returned error: %v", err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("parked warm PID %d survived daemon shutdown", pid)
+}

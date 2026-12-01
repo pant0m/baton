@@ -27,9 +27,11 @@ import type { MoveTarget } from "./issue-card";
 import { memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
 import { IssueFilters } from "./issue-filters";
+import { IssueQuickTriageDialog } from "./issue-quick-triage-dialog";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
+import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 type MenuFocus = {
@@ -298,6 +300,30 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     client.getQueryData<InfiniteData<IssuePage>>(columnKey(statusKey))?.pages.flatMap(page => page.issues);
 
   const cache = client.getQueryCache();
+  const findIssueById = (id: string): Issue | undefined => {
+    for (const key of keys) {
+      const found = cardsIn(key)?.find(card => card.id === id);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const { focusedIssueId, focusedIssue, triageMode, closeTriage } = useIssueKeyboardTriage({
+    rootRef: root,
+    findIssueById,
+    onOpenCreate: () => setCreating({}),
+  });
+  useSyncExternalStore(
+    onChange => cache.subscribe(event => {
+      if (event.type === "updated" || event.type === "removed") onChange();
+    }),
+    () => {
+      if (!focusedIssueId) return "";
+      const current = findIssueById(focusedIssueId);
+      if (!current) return "";
+      return `${current.id}:${current.revision}:${current.statusKey}:${current.priority}:${current.assignee ? `${current.assignee.type}:${current.assignee.id}` : ""}:${current.labels.map(l => l.id).join(",")}`;
+    },
+    () => "",
+  );
   const guideSnapshot = useSyncExternalStore(
     onChange => cache.subscribe(event => {
       if (event.type === "updated" || event.type === "removed") onChange();
@@ -537,39 +563,56 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
       <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
     {steps && (
-      <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
-        {list ? (
-          <IssueList>{showColumns(null)}</IssueList>
-        ) : (
-          <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
-            {dragged => {
-              const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
-              return (
-                <BoardScrollContainer layoutKey={`${view}|${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
-                  {swimlane ? (
-                    <BoardSwimlanes
-                      workflowKeys={visibleWorkflow}
-                      otherKeys={visibleOther}
-                      filters={apiFilters}
-                      blockedStatus={(statusKey, other) => !!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
-                      members={members}
-                      membersTruncated={membersTruncated}
-                      agents={agents}
-                      statusName={statusName}
-                      statusColor={statusColor}
-                      destinations={destinations}
-                      onMove={onMove}
-                      restoreMenuFocus={restoreMenuFocus}
-                    />
-                  ) : (
-                    showColumns(dragged)
-                  )}
-                </BoardScrollContainer>
-              );
-            }}
-          </Board>
-        )}
-      </IssueFamilyProvider>
+      <IssueKeyboardFocusContext.Provider value={focusedIssueId}>
+        <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
+          {list ? (
+            <IssueList>{showColumns(null)}</IssueList>
+          ) : (
+            <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
+              {dragged => {
+                const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
+                return (
+                  <BoardScrollContainer layoutKey={`${view}|${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
+                    {swimlane ? (
+                      <BoardSwimlanes
+                        workflowKeys={visibleWorkflow}
+                        otherKeys={visibleOther}
+                        filters={apiFilters}
+                        blockedStatus={(statusKey, other) => !!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
+                        members={members}
+                        membersTruncated={membersTruncated}
+                        agents={agents}
+                        statusName={statusName}
+                        statusColor={statusColor}
+                        destinations={destinations}
+                        onMove={onMove}
+                        restoreMenuFocus={restoreMenuFocus}
+                      />
+                    ) : (
+                      showColumns(dragged)
+                    )}
+                  </BoardScrollContainer>
+                );
+              }}
+            </Board>
+          )}
+        </IssueFamilyProvider>
+      </IssueKeyboardFocusContext.Provider>
+    )}
+    {triageMode && focusedIssue && (
+      <IssueQuickTriageDialog
+        key={`${triageMode}:${focusedIssue.id}`}
+        mode={triageMode}
+        issue={focusedIssue}
+        destinations={destinations(focusedIssue)}
+        statusName={statusName}
+        statusColor={statusColor}
+        members={members}
+        membersTruncated={membersTruncated}
+        agents={agents}
+        onMove={onMove}
+        onClose={closeTriage}
+      />
     )}
     {creating && <CreateIssueDialog
       initialProjectId={projectId}

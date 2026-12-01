@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type IssueListInput struct {
@@ -25,6 +27,8 @@ type IssueListInput struct {
 	StatusKeys                           []string
 	Priority, Query, Sort, Order, Cursor string
 	TypeKey                              string
+	CreatedWindow, UpdatedWindow         string
+	CreatedAfter, UpdatedAfter           pgtype.Timestamptz
 	Limit                                int32
 }
 
@@ -56,6 +60,22 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	if in.TypeKey != "" && !validIssueTypeKey(in.TypeKey) {
 		return nil, nil, ErrValidation{Field: "type_key", Message: "invalid issue type key"}
 	}
+	var now time.Time
+	if in.CreatedWindow != "" || in.UpdatedWindow != "" {
+		if s.now != nil {
+			now = s.now()
+		} else {
+			now = time.Now()
+		}
+	}
+	createdAfter, err := resolveIssueTimeCutoff(now, "created_window", in.CreatedWindow, in.CreatedAfter)
+	if err != nil {
+		return nil, nil, err
+	}
+	updatedAfter, err := resolveIssueTimeCutoff(now, "updated_window", in.UpdatedWindow, in.UpdatedAfter)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !utf8.ValidString(in.Query) || strings.ContainsRune(in.Query, 0) {
 		return nil, nil, ErrValidation{Field: "q", Message: "query must be valid text without null characters"}
 	}
@@ -64,6 +84,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		StatusKeys: in.StatusKeys, AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
 		Priority: in.Priority, TypeKey: in.TypeKey, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
 		CreatorType: in.CreatorType, CreatorID: in.CreatorID, LabelID: in.LabelID,
+		CreatedAfter: createdAfter, UpdatedAfter: updatedAfter,
 	}
 	if in.Query != "" {
 		pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(in.Query)
@@ -159,4 +180,19 @@ func issueListOrder(sortKey, order string) (string, int32, error) {
 		return sortKey, -1, nil
 	}
 	return sortKey, 1, nil
+}
+
+func resolveIssueTimeCutoff(now time.Time, field, window string, explicit pgtype.Timestamptz) (pgtype.Timestamptz, error) {
+	cutoff := explicit
+	if window != "" {
+		d, ok := IssueTimeWindowDuration(window)
+		if !ok {
+			return pgtype.Timestamptz{}, ErrValidation{Field: field, Message: issueTimeWindowValidationMessage}
+		}
+		windowCutoff := now.Add(-d)
+		if !cutoff.Valid || windowCutoff.After(cutoff.Time) {
+			cutoff = pgconv.Timestamptz(windowCutoff)
+		}
+	}
+	return cutoff, nil
 }

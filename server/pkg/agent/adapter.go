@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"baton/server/pkg/agent/warmpool"
 	"baton/server/pkg/protocol"
 )
 
@@ -75,6 +76,8 @@ type RunOptions struct {
 	Timeout            time.Duration
 	Mode               string
 	Container          *ContainerSpec
+	WarmPool           *warmpool.Pool
+	EphemeralWorkDir   bool
 }
 
 type BatonRunEnv struct {
@@ -84,6 +87,8 @@ type BatonRunEnv struct {
 	RunID          string
 	AgentID        string
 	WorkspaceID    string
+	IssueID        string
+	ChatID         string
 	Scope          string
 	IsChiefOfStaff bool
 }

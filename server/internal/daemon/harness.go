@@ -328,14 +328,17 @@ func (d *daemon) runFollowUpTurn(
 	turnOpts := base
 	turnOpts.Mode = "json"
 	turnOpts.Prompt = prompt
+	turnOpts.WarmPool = nil
 
-	engine, _ := agent.LookupEngine(d.adapter.Kind())
 	sid := ""
 	if outcome != nil {
 		sid = outcome.SessionID
 	}
-	if validSessionID(sid) && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(base.SessionDir, sid, base.WorkDir)) {
+	if validSessionID(sid) && agent.PrepareSessionResume(d.adapter.Kind(), base.SessionDir, sid, base.WorkDir, base.EphemeralWorkDir, hasLocalSession) {
 		turnOpts.SessionID = sid
+		if base.WarmPool != nil {
+			base.WarmPool.Evict(d.adapter.Kind() + ":" + sid)
+		}
 	} else {
 		turnOpts.SessionID = ""
 	}

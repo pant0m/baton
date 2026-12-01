@@ -4,6 +4,7 @@ package antigravity
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"baton/server/pkg/agent"
@@ -68,8 +69,23 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	secrets = append(secrets, agent.MCPSecrets(opts.WorkspaceMCP)...)
 	secrets = append(secrets, agent.MCPSecrets(opts.AgentPrivateMCP)...)
 	redactor := agent.NewRedactor(secrets...)
-	prompt := redactor.RedactString(cliproc.RunPrompt(opts))
+
+	promptOpts := opts
+	rulesCleanup := func() {}
+	if !draft && opts.Container == nil && strings.TrimSpace(opts.WorkDir) != "" && strings.TrimSpace(opts.SystemPrompt) != "" {
+		redactedRules := redactor.RedactString(opts.SystemPrompt)
+		cleanup, extraEnv, stageErr := StageAntigravityRules(opts.WorkDir, redactedRules, envMap(env))
+		if stageErr != nil {
+			return nil, errors.New(redactor.RedactString(stageErr.Error()))
+		}
+		rulesCleanup = cleanup
+		env = mergeEnv(env, extraEnv)
+		promptOpts.SystemPrompt = ""
+	}
+
+	prompt := redactor.RedactString(cliproc.RunPrompt(promptOpts))
 	if len(prompt) > cliproc.MaxPromptBytes {
+		rulesCleanup()
 		return nil, errors.New("Antigravity prompt exceeds 1 MiB")
 	}
 
@@ -105,7 +121,43 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		Dir:       opts.WorkDir,
 		Timeout:   opts.Timeout,
 		Redactor:  redactor,
+		Cleanup:   rulesCleanup,
 		Parser:    &parser{model: model, textDelta: redactor.Stream(), thinkDelta: redactor.Stream()},
 		Container: container,
 	})
+}
+
+func envMap(entries []string) map[string]string {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if k, v, ok := strings.Cut(entry, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func mergeEnv(entries []string, extra map[string]string) []string {
+	if len(extra) == 0 {
+		return entries
+	}
+	out := make([]string, 0, len(entries)+len(extra))
+	for _, entry := range entries {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok {
+			if _, overridden := extra[k]; overridden {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		out = append(out, k+"="+extra[k])
+	}
+	return out
 }

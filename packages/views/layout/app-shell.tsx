@@ -23,8 +23,12 @@ import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
 import { useMyReviews } from "../issues/my-reviews-page";
 import { CommandPalette } from "./command-palette";
+import { KeyboardShortcutsDialog } from "./keyboard-shortcuts-dialog";
 import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { monogramOf } from "../shared/monogram";
+import {
+  GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, shouldIgnorePageShortcut,
+} from "../shared/shortcut-guard";
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -378,6 +382,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null);
   const { status: copyLinkStatus, copy: copyLink } = useCopy(2000);
   const settingsRoot = paths.settings(workspace.slug);
@@ -385,6 +390,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   if (pathname !== lastPathname) {
     setLastPathname(pathname);
     setDrawerOpen(false);
+    setShortcutsOpen(false);
     setWorkspaceContextMenu(null);
   }
 
@@ -415,6 +421,78 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     desktop.addEventListener("change", closeOnDesktop);
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, [drawerOpen]);
+
+  useEffect(() => {
+    const chordTargets: Readonly<Record<string, (slug: string) => string>> = {
+      i: paths.issues,
+      n: paths.inbox,
+      m: paths.myIssues,
+      r: paths.myReviews,
+      p: paths.projects,
+      c: paths.chats,
+      a: paths.agents,
+      s: paths.settings,
+    };
+
+    function onCaptureKeyDown(event: KeyboardEvent) {
+      if (
+        event.key === "Shift" ||
+        event.key === "Control" ||
+        event.key === "Alt" ||
+        event.key === "Meta"
+      ) {
+        return;
+      }
+
+      if (event.key === "?") {
+        if (shouldIgnorePageShortcut(event, { allowShift: true })) return;
+        clearGlobalChord();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        restoreMenuFocus.current = false;
+        setDrawerOpen(false);
+        setPaletteOpen(false);
+        setShortcutsOpen(true);
+        return;
+      }
+
+      if (isGlobalChordPending()) {
+        if (shouldIgnorePageShortcut(event)) {
+          clearGlobalChord();
+          return;
+        }
+        const secondKey = event.key.toLowerCase();
+        const targetFn = Object.hasOwn(chordTargets, secondKey) ? chordTargets[secondKey] : undefined;
+        if (targetFn) {
+          clearGlobalChord();
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          restoreMenuFocus.current = false;
+          setDrawerOpen(false);
+          push(targetFn(workspace.slug));
+          return;
+        }
+        if (secondKey === "g") {
+          armGlobalChord(GLOBAL_CHORD_TIMEOUT_MS);
+          event.preventDefault();
+          return;
+        }
+        clearGlobalChord();
+        return;
+      }
+
+      if (!shouldIgnorePageShortcut(event) && event.key.toLowerCase() === "g") {
+        armGlobalChord(GLOBAL_CHORD_TIMEOUT_MS);
+        event.preventDefault();
+      }
+    }
+
+    window.addEventListener("keydown", onCaptureKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onCaptureKeyDown, true);
+      clearGlobalChord();
+    };
+  }, [push, workspace.slug]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -613,6 +691,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           onOpenQuickChat={quickChat ? openQuickChat : undefined} />
       )}
       {createOpen && <GlobalCreateIssue onClose={() => setCreateOpen(false)} />}
+      {shortcutsOpen && <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }

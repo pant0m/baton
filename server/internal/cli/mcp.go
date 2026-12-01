@@ -504,10 +504,14 @@ type mcpPromptMessage struct {
 }
 
 func isReadOnlyChatScope() bool {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("BATON_RUN_SCOPE")), "chat") {
+	re := loadRunEnv()
+	if re.fromFile && (re.err != nil || re.RunToken() == "") {
+		return true
+	}
+	if !strings.EqualFold(strings.TrimSpace(re.get("BATON_RUN_SCOPE")), "chat") {
 		return false
 	}
-	chief := strings.ToLower(strings.TrimSpace(os.Getenv("BATON_IS_CHIEF")))
+	chief := strings.ToLower(strings.TrimSpace(re.get("BATON_IS_CHIEF")))
 	return chief != "1" && chief != "true"
 }
 
@@ -1047,21 +1051,9 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 }
 
 func (s *mcpStdioServer) authenticatedClient() (*Client, Config, error) {
-	if os.Getenv("BATON_RUN_TOKEN") != "" && s.serverChanged {
-		client, cfg, err := loggedInClient(s.cmd, s.deps, false)
-		if err != nil {
-			return nil, Config{}, err
-		}
-		cfg.ServerURL = s.serverFlag
-		overridden := NewClient(cfg)
-		overridden.unauthorized = client.unauthorized
-		if s.deps.HTTPClient != nil {
-			overridden.http = s.deps.HTTPClient
-		}
-		return overridden, cfg, nil
-	}
-	if os.Getenv("BATON_RUN_TOKEN") != "" {
-		client, cfg, err := loggedInClient(s.cmd, s.deps, false)
+	if re := loadRunEnv(); re.active {
+		wsChanged := strings.TrimSpace(s.workspaceFlag) != ""
+		client, cfg, err := buildRunTokenClient(re, s.serverFlag, s.serverChanged, s.workspaceFlag, wsChanged)
 		if err != nil {
 			return nil, Config{}, err
 		}
@@ -1797,8 +1789,11 @@ func mcpConnectCommand(deps Deps, workspaceFlag, serverFlag *string) *cobra.Comm
 
 			ws := strings.TrimSpace(*workspaceFlag)
 			if ws == "" {
-				if os.Getenv("BATON_RUN_TOKEN") != "" {
-					ws = strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))
+				if re := loadRunEnv(); re.active {
+					if re.err != nil {
+						return authError("run credentials in BATON_RUN_ENV_FILE are unavailable")
+					}
+					ws = strings.TrimSpace(re.get("BATON_WORKSPACE_ID"))
 				} else {
 					cfg, err := loadConfig()
 					if err != nil {

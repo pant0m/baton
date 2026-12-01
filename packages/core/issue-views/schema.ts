@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
+import { IssueDateWindowSchema } from "../issues/schema";
 import type { IssueView, IssueViewFilters, IssueViewState } from "../issues/view-store";
 
 /** What a saved view stores: how one issue page is laid out and filtered. It never holds issues. */
@@ -14,7 +15,7 @@ const unavailableNames = {
 } as const;
 export type UnavailableIssueViewFilter = typeof unavailableNames[keyof typeof unavailableNames];
 
-const filtersSchema = z.object({
+export const SavedIssueViewFiltersSchema = z.object({
   q: z.string().optional(),
   project_id: z.string().optional(),
   assignee: z.union([z.literal("none"), z.templateLiteral([z.enum(["member", "agent", "squad"]), ":", z.string()])])
@@ -22,6 +23,8 @@ const filtersSchema = z.object({
   priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional().catch(undefined),
   label_id: z.string().optional(),
   type_key: z.string().optional(),
+  created_window: IssueDateWindowSchema.optional().catch(undefined),
+  updated_window: IssueDateWindowSchema.optional().catch(undefined),
   status_keys: z.array(z.string()).default([]),
   hidden_columns: z.array(z.string()).default([]),
 });
@@ -31,7 +34,7 @@ export const SavedIssueViewSchema = z.object({
   name: z.string(),
   project_id: z.string().nullable().default(null),
   layout: z.enum(["board", "swimlane", "list"]).catch("board"),
-  filters: filtersSchema,
+  filters: SavedIssueViewFiltersSchema,
   unavailable_filters: z.array(z.string()).default([]),
   shared: z.boolean(),
   owner: z.object({ id: z.string(), name: z.string() }),
@@ -46,6 +49,8 @@ export const SavedIssueViewSchema = z.object({
   if (filters.priority !== undefined) mapped.priority = filters.priority;
   if (filters.label_id !== undefined) mapped.labelId = filters.label_id;
   if (filters.type_key !== undefined) mapped.typeKey = filters.type_key;
+  if (filters.created_window !== undefined) mapped.createdWindow = filters.created_window;
+  if (filters.updated_window !== undefined) mapped.updatedWindow = filters.updated_window;
   return {
     ...view,
     projectId: project_id,
@@ -80,6 +85,8 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
       priority: snapshot.filters.priority,
       label_id: snapshot.filters.labelId,
       type_key: snapshot.filters.typeKey || undefined,
+      ...(snapshot.filters.createdWindow ? { created_window: snapshot.filters.createdWindow } : {}),
+      ...(snapshot.filters.updatedWindow ? { updated_window: snapshot.filters.updatedWindow } : {}),
       status_keys: [...snapshot.filters.statusKey ?? []],
       hidden_columns: [...snapshot.hiddenColumns],
     },
@@ -111,5 +118,7 @@ export function sameIssueViewSnapshot(a: IssueViewSnapshot, b: IssueViewSnapshot
     a.filters.assignee === b.filters.assignee && a.filters.priority === b.filters.priority &&
     (a.filters.labelId || undefined) === (b.filters.labelId || undefined) &&
     (a.filters.typeKey || undefined) === (b.filters.typeKey || undefined) &&
+    (a.filters.createdWindow || undefined) === (b.filters.createdWindow || undefined) &&
+    (a.filters.updatedWindow || undefined) === (b.filters.updatedWindow || undefined) &&
     sameSet(a.filters.statusKey, b.filters.statusKey);
 }

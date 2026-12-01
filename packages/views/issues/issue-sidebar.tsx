@@ -12,6 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
+import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { AgentDispatchHealthHint, useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t, type MessageKey } from "../i18n";
@@ -29,6 +30,7 @@ import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
+import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { IssueUsageSection } from "./issue-usage";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -774,10 +776,23 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
   const workload = useAgentWorkload();
+  const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
+  const assigneeField = useFieldSave();
+  const [selectedAssignee, setSelectedAssignee] = useState(actorKeyOf(issue.assignee));
   const issueTypesQuery = useWorkspaceIssueTypes();
   const issueTypes = issueTypesQuery.data?.issueTypes;
   const assigneeHealth = issue.assignee?.type === "agent" ? workload.get(issue.assignee.id) : undefined;
   const assignee = actorKeyOf(issue.assignee);
+  const displayedAssignee = assigneeField.pending ? selectedAssignee : assignee;
+  const assigneeDisabled = (!membersReady && !agents && !squads) || assigneeField.pending;
+  function changeAssignee(nextValue: string) {
+    const decoded = decodeActorKey(nextValue);
+    if (decoded) recordPick(decoded);
+    if (assignee !== nextValue) {
+      setSelectedAssignee(nextValue);
+      void assigneeField.run(() => save({ assignee: decoded }));
+    }
+  }
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
     : issue.assignee?.type === "squad"
@@ -806,14 +821,25 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       {members.map(member => <option key={member.userId} value={member.userId}>{member.name} · {member.email}</option>)}
     </SelectField>
     <div className="grid gap-1.5">
-      <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady && !agents && !squads}
-        onChange={value => save({ assignee: decodeActorKey(value) })}>
-        <option value="">{t("issueUnassigned")}</option>
-        {issue.assignee && !selectableAssignee && <option value={assignee} disabled>
-          {actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated, agents, squads)}
-        </option>}
-        <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
-      </SelectField>
+      <Field label={t("issueAssignee")} error={assigneeField.error} hint={assigneeField.pending ? t("saving") : undefined}>
+        {props => <Select {...props} value={displayedAssignee} disabled={assigneeDisabled} aria-busy={assigneeField.pending || undefined}
+          onChange={event => changeAssignee(event.target.value)}>
+          <option value="">{t("issueUnassigned")}</option>
+          {issue.assignee && !selectableAssignee && <option value={assignee} disabled>
+            {actorLabel(issue.assignee, membersReady ? members : undefined, membersTruncated, agents, squads)}
+          </option>}
+          <ActorOptions members={members} agents={agents} squads={squads} workload={workload} recentPicks={recentPicks} />
+        </Select>}
+      </Field>
+      <RecentAssigneeChips
+        recentPicks={recentPicks}
+        selectedValue={displayedAssignee}
+        members={membersReady ? members : undefined}
+        agents={agents}
+        squads={squads}
+        disabled={assigneeDisabled}
+        onSelect={actorKey => changeAssignee(actorKey)}
+      />
       {assigneeHealth && (assigneeHealth.machineName || assigneeHealth.cliKind || assigneeHealth.configuredModel ||
         assigneeHealth.lastRunStatus) && <AgentDispatchHealthHint workload={assigneeHealth} showRunLink />}
       {issue.assignee?.type === "squad" && (

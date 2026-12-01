@@ -850,3 +850,26 @@ test("label, typeKey and creator filters decide which cached lists an issue belo
   expect(matchesIssue(card, filters({ creator: "member:user" }))).toBe(true);
   expect(matchesIssue(card, filters({ creator: "agent:user" }))).toBe(false);
 });
+
+test("rolling date-window filters keep literal tokens in query keys, serialize query params, and match timestamps", async () => {
+  const { matchesIssue, listFilters } = await import("./cache");
+  const { issueListPath } = await import("./schema");
+  const key = workKeys.issues(ws, { statusKey: "todo", createdWindow: "7d", updatedWindow: "24h" });
+  expect(key).toEqual(["ws", ws, "issues", { statusKey: ["todo"], createdWindow: "7d", updatedWindow: "24h" }]);
+  expect(issueListPath({ statusKey: "todo", createdWindow: "7d", updatedWindow: "24h" }))
+    .toBe("/api/issues?status_key=todo&created_window=7d&updated_window=24h");
+
+  const now = Date.now();
+  const recentIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
+  const fiveDaysAgoIso = new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString();
+  const fortyDaysAgoIso = new Date(now - 40 * 24 * 60 * 60 * 1000).toISOString();
+
+  const freshIssue = IssueSchema.parse({ ...row("fresh"), created_at: fiveDaysAgoIso, updated_at: recentIso });
+  const staleIssue = IssueSchema.parse({ ...row("stale"), created_at: fortyDaysAgoIso, updated_at: fortyDaysAgoIso });
+  const filters = (input: Parameters<typeof workKeys.issues>[1]) => listFilters(workKeys.issues(ws, input));
+
+  expect(matchesIssue(freshIssue, filters({ createdWindow: "7d", updatedWindow: "24h" }))).toBe(true);
+  expect(matchesIssue(freshIssue, filters({ createdWindow: "24h" }))).toBe(false);
+  expect(matchesIssue(staleIssue, filters({ createdWindow: "30d" }))).toBe(false);
+  expect(matchesIssue(staleIssue, filters({ createdWindow: "90d" }))).toBe(true);
+});

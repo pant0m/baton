@@ -1,4 +1,6 @@
-import { createApiClient, createMemoryStorage, type StorageAdapter } from "@baton/core";
+import {
+  IssueDateWindowSchema, createApiClient, createMemoryStorage, issueDateWindowMs, type StorageAdapter,
+} from "@baton/core";
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
 import { AuthGuard } from "../shared/auth-guard";
@@ -76,7 +78,7 @@ export const builtinIssueTypes = [
 export function issue(number: number, status_key = "todo", fields: Partial<{
   project_id: string; parent_id: string | null; priority: string; title: string; assignee: typeof alice; creator: { type: string; id: string };
   sub_issue_count: number; sub_issue_done_count: number; labels: { id: string; name: string; color: string }[];
-  updated_at: string; waiting_count: number; has_cancelled_blocker: boolean;
+  created_at: string; updated_at: string; waiting_count: number; has_cancelled_blocker: boolean;
   issue_type_key: string; custom_fields: Record<string, string>; owner_id: string | null;
 }> = {}) {
   return {
@@ -135,17 +137,34 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/members") return Response.json({
       members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" }],
     });
-    if (path === "/api/issues") return Response.json({
-      issues: rows.filter(row => (!params.has("status_key") || params.getAll("status_key").includes(row.status_key)) &&
-        (!params.has("project_id") || params.get("project_id") === (row.project_id ?? "none")) &&
-        (!params.has("assignee") || params.get("assignee") === (row.assignee ? `member:${row.assignee.id}` : "none")) &&
-        (!params.has("priority") || params.get("priority") === row.priority) &&
-        (!params.has("label_id") || (row.labels ?? []).some(label => label.id === params.get("label_id"))) &&
-        (!params.has("type_key") || ((row as { issue_type_key?: string }).issue_type_key ?? "task") === params.get("type_key")) &&
-        (!params.has("creator") || params.get("creator") === `${row.creator.type}:${row.creator.id}`) &&
-        (!params.has("q") || row.title.includes(params.get("q") ?? ""))),
-      next_cursor: null,
-    });
+    if (path === "/api/issues") {
+      const withinWindow = (iso: string, windowParam: string | null) => {
+        if (!windowParam) return true;
+        const parsed = IssueDateWindowSchema.safeParse(windowParam);
+        if (!parsed.success) return true;
+        return Date.parse(iso) >= Date.now() - issueDateWindowMs(parsed.data);
+      };
+      const afterTimestamp = (iso: string, afterParam: string | null) => {
+        if (!afterParam) return true;
+        const threshold = Date.parse(afterParam);
+        return Number.isNaN(threshold) || Date.parse(iso) >= threshold;
+      };
+      return Response.json({
+        issues: rows.filter(row => (!params.has("status_key") || params.getAll("status_key").includes(row.status_key)) &&
+          (!params.has("project_id") || params.get("project_id") === (row.project_id ?? "none")) &&
+          (!params.has("assignee") || params.get("assignee") === (row.assignee ? `${row.assignee.type}:${row.assignee.id}` : "none")) &&
+          (!params.has("priority") || params.get("priority") === row.priority) &&
+          (!params.has("label_id") || (row.labels ?? []).some(label => label.id === params.get("label_id"))) &&
+          (!params.has("type_key") || ((row as { issue_type_key?: string }).issue_type_key ?? "task") === params.get("type_key")) &&
+          (!params.has("creator") || params.get("creator") === `${row.creator.type}:${row.creator.id}`) &&
+          withinWindow(row.created_at, params.get("created_window")) &&
+          withinWindow(row.updated_at, params.get("updated_window")) &&
+          afterTimestamp(row.created_at, params.get("created_after")) &&
+          afterTimestamp(row.updated_at, params.get("updated_after")) &&
+          (!params.has("q") || row.title.includes(params.get("q") ?? ""))),
+        next_cursor: null,
+      });
+    }
     if (path.startsWith("/api/issues/")) {
       const row = rows.find(row => path.endsWith("/" + row.identifier));
       return row ? Response.json(row) : failure("not_found", 404);

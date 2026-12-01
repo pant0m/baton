@@ -720,3 +720,135 @@ func TestListIssuesByAssigneeAcrossPages(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueListTimeWindowAndAfterQueryParams(t *testing.T) {
+	f := newIssueFixture(t)
+	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+	f.server.Clock.Advance(-(90*24 + 12) * time.Hour)
+	req := func(method, suffix, input string) (*http.Response, string) {
+		t.Helper()
+		r, err := http.NewRequestWithContext(t.Context(), method, f.server.URL+"/api/issues"+suffix, strings.NewReader(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("X-Workspace-ID", f.ws.String())
+		r.Header.Set("Authorization", "Bearer "+pat)
+		if input != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		return performAuthRequest(t, http.DefaultClient, r, "")
+	}
+	create := func(title string) string {
+		t.Helper()
+		resp, body := req(http.MethodPost, "", fmt.Sprintf(`{"title":%q}`, title))
+		fields := projectFields(t, resp, body, 201)
+		var id uuid.UUID
+		if err := json.Unmarshal(fields["id"], &id); err != nil || id == uuid.Nil {
+			t.Fatalf("issue id = %s", fields["id"])
+		}
+		return "/" + id.String()
+	}
+	list := func(query string) ([]map[string]json.RawMessage, *string) {
+		t.Helper()
+		resp, body := req(http.MethodGet, query, "")
+		var result struct {
+			Issues []map[string]json.RawMessage
+			Next   *string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal([]byte(body), &result); err != nil || resp.StatusCode != 200 || result.Issues == nil {
+			t.Fatalf("list %s = %d %s", query, resp.StatusCode, body)
+		}
+		return result.Issues, result.Next
+	}
+
+	firstPath := create("Oldest") // #1 at T0 (90d12h before final clock)
+	t0 := f.server.Clock.Now()
+
+	f.server.Clock.Advance(61 * 24 * time.Hour)
+	create("Within 30d") // #2 at T0+61d (29d12h before final clock)
+	t2 := f.server.Clock.Now()
+
+	f.server.Clock.Advance(23 * 24 * time.Hour)
+	create("Within 7d") // #3 at T0+84d (6d12h before final clock)
+	t3 := f.server.Clock.Now()
+
+	f.server.Clock.Advance(6 * 24 * time.Hour)
+	create("Within 24h") // #4 at T0+90d (12h before final clock)
+	t4 := f.server.Clock.Now()
+
+	f.server.Clock.Advance(12 * time.Hour)
+	create("Just created") // #5 at T0+90d12h (now)
+	patchResp, patchBody := req(http.MethodPatch, firstPath, `{"priority":"high"}`)
+	projectFields(t, patchResp, patchBody, 200) // bumps #1 updated_at to now
+	now := f.server.Clock.Now()
+
+	plus8 := time.FixedZone("UTC+8", 8*3600)
+	for query, want := range map[string][]int{
+		"?sort=number":                                                                                         {1, 2, 3, 4, 5},
+		"?sort=number&created_window=&updated_window=&created_after=&updated_after=":                           {1, 2, 3, 4, 5},
+		"?sort=number&created_window=24h":                                                                      {4, 5},
+		"?sort=number&created_window=7d":                                                                       {3, 4, 5},
+		"?sort=number&created_window=30d":                                                                      {2, 3, 4, 5},
+		"?sort=number&created_window=90d":                                                                      {2, 3, 4, 5},
+		"?sort=number&updated_window=24h":                                                                      {1, 4, 5},
+		"?sort=number&updated_window=7d":                                                                       {1, 3, 4, 5},
+		"?sort=number&updated_window=30d":                                                                      {1, 2, 3, 4, 5},
+		"?sort=number&updated_window=90d":                                                                      {1, 2, 3, 4, 5},
+		"?sort=number&created_window=7d&updated_window=24h":                                                    {4, 5},
+		"?sort=number&created_after=" + url.QueryEscape(t3.Format(time.RFC3339)):                               {3, 4, 5},
+		"?sort=number&created_after=" + url.QueryEscape(t4.Add(time.Nanosecond*1000).Format(time.RFC3339Nano)): {5},
+		"?sort=number&created_after=" + url.QueryEscape(t4.In(plus8).Format(time.RFC3339)):                     {4, 5},
+		"?sort=number&updated_after=" + url.QueryEscape(now.Format(time.RFC3339Nano)):                          {1, 5},
+		// Both *_window and *_after provided: the later (max) cutoff wins.
+		"?sort=number&created_window=30d&created_after=" + url.QueryEscape(t4.Format(time.RFC3339)):  {4, 5},
+		"?sort=number&created_window=24h&created_after=" + url.QueryEscape(t2.Format(time.RFC3339)):  {4, 5},
+		"?sort=number&updated_window=30d&updated_after=" + url.QueryEscape(now.Format(time.RFC3339)): {1, 5},
+		"?sort=number&updated_window=24h&updated_after=" + url.QueryEscape(t0.Format(time.RFC3339)):  {1, 4, 5},
+	} {
+		t.Run(query, func(t *testing.T) {
+			rows, _ := list(query)
+			if got := issueNumbers(rows); !slices.Equal(got, want) {
+				t.Errorf("%s numbers = %v, want %v", query, got, want)
+			}
+		})
+	}
+
+	// Cursor pagination preserves rolling window filtering.
+	var paged []int
+	for cursor := ""; ; {
+		query := "?sort=number&created_window=7d&limit=1"
+		if cursor != "" {
+			query += "&cursor=" + url.QueryEscape(cursor)
+		}
+		rows, next := list(query)
+		paged = append(paged, issueNumbers(rows)...)
+		if next == nil {
+			break
+		}
+		cursor = *next
+	}
+	if !slices.Equal(paged, []int{3, 4, 5}) {
+		t.Errorf("paged created_window=7d = %v, want [3 4 5]", paged)
+	}
+
+	for _, tc := range []struct {
+		query, field string
+	}{
+		{"?created_window=1h", "created_window"},
+		{"?created_window=14d", "created_window"},
+		{"?created_window=7D", "created_window"},
+		{"?created_window=7d&created_window=30d", "created_window"},
+		{"?updated_window=2h", "updated_window"},
+		{"?updated_window=invalid", "updated_window"},
+		{"?updated_window=24h&updated_window=7d", "updated_window"},
+		{"?created_after=2026-12-01", "created_after"},
+		{"?created_after=not-a-timestamp", "created_after"},
+		{"?created_after=2026-12-01T00:00:00Z&created_after=2026-12-02T00:00:00Z", "created_after"},
+		{"?updated_after=yesterday", "updated_after"},
+		{"?updated_after=2026/12/01T00:00:00Z", "updated_after"},
+		{"?updated_after=2026-12-01T00:00:00Z&updated_after=2026-12-02T00:00:00Z", "updated_after"},
+	} {
+		resp, body := req(http.MethodGet, tc.query, "")
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+	}
+}

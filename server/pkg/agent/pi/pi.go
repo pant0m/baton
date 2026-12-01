@@ -12,6 +12,7 @@ import (
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/agent/sessionmig"
 )
 
 type Adapter struct {
@@ -122,6 +123,20 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		env["BATON_IS_CHIEF"] = "1"
 	}
 
+	// A resumed run may execute in a fresh worktree, where Pi cannot discover
+	// the transcript of the previous one unless its directory and header cwd
+	// match the current working directory.
+	if opts.SessionID != "" && opts.WorkDir != "" {
+		root := dir
+		if opts.SessionDir != "" {
+			root = opts.SessionDir
+		}
+		if _, _, err := sessionmig.EnsurePiSession(root, opts.SessionID, opts.WorkDir); err != nil {
+			cleanup()
+			return nil, errors.New(redactor.RedactString(err.Error()))
+		}
+	}
+
 	var args []string
 	if mode == "rpc" {
 		args = []string{"--mode", "rpc", "--no-approve",
@@ -136,11 +151,13 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		// Arguments are visible to other local users, so credentials never enter argv.
 		{"--append-system-prompt", redactor.RedactString(opts.SystemPrompt)},
 		{"--session-dir", opts.SessionDir},
-		{"--session-id", opts.SessionID},
 	} {
 		if option.value != "" {
 			args = append(args, option.flag, option.value)
 		}
+	}
+	if opts.SessionID != "" {
+		args = append(args, "--session-id", opts.SessionID)
 	}
 	if opts.SessionDir == "" {
 		args = append(args, "--no-session")

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 
@@ -66,6 +67,54 @@ type modelUsage struct {
 	CostUSD                  *float64 `json:"costUSD"`
 }
 
+type steerObserver interface {
+	replayed(id string)
+	turnEnded()
+	withdrawalAnswered(requestID string, answer withdrawal)
+}
+
+type usageBaseline struct {
+	models map[string]modelUsage
+	cost   float64
+}
+
+func (b *usageBaseline) clone() *usageBaseline {
+	if b == nil {
+		return nil
+	}
+	cp := &usageBaseline{
+		models: make(map[string]modelUsage, len(b.models)),
+		cost:   b.cost,
+	}
+	for k, v := range b.models {
+		if v.CostUSD != nil {
+			c := *v.CostUSD
+			v.CostUSD = &c
+		}
+		cp.models[k] = v
+	}
+	return cp
+}
+
+func (b *usageBaseline) advance(r *record) {
+	if b == nil || r == nil {
+		return
+	}
+	if b.models == nil {
+		b.models = make(map[string]modelUsage)
+	}
+	for k, v := range r.ModelUsage {
+		if v.CostUSD != nil {
+			c := *v.CostUSD
+			v.CostUSD = &c
+		}
+		b.models[k] = v
+	}
+	if r.TotalCostUSD != nil && *r.TotalCostUSD > b.cost {
+		b.cost = *r.TotalCostUSD
+	}
+}
+
 // parser turns stream-json (or the single json result) into agent events.
 type parser struct {
 	model     string
@@ -73,8 +122,9 @@ type parser struct {
 	result    *record
 	fallback  string // A bare JSON object, accepted only for drafts.
 	acceptRaw bool
-	steer     *steerSession // Set in stream-json input mode.
-	turns     tokenUsage    // Per-turn usage summed over results that carry no per-model totals.
+	steer     steerObserver  // Set in stream-json input mode.
+	baseline  *usageBaseline // Prior cumulative process usage on warm turns.
+	turns     tokenUsage     // Per-turn usage summed over results that carry no per-model totals.
 }
 
 func (p *parser) Line(e *cliproc.Emitter, line []byte) {
@@ -191,7 +241,24 @@ func (p *parser) reportUsage(e *cliproc.Emitter, r *record) {
 		slices.Sort(models)
 		for _, model := range models {
 			u := r.ModelUsage[model]
-			e.Usage(snapshot(model, u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.CostUSD))
+			inTok := u.InputTokens
+			outTok := u.OutputTokens
+			crTok := u.CacheReadInputTokens
+			cwTok := u.CacheCreationInputTokens
+			cost := u.CostUSD
+			if p.baseline != nil {
+				if base, ok := p.baseline.models[model]; ok {
+					inTok = max(0, inTok-base.InputTokens)
+					outTok = max(0, outTok-base.OutputTokens)
+					crTok = max(0, crTok-base.CacheReadInputTokens)
+					cwTok = max(0, cwTok-base.CacheCreationInputTokens)
+					if cost != nil && base.CostUSD != nil {
+						delta := math.Round(max(0, *cost-*base.CostUSD)*1e9) / 1e9
+						cost = &delta
+					}
+				}
+			}
+			e.Usage(snapshot(model, inTok, outTok, crTok, cwTok, cost))
 		}
 		return
 	}
@@ -210,7 +277,12 @@ func (p *parser) reportUsage(e *cliproc.Emitter, r *record) {
 	if model == "" {
 		model = "default"
 	}
-	e.Usage(snapshot(model, u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, r.TotalCostUSD))
+	cost := r.TotalCostUSD
+	if cost != nil && p.baseline != nil && p.baseline.cost > 0 {
+		delta := math.Round(max(0, *cost-p.baseline.cost)*1e9) / 1e9
+		cost = &delta
+	}
+	e.Usage(snapshot(model, u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, cost))
 }
 
 func snapshot(model string, input, output, cacheRead, cacheWrite int64, cost *float64) protocol.UsageSnapshot {

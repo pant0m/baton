@@ -2,7 +2,7 @@ import { notifyManager, type InfiniteData, type Query, type QueryClient, type Qu
 import { ApiError } from "../api/errors";
 import { encodeActorKey } from "../actors/index";
 import { issueListKeyFilters, workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
-import type { Issue, IssueChildren, IssueDetail, IssueList } from "./schema";
+import { issueDateWindowMs, type Issue, type IssueChildren, type IssueDetail, type IssueList } from "./schema";
 
 export type CachedIssues = InfiniteData<IssueList, string | null>;
 
@@ -51,6 +51,24 @@ export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilter
   if (filters.creator !== undefined && filters.creator !== encodeActorKey(issue.creator.type, issue.creator.id)) return false;
   if (filters.assignee !== undefined &&
     filters.assignee !== (issue.assignee ? encodeActorKey(issue.assignee.type, issue.assignee.id) : "none")) return false;
+  if (filters.createdWindow !== undefined) {
+    const createdMs = Date.parse(issue.createdAt);
+    if (Number.isNaN(createdMs) || createdMs < Date.now() - issueDateWindowMs(filters.createdWindow)) return false;
+  }
+  if (filters.updatedWindow !== undefined) {
+    const updatedMs = Date.parse(issue.updatedAt);
+    if (Number.isNaN(updatedMs) || updatedMs < Date.now() - issueDateWindowMs(filters.updatedWindow)) return false;
+  }
+  if (filters.createdAfter !== undefined) {
+    const createdMs = Date.parse(issue.createdAt);
+    const thresholdMs = Date.parse(filters.createdAfter);
+    if (!Number.isNaN(thresholdMs) && (Number.isNaN(createdMs) || createdMs < thresholdMs)) return false;
+  }
+  if (filters.updatedAfter !== undefined) {
+    const updatedMs = Date.parse(issue.updatedAt);
+    const thresholdMs = Date.parse(filters.updatedAfter);
+    if (!Number.isNaN(thresholdMs) && (Number.isNaN(updatedMs) || updatedMs < thresholdMs)) return false;
+  }
   return !filters.q || issue.title.toLowerCase().includes(filters.q.toLowerCase());
 }
 

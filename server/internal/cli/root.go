@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"baton/server/internal/buildinfo"
-	"baton/server/pkg/agent"
 )
 
 type Deps struct {
@@ -81,6 +80,8 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	root.SetOut(redactingWriter{deps.Out})
 	root.SetErr(redactingWriter{deps.Err})
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().String("server", "", "Baton API server URL override")
+	root.PersistentFlags().String("workspace", "", "Workspace UUID or slug override")
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the CLI version",
@@ -120,20 +121,10 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 }
 
 func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Client, Config, error) {
-	if token := os.Getenv("BATON_RUN_TOKEN"); token != "" {
-		if !strings.HasPrefix(token, "bat_run_") || len(token) != len("bat_run_")+40 || !agent.IsBatonToken(token) {
-			return nil, Config{}, authError("invalid BATON_RUN_TOKEN format")
-		}
-		cfg := Config{Token: token, ServerURL: os.Getenv("BATON_API_URL"), WorkspaceID: strings.TrimSpace(os.Getenv("BATON_WORKSPACE_ID"))}
-		if _, err := parseBaseURL(cfg.ServerURL); err != nil {
-			return nil, Config{}, usageErrorf("invalid BATON_API_URL: %w", err)
-		}
-		if cfg.WorkspaceID == "" {
-			return nil, Config{}, authError("BATON_WORKSPACE_ID is required with BATON_RUN_TOKEN")
-		}
-		client := NewClient(cfg)
-		client.unauthorized = authError("the BATON_RUN_TOKEN value was rejected by the server")
-		return client, cfg, nil
+	if re := loadRunEnv(); re.active {
+		srvFlag, srvChanged := changedStringFlag(cmd, "server", "server-url")
+		wsFlag, wsChanged := changedStringFlag(cmd, "workspace", "workspace-id")
+		return buildRunTokenClient(re, srvFlag, srvChanged, wsFlag, wsChanged)
 	}
 	cfg, err := loadConfig()
 	if err != nil {

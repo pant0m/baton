@@ -610,3 +610,56 @@ func TestPluginDirToolSearchSSEAndAutoBatonMCP(t *testing.T) {
 		t.Fatalf("host baton MCP server should not be injected in container mode:\n%s", dockerArgs)
 	}
 }
+
+func TestStartRelocatesClaudeSessionAcrossWorktrees(t *testing.T) {
+	cfgDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWork, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newWork, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(p string) string {
+		var b strings.Builder
+		for _, r := range p {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('-')
+			}
+		}
+		return b.String()
+	}
+	oldProj := filepath.Join(cfgDir, "projects", encode(oldWork))
+	if err := os.MkdirAll(oldProj, 0700); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := "migrated-sess-42"
+	if err := os.WriteFile(filepath.Join(oldProj, sessionID+".jsonl"), []byte("{\"type\":\"user\"}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	targetTranscript := filepath.Join(cfgDir, "projects", encode(newWork), sessionID+".jsonl")
+	a := fakeClaude(t, `
+test -f "`+targetTranscript+`"
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"resumed","session_id":"`+sessionID+`"}'
+`)
+	s, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir:   newWork,
+		Prompt:    "Continue",
+		SessionID: sessionID,
+		EnvVars:   map[string]string{"CLAUDE_CONFIG_DIR": cfgDir},
+		Timeout:   10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, res := collect(s); res.Outcome != "completed" || res.SessionID != sessionID {
+		t.Fatalf("result = %+v", res)
+	}
+}

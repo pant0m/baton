@@ -246,7 +246,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			continue
 		}
 		value := entries[0]
-		if len(entries) != 1 || (value == "" && key != "q" && key != "type_key") {
+		if len(entries) != 1 || (value == "" && !allowsEmptyIssueListParam(key)) {
 			writeValidationError(w, key, "expected one value for "+key)
 			return service.IssueListInput{}, false
 		}
@@ -254,6 +254,22 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 		switch key {
 		case "type_key":
 			in.TypeKey = value
+		case "created_window":
+			in.CreatedWindow = value
+		case "updated_window":
+			in.UpdatedWindow = value
+		case "created_after":
+			after, ok := parseIssueListTimestamp(w, key, value)
+			if !ok {
+				return service.IssueListInput{}, false
+			}
+			in.CreatedAfter = after
+		case "updated_after":
+			after, ok := parseIssueListTimestamp(w, key, value)
+			if !ok {
+				return service.IssueListInput{}, false
+			}
+			in.UpdatedAfter = after
 		case "project_id":
 			in.WithoutProject = value == "none"
 			if !in.WithoutProject {
@@ -313,6 +329,30 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 		}
 	}
 	return in, true
+}
+
+func allowsEmptyIssueListParam(key string) bool {
+	switch key {
+	case "q", "type_key", "created_window", "updated_window", "created_after", "updated_after":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseIssueListTimestamp(w http.ResponseWriter, field, value string) (pgtype.Timestamptz, bool) {
+	if value == "" {
+		return pgtype.Timestamptz{}, true
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339, value)
+	}
+	if err != nil {
+		writeValidationError(w, field, field+" must be a valid RFC3339 timestamp")
+		return pgtype.Timestamptz{}, false
+	}
+	return pgconv.Timestamptz(parsed), true
 }
 
 func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {

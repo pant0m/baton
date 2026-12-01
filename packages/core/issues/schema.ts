@@ -93,6 +93,21 @@ export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & (
 );
 /** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
 export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null } & ReviewDeliveryInput;
+export const ISSUE_DATE_WINDOWS = ["24h", "7d", "30d", "90d"] as const;
+export const IssueDateWindowSchema = z.enum(ISSUE_DATE_WINDOWS);
+export type IssueDateWindow = z.infer<typeof IssueDateWindowSchema>;
+
+const DATE_WINDOW_MS: Record<IssueDateWindow, number> = {
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+  "90d": 90 * 24 * 60 * 60 * 1000,
+};
+
+export function issueDateWindowMs(window: IssueDateWindow): number {
+  return DATE_WINDOW_MS[window];
+}
+
 export type IssueListFilters = {
   projectId?: string;
   statusKey?: string | readonly string[];
@@ -102,6 +117,10 @@ export type IssueListFilters = {
   typeKey?: string;
   creator?: ActorKey<"member" | "agent">;
   parentId?: string;
+  createdWindow?: IssueDateWindow;
+  updatedWindow?: IssueDateWindow;
+  createdAfter?: string;
+  updatedAfter?: string;
   q?: string;
   limit?: number;
 } & (
@@ -127,10 +146,12 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
 }
 
 export function normalizeIssueFilters({
-  statusKey, sort, limit, projectId, assignee, priority, labelId, typeKey, creator, parentId, q, order,
+  statusKey, sort, limit, projectId, assignee, priority, labelId, typeKey, creator, parentId,
+  createdWindow, updatedWindow, createdAfter, updatedAfter, q, order,
 }: IssueListFilters) {
   const filters = {
-    projectId, assignee, priority, labelId, typeKey, creator, parentId, q, order,
+    projectId, assignee, priority, labelId, typeKey, creator, parentId,
+    createdWindow, updatedWindow, createdAfter, updatedAfter, q, order,
     statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
     sort: sort === "position" ? undefined : sort,
     limit: limit === 50 ? undefined : limit,
@@ -141,7 +162,7 @@ export function normalizeIssueFilters({
   return filters;
 }
 
-export function issueListPath({ cursor, ...input }: ListIssuesInput) {
+export function issueListParams({ cursor, ...input }: ListIssuesInput) {
   const filters = normalizeIssueFilters(input);
   const query = new URLSearchParams();
   if (filters.projectId !== undefined) query.set("project_id", filters.projectId);
@@ -152,10 +173,19 @@ export function issueListPath({ cursor, ...input }: ListIssuesInput) {
   if (filters.typeKey !== undefined) query.set("type_key", filters.typeKey);
   if (filters.creator !== undefined) query.set("creator", filters.creator);
   if (filters.parentId !== undefined) query.set("parent_id", filters.parentId);
+  if (filters.createdWindow !== undefined) query.set("created_window", filters.createdWindow);
+  if (filters.updatedWindow !== undefined) query.set("updated_window", filters.updatedWindow);
+  if (filters.createdAfter !== undefined) query.set("created_after", filters.createdAfter);
+  if (filters.updatedAfter !== undefined) query.set("updated_after", filters.updatedAfter);
   if (filters.q !== undefined) query.set("q", filters.q);
   if (filters.sort !== undefined) query.set("sort", filters.sort);
   if (filters.order !== undefined) query.set("order", filters.order);
   if (filters.limit !== undefined) query.set("limit", String(filters.limit));
   if (cursor !== undefined) query.set("cursor", cursor);
+  return query;
+}
+
+export function issueListPath(input: ListIssuesInput) {
+  const query = issueListParams(input);
   return query.size ? `/api/issues?${query}` : "/api/issues";
 }

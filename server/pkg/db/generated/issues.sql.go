@@ -814,12 +814,14 @@ WITH entries AS (
             SELECT 1 FROM issue_labels il
             WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $17
         ))
+        AND ($18::timestamptz IS NULL OR i.created_at >= $18::timestamptz)
+        AND ($19::timestamptz IS NULL OR i.updated_at >= $19::timestamptz)
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $18::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($19::double precision, $20::bigint, $21::double precision, $22::uuid)
+    WHERE NOT $20::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($21::double precision, $22::bigint, $23::double precision, $24::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $23
+    LIMIT $25
 )
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
@@ -830,29 +832,31 @@ ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id
 `
 
 type ListIssuesParams struct {
-	SortKey         string      `json:"sort_key"`
-	Direction       int32       `json:"direction"`
-	WorkspaceID     uuid.UUID   `json:"workspace_id"`
-	ProjectID       pgtype.UUID `json:"project_id"`
-	WithoutProject  bool        `json:"without_project"`
-	StatusKeys      []string    `json:"status_keys"`
-	AssigneeID      pgtype.UUID `json:"assignee_id"`
-	AssigneeType    string      `json:"assignee_type"`
-	WithoutAssignee bool        `json:"without_assignee"`
-	Priority        string      `json:"priority"`
-	TypeKey         string      `json:"type_key"`
-	ParentID        pgtype.UUID `json:"parent_id"`
-	ExactNumber     int32       `json:"exact_number"`
-	Pattern         string      `json:"pattern"`
-	CreatorID       pgtype.UUID `json:"creator_id"`
-	CreatorType     string      `json:"creator_type"`
-	LabelID         pgtype.UUID `json:"label_id"`
-	HasCursor       bool        `json:"has_cursor"`
-	AfterPrimary    float64     `json:"after_primary"`
-	AfterValue      int64       `json:"after_value"`
-	AfterPosition   float64     `json:"after_position"`
-	AfterID         uuid.UUID   `json:"after_id"`
-	PageSize        int32       `json:"page_size"`
+	SortKey         string             `json:"sort_key"`
+	Direction       int32              `json:"direction"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	ProjectID       pgtype.UUID        `json:"project_id"`
+	WithoutProject  bool               `json:"without_project"`
+	StatusKeys      []string           `json:"status_keys"`
+	AssigneeID      pgtype.UUID        `json:"assignee_id"`
+	AssigneeType    string             `json:"assignee_type"`
+	WithoutAssignee bool               `json:"without_assignee"`
+	Priority        string             `json:"priority"`
+	TypeKey         string             `json:"type_key"`
+	ParentID        pgtype.UUID        `json:"parent_id"`
+	ExactNumber     int32              `json:"exact_number"`
+	Pattern         string             `json:"pattern"`
+	CreatorID       pgtype.UUID        `json:"creator_id"`
+	CreatorType     string             `json:"creator_type"`
+	LabelID         pgtype.UUID        `json:"label_id"`
+	CreatedAfter    pgtype.Timestamptz `json:"created_after"`
+	UpdatedAfter    pgtype.Timestamptz `json:"updated_after"`
+	HasCursor       bool               `json:"has_cursor"`
+	AfterPrimary    float64            `json:"after_primary"`
+	AfterValue      int64              `json:"after_value"`
+	AfterPosition   float64            `json:"after_position"`
+	AfterID         uuid.UUID          `json:"after_id"`
+	PageSize        int32              `json:"page_size"`
 }
 
 type ListIssuesRow struct {
@@ -883,6 +887,8 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.CreatorID,
 		arg.CreatorType,
 		arg.LabelID,
+		arg.CreatedAfter,
+		arg.UpdatedAfter,
 		arg.HasCursor,
 		arg.AfterPrimary,
 		arg.AfterValue,

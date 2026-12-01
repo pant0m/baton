@@ -46,6 +46,12 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		env["BATON_RUN_ID"] = baton.RunID
 		env["BATON_AGENT_ID"] = baton.AgentID
 		env["BATON_WORKSPACE_ID"] = baton.WorkspaceID
+		if baton.IssueID != "" {
+			env["BATON_ISSUE_ID"] = baton.IssueID
+		}
+		if baton.ChatID != "" {
+			env["BATON_CHAT_ID"] = baton.ChatID
+		}
 		if baton.Scope != "" {
 			env["BATON_RUN_SCOPE"] = baton.Scope
 		}

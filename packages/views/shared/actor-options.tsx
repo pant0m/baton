@@ -1,10 +1,13 @@
-import { agentsQueryOptions, encodeActorKey, squadsQueryOptions, type Agent, type AgentWorkload, type Member, type Squad } from "@baton/core";
+import {
+  agentsQueryOptions, encodeActorKey, squadsQueryOptions,
+  type Agent, type AgentWorkload, type AssigneePick, type Member, type Squad,
+} from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { workloadOptionLabel } from "./agent-workload";
-import { findById } from "./actor-directory";
+import { findById, findMember } from "./actor-directory";
 
 export function useWorkspaceAgents(enabled = true) {
   const api = useApi();
@@ -40,16 +43,56 @@ export function squadName(id: string | null, squads?: readonly Squad[], agents?:
   return t("squadOptionLabel", { name: squad.name });
 }
 
-export function ActorOptions({ members, agents, squads, workload, showEmail = false }: {
+const MAX_RECENT_ACTOR_OPTIONS = 5;
+
+export function ActorOptions({ members, agents, squads, workload, showEmail = false, recentPicks }: {
   members?: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   workload?: ReadonlyMap<string, AgentWorkload>;
   showEmail?: boolean;
+  recentPicks?: readonly AssigneePick[];
 }) {
   const active = agents?.filter(agent => agent.archivedAt === null);
   const activeSquads = squads?.filter(squad => isSquadSelectable(squad, agents));
+  const recentOptions: { key: string; label: string }[] = [];
+  if (recentPicks?.length) {
+    const seen = new Set<string>();
+    for (const pick of recentPicks) {
+      if (recentOptions.length >= MAX_RECENT_ACTOR_OPTIONS) break;
+      const key = encodeActorKey(pick.type, pick.id);
+      if (seen.has(key)) continue;
+      if (pick.type === "member") {
+        const member = findMember(members, pick.id);
+        if (!member) continue;
+        seen.add(key);
+        recentOptions.push({
+          key,
+          label: showEmail ? `${member.name} · ${member.email}` : member.name,
+        });
+      } else if (pick.type === "agent") {
+        const agent = findById(agents, pick.id);
+        if (!agent || agent.archivedAt !== null) continue;
+        seen.add(key);
+        recentOptions.push({
+          key,
+          label: workloadOptionLabel(agent.name, workload?.get(agent.id)),
+        });
+      } else if (pick.type === "squad") {
+        const squad = findById(squads, pick.id);
+        if (!squad || !isSquadSelectable(squad, agents)) continue;
+        seen.add(key);
+        recentOptions.push({
+          key,
+          label: t("squadOptionLabel", { name: squad.name }),
+        });
+      }
+    }
+  }
   return <>
+    {recentOptions.length > 0 && <optgroup label={t("actorGroupRecent")}>
+      {recentOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+    </optgroup>}
     {!!members?.length && <optgroup label={t("actorMembers")}>
       {members.map(member => <option key={member.userId} value={encodeActorKey("member", member.userId)}>
         {showEmail ? `${member.name} · ${member.email}` : member.name}

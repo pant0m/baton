@@ -163,7 +163,7 @@ func TestStartStreamsEventsAndUsage(t *testing.T) {
 
 	args := strings.Split(strings.TrimSuffix(readFile(t, dir, "args.txt"), "\n"), "\n")
 	for _, run := range [][]string{
-		{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", dir},
+		{"exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-C", dir, "-c", "project_doc_max_bytes=131072"},
 		{"-m", "gpt-5.4"}, {"-c", `model_reasoning_effort="xhigh"`},
 		{"-c", `mcp_servers.tools.command="/bin/echo"`}, {"-c", `mcp_servers.tools.args=["a b"]`},
 		{"-c", `mcp_servers.tools.env_vars=["MCP_KEY"]`}, {"-c", `mcp_servers.remote.url="https://example.test/mcp"`},
@@ -209,7 +209,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"thread-9"}' '{"type":"item.
 		t.Fatalf("result = %+v usage = %+v", result, usage)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, dir, "args.txt"), "\n"), "\n")
-	if !slices.Equal(args, []string{"exec", "resume", "thread-9", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-"}) {
+	if !slices.Equal(args, []string{"exec", "resume", "thread-9", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-c", "project_doc_max_bytes=131072", "-"}) {
 		t.Fatalf("resume args = %q", args)
 	}
 }

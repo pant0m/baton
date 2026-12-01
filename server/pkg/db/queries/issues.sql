@@ -132,6 +132,8 @@ WITH entries AS (
             SELECT 1 FROM issue_labels il
             WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = sqlc.narg(label_id)
         ))
+        AND (sqlc.narg(created_after)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_after)::timestamptz)
+        AND (sqlc.narg(updated_after)::timestamptz IS NULL OR i.updated_at >= sqlc.narg(updated_after)::timestamptz)
 ), page AS (
     SELECT * FROM entries
     WHERE NOT @has_cursor::boolean

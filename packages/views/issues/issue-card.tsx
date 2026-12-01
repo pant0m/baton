@@ -12,6 +12,7 @@ import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
 import { findById, findMember } from "../shared/actor-directory";
 import { issuePriorityLabel } from "./issue-priority";
 import { IssueTypeBadge, useWorkspaceIssueTypes } from "./use-issue-types";
+import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";
 import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
@@ -175,6 +176,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 }
 
 export function IssueRow(props: CardProps) {
+  const keyboardFocused = useIsIssueKeyboardFocused(props.issue.id);
   const familyCtx = useIssueFamilyContext();
   const familyId = familyCtx?.familyIdFor(props.issue) ?? null;
   const hoveredFamilyId = familyCtx?.hoveredFamilyId ?? null;
@@ -192,13 +194,15 @@ export function IssueRow(props: CardProps) {
 
   return <li
     data-issue-id={props.issue.id}
+    data-keyboard-focused={keyboardFocused ? "true" : undefined}
     data-family-id={familyId ?? undefined}
     data-family-highlighted={isHighlighted ? "true" : undefined}
     style={style}
     onMouseEnter={familyId ? () => familyCtx?.setHoveredFamilyId(familyId) : undefined}
     onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
-    className={`group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-[background-color,opacity]
+    className={`group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-[background-color,opacity,box-shadow]
       last:rounded-b-[calc(var(--radius-panel)-1px)] hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 sm:flex-nowrap
+      ${keyboardFocused ? "bg-info-surface/30 ring-2 ring-inset ring-action" : ""}
       ${isDimmed ? "opacity-60" : ""}`}>
     <CardContent {...props} row />
   </li>;
@@ -206,6 +210,7 @@ export function IssueRow(props: CardProps) {
 
 export function IssueCard({ other, blocked, ...props }: CardProps & { other?: boolean; blocked: boolean }) {
   const { issue } = props;
+  const keyboardFocused = useIsIssueKeyboardFocused(issue.id);
   const familyCtx = useIssueFamilyContext();
   const familyId = familyCtx?.familyIdFor(issue) ?? null;
   const hoveredFamilyId = familyCtx?.hoveredFamilyId ?? null;
@@ -235,12 +240,14 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
   return <li
     ref={setNodeRef}
     data-issue-id={issue.id}
+    data-keyboard-focused={keyboardFocused ? "true" : undefined}
     data-family-id={familyId ?? undefined}
     data-family-highlighted={isHighlighted ? "true" : undefined}
     onMouseEnter={familyId ? () => familyCtx?.setHoveredFamilyId(familyId) : undefined}
     onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
     className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow,opacity,background-color]
       hover:border-border-strong hover:shadow-sm ${isDragging ? "border-divider/90 opacity-50" : isOver ? "border-action" : "border-divider/90"}
+      ${keyboardFocused ? "ring-2 ring-action" : ""}
       ${isDimmed && !isDragging ? "opacity-60" : ""}`}
     style={cardStyle}>
     <CardContent {...props} handle={<Button ref={setActivatorNodeRef} {...attributes} {...listeners} variant="ghost"

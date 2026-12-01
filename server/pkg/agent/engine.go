@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"baton/server/pkg/agent/warmpool"
+	"baton/server/pkg/protocol"
 )
 
 // Engine kinds. Each adapter, the catalog, the daemon flags and the web
@@ -45,6 +49,58 @@ type EngineCapabilities struct {
 	NativePlugins bool
 	// NativeHooks means the engine natively executes plugin lifecycle hooks.
 	NativeHooks bool
+}
+
+// RunRequest is one agent turn that may be served by a parked warm process.
+// WarmPool is nil for an ordinary single run, which keeps the historical
+// one-process-per-turn behavior exactly. ResumeSessionID is the engine session
+// whose warm process may be reused; when it is empty the engine starts a new
+// process and parks it after the turn.
+type RunRequest struct {
+	BinaryPath       string
+	WorkDir          string
+	SessionDir       string
+	Prompt           string
+	SystemPrompt     string
+	Model            string
+	ThinkingEffort   string
+	ExtraArgs        []string
+	Env              map[string]string
+	BatonEnv         BatonRunEnv
+	WorkspaceMCP     []protocol.MCPServerConfig
+	AgentPrivateMCP  []protocol.MCPServerConfig
+	Skills           []StagedSkill
+	SkillPaths       []string
+	Plugins          []StagedPlugin
+	Container        *ContainerSpec
+	Timeout          time.Duration
+	ResumeSessionID  string
+	WarmPool         *warmpool.Pool
+}
+
+// Options returns the run options for this request, forwarding WarmPool so
+// engines that implement warm session reuse can acquire and park processes.
+func (r RunRequest) Options() RunOptions {
+	return RunOptions{
+		WorkDir:         r.WorkDir,
+		SessionDir:      r.SessionDir,
+		SessionID:       r.ResumeSessionID,
+		Prompt:          r.Prompt,
+		SystemPrompt:    r.SystemPrompt,
+		Model:           r.Model,
+		ThinkingLevel:   r.ThinkingEffort,
+		SkillPaths:      r.SkillPaths,
+		Skills:          r.Skills,
+		Plugins:         r.Plugins,
+		WorkspaceMCP:    r.WorkspaceMCP,
+		AgentPrivateMCP: r.AgentPrivateMCP,
+		EnvVars:         r.Env,
+		BatonEnv:        r.BatonEnv,
+		CustomArgs:      r.ExtraArgs,
+		Timeout:         r.Timeout,
+		Container:       r.Container,
+		WarmPool:        r.WarmPool,
+	}
 }
 
 // EngineSpec describes one agent CLI that Baton can drive.

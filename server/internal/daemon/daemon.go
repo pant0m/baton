@@ -19,6 +19,7 @@ import (
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/catalog"
+	"baton/server/pkg/agent/warmpool"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
@@ -202,6 +203,7 @@ type daemon struct {
 	// locks serializes directories across all runtimes of one daemon.
 	locks    *DirLocks
 	skills   SkillManager
+	warmPool *warmpool.Pool
 	wakeup   chan struct{}
 	draining *atomic.Bool
 	mu       sync.Mutex
@@ -990,7 +992,20 @@ func (d *daemon) log(err error) {
 	}
 }
 
+func (d *daemon) getWarmPool() *warmpool.Pool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.warmPool
+}
+
 func (d *daemon) loop(parent context.Context) error {
+	d.mu.Lock()
+	if d.warmPool == nil {
+		d.warmPool = warmpool.New(warmpool.Config{})
+	}
+	pool := d.warmPool
+	d.mu.Unlock()
+
 	ctx, cancel := context.WithCancel(parent)
 	socketDone := make(chan struct{})
 	fatal := make(chan error, 1)
@@ -1013,6 +1028,9 @@ func (d *daemon) loop(parent context.Context) error {
 		workers.Wait()
 		<-socketDone
 		d.rpcWorkers.Wait()
+		if pool != nil {
+			d.log(pool.Close())
+		}
 	}()
 	poll := time.NewTicker(d.cfg.PollInterval)
 	defer poll.Stop()
@@ -1422,7 +1440,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	skills := skillPathsOf(stagedSkills)
 
-	resumed := sessionID != "" && (!engine.Capabilities.PrivateSessionStore || hasLocalSession(dir, sessionID, work.Name()))
+	resumed := agent.PrepareSessionResume(d.adapter.Kind(), dir, sessionID, work.Name(), work.localWorktree != nil, hasLocalSession)
 	if !resumed {
 		sessionID = ""
 	}
@@ -1474,6 +1492,17 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			}
 		}
 	}
+	var issueIDStr, chatIDStr string
+	if bundle.Issue.ID != uuid.Nil {
+		issueIDStr = bundle.Issue.ID.String()
+	} else if bundle.Run.IssueID != uuid.Nil {
+		issueIDStr = bundle.Run.IssueID.String()
+	}
+	if bundle.Chat != nil && bundle.Chat.ID != uuid.Nil {
+		chatIDStr = bundle.Chat.ID.String()
+	} else if bundle.Run.ChatID != nil && *bundle.Run.ChatID != uuid.Nil {
+		chatIDStr = bundle.Run.ChatID.String()
+	}
 	options := agent.RunOptions{
 		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
@@ -1482,10 +1511,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		SkillPaths: skills, Skills: stagedSkills, Plugins: stagedPlugins,
 		LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode:               mode,
+		WarmPool:           d.getWarmPool(),
+		EphemeralWorkDir:   work.localWorktree != nil,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(),
 			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
-			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID, Scope: scope,
+			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID,
+			IssueID: issueIDStr, ChatID: chatIDStr, Scope: scope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
 	}
@@ -1829,6 +1861,7 @@ func (d *daemon) runWorktreeRepairTurn(ctx context.Context, base agent.RunOption
 	repairOpts.SessionID = ""
 	repairOpts.Prompt = buildWorktreeRepairPrompt(plan)
 	repairOpts.Mode = "json"
+	repairOpts.WarmPool = nil
 	session, err := d.adapter.Start(repairCtx, repairOpts)
 	if err != nil {
 		d.log(fmt.Errorf("start worktree delivery repair turn: %w", err))

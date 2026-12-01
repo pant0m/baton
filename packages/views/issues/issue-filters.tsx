@@ -1,13 +1,20 @@
 import {
-  decodeActorKey, encodeActorKey, isActorKeyOfKind,
-  type Agent, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
+  ISSUE_DATE_WINDOWS, decodeActorKey, encodeActorKey, isActorKeyOfKind,
+  type Agent, type IssueDateWindow, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
 } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { useWorkspaceSquads } from "../shared/actor-options";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
+
+const dateWindowLabels = {
+  "24h": "dateWindow24h",
+  "7d": "dateWindow7d",
+  "30d": "dateWindow30d",
+  "90d": "dateWindow90d",
+} as const satisfies Record<IssueDateWindow, MessageKey>;
 
 // Compact 28px controls keep the whole filter strip on one calm line at desktop widths.
 const selectBox = "min-w-[6.75rem] max-w-[11rem] flex-1 sm:flex-none";
@@ -38,7 +45,10 @@ export function IssueFilters({
   const missingLabelFilter = filters.labelId !== undefined && !labels.some(label => label.id === filters.labelId);
   const missingTypeFilter = Boolean(filters.typeKey) && issueTypes.length > 0 && !issueTypes.some(item => item.key === filters.typeKey);
   const selected = filters.statusKey ?? [];
-  const hasFilters = Boolean(selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || filters.typeKey || (!projectId && filters.projectId));
+  const hasFilters = Boolean(
+    selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || filters.typeKey ||
+    filters.createdWindow || filters.updatedWindow || (!projectId && filters.projectId),
+  );
   const missingSquadFilter = isActorKeyOfKind(filters.assignee, "squad") &&
     !squads?.some(squad => encodeActorKey("squad", squad.id) === filters.assignee);
   // Items join the surrounding filter strip so it wraps as one line on narrow screens.
@@ -95,6 +105,16 @@ export function IssueFilters({
         <option value="">{t("typeFilterAny")}</option>
         {missingTypeFilter && <option value={filters.typeKey} disabled>{t("typeFilterUnavailable")}</option>}
         {issueTypes.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
+      </Select>}</Field></div>
+      <div className={selectBox}><Field label={t("createdWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("createdWindowFilterLabel")} value={filters.createdWindow ?? ""}
+        onChange={event => onChange({ ...filters, createdWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
+        <option value="">{t("dateWindowAny")}</option>
+        {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
+      </Select>}</Field></div>
+      <div className={selectBox}><Field label={t("updatedWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("updatedWindowFilterLabel")} value={filters.updatedWindow ?? ""}
+        onChange={event => onChange({ ...filters, updatedWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
+        <option value="">{t("dateWindowAny")}</option>
+        {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
       </Select>}</Field></div>
       <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
         triggerClassName={`${stripTrigger} ${selected.length > 0 ? "border-border-strong bg-surface-subtle!" : "border-divider bg-surface!"}`}

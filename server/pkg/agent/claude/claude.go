@@ -17,6 +17,7 @@ import (
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/internal/cliproc"
+	"baton/server/pkg/agent/sessionmig"
 	"baton/server/pkg/protocol"
 )
 
@@ -104,6 +105,10 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		return nil, errors.New("Claude prompt exceeds 1 MiB")
 	}
 
+	if opts.WarmPool != nil && opts.Mode == "rpc" && opts.Container == nil && !opts.EphemeralWorkDir {
+		return a.startWarm(ctx, opts, env, secrets, servers, redactor)
+	}
+
 	// In rpc mode stdin stays open as a message stream, so the CLI can take input during the run.
 	steerable := opts.Mode == "rpc"
 	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
@@ -126,6 +131,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 		args = append(args, "--append-system-prompt", redactor.RedactString(opts.SystemPrompt))
 	}
 	if opts.SessionID != "" {
+		if opts.WorkDir != "" && opts.Container == nil {
+			_, _ = sessionmig.EnsureClaudeSession(opts.EnvVars["CLAUDE_CONFIG_DIR"], opts.SessionID, opts.WorkDir)
+		}
 		args = append(args, "--resume", opts.SessionID)
 	}
 
@@ -263,20 +271,25 @@ func materializeRunSkillPlugin(skills []agent.StagedSkill) (string, func(), erro
 	cleanup := func() { _ = os.RemoveAll(tmpRoot) }
 
 	pluginDir := filepath.Join(tmpRoot, "baton-run-plugin")
+	if err := populateRunSkillPlugin(pluginDir, skills); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return pluginDir, cleanup, nil
+}
+
+func populateRunSkillPlugin(pluginDir string, skills []agent.StagedSkill) error {
 	manifestDir := filepath.Join(pluginDir, ".claude-plugin")
 	skillsRoot := filepath.Join(pluginDir, "skills")
 	if err := os.MkdirAll(manifestDir, 0700); err != nil {
-		cleanup()
-		return "", nil, err
+		return err
 	}
 	if err := os.MkdirAll(skillsRoot, 0700); err != nil {
-		cleanup()
-		return "", nil, err
+		return err
 	}
 	manifest := `{"name":"baton-run-skills","version":"1.0.0","description":"Baton staged run skills"}`
 	if err := os.WriteFile(filepath.Join(manifestDir, "plugin.json"), []byte(manifest+"\n"), 0600); err != nil {
-		cleanup()
-		return "", nil, err
+		return err
 	}
 
 	usedSlugs := make(map[string]bool, len(skills))
@@ -299,11 +312,10 @@ func materializeRunSkillPlugin(skills []agent.StagedSkill) (string, func(), erro
 
 		dstDir := filepath.Join(skillsRoot, slug)
 		if err := copySkillIntoPluginDir(skill, dstDir); err != nil {
-			cleanup()
-			return "", nil, fmt.Errorf("stage Claude plugin skill %q: %w", baseName, err)
+			return fmt.Errorf("stage Claude plugin skill %q: %w", baseName, err)
 		}
 	}
-	return pluginDir, cleanup, nil
+	return nil
 }
 
 func copySkillIntoPluginDir(skill agent.StagedSkill, dstDir string) error {
@@ -382,8 +394,8 @@ func copyRegularFile(src, dst string) error {
 	return errors.Join(copyErr, out.Close())
 }
 
-// writeMCPConfig stores managed servers in a private file for --mcp-config.
-func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {
+// marshalMCPConfig renders managed servers in the shape --mcp-config expects.
+func marshalMCPConfig(servers []protocol.MCPServerConfig) ([]byte, error) {
 	entries := make(map[string]map[string]any, len(servers))
 	for _, server := range servers {
 		if strings.TrimSpace(server.Name) == "" {
@@ -416,11 +428,16 @@ func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {
 				entry["headers"] = server.Headers
 			}
 		default:
-			return "", fmt.Errorf("unsupported managed MCP transport for server %q", server.Name)
+			return nil, fmt.Errorf("unsupported managed MCP transport for server %q", server.Name)
 		}
 		entries[server.Name] = entry
 	}
-	data, err := json.Marshal(map[string]any{"mcpServers": entries})
+	return json.Marshal(map[string]any{"mcpServers": entries})
+}
+
+// writeMCPConfig stores managed servers in a private file for --mcp-config.
+func writeMCPConfig(servers []protocol.MCPServerConfig) (string, error) {
+	data, err := marshalMCPConfig(servers)
 	if err != nil {
 		return "", err
 	}

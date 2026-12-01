@@ -5,6 +5,7 @@ import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, I
 import { useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -14,6 +15,7 @@ import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
+import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 export function CreateIssueDialog({
@@ -49,6 +51,7 @@ export function CreateIssueDialog({
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
   const workload = useAgentWorkload();
+  const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
   const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorKeyOf(initialAssignee ?? null));
   const [assigneeTouched, setAssigneeTouched] = useState(() => Boolean(fields?.assignee || initialAssignee));
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
@@ -211,16 +214,35 @@ export function CreateIssueDialog({
             <option value="">{t("issuePriorityUnset")}</option>
             {priorities.map(value => <option key={value} value={value}>{issuePriorityLabel(value)}</option>)}
           </Select>}</Field>
-          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => {
-            setAssigneeTouched(true);
-            setAssigneeValue(event.currentTarget.value);
-            chatDraft?.onEdit({assignee:event.currentTarget.value});
-          }}>
-            <option value="">{t("issueDefaultAssignee")}</option>
-            <option value="none">{t("issueCreateNoAssignee")}</option>
-            {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
-            <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
-          </Select>}</Field>
+          <div className="grid content-start gap-1.5">
+            <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => {
+              const nextValue = event.currentTarget.value;
+              const picked = decodeActorKey(nextValue);
+              if (picked) recordPick(picked);
+              setAssigneeTouched(true);
+              setAssigneeValue(nextValue);
+              chatDraft?.onEdit({assignee:nextValue});
+            }}>
+              <option value="">{t("issueDefaultAssignee")}</option>
+              <option value="none">{t("issueCreateNoAssignee")}</option>
+              {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
+              <ActorOptions members={members} agents={agents} squads={squads} workload={workload} recentPicks={recentPicks} />
+            </Select>}</Field>
+            <RecentAssigneeChips
+              recentPicks={recentPicks}
+              selectedValue={assigneeValue}
+              members={members}
+              agents={agents}
+              squads={squads}
+              disabled={busy}
+              onSelect={(actorKey, pick) => {
+                recordPick(pick);
+                setAssigneeTouched(true);
+                setAssigneeValue(actorKey);
+                chatDraft?.onEdit({ assignee: actorKey });
+              }}
+            />
+          </div>
         </div>
         {!!selectedType?.fields.length && (
           <div className="grid gap-3 rounded-control border border-divider/80 bg-surface-subtle/35 p-3">

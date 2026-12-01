@@ -25,7 +25,7 @@ func skillCommand(deps Deps) *cobra.Command {
 	importCmd := &cobra.Command{
 		Use: "import <path-or-zip>", Short: "Import a local skill", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton skill import requires a personal access token")
 			}
 			switch policy {

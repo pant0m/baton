@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
 
 const (
@@ -118,5 +119,85 @@ func TestParseIssueViewFiltersRejects(t *testing.T) {
 	}
 	if _, err := service.ParseIssueViewFilters(json.RawMessage(fmt.Sprintf(`{"q":%q}`, strings.Repeat("界", 200))), false); err != nil {
 		t.Errorf("200 character query rejected: %v", err)
+	}
+}
+
+func TestIssueViewRollingTimeWindows(t *testing.T) {
+	for _, window := range []string{"24h", "7d", "30d", "90d"} {
+		raw := fmt.Sprintf(`{"created_window":%q,"updated_window":%q}`, window, window)
+		got, err := service.ParseIssueViewFilters(json.RawMessage(raw), false)
+		if err != nil {
+			t.Fatalf("ParseIssueViewFilters(%s) = %v", raw, err)
+		}
+		if got.CreatedWindow != window || got.UpdatedWindow != window {
+			t.Fatalf("windows = %+v, want %q", got, window)
+		}
+	}
+
+	got, err := service.ParseIssueViewFilters(json.RawMessage(`{"created_window":"","updated_window":""}`), false)
+	if err != nil {
+		t.Fatalf("empty windows rejected: %v", err)
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil || string(encoded) != `{"status_keys":[],"hidden_columns":[]}` {
+		t.Fatalf("empty windows marshaled as %s (%v), want omitted window keys", encoded, err)
+	}
+
+	for _, tc := range []struct {
+		field, raw string
+	}{
+		{"filters.created_window", `{"created_window":"1h"}`},
+		{"filters.created_window", `{"created_window":"14d"}`},
+		{"filters.created_window", `{"created_window":"7D"}`},
+		{"filters.created_window", `{"created_window":" 7d "}`},
+		{"filters.created_window", `{"created_window":null}`},
+		{"filters.created_window", `{"created_window":7}`},
+		{"filters.created_window", `{"created_window":["7d"]}`},
+		{"filters.updated_window", `{"updated_window":"2d"}`},
+		{"filters.updated_window", `{"updated_window":"yesterday"}`},
+		{"filters.updated_window", `{"updated_window":null}`},
+		{"filters.updated_window", `{"updated_window":true}`},
+		{"filters.updated_window", `{"updated_window":{}}`},
+	} {
+		_, err := service.ParseIssueViewFilters(json.RawMessage(tc.raw), false)
+		var validation service.ErrValidation
+		if !errors.As(err, &validation) || validation.Field != tc.field || validation.Message != "must be one of 24h, 7d, 30d, 90d" {
+			t.Errorf("%s = %v, want ErrValidation{Field: %q, Message: \"must be one of 24h, 7d, 30d, 90d\"}", tc.raw, err, tc.field)
+		}
+	}
+
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	q := db.New(f.pool)
+	actor := service.Actor{Type: service.ActorMember, ID: f.owner}
+	labels := service.NewLabelService(f.pool, q, statusClock)
+	label, err := labels.Create(ctx, f.ws, actor, service.CreateLabelInput{Name: "Windowed", Color: "#112233"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := service.NewIssueViewService(f.pool, q, statusClock)
+	created, err := views.Create(ctx, f.ws, f.owner, service.CreateIssueViewInput{
+		Name:    "Recent activity",
+		Layout:  "list",
+		Filters: json.RawMessage(fmt.Sprintf(`{"label_id":%q,"created_window":"30d","updated_window":"24h"}`, label.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Filters.CreatedWindow != "30d" || created.Filters.UpdatedWindow != "24h" {
+		t.Fatalf("created view filters = %+v", created.Filters)
+	}
+	if err := labels.Delete(ctx, f.ws, actor, label.ID); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := views.Get(ctx, f.ws, f.owner, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Filters.LabelID != "" || !reflect.DeepEqual(reloaded.Unavailable, []string{"label_id"}) {
+		t.Fatalf("pruned view = %+v", reloaded)
+	}
+	if reloaded.Filters.CreatedWindow != "30d" || reloaded.Filters.UpdatedWindow != "24h" {
+		t.Fatalf("pruneIssueViewFilters altered time windows: %+v", reloaded.Filters)
 	}
 }

@@ -467,3 +467,76 @@ func TestIssueViewEventReachesOnlyThoseWhoCanSeeTheView(t *testing.T) {
 	}
 	expectRealtime(t, other, f.ws, "project:created")
 }
+
+func TestIssueViewTimeWindowFilters(t *testing.T) {
+	f := newProjectFixture(t)
+	labelID, _ := f.createLabel(t, `{"name":"Urgent","color":"#ff0000"}`)
+
+	id, created := f.createView(t, fmt.Sprintf(`{"name":"Recent","layout":"list","filters":{"label_id":%q,"created_window":"7d","updated_window":"24h"}}`, labelID))
+	filters := viewFilters(t, created)
+	assertWorkflowKeys(t, filters, "label_id", "created_window", "updated_window", "status_keys", "hidden_columns")
+	issueField(t, filters, "created_window", `"7d"`)
+	issueField(t, filters, "updated_window", `"24h"`)
+
+	resp, body := f.viewRequest(t, "GET", "/"+id, "")
+	got := projectFields(t, resp, body, 200)
+	if string(got["filters"]) != string(created["filters"]) {
+		t.Fatalf("GET /api/issue-views/%s filters = %s, want %s", id, got["filters"], created["filters"])
+	}
+
+	// Deleting a referenced label prunes label_id while preserving created_window and updated_window untouched.
+	resp, body = f.labelRequest(t, "DELETE", "/"+labelID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete label = %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.viewRequest(t, "GET", "/"+id, "")
+	pruned := projectFields(t, resp, body, 200)
+	issueField(t, pruned, "unavailable_filters", `["label_id"]`)
+	issueField(t, pruned, "filters", `{"created_window":"7d","updated_window":"24h","status_keys":[],"hidden_columns":[]}`)
+
+	// PATCH round-trips all valid window tokens and omits unset/empty windows.
+	for _, window := range []string{"24h", "7d", "30d", "90d"} {
+		resp, body = f.viewRequest(t, "PATCH", "/"+id, fmt.Sprintf(`{"filters":{"created_window":%q}}`, window))
+		patched := viewFilters(t, projectFields(t, resp, body, 200))
+		assertWorkflowKeys(t, patched, "created_window", "status_keys", "hidden_columns")
+		issueField(t, patched, "created_window", jsonString(window))
+	}
+	resp, body = f.viewRequest(t, "PATCH", "/"+id, `{"filters":{"created_window":"","updated_window":""}}`)
+	cleared := projectFields(t, resp, body, 200)
+	issueField(t, cleared, "filters", `{"status_keys":[],"hidden_columns":[]}`)
+
+	for _, tc := range []struct {
+		field, filterJSON string
+	}{
+		{"filters.created_window", `{"created_window":"1h"}`},
+		{"filters.created_window", `{"created_window":"14d"}`},
+		{"filters.created_window", `{"created_window":"7D"}`},
+		{"filters.created_window", `{"created_window":null}`},
+		{"filters.created_window", `{"created_window":24}`},
+		{"filters.created_window", `{"created_window":["7d"]}`},
+		{"filters.updated_window", `{"updated_window":"2d"}`},
+		{"filters.updated_window", `{"updated_window":"yesterday"}`},
+		{"filters.updated_window", `{"updated_window":null}`},
+		{"filters.updated_window", `{"updated_window":false}`},
+		{"filters.created_after", `{"created_after":"2026-12-01T00:00:00Z"}`},
+		{"filters.updated_after", `{"updated_after":"2026-12-01T00:00:00Z"}`},
+	} {
+		postBody := fmt.Sprintf(`{"name":"Invalid","layout":"list","filters":%s}`, tc.filterJSON)
+		resp, body = f.viewRequest(t, "POST", "", postBody)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+
+		patchBody := fmt.Sprintf(`{"filters":%s}`, tc.filterJSON)
+		resp, body = f.viewRequest(t, "PATCH", "/"+id, patchBody)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+		if tc.field == "filters.created_window" || tc.field == "filters.updated_window" {
+			var parsed struct {
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(body), &parsed); err != nil || parsed.Error.Message != "must be one of 24h, 7d, 30d, 90d" {
+				t.Errorf("%s message = %q (%v), want %q", tc.filterJSON, parsed.Error.Message, err, "must be one of 24h, 7d, 30d, 90d")
+			}
+		}
+	}
+}

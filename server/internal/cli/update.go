@@ -445,7 +445,7 @@ func updateCommand(deps Deps) *cobra.Command {
 		Short: "Check for and install Baton CLI updates",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if os.Getenv("BATON_RUN_TOKEN") != "" {
+			if hasRunTokenContext() {
 				return authError("baton update requires a personal session and cannot run with BATON_RUN_TOKEN")
 			}
 			serverURL := strings.TrimSpace(serverURLFlag)

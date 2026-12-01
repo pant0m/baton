@@ -74,3 +74,19 @@ test("stored preferences without a selected view, or with a malformed one, start
   storage.setItem(key, JSON.stringify({ state: { view: "list", hiddenColumns: [], filters: { workspace: {}, projects: {} }, activeViews: { workspace: 7 } }, version: 0 }));
   expect(createIssueViewStore(storage, "one", "owner").getState().activeViews).toEqual({ projects: {} });
 });
+
+test("persists and restores rolling createdWindow and updatedWindow filters across workspace and project views", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  store.getState().setFilters(undefined, { createdWindow: "7d", updatedWindow: "24h" });
+  store.getState().applyView("atlas", {
+    id: "view-recent",
+    layout: "board",
+    hiddenColumns: [],
+    filters: { createdWindow: "30d", updatedWindow: "90d" },
+  });
+
+  const restored = createIssueViewStore(storage, "one", "owner").getState();
+  expect(restored.filters.workspace).toEqual({ createdWindow: "7d", updatedWindow: "24h" });
+  expect(restored.filters.projects["atlas"]).toEqual({ createdWindow: "30d", updatedWindow: "90d" });
+});
