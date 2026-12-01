@@ -61,15 +61,32 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 	return i, err
 }
 
+const countProjectMembers = `-- name: CountProjectMembers :one
+SELECT count(*)::bigint FROM project_members
+WHERE workspace_id = $1 AND project_id = $2
+`
+
+type CountProjectMembersParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) CountProjectMembers(ctx context.Context, arg CountProjectMembersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectMembers, arg.WorkspaceID, arg.ProjectID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (
-    workspace_id, name, icon, description, status, priority, lead_type, lead_id,
+    workspace_id, name, icon, description, status, priority, visibility, lead_type, lead_id,
     start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $14
+    $1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $10, $11, $12, $13, $14, $15, $15
 )
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility
 `
 
 type CreateProjectParams struct {
@@ -79,6 +96,7 @@ type CreateProjectParams struct {
 	Description string      `json:"description"`
 	Status      string      `json:"status"`
 	Priority    string      `json:"priority"`
+	Visibility  string      `json:"visibility"`
 	LeadType    pgtype.Text `json:"lead_type"`
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
@@ -97,6 +115,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		arg.Description,
 		arg.Status,
 		arg.Priority,
+		arg.Visibility,
 		arg.LeadType,
 		arg.LeadID,
 		arg.StartDate,
@@ -124,6 +143,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -142,6 +162,21 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) er
 	return err
 }
 
+const deleteProjectMembersByProject = `-- name: DeleteProjectMembersByProject :exec
+DELETE FROM project_members
+WHERE workspace_id = $1 AND project_id = $2
+`
+
+type DeleteProjectMembersByProjectParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) DeleteProjectMembersByProject(ctx context.Context, arg DeleteProjectMembersByProjectParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectMembersByProject, arg.WorkspaceID, arg.ProjectID)
+	return err
+}
+
 const deleteProjectResources = `-- name: DeleteProjectResources :exec
 DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 `
@@ -157,7 +192,7 @@ func (q *Queries) DeleteProjectResources(ctx context.Context, arg DeleteProjectR
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at FROM projects WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility FROM projects WHERE workspace_id = $1 AND id = $2
 `
 
 type GetProjectParams struct {
@@ -185,8 +220,27 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
+}
+
+const getProjectMemberRole = `-- name: GetProjectMemberRole :one
+SELECT role FROM project_members
+WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3
+`
+
+type GetProjectMemberRoleParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getProjectMemberRole, arg.WorkspaceID, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
 }
 
 const getProjectResource = `-- name: GetProjectResource :one
@@ -238,6 +292,64 @@ func (q *Queries) IsWorkflowUsedByProject(ctx context.Context, arg IsWorkflowUse
 	return exists, err
 }
 
+const listProjectMembers = `-- name: ListProjectMembers :many
+SELECT
+    pm.project_id, pm.user_id, pm.role,
+    COALESCE(u.name, '') AS name,
+    COALESCE(u.email, '') AS email,
+    COALESCE(u.avatar, '') AS avatar,
+    pm.added_by, pm.created_at
+FROM project_members pm
+JOIN users u ON u.id = pm.user_id
+WHERE pm.workspace_id = $1 AND pm.project_id = $2
+ORDER BY CASE WHEN pm.role = 'lead' THEN 0 ELSE 1 END, pm.created_at ASC, pm.user_id ASC
+`
+
+type ListProjectMembersParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+type ListProjectMembersRow struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	UserID    uuid.UUID `json:"user_id"`
+	Role      string    `json:"role"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Avatar    string    `json:"avatar"`
+	AddedBy   uuid.UUID `json:"added_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error) {
+	rows, err := q.db.Query(ctx, listProjectMembers, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectMembersRow{}
+	for rows.Next() {
+		var i ListProjectMembersRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.UserID,
+			&i.Role,
+			&i.Name,
+			&i.Email,
+			&i.Avatar,
+			&i.AddedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectResources = `-- name: ListProjectResources :many
 SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 ORDER BY position, id LIMIT $3
@@ -282,15 +394,29 @@ func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResou
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, workspace_id, name, icon, status, priority, lead_type, lead_id,
-    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
-FROM projects WHERE workspace_id = $1
-ORDER BY created_at DESC, id LIMIT $2
+SELECT p.id, p.workspace_id, p.name, p.icon, p.status, p.priority, p.visibility, p.lead_type, p.lead_id,
+    p.start_date, p.target_date, p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
+    (SELECT count(*) FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id)::bigint AS member_count
+FROM projects p
+WHERE p.workspace_id = $1
+    AND (
+        NOT $2::boolean
+        OR p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)
+        OR EXISTS (
+            SELECT 1 FROM project_members pm
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+        )
+    )
+ORDER BY p.created_at DESC, p.id LIMIT $4
 `
 
 type ListProjectsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	PageSize    int32     `json:"page_size"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	FilterViewer bool      `json:"filter_viewer"`
+	ViewerUserID uuid.UUID `json:"viewer_user_id"`
+	PageSize     int32     `json:"page_size"`
 }
 
 type ListProjectsRow struct {
@@ -300,6 +426,7 @@ type ListProjectsRow struct {
 	Icon        string      `json:"icon"`
 	Status      string      `json:"status"`
 	Priority    string      `json:"priority"`
+	Visibility  string      `json:"visibility"`
 	LeadType    pgtype.Text `json:"lead_type"`
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
@@ -309,10 +436,16 @@ type ListProjectsRow struct {
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
 	UpdatedAt   time.Time   `json:"updated_at"`
+	MemberCount int64       `json:"member_count"`
 }
 
 func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]ListProjectsRow, error) {
-	rows, err := q.db.Query(ctx, listProjects, arg.WorkspaceID, arg.PageSize)
+	rows, err := q.db.Query(ctx, listProjects,
+		arg.WorkspaceID,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +460,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.Icon,
 			&i.Status,
 			&i.Priority,
+			&i.Visibility,
 			&i.LeadType,
 			&i.LeadID,
 			&i.StartDate,
@@ -336,6 +470,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.CreatorID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MemberCount,
 		); err != nil {
 			return nil, err
 		}
@@ -354,13 +489,25 @@ FROM project_resources pr
 JOIN projects p ON p.workspace_id = pr.workspace_id AND p.id = pr.project_id
 WHERE pr.workspace_id = $1
     AND pr.kind IN ('repository', 'local_directory')
+    AND (
+        NOT $2::boolean
+        OR p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)
+        OR EXISTS (
+            SELECT 1 FROM project_members pm
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+        )
+    )
 ORDER BY pr.created_at DESC, pr.id DESC
-LIMIT $2
+LIMIT $4
 `
 
 type ListWorkspaceRepositoriesParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	PageSize    int32     `json:"page_size"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	FilterViewer bool      `json:"filter_viewer"`
+	ViewerUserID uuid.UUID `json:"viewer_user_id"`
+	PageSize     int32     `json:"page_size"`
 }
 
 type ListWorkspaceRepositoriesRow struct {
@@ -375,7 +522,12 @@ type ListWorkspaceRepositoriesRow struct {
 }
 
 func (q *Queries) ListWorkspaceRepositories(ctx context.Context, arg ListWorkspaceRepositoriesParams) ([]ListWorkspaceRepositoriesRow, error) {
-	rows, err := q.db.Query(ctx, listWorkspaceRepositories, arg.WorkspaceID, arg.PageSize)
+	rows, err := q.db.Query(ctx, listWorkspaceRepositories,
+		arg.WorkspaceID,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+		arg.PageSize,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +556,7 @@ func (q *Queries) ListWorkspaceRepositories(ctx context.Context, arg ListWorkspa
 }
 
 const lockProjectForWrite = `-- name: LockProjectForWrite :one
-SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockProjectForWriteParams struct {
@@ -432,6 +584,7 @@ func (q *Queries) LockProjectForWrite(ctx context.Context, arg LockProjectForWri
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -484,6 +637,25 @@ func (q *Queries) NextProjectResourcePosition(ctx context.Context, arg NextProje
 	return column_1, err
 }
 
+const removeProjectMember = `-- name: RemoveProjectMember :execrows
+DELETE FROM project_members
+WHERE workspace_id = $1 AND project_id = $2 AND user_id = $3
+`
+
+type RemoveProjectMemberParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeProjectMember, arg.WorkspaceID, arg.ProjectID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeProjectResource = `-- name: RemoveProjectResource :execrows
 DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id = $3
 `
@@ -505,7 +677,7 @@ func (q *Queries) RemoveProjectResource(ctx context.Context, arg RemoveProjectRe
 const setProjectWorkflow = `-- name: SetProjectWorkflow :one
 UPDATE projects SET workflow_id = $1, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility
 `
 
 type SetProjectWorkflowParams struct {
@@ -540,16 +712,17 @@ func (q *Queries) SetProjectWorkflow(ctx context.Context, arg SetProjectWorkflow
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
 
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects SET name = $1, icon = $2, description = $3,
-    status = $4, priority = $5, lead_type = $6, lead_id = $7,
-    start_date = $8, target_date = $9, updated_at = $10
-WHERE workspace_id = $11 AND id = $12
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+    status = $4, priority = $5, visibility = $6, lead_type = $7, lead_id = $8,
+    start_date = $9, target_date = $10, updated_at = $11
+WHERE workspace_id = $12 AND id = $13
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility
 `
 
 type UpdateProjectParams struct {
@@ -558,6 +731,7 @@ type UpdateProjectParams struct {
 	Description string      `json:"description"`
 	Status      string      `json:"status"`
 	Priority    string      `json:"priority"`
+	Visibility  string      `json:"visibility"`
 	LeadType    pgtype.Text `json:"lead_type"`
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
@@ -574,6 +748,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		arg.Description,
 		arg.Status,
 		arg.Priority,
+		arg.Visibility,
 		arg.LeadType,
 		arg.LeadID,
 		arg.StartDate,
@@ -600,6 +775,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.CreatorID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -645,6 +821,47 @@ func (q *Queries) UpdateProjectResource(ctx context.Context, arg UpdateProjectRe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.VerificationPolicy,
+	)
+	return i, err
+}
+
+const upsertProjectMember = `-- name: UpsertProjectMember :one
+INSERT INTO project_members (
+    workspace_id, project_id, user_id, role, added_by, created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6
+)
+ON CONFLICT (project_id, user_id) DO UPDATE SET
+    role = excluded.role
+RETURNING workspace_id, project_id, user_id, role, added_by, created_at
+`
+
+type UpsertProjectMemberParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Role        string    `json:"role"`
+	AddedBy     uuid.UUID `json:"added_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (q *Queries) UpsertProjectMember(ctx context.Context, arg UpsertProjectMemberParams) (ProjectMember, error) {
+	row := q.db.QueryRow(ctx, upsertProjectMember,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.Role,
+		arg.AddedBy,
+		arg.CreatedAt,
+	)
+	var i ProjectMember
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.UserID,
+		&i.Role,
+		&i.AddedBy,
+		&i.CreatedAt,
 	)
 	return i, err
 }

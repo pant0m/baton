@@ -377,9 +377,12 @@ func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uui
 }
 
 func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput) ([]DocSummary, error) {
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 	params := db.ListDocsParams{
 		WorkspaceID:     wsID,
 		IncludeArchived: in.IncludeArchived,
+		FilterViewer:    filterViewer,
+		ViewerUserID:    viewerUserID,
 	}
 	filter := strings.TrimSpace(in.ProjectFilter)
 	if filter != "" {
@@ -412,6 +415,9 @@ func (s *DocService) Get(ctx context.Context, wsID, id uuid.UUID) (DocDetail, er
 	}
 	if err != nil {
 		return DocDetail{}, fmt.Errorf("get doc: %w", err)
+	}
+	if err := ensureOptionalProjectIDVisible(ctx, s.queries, wsID, row.ProjectID, ErrDocNotFound); err != nil {
+		return DocDetail{}, err
 	}
 	return toDocDetail(row), nil
 }

@@ -28,15 +28,20 @@ import type {
 import type { MCPServer, MCPServerList, MCPOAuthStartResponse, WorkspaceMCPServer, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
 import type {
   BrowseDirsResponse, CreateRuntimeProfileInput, DaemonSetupTokenResponse, DeleteRuntimeProfileResult,
-  DeleteRuntimeResult, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
-  RuntimeModelList, RuntimeProfile, RuntimeProfileList, RuntimeProviderList, UpdateRuntimeProfileInput,
+  DeleteRuntimeResult, GetRuntimeMetricsInput, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
+  RuntimeMetrics, RuntimeModelList, RuntimeProfile, RuntimeProfileList, RuntimeProviderList, RuntimeRateLimitList,
+  UpdateRuntimeProfileInput, UpsertRuntimeRateLimitsInput,
 } from "../runtimes/schema";
+import type { DashboardSummary, DashboardSummaryInput } from "../dashboard/schema";
+import type { EncryptionStatus } from "../security/schema";
 import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
 import type {
   Run, RunCompare, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
   IssueRunListFilters, ListRunEventsInput,
 } from "../runs/schema";
-import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput } from "../usage/schema";
+import type {
+  IssueUsage, ModelPricing, ModelPricingList, UpsertModelPricingInput, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput,
+} from "../usage/schema";
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
 import type { CreateIssueTypeInput, IssueType, IssueTypeList, UpdateIssueTypeInput } from "../issue-types/schema";
@@ -67,7 +72,10 @@ import type {
 } from "../autopilots/schema";
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
-import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
+import type {
+  AddProjectMemberInput, CreateProjectInput, Project, ProjectList, ProjectMember, ProjectMemberList,
+  ProjectWorkflowPreview, UpdateProjectInput, UpdateProjectWorkflowInput,
+} from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type {
   IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
@@ -137,6 +145,8 @@ export interface ApiClient {
   getWorkspaceCodeSettings(scope?: RequestScope): Promise<WorkspaceCodeSettings>;
   updateWorkspaceCodeSettings(input: UpdateWorkspaceCodeSettingsInput, scope?: WriteScope): Promise<WorkspaceCodeSettings>;
   listWorkspaceRepositories(scope?: RequestScope): Promise<WorkspaceRepositoryList>;
+  getEncryptionStatus(scope?: RequestScope): Promise<EncryptionStatus>;
+  rotateWorkspaceDek(scope?: WriteScope): Promise<EncryptionStatus>;
   listTokens(scope?: RequestScope): Promise<{ tokens: AccessToken[] }>;
   createToken(input: CreateTokenInput): Promise<CreatedAccessToken>;
   revokeToken(id: string): Promise<void>;
@@ -194,6 +204,9 @@ export interface ApiClient {
   addProjectResource(projectId: string, input: AddProjectResourceInput): Promise<ProjectResource>;
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
+  listProjectMembers(projectId: string, scope?: RequestScope): Promise<ProjectMemberList>;
+  addProjectMember(projectId: string, input: AddProjectMemberInput | string, scope?: WriteScope): Promise<ProjectMember>;
+  removeProjectMember(projectId: string, userId: string, scope?: WriteScope): Promise<void>;
   listRuntimes(scope?: RequestScope): Promise<RuntimeList>;
   listRuns(filters?: RunListFilters, scope?: RequestScope): Promise<RunList>;
   listIssueRuns(issueRef: string, filters?: IssueRunListFilters, scope?: RequestScope): Promise<RunList>;
@@ -216,9 +229,15 @@ export interface ApiClient {
   createRuntimeProfile(input: CreateRuntimeProfileInput, scope?: WriteScope): Promise<RuntimeProfile>;
   updateRuntimeProfile(id: string, input: UpdateRuntimeProfileInput, scope?: WriteScope): Promise<RuntimeProfile>;
   deleteRuntimeProfile(id: string, scope?: WriteScope): Promise<DeleteRuntimeProfileResult>;
+  getDashboardSummary(input?: DashboardSummaryInput, scope?: RequestScope): Promise<DashboardSummary>;
+  getRuntimeMetrics(runtimeId: string, input?: GetRuntimeMetricsInput, scope?: RequestScope): Promise<RuntimeMetrics>;
+  upsertRuntimeRateLimits(runtimeId: string, input: UpsertRuntimeRateLimitsInput, scope?: WriteScope): Promise<RuntimeRateLimitList>;
   getUsageSummary(input: UsageSummaryInput, scope?: RequestScope): Promise<UsageSummary>;
   getUsageBudget(scope?: RequestScope): Promise<UsageBudget>;
   updateUsageBudget(input: UsageBudgetUpdateInput, scope?: WriteScope): Promise<UsageBudget>;
+  listModelPricing(scope?: RequestScope): Promise<ModelPricingList>;
+  upsertModelPricing(input: UpsertModelPricingInput, scope?: WriteScope): Promise<ModelPricing>;
+  deleteModelPricing(id: string, scope?: WriteScope): Promise<void>;
   getAgentWorkload(scope?: RequestScope): Promise<AgentWorkloadList>;
   getIssueUsage(issueRef: string, scope?: RequestScope): Promise<IssueUsage>;
   listAgents(input?: ListAgentsInput, scope?: RequestScope): Promise<AgentList>;

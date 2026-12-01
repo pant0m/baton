@@ -15,6 +15,8 @@ const pendingInvite: PublicInvite = {
   role: "admin",
   inviterName: "Alice",
   status: "pending",
+  maxUses: null,
+  useCount: 0,
   expiresAt: "2099-12-31T00:00:00Z",
 };
 

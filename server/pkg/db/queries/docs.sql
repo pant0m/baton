@@ -1,15 +1,32 @@
 -- name: ListDocs :many
-SELECT id, workspace_id, project_id, parent_id, title, icon, position, revision,
-    created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at
-FROM docs
-WHERE workspace_id = @workspace_id
-    AND (@include_archived::boolean OR archived_at IS NULL)
+SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.icon, d.position, d.revision,
+    d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
+FROM docs d
+WHERE d.workspace_id = @workspace_id
+    AND (@include_archived::boolean OR d.archived_at IS NULL)
+    AND (
+        NOT @filter_viewer::boolean
+        OR d.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
     AND (
         NOT @filter_project::boolean
-        OR (@project_unassigned::boolean AND project_id IS NULL)
-        OR (NOT @project_unassigned::boolean AND project_id = sqlc.narg(project_id)::uuid)
+        OR (@project_unassigned::boolean AND d.project_id IS NULL)
+        OR (NOT @project_unassigned::boolean AND d.project_id = sqlc.narg(project_id)::uuid)
     )
-ORDER BY position ASC, created_at ASC, id ASC;
+ORDER BY d.position ASC, d.created_at ASC, d.id ASC;
 
 -- name: ListWorkspaceDocParents :many
 SELECT id, parent_id

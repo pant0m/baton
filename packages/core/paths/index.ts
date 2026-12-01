@@ -9,6 +9,7 @@ export const paths = {
   inviteAccept: (token: string) => `/invite/${encodeURIComponent(token)}`,
   onboarding: () => "/onboarding",
   workspace: (slug: string) => `/${slug}`,
+  dashboard: (slug: string) => `/${slug}/dashboard`,
   issues: (slug: string) => `/${slug}/issues`,
   inbox: (slug: string) => `/${slug}/inbox`,
   myIssues: (slug: string) => `/${slug}/my-issues`,
@@ -61,5 +62,6 @@ export const paths = {
   settingsPlugins: (slug: string) => `/${slug}/settings/plugins`,
   settingsQuickActions: (slug: string) => `/${slug}/settings/quick-actions`,
   settingsAutopilots: (slug: string) => `/${slug}/settings/autopilots`,
+  settingsSecurity: (slug: string) => `/${slug}/settings/security`,
   cliAuth: () => "/cli-auth",
 } as const;

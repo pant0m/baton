@@ -26,6 +26,8 @@ type projectListItem struct {
 	Icon        string                  `json:"icon"`
 	Status      string                  `json:"status"`
 	Priority    string                  `json:"priority"`
+	Visibility  string                  `json:"visibility"`
+	MemberCount int64                   `json:"member_count"`
 	Lead        *projectPerson          `json:"lead"`
 	StartDate   *string                 `json:"start_date"`
 	TargetDate  *string                 `json:"target_date"`
@@ -66,9 +68,10 @@ func toProjectResponse(row service.Project) projectResponse {
 	item := toProjectListItem(service.ProjectListItem{
 		ListProjectsRow: db.ListProjectsRow{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Icon: row.Icon,
-			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
+			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
 			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: row.WorkflowID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			MemberCount: row.MemberCount,
 		},
 		EffectiveWorkflowID: row.EffectiveWorkflowID,
 		Progress:            row.Progress,
@@ -77,8 +80,13 @@ func toProjectResponse(row service.Project) projectResponse {
 }
 
 func toProjectListItem(row service.ProjectListItem) projectListItem {
+	visibility := row.Visibility
+	if visibility == "" {
+		visibility = service.ProjectVisibilityWorkspace
+	}
 	out := projectListItem{
 		ID: row.ID, Name: row.Name, Icon: row.Icon, Status: row.Status, Priority: row.Priority,
+		Visibility: visibility, MemberCount: row.MemberCount,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
 		WorkflowID: row.EffectiveWorkflowID, UsesDefault: !row.WorkflowID.Valid,
 		Progress: projectProgressResponse(row.Progress),
@@ -115,6 +123,7 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 		Description *string         `json:"description"`
 		Status      *string         `json:"status"`
 		Priority    *string         `json:"priority"`
+		Visibility  *string         `json:"visibility"`
 		Lead        json.RawMessage `json:"lead"`
 		StartDate   json.RawMessage `json:"start_date"`
 		TargetDate  json.RawMessage `json:"target_date"`
@@ -139,6 +148,7 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 	}
 	in := service.ProjectInput{
 		Name: payload.Name, Icon: payload.Icon, Description: payload.Description, Status: payload.Status, Priority: payload.Priority,
+		Visibility: payload.Visibility,
 		SetLead:    payload.Lead != nil,
 		WorkflowID: workflowID,
 	}
@@ -460,6 +470,59 @@ func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) listProjectMembers(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	members, err := h.projects.ListMembers(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeProjectError(w, "list project members", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Members []service.ProjectMemberView `json:"members"`
+	}{Members: members})
+}
+
+func (h *Handler) addProjectMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	var in service.AddProjectMemberInput
+	if !h.readCollaborationJSON(w, r, &in, 8<<10) {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	added, err := h.projects.AddMember(r.Context(), workspace.ID, id, member.UserID, member.Role, in)
+	if err != nil {
+		h.writeProjectError(w, "add project member", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		Member service.ProjectMemberView `json:"member"`
+	}{Member: added})
+}
+
+func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	userID, ok := readResourceIDWith(w, r, "user_id", service.ErrProjectMemberNotFound)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.projects.RemoveMember(r.Context(), workspace.ID, id, userID, member.UserID, member.Role); err != nil {
+		h.writeProjectError(w, "remove project member", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err error) {
 	if errors.Is(err, service.ErrDockerSandboxUnsupported) {
 		writeValidationError(w, "mode", err.Error())
@@ -472,7 +535,9 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 	}
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrProjectNotFound),
+		notFoundError(service.ErrProjectMemberNotFound),
 		notFoundError(service.ErrProjectResourceNotFound),
+		forbiddenError(service.ErrProjectForbidden),
 		forbiddenError(service.ErrProjectDeleteForbidden),
 		forbiddenError(service.ErrProjectLeadForbidden),
 		forbiddenError(service.ErrProjectWorkflowForbidden),

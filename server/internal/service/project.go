@@ -20,8 +20,17 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
+const (
+	ProjectVisibilityWorkspace = "workspace"
+	ProjectVisibilityPrivate   = "private"
+	ProjectRoleLead            = "lead"
+	ProjectRoleMember          = "member"
+)
+
 var (
 	ErrProjectNotFound        = errors.New("project not found")
+	ErrProjectMemberNotFound  = errors.New("project member not found")
+	ErrProjectForbidden       = errors.New("only an owner, admin, creator, or current project lead may manage project access")
 	ErrProjectLeadForbidden   = errors.New("only an owner, admin, creator, or current member lead may change the project lead")
 	ErrProjectDeleteForbidden = errors.New("only the creator or a workspace admin can delete a project")
 )
@@ -30,6 +39,7 @@ type Project struct {
 	db.Project
 	EffectiveWorkflowID uuid.UUID
 	Progress            ProjectProgress
+	MemberCount         int64
 }
 
 type ProjectListItem struct {
@@ -42,12 +52,28 @@ type ProjectProgress struct {
 	Done, Total, Cancelled, Percent int64
 }
 
+type ProjectMemberView struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	UserID    uuid.UUID `json:"user_id"`
+	Role      string    `json:"role"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Avatar    string    `json:"avatar"`
+	AddedBy   uuid.UUID `json:"added_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type AddProjectMemberInput struct {
+	UserID uuid.UUID `json:"user_id"`
+	Role   string    `json:"role"`
+}
+
 type ProjectLead = Actor
 
 type ProjectInput struct {
-	Name, Icon, Description, Status, Priority *string
-	Lead                                      *ProjectLead
-	SetLead                                   bool
+	Name, Icon, Description, Status, Priority, Visibility *string
+	Lead                                                  *ProjectLead
+	SetLead                                               bool
 	// Nil leaves the date unchanged. An invalid pgtype.Date clears it.
 	StartDate, TargetDate *pgtype.Date
 	// WorkflowID is optional on project creation.
@@ -74,8 +100,138 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 
 const projectListLimit = 500
 
+func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
+	viewer, ok := ViewerFromContext(ctx)
+	if !ok || viewer.Role == RoleOwner {
+		return false, uuid.Nil
+	}
+	return true, viewer.UserID
+}
+
+func isProjectVisibleToUser(ctx context.Context, q *db.Queries, row db.Project, userID uuid.UUID) (bool, error) {
+	if row.Visibility != ProjectVisibilityPrivate {
+		return true, nil
+	}
+	if row.CreatorType == ActorMember && row.CreatorID == userID {
+		return true, nil
+	}
+	if row.LeadType.Valid && row.LeadType.String == ActorMember && row.LeadID == pgconv.UUID(userID) {
+		return true, nil
+	}
+	_, err := q.GetProjectMemberRole(ctx, db.GetProjectMemberRoleParams{
+		WorkspaceID: row.WorkspaceID,
+		ProjectID:   row.ID,
+		UserID:      userID,
+	})
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return false, fmt.Errorf("check project member visibility: %w", err)
+}
+
+func ensureProjectVisible(ctx context.Context, q *db.Queries, row db.Project, notFound error) error {
+	filter, viewerUserID := viewerProjectFilter(ctx)
+	if !filter {
+		return nil
+	}
+	visible, err := isProjectVisibleToUser(ctx, q, row, viewerUserID)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		return notFound
+	}
+	return nil
+}
+
+func ensureOptionalProjectIDVisible(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectID pgtype.UUID, notFound error) error {
+	if !projectID.Valid {
+		return nil
+	}
+	filter, viewerUserID := viewerProjectFilter(ctx)
+	if !filter {
+		return nil
+	}
+	proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load project for visibility check: %w", err)
+	}
+	visible, err := isProjectVisibleToUser(ctx, q, proj, viewerUserID)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		return notFound
+	}
+	return nil
+}
+
+func canManageProjectAccessTx(ctx context.Context, q *db.Queries, project db.Project, actor uuid.UUID, role string) (bool, error) {
+	if CanAdministerWorkspace(role) {
+		return true, nil
+	}
+	if project.CreatorType == ActorMember && project.CreatorID == actor {
+		return true, nil
+	}
+	if project.LeadType.Valid && project.LeadType.String == ActorMember && project.LeadID == pgconv.UUID(actor) {
+		return true, nil
+	}
+	pmRole, err := q.GetProjectMemberRole(ctx, db.GetProjectMemberRoleParams{
+		WorkspaceID: project.WorkspaceID,
+		ProjectID:   project.ID,
+		UserID:      actor,
+	})
+	if err == nil && pmRole == ProjectRoleLead {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("check project member lead role: %w", err)
+	}
+	return false, nil
+}
+
+func seedPrivateProjectLeadsTx(ctx context.Context, q *db.Queries, project db.Project, addedBy uuid.UUID, now time.Time) error {
+	if project.CreatorType == ActorMember && project.CreatorID != uuid.Nil {
+		if _, err := q.UpsertProjectMember(ctx, db.UpsertProjectMemberParams{
+			WorkspaceID: project.WorkspaceID,
+			ProjectID:   project.ID,
+			UserID:      project.CreatorID,
+			Role:        ProjectRoleLead,
+			AddedBy:     addedBy,
+			CreatedAt:   now,
+		}); err != nil {
+			return fmt.Errorf("seed private project creator member: %w", err)
+		}
+	}
+	if project.LeadType.Valid && project.LeadType.String == ActorMember && project.LeadID.Valid && project.LeadID.Bytes != uuid.Nil {
+		if _, err := q.UpsertProjectMember(ctx, db.UpsertProjectMemberParams{
+			WorkspaceID: project.WorkspaceID,
+			ProjectID:   project.ID,
+			UserID:      project.LeadID.Bytes,
+			Role:        ProjectRoleLead,
+			AddedBy:     addedBy,
+			CreatedAt:   now,
+		}); err != nil {
+			return fmt.Errorf("seed private project lead member: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]ProjectListItem, bool, error) {
-	rows, err := s.queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsID, PageSize: projectListLimit + 1})
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	rows, err := s.queries.ListProjects(ctx, db.ListProjectsParams{
+		WorkspaceID:  wsID,
+		FilterViewer: filterViewer,
+		ViewerUserID: viewerUserID,
+		PageSize:     projectListLimit + 1,
+	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list projects: %w", err)
 	}
@@ -114,6 +270,9 @@ func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, 
 	if err != nil {
 		return Project{}, projectLookupError("get project", err)
 	}
+	if err := ensureProjectVisible(ctx, s.queries, row, ErrProjectNotFound); err != nil {
+		return Project{}, err
+	}
 	return resolveProjectWorkflow(ctx, s.queries, row)
 }
 
@@ -124,7 +283,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	if err := validateProjectInput(&in); err != nil {
 		return Project{}, err
 	}
-	row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: PriorityNone}
+	row := db.Project{WorkspaceID: wsID, Status: "planned", Priority: PriorityNone, Visibility: ProjectVisibilityWorkspace}
 	applyProjectInput(&row, in)
 	var project Project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -145,14 +304,20 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 				workflowID = pgconv.UUID(target.ID)
 			}
 		}
+		now := s.now()
 		created, err := q.CreateProject(ctx, db.CreateProjectParams{
 			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
-			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
+			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
 			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: workflowID,
-			CreatorType: ActorMember, CreatorID: actor, CreatedAt: s.now(),
+			CreatorType: ActorMember, CreatorID: actor, CreatedAt: now,
 		})
 		if err != nil {
 			return fmt.Errorf("create project: %w", err)
+		}
+		if created.Visibility == ProjectVisibilityPrivate {
+			if err := seedPrivateProjectLeadsTx(ctx, q, created, actor, now); err != nil {
+				return err
+			}
 		}
 		project, err = resolveProjectWorkflow(ctx, q, created)
 		return err
@@ -178,6 +343,17 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		}
 		before := row
 		applyProjectInput(&row, in)
+		if row.Visibility != before.Visibility {
+			canManage, err := canManageProjectAccessTx(ctx, q, before, actor, role)
+			if err != nil {
+				return err
+			}
+			if !canManage {
+				return ErrProjectForbidden
+			}
+		} else if err := ensureProjectVisible(ctx, q, before, ErrProjectNotFound); err != nil {
+			return err
+		}
 		if (row.LeadType != before.LeadType || row.LeadID != before.LeadID) &&
 			!canSwitchWorkflow(before, actor, role) && (before.CreatorType != ActorMember || before.CreatorID != actor) {
 			return ErrProjectLeadForbidden
@@ -193,13 +369,33 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 			project, err = resolveProjectWorkflow(ctx, q, row)
 			return err
 		}
+		now := s.now()
 		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
 			WorkspaceID: wsID, ID: id, Name: row.Name, Icon: row.Icon, Description: row.Description,
-			Status: row.Status, Priority: row.Priority, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: s.now(),
+			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: now,
 		})
 		if err != nil {
 			return fmt.Errorf("update project: %w", err)
+		}
+		if updated.Visibility == ProjectVisibilityPrivate {
+			if before.Visibility != ProjectVisibilityPrivate {
+				if err := seedPrivateProjectLeadsTx(ctx, q, updated, actor, now); err != nil {
+					return err
+				}
+			} else if updated.LeadType.Valid && updated.LeadType.String == ActorMember && updated.LeadID.Valid &&
+				(before.LeadType != updated.LeadType || before.LeadID != updated.LeadID) {
+				if _, err := q.UpsertProjectMember(ctx, db.UpsertProjectMemberParams{
+					WorkspaceID: wsID,
+					ProjectID:   updated.ID,
+					UserID:      updated.LeadID.Bytes,
+					Role:        ProjectRoleLead,
+					AddedBy:     actor,
+					CreatedAt:   now,
+				}); err != nil {
+					return fmt.Errorf("upsert updated private project lead: %w", err)
+				}
+			}
 		}
 		project, err = resolveProjectWorkflow(ctx, q, updated)
 		return err
@@ -247,6 +443,9 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 				return fmt.Errorf("run project delete hook: %w", err)
 			}
 		}
+		if err := q.DeleteProjectMembersByProject(ctx, db.DeleteProjectMembersByProjectParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
+			return fmt.Errorf("delete project members: %w", err)
+		}
 		if err := q.DeleteProjectResources(ctx, db.DeleteProjectResourcesParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
 			return fmt.Errorf("delete project's resources: %w", err)
 		}
@@ -290,7 +489,157 @@ func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) 
 	if err != nil {
 		return Project{}, err
 	}
-	return Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID]}, nil
+	memberCount, err := q.CountProjectMembers(ctx, db.CountProjectMembersParams{
+		WorkspaceID: row.WorkspaceID,
+		ProjectID:   row.ID,
+	})
+	if err != nil {
+		return Project{}, fmt.Errorf("count project members: %w", err)
+	}
+	return Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID], MemberCount: memberCount}, nil
+}
+
+func (s *ProjectService) ListMembers(ctx context.Context, wsID, projectID uuid.UUID) ([]ProjectMemberView, error) {
+	var out []ProjectMemberView
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID})
+		if err != nil {
+			return projectLookupError("get project for members", err)
+		}
+		if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
+			return err
+		}
+		rows, err := q.ListProjectMembers(ctx, db.ListProjectMembersParams{
+			WorkspaceID: wsID,
+			ProjectID:   projectID,
+		})
+		if err != nil {
+			return fmt.Errorf("list project members: %w", err)
+		}
+		out = make([]ProjectMemberView, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, ProjectMemberView{
+				ProjectID: r.ProjectID,
+				UserID:    r.UserID,
+				Role:      r.Role,
+				Name:      r.Name,
+				Email:     r.Email,
+				Avatar:    r.Avatar,
+				AddedBy:   r.AddedBy,
+				CreatedAt: r.CreatedAt,
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *ProjectService) AddMember(ctx context.Context, wsID, projectID, actor uuid.UUID, actorRole string, in AddProjectMemberInput) (ProjectMemberView, error) {
+	if in.UserID == uuid.Nil {
+		return ProjectMemberView{}, ErrValidation{Field: "user_id", Message: "user_id is required"}
+	}
+	role := strings.TrimSpace(in.Role)
+	if role == "" {
+		role = ProjectRoleMember
+	}
+	if role != ProjectRoleMember && role != ProjectRoleLead {
+		return ProjectMemberView{}, ErrValidation{Field: "role", Message: "role must be member or lead"}
+	}
+
+	var out ProjectMemberView
+	var project Project
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockProject(ctx, q, wsID, projectID)
+		if err != nil {
+			return err
+		}
+		canManage, err := canManageProjectAccessTx(ctx, q, row, actor, actorRole)
+		if err != nil {
+			return err
+		}
+		if !canManage {
+			return ErrProjectForbidden
+		}
+		if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.UserID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "user_id", Message: "user must be a member of this workspace"}
+			}
+			return fmt.Errorf("verify workspace member: %w", err)
+		}
+		user, err := q.GetUserByID(ctx, in.UserID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "user_id", Message: "user must be a member of this workspace"}
+			}
+			return fmt.Errorf("load added project member user: %w", err)
+		}
+		saved, err := q.UpsertProjectMember(ctx, db.UpsertProjectMemberParams{
+			WorkspaceID: wsID,
+			ProjectID:   projectID,
+			UserID:      in.UserID,
+			Role:        role,
+			AddedBy:     actor,
+			CreatedAt:   s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("upsert project member: %w", err)
+		}
+		out = ProjectMemberView{
+			ProjectID: saved.ProjectID,
+			UserID:    saved.UserID,
+			Role:      saved.Role,
+			Name:      user.Name,
+			Email:     user.Email,
+			Avatar:    user.Avatar,
+			AddedBy:   saved.AddedBy,
+			CreatedAt: saved.CreatedAt,
+		}
+		project, err = resolveProjectWorkflow(ctx, q, row)
+		return err
+	})
+	if err != nil {
+		return ProjectMemberView{}, err
+	}
+	s.publishByContext(ctx, wsID, EventProjectUpdated, project)
+	return out, nil
+}
+
+func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targetUserID, actor uuid.UUID, actorRole string) error {
+	var project Project
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := lockProject(ctx, q, wsID, projectID)
+		if err != nil {
+			return err
+		}
+		canManage, err := canManageProjectAccessTx(ctx, q, row, actor, actorRole)
+		if err != nil {
+			return err
+		}
+		if !canManage {
+			return ErrProjectForbidden
+		}
+		deleted, err := q.RemoveProjectMember(ctx, db.RemoveProjectMemberParams{
+			WorkspaceID: wsID,
+			ProjectID:   projectID,
+			UserID:      targetUserID,
+		})
+		if err != nil {
+			return fmt.Errorf("remove project member: %w", err)
+		}
+		if deleted == 0 {
+			return ErrProjectMemberNotFound
+		}
+		project, err = resolveProjectWorkflow(ctx, q, row)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.publishByContext(ctx, wsID, EventProjectUpdated, project)
+	return nil
 }
 
 func validateProjectInput(in *ProjectInput) error {
@@ -324,6 +673,13 @@ func validateProjectInput(in *ProjectInput) error {
 	if in.Priority != nil {
 		if !ValidPriority(*in.Priority) {
 			return ErrValidation{Field: "priority", Message: "invalid project priority"}
+		}
+	}
+	if in.Visibility != nil {
+		switch *in.Visibility {
+		case ProjectVisibilityWorkspace, ProjectVisibilityPrivate:
+		default:
+			return ErrValidation{Field: "visibility", Message: "visibility must be workspace or private"}
 		}
 	}
 	if in.StartDate != nil && in.TargetDate != nil {
@@ -365,6 +721,9 @@ func applyProjectInput(row *db.Project, in ProjectInput) {
 	}
 	if in.Priority != nil {
 		row.Priority = *in.Priority
+	}
+	if in.Visibility != nil {
+		row.Visibility = *in.Visibility
 	}
 	if in.StartDate != nil {
 		row.StartDate = *in.StartDate

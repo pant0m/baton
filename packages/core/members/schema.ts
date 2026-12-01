@@ -22,7 +22,7 @@ export const MemberEnvelopeSchema = z.object({
 
 export const MemberListSchema = z.object({ members: z.array(MemberSchema) });
 
-export const WorkspaceInviteStatusSchema = withUnknown(["pending", "accepted", "revoked", "expired"]);
+export const WorkspaceInviteStatusSchema = withUnknown(["pending", "accepted", "revoked", "expired", "exhausted"]);
 
 export const WorkspaceInviteSchema = z.object({
   id: z.string(),
@@ -32,6 +32,8 @@ export const WorkspaceInviteSchema = z.object({
   token_prefix: z.string().nullish().transform(value => value ?? ""),
   invited_by: z.string(),
   inviter_name: z.string().nullish().transform(value => value ?? ""),
+  max_uses: z.number().int().positive().nullish().transform(value => value ?? null),
+  use_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   expires_at: timestamp,
   accepted_by: z.string().nullish(),
   accepted_at: timestamp.nullish(),
@@ -45,6 +47,8 @@ export const WorkspaceInviteSchema = z.object({
   tokenPrefix: row.token_prefix,
   invitedBy: row.invited_by,
   inviterName: row.inviter_name,
+  maxUses: row.max_uses,
+  useCount: row.use_count,
   expiresAt: row.expires_at,
   acceptedBy: row.accepted_by ?? null,
   acceptedAt: row.accepted_at ?? null,
@@ -75,6 +79,8 @@ export const PublicInviteSchema = z.object({
   role: WorkspaceRoleSchema,
   inviter_name: z.string().nullish().transform(value => value ?? ""),
   status: WorkspaceInviteStatusSchema,
+  max_uses: z.number().int().positive().nullish().transform(value => value ?? null),
+  use_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   expires_at: timestamp,
 }).transform(row => ({
   id: row.id,
@@ -85,8 +91,12 @@ export const PublicInviteSchema = z.object({
   role: row.role,
   inviterName: row.inviter_name,
   status: row.status,
+  maxUses: row.max_uses,
+  useCount: row.use_count,
   expiresAt: row.expires_at,
 }));
+
+export const PublicWorkspaceInviteSchema = PublicInviteSchema;
 
 export const PublicInviteEnvelopeSchema = z.object({
   invite: PublicInviteSchema,
@@ -100,6 +110,7 @@ export interface CreateWorkspaceInviteInput {
   email?: string;
   role: Exclude<WorkspaceRole, "owner">;
   expiresInDays?: number;
+  maxUses?: number | null;
 }
 
 export interface UpdateMemberRoleInput {
@@ -114,3 +125,4 @@ export type WorkspaceInvite = z.infer<typeof WorkspaceInviteSchema>;
 export type WorkspaceInviteList = z.infer<typeof WorkspaceInviteListSchema> & { truncated: boolean };
 export type CreateWorkspaceInviteResponse = z.infer<typeof CreateWorkspaceInviteResponseSchema>;
 export type PublicInvite = z.infer<typeof PublicInviteSchema>;
+export type PublicWorkspaceInvite = PublicInvite;

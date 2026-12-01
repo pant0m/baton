@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/auth"
 	db "baton/server/pkg/db/generated"
@@ -29,6 +30,7 @@ type CreateWorkspaceInviteInput struct {
 	Email         string `json:"email"`
 	Role          string `json:"role"`
 	ExpiresInDays *int   `json:"expires_in_days"`
+	MaxUses       *int   `json:"max_uses"`
 }
 
 type PublicWorkspaceInvite struct {
@@ -40,6 +42,8 @@ type PublicWorkspaceInvite struct {
 	Role          string    `json:"role"`
 	InviterName   string    `json:"inviter_name"`
 	Status        string    `json:"status"`
+	MaxUses       *int32    `json:"max_uses"`
+	UseCount      int32     `json:"use_count"`
 	ExpiresAt     time.Time `json:"expires_at"`
 }
 
@@ -59,6 +63,10 @@ func validScopedToken(plain, prefix string) bool {
 	}
 	_, err := hex.DecodeString(secret)
 	return err == nil
+}
+
+func isInviteExhausted(acceptedAt pgtype.Timestamptz, maxUses pgtype.Int4, useCount int32) bool {
+	return acceptedAt.Valid || (maxUses.Valid && useCount >= maxUses.Int32)
 }
 
 func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.UUID, in CreateWorkspaceInviteInput) (db.ListWorkspaceInvitesRow, string, error) {
@@ -81,6 +89,19 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 			return empty, "", ErrValidation{Field: "expires_in_days", Message: "expires_in_days must be between 1 and 30"}
 		}
 	}
+	maxUses := pgconv.Int4(1)
+	if in.MaxUses != nil {
+		v := *in.MaxUses
+		switch {
+		case v == 0:
+			maxUses = pgtype.Int4{}
+		case v >= 1 && v <= 1000:
+			maxUses = pgconv.Int4(int32(v))
+		default:
+			return empty, "", ErrValidation{Field: "max_uses", Message: "max_uses must be 0 (unlimited) or between 1 and 1000"}
+		}
+	}
+
 	plain, hash, err := newScopedToken(workspaceInviteTokenPrefix)
 	if err != nil {
 		return empty, "", fmt.Errorf("generate workspace invite token: %w", err)
@@ -99,14 +120,15 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 		now := s.statuses.now()
 		row, err := q.CreateWorkspaceInvite(ctx, db.CreateWorkspaceInviteParams{
 			WorkspaceID: wsID, Email: email, Role: in.Role, TokenHash: hash, TokenPrefix: plain[:12],
-			InvitedBy: actorID, ExpiresAt: now.Add(time.Duration(days) * tokenDay), CreatedAt: now,
+			InvitedBy: actorID, MaxUses: maxUses, ExpiresAt: now.Add(time.Duration(days) * tokenDay), CreatedAt: now,
 		})
 		if err != nil {
 			return err
 		}
 		invite = db.ListWorkspaceInvitesRow{
 			ID: row.ID, WorkspaceID: wsID, Email: row.Email, Role: row.Role, TokenPrefix: row.TokenPrefix,
-			InvitedBy: actorID, InviterName: inviter.Name, ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
+			InvitedBy: actorID, InviterName: inviter.Name, MaxUses: row.MaxUses, UseCount: row.UseCount,
+			ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
 		}
 		return nil
 	})
@@ -170,10 +192,12 @@ func (s *WorkspaceService) GetInvite(ctx context.Context, plain string) (PublicW
 	if err != nil {
 		return PublicWorkspaceInvite{}, fmt.Errorf("load workspace invite: %w", err)
 	}
+	exhausted := isInviteExhausted(row.AcceptedAt, row.MaxUses, row.UseCount)
 	return PublicWorkspaceInvite{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, WorkspaceName: row.WorkspaceName, WorkspaceSlug: row.WorkspaceSlug,
-		Email: row.Email, Role: row.Role, InviterName: row.InviterName, ExpiresAt: row.ExpiresAt,
-		Status: inviteStatus(s.statuses.now(), row.ExpiresAt, row.AcceptedAt.Valid, row.RevokedAt.Valid),
+		Email: row.Email, Role: row.Role, InviterName: row.InviterName,
+		MaxUses: pgconv.PtrInt4(row.MaxUses), UseCount: row.UseCount, ExpiresAt: row.ExpiresAt,
+		Status: inviteStatus(s.statuses.now(), row.ExpiresAt, exhausted, row.RevokedAt.Valid),
 	}, nil
 }
 
@@ -197,7 +221,8 @@ func (s *WorkspaceService) AcceptInvite(ctx context.Context, plain string, user 
 			return err
 		}
 		now := s.statuses.now()
-		if inviteStatus(now, invite.ExpiresAt, invite.AcceptedAt.Valid, invite.RevokedAt.Valid) != "pending" {
+		exhausted := isInviteExhausted(invite.AcceptedAt, invite.MaxUses, invite.UseCount)
+		if inviteStatus(now, invite.ExpiresAt, exhausted, invite.RevokedAt.Valid) != "pending" {
 			return ErrInviteUnavailable
 		}
 		if invite.Email != "" && !strings.EqualFold(invite.Email, user.Email) {
@@ -215,8 +240,18 @@ func (s *WorkspaceService) AcceptInvite(ctx context.Context, plain string, user 
 		if err != nil {
 			return err
 		}
-		_, err = q.MarkWorkspaceInviteAccepted(ctx, db.MarkWorkspaceInviteAcceptedParams{
-			ID: invite.ID, AcceptedBy: pgconv.UUID(user.ID), AcceptedAt: pgconv.Timestamptz(now),
+		nextUseCount := invite.UseCount + 1
+		var acceptedBy pgtype.UUID
+		var acceptedAt pgtype.Timestamptz
+		if invite.MaxUses.Valid && nextUseCount >= invite.MaxUses.Int32 {
+			acceptedBy = pgconv.UUID(user.ID)
+			acceptedAt = pgconv.Timestamptz(now)
+		}
+		_, err = q.RecordWorkspaceInviteUse(ctx, db.RecordWorkspaceInviteUseParams{
+			UseCount:   nextUseCount,
+			AcceptedBy: acceptedBy,
+			AcceptedAt: acceptedAt,
+			ID:         invite.ID,
 		})
 		return err
 	})

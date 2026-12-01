@@ -154,8 +154,44 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		}
 		req.Verification = clean
 	}
+	rawFailureMsg := req.FailureMessage
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
-	return s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
+	res, err := s.finishRun(ctx, wsID, ownerUserID, runID, req, 0)
+	if err == nil && req.Outcome == "failed" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, req.FailureMessage) {
+		s.recordQuotaExceededRateLimitBestEffort(ctx, wsID, runID)
+	}
+	return res, err
+}
+
+func isQuotaOrRateLimitFailure(code, rawMessage, mappedMessage string) bool {
+	if code == "quota_exceeded" || mappedMessage == runQuotaExceeded {
+		return true
+	}
+	lower := strings.ToLower(rawMessage)
+	return strings.Contains(lower, "quota") ||
+		strings.Contains(lower, "rate limit") ||
+		strings.Contains(lower, "rate_limit") ||
+		strings.Contains(lower, "429")
+}
+
+func (s *RunService) recordQuotaExceededRateLimitBestEffort(ctx context.Context, wsID, runID uuid.UUID) {
+	run, err := s.getRunScope(ctx, wsID, runID)
+	if err != nil || !run.RuntimeID.Valid {
+		return
+	}
+	now := s.now()
+	resetsAt := now.Add(5 * time.Hour)
+	if _, err := s.queries.UpsertRuntimeRateLimit(ctx, db.UpsertRuntimeRateLimitParams{
+		WorkspaceID:    wsID,
+		RuntimeID:      run.RuntimeID.Bytes,
+		WindowKind:     "5h",
+		UtilizationPct: 100,
+		ResetsAt:       pgconv.Timestamptz(resetsAt),
+		Detail:         "Upstream quota / rate limit reached",
+		UpdatedAt:      now,
+	}); err == nil {
+		s.publish(wsID, Actor{Type: ActorAgent, ID: run.AgentID}, EventRuntimeChanged, run.RuntimeID.Bytes)
+	}
 }
 
 func sanitizeVerificationResults(in []protocol.VerificationCheckResult) ([]protocol.VerificationCheckResult, error) {

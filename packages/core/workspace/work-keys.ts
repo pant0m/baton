@@ -5,6 +5,8 @@ import type { InboxTab } from "../inbox/schema";
 import { normalizeIssueFilters, type IssueListFilters } from "../issues/schema";
 
 import type { IssueRunListFilters, RunListFilters } from "../runs/schema";
+import type { DashboardRange } from "../dashboard/schema";
+import type { RuntimeMetricsScope } from "../runtimes/schema";
 import type { SearchCategory } from "../search/schema";
 import type { UsageRange, UsageScope } from "../usage/schema";
 
@@ -81,6 +83,11 @@ export const workPrefixes = {
   autopilotRuns: (wsId: string) => work(wsId, "autopilot-runs"),
   workspaceSearch: (wsId: string) => work(wsId, "workspace-search"),
   chatSuggestions: (wsId: string) => work(wsId, "chat-suggestions"),
+  dashboard: (wsId: string) => work(wsId, "dashboard"),
+  runtimeMetrics: (wsId: string) => work(wsId, "runtime-metrics"),
+  modelPricing: (wsId: string) => work(wsId, "model-pricing"),
+  securityEncryption: (wsId: string) => work(wsId, "security-encryption"),
+  projectMembers: (wsId: string) => work(wsId, "project-members"),
 };
 
 export const workKeys = {
@@ -177,6 +184,13 @@ export const workKeys = {
   workspaceSearch: (wsId: string, q: string, category: SearchCategory = "all", limit = 24) =>
     [...workPrefixes.workspaceSearch(wsId), q, category, limit] as const,
   chatSuggestions: (wsId: string, chatId: string) => [...workPrefixes.chatSuggestions(wsId), chatId] as const,
+  dashboardSummary: (wsId: string, range: DashboardRange = "30d", projectId: string | null = null) =>
+    [...workPrefixes.dashboard(wsId), "summary", range, projectId] as const,
+  runtimeMetrics: (wsId: string, runtimeId: string, days = 180, scope: RuntimeMetricsScope = "runtime") =>
+    [...workPrefixes.runtimeMetrics(wsId), runtimeId, days, scope] as const,
+  modelPricing: workPrefixes.modelPricing,
+  securityEncryption: workPrefixes.securityEncryption,
+  projectMembers: (wsId: string, projectId: string) => [...workPrefixes.projectMembers(wsId), projectId] as const,
 };
 
 // Key inspectors. Cache predicates read key segments through these instead of positional indexes.

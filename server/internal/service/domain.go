@@ -15,6 +15,12 @@ func CanAdministerWorkspace(role string) bool {
 	return role == RoleOwner || role == RoleAdmin
 }
 
+// CanManageAgents reports whether a workspace member role may manage workspace
+// agents and shared runtime policies.
+func CanManageAgents(role string) bool {
+	return CanAdministerWorkspace(role)
+}
+
 // Actor types name who did or owns something: comment authors, issue
 // creators and assignees, workflow handlers, squad members.
 const (

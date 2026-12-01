@@ -13,8 +13,19 @@ WITH matched AS (
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
 ), matched_usage AS (
-    SELECT u.* FROM run_usage u
+    SELECT
+        u.*,
+        CASE WHEN rmp.id IS NOT NULL THEN
+            ((u.input_tokens::double precision * rmp.input_per_1m
+            + u.output_tokens::double precision * rmp.output_per_1m
+            + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+            + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+        ELSE u.cost_usd
+        END AS effective_cost_usd
+    FROM run_usage u
     JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    LEFT JOIN runtime_model_pricing rmp
+        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
 )
 SELECT
     (SELECT count(*) FROM matched)::bigint AS run_count,
@@ -27,8 +38,8 @@ SELECT
     COALESCE(sum(matched_usage.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(sum(matched_usage.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(matched_usage.total_tokens), 0)::bigint AS total_tokens,
-    COALESCE(sum(matched_usage.cost_usd), 0)::double precision AS cost_usd,
-    count(matched_usage.cost_usd)::bigint AS cost_reported_rows,
+    COALESCE(sum(matched_usage.effective_cost_usd), 0)::double precision AS cost_usd,
+    count(matched_usage.effective_cost_usd)::bigint AS cost_reported_rows,
     count(*)::bigint AS cost_total_rows
 FROM matched_usage;
 
@@ -50,10 +61,22 @@ WITH matched AS (
         COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
         COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
-        COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-        count(u.cost_usd)::bigint AS cost_reported_rows
+        COALESCE(sum(
+            CASE WHEN rmp.id IS NOT NULL THEN
+                ((u.input_tokens::double precision * rmp.input_per_1m
+                + u.output_tokens::double precision * rmp.output_per_1m
+                + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+                + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+            ELSE u.cost_usd
+            END
+        ), 0)::double precision AS cost_usd,
+        count(
+            CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
+        )::bigint AS cost_reported_rows
     FROM run_usage u
     JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    LEFT JOIN runtime_model_pricing rmp
+        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
     GROUP BY u.run_id
 )
 SELECT
@@ -97,11 +120,23 @@ SELECT
     sum(u.cache_read_tokens)::bigint AS cache_read_tokens,
     sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
     sum(u.total_tokens)::bigint AS total_tokens,
-    COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-    count(u.cost_usd)::bigint AS cost_reported_rows,
+    COALESCE(sum(
+        CASE WHEN rmp.id IS NOT NULL THEN
+            ((u.input_tokens::double precision * rmp.input_per_1m
+            + u.output_tokens::double precision * rmp.output_per_1m
+            + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+            + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+        ELSE u.cost_usd
+        END
+    ), 0)::double precision AS cost_usd,
+    count(
+        CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
+    )::bigint AS cost_reported_rows,
     count(*)::bigint AS cost_total_rows
 FROM run_usage u
 JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+LEFT JOIN runtime_model_pricing rmp
+    ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
 GROUP BY u.provider, u.model
 ORDER BY total_tokens DESC, u.provider ASC, u.model ASC;
 
@@ -124,11 +159,23 @@ WITH matched AS (
         COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
         COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
-        COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-        count(u.cost_usd)::bigint AS cost_reported_rows,
+        COALESCE(sum(
+            CASE WHEN rmp.id IS NOT NULL THEN
+                ((u.input_tokens::double precision * rmp.input_per_1m
+                + u.output_tokens::double precision * rmp.output_per_1m
+                + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+                + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+            ELSE u.cost_usd
+            END
+        ), 0)::double precision AS cost_usd,
+        count(
+            CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
+        )::bigint AS cost_reported_rows,
         count(*)::bigint AS cost_total_rows
     FROM run_usage u
     JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    LEFT JOIN runtime_model_pricing rmp
+        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
     GROUP BY u.run_id
 )
 SELECT
@@ -169,3 +216,27 @@ ON CONFLICT (workspace_id) DO UPDATE SET
     cost_usd_limit = excluded.cost_usd_limit,
     updated_at = excluded.updated_at
 RETURNING *;
+
+-- name: ListRuntimeModelPricing :many
+SELECT * FROM runtime_model_pricing
+WHERE workspace_id = @workspace_id
+ORDER BY lower(provider) ASC, lower(model) ASC, id ASC;
+
+-- name: UpsertRuntimeModelPricing :one
+INSERT INTO runtime_model_pricing (
+    workspace_id, provider, model, input_per_1m, output_per_1m, cache_read_per_1m, cache_write_per_1m, updated_by, created_at, updated_at
+) VALUES (
+    @workspace_id, @provider, @model, @input_per_1m, @output_per_1m, @cache_read_per_1m, @cache_write_per_1m, @updated_by, @now, @now
+)
+ON CONFLICT (workspace_id, provider, model) DO UPDATE SET
+    input_per_1m = excluded.input_per_1m,
+    output_per_1m = excluded.output_per_1m,
+    cache_read_per_1m = excluded.cache_read_per_1m,
+    cache_write_per_1m = excluded.cache_write_per_1m,
+    updated_by = excluded.updated_by,
+    updated_at = excluded.updated_at
+RETURNING *;
+
+-- name: DeleteRuntimeModelPricing :execrows
+DELETE FROM runtime_model_pricing
+WHERE workspace_id = @workspace_id AND id = @id;

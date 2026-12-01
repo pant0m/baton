@@ -23,6 +23,7 @@ test("paths match the web routes", () => {
   expect(paths.inviteAccept("bati_a/b")).toBe("/invite/bati_a%2Fb");
   expect(paths.onboarding()).toBe("/onboarding");
   expect(paths.workspace("acme")).toBe("/acme");
+  expect(paths.dashboard("acme")).toBe("/acme/dashboard");
   expect(paths.projects("acme")).toBe("/acme/projects");
   expect(paths.project("acme", "id / x")).toBe("/acme/projects/id%20%2F%20x");
   expect(paths.docs("acme")).toBe("/acme/docs");
@@ -48,6 +49,7 @@ test("paths match the web routes", () => {
   expect(paths.settingsPlugins("acme")).toBe("/acme/settings/plugins");
   expect(paths.settingsQuickActions("acme")).toBe("/acme/settings/quick-actions");
   expect(paths.settingsAutopilots("acme")).toBe("/acme/settings/autopilots");
+  expect(paths.settingsSecurity("acme")).toBe("/acme/settings/security");
   expect(paths.cliAuth()).toBe("/cli-auth");
 });
 

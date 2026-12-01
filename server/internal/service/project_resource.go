@@ -72,9 +72,12 @@ const projectResourceListLimit = 200
 const workspaceRepositoryListLimit = 500
 
 func (s *ProjectService) ListWorkspaceRepositories(ctx context.Context, wsID uuid.UUID) ([]db.ListWorkspaceRepositoriesRow, bool, error) {
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 	rows, err := s.queries.ListWorkspaceRepositories(ctx, db.ListWorkspaceRepositoriesParams{
-		WorkspaceID: wsID,
-		PageSize:    workspaceRepositoryListLimit + 1,
+		WorkspaceID:  wsID,
+		FilterViewer: filterViewer,
+		ViewerUserID: viewerUserID,
+		PageSize:     workspaceRepositoryListLimit + 1,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspace repositories: %w", err)
@@ -91,10 +94,13 @@ func (s *ProjectService) ListResources(ctx context.Context, wsID, projectID uuid
 	// Check the parent and read its children from the same snapshot.
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID}); err != nil {
+		proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID})
+		if err != nil {
 			return projectLookupError("find project for resource list", err)
 		}
-		var err error
+		if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
+			return err
+		}
 		resources, err = q.ListProjectResources(ctx, db.ListProjectResourcesParams{WorkspaceID: wsID, ProjectID: projectID, PageSize: projectResourceListLimit + 1})
 		if err != nil {
 			return fmt.Errorf("list project resources: %w", err)

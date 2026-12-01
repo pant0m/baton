@@ -7,6 +7,7 @@ import (
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
 
 func (h *Handler) getUsageSummary(w http.ResponseWriter, r *http.Request) {
@@ -60,4 +61,45 @@ func (h *Handler) updateUsageBudget(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.internalError(w, "update usage budget", err)
 	}
+}
+
+func (h *Handler) listModelPricing(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, err := h.usage.ListModelPricing(r.Context(), ws.ID)
+	if err != nil {
+		h.internalError(w, "list model pricing", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Pricings []db.RuntimeModelPricing `json:"pricings"`
+	}{Pricings: rows})
+}
+
+func (h *Handler) upsertModelPricing(w http.ResponseWriter, r *http.Request) {
+	var in service.UpsertModelPricingInput
+	if !h.readCollaborationJSON(w, r, &in, 8<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.usage.UpsertModelPricing(r.Context(), ws.ID, member.UserID, in)
+	if err != nil {
+		h.writeServiceError(w, "upsert model pricing", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Pricing db.RuntimeModelPricing `json:"pricing"`
+	}{Pricing: row})
+}
+
+func (h *Handler) deleteModelPricing(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrModelPricingNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.usage.DeleteModelPricing(r.Context(), ws.ID, id); err != nil {
+		h.writeServiceError(w, "delete model pricing", err, notFoundError(service.ErrModelPricingNotFound))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

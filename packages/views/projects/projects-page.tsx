@@ -5,7 +5,7 @@ import {
   useCreateProjectMutation, workflowsQueryOptions, type Member, type Project,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, DataTable, EmptyState, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
+  Avatar, Badge, Button, Callout, DataTable, EmptyState, Icon, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
   TableRow,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import {
   ProjectDate, ProjectIcon, projectLeadLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
 } from "./project-display";
 import { ProjectForm } from "./project-form";
+import { getProjectVisibility } from "./project-members-dialog";
 
 export function ProjectsPage() {
   const workspace = useWorkspace();
@@ -93,9 +94,18 @@ export function ProjectsPage() {
             {projects.map(project => (
               <TableRow key={project.id}>
                 <TableHeaderCell scope="row" className="wrap-anywhere">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <ProjectIcon icon={project.icon} />
                     <NavigationLink variant="title" href={paths.project(workspace.slug, project.id)}>{project.name}</NavigationLink>
+                    {getProjectVisibility(project as Project & { visibility?: string }) === "private" && (
+                      <Badge tone="warning">
+                        <Icon className="size-3 shrink-0">
+                          <rect x="5" y="11" width="14" height="10" rx="2" />
+                          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                        </Icon>
+                        <span>{t("projectVisibilityPrivateBadge")}</span>
+                      </Badge>
+                    )}
                   </div>
                 </TableHeaderCell>
                 <TableCell className="whitespace-nowrap">

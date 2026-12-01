@@ -132,7 +132,8 @@ func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, afte
 	if err := validateRunEventPage(after, limit); err != nil {
 		return RunEventPage{}, err
 	}
-	if _, err := s.Get(ctx, wsID, runID); err != nil {
+	run, err := s.Get(ctx, wsID, runID)
+	if err != nil {
 		return RunEventPage{}, err
 	}
 	rows, err := s.queries.ListRunEventsAfter(ctx, db.ListRunEventsAfterParams{
@@ -145,7 +146,15 @@ func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, afte
 	for _, row := range rows {
 		items = append(items, protocol.RunEventItem{Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt})
 	}
-	return contiguousRunEvents(items, after, limit), nil
+	page := contiguousRunEvents(items, after, limit)
+	if shouldRedactRunForViewer(ctx) && len(page.Events) > 0 {
+		secrets, err := loadRedactionSecretsForAgent(ctx, s.queries, wsID, run.AgentID, s.masterKey)
+		if err != nil {
+			return RunEventPage{}, err
+		}
+		page.Events = redactRunEventItems(page.Events, secrets)
+	}
+	return page, nil
 }
 
 func validateRunEventPage(after int64, limit int32) error {

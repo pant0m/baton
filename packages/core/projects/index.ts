@@ -1,5 +1,11 @@
-export { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema } from "./schema";
-export type { Project, ProjectList, ProjectListItem, ProjectStatus, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "./schema";
+export {
+  ProjectListItemSchema, ProjectListSchema, ProjectMemberListSchema, ProjectMemberSchema, ProjectSchema,
+  ProjectVisibilitySchema, ProjectWorkflowPreviewSchema, parseProjectMemberResponse,
+} from "./schema";
+export type {
+  AddProjectMemberInput, CreateProjectInput, Project, ProjectList, ProjectListItem, ProjectMember, ProjectMemberList,
+  ProjectStatus, ProjectVisibility, ProjectWorkflowPreview, UpdateProjectInput, UpdateProjectWorkflowInput,
+} from "./schema";
 export { ProjectResourceSchema, ProjectResourceListSchema, VerificationCheckSchema, VerificationPolicySchema } from "./resource-schema";
 export type {
   ProjectResource, ProjectResourceList, LocalDirectoryMode, AddProjectResourceInput, UpdateProjectResourceInput,

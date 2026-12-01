@@ -25,6 +25,13 @@ const inviteErrorMessage = errorDescriber({
   forbidden: "inviteEmailMismatchGeneric",
 });
 
+interface Phase5PublicInviteFields {
+  maxUses?: number | null;
+  useCount?: number;
+  max_uses?: number | null;
+  use_count?: number;
+}
+
 export function InviteAcceptPage({ token }: { token: string }) {
   const api = useApi();
   const { push, replace } = useNavigation();
@@ -104,6 +111,11 @@ export function InviteAcceptPage({ token }: { token: string }) {
   const emailMismatch = Boolean(
     me && invite.email && invite.email.toLowerCase() !== me.user.email.toLowerCase(),
   );
+  const extInvite = invite as typeof invite & Phase5PublicInviteFields;
+  const rawMaxUses = extInvite.maxUses !== undefined ? extInvite.maxUses : extInvite.max_uses;
+  const maxUses = rawMaxUses == null || rawMaxUses <= 0 ? null : rawMaxUses;
+  const useCount = extInvite.useCount ?? extInvite.use_count;
+  const showUsageBadge = (maxUses !== null && maxUses > 1) || (typeof useCount === "number" && useCount > 0);
 
   return (
     <FormPage title={t("inviteAcceptHeading", { workspace: invite.workspaceName })}>
@@ -118,6 +130,19 @@ export function InviteAcceptPage({ token }: { token: string }) {
           <dt className="text-muted">{t("inviteAssignedRole")}</dt>
           <dd><Badge tone={roleTones[invite.role]}>{t(roleLabelKey[invite.role])}</Badge></dd>
         </div>
+        {showUsageBadge && (
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-muted">{t("inviteUsesColumn")}</dt>
+            <dd>
+              <Badge tone="neutral">
+                {t("inviteUsesBadge", {
+                  used: useCount ?? 0,
+                  max: maxUses ?? "∞",
+                })}
+              </Badge>
+            </dd>
+          </div>
+        )}
         {invite.email && (
           <p className="text-muted">{t("inviteRestrictedEmail", { email: invite.email })}</p>
         )}

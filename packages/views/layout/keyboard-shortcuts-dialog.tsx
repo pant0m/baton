@@ -67,6 +67,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
     { id: "go-docs", label: t("navDocs"), keys: ["G", "D"], separator: "then" },
     { id: "go-chats", label: t("navChats"), keys: ["G", "C"], separator: "then" },
     { id: "go-workforce", label: t("navWorkforce"), keys: ["G", "A"], separator: "then" },
+    { id: "go-dashboard", label: t("navDashboard"), keys: ["G", "O"], separator: "then" },
     { id: "go-settings", label: t("settings"), keys: ["G", "S"], separator: "then" },
   ];
 

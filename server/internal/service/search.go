@@ -115,13 +115,26 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			return err
 		}
 
+		filterViewer, effectiveViewerID := viewerProjectFilter(ctx)
+		if _, hasViewer := ViewerFromContext(ctx); !hasViewer && viewerUserID != uuid.Nil {
+			member, mErr := qtx.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: viewerUserID})
+			if mErr == nil && member.Role == RoleOwner {
+				filterViewer = false
+			} else {
+				filterViewer = true
+				effectiveViewerID = viewerUserID
+			}
+		}
+
 		if category == "" || category == "issue" {
 			rows, err := qtx.SearchWorkspaceIssues(ctx, db.SearchWorkspaceIssuesParams{
-				WorkspaceID: wsID,
-				Q:           q,
-				EscapedQ:    escaped,
-				IssuePrefix: ws.IssuePrefix,
-				PageSize:    limit,
+				WorkspaceID:  wsID,
+				FilterViewer: filterViewer,
+				ViewerUserID: effectiveViewerID,
+				Q:            q,
+				EscapedQ:     escaped,
+				IssuePrefix:  ws.IssuePrefix,
+				PageSize:     limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search issues: %w", err)
@@ -152,10 +165,12 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 
 		if category == "" || category == "comment" {
 			rows, err := qtx.SearchWorkspaceComments(ctx, db.SearchWorkspaceCommentsParams{
-				WorkspaceID: wsID,
-				Q:           q,
-				EscapedQ:    escaped,
-				PageSize:    limit,
+				WorkspaceID:  wsID,
+				FilterViewer: filterViewer,
+				ViewerUserID: effectiveViewerID,
+				Q:            q,
+				EscapedQ:     escaped,
+				PageSize:     limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search comments: %w", err)
@@ -180,10 +195,12 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 
 		if category == "" || category == "doc" {
 			rows, err := qtx.SearchWorkspaceDocs(ctx, db.SearchWorkspaceDocsParams{
-				WorkspaceID: wsID,
-				Q:           q,
-				EscapedQ:    escaped,
-				PageSize:    limit,
+				WorkspaceID:  wsID,
+				FilterViewer: filterViewer,
+				ViewerUserID: effectiveViewerID,
+				Q:            q,
+				EscapedQ:     escaped,
+				PageSize:     limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search docs: %w", err)
@@ -278,10 +295,12 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 
 		if category == "" || category == "project" {
 			rows, err := qtx.SearchWorkspaceProjects(ctx, db.SearchWorkspaceProjectsParams{
-				WorkspaceID: wsID,
-				Q:           q,
-				EscapedQ:    escaped,
-				PageSize:    limit,
+				WorkspaceID:  wsID,
+				FilterViewer: filterViewer,
+				ViewerUserID: effectiveViewerID,
+				Q:            q,
+				EscapedQ:     escaped,
+				PageSize:     limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search projects: %w", err)

@@ -77,10 +77,11 @@ func busyRecipient(ctx context.Context, q *db.Queries, agent db.Agent, run db.Ru
 
 type ChatService struct {
 	eventSource
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	now     func() time.Time
-	Runs    *RunService
+	pool      *pgxpool.Pool
+	queries   *db.Queries
+	now       func() time.Time
+	masterKey []byte
+	Runs      *RunService
 }
 
 func NewChatService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, runs ...*RunService) *ChatService {
@@ -89,6 +90,10 @@ func NewChatService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Tim
 		s.Runs = runs[0]
 	}
 	return s
+}
+
+func (s *ChatService) SetMasterKey(secret []byte) {
+	s.masterKey = slices.Clone(secret)
 }
 
 const (
@@ -776,7 +781,8 @@ func (s *ChatService) ListRunEvents(ctx context.Context, ws, userID, id, runID u
 		if _, err := chatMember(ctx, q, ws, userID); err != nil {
 			return err
 		}
-		if _, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID}); err != nil {
+		chatRun, err := q.GetChatRun(ctx, db.GetChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID})
+		if err != nil {
 			return chatLookupError(err)
 		}
 		if err := validateRunEventPage(after, limit); err != nil {
@@ -791,6 +797,17 @@ func (s *ChatService) ListRunEvents(ctx context.Context, ws, userID, id, runID u
 			items = append(items, protocol.RunEventItem{Seq: r.Seq, Kind: r.Kind, Payload: r.Payload, CreatedAt: r.CreatedAt})
 		}
 		out = contiguousRunEvents(items, after, limit)
+		if shouldRedactRunForViewer(ctx) && len(out.Events) > 0 {
+			key := s.masterKey
+			if len(key) == 0 && s.Runs != nil {
+				key = s.Runs.masterKey
+			}
+			secrets, err := loadRedactionSecretsForAgent(ctx, q, ws, chatRun.AgentID, key)
+			if err != nil {
+				return err
+			}
+			out.Events = redactRunEventItems(out.Events, secrets)
+		}
 		return nil
 	})
 	return out, err

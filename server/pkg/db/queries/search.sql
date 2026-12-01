@@ -1,18 +1,35 @@
 -- name: SearchWorkspaceIssues :many
-SELECT id, number, title, description, status_key, project_id, updated_at
-FROM issues
-WHERE workspace_id = @workspace_id
+SELECT i.id, i.number, i.title, i.description, i.status_key, i.project_id, i.updated_at
+FROM issues i
+WHERE i.workspace_id = @workspace_id
     AND (
-        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(description, '')) @@ plainto_tsquery('simple', @q::text))
-        OR title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR (@issue_prefix::text || '-' || number::text) ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        NOT @filter_viewer::boolean
+        OR i.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(i.title, '') || ' ' || coalesce(i.description, '')) @@ plainto_tsquery('simple', @q::text))
+        OR i.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR i.description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR (@issue_prefix::text || '-' || i.number::text) ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
     )
 ORDER BY
-    CASE WHEN lower(@issue_prefix::text || '-' || number::text) = lower(@q::text) THEN 0
-         WHEN title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 1
+    CASE WHEN lower(@issue_prefix::text || '-' || i.number::text) = lower(@q::text) THEN 0
+         WHEN i.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 1
          ELSE 2 END,
-    updated_at DESC, id DESC
+    i.updated_at DESC, i.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceComments :many
@@ -22,6 +39,23 @@ JOIN issues i ON i.workspace_id = c.workspace_id AND i.id = c.issue_id
 WHERE c.workspace_id = @workspace_id
     AND c.deleted_at IS NULL
     AND (
+        NOT @filter_viewer::boolean
+        OR i.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.body, '')) @@ plainto_tsquery('simple', @q::text))
         OR c.body ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
     )
@@ -29,32 +63,59 @@ ORDER BY c.updated_at DESC, c.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceDocs :many
-SELECT id, title, content, project_id, updated_at
-FROM docs
-WHERE workspace_id = @workspace_id
-    AND archived_at IS NULL
+SELECT d.id, d.title, d.content, d.project_id, d.updated_at
+FROM docs d
+WHERE d.workspace_id = @workspace_id
+    AND d.archived_at IS NULL
     AND (
-        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(content, '')) @@ plainto_tsquery('simple', @q::text))
-        OR title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR content ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        NOT @filter_viewer::boolean
+        OR d.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', @q::text))
+        OR d.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR d.content ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
     )
 ORDER BY
-    CASE WHEN title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
-    updated_at DESC, id DESC
+    CASE WHEN d.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    d.updated_at DESC, d.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceProjects :many
-SELECT id, name, description, status, updated_at
-FROM projects
-WHERE workspace_id = @workspace_id
+SELECT p.id, p.name, p.description, p.status, p.updated_at
+FROM projects p
+WHERE p.workspace_id = @workspace_id
     AND (
-        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(name, '') || ' ' || coalesce(description, '')) @@ plainto_tsquery('simple', @q::text))
-        OR name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        NOT @filter_viewer::boolean
+        OR p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+        OR EXISTS (
+            SELECT 1 FROM project_members pm
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+        )
+    )
+    AND (
+        (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(p.name, '') || ' ' || coalesce(p.description, '')) @@ plainto_tsquery('simple', @q::text))
+        OR p.name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR p.description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
     )
 ORDER BY
-    CASE WHEN name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
-    updated_at DESC, id DESC
+    CASE WHEN p.name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    p.updated_at DESC, p.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceChatMessages :many

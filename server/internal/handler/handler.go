@@ -92,6 +92,8 @@ type Handler struct {
 	docs              *service.DocService
 	issueDeliverables *service.IssueDeliverableService
 	wakeups           *service.WakeupService
+	dashboard         *service.DashboardService
+	security          *service.SecurityService
 }
 
 func New(deps Deps) *Handler {
@@ -180,6 +182,12 @@ func New(deps Deps) *Handler {
 	h.account.SetMailer(h.deps.Mailer)
 	h.workspaces.SetGitHubOAuthConfigured(deps.Config.GitHubClientID != "")
 	h.workspaces.SetJWTSecret(deps.Config.JWTSecret)
+	h.agents.SetMasterKey(deps.Config.JWTSecret)
+	h.runs.SetMasterKey(deps.Config.JWTSecret)
+	h.chats.SetMasterKey(deps.Config.JWTSecret)
+	h.dashboard = service.NewDashboardService(deps.Pool, deps.Queries, deps.Now)
+	h.security = service.NewSecurityService(deps.Pool, deps.Queries, deps.Now)
+	h.security.SetMasterKey(deps.Config.JWTSecret)
 	h.webhooks = service.NewWebhookService(deps.Pool, deps.Queries, h.issues, deps.Config, deps.Now, deps.Logger)
 	h.weixin = service.NewWeixinService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
 	h.imChannels = service.NewIMChannelService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
@@ -459,8 +467,13 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)
 			scoped.With(middleware.RequireSession("creating a daemon setup token requires a signed-in session")).
 				Post("/api/daemon/setup-tokens", h.createDaemonSetupToken)
+			scoped.Get("/api/dashboard/summary", h.getDashboardSummary)
 			scoped.Get("/api/usage/summary", h.getUsageSummary)
 			scoped.Get("/api/usage/budget", h.getUsageBudget)
+			scoped.Get("/api/usage/model-pricing", h.listModelPricing)
+			scoped.Get("/api/runtimes/{id}/metrics", h.getRuntimeMetrics)
+			scoped.Put("/api/runtimes/{id}/rate-limits", h.updateRuntimeRateLimits)
+			scoped.Get("/api/security/encryption", h.getEncryptionStatus)
 			scoped.With(middleware.RequirePAT, allowUnknownJSONFields).Post("/api/daemon/register", h.registerRuntimes)
 			scoped.Get("/api/pins", h.listPins)
 			scoped.Post("/api/pins", h.createPin)
@@ -478,6 +491,9 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
 			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
+			scoped.Get("/api/projects/{id}/members", h.listProjectMembers)
+			scoped.Post("/api/projects/{id}/members", h.addProjectMember)
+			scoped.Delete("/api/projects/{id}/members/{user_id}", h.removeProjectMember)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
@@ -503,6 +519,9 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/issues/{issue}/comments/{id}/reactions", h.deleteCommentReaction)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
+			writes.Put("/api/usage/model-pricing", h.upsertModelPricing)
+			writes.Delete("/api/usage/model-pricing/{id}", h.deleteModelPricing)
+			writes.Post("/api/security/rotate-dek", h.rotateDEK)
 			writes.Patch("/api/workspace", h.updateWorkspace)
 			writes.Patch("/api/workspace/code-settings", h.updateWorkspaceCodeSettings)
 			writes.Patch("/api/members/{user_id}", h.updateWorkspaceMember)

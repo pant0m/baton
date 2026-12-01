@@ -11,8 +11,9 @@ import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage, validationField } from "../shared/error-message";
 import { projectLeadLabel, projectPriorities, projectStatuses } from "./project-display";
+import { getProjectVisibility, type ProjectVisibility } from "./project-members-dialog";
 
-const fields = ["name", "icon", "description", "status", "priority", "lead", "start_date", "target_date"] as const;
+const fields = ["name", "icon", "description", "status", "priority", "lead", "visibility", "start_date", "target_date"] as const;
 type FieldName = typeof fields[number];
 type ResourceKindOption = "none" | "repository" | "local_directory";
 type Errors = Partial<Record<FieldName | "resource" | "general", string>>;
@@ -56,6 +57,7 @@ export function ProjectForm(props: FormProps) {
   const api = useApi();
   const workspace = useWorkspace();
   const canChangeLead = !project || props.canChangeLead;
+  const canChangeVisibility = !project || Boolean(props.canChangeLead) || workspace.role === "owner" || workspace.role === "admin";
   const [initial] = useState<Record<FieldName, string>>(() => ({
     name: project?.name ?? "",
     icon: project?.icon ?? "",
@@ -64,6 +66,7 @@ export function ProjectForm(props: FormProps) {
     priority: project?.priority === "unknown" ? "" : project?.priority ?? "none",
     lead: !project?.lead ? "" : project.lead.type === "member" && members.some(member => member.userId === project.lead?.id)
       ? project.lead.id : storedLead,
+    visibility: getProjectVisibility(project as (Project & { visibility?: string }) | undefined),
     start_date: project?.startDate ?? "",
     target_date: project?.targetDate ?? "",
   }));
@@ -162,6 +165,11 @@ export function ProjectForm(props: FormProps) {
     if (canChangeLead && draft.lead !== initial.lead && draft.lead !== storedLead) {
       input.lead = draft.lead ? { type: "member", id: draft.lead } : null;
     }
+    const nextVisibility: ProjectVisibility = draft.visibility === "private" ? "private" : "workspace";
+    const initialVisibility: ProjectVisibility = initial.visibility === "private" ? "private" : "workspace";
+    if (canChangeVisibility && nextVisibility !== initialVisibility) {
+      (input as UpdateProjectInput & { visibility?: ProjectVisibility }).visibility = nextVisibility;
+    }
     if (draft.start_date !== initial.start_date) input.startDate = draft.start_date || null;
     if (draft.target_date !== initial.target_date) input.targetDate = draft.target_date || null;
 
@@ -226,6 +234,16 @@ export function ProjectForm(props: FormProps) {
             {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
           </Select>}
         </Field>}
+        {canChangeVisibility && (
+          <Field label={t("projectVisibilityLabel")} error={errors.visibility}>
+            {control => (
+              <Select {...control} {...selectProps("visibility")}>
+                <option value="workspace">{t("projectVisibilityWorkspaceOption")}</option>
+                <option value="private">{t("projectVisibilityPrivateOption")}</option>
+              </Select>
+            )}
+          </Field>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           {(["start_date", "target_date"] as const).map(field => (
             <Field key={field} label={t(field === "start_date" ? "projectStartDate" : "projectTargetDate")} error={errors[field]}>

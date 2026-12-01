@@ -110,6 +110,18 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 		return RunExport{}, fmt.Errorf("load run export events: %w", err)
 	}
 
+	var redactionSecrets []string
+	redact := shouldRedactRunForViewer(ctx)
+	if redact {
+		redactionSecrets, err = loadRedactionSecretsForAgent(ctx, s.queries, wsID, run.AgentID, s.masterKey)
+		if err != nil {
+			return RunExport{}, err
+		}
+		for i := range rawEvents {
+			rawEvents[i].Payload = redactRunEventPayload(rawEvents[i].Kind, rawEvents[i].Payload, redactionSecrets)
+		}
+	}
+
 	usageRows, err := s.ListUsage(ctx, wsID, runID)
 	if err != nil {
 		return RunExport{}, err
@@ -117,6 +129,9 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 
 	shortID := runID.String()[:8]
 	mermaidText := buildRunMermaid(run, issueLabel, agentName, rawEvents)
+	if redact && len(redactionSecrets) > 0 {
+		mermaidText = replaceSecretsInText(mermaidText, redactionSecrets)
+	}
 	if format == "mermaid" {
 		return RunExport{
 			RunID:       runID,
@@ -131,6 +146,9 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 	htmlBody, err := renderRunExportHTML(run, shortID, issueLabel, agentName, rawEvents, usageRows, mermaidText, s.now())
 	if err != nil {
 		return RunExport{}, fmt.Errorf("render run export HTML: %w", err)
+	}
+	if redact && len(redactionSecrets) > 0 {
+		htmlBody = []byte(replaceSecretsInText(string(htmlBody), redactionSecrets))
 	}
 	return RunExport{
 		RunID:       runID,

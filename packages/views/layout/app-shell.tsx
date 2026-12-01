@@ -2,7 +2,7 @@
 
 import { inboxQueryOptions, matchesSection, paths } from "@baton/core";
 import {
-  Avatar, BadgeRibbonIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
+  Avatar, BadgeRibbonIcon, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy, UserIcon,
 } from "@baton/ui";
@@ -66,6 +66,7 @@ const primaryNavItems: readonly NavItem[] = [
     label: t("navWorkforce"),
     icon: TeamIcon,
   },
+  { key: "dashboard", href: paths.dashboard, label: t("navDashboard"), icon: BarChartIcon },
 ];
 
 const settingsNavItem: NavItem = {
@@ -443,6 +444,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       d: paths.docs,
       c: paths.chats,
       a: paths.agents,
+      o: paths.dashboard,
       s: paths.settings,
     };
 

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { CreateRuntimeProfileInput, UpdateRuntimeProfileInput } from "./schema";
+import type { CreateRuntimeProfileInput, UpdateRuntimeProfileInput, UpsertRuntimeRateLimitsInput } from "./schema";
 
 // A forced refresh is a mutation rather than a refetch with different options: TanStack keeps the options of
 // the last fetch, so a refresh queryFn could be replayed by later invalidations. Writing the result into the
@@ -99,3 +99,20 @@ export function useDeleteRuntimeProfile(api: ApiClient, wsId: string) {
     },
   });
 }
+
+export function useUpsertRuntimeRateLimitsMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.runtimeMetrics(wsId), "rate-limits"],
+    mutationFn: ({ runtimeId, windows }: { runtimeId: string; windows: UpsertRuntimeRateLimitsInput["windows"] }) =>
+      api.upsertRuntimeRateLimits(runtimeId, { windows }, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimeMetrics(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+      ]);
+    },
+  });
+}
+
+export const useUpsertRuntimeRateLimits = useUpsertRuntimeRateLimitsMutation;

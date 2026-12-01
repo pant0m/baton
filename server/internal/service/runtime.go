@@ -407,6 +407,9 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id), UpdatedAt: now}); err != nil {
 			return fmt.Errorf("unbind runtime agents: %w", err)
 		}
+		if err := q.DeleteRuntimeRateLimitsByRuntime(ctx, db.DeleteRuntimeRateLimitsByRuntimeParams{WorkspaceID: wsID, RuntimeID: id}); err != nil {
+			return fmt.Errorf("delete runtime rate limits: %w", err)
+		}
 		deleted, err := q.DeleteRuntime(ctx, db.DeleteRuntimeParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return fmt.Errorf("delete runtime: %w", err)

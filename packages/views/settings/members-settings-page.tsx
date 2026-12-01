@@ -24,6 +24,7 @@ import {
   Dialog,
   Field,
   Input,
+  SegmentedControl,
   Select,
   TableBody,
   TableCell,
@@ -46,8 +47,40 @@ const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
 });
 
+interface Phase5InviteFields {
+  maxUses?: number | null;
+  useCount?: number;
+  max_uses?: number | null;
+  use_count?: number;
+}
+
+interface Phase5CreateWorkspaceInviteInput {
+  email?: string;
+  role: Exclude<WorkspaceRole, "owner">;
+  expiresInDays?: number;
+  maxUses?: number;
+}
+
+function getInviteMaxUses(invite: WorkspaceInvite): number | null {
+  const ext = invite as WorkspaceInvite & Phase5InviteFields;
+  const raw = ext.maxUses !== undefined ? ext.maxUses : ext.max_uses;
+  return raw == null || raw <= 0 ? null : raw;
+}
+
+function getInviteUseCount(invite: WorkspaceInvite): number {
+  const ext = invite as WorkspaceInvite & Phase5InviteFields;
+  return ext.useCount ?? ext.use_count ?? 0;
+}
+
 function isPendingInvite(invite: WorkspaceInvite): boolean {
-  return invite.acceptedAt === null && invite.revokedAt === null && Date.parse(invite.expiresAt) > Date.now();
+  const maxUses = getInviteMaxUses(invite);
+  const useCount = getInviteUseCount(invite);
+  return (
+    invite.revokedAt === null
+    && Date.parse(invite.expiresAt) > Date.now()
+    && invite.acceptedAt === null
+    && (maxUses == null || useCount < maxUses)
+  );
 }
 
 export function MembersSettingsPage() {
@@ -221,6 +254,7 @@ export function MembersSettingsPage() {
               <TableHead>
                 <TableHeaderCell>{t("inviteTargetLabel")}</TableHeaderCell>
                 <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
+                <TableHeaderCell>{t("inviteUsesColumn")}</TableHeaderCell>
                 <TableHeaderCell>{t("invitePrefix")}</TableHeaderCell>
                 <TableHeaderCell>{t("inviteExpiresAt")}</TableHeaderCell>
                 <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>
@@ -229,12 +263,17 @@ export function MembersSettingsPage() {
                 {pendingInvites.map(invite => {
                   const targetLabel = invite.email || t("inviteGenericLink");
                   const fullUrl = createdUrls[invite.id];
+                  const maxUses = getInviteMaxUses(invite);
+                  const useCount = getInviteUseCount(invite);
                   return (
                     <TableRow key={invite.id}>
                       <TableHeaderCell scope="row" className="wrap-anywhere">
                         <span className="font-medium text-ink">{targetLabel}</span>
                       </TableHeaderCell>
                       <TableCell><RoleBadge role={invite.role} /></TableCell>
+                      <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
+                        {`${useCount} / ${maxUses ?? "∞"}`}
+                      </TableCell>
                       <TableCell>
                         <code className="text-caption text-muted">{invite.tokenPrefix}</code>
                       </TableCell>
@@ -350,8 +389,11 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
 }) {
   const api = useApi();
   const createInvite = useCreateWorkspaceInviteMutation(api, workspaceId);
+  const [mode, setMode] = useState<"email" | "link">("email");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"member" | "admin">("member");
+  const [maxUses, setMaxUses] = useState<number>(10);
+  const [expiresInDays, setExpiresInDays] = useState<number>(7);
   const [created, setCreated] = useState<CreateWorkspaceInviteResponse>();
   const [error, setError] = useState<{ message: string; field?: string }>();
 
@@ -360,10 +402,12 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
     if (createInvite.isPending) return;
     setError(undefined);
     try {
-      const result = await createInvite.mutateAsync({
-        email: email.trim() || undefined,
-        role,
-      });
+      const submitInvite = createInvite.mutateAsync as (
+        input: Phase5CreateWorkspaceInviteInput,
+      ) => Promise<CreateWorkspaceInviteResponse>;
+      const result = mode === "link"
+        ? await submitInvite({ role, maxUses, expiresInDays })
+        : await createInvite.mutateAsync({ email: email.trim() || undefined, role });
       setCreated(result);
       onCreated(result);
     } catch (cause) {
@@ -409,22 +453,40 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
           {error && error.field !== "email" && error.field !== "role" && (
             <Callout tone="warning" role="alert">{error.message}</Callout>
           )}
-          <Field label={t("inviteEmailLabel")} error={error?.field === "email" ? error.message : undefined}>
-            {props => (
-              <Input
-                {...props}
-                type="email"
-                autoFocus
-                disabled={createInvite.isPending}
-                placeholder={t("inviteEmailPlaceholder")}
-                value={email}
-                onChange={event => {
-                  setEmail(event.currentTarget.value);
-                  setError(undefined);
-                }}
-              />
-            )}
-          </Field>
+          <div className="grid gap-1.5">
+            <span className="text-caption font-medium text-muted">{t("inviteModeLabel")}</span>
+            <SegmentedControl
+              label={t("inviteModeLabel")}
+              size="sm"
+              value={mode}
+              onChange={next => {
+                setMode(next);
+                setError(undefined);
+              }}
+              options={[
+                { value: "email", label: t("inviteModeEmail"), disabled: createInvite.isPending },
+                { value: "link", label: t("inviteModeShareLink"), disabled: createInvite.isPending },
+              ]}
+            />
+          </div>
+          {mode === "email" && (
+            <Field label={t("inviteEmailLabel")} error={error?.field === "email" ? error.message : undefined}>
+              {props => (
+                <Input
+                  {...props}
+                  type="email"
+                  autoFocus
+                  disabled={createInvite.isPending}
+                  placeholder={t("inviteEmailPlaceholder")}
+                  value={email}
+                  onChange={event => {
+                    setEmail(event.currentTarget.value);
+                    setError(undefined);
+                  }}
+                />
+              )}
+            </Field>
+          )}
           <Field label={t("inviteRoleLabel")} error={error?.field === "role" ? error.message : undefined}>
             {props => (
               <Select
@@ -441,6 +503,48 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
               </Select>
             )}
           </Field>
+          {mode === "link" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t("inviteMaxUsesLabel")}>
+                {props => (
+                  <Select
+                    {...props}
+                    disabled={createInvite.isPending}
+                    value={String(maxUses)}
+                    onChange={event => {
+                      setMaxUses(Number(event.currentTarget.value));
+                      setError(undefined);
+                    }}
+                  >
+                    <option value="1">{t("inviteMaxUsesSingle")}</option>
+                    <option value="5">{t("inviteMaxUsesCount", { count: 5 })}</option>
+                    <option value="10">{t("inviteMaxUsesCount", { count: 10 })}</option>
+                    <option value="25">{t("inviteMaxUsesCount", { count: 25 })}</option>
+                    <option value="100">{t("inviteMaxUsesCount", { count: 100 })}</option>
+                    <option value="0">{t("inviteMaxUsesUnlimited")}</option>
+                  </Select>
+                )}
+              </Field>
+              <Field label={t("inviteExpiresInLabel")}>
+                {props => (
+                  <Select
+                    {...props}
+                    disabled={createInvite.isPending}
+                    value={String(expiresInDays)}
+                    onChange={event => {
+                      setExpiresInDays(Number(event.currentTarget.value));
+                      setError(undefined);
+                    }}
+                  >
+                    <option value="1">{t("inviteExpiresOneDay")}</option>
+                    <option value="7">{t("inviteExpiresDays", { days: 7 })}</option>
+                    <option value="14">{t("inviteExpiresDays", { days: 14 })}</option>
+                    <option value="30">{t("inviteExpiresDays", { days: 30 })}</option>
+                  </Select>
+                )}
+              </Field>
+            </div>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={createInvite.isPending} onClick={onClose}>{t("cancel")}</Button>
             <Button type="submit" loading={createInvite.isPending}>{t("inviteCreateSubmit")}</Button>

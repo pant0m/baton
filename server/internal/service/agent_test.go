@@ -91,8 +91,16 @@ func TestAgentEnvironmentMergeAndRuntimeWorkspace(t *testing.T) {
 	}
 	stored, err := q.GetAgent(t.Context(), db.GetAgentParams{WorkspaceID: f.ws, ID: agent.ID})
 	var env map[string]string
-	if err != nil || json.Unmarshal(stored.EnvVars, &env) != nil || !maps.Equal(env, map[string]string{"B": "new", "C": "keep", "D": ""}) {
-		t.Fatal("stored environment did not merge patch")
+	if err != nil || json.Unmarshal(stored.EnvVars, &env) != nil || !maps.Equal(env, map[string]string{
+		"B": service.SecretPlaceholderV1,
+		"C": service.SecretPlaceholderV1,
+		"D": service.SecretPlaceholderV1,
+	}) {
+		t.Fatalf("stored environment did not merge patch placeholders: %+v, %v", env, err)
+	}
+	secrets, err := q.ListAgentSecrets(t.Context(), db.ListAgentSecretsParams{WorkspaceID: f.ws, AgentID: agent.ID})
+	if err != nil || len(secrets) != 3 || secrets[0].EnvKey != "B" || secrets[1].EnvKey != "C" || secrets[2].EnvKey != "D" {
+		t.Fatalf("stored encrypted agent_secrets = %+v, %v", secrets, err)
 	}
 
 	tooMany := make(map[string]*string)

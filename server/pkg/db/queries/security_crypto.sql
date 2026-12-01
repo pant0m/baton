@@ -1,0 +1,81 @@
+-- name: GetActiveWorkspaceDEK :one
+SELECT * FROM data_encryption_keys
+WHERE workspace_id = @workspace_id AND status = 'active'
+LIMIT 1;
+
+-- name: ListWorkspaceDEKs :many
+SELECT * FROM data_encryption_keys
+WHERE workspace_id = @workspace_id
+ORDER BY key_version DESC;
+
+-- name: ListWorkspaceDEKsForUpdate :many
+SELECT * FROM data_encryption_keys
+WHERE workspace_id = @workspace_id
+ORDER BY key_version ASC
+FOR UPDATE;
+
+-- name: CreateWorkspaceDEK :one
+INSERT INTO data_encryption_keys (
+    workspace_id, key_version, wrapped_dek, status, created_at
+) VALUES (
+    @workspace_id, @key_version, @wrapped_dek, @status, @created_at
+)
+RETURNING *;
+
+-- name: RetireWorkspaceActiveDEK :exec
+UPDATE data_encryption_keys
+SET status = 'retired', rotated_at = @rotated_at
+WHERE workspace_id = @workspace_id AND status = 'active';
+
+-- name: CountWorkspaceEncryptedSecrets :one
+SELECT count(*)::bigint
+FROM agent_secrets
+WHERE workspace_id = @workspace_id;
+
+-- name: UpsertAgentSecret :one
+INSERT INTO agent_secrets (
+    workspace_id, agent_id, env_key, key_version, ciphertext, nonce, created_at, updated_at
+) VALUES (
+    @workspace_id, @agent_id, @env_key, @key_version, @ciphertext, @nonce, @now, @now
+)
+ON CONFLICT (agent_id, env_key) DO UPDATE SET
+    key_version = excluded.key_version,
+    ciphertext = excluded.ciphertext,
+    nonce = excluded.nonce,
+    updated_at = excluded.updated_at
+RETURNING *;
+
+-- name: DeleteAgentSecret :exec
+DELETE FROM agent_secrets
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND env_key = @env_key;
+
+-- name: ListAgentSecrets :many
+SELECT * FROM agent_secrets
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id
+ORDER BY env_key ASC;
+
+-- name: ListWorkspaceAgentSecretsForUpdate :many
+SELECT * FROM agent_secrets
+WHERE workspace_id = @workspace_id
+ORDER BY agent_id ASC, env_key ASC
+FOR UPDATE;
+
+-- name: UpdateAgentSecretCiphertext :exec
+UPDATE agent_secrets
+SET key_version = @key_version,
+    ciphertext = @ciphertext,
+    nonce = @nonce,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: LockWorkspaceAgentsForSecretSweep :many
+SELECT id, env_vars
+FROM agents
+WHERE workspace_id = @workspace_id
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: UpdateAgentEnvVarsPlaceholder :exec
+UPDATE agents
+SET env_vars = @env_vars, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id;

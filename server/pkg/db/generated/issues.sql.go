@@ -806,29 +806,46 @@ WITH entries AS (
         (CASE WHEN $1::text = 'priority' THEN i.position ELSE 0 END)::double precision AS sort_position
     FROM issues i
     WHERE i.workspace_id = $3
-        AND ($4::uuid IS NULL OR i.project_id = $4)
-        AND (NOT $5::boolean OR i.project_id IS NULL)
-        AND (COALESCE(cardinality($6::text[]), 0) = 0 OR i.status_key = ANY($6::text[]))
-        AND ($7::uuid IS NULL OR (i.assignee_type = $8::text AND i.assignee_id = $7))
-        AND (NOT $9::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
-        AND ($10::text = '' OR i.priority = $10::text)
-        AND ($11::text = '' OR i.issue_type_key = $11::text)
-        AND ($12::uuid IS NULL OR i.parent_id = $12)
-        AND (CASE WHEN $13::int > 0 THEN i.number = $13
-                  ELSE $14::text = '' OR i.title ILIKE $14::text END)
-        AND ($15::uuid IS NULL OR (i.creator_type = $16::text AND i.creator_id = $15))
-        AND ($17::uuid IS NULL OR EXISTS (
+        AND (
+            NOT $4::boolean
+            OR i.project_id IS NULL
+            OR EXISTS (
+                SELECT 1 FROM projects p
+                WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                    AND (
+                        p.visibility = 'workspace'
+                        OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                        OR EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                        )
+                    )
+            )
+        )
+        AND ($6::uuid IS NULL OR i.project_id = $6)
+        AND (NOT $7::boolean OR i.project_id IS NULL)
+        AND (COALESCE(cardinality($8::text[]), 0) = 0 OR i.status_key = ANY($8::text[]))
+        AND ($9::uuid IS NULL OR (i.assignee_type = $10::text AND i.assignee_id = $9))
+        AND (NOT $11::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
+        AND ($12::text = '' OR i.priority = $12::text)
+        AND ($13::text = '' OR i.issue_type_key = $13::text)
+        AND ($14::uuid IS NULL OR i.parent_id = $14)
+        AND (CASE WHEN $15::int > 0 THEN i.number = $15
+                  ELSE $16::text = '' OR i.title ILIKE $16::text END)
+        AND ($17::uuid IS NULL OR (i.creator_type = $18::text AND i.creator_id = $17))
+        AND ($19::uuid IS NULL OR EXISTS (
             SELECT 1 FROM issue_labels il
-            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $17
+            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = $19
         ))
-        AND ($18::timestamptz IS NULL OR i.created_at >= $18::timestamptz)
-        AND ($19::timestamptz IS NULL OR i.updated_at >= $19::timestamptz)
+        AND ($20::timestamptz IS NULL OR i.created_at >= $20::timestamptz)
+        AND ($21::timestamptz IS NULL OR i.updated_at >= $21::timestamptz)
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $20::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($21::double precision, $22::bigint, $23::double precision, $24::uuid)
+    WHERE NOT $22::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($23::double precision, $24::bigint, $25::double precision, $26::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $25
+    LIMIT $27
 )
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
@@ -842,6 +859,8 @@ type ListIssuesParams struct {
 	SortKey         string             `json:"sort_key"`
 	Direction       int32              `json:"direction"`
 	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	FilterViewer    bool               `json:"filter_viewer"`
+	ViewerUserID    uuid.UUID          `json:"viewer_user_id"`
 	ProjectID       pgtype.UUID        `json:"project_id"`
 	WithoutProject  bool               `json:"without_project"`
 	StatusKeys      []string           `json:"status_keys"`
@@ -880,6 +899,8 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.SortKey,
 		arg.Direction,
 		arg.WorkspaceID,
+		arg.FilterViewer,
+		arg.ViewerUserID,
 		arg.ProjectID,
 		arg.WithoutProject,
 		arg.StatusKeys,

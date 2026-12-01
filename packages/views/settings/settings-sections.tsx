@@ -20,6 +20,7 @@ import { NotificationsSettingsPage } from "./notifications-settings-page";
 import { PluginsSettingsPage } from "./plugins-settings-page";
 import { ProfileSettingsPage } from "./profile-settings-page";
 import { QuickActionsSettingsPage } from "./quick-actions-settings-page";
+import { SecuritySettingsPage } from "./security-settings-page";
 import { StatusesPage } from "./statuses-page";
 import { TokensPage } from "./tokens-page";
 import { UsagePage } from "./usage-page";
@@ -83,8 +84,18 @@ function IssueTypesIcon() {
   );
 }
 
+function ShieldLockIcon() {
+  return (
+    <Icon>
+      <path d="M12 3 5 6v5.5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6l-7-3Z" />
+      <rect x="9.5" y="11" width="5" height="4" rx="1" />
+      <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
+    </Icon>
+  );
+}
+
 export type SettingsSectionKey =
-  | "general" | "members" | "statuses" | "labels" | "issueTypes" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
+  | "general" | "members" | "security" | "statuses" | "labels" | "issueTypes" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
   | "desktop" | "profile" | "notifications" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -114,6 +125,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "members", group: "workspace", href: paths.settingsMembers, labelKey: "settingsNavMembers", icon: TeamIcon,
     keywords: `members team invites roles ${t("settingsMembersKeywords")} ${settingsKeywords}`, render: () => <MembersSettingsPage />,
+  },
+  {
+    key: "security",
+    group: "workspace",
+    href: (slug: string) => `/${slug}/settings/security`,
+    labelKey: "settingsSecurity",
+    icon: ShieldLockIcon,
+    keywords: `security encryption dek kms key rotation secrets redaction ${t("settingsSecurityKeywords")} ${settingsKeywords}`,
+    render: () => <SecuritySettingsPage />,
   },
   {
     key: "statuses", group: "workspace", href: paths.settingsStatuses, labelKey: "statuses", icon: StatusListIcon,

@@ -3,7 +3,9 @@ import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead, refreshProjectIssues, removeUnobservedQueries } from "../issues/cache";
 import { workKeys } from "../workspace/work-keys";
 import type { AddProjectResourceInput, UpdateProjectResourceInput } from "./resource-schema";
-import type { CreateProjectInput, Project, ProjectList, UpdateProjectInput, UpdateProjectWorkflowInput } from "./schema";
+import type {
+  AddProjectMemberInput, CreateProjectInput, Project, ProjectList, UpdateProjectInput, UpdateProjectWorkflowInput,
+} from "./schema";
 
 function useProjectWrite<TInput>(
   wsId: string, mutationFn: (input: TInput) => Promise<Project>,
@@ -54,6 +56,7 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
       removeUnobservedQueries(client, detail);
       await client.cancelQueries({ ...detail, type: "inactive" });
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
+      client.removeQueries({ queryKey: workKeys.projectMembers(wsId, id), exact: true });
       await Promise.all([
         invalidateWithFreshRead(client, detail, { shouldRestart: query => query.isActive() }),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
@@ -89,3 +92,45 @@ export function useRemoveProjectResourceMutation(api: ApiClient, wsId: string) {
   return useResourceMutation(wsId, ({ projectId, resourceId }: { projectId: string; resourceId: string }) =>
     api.removeProjectResource(projectId, resourceId));
 }
+
+export type AddProjectMemberVariables =
+  | { projectId: string; userId: string; role?: string }
+  | { projectId: string; input: AddProjectMemberInput };
+
+export function useAddProjectMemberMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: AddProjectMemberVariables) => {
+      const input: AddProjectMemberInput = "input" in variables
+        ? variables.input
+        : { userId: variables.userId, ...(variables.role !== undefined ? { role: variables.role } : {}) };
+      return api.addProjectMember(variables.projectId, input, { workspaceId: wsId });
+    },
+    onSuccess: async (_, { projectId }) => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.projectMembers(wsId, projectId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.project(wsId, projectId), exact: true }),
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+      ]);
+    },
+  });
+}
+
+export const useAddProjectMember = useAddProjectMemberMutation;
+
+export function useRemoveProjectMemberMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ projectId, userId }: { projectId: string; userId: string }) =>
+      api.removeProjectMember(projectId, userId, { workspaceId: wsId }),
+    onSuccess: async (_, { projectId }) => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.projectMembers(wsId, projectId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.project(wsId, projectId), exact: true }),
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+      ]);
+    },
+  });
+}
+
+export const useRemoveProjectMember = useRemoveProjectMemberMutation;

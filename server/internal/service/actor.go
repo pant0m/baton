@@ -12,6 +12,11 @@ type Actor struct {
 	ID   uuid.UUID `json:"id"`
 }
 
+type Viewer struct {
+	UserID uuid.UUID
+	Role   string
+}
+
 type RunPrincipal struct {
 	RunID, AgentID, IssueID, ChatID, WorkspaceID, SquadID uuid.UUID
 	Scope                                                 string
@@ -23,7 +28,17 @@ type RunPrincipal struct {
 }
 
 type actorContextKey struct{}
+type viewerContextKey struct{}
 type runPrincipalContextKey struct{}
+
+func WithViewer(ctx context.Context, userID uuid.UUID, role string) context.Context {
+	return context.WithValue(ctx, viewerContextKey{}, Viewer{UserID: userID, Role: role})
+}
+
+func ViewerFromContext(ctx context.Context) (Viewer, bool) {
+	viewer, ok := ctx.Value(viewerContextKey{}).(Viewer)
+	return viewer, ok && viewer.UserID != uuid.Nil
+}
 
 type runAuthentication struct {
 	principal RunPrincipal

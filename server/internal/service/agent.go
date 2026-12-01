@@ -205,12 +205,20 @@ type AgentService struct {
 	pool            *pgxpool.Pool
 	queries         *db.Queries
 	now             func() time.Time
+	masterKey       []byte
 	OnAgentArchived []AgentArchivedHook
 	Runs            *RunService
 }
 
 func NewAgentService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *AgentService {
 	return &AgentService{pool: pool, queries: queries, now: now, Runs: NewRunService(pool, queries, now)}
+}
+
+func (s *AgentService) SetMasterKey(secret []byte) {
+	s.masterKey = slices.Clone(secret)
+	if s.Runs != nil {
+		s.Runs.SetMasterKey(secret)
+	}
 }
 
 func agentResponse(row db.Agent) (AgentResponse, error) {
@@ -329,6 +337,11 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if len(in.EnvVars) > 0 {
+			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
+			}
+		}
 		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
@@ -351,6 +364,9 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
+		}
+		if err := syncAgentSecretsTx(ctx, q, wsID, row.ID, in.EnvVars, s.masterKey, now); err != nil {
+			return db.Agent{}, err
 		}
 		if in.FallbackRoutes != nil {
 			encoded, err := json.Marshal(*in.FallbackRoutes)
@@ -405,6 +421,11 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if len(in.EnvVars) > 0 {
+			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
+			}
+		}
 		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
@@ -434,6 +455,9 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		})
 		if err != nil {
 			return row, agentWriteError("update agent", err)
+		}
+		if err := syncAgentSecretsTx(ctx, q, wsID, id, in.EnvVars, s.masterKey, now); err != nil {
+			return db.Agent{}, err
 		}
 		if in.FallbackRoutes != nil {
 			encoded, err := json.Marshal(*in.FallbackRoutes)
@@ -733,7 +757,7 @@ func applyAgentInput(row *db.Agent, in AgentInput) error {
 			if value == nil {
 				delete(env, key)
 			} else {
-				env[key] = *value
+				env[key] = SecretPlaceholderV1
 			}
 		}
 		if len(env) > 64 {

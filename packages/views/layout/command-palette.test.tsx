@@ -80,7 +80,7 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const dialog = await openWithShortcut();
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
-    t("settingsGeneral"), t("settingsNavMembers"), t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows"), t("settingsCode"), t("mcpSettings"),
+    t("settingsGeneral"), t("settingsNavMembers"), t("settingsSecurity"), t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows"), t("settingsCode"), t("mcpSettings"),
     t("settingsPlugins"), t("settingsQuickActions"), t("settingsAutopilots"),
     t("settingsWebhooks"), t("usage"), t("settingsProfile"), t("settingsNotifications"), t("tokens"), t("appearance"),
   ]);
@@ -92,6 +92,7 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   expect(selected()?.textContent).toBe(t("appearance"));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected()?.textContent).toBe(t("settingsGeneral"));
+  fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });

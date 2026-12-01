@@ -56,7 +56,8 @@ test("project schema maps fields and handles unfamiliar status, priority and lea
   expect(ProjectSchema.parse({ ...project, status: "future", priority: "future", lead: { type: "future", id: "lead" } })).toEqual({
     id: "project", name: "Baton", icon: "", description: "", status: "unknown", priority: "unknown",
     lead: { type: "unknown", id: "lead" }, startDate: "2026-11-27", targetDate: null, workflowId: "workflow",
-    usesDefault: true, creator: user, createdAt: time, updatedAt: time, progress: project.progress,
+    usesDefault: true, visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
+    progress: project.progress,
   });
 });
 

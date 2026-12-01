@@ -125,6 +125,18 @@ type AgentPrivateMcpServer struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+type AgentSecret struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	EnvKey      string    `json:"env_key"`
+	KeyVersion  int32     `json:"key_version"`
+	Ciphertext  string    `json:"ciphertext"`
+	Nonce       string    `json:"nonce"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
 type AgentSkill struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
@@ -273,6 +285,16 @@ type DaemonSetupToken struct {
 	ExpiresAt   time.Time          `json:"expires_at"`
 	UsedAt      pgtype.Timestamptz `json:"used_at"`
 	CreatedAt   time.Time          `json:"created_at"`
+}
+
+type DataEncryptionKey struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	KeyVersion  int32              `json:"key_version"`
+	WrappedDek  string             `json:"wrapped_dek"`
+	Status      string             `json:"status"`
+	CreatedAt   time.Time          `json:"created_at"`
+	RotatedAt   pgtype.Timestamptz `json:"rotated_at"`
 }
 
 type Doc struct {
@@ -727,6 +749,16 @@ type Project struct {
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
 	UpdatedAt   time.Time   `json:"updated_at"`
+	Visibility  string      `json:"visibility"`
+}
+
+type ProjectMember struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Role        string    `json:"role"`
+	AddedBy     uuid.UUID `json:"added_by"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type ProjectResource struct {
@@ -919,6 +951,20 @@ type Runtime struct {
 	Capabilities     []byte    `json:"capabilities"`
 }
 
+type RuntimeModelPricing struct {
+	ID              uuid.UUID `json:"id"`
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	Provider        string    `json:"provider"`
+	Model           string    `json:"model"`
+	InputPer1m      float64   `json:"input_per_1m"`
+	OutputPer1m     float64   `json:"output_per_1m"`
+	CacheReadPer1m  float64   `json:"cache_read_per_1m"`
+	CacheWritePer1m float64   `json:"cache_write_per_1m"`
+	UpdatedBy       uuid.UUID `json:"updated_by"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
 type RuntimeProfile struct {
 	ID             uuid.UUID `json:"id"`
 	WorkspaceID    uuid.UUID `json:"workspace_id"`
@@ -934,6 +980,17 @@ type RuntimeProfile struct {
 	Enabled        bool      `json:"enabled"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type RuntimeRateLimit struct {
+	ID             uuid.UUID          `json:"id"`
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	RuntimeID      uuid.UUID          `json:"runtime_id"`
+	WindowKind     string             `json:"window_kind"`
+	UtilizationPct float64            `json:"utilization_pct"`
+	ResetsAt       pgtype.Timestamptz `json:"resets_at"`
+	Detail         string             `json:"detail"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 type Skill struct {
@@ -1099,6 +1156,8 @@ type WorkspaceInvite struct {
 	AcceptedAt  pgtype.Timestamptz `json:"accepted_at"`
 	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt   time.Time          `json:"created_at"`
+	MaxUses     pgtype.Int4        `json:"max_uses"`
+	UseCount    int32              `json:"use_count"`
 }
 
 type WorkspaceUsageBudget struct {

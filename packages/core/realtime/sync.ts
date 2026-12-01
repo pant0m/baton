@@ -189,8 +189,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "project:updated": {
         if (type === "project:updated") include(workPrefixes.issueReviews(wsId), false);
         const parsed = ProjectSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.project(wsId, parsed.data.id));
-        else include(workPrefixes.project(wsId), false);
+        if (parsed.success) {
+          include(workKeys.project(wsId, parsed.data.id));
+          include(workKeys.projectMembers(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.project(wsId), false);
+          include(workPrefixes.projectMembers(wsId), false);
+        }
         include(workKeys.projects(wsId));
         include(workKeys.workspaceRepositories(wsId));
         include(workKeys.pins(wsId));

@@ -97,3 +97,13 @@ export const issueCommentReactionsPath = (issueId: string, commentId: string) =>
 export const issueWakeupsPath = (issueId: string) => `${issuePath(issueId)}/wakeups`;
 export const chatWakeupsPath = (chatId: string) => `${chatPath(chatId)}/wakeups`;
 export const wakeupPath = (id: string) => `/api/wakeups/${encodeURIComponent(id)}`;
+export const dashboardSummary = "/api/dashboard/summary";
+export const runtimeMetrics = (id: string) => `/api/runtimes/${encodeURIComponent(id)}/metrics`;
+export const runtimeRateLimits = (id: string) => `/api/runtimes/${encodeURIComponent(id)}/rate-limits`;
+export const usageModelPricing = "/api/usage/model-pricing";
+export const usageModelPricingById = (id: string) => `/api/usage/model-pricing/${encodeURIComponent(id)}`;
+export const securityEncryption = "/api/security/encryption";
+export const securityRotateDek = "/api/security/rotate-dek";
+export const projectMembers = (id: string) => `/api/projects/${encodeURIComponent(id)}/members`;
+export const projectMember = (id: string, userId: string) =>
+  `/api/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`;

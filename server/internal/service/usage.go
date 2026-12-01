@@ -2,8 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +18,17 @@ import (
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
+
+var ErrModelPricingNotFound = errors.New("model pricing override not found")
+
+type UpsertModelPricingInput struct {
+	Provider        string  `json:"provider"`
+	Model           string  `json:"model"`
+	InputPer1M      float64 `json:"input_per_1m"`
+	OutputPer1M     float64 `json:"output_per_1m"`
+	CacheReadPer1M  float64 `json:"cache_read_per_1m"`
+	CacheWritePer1M float64 `json:"cache_write_per_1m"`
+}
 
 const (
 	UsageRange7d      = "7d"
@@ -243,4 +259,83 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 		})
 	}
 	return out, nil
+}
+
+func validateModelPricingTokenField(raw, field string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" || !utf8.ValidString(v) || utf8.RuneCountInString(v) > 128 || strings.ContainsFunc(v, unicode.IsControl) {
+		return "", ErrValidation{Field: field, Message: field + " must be 1 to 128 characters without control characters"}
+	}
+	return v, nil
+}
+
+func validateModelPricingRate(v float64, field string) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 10000 {
+		return ErrValidation{Field: field, Message: field + " must be a finite number between 0 and 10000"}
+	}
+	return nil
+}
+
+func (s *UsageService) ListModelPricing(ctx context.Context, wsID uuid.UUID) ([]db.RuntimeModelPricing, error) {
+	rows, err := s.queries.ListRuntimeModelPricing(ctx, wsID)
+	if err != nil {
+		return nil, fmt.Errorf("list runtime model pricing: %w", err)
+	}
+	if rows == nil {
+		rows = []db.RuntimeModelPricing{}
+	}
+	return rows, nil
+}
+
+func (s *UsageService) UpsertModelPricing(ctx context.Context, wsID, updatedBy uuid.UUID, in UpsertModelPricingInput) (db.RuntimeModelPricing, error) {
+	provider, err := validateModelPricingTokenField(in.Provider, "provider")
+	if err != nil {
+		return db.RuntimeModelPricing{}, err
+	}
+	model, err := validateModelPricingTokenField(in.Model, "model")
+	if err != nil {
+		return db.RuntimeModelPricing{}, err
+	}
+	for _, check := range []struct {
+		v     float64
+		field string
+	}{
+		{in.InputPer1M, "input_per_1m"},
+		{in.OutputPer1M, "output_per_1m"},
+		{in.CacheReadPer1M, "cache_read_per_1m"},
+		{in.CacheWritePer1M, "cache_write_per_1m"},
+	} {
+		if err := validateModelPricingRate(check.v, check.field); err != nil {
+			return db.RuntimeModelPricing{}, err
+		}
+	}
+	row, err := s.queries.UpsertRuntimeModelPricing(ctx, db.UpsertRuntimeModelPricingParams{
+		WorkspaceID:     wsID,
+		Provider:        provider,
+		Model:           model,
+		InputPer1m:      in.InputPer1M,
+		OutputPer1m:     in.OutputPer1M,
+		CacheReadPer1m:  in.CacheReadPer1M,
+		CacheWritePer1m: in.CacheWritePer1M,
+		UpdatedBy:       updatedBy,
+		Now:             s.now(),
+	})
+	if err != nil {
+		return db.RuntimeModelPricing{}, fmt.Errorf("upsert runtime model pricing: %w", err)
+	}
+	return row, nil
+}
+
+func (s *UsageService) DeleteModelPricing(ctx context.Context, wsID, id uuid.UUID) error {
+	deleted, err := s.queries.DeleteRuntimeModelPricing(ctx, db.DeleteRuntimeModelPricingParams{
+		WorkspaceID: wsID,
+		ID:          id,
+	})
+	if err != nil {
+		return fmt.Errorf("delete runtime model pricing: %w", err)
+	}
+	if deleted == 0 {
+		return ErrModelPricingNotFound
+	}
+	return nil
 }

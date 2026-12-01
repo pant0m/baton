@@ -77,6 +77,15 @@ func Int4(n int32) pgtype.Int4 {
 	return pgtype.Int4{Int32: n, Valid: true}
 }
 
+// PtrInt4 returns a copy of v, or nil when v is NULL.
+func PtrInt4(v pgtype.Int4) *int32 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int32
+	return &n
+}
+
 // Int8 returns n as a non-NULL int8.
 func Int8(n int64) pgtype.Int8 {
 	return pgtype.Int8{Int64: n, Valid: true}

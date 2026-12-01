@@ -79,8 +79,10 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	if !utf8.ValidString(in.Query) || strings.ContainsRune(in.Query, 0) {
 		return nil, nil, ErrValidation{Field: "q", Message: "query must be valid text without null characters"}
 	}
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 	params := db.ListIssuesParams{
-		WorkspaceID: wsID, ProjectID: in.ProjectID, WithoutProject: in.WithoutProject,
+		WorkspaceID: wsID, FilterViewer: filterViewer, ViewerUserID: viewerUserID,
+		ProjectID: in.ProjectID, WithoutProject: in.WithoutProject,
 		StatusKeys: in.StatusKeys, AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
 		Priority: in.Priority, TypeKey: in.TypeKey, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
 		CreatorType: in.CreatorType, CreatorID: in.CreatorID, LabelID: in.LabelID,

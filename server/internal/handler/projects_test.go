@@ -655,7 +655,7 @@ func TestWorkflowUsedByProjectCannotBeDeleted(t *testing.T) {
 func TestProjectResponseShape(t *testing.T) {
 	f := newProjectFixture(t)
 	_, fields := f.create(t, `{"name":"A"}`)
-	assertWorkflowKeys(t, fields, "id", "name", "icon", "description", "status", "priority", "lead",
+	assertWorkflowKeys(t, fields, "id", "name", "icon", "description", "status", "priority", "visibility", "member_count", "lead",
 		"start_date", "target_date", "workflow_id", "uses_default", "creator", "created_at", "updated_at", "progress")
 	for _, key := range []string{"lead", "start_date", "target_date"} {
 		if string(fields[key]) != "null" {

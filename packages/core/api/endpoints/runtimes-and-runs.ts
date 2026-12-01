@@ -1,19 +1,26 @@
 import { AgentWorkloadListSchema } from "../../agents/schema";
+import { DashboardSummarySchema } from "../../dashboard/schema";
 import {
   BrowseDirsResponseSchema, createRuntimeProfileBody, DaemonSetupTokenResponseSchema,
   DeleteRuntimeProfileResultSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
-  parseRuntimeProfileResponse, RuntimeListSchema, RuntimeModelListSchema, RuntimeProfileListSchema,
-  RuntimeProviderListSchema, updateRuntimeProfileBody,
+  parseRuntimeProfileResponse, RuntimeListSchema, RuntimeMetricsSchema, RuntimeModelListSchema,
+  RuntimeProfileListSchema, RuntimeProviderListSchema, RuntimeRateLimitListSchema, updateRuntimeProfileBody,
+  upsertRuntimeRateLimitsBody,
 } from "../../runtimes/schema";
 import {
   RunSchema, RunCompareSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema,
   FallbackRunInputResultSchema,
 } from "../../runs/schema";
-import { IssueUsageSchema, UsageBudgetSchema, UsageSummarySchema } from "../../usage/schema";
+import {
+  IssueUsageSchema, ModelPricingListSchema, parseModelPricingResponse, upsertModelPricingBody,
+  UsageBudgetSchema, UsageSummarySchema,
+} from "../../usage/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, withQuery } from "../request";
 import {
-  issuePath, runsPath, runPath, runtimesPath, agentsPath, runtimePath, runtimeProfilesPath, runtimeProfilePath,
+  agentsPath, dashboardSummary, issuePath, runPath, runsPath, runtimeMetrics, runtimePath,
+  runtimeProfilePath, runtimeProfilesPath, runtimeRateLimits, runtimesPath, usageModelPricing,
+  usageModelPricingById,
 } from "./paths";
 
 /** Runtimes, runs and their events, inputs, and usage, budgets, and agent workload. */
@@ -112,6 +119,27 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
         data => DeleteRuntimeProfileResultSchema.parse(data),
       );
     },
+    getDashboardSummary({ range, projectId } = {}, scope = {}) {
+      return request(
+        () => withQuery(dashboardSummary, { range, project_id: projectId || undefined }),
+        scope,
+        data => DashboardSummarySchema.parse(data),
+      );
+    },
+    getRuntimeMetrics(runtimeId, { days, scope: metricScope } = {}, scope = {}) {
+      return request(
+        () => withQuery(runtimeMetrics(runtimeId), { days, scope: metricScope }),
+        scope,
+        data => RuntimeMetricsSchema.parse(data),
+      );
+    },
+    upsertRuntimeRateLimits(runtimeId, input, scope = {}) {
+      return request(
+        () => runtimeRateLimits(runtimeId),
+        { ...scope, method: "PUT", body: upsertRuntimeRateLimitsBody(input) },
+        data => RuntimeRateLimitListSchema.parse(data),
+      );
+    },
     getUsageSummary({ range, scope }, options = {}) {
       return request(() => withQuery("/api/usage/summary", { range, scope }), options, data => UsageSummarySchema.parse(data));
     },
@@ -122,6 +150,19 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
       return request("/api/usage/budget", {
         ...scope, method: "PUT", body: { period, token_limit: tokenLimit, cost_usd_limit: costUsdLimit },
       }, data => UsageBudgetSchema.parse(data));
+    },
+    listModelPricing(scope = {}) {
+      return request(usageModelPricing, scope, data => ModelPricingListSchema.parse(data));
+    },
+    upsertModelPricing(input, scope = {}) {
+      return request(
+        usageModelPricing,
+        { ...scope, method: "PUT", body: upsertModelPricingBody(input) },
+        data => parseModelPricingResponse(data),
+      );
+    },
+    deleteModelPricing(id, scope = {}) {
+      return request(() => usageModelPricingById(id), { ...scope, method: "DELETE" });
     },
     getAgentWorkload(scope = {}) {
       return request(`${agentsPath}/workload`, scope, data => AgentWorkloadListSchema.parse(data));

@@ -264,6 +264,96 @@ export interface ListRuntimeProvidersInput {
   refresh?: boolean;
 }
 
+export const RuntimeMetricsScopeSchema = z.enum(["runtime", "machine"]);
+
+export const RUNTIME_RATE_LIMIT_WINDOW_KINDS = ["5h", "7d", "daily", "requests"] as const;
+export type RuntimeRateLimitWindowKind = (typeof RUNTIME_RATE_LIMIT_WINDOW_KINDS)[number];
+
+const nonnegInt = z.number().int().nonnegative().nullish().transform(value => value ?? 0);
+const nonnegNumber = z.number().nonnegative().nullish().transform(value => value ?? 0);
+const listOf = <T extends z.ZodType>(item: T) => z.array(item).nullish().transform(items => items ?? []);
+
+export const RuntimeDailyMetricSchema = z.object({
+  date: z.string(),
+  run_count: nonnegInt,
+  completed_runs: nonnegInt,
+  failed_runs: nonnegInt,
+  total_tokens: nonnegInt,
+  cost_usd: nonnegNumber,
+}).transform(row => ({
+  date: row.date,
+  runCount: row.run_count,
+  completedRuns: row.completed_runs,
+  failedRuns: row.failed_runs,
+  totalTokens: row.total_tokens,
+  costUsd: row.cost_usd,
+}));
+
+export const RuntimeRateLimitSchema = z.object({
+  id: z.string().nullish().transform(value => value ?? ""),
+  runtime_id: z.string(),
+  window_kind: z.string(),
+  utilization_pct: nonnegNumber,
+  resets_at: z.string().nullish().transform(value => value ?? null),
+  detail: z.string().nullish().transform(value => value ?? ""),
+  updated_at: z.string().nullish().transform(value => value ?? ""),
+}).transform(row => ({
+  id: row.id,
+  runtimeId: row.runtime_id,
+  windowKind: row.window_kind,
+  utilizationPct: row.utilization_pct,
+  resetsAt: row.resets_at,
+  detail: row.detail,
+  updatedAt: row.updated_at,
+}));
+
+export const RuntimeRateLimitListSchema = z.object({
+  rate_limits: listOf(RuntimeRateLimitSchema),
+}).transform(({ rate_limits }) => ({
+  rateLimits: rate_limits,
+}));
+
+export const RuntimeMetricsSchema = z.object({
+  runtime_id: z.string(),
+  machine_id: z.string().nullish().transform(value => value ?? ""),
+  days: z.number().int().positive().nullish().transform(value => value ?? 180),
+  daily: listOf(RuntimeDailyMetricSchema),
+  rate_limits: listOf(RuntimeRateLimitSchema),
+}).transform(row => ({
+  runtimeId: row.runtime_id,
+  machineId: row.machine_id,
+  days: row.days,
+  daily: row.daily,
+  rateLimits: row.rate_limits,
+}));
+
+export interface GetRuntimeMetricsInput {
+  days?: number;
+  scope?: RuntimeMetricsScope;
+}
+
+export interface RuntimeRateLimitWindowInput {
+  windowKind: string;
+  utilizationPct: number;
+  resetsAt?: string | null;
+  detail?: string;
+}
+
+export interface UpsertRuntimeRateLimitsInput {
+  windows: readonly RuntimeRateLimitWindowInput[];
+}
+
+export function upsertRuntimeRateLimitsBody(input: UpsertRuntimeRateLimitsInput) {
+  return {
+    windows: input.windows.map(window => ({
+      window_kind: window.windowKind,
+      utilization_pct: window.utilizationPct,
+      resets_at: window.resetsAt ?? null,
+      detail: window.detail ?? "",
+    })),
+  };
+}
+
 export type Runtime = z.infer<typeof RuntimeSchema>;
 export type RuntimeList = z.infer<typeof RuntimeListSchema>;
 export type BrowseDirsResponse = z.infer<typeof BrowseDirsResponseSchema>;
@@ -280,3 +370,8 @@ export type RuntimeProviderList = z.infer<typeof RuntimeProviderListSchema>;
 export type RuntimeProfile = z.infer<typeof RuntimeProfileSchema>;
 export type RuntimeProfileList = z.infer<typeof RuntimeProfileListSchema>;
 export type DeleteRuntimeProfileResult = z.infer<typeof DeleteRuntimeProfileResultSchema>;
+export type RuntimeMetricsScope = z.infer<typeof RuntimeMetricsScopeSchema>;
+export type RuntimeDailyMetric = z.infer<typeof RuntimeDailyMetricSchema>;
+export type RuntimeRateLimit = z.infer<typeof RuntimeRateLimitSchema>;
+export type RuntimeRateLimitList = z.infer<typeof RuntimeRateLimitListSchema>;
+export type RuntimeMetrics = z.infer<typeof RuntimeMetricsSchema>;

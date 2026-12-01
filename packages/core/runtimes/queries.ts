@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys } from "../workspace/work-keys";
+import type { GetRuntimeMetricsInput, RuntimeMetricsScope } from "./schema";
 
 export function runtimesQueryOptions(api: ApiClient, wsId: string) {
   return queryOptions({ queryKey: workKeys.runtimes(wsId), queryFn: ({ signal }) => api.listRuntimes({ workspaceId: wsId, signal }) });
@@ -43,5 +44,32 @@ export function runtimeProvidersQueryOptions(api: ApiClient, wsId: string, runti
     queryFn: () => api.listRuntimeProviders(runtimeId, {}, { workspaceId: wsId }),
     staleTime: 60_000,
     retry: false,
+  });
+}
+
+export function runtimeMetricsQueryOptions(
+  api: ApiClient,
+  wsId: string,
+  runtimeId: string,
+  input: GetRuntimeMetricsInput = {},
+) {
+  const days = input.days ?? 180;
+  const scope: RuntimeMetricsScope = input.scope ?? "runtime";
+  return queryOptions({
+    queryKey: workKeys.runtimeMetrics(wsId, runtimeId, days, scope),
+    queryFn: ({ signal }) => api.getRuntimeMetrics(runtimeId, { days, scope }, { workspaceId: wsId, signal }),
+  });
+}
+
+export function useRuntimeMetrics(
+  api: ApiClient,
+  wsId: string,
+  runtimeId: string,
+  input: GetRuntimeMetricsInput = {},
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    ...runtimeMetricsQueryOptions(api, wsId, runtimeId, input),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
   });
 }

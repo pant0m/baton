@@ -10,6 +10,7 @@ import {
   upsertMessagingChannelBody, WeixinQRPollSchema,
 } from "../../messaging-channels/schema";
 import { SearchWorkspaceResponseSchema } from "../../search/schema";
+import { parseEncryptionStatusResponse } from "../../security/schema";
 import {
   parseNotificationPreferencesResponse, updateNotificationPreferencesBody,
 } from "../../notifications/schema";
@@ -24,7 +25,8 @@ import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
 import {
   agentMessagingChannelPath, agentWeixinQRPath, agentWeixinQRSessionPath, messagingChannelPath, messagingChannelsPath,
-  notificationPreferencesPath, searchPath, webhookPath, webhooksPath, workspaceCodeSettingsPath, workspaceRepositoriesPath,
+  notificationPreferencesPath, searchPath, securityEncryption, securityRotateDek, webhookPath, webhooksPath,
+  workspaceCodeSettingsPath, workspaceRepositoriesPath,
 } from "./paths";
 
 const updateNameResponseSchema = MeSchema.pick({ user: true });
@@ -144,6 +146,20 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         workspaceRepositoriesPath,
         scope,
         (data) => WorkspaceRepositoryListSchema.parse(data),
+      );
+    },
+    getEncryptionStatus(scope = {}) {
+      return request(
+        securityEncryption,
+        scope,
+        (data) => parseEncryptionStatusResponse(data),
+      );
+    },
+    rotateWorkspaceDek(scope = {}) {
+      return request(
+        securityRotateDek,
+        { ...scope, method: "POST" },
+        (data) => parseEncryptionStatusResponse(data),
       );
     },
     listTokens(scope = {}) {
@@ -267,6 +283,7 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
             email: input.email ?? "",
             role: input.role,
             ...(input.expiresInDays !== undefined ? { expires_in_days: input.expiresInDays } : {}),
+            ...(input.maxUses !== undefined ? { max_uses: input.maxUses } : {}),
           },
         },
         (data) => CreateWorkspaceInviteResponseSchema.parse(data),

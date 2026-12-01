@@ -2,7 +2,7 @@
 
 import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
   useUpdateProjectMutation, workflowsQueryOptions, type Project, type Workflow } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon } from "@baton/ui";
+import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -16,6 +16,7 @@ import {
   ProjectDate, ProjectIcon, projectLeadLabel, projectPriorityLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
 } from "./project-display";
 import { ProjectForm } from "./project-form";
+import { getProjectVisibility, ProjectMembersDialog } from "./project-members-dialog";
 import { ResourcesPanel } from "./resources-panel";
 import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
 import { findMember } from "../shared/actor-directory";
@@ -73,7 +74,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
   const update = useUpdateProjectMutation(api, workspace.id);
-  const [dialog, setDialog] = useState<"edit" | "delete">();
+  const [dialog, setDialog] = useState<"edit" | "delete" | "members">();
   // Component state on purpose: the panel reopens on the next visit.
   const [detailsOpen, setDetailsOpen] = useState(true);
   const progressHeading = useId();
@@ -92,6 +93,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
       : workflows.data.workflows.find(workflow => workflow.id === project.workflowId)
     : undefined;
 
+  const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
+
   return (
     <>
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -100,6 +103,15 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             <ProjectIcon icon={project.icon} />
             <span className="min-w-0">{project.name}</span>
           </h1>
+          {isPrivate && (
+            <Badge tone="warning">
+              <Icon className="size-3 shrink-0">
+                <rect x="5" y="11" width="14" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </Icon>
+              <span>{t("projectVisibilityPrivateBadge")}</span>
+            </Badge>
+          )}
           {activeWorkflow && (
             <NavigationLink
               variant="title"
@@ -112,6 +124,9 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("members")}>
+            {t("projectManageAccess")}
+          </Button>
           <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
           {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
             onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
@@ -178,6 +193,20 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
         membersTruncated={members.data.truncated} canChangeLead={canChangeLead}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}
+      {dialog === "members" && members.data && (
+        <ProjectMembersDialog
+          project={project}
+          workspaceMembers={members.data.members}
+          canManage={canChangeLead}
+          updatingProject={update.isPending}
+          onUpdateVisibility={visibility =>
+            update.mutateAsync({
+              id: project.id,
+              input: { visibility } as unknown as Parameters<typeof update.mutateAsync>[0]["input"],
+            })}
+          onClose={close}
+        />
+      )}
       {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
         pending={deleting} error={remove.isError ? errorMessage(remove.error) : undefined}
         onClose={() => { remove.reset(); close(); }} onConfirm={onConfirmDelete}>

@@ -26,9 +26,10 @@ var (
 
 type RunService struct {
 	eventSource
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	now     func() time.Time
+	pool      *pgxpool.Pool
+	queries   *db.Queries
+	now       func() time.Time
+	masterKey []byte
 
 	TokenTTL            time.Duration
 	MaxClaimBundleBytes int
@@ -42,6 +43,14 @@ type RunService struct {
 
 func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RunService {
 	return &RunService{pool: pool, queries: queries, now: now, MaxClaimBundleBytes: protocol.MaxClaimBundleBytes}
+}
+
+func (s *RunService) SetMasterKey(secret []byte) {
+	if len(secret) == 0 {
+		s.masterKey = nil
+		return
+	}
+	s.masterKey = append([]byte(nil), secret...)
 }
 
 type RunChanged struct {

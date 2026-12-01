@@ -92,6 +92,11 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   autopilotRuns: ["ap-1"],
   workspaceSearch: ["auth", "all", 24],
   chatSuggestions: ["chat-1"],
+  dashboardSummary: ["30d", "project-1"],
+  runtimeMetrics: ["runtime-1", 180, "machine"],
+  modelPricing: [],
+  securityEncryption: [],
+  projectMembers: ["project-1"],
 };
 
 const buildKey = (name: keyof typeof workKeys, wsId = ws) =>
@@ -153,6 +158,11 @@ test("keys sit under their prefixes", () => {
   under(workKeys.autopilotRuns(ws, "ap-1"), workPrefixes.autopilotRuns(ws));
   under(workKeys.workspaceSearch(ws, "auth", "doc", 10), workPrefixes.workspaceSearch(ws));
   under(workKeys.chatSuggestions(ws, "chat-1"), workPrefixes.chatSuggestions(ws));
+  under(workKeys.dashboardSummary(ws, "7d", "project-1"), workPrefixes.dashboard(ws));
+  under(workKeys.runtimeMetrics(ws, "runtime-1", 182, "machine"), workPrefixes.runtimeMetrics(ws));
+  under(workKeys.modelPricing(ws), workPrefixes.modelPricing(ws));
+  under(workKeys.securityEncryption(ws), workPrefixes.securityEncryption(ws));
+  under(workKeys.projectMembers(ws, "project-1"), workPrefixes.projectMembers(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.
   expect(workPrefixes.issueSearch(ws)).not.toEqual(workPrefixes.issues(ws));
 });

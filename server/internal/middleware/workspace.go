@@ -60,6 +60,9 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 					return
 				}
 				ctx := context.WithValue(r.Context(), workspaceContextKey{}, workspaceScope{workspace: workspace})
+				if run.TriggerUserID != uuid.Nil {
+					ctx = service.WithViewer(ctx, run.TriggerUserID, run.TriggerUserRole)
+				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -80,6 +83,7 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 				httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 			default:
 				ctx := context.WithValue(r.Context(), workspaceContextKey{}, workspaceScope{workspace: workspace, member: member})
+				ctx = service.WithViewer(ctx, member.UserID, member.Role)
 				next.ServeHTTP(w, r.WithContext(ctx))
 			}
 		})

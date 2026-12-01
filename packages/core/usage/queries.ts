@@ -1,7 +1,8 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { workKeys } from "../workspace/work-keys";
-import type { UsageBudgetUpdateInput, UsageSummaryInput } from "./schema";
+import { invalidateWithFreshRead } from "../issues/cache";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
+import type { UpsertModelPricingInput, UsageBudgetUpdateInput, UsageSummaryInput } from "./schema";
 
 export function usageSummaryQueryOptions(api: ApiClient, wsId: string, { range, scope }: UsageSummaryInput) {
   return queryOptions({
@@ -36,5 +37,51 @@ export function issueUsageQueryOptions(api: ApiClient, wsId: string, issueRef: s
   return queryOptions({
     queryKey: workKeys.issueUsage(wsId, issueRef),
     queryFn: ({ signal }) => api.getIssueUsage(issueRef, { workspaceId: wsId, signal }),
+  });
+}
+
+export function modelPricingQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.modelPricing(wsId),
+    queryFn: ({ signal }) => api.listModelPricing({ workspaceId: wsId, signal }),
+  });
+}
+
+export function useModelPricing(api: ApiClient, wsId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...modelPricingQueryOptions(api, wsId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
+export function useUpsertModelPricingMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.modelPricing(wsId), "upsert"],
+    mutationFn: (input: UpsertModelPricingInput) => api.upsertModelPricing(input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.modelPricing(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.usage(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.dashboard(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimeMetrics(wsId) }),
+      ]);
+    },
+  });
+}
+
+export function useDeleteModelPricingMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.modelPricing(wsId), "delete"],
+    mutationFn: (id: string) => api.deleteModelPricing(id, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.modelPricing(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.usage(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.dashboard(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimeMetrics(wsId) }),
+      ]);
+    },
   });
 }

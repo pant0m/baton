@@ -132,6 +132,35 @@ export function refreshProjectResources(client: QueryClient, wsId: string, proje
   return refreshExactQuery(client, workKeys.projectResources(wsId, projectId));
 }
 
+export function refreshProjectMembers(client: QueryClient, wsId: string, projectId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.projectMembers(wsId, projectId), exact: true },
+    { queryKey: workKeys.project(wsId, projectId), exact: true },
+    { queryKey: workKeys.projects(wsId), exact: true },
+  ]);
+}
+
+export function refreshDashboard(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workPrefixes.dashboard(wsId) }]);
+}
+
+export function refreshRuntimeMetrics(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [{ queryKey: workPrefixes.runtimeMetrics(wsId) }]);
+}
+
+export function refreshModelPricing(client: QueryClient, wsId: string): Promise<void> {
+  return refreshQueries(client, [
+    { queryKey: workKeys.modelPricing(wsId), exact: true },
+    { queryKey: workPrefixes.usage(wsId) },
+    { queryKey: workPrefixes.dashboard(wsId) },
+    { queryKey: workPrefixes.runtimeMetrics(wsId) },
+  ]);
+}
+
+export function refreshEncryptionStatus(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.securityEncryption(wsId));
+}
+
 // Agents, skills, and MCP servers
 
 /**

@@ -137,6 +137,11 @@ func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref s
 	if err != nil {
 		return db.Issue{}, issueLookupError("load issue", err)
 	}
+	if run, isRun := RunPrincipalFrom(ctx); !isRun || run.IssueID != row.ID {
+		if err := ensureOptionalProjectIDVisible(ctx, q, workspace.ID, row.ProjectID, ErrIssueNotFound); err != nil {
+			return db.Issue{}, err
+		}
+	}
 	return row, nil
 }
 

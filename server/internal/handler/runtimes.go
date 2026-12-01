@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -61,4 +62,54 @@ func (h *Handler) deleteRuntime(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.internalError(w, "delete runtime", err)
 	}
+}
+
+func (h *Handler) getRuntimeMetrics(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRuntimeNotFound)
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "days", "scope")
+	if !ok {
+		return
+	}
+	var days int
+	if rawDays := values.Get("days"); rawDays != "" {
+		parsed, err := strconv.Atoi(rawDays)
+		if err != nil || parsed < 1 || parsed > 365 {
+			writeValidationError(w, "days", "days must be between 1 and 365")
+			return
+		}
+		days = parsed
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	metrics, err := h.runtimes.GetMetrics(r.Context(), ws.ID, id, days, values.Get("scope"))
+	if err != nil {
+		h.writeServiceError(w, "get runtime metrics", err, notFoundError(service.ErrRuntimeNotFound))
+		return
+	}
+	writeJSON(w, http.StatusOK, metrics)
+}
+
+func (h *Handler) updateRuntimeRateLimits(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRuntimeNotFound)
+	if !ok {
+		return
+	}
+	var in service.UpdateRuntimeRateLimitsInput
+	if !h.readCollaborationJSON(w, r, &in, 16<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	limits, err := h.runtimes.UpdateRateLimits(r.Context(), ws.ID, id, member.UserID, member.Role, in)
+	if err != nil {
+		h.writeServiceError(w, "update runtime rate limits", err,
+			notFoundError(service.ErrRuntimeNotFound),
+			forbiddenError(service.ErrRuntimeRateLimitForbidden),
+		)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		RateLimits []service.RuntimeRateLimitWindow `json:"rate_limits"`
+	}{RateLimits: limits})
 }

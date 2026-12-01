@@ -506,9 +506,11 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				}
 			}
 		}
-		if err := json.Unmarshal(agent.EnvVars, &out.Agent.EnvVars); err != nil {
-			return errors.New("decode execution agent environment")
+		resolvedEnv, err := resolveAgentEnvVarsTx(ctx, q, wsID, agent.ID, agent.EnvVars, s.masterKey)
+		if err != nil {
+			return err
 		}
+		out.Agent.EnvVars = resolvedEnv
 		if err := json.Unmarshal(agent.CustomArgs, &out.Agent.CustomArgs); err != nil {
 			return errors.New("decode execution agent arguments")
 		}

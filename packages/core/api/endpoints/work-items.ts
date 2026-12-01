@@ -12,7 +12,10 @@ import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
 import { IssueTypeListSchema, issueTypeBody, parseIssueTypeResponse } from "../../issue-types/schema";
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
-import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
+import {
+  addProjectMemberBody, parseProjectMemberResponse, projectBody, ProjectListSchema,
+  ProjectMemberListSchema, ProjectSchema, ProjectWorkflowPreviewSchema,
+} from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import {
   IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema,
@@ -37,6 +40,7 @@ import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
   statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
+  projectMembers, projectMember,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
   issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
@@ -145,6 +149,20 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     removeProjectResource(projectId, resourceId) {
       return request(() => `${resourcesPath(projectId)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" });
+    },
+    listProjectMembers(projectId, scope = {}) {
+      return request(() => projectMembers(projectId), scope, (data) => ProjectMemberListSchema.parse(data));
+    },
+    addProjectMember(projectId, input, scope = {}) {
+      const normalized = typeof input === "string" ? { userId: input } : input;
+      return request(
+        () => projectMembers(projectId),
+        { ...scope, method: "POST", body: addProjectMemberBody(normalized) },
+        (data) => parseProjectMemberResponse(data),
+      );
+    },
+    removeProjectMember(projectId, userId, scope = {}) {
+      return request(() => projectMember(projectId, userId), { ...scope, method: "DELETE" });
     },
     listIssues(input = {}, scope = {}) {
       return request(() => issueListPath(input), scope, (data) => IssueListSchema.parse(data));

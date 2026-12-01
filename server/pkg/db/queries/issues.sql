@@ -117,6 +117,23 @@ WITH entries AS (
         (CASE WHEN @sort_key::text = 'priority' THEN i.position ELSE 0 END)::double precision AS sort_position
     FROM issues i
     WHERE i.workspace_id = @workspace_id
+        AND (
+            NOT @filter_viewer::boolean
+            OR i.project_id IS NULL
+            OR EXISTS (
+                SELECT 1 FROM projects p
+                WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                    AND (
+                        p.visibility = 'workspace'
+                        OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                        OR EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        )
+                    )
+            )
+        )
         AND (sqlc.narg(project_id)::uuid IS NULL OR i.project_id = sqlc.narg(project_id))
         AND (NOT @without_project::boolean OR i.project_id IS NULL)
         AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))

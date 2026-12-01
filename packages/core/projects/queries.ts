@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { workKeys } from "../workspace/work-keys";
 
@@ -12,4 +12,18 @@ export function projectQueryOptions(api: ApiClient, wsId: string, id: string) {
 
 export function projectResourcesQueryOptions(api: ApiClient, wsId: string, projectId: string) {
   return queryOptions({ queryKey: workKeys.projectResources(wsId, projectId), queryFn: ({ signal }) => api.listProjectResources(projectId, { workspaceId: wsId, signal }) });
+}
+
+export function projectMembersQueryOptions(api: ApiClient, wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: workKeys.projectMembers(wsId, projectId),
+    queryFn: ({ signal }) => api.listProjectMembers(projectId, { workspaceId: wsId, signal }),
+  });
+}
+
+export function useProjectMembers(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...projectMembersQueryOptions(api, wsId, projectId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
 }

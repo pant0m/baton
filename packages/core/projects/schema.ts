@@ -2,6 +2,8 @@ import { z } from "zod";
 import { actorSchema, date, prioritySchema, statusUsageSchema, timestamp, withUnknown, type ActorInput, type Priority } from "../api/work-fields";
 import type { StatusRemap } from "../workflows/schema";
 
+export const ProjectVisibilitySchema = z.enum(["workspace", "private"]);
+
 const projectFields = z.object({
   id: z.string(),
   name: z.string(),
@@ -13,6 +15,8 @@ const projectFields = z.object({
   target_date: date,
   workflow_id: z.string(),
   uses_default: z.boolean(),
+  visibility: ProjectVisibilitySchema.nullish().transform(value => value ?? "workspace"),
+  member_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   creator: actorSchema,
   created_at: timestamp,
   updated_at: timestamp,
@@ -20,24 +24,74 @@ const projectFields = z.object({
 });
 
 function mapProject<T extends z.infer<typeof projectFields>>({
-  start_date, target_date, workflow_id, uses_default, created_at, updated_at, ...project
+  start_date, target_date, workflow_id, uses_default, member_count, created_at, updated_at, ...project
 }: T) {
   return {
     ...project, startDate: start_date, targetDate: target_date, workflowId: workflow_id, usesDefault: uses_default,
-    createdAt: created_at, updatedAt: updated_at,
+    memberCount: member_count, createdAt: created_at, updatedAt: updated_at,
   };
 }
 
-const projectListItemSchema = projectFields.transform(mapProject);
+export const ProjectListItemSchema = projectFields.transform(mapProject);
 export const ProjectSchema = projectFields.extend({ description: z.string() }).transform(mapProject);
-export const ProjectListSchema = z.object({ projects: z.array(projectListItemSchema) });
+export const ProjectListSchema = z.object({ projects: z.array(ProjectListItemSchema) });
 export const ProjectWorkflowPreviewSchema = z.object({ missing: z.array(statusUsageSchema) });
 
+export const ProjectMemberSchema = z.object({
+  project_id: z.string(),
+  user_id: z.string(),
+  role: z.string().nullish().transform(value => value ?? "member"),
+  name: z.string().nullish().transform(value => value ?? ""),
+  email: z.string().nullish().transform(value => value ?? ""),
+  avatar: z.string().nullish().transform(value => value ?? ""),
+  added_by: z.string().nullish().transform(value => value ?? null),
+  created_at: z.string().nullish().transform(value => value ?? ""),
+}).transform(row => ({
+  projectId: row.project_id,
+  userId: row.user_id,
+  role: row.role,
+  name: row.name,
+  email: row.email,
+  avatar: row.avatar,
+  addedBy: row.added_by,
+  createdAt: row.created_at,
+}));
+
+export const ProjectMemberListSchema = z.object({
+  members: z.array(ProjectMemberSchema).nullish().transform(items => items ?? []),
+});
+
+const ProjectMemberEnvelopeSchema = z.object({
+  member: ProjectMemberSchema,
+}).transform(({ member }) => member);
+
+export function parseProjectMemberResponse(data: unknown): ProjectMember {
+  const envelope = ProjectMemberEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return ProjectMemberSchema.parse(data);
+}
+
+export type ProjectVisibility = z.infer<typeof ProjectVisibilitySchema>;
 export type Project = z.infer<typeof ProjectSchema>;
-export type ProjectListItem = z.infer<typeof projectListItemSchema>;
+export type ProjectListItem = z.infer<typeof ProjectListItemSchema>;
 export type ProjectList = z.infer<typeof ProjectListSchema> & { truncated: boolean };
 export type ProjectStatus = Project["status"];
 export type ProjectWorkflowPreview = z.infer<typeof ProjectWorkflowPreviewSchema>;
+export type ProjectMember = z.infer<typeof ProjectMemberSchema>;
+export type ProjectMemberList = z.infer<typeof ProjectMemberListSchema>;
+
+export interface AddProjectMemberInput {
+  userId: string;
+  role?: string;
+}
+
+export function addProjectMemberBody(input: AddProjectMemberInput) {
+  return {
+    user_id: input.userId,
+    ...(input.role !== undefined ? { role: input.role } : {}),
+  };
+}
+
 export type UpdateProjectInput = {
   name?: string;
   icon?: string;
@@ -47,6 +101,7 @@ export type UpdateProjectInput = {
   lead?: ActorInput | null;
   startDate?: string | null;
   targetDate?: string | null;
+  visibility?: ProjectVisibility;
 };
 export type CreateProjectInput = UpdateProjectInput & { name: string; workflowId?: string | null };
 export type UpdateProjectWorkflowInput = { workflowId: string | null; remap: StatusRemap };
@@ -55,6 +110,7 @@ export function projectBody(input: UpdateProjectInput & { workflowId?: string | 
   return {
     name: input.name, icon: input.icon, description: input.description, status: input.status,
     priority: input.priority, lead: input.lead, start_date: input.startDate, target_date: input.targetDate,
+    ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
     ...(input.workflowId !== undefined ? { workflow_id: input.workflowId } : {}),
   };
 }

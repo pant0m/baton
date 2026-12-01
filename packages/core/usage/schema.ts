@@ -220,3 +220,66 @@ export const IssueUsageSchema = z.object({
 }).transform(({ totals, by_agent }) => ({ totals, byAgent: by_agent }));
 
 export type IssueUsage = z.infer<typeof IssueUsageSchema>;
+
+export const ModelPricingSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  input_per_1m: z.number().nonnegative(),
+  output_per_1m: z.number().nonnegative(),
+  cache_read_per_1m: z.number().nonnegative().nullish().transform(value => value ?? 0),
+  cache_write_per_1m: z.number().nonnegative().nullish().transform(value => value ?? 0),
+  updated_by: z.string().nullish().transform(value => value ?? null),
+  created_at: z.string(),
+  updated_at: z.string(),
+}).transform(row => ({
+  id: row.id,
+  workspaceId: row.workspace_id,
+  provider: row.provider,
+  model: row.model,
+  inputPer1m: row.input_per_1m,
+  outputPer1m: row.output_per_1m,
+  cacheReadPer1m: row.cache_read_per_1m,
+  cacheWritePer1m: row.cache_write_per_1m,
+  updatedBy: row.updated_by,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+}));
+
+export const ModelPricingListSchema = z.object({
+  pricings: list(ModelPricingSchema),
+});
+
+const ModelPricingEnvelopeSchema = z.object({
+  pricing: ModelPricingSchema,
+}).transform(({ pricing }) => pricing);
+
+export function parseModelPricingResponse(data: unknown): ModelPricing {
+  const envelope = ModelPricingEnvelopeSchema.safeParse(data);
+  if (envelope.success) return envelope.data;
+  return ModelPricingSchema.parse(data);
+}
+
+export interface UpsertModelPricingInput {
+  provider: string;
+  model: string;
+  inputPer1m: number;
+  outputPer1m: number;
+  cacheReadPer1m?: number;
+  cacheWritePer1m?: number;
+}
+
+export function upsertModelPricingBody(input: UpsertModelPricingInput) {
+  return {
+    provider: input.provider,
+    model: input.model,
+    input_per_1m: input.inputPer1m,
+    output_per_1m: input.outputPer1m,
+    cache_read_per_1m: input.cacheReadPer1m ?? 0,
+    cache_write_per_1m: input.cacheWritePer1m ?? 0,
+  };
+}
+
+export type ModelPricing = z.infer<typeof ModelPricingSchema>;
+export type ModelPricingList = z.infer<typeof ModelPricingListSchema>;

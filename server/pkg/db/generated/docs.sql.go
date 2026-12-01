@@ -474,22 +474,41 @@ func (q *Queries) ListDocRevisions(ctx context.Context, arg ListDocRevisionsPara
 }
 
 const listDocs = `-- name: ListDocs :many
-SELECT id, workspace_id, project_id, parent_id, title, icon, position, revision,
-    created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at
-FROM docs
-WHERE workspace_id = $1
-    AND ($2::boolean OR archived_at IS NULL)
+SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.icon, d.position, d.revision,
+    d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
+FROM docs d
+WHERE d.workspace_id = $1
+    AND ($2::boolean OR d.archived_at IS NULL)
     AND (
         NOT $3::boolean
-        OR ($4::boolean AND project_id IS NULL)
-        OR (NOT $4::boolean AND project_id = $5::uuid)
+        OR d.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+                    )
+                )
+        )
     )
-ORDER BY position ASC, created_at ASC, id ASC
+    AND (
+        NOT $5::boolean
+        OR ($6::boolean AND d.project_id IS NULL)
+        OR (NOT $6::boolean AND d.project_id = $7::uuid)
+    )
+ORDER BY d.position ASC, d.created_at ASC, d.id ASC
 `
 
 type ListDocsParams struct {
 	WorkspaceID       uuid.UUID   `json:"workspace_id"`
 	IncludeArchived   bool        `json:"include_archived"`
+	FilterViewer      bool        `json:"filter_viewer"`
+	ViewerUserID      uuid.UUID   `json:"viewer_user_id"`
 	FilterProject     bool        `json:"filter_project"`
 	ProjectUnassigned bool        `json:"project_unassigned"`
 	ProjectID         pgtype.UUID `json:"project_id"`
@@ -517,6 +536,8 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 	rows, err := q.db.Query(ctx, listDocs,
 		arg.WorkspaceID,
 		arg.IncludeArchived,
+		arg.FilterViewer,
+		arg.ViewerUserID,
 		arg.FilterProject,
 		arg.ProjectUnassigned,
 		arg.ProjectID,

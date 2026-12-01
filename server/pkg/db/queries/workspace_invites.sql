@@ -1,8 +1,8 @@
 -- name: CreateWorkspaceInvite :one
 INSERT INTO workspace_invites (
-    workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, created_at
+    workspace_id, email, role, token_hash, token_prefix, invited_by, max_uses, use_count, expires_at, created_at
 ) VALUES (
-    @workspace_id, @email, @role, @token_hash, @token_prefix, @invited_by, @expires_at, @created_at
+    @workspace_id, @email, @role, @token_hash, @token_prefix, @invited_by, sqlc.narg(max_uses), 0, @expires_at, @created_at
 )
 RETURNING *;
 
@@ -10,6 +10,7 @@ RETURNING *;
 SELECT
     i.id, i.workspace_id, i.email, i.role, i.token_prefix, i.invited_by,
     COALESCE(u.name, '') AS inviter_name,
+    i.max_uses, i.use_count,
     i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
 FROM workspace_invites i
 LEFT JOIN users u ON u.id = i.invited_by
@@ -23,6 +24,7 @@ SELECT
     COALESCE(u.name, '') AS inviter_name,
     w.name AS workspace_name,
     w.slug AS workspace_slug,
+    i.max_uses, i.use_count,
     i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
 FROM workspace_invites i
 JOIN workspaces w ON w.id = i.workspace_id
@@ -34,10 +36,12 @@ SELECT * FROM workspace_invites
 WHERE token_hash = @token_hash
 FOR UPDATE;
 
--- name: MarkWorkspaceInviteAccepted :one
+-- name: RecordWorkspaceInviteUse :one
 UPDATE workspace_invites
-SET accepted_by = @accepted_by, accepted_at = @accepted_at
-WHERE id = @id AND accepted_at IS NULL AND revoked_at IS NULL
+SET use_count = @use_count,
+    accepted_by = sqlc.narg(accepted_by),
+    accepted_at = sqlc.narg(accepted_at)
+WHERE id = @id AND revoked_at IS NULL
 RETURNING *;
 
 -- name: RevokeWorkspaceInvite :one
@@ -54,4 +58,5 @@ SELECT EXISTS(
         AND accepted_at IS NULL
         AND revoked_at IS NULL
         AND expires_at > @now
+        AND (max_uses IS NULL OR use_count < max_uses)
 )::boolean;

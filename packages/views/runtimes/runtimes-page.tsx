@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  agentWorkloadQueryOptions, cliKindLabel, membersQueryOptions, useDeleteRuntimeMutation, useRuntimeProfiles,
-  type Runtime,
+  agentWorkloadQueryOptions, cliKindLabel, membersQueryOptions, useDeleteRuntimeMutation,
+  useRuntimeMetrics, useRuntimeProfiles, type Runtime, type RuntimeProfile,
 } from "@baton/core";
 import {
   Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, MonitorIcon, StatusDot, TableBody,
@@ -23,7 +23,10 @@ import { CLILogo } from "../shared/cli-logo";
 import { cliKindTone, RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { TeamShell } from "../shared/team-shell";
 import { onlineRuntimeIds } from "./connect-commands";
+import { ActivityHeatmap } from "./activity-heatmap";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
+import { ModelPricingDialog } from "./model-pricing-dialog";
+import { RateLimitSection } from "./rate-limit-section";
 import { RuntimeProfilesPanel } from "./runtime-profiles-panel";
 import { RuntimeProvidersInspector } from "./runtime-providers-panel";
 
@@ -161,6 +164,7 @@ export function RuntimesPage() {
   const connectButton = runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>;
   // Provider readiness sits beside the table, not in a row, so table rows keep only their row-level actions.
   const [showProviders, setShowProviders] = useState(false);
+  const [showModelPricing, setShowModelPricing] = useState(false);
   const providersId = useId();
   const baseDetailId = useId();
   const anyOnline = !!runtimes?.some(runtime => runtime.online);
@@ -175,6 +179,11 @@ export function RuntimesPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-title font-semibold tracking-tight">{t("runtimes")}</h1>
           <div className="flex flex-wrap items-center gap-2">
+            {canManage && (
+              <Button variant="secondary" onClick={() => setShowModelPricing(true)}>
+                {t("modelPricingButton")}
+              </Button>
+            )}
             {anyOnline && (
               <Button variant="secondary" aria-expanded={showProviders} aria-controls={showProviders ? providersId : undefined}
                 onClick={() => setShowProviders(open => !open)}>
@@ -411,6 +420,14 @@ export function RuntimesPage() {
                                 </li>
                               ))}
                             </ul>
+                            {machine.runtimes[0] && (
+                              <MachineExpandedMetrics
+                                firstRuntimeId={machine.runtimes[0].id}
+                                runtimes={machine.runtimes}
+                                profiles={profiles}
+                                canManage={canManage}
+                              />
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -422,10 +439,41 @@ export function RuntimesPage() {
           </DataTable>
         )}
         {canManage && deleting && <DeleteRuntimeDialog runtime={deleting} onClose={() => setDeleting(undefined)} />}
+        {canManage && showModelPricing && <ModelPricingDialog onClose={() => setShowModelPricing(false)} />}
         {connectFrom && <ConnectRuntimeDialog knownOnline={connectFrom} onClose={() => setConnectFrom(undefined)} />}
         <RuntimeProfilesPanel runtimes={runtimes ?? []} canManage={canManage} />
       </section>
     </TeamShell>
+  );
+}
+
+function MachineExpandedMetrics({
+  firstRuntimeId,
+  runtimes,
+  profiles,
+  canManage,
+}: {
+  firstRuntimeId: string;
+  runtimes: readonly Runtime[];
+  profiles?: readonly RuntimeProfile[];
+  canManage: boolean;
+}) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const metricsQuery = useRuntimeMetrics(api, workspace.id, firstRuntimeId, { days: 182, scope: "machine" });
+  const daily = metricsQuery.data?.daily ?? [];
+  const rateLimits = metricsQuery.data?.rateLimits ?? [];
+
+  return (
+    <div className="grid gap-2.5 pt-1">
+      <ActivityHeatmap daily={daily} />
+      <RateLimitSection
+        runtimes={runtimes}
+        profiles={profiles}
+        rateLimits={rateLimits}
+        canManage={canManage}
+      />
+    </div>
   );
 }
 
