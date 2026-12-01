@@ -14,6 +14,7 @@
     "./members": "./members/index.ts",
     "./statuses": "./statuses/index.ts",
     "./labels": "./labels/index.ts",
+    "./issue-types": "./issue-types/index.ts",
     "./workflows": "./workflows/index.ts",
     "./projects": "./projects/index.ts",
     "./issues": "./issues/index.ts",

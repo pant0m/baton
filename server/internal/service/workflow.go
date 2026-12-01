@@ -24,7 +24,7 @@ const defaultWorkflowName = "Default"
 var (
 	ErrWorkflowNotFound = errors.New("workflow not found")
 	ErrDefaultWorkflow  = errors.New("default workflow name and steps are fixed and it cannot be deleted")
-	ErrWorkflowInUse    = errors.New("workflow is in use by a project")
+	ErrWorkflowInUse    = errors.New("workflow is in use by a project or issue type")
 	ErrNotSupportedYet  = errors.New("squad handlers are not supported yet")
 )
 
@@ -257,19 +257,20 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 				return err
 			}
 			if len(applicable) > 0 || slices.ContainsFunc(steps, func(v Step) bool { return v.RequiresReview }) || slices.ContainsFunc(replacement, func(v Step) bool { return v.RequiresReview }) {
-				projects, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
+				_, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
 					WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 				})
 				if err != nil {
 					return fmt.Errorf("lock projects for workflow step removal: %w", err)
 				}
-				if err := applyReviewMigration(ctx, q, wsID, projects, steps, replacement, id, id, applicable, now); err != nil {
+				scope := workflowIssueScope{workflowID: pgconv.UUID(id)}
+				if err := applyReviewMigration(ctx, q, wsID, scope, steps, replacement, id, id, applicable, now); err != nil {
 					return err
 				}
 				if err := sortRemapSources(ctx, q, wsID, required); err != nil {
 					return err
 				}
-				moves, err = s.moveWorkflowIssues(ctx, q, wsID, projects, required, applicable, now, IssueActivityReasonWorkflowStepRemoved)
+				moves, err = moveWorkflowIssues(ctx, q, wsID, scope, required, applicable, now, IssueActivityReasonWorkflowStepRemoved, nil, nil)
 				if err != nil {
 					return err
 				}
@@ -366,7 +367,7 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 		}
 		used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
 		if err != nil {
-			return fmt.Errorf("check workflow project usage: %w", err)
+			return fmt.Errorf("check workflow usage: %w", err)
 		}
 		if used {
 			return ErrWorkflowInUse

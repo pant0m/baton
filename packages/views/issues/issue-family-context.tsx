@@ -8,9 +8,32 @@ import {
   type Issue,
 } from "@baton/core";
 import { useQueries, useQueryClient, type InfiniteData, type QueryKey } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
+
+const MAX_ANCESTOR_HOPS = 64;
+
+export function serializeCardSnapshot(item: Issue): string {
+  const assignee = item.assignee ? `${item.assignee.type}:${item.assignee.id}` : "";
+  const labels = item.labels.map(label => `${label.id}:${label.name}:${label.color}`).join("~");
+  return [
+    item.id,
+    item.revision,
+    item.statusKey,
+    item.parentId ?? "",
+    item.subIssueCount,
+    item.subIssueDoneCount,
+    item.waitingCount ?? 0,
+    item.hasCancelledBlocker ? 1 : 0,
+    item.priority,
+    item.issueTypeKey ?? "",
+    item.ownerId ?? "",
+    assignee,
+    labels,
+    item.title,
+  ].join("\u001f");
+}
 
 export interface FamilyTonePalette {
   accent: string;
@@ -83,13 +106,20 @@ export function IssueFamilyProvider({
     () => {
       const parts: string[] = [];
       for (const statusKey of statusKeys) {
-        const data = client.getQueryData<InfiniteData<IssuePageSlice>>(columnQueryKey(statusKey));
-        if (!data) continue;
+        const queryKey = columnQueryKey(statusKey);
+        const updatedAt = cache.find({ queryKey, exact: true })?.state.dataUpdatedAt ?? 0;
+        const data = client.getQueryData<InfiniteData<IssuePageSlice>>(queryKey);
+        if (!data) {
+          parts.push(`${statusKey}@${updatedAt}=[]`);
+          continue;
+        }
+        const items: string[] = [];
         for (const page of data.pages) {
           for (const item of page.issues) {
-            parts.push(`${item.id}:${item.revision}:${item.statusKey}:${item.parentId ?? ""}:${item.subIssueCount}`);
+            items.push(serializeCardSnapshot(item));
           }
         }
+        parts.push(`${statusKey}@${updatedAt}=[${items.join(",")}]`);
       }
       return parts.join("|");
     },
@@ -111,38 +141,75 @@ export function IssueFamilyProvider({
     return byId;
   }, [client, columnQueryKey, snapshotKey, statusKeys]);
 
-  // Iteratively resolve missing parent IDs (supports 2-level and deeper hierarchies).
+  // Iteratively resolve missing parent IDs across arbitrary ancestor depths (up to MAX_ANCESTOR_HOPS).
+  const [discoveredState, setDiscoveredState] = useState<{ wsId: string; ids: readonly string[] }>({
+    wsId,
+    ids: [],
+  });
+  const activeDiscoveredIds = discoveredState.wsId === wsId ? discoveredState.ids : [];
+
   const firstHopMissing = useMemo(
     () => collectMissingParentIds([...loadedCards.values()], loadedCards),
     [loadedCards],
   );
-  const firstHopQueries = useQueries({
-    queries: firstHopMissing.map(parentId => issueQueryOptions(api, wsId, parentId)),
-  });
 
-  const withFirstHop = useMemo(() => {
-    const merged = new Map<string, Issue>(loadedCards);
-    for (const q of firstHopQueries) {
-      if (q.data) merged.set(q.data.id, q.data);
+  const queryParentIds = useMemo(() => {
+    const set = new Set<string>(firstHopMissing);
+    for (const id of activeDiscoveredIds) {
+      if (!loadedCards.has(id)) set.add(id);
     }
-    return merged;
-  }, [firstHopQueries, loadedCards]);
+    return [...set].sort();
+  }, [activeDiscoveredIds, firstHopMissing, loadedCards]);
 
-  const secondHopMissing = useMemo(
-    () => collectMissingParentIds([...loadedCards.values()], withFirstHop),
-    [loadedCards, withFirstHop],
-  );
-  const secondHopQueries = useQueries({
-    queries: secondHopMissing.map(parentId => issueQueryOptions(api, wsId, parentId)),
+  const parentQueries = useQueries({
+    queries: queryParentIds.map(parentId => issueQueryOptions(api, wsId, parentId)),
   });
 
   const knownById = useMemo(() => {
-    const merged = new Map<string, Issue>(withFirstHop);
-    for (const q of secondHopQueries) {
-      if (q.data) merged.set(q.data.id, q.data);
+    const merged = new Map<string, Issue>(loadedCards);
+    for (const q of parentQueries) {
+      if (q.data) {
+        const existing = merged.get(q.data.id);
+        if (!existing || q.data.revision >= existing.revision) {
+          merged.set(q.data.id, q.data);
+        }
+      }
     }
     return merged;
-  }, [secondHopQueries, withFirstHop]);
+  }, [loadedCards, parentQueries]);
+
+  const newlyMissing = useMemo(() => {
+    const requested = new Set(queryParentIds);
+    const missing = new Set<string>();
+    for (const card of loadedCards.values()) {
+      let cursor = card.parentId;
+      const visited = new Set<string>([card.id]);
+      let hops = 0;
+      while (cursor !== null && !visited.has(cursor) && hops < MAX_ANCESTOR_HOPS) {
+        visited.add(cursor);
+        hops += 1;
+        const existing = knownById.get(cursor);
+        if (!existing) {
+          if (!requested.has(cursor)) missing.add(cursor);
+          break;
+        }
+        cursor = existing.parentId;
+      }
+    }
+    return [...missing].sort();
+  }, [knownById, loadedCards, queryParentIds]);
+
+  useEffect(() => {
+    if (newlyMissing.length === 0) return;
+    setDiscoveredState(prev => {
+      const base = prev.wsId === wsId ? prev.ids : [];
+      const merged = [...new Set([...base, ...queryParentIds, ...newlyMissing])].sort();
+      if (prev.wsId === wsId && merged.length === base.length && merged.every((id, idx) => id === base[idx])) {
+        return prev;
+      }
+      return { wsId, ids: merged };
+    });
+  }, [newlyMissing, queryParentIds, wsId]);
 
   const referencedRoots = useMemo(() => {
     const roots = new Set<string>();

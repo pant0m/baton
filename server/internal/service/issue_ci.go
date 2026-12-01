@@ -245,8 +245,12 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 			RunMode:         "rpc",
 			TriggerContext:  []byte("{}"),
 		}
-		if issue.ProjectID.Valid {
-			steps, stepErr := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID)
+		hasWorkflow, err := issueHasScopedWorkflow(ctx, q, issue)
+		if err != nil {
+			return err
+		}
+		if hasWorkflow {
+			steps, stepErr := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID, issue.IssueTypeKey)
 			if stepErr != nil {
 				return stepErr
 			}

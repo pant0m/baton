@@ -1,16 +1,18 @@
 import {
-  adoptCommentRevision, generateClientOpId, parseBusyRunConflict, useCreateCommentMutation, useDeleteCommentMutation,
+  activeIssueRunsQueryOptions, adoptCommentRevision, generateClientOpId, parseBusyRunConflict, paths, useCreateCommentMutation, useDeleteCommentMutation,
   useUpdateCommentMutation,
-  type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type Member,
+  type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
 } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog } from "@baton/ui";
-import { useQueryClient } from "@tanstack/react-query";
+import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog } from "@baton/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
+import { runWaitLabel } from "../runs/run-display";
 import { AttachmentLinks } from "./attachment-list";
 import { BusyRunDialog } from "./busy-run-dialog";
 import { CommentEditor } from "./comment-editor";
@@ -18,16 +20,25 @@ import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
 import { Markdown } from "../shared/markdown";
 import { findById, findMember } from "../shared/actor-directory";
+import { agentName } from "../shared/actor-options";
 
 type Context = { issueId: string; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
+type Receipt = Pick<CreateCommentResponse, "triggeredRuns" | "runInputs">;
 
-export function NewComment({ issueId, members, membersReady, membersTruncated, replyToId, close, compact }: Context & {
+export function NewComment({ issueId, agents, members, membersReady, membersTruncated, replyToId, close, compact }: Context & {
   replyToId?: string; close?: () => void; compact?: boolean;
 }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
   const send = useCreateCommentMutation(api, id);
   const [generation, setGeneration] = useState(0);
+  const [receipt, setReceipt] = useState<Receipt>();
+  const triggeredRuns = receipt?.triggeredRuns.filter(run =>
+    !receipt.runInputs.some(input => input.runId === run.id && input.kind === "steer_comment")) ?? [];
+  const queuedRuns = useQuery({
+    ...activeIssueRunsQueryOptions(api, id, issueId, "queued"),
+    enabled: triggeredRuns.some(run => run.status === "queued" && !run.waitReason),
+  });
 
   const attempt = useRef<CreateCommentInput | null>(null);
   const [busy, setBusy] = useState<{ conflict: BusyRunConflict; input: CreateCommentInput; revision: number }>();
@@ -35,10 +46,14 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
 
   async function submit(input: CreateCommentInput) {
     try {
-      await send.mutateAsync({ issueId, input });
+      const { triggeredRuns, runInputs } = await send.mutateAsync({ issueId, input });
       attempt.current = null;
       setBusy(undefined);
-      close?.();
+      if (triggeredRuns.length || runInputs.length) setReceipt({ triggeredRuns, runInputs });
+      else {
+        setReceipt(undefined);
+        close?.();
+      }
       setGeneration(value => value + 1);
     } catch (cause) {
       const conflict = parseBusyRunConflict(cause);
@@ -47,7 +62,7 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
   }
 
   return <>
-    <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
+    {(!replyToId || !receipt) && <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
       label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create" compact={compact}
       submitLabel={t("issueSend")} autoFocus={!!replyToId}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}
@@ -58,7 +73,32 @@ export function NewComment({ issueId, members, membersReady, membersTruncated, r
         };
         attempt.current = nextInput;
         return submit(nextInput);
-      }} />
+      }} />}
+    {receipt && <Callout tone="info" role="status">
+      <div className="flex items-start justify-between gap-2">
+        <ul className="grid min-w-0 gap-1">
+          {triggeredRuns.map(run => {
+            const queued = queuedRuns.data?.find(item => item.id === run.id);
+            const wait = runWaitLabel(run.waitReason ?? queued?.waitReason, run.waitIssueIdentifier ?? queued?.waitIssueIdentifier);
+            return <li key={run.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere">
+              <span className="font-medium">{t("commentReceiptTriggered")} · {agentName(run.agentId, agents)}</span>
+              {wait && <span>{wait}</span>}
+              <NavigationLink href={paths.run(slug, run.id)}>{t("commentReceiptOpenRun")}</NavigationLink>
+            </li>;
+          })}
+          {receipt.runInputs.filter(input => input.kind === "steer_comment" || !receipt.triggeredRuns.some(run => run.id === input.runId))
+            .map(input => <li key={input.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="font-medium">{input.kind === "steer_comment"
+                ? t("commentReceiptSteered") : t("commentReceiptQueuedInput")}</span>
+              <NavigationLink href={paths.run(slug, input.runId)}>{t("commentReceiptOpenSteeredRun")}</NavigationLink>
+            </li>)}
+        </ul>
+        <Button variant="ghost" size="sm" aria-label={t("commentReceiptDismiss")} onClick={() => {
+          setReceipt(undefined);
+          if (replyToId) close?.();
+        }}><CloseIcon /></Button>
+      </div>
+    </Callout>}
     {busy && <BusyRunDialog key={busy.revision} conflict={busy.conflict} hasAttachments={!!busy.input.attachmentIds?.length}
       pending={send.isPending} error={error} onClose={() => {
         setBusy(undefined);

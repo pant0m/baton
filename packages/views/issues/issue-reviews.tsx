@@ -1,12 +1,12 @@
 "use client";
 
 import {
-  applicableSteps,
   invalidateIssueReviewState,
   issueReviewsQuery,
   issueRunsInfiniteQueryOptions,
   paths,
   projectsQueryOptions,
+  resolveIssueWorkflow,
   reviewDiffQueryOptions,
   squadsQueryOptions,
   workKeys,
@@ -38,6 +38,7 @@ import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
 import { ReviewDiffPanel } from "./review-diff-panel";
+import { useWorkspaceIssueTypes } from "./use-issue-types";
 import { findById } from "../shared/actor-directory";
 
 function resolveStatusLabel(statuses: readonly Status[], key: string): string {
@@ -270,8 +271,14 @@ export function IssueReviewPanel({
   const canAdmin = ws.role === "owner" || ws.role === "admin";
   const projects = useQuery(projectsQueryOptions(api, ws.id));
   const workflows = useQuery(workflowsQueryOptions(api, ws.id));
+  const issueTypes = useWorkspaceIssueTypes();
   const project = projects.data?.projects.find((p) => p.id === issue.projectId);
-  const steps = applicableSteps({ projectId: issue.projectId, project }, workflows.data?.workflows) ?? [];
+  const resolved = resolveIssueWorkflow(
+    { projectId: issue.projectId, issueTypeKey: issue.issueTypeKey, project },
+    workflows.data?.workflows,
+    issueTypes.data?.issueTypes,
+  );
+  const steps = resolved.steps ?? [];
   const gates = steps.filter((s) => s.requiresReview);
   const history = useQuery(issueReviewsQuery(api, ws.id, issue.id));
   const rounds = history.data?.reviews ?? [];
@@ -310,7 +317,7 @@ export function IssueReviewPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const availableGates = gates.filter((gate) => {
-    const latest = rounds.find((r) => r.workflowId === project?.workflowId && r.statusKey === gate.statusKey);
+    const latest = rounds.find((r) => r.workflowId === resolved.workflowId && r.statusKey === gate.statusKey);
     return latest?.state !== "approved" || !!latest.invalidatedAt;
   });
   const defaultGate = availableGates[0];

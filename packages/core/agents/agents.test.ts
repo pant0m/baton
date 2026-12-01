@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import {
   AgentFallbackRouteSchema,
   AgentSchema,
+  AgentSmokeTestResultSchema,
   AgentWorkloadListSchema,
   AgentWorkloadSchema,
   FallbackRouteErrorSchema,
@@ -133,6 +134,7 @@ test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compat
     running: 1,
     runCount: 0,
     lastActiveAt: null,
+    lastRunChatId: null,
   });
 
   expect(AgentWorkloadSchema.parse({
@@ -149,6 +151,7 @@ test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compat
     running: 0,
     runCount: 0,
     lastActiveAt: null,
+    lastRunChatId: null,
   });
 
   expect(AgentWorkloadListSchema.parse({
@@ -168,6 +171,7 @@ test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compat
       running: 3,
       runCount: 42,
       lastActiveAt: now,
+      lastRunChatId: null,
     }],
   });
 
@@ -186,6 +190,56 @@ test("AgentWorkloadSchema parses runCount and lastActiveAt with backwards-compat
     running: 0,
     last_active_at: "not-a-timestamp",
   })).toThrow();
+
+  expect(AgentWorkloadSchema.parse({
+    agent_id: "agent-health",
+    online: true,
+    queued: 0,
+    running: 0,
+    run_count: 5,
+    last_active_at: now,
+    machine_name: "macbook-pro",
+    cli_kind: "claude",
+    configured_model: "claude-sonnet-4-5",
+    last_run_id: "run-99",
+    last_run_chat_id: "chat-99",
+    last_run_status: "failed",
+    last_run_failure_kind: "quota_exceeded",
+    last_run_failure_message: "Rate limit reached",
+    last_run_finished_at: now,
+  })).toEqual({
+    agentId: "agent-health",
+    online: true,
+    queued: 0,
+    running: 0,
+    runCount: 5,
+    lastActiveAt: now,
+    lastRunChatId: "chat-99",
+    machineName: "macbook-pro",
+    cliKind: "claude",
+    configuredModel: "claude-sonnet-4-5",
+    lastRunId: "run-99",
+    lastRunStatus: "failed",
+    lastRunFailureKind: "quota_exceeded",
+    lastRunFailureMessage: "Rate limit reached",
+    lastRunFinishedAt: now,
+  });
+});
+
+test("AgentSmokeTestResultSchema and smokeTestAgent endpoint parse chatId and runId", async () => {
+  expect(AgentSmokeTestResultSchema.parse({ chat_id: "chat-smoke", run_id: "run-smoke" })).toEqual({
+    chatId: "chat-smoke",
+    runId: "run-smoke",
+  });
+
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+    Response.json({ chat_id: "chat-smoke", run_id: "run-smoke" }, { status: 201 }),
+  );
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "ws-1", getCsrfToken: () => "csrf" });
+  const result = await api.smokeTestAgent("agent/1");
+  expect(result).toEqual({ chatId: "chat-smoke", runId: "run-smoke" });
+  expect(fetch.mock.calls[0]?.[0]).toBe("https://baton.test/api/agents/agent%2F1/smoke-test");
+  expect(fetch.mock.calls[0]?.[1]?.method).toBe("POST");
 });
 
 test("AgentSchema and AgentFallbackRouteSchema parse fallback routes with unknown error fallback and serialize snake_case", async () => {

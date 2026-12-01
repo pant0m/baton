@@ -8,8 +8,8 @@ import (
 )
 
 type Actor struct {
-	Type string
-	ID   uuid.UUID
+	Type string    `json:"type"`
+	ID   uuid.UUID `json:"id"`
 }
 
 type RunPrincipal struct {

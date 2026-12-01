@@ -71,6 +71,14 @@ export function refreshIssuePullRequests(client: QueryClient, wsId: string, issu
   return refreshExactQuery(client, workKeys.issuePullRequests(wsId, issueId));
 }
 
+export function refreshIssueTypes(client: QueryClient, wsId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.issueTypes(wsId));
+}
+
+export function refreshIssueSummons(client: QueryClient, wsId: string, issueId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.issueSummons(wsId, issueId));
+}
+
 export function refreshQuickActions(client: QueryClient, wsId: string): Promise<void> {
   return refreshExactQuery(client, workKeys.quickActions(wsId));
 }

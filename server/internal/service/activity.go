@@ -8,8 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const issueActivitiesLimit = 500
@@ -167,7 +169,63 @@ func (s *IssueService) Activities(ctx context.Context, wsID uuid.UUID, ref strin
 			rows = rows[:issueActivitiesLimit]
 		}
 		slices.Reverse(rows)
-		return nil
+		return resolveSummonActivities(ctx, q, wsID, issue.ID, rows)
 	})
 	return rows, truncated, err
+}
+
+func resolveSummonActivities(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, rows []db.IssueActivity) error {
+	type summonDetails struct {
+		SummonID   uuid.UUID  `json:"summon_id"`
+		TargetType string     `json:"target_type"`
+		TargetID   uuid.UUID  `json:"target_id"`
+		ChatID     *uuid.UUID `json:"chat_id,omitempty"`
+		RunID      *uuid.UUID `json:"run_id,omitempty"`
+	}
+	var ids []uuid.UUID
+	details := make(map[int]summonDetails)
+	for i, row := range rows {
+		if row.Action != "issue_summoned" {
+			continue
+		}
+		var d summonDetails
+		if err := json.Unmarshal(row.Details, &d); err != nil {
+			return fmt.Errorf("decode summon activity: %w", err)
+		}
+		// Older activity records contain links. Resolve both links from current visibility.
+		d.ChatID, d.RunID = nil, nil
+		details[i] = d
+		ids = append(ids, d.SummonID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var viewerID pgtype.UUID
+	if viewer, err := ActorFromContext(ctx); err == nil && viewer.Type == ActorMember {
+		viewerID = pgconv.UUID(viewer.ID)
+	}
+	links, err := q.ListVisibleIssueSummonLinks(ctx, db.ListVisibleIssueSummonLinksParams{
+		WorkspaceID: wsID, IssueID: issueID, SummonIds: ids, ViewerID: viewerID,
+	})
+	if err != nil {
+		return fmt.Errorf("resolve summon activity links: %w", err)
+	}
+	byID := make(map[uuid.UUID]db.ListVisibleIssueSummonLinksRow, len(links))
+	for _, link := range links {
+		byID[link.ID] = link
+	}
+	for i, d := range details {
+		if link, ok := byID[d.SummonID]; ok {
+			d.ChatID = &link.ChatID
+			d.RunID = pgconv.PtrUUID(link.LatestRunID)
+			if d.RunID == nil {
+				d.RunID = pgconv.PtrUUID(link.InitialRunID)
+			}
+		}
+		rows[i].Details, err = json.Marshal(d)
+		if err != nil {
+			return fmt.Errorf("encode summon activity: %w", err)
+		}
+	}
+	return nil
 }

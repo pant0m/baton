@@ -42,6 +42,9 @@ type issueResponse struct {
 	WaitingCount        int64                  `json:"waiting_count"`
 	HasCancelledBlocker bool                   `json:"has_cancelled_blocker"`
 	Labels              []labelSummaryResponse `json:"labels"`
+	IssueTypeKey        string                 `json:"issue_type_key,omitempty"`
+	CustomFields        map[string]string      `json:"custom_fields,omitempty"`
+	OwnerID             *uuid.UUID             `json:"owner_id,omitempty"`
 }
 
 type issueDetailResponse struct {
@@ -70,6 +73,13 @@ func toIssueResponse(row service.Issue) issueResponse {
 		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker,
 		Labels: toLabelSummaryResponses(row.Labels),
 	}
+	if row.IssueTypeKey != "" && row.IssueTypeKey != service.DefaultIssueTypeKey {
+		out.IssueTypeKey = row.IssueTypeKey
+	}
+	if len(row.CustomFields) != 0 {
+		_ = json.Unmarshal(row.CustomFields, &out.CustomFields)
+	}
+	out.OwnerID = pgconv.PtrUUID(row.OwnerID)
 	if row.AssigneeType.Valid && row.AssigneeID.Valid {
 		out.Assignee = &projectPerson{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	}
@@ -82,7 +92,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 var issueInputFields = []string{
 	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
 	"description_attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
-	"parent_id", "start_date", "due_date", "assignee", "position",
+	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id",
 }
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
@@ -97,7 +107,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		return service.IssueInput{}, false
 	}
 	dropUnknownJSONFields(r, fields, issueInputFields...)
-	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id"}
+	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
 	if r.Method == http.MethodPost {
 		if principal, run := middleware.RunPrincipalFrom(r.Context()); run && principal.IsSquadLeader && !principal.IsGuest {
 			allowedRunFields = append(allowedRunFields, "assignee", "project_id")
@@ -153,6 +163,24 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			in.StartDate, ok = readProjectDate(w, field, raw)
 		case "due_date":
 			in.DueDate, ok = readProjectDate(w, field, raw)
+		case "issue_type_key":
+			in.IssueTypeKey, ok = readIssueValue[string](w, field, raw)
+		case "custom_fields":
+			values, valid := readIssueValue[map[string]*string](w, field, raw)
+			if !valid {
+				return service.IssueInput{}, false
+			}
+			in.CustomFields = make(map[string]string, len(*values))
+			for key, value := range *values {
+				if value == nil {
+					writeValidationError(w, "custom_fields."+key, "custom field values must be strings")
+					return service.IssueInput{}, false
+				}
+				in.CustomFields[key] = *value
+			}
+			ok = true
+		case "owner_id":
+			in.OwnerID, ok = readIssueUUID(w, field, raw)
 		case "assignee":
 			var person *projectPerson
 			if err := json.Unmarshal(raw, &person); err != nil {
@@ -218,12 +246,14 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			continue
 		}
 		value := entries[0]
-		if len(entries) != 1 || (value == "" && key != "q") {
+		if len(entries) != 1 || (value == "" && key != "q" && key != "type_key") {
 			writeValidationError(w, key, "expected one value for "+key)
 			return service.IssueListInput{}, false
 		}
 		var id *pgtype.UUID
 		switch key {
+		case "type_key":
+			in.TypeKey = value
 		case "project_id":
 			in.WithoutProject = value == "none"
 			if !in.WithoutProject {
@@ -476,6 +506,7 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 			Action: row.Action, Details: row.Details, CreatedAt: row.CreatedAt,
 		})
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Activities []issueActivityResponse `json:"activities"`
 	}{Activities: out})

@@ -1,10 +1,6 @@
 -- name: ListAgentWorkload :many
-WITH workload AS (
-    SELECT r.agent_id,
-        count(*) FILTER (WHERE r.status = 'queued') AS queued,
-        count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running,
-        count(*) AS run_count,
-        max(r.created_at)::timestamptz AS last_active_at
+WITH visible_runs AS (
+    SELECT r.agent_id, r.id, r.chat_id, r.status, r.created_at, r.failure_kind, r.failure_message, r.finished_at
     FROM runs r
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
     WHERE r.workspace_id = @workspace_id
@@ -15,17 +11,38 @@ WITH workload AS (
                 OR (sqlc.narg(chat_owner)::uuid IS NOT NULL AND c.visibility = 'workspace')
             ))
         )
+), workload AS (
+    SELECT r.agent_id,
+        count(*) FILTER (WHERE r.status = 'queued') AS queued,
+        count(*) FILTER (WHERE r.status IN ('claimed', 'running')) AS running,
+        count(*) AS run_count,
+        max(r.created_at)::timestamptz AS last_active_at
+    FROM visible_runs r
     GROUP BY r.agent_id
+), latest AS (
+    SELECT DISTINCT ON (r.agent_id) r.agent_id, r.id, r.chat_id, r.status, r.failure_kind, r.failure_message, r.finished_at
+    FROM visible_runs r
+    ORDER BY r.agent_id, r.created_at DESC, r.id DESC
 )
 SELECT a.id AS agent_id,
     COALESCE(rt.last_heartbeat_at >= sqlc.arg(online_since)::timestamptz, false)::boolean AS online,
     COALESCE(w.queued, 0)::bigint AS queued,
     COALESCE(w.running, 0)::bigint AS running,
     COALESCE(w.run_count, 0)::bigint AS run_count,
-    w.last_active_at
+    w.last_active_at,
+    COALESCE(rt.machine_name, '')::text AS machine_name,
+    COALESCE(rt.cli_kind, '')::text AS cli_kind,
+    a.model AS configured_model,
+    l.id AS last_run_id,
+    l.chat_id AS last_run_chat_id,
+    COALESCE(l.status, '')::text AS last_run_status,
+    COALESCE(l.failure_kind, '')::text AS last_run_failure_kind,
+    COALESCE(l.failure_message, '')::text AS last_run_failure_message,
+    l.finished_at AS last_run_finished_at
 FROM agents a
 LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
 LEFT JOIN workload w ON w.agent_id = a.id
+LEFT JOIN latest l ON l.agent_id = a.id
 WHERE a.workspace_id = @workspace_id
 ORDER BY a.id;
 

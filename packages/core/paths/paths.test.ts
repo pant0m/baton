@@ -31,6 +31,7 @@ test("paths match the web routes", () => {
   expect(paths.settingsGeneral("acme")).toBe("/acme/settings/general");
   expect(paths.settingsMembers("acme")).toBe("/acme/settings/members");
   expect(paths.settingsLabels("acme")).toBe("/acme/settings/labels");
+  expect(paths.settingsIssueTypes("acme")).toBe("/acme/settings/issue-types");
   expect(paths.settingsProfile("acme")).toBe("/acme/settings/profile");
   expect(paths.settingsTokens("acme")).toBe("/acme/settings/tokens");
   expect(paths.settingsAppearance("acme")).toBe("/acme/settings/appearance");
@@ -134,6 +135,9 @@ test("squad and chat paths match the workspace slug and encode IDs", () => {
   expect(paths.squad("acme", "sq/1")).toBe("/acme/squads/sq%2F1");
   expect(paths.chats("acme")).toBe("/acme/chats");
   expect(paths.chat("acme", "ch #1")).toBe("/acme/chats/ch%20%231");
+  expect(paths.chat("acme", "ch #1", { runId: null })).toBe("/acme/chats/ch%20%231");
+  expect(paths.chat("acme", "ch #1", { runId: "" })).toBe("/acme/chats/ch%20%231");
+  expect(paths.chat("acme", "ch #1", { runId: "run/42" })).toBe("/acme/chats/ch%20%231?run=run%2F42");
 });
 
 test("runCompare builds the compare path with optional left and right query parameters", () => {

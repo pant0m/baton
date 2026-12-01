@@ -9,7 +9,8 @@ import {
   useCreateAgentPrivateMCPMutation, useCreateMCPServerMutation, useCreateSkillMutation, useDeleteAgentPrivateMCPMutation,
   useDeleteMCPServerMutation, useDeleteSkillFileMutation, useDeleteSkillMutation, useGenerateAgentDraftMutation,
   useImportSkillGitHubMutation, useImportSkillRuntimeMutation, useImportSkillUploadMutation, useRefreshSkillMutation,
-  useRefreshRuntimeModelsMutation, useRestoreAgentMutation, useUnbindAgentMCPMutation, useUnbindAgentSkillMutation, useUpdateAgentMutation,
+  useRefreshRuntimeModelsMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, useUnbindAgentMCPMutation,
+  useUnbindAgentSkillMutation, useUpdateAgentMutation,
   useUpdateAgentPrivateMCPMutation, useUpdateMCPServerMutation, useUpdateSkillMutation, useUpsertSkillFileMutation,
   workKeys, type ApiClient,
 } from "../index";
@@ -245,4 +246,21 @@ test.each(["shared", "private"] as const)("creating a %s MCP server replaces a d
   }
   if (shared) await observe(mcpServersQueryOptions(api, ws));
   else await observe(agentPrivateMCPServersQueryOptions(api, ws, agentId));
+});
+
+test("useSmokeTestAgentMutation invalidates chats and agentWorkload in the workspace", async () => {
+  const chatsKey = workKeys.chats(ws);
+  const workloadKey = workKeys.agentWorkload(ws);
+  const otherWsChatsKey = workKeys.chats(other);
+  for (const key of [chatsKey, workloadKey, otherWsChatsKey]) client.setQueryData(key, "before");
+
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+    Response.json({ chat_id: "chat-1", run_id: "run-1" }, { status: 201 }),
+  );
+  const api = createApiClient({ baseUrl: "", fetch });
+  const result = await useSmokeTestAgentMutation(api, ws).mutateAsync(agentId);
+  expect(result).toEqual({ chatId: "chat-1", runId: "run-1" });
+  expect(client.getQueryState(chatsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workloadKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherWsChatsKey)?.isInvalidated).toBe(false);
 });

@@ -1,12 +1,13 @@
 import {
   decodeActorKey, encodeActorKey, isActorKeyOfKind,
-  type Agent, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
+  type Agent, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
 } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
 import { useWorkspaceSquads } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { issuePriorityLabel, priorities } from "./issue-priority";
+import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 // Compact 28px controls keep the whole filter strip on one calm line at desktop widths.
 const selectBox = "min-w-[6.75rem] max-w-[11rem] flex-1 sm:flex-none";
@@ -14,7 +15,7 @@ const compactSelect = "h-7! py-0! text-control";
 const stripTrigger = "min-h-7! border px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
 
 export function IssueFilters({
-  filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, statusKeys, statusName, onChange,
+  filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, issueTypes: issueTypesProp, statusKeys, statusName, onChange,
 }: {
   filters: IssueViewFilters;
   projectId?: string;
@@ -23,6 +24,7 @@ export function IssueFilters({
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   labels?: readonly LabelSummary[];
+  issueTypes?: readonly IssueType[];
   statusKeys: readonly string[];
   statusName: (key: string) => string;
   onChange: (filters: IssueViewFilters) => void;
@@ -31,9 +33,12 @@ export function IssueFilters({
   const squads = squadsProp ?? squadQuery.data?.squads;
   const labelQuery = useWorkspaceLabels(labelsProp === undefined);
   const labels = labelsProp ?? labelQuery.data?.labels ?? [];
+  const issueTypesQuery = useWorkspaceIssueTypes(issueTypesProp === undefined);
+  const issueTypes = issueTypesProp ?? issueTypesQuery.data?.issueTypes ?? [];
   const missingLabelFilter = filters.labelId !== undefined && !labels.some(label => label.id === filters.labelId);
+  const missingTypeFilter = Boolean(filters.typeKey) && issueTypes.length > 0 && !issueTypes.some(item => item.key === filters.typeKey);
   const selected = filters.statusKey ?? [];
-  const hasFilters = Boolean(selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || (!projectId && filters.projectId));
+  const hasFilters = Boolean(selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || filters.typeKey || (!projectId && filters.projectId));
   const missingSquadFilter = isActorKeyOfKind(filters.assignee, "squad") &&
     !squads?.some(squad => encodeActorKey("squad", squad.id) === filters.assignee);
   // Items join the surrounding filter strip so it wraps as one line on narrow screens.
@@ -84,6 +89,12 @@ export function IssueFilters({
         <option value="">{t("labelAny")}</option>
         {missingLabelFilter && <option value={filters.labelId} disabled>{t("labelUnavailable")}</option>}
         {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}
+      </Select>}</Field></div>
+      <div className={selectBox}><Field label={t("typeFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("typeFilterLabel")} value={filters.typeKey ?? ""}
+        onChange={event => onChange({ ...filters, typeKey: event.currentTarget.value || undefined })}>
+        <option value="">{t("typeFilterAny")}</option>
+        {missingTypeFilter && <option value={filters.typeKey} disabled>{t("typeFilterUnavailable")}</option>}
+        {issueTypes.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
       </Select>}</Field></div>
       <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
         triggerClassName={`${stripTrigger} ${selected.length > 0 ? "border-border-strong bg-surface-subtle!" : "border-divider bg-surface!"}`}

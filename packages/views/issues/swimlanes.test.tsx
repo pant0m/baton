@@ -1,4 +1,4 @@
-import { createApiClient, createMemoryStorage } from "@baton/core";
+import { createApiClient, createMemoryStorage, workPrefixes } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
@@ -343,4 +343,124 @@ test("IssuePage renders cross-status role handoff swimlane with forward, return 
   const visit3 = handoffSection.getByRole("button", { name: /#3/u });
   fireEvent.click(visit3);
   expect(handoffSection.getByText(/补齐速率限制边界测试/u)).toBeTruthy();
+});
+
+test("swimlane resolves 4-level ancestor chains across 3 missing hops, exposes empty type-only columns, and re-renders when card fields update without changing status", async () => {
+  const rootEpic = {
+    ...issue(100, "todo", { title: "四层架构根史诗", sub_issue_count: 1, sub_issue_done_count: 0 }),
+    attachments: [],
+  };
+  const level2 = {
+    ...issue(101, "todo", { title: "二级模块拆解", parent_id: rootEpic.id, sub_issue_count: 1 }),
+    attachments: [],
+  };
+  const level3 = {
+    ...issue(102, "todo", { title: "三级特性包", parent_id: level2.id, sub_issue_count: 1 }),
+    attachments: [],
+  };
+  let leafBug = {
+    ...issue(103, "todo", {
+      title: "四级叶子缺陷初始标题",
+      parent_id: level3.id,
+      issue_type_key: "bug",
+      priority: "low",
+    }),
+  };
+
+  const statusesWithTriage = [
+    { key: "todo", name: "Todo", category: "unstarted", position: 0, is_builtin: true, color: "#64748b" },
+    { key: "triage", name: "Triage", category: "started", position: 1, is_builtin: false, color: "#ec4899" },
+    { key: "done", name: "Done", category: "done", position: 2, is_builtin: true, color: "#10b981" },
+    { key: "cancelled", name: "Cancelled", category: "closed", position: 3, is_builtin: true, color: "#71717a" },
+  ];
+
+  const { writes, container, client } = mountIssues(<IssuesPage />, {
+    // Only leafBug is in the board column results; L3 -> L2 -> L1 must be fetched across 3 hops.
+    issues: [leafBug],
+    respond: (url, method) => {
+      if (method === "GET" && url.pathname === "/api/statuses") {
+        return Response.json({ statuses: statusesWithTriage });
+      }
+      if (method === "GET" && url.pathname === "/api/workflows") {
+        return Response.json({
+          workflows: [
+            {
+              id: "default",
+              name: "Default",
+              description: "",
+              is_default: true,
+              created_by: null,
+              created_at: baseDate,
+              updated_at: baseDate,
+              steps: [
+                { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+                { status_key: "done", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+                { status_key: "cancelled", position: 2, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+              ],
+            },
+            {
+              id: "wf-bug",
+              name: "Bug Triage",
+              description: "",
+              is_default: false,
+              created_by: null,
+              created_at: baseDate,
+              updated_at: baseDate,
+              steps: [
+                { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+                { status_key: "triage", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+                { status_key: "done", position: 2, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+                { status_key: "cancelled", position: 3, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+              ],
+            },
+          ],
+        });
+      }
+      if (method === "GET" && url.pathname === "/api/issue-types") {
+        return Response.json({
+          issue_types: [
+            { id: "type-task", key: "task", name: "Task", color: "#64748b", icon: "task", description: "", default_assignee: null, workflow_id: null, acceptance_template: "", fields: [], is_builtin: true, position: 0, created_at: baseDate, updated_at: baseDate },
+            { id: "type-bug", key: "bug", name: "Defect", color: "#dc2626", icon: "bug", description: "", default_assignee: null, workflow_id: "wf-bug", acceptance_template: "", fields: [], is_builtin: true, position: 1, created_at: baseDate, updated_at: baseDate },
+          ],
+        });
+      }
+      if (method === "GET" && url.pathname === `/api/issues/${level3.id}`) return Response.json(level3);
+      if (method === "GET" && url.pathname === `/api/issues/${level2.id}`) return Response.json(level2);
+      if (method === "GET" && url.pathname === `/api/issues/${rootEpic.id}`) return Response.json(rootEpic);
+      if (method === "POST" && url.pathname === `/api/issues/${leafBug.id}/move`) {
+        leafBug = { ...leafBug, status_key: "triage", revision: leafBug.revision + 1 };
+        return Response.json({ ...leafBug, rebalanced: false });
+      }
+      if (method === "GET" && url.pathname === "/api/issues") {
+        const status = url.searchParams.get("status_key");
+        return Response.json({ issues: leafBug.status_key === status ? [leafBug] : [], next_cursor: null });
+      }
+    },
+  });
+
+  // Empty type-only "Triage" column is immediately visible on the unfiltered Board.
+  await screen.findByRole("link", { name: "四级叶子缺陷初始标题" });
+  expect(screen.getByRole("region", { name: "Triage" })).toBeTruthy();
+
+  // Switch to Swimlane view: 4-level ancestor chain resolves leafBug under parent:id-100 ("四层架构根史诗").
+  click(t("issueSwimlaneView"));
+  const swimlaneBoard = within(await screen.findByRole("region", { name: t("swimlaneBoardLabel") }));
+  expect(await swimlaneBoard.findByRole("link", { name: "四层架构根史诗" })).toBeTruthy();
+  const rootLane = container.querySelector<HTMLElement>(`[data-swimlane-id="parent:${rootEpic.id}"]`);
+  expect(rootLane).toBeTruthy();
+  expect(container.querySelector('[data-swimlane-header="triage"]')).toBeTruthy();
+
+  // Refetching leafBug with updated title & priority WITHOUT bumping revision or changing status re-renders immediately.
+  leafBug = { ...leafBug, title: "四级叶子缺陷更新后标题", priority: "urgent" };
+  await client.invalidateQueries({ queryKey: workPrefixes.issues(workspace.id) });
+  expect(await within(rootLane!).findByRole("link", { name: "四级叶子缺陷更新后标题" })).toBeTruthy();
+  expect(within(rootLane!).getByText(t("issuePriorityUrgent"))).toBeTruthy();
+
+  // Move leafBug into the type-only "Triage" status via its move menu.
+  click(t("issueMove", { name: "ACM-103" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("issueMoveToTop", { status: "Triage" }) }));
+  await waitFor(() => expect(writes.some(w => w.path === `/api/issues/${leafBug.id}/move`)).toBe(true));
+  const triageCell = rootLane!.querySelector<HTMLElement>(`[data-swimlane-cell="parent:${rootEpic.id}:triage"]`);
+  expect(triageCell).toBeTruthy();
+  await waitFor(() => expect(within(triageCell!).getByRole("link", { name: "四级叶子缺陷更新后标题" })).toBeTruthy());
 });

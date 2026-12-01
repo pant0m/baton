@@ -208,40 +208,45 @@ func chatTitle(title string) (string, error) {
 }
 
 func (s *ChatService) Create(ctx context.Context, ws, userID uuid.UUID, in CreateChatInput) (db.Chat, error) {
-	title, err := chatTitle(in.Title)
-	if err != nil {
-		return db.Chat{}, err
-	}
-	if in.Visibility == "" {
-		in.Visibility = ChatVisibilityPrivate
-	}
-	if err := validateChatVisibility(in.Visibility); err != nil {
-		return db.Chat{}, err
-	}
 	var chat db.Chat
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		member, err := isIssueMember(ctx, q, ws, userID)
-		if err != nil {
-			return err
-		}
-		if !member {
-			return ErrChatNotFound
-		}
-		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: in.AgentID})
-		if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
-			return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
-		}
-		if err != nil {
-			return err
-		}
-		chat, err = q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility, AutoMode: in.AutoMode, CreatedAt: s.now()})
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		chat, _, err = s.createChat(ctx, s.queries.WithTx(tx), ws, userID, in)
 		return err
 	})
 	if err == nil {
 		s.publishChat(chat, userID)
 	}
 	return chat, err
+}
+
+func (s *ChatService) createChat(ctx context.Context, q *db.Queries, ws, userID uuid.UUID, in CreateChatInput) (db.Chat, db.Agent, error) {
+	title, err := chatTitle(in.Title)
+	if err != nil {
+		return db.Chat{}, db.Agent{}, err
+	}
+	if in.Visibility == "" {
+		in.Visibility = ChatVisibilityPrivate
+	}
+	if err := validateChatVisibility(in.Visibility); err != nil {
+		return db.Chat{}, db.Agent{}, err
+	}
+	member, err := isIssueMember(ctx, q, ws, userID)
+	if err != nil {
+		return db.Chat{}, db.Agent{}, err
+	}
+	if !member {
+		return db.Chat{}, db.Agent{}, ErrChatNotFound
+	}
+	agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: in.AgentID})
+	if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
+		return db.Chat{}, db.Agent{}, ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+	}
+	if err != nil {
+		return db.Chat{}, db.Agent{}, err
+	}
+	chat, err := q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility, AutoMode: in.AutoMode, CreatedAt: s.now()})
+	return chat, agent, err
 }
 
 type ChatGetInput struct {
@@ -528,7 +533,6 @@ func clientOperationID(raw string) (pgtype.Text, error) {
 func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID, in SendChatMessageInput) (SendChatMessageResult, error) {
 	var out SendChatMessageResult
 	var chat db.Chat
-	actor := Actor{Type: ActorMember, ID: userID}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
@@ -639,21 +643,16 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			return &BusyRunError{ErrBusyRunsRequireAction, busy}
 		}
 		now := s.now()
-		seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{WorkspaceID: ws, OwnerUserID: userID, ID: id, UpdatedAt: now})
-		if err != nil {
-			return err
-		}
-		chat.NextTurnSeq, chat.UpdatedAt = seq, now
-		params := db.InsertChatMessageParams{WorkspaceID: ws, ChatID: id, TurnSeq: seq, Role: "user", AuthorType: ActorMember, AuthorID: userID, Body: body, ClientOpID: op, Status: "committed", CreatedAt: now}
+		params := db.InsertChatMessageParams{ClientOpID: op, CreatedAt: now}
 		if steer {
 			params.SteeredRunID = pgconv.UUID(active.ID)
 		}
-		out.Message, err = q.InsertChatMessage(ctx, params)
+		out.Message, err = insertChatTurn(ctx, q, &chat, userID, body, params)
 		if err != nil {
 			return err
 		}
 		if steer {
-			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: actor.Type, AuthorID: userID, Body: body, Status: "pending", CreatedAt: now})
+			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: ActorMember, AuthorID: userID, Body: body, Status: "pending", CreatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -666,7 +665,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			out.Run = &queued
 			out.Message.RunID = pgconv.UUID(queued.ID)
 		}
-		if seq == 1 && chat.Title == "" {
+		if chat.NextTurnSeq == 1 && chat.Title == "" {
 			title := []rune(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 				if unicode.IsControl(r) {
 					return ' '
@@ -687,17 +686,58 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		return SendChatMessageResult{}, err
 	}
 	if !out.Replayed {
-		audience := chatAudience(chat)
-		s.publishChat(chat, userID)
-		s.publishScoped(ws, actor, audience, EventChatMessageChanged, out.Message)
-		if out.RunInput != nil {
-			s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, audience)
-			s.Runs.notifySteer(*out.Run, *out.RunInput)
-		} else {
-			s.Runs.publishQueued(actor, *out.Run, audience)
-		}
+		s.publishSentMessage(chat, userID, out)
 	}
 	return out, nil
+}
+
+func insertChatTurn(ctx context.Context, q *db.Queries, chat *db.Chat, userID uuid.UUID, body string, params db.InsertChatMessageParams) (db.ChatMessage, error) {
+	seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{
+		WorkspaceID: chat.WorkspaceID, OwnerUserID: userID, ID: chat.ID, UpdatedAt: params.CreatedAt,
+	})
+	if err != nil {
+		return db.ChatMessage{}, err
+	}
+	chat.NextTurnSeq, chat.UpdatedAt = seq, params.CreatedAt
+	params.WorkspaceID, params.ChatID, params.TurnSeq = chat.WorkspaceID, chat.ID, seq
+	params.Role, params.AuthorType, params.AuthorID = "user", ActorMember, userID
+	params.Body, params.Status = body, "committed"
+	return q.InsertChatMessage(ctx, params)
+}
+
+// startChat shares the normal create and send paths for a fresh chat in the caller's transaction.
+func (s *ChatService) startChat(ctx context.Context, q *db.Queries, ws, userID uuid.UUID, in CreateChatInput, prompt string) (db.Chat, SendChatMessageResult, error) {
+	body, err := validateCommentBody(prompt)
+	if err != nil {
+		return db.Chat{}, SendChatMessageResult{}, err
+	}
+	chat, agent, err := s.createChat(ctx, q, ws, userID, in)
+	if err != nil {
+		return db.Chat{}, SendChatMessageResult{}, err
+	}
+	now := s.now()
+	message, err := insertChatTurn(ctx, q, &chat, userID, body, db.InsertChatMessageParams{CreatedAt: now})
+	if err != nil {
+		return db.Chat{}, SendChatMessageResult{}, err
+	}
+	run, err := enqueueChatMessage(ctx, q, chat, agent, message, "chat", now, "", nil)
+	if err != nil {
+		return db.Chat{}, SendChatMessageResult{}, err
+	}
+	message.RunID = pgconv.UUID(run.ID)
+	return chat, SendChatMessageResult{Message: message, Run: &run}, nil
+}
+
+func (s *ChatService) publishSentMessage(chat db.Chat, userID uuid.UUID, out SendChatMessageResult) {
+	ws, actor, audience := chat.WorkspaceID, Actor{Type: ActorMember, ID: userID}, chatAudience(chat)
+	s.publishChat(chat, userID)
+	s.publishScoped(ws, actor, audience, EventChatMessageChanged, out.Message)
+	if out.RunInput != nil {
+		s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, audience)
+		s.Runs.notifySteer(*out.Run, *out.RunInput)
+	} else {
+		s.Runs.publishQueued(actor, *out.Run, audience)
+	}
 }
 
 type chatTriggerContext struct {
@@ -995,6 +1035,9 @@ func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) erro
 			return err
 		}
 		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return err
+		}
+		if err := q.DeleteChatSummons(ctx, db.DeleteChatSummonsParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
 		}
 		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id})

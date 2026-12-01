@@ -1,15 +1,16 @@
 import {
-  activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions,
-  type Activity, type Agent, type Actor, type IssueDetail, type Member, type ProjectListItem, type Run, type Status,
+  activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions, paths,
+  type Activity, type Agent, type Actor, type IssueDetail, type Member, type ProjectListItem, type Run, type Squad, type Status,
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
-import { agentName } from "../shared/actor-options";
+import { agentName, useWorkspaceSquads } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { NavigationLink } from "../platform/navigation";
 import { projectPriorityLabel } from "../projects/project-display";
 import { isActiveRun, isHttpUrl, isRetryableRun, RunDuration, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
 import { RunLogModal } from "../runs/run-log-modal";
@@ -21,9 +22,9 @@ import { CommentThread, NewComment } from "./comment-thread";
 import { actorLabel, IssueTime } from "./issue-display";
 import { RunLiveActivity } from "./run-live-activity";
 
-type Names = { agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
+type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
 
-function activityMessage(activity: Activity, { members, membersReady, membersTruncated, agents, statuses, projects }: Names, parent: (id: string) => string) {
+function activityMessage(activity: Activity, { members, membersReady, membersTruncated, agents, squads, statuses, projects }: Names, parent: (id: string) => string, slug: string) {
   const label = (actor: Actor | null) => actorLabel(actor, membersReady ? members : undefined, membersTruncated, agents);
   const actor = label(activity.actor);
   const unset = t("projectUnset");
@@ -34,6 +35,12 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     case "dependency_removed": return t("issueDependencyActivityRemoved", { actor });
     case "dependency_released": return t("issueDependencyActivityReleased");
     case "created": return t("issueActivityCreated", { actor });
+    case "issue_summoned": {
+      const { target_type, target_id, chat_id: chatId } = activity.details;
+      const target = actorLabel({ type: target_type, id: target_id }, membersReady ? members : undefined, membersTruncated, agents, squads);
+      const text = t("summonActivity", { actor, target });
+      return chatId ? <NavigationLink href={paths.chat(slug, chatId)}>{text}</NavigationLink> : text;
+    }
     case "review_submitted": case "review_approved": case "review_returned": case "review_cancelled": case "review_reassigned": {
       const labels = {
         review_submitted: "reviewSubmitted", review_approved: "reviewApproved", review_returned: "reviewReturned",
@@ -90,7 +97,7 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
 
 function ActivityLine({ activity, count, names }: { activity: Activity; count: number; names: Names }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
   const ids = activity.action === "parent_changed"
     ? [...new Set([activity.details.from, activity.details.to])].filter(value => value !== null)
     : [];
@@ -100,7 +107,7 @@ function ActivityLine({ activity, count, names }: { activity: Activity; count: n
       value => {
         const parent = parents[ids.indexOf(value)];
         return parent?.data?.identifier ?? t(parent?.isPending ? "loading" : "issueUnknownParent");
-      })}
+      }, slug)}
       {activity.action === "status_changed" && count > 1 && t("issueFoldedStatusChanges", { count })}
     </p>
     <IssueTime value={activity.createdAt} />
@@ -138,6 +145,10 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const { runs, history, active } = useIssueRunHistory(issueId);
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
+  const hasSquadSummon = activities.data?.activities.some(activity =>
+    activity.action === "issue_summoned" && activity.details.target_type === "squad");
+  const squads = useWorkspaceSquads(!!hasSquadSummon);
+  const activityNames = { ...names, squads: squads.data?.squads };
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);
   const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
@@ -224,14 +235,14 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
           </li>;
         }
         if (row.kind === "activity") return <li key={`activity-${row.activity.id}`} className="py-3">
-          <ActivityLine activity={row.activity} count={row.count} names={names} /></li>;
+          <ActivityLine activity={row.activity} count={row.count} names={activityNames} /></li>;
         return <li key={`updates-${row.id}`} className="py-3">
           <details className="text-caption">
             <summary className="w-fit cursor-pointer rounded-control text-action">
               {t("issueActivityCount", { count: row.rows.reduce((count, item) => count + item.count, 0) })}
             </summary>
             <ol className="mt-2 grid gap-2 border-s border-divider ps-4">
-              {row.rows.map(entry => <li key={entry.activity.id}><ActivityLine activity={entry.activity} count={entry.count} names={names} /></li>)}
+              {row.rows.map(entry => <li key={entry.activity.id}><ActivityLine activity={entry.activity} count={entry.count} names={activityNames} /></li>)}
             </ol>
           </details>
         </li>;

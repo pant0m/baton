@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ApiError,
   decodeActorKey,
   membersQueryOptions,
   paths,
@@ -35,6 +36,7 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ActorOptions, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
+import { CustomFieldControl, useWorkspaceIssueTypes } from "../issues/use-issue-types";
 
 type SelectablePriority = Exclude<Priority, "unknown">;
 
@@ -88,6 +90,9 @@ export function ChatSynthesisDialog({
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const agentsQuery = useWorkspaceAgents();
   const squadsQuery = useWorkspaceSquads();
+  const issueTypesQuery = useWorkspaceIssueTypes();
+  const taskType = issueTypesQuery.data?.issueTypes.find(item => item.key === "task");
+  const taskFields = taskType?.fields ?? [];
 
   const selectableMessages = useMemo(
     () => [...messages].filter(message => message.body.trim().length > 0).sort((a, b) => a.turnSeq - b.turnSeq),
@@ -104,6 +109,8 @@ export function ChatSynthesisDialog({
   const [priority, setPriority] = useState<SelectablePriority>("none");
   const [assigneeKey, setAssigneeKey] = useState("");
   const [subtasks, setSubtasks] = useState<SubtaskDraft[]>([]);
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
   const [titleError, setTitleError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
   const [published, setPublished] = useState<PublishedIssueBundle | null>(null);
@@ -210,8 +217,15 @@ export function ChatSynthesisDialog({
     event.preventDefault();
     if (publishBundle.isPending || synthesize.isPending) return;
     const trimmedTitle = title.trim();
-    if (!trimmedTitle) {
-      setTitleError(t("issueTitleRequired"));
+    const nextFieldErrors: Record<string, string> = {};
+    for (const field of taskFields) {
+      if (field.required && !(customFieldValues[field.key] ?? "").trim()) {
+        nextFieldErrors[field.key] = t("issueTypeCfgRequiredField", { name: field.name });
+      }
+    }
+    if (!trimmedTitle || Object.keys(nextFieldErrors).length > 0) {
+      setTitleError(!trimmedTitle ? t("issueTitleRequired") : undefined);
+      setCustomFieldErrors(nextFieldErrors);
       return;
     }
     const sourceMessageId = selectedOrderedIds[selectedOrderedIds.length - 1]
@@ -246,8 +260,16 @@ export function ChatSynthesisDialog({
     });
 
     const assignee = assigneeKey ? decodeActorKey(assigneeKey) : null;
+    const nonEmptyCustomFields: Record<string, string> = {};
+    for (const field of taskFields) {
+      const raw = customFieldValues[field.key] ?? "";
+      if (raw.trim() !== "") {
+        nonEmptyCustomFields[field.key] = raw;
+      }
+    }
 
     setTitleError(undefined);
+    setCustomFieldErrors({});
     setActionError(undefined);
     try {
       const result = await publishBundle.mutateAsync({
@@ -260,12 +282,18 @@ export function ChatSynthesisDialog({
           ...(projectId ? { projectId } : {}),
           priority,
           ...(assignee ? { assignee } : {}),
+          ...(Object.keys(nonEmptyCustomFields).length > 0 ? { customFields: nonEmptyCustomFields } : {}),
           subtasks: payloadSubtasks,
         },
       });
       setPublished(result);
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      if (cause instanceof ApiError && cause.code === "validation" && cause.field?.startsWith("custom_fields.")) {
+        const fieldKey = cause.field.slice("custom_fields.".length);
+        setCustomFieldErrors({ [fieldKey]: errorMessage(cause) });
+      } else {
+        setActionError(errorMessage(cause));
+      }
     }
   }
 
@@ -463,6 +491,31 @@ export function ChatSynthesisDialog({
                     )}
                   </Field>
                 </div>
+
+                {taskFields.length > 0 && (
+                  <div className="grid gap-3 rounded-control border border-divider/80 bg-surface-subtle/35 p-3">
+                    <p className="text-caption font-semibold text-muted">{t("issueCustomFieldsHeading")}</p>
+                    {taskFields.map(field => (
+                      <CustomFieldControl
+                        key={field.key}
+                        field={field}
+                        required={field.required}
+                        disabled={busy}
+                        value={customFieldValues[field.key] ?? ""}
+                        error={customFieldErrors[field.key]}
+                        onChange={nextValue => {
+                          setCustomFieldValues(prev => ({ ...prev, [field.key]: nextValue }));
+                          setCustomFieldErrors(prev => {
+                            if (!prev[field.key]) return prev;
+                            const copy = { ...prev };
+                            delete copy[field.key];
+                            return copy;
+                          });
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Editable subtasks list */}

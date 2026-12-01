@@ -23,7 +23,7 @@ import { findById, findMember } from "../shared/actor-directory";
 import { LoadFeedback } from "../shared/load-feedback";
 import { IssueCard, type MoveTarget } from "./issue-card";
 import { actorLabel } from "./issue-display";
-import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
+import { getFamilyTone, serializeCardSnapshot, useIssueFamilyContext } from "./issue-family-context";
 
 type IssuePageSlice = { issues: readonly Issue[] };
 
@@ -121,10 +121,9 @@ function SwimlaneCell({
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
 }) {
-  const disabled = Boolean(other) || blocked;
   const { setNodeRef, isOver } = useDroppable({
     id: `swimlane:${laneId}:status:${statusKey}`,
-    disabled,
+    disabled: blocked,
     data: {
       target: {
         statusKey,
@@ -406,11 +405,11 @@ export function BoardSwimlanes({
     () => {
       const parts: string[] = [];
       for (const key of allCandidateKeys) {
-        const data = client.getQueryData<InfiniteData<IssuePageSlice>>(
-          boardColumnQueryOptions(api, wsId, key, filters).queryKey,
-        );
-        const ids = data?.pages.flatMap(p => p.issues.map(i => `${i.id}:${i.revision}:${i.statusKey}`)).join(",") ?? "";
-        parts.push(`${key}=[${ids}]`);
+        const queryKey = boardColumnQueryOptions(api, wsId, key, filters).queryKey;
+        const updatedAt = cache.find({ queryKey, exact: true })?.state.dataUpdatedAt ?? 0;
+        const data = client.getQueryData<InfiniteData<IssuePageSlice>>(queryKey);
+        const ids = data?.pages.flatMap(p => p.issues.map(serializeCardSnapshot)).join(",") ?? "";
+        parts.push(`${key}@${updatedAt}=[${ids}]`);
       }
       return parts.join("|");
     },

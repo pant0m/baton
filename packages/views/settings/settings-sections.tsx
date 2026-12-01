@@ -14,6 +14,7 @@ import { AutopilotsPage } from "./autopilots-page";
 import { CodeSettingsPage } from "./code-settings-page";
 import { DesktopSettingsPage } from "./desktop-settings-page";
 import { GeneralSettingsPage } from "./general-settings-page";
+import { IssueTypesPage } from "./issue-types-page";
 import { MembersSettingsPage } from "./members-settings-page";
 import { NotificationsSettingsPage } from "./notifications-settings-page";
 import { PluginsSettingsPage } from "./plugins-settings-page";
@@ -72,8 +73,18 @@ function AutopilotClockIcon() {
   );
 }
 
+function IssueTypesIcon() {
+  return (
+    <Icon>
+      <rect x="3.5" y="4" width="17" height="6" rx="1.5" />
+      <rect x="3.5" y="14" width="10" height="6" rx="1.5" />
+      <circle cx="17.5" cy="17" r="2.75" />
+    </Icon>
+  );
+}
+
 export type SettingsSectionKey =
-  | "general" | "members" | "statuses" | "labels" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
+  | "general" | "members" | "statuses" | "labels" | "issueTypes" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
   | "desktop" | "profile" | "notifications" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -111,6 +122,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     key: "labels", group: "workspace", href: paths.settingsLabels, labelKey: "labels", icon: TagIcon,
     keywords: `labels tags ${settingsKeywords}`, render: () => <LabelsSettingsPage />,
+  },
+  {
+    key: "issueTypes", group: "workspace", href: paths.settingsIssueTypes, labelKey: "issueTypeCfgNav", icon: IssueTypesIcon,
+    keywords: `issue types templates custom fields bug research ${t("issueTypeCfgKeywords")} ${settingsKeywords}`,
+    render: () => <IssueTypesPage />,
   },
   {
     key: "workflows", group: "workspace", href: paths.settingsWorkflows, labelKey: "workflows", icon: FlowchartIcon,

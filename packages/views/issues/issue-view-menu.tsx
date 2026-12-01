@@ -21,7 +21,11 @@ type Notice = { tone: "info" | "warning"; text: string };
 type ViewDialog = { type: "save" } | { type: "rename"; view: SavedIssueView } | { type: "delete"; view: SavedIssueView };
 
 const staleNames: Record<UnavailableIssueViewFilter, MessageKey> = {
-  projectId: "viewStaleProject", assignee: "viewStaleAssignee", labelId: "viewStaleLabel", statusKey: "viewStaleStatus",
+  projectId: "viewStaleProject",
+  assignee: "viewStaleAssignee",
+  labelId: "viewStaleLabel",
+  typeKey: "typeFilterStale",
+  statusKey: "viewStaleStatus",
 };
 
 function writeError(cause: unknown): string {
@@ -52,8 +56,10 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   const [notice, setNotice] = useState<Notice>();
   const { copy } = useCopy(null);
   const [dialog, setDialog] = useState<ViewDialog>();
+  const prevActiveRef = useRef<{ id: string; view: SavedIssueView } | null>(null);
 
   function apply(view: SavedIssueView) {
+    prevActiveRef.current = { id: view.id, view };
     applyView(projectId, { id: view.id, layout: view.layout, hiddenColumns: view.hiddenColumns, filters: view.filters });
   }
 
@@ -66,6 +72,24 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       }),
     });
   }
+
+  // Reconcile the applied snapshot when the server mutates the active view (e.g. type rename/deletion) without clobbering dirty edits.
+  useEffect(() => {
+    if (!active) {
+      prevActiveRef.current = null;
+      return;
+    }
+    const prev = prevActiveRef.current;
+    if (prev && prev.id === active.id && !sameIssueViewSnapshot(prev.view, active)) {
+      const wasClean = sameIssueViewSnapshot(snapshot, prev.view);
+      prevActiveRef.current = { id: active.id, view: active };
+      if (wasClean) {
+        applyView(projectId, { id: active.id, layout: active.layout, hiddenColumns: active.hiddenColumns, filters: active.filters });
+      }
+      return;
+    }
+    prevActiveRef.current = { id: active.id, view: active };
+  }, [active, applyView, projectId, snapshot]);
 
   // A view that was deleted or is no longer shared stops being selected. The filters on screen stay.
   const gone = activeId !== undefined && list.isSuccess && !list.isFetching && !active;

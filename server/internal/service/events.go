@@ -44,6 +44,7 @@ const (
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
 	EventLabelChanged            = "label:changed"
+	EventIssueTypeChanged        = "issue_type:changed"
 	EventWorkspaceChanged        = "workspace:changed"
 	EventMemberChanged           = "member:changed"
 	EventInviteChanged           = "invite:changed"

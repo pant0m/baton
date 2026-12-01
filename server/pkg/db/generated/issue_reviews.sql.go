@@ -413,39 +413,54 @@ func (q *Queries) ListMyPendingReviews(ctx context.Context, arg ListMyPendingRev
 	return items, nil
 }
 
-const listOpenProjectReviewPlacements = `-- name: ListOpenProjectReviewPlacements :many
-SELECT i.id, i.project_id, i.status_key, i.number FROM issues i
+const listOpenWorkflowReviewPlacements = `-- name: ListOpenWorkflowReviewPlacements :many
+SELECT i.id, i.status_key, i.number, s.category FROM issues i
 JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = $1 AND i.project_id = ANY($2::uuid[]) AND s.category NOT IN ('done', 'closed')
+LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
+LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+LEFT JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = $1::uuid
+WHERE i.workspace_id = $2
+    AND (i.id = ANY($3::uuid[]) OR (s.category NOT IN ('done', 'closed')
+        AND ((t.workflow_id IS NULL AND i.project_id = ANY($4::uuid[]))
+            OR COALESCE(tw.id, p.workflow_id) = w.id
+            OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))))
 ORDER BY i.number
 `
 
-type ListOpenProjectReviewPlacementsParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ProjectIds  []uuid.UUID `json:"project_ids"`
+type ListOpenWorkflowReviewPlacementsParams struct {
+	GoverningWorkflowID pgtype.UUID `json:"governing_workflow_id"`
+	WorkspaceID         uuid.UUID   `json:"workspace_id"`
+	IssueIds            []uuid.UUID `json:"issue_ids"`
+	ProjectIds          []uuid.UUID `json:"project_ids"`
 }
 
-type ListOpenProjectReviewPlacementsRow struct {
-	ID        uuid.UUID   `json:"id"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	StatusKey string      `json:"status_key"`
-	Number    int32       `json:"number"`
+type ListOpenWorkflowReviewPlacementsRow struct {
+	ID        uuid.UUID `json:"id"`
+	StatusKey string    `json:"status_key"`
+	Number    int32     `json:"number"`
+	Category  string    `json:"category"`
 }
 
-func (q *Queries) ListOpenProjectReviewPlacements(ctx context.Context, arg ListOpenProjectReviewPlacementsParams) ([]ListOpenProjectReviewPlacementsRow, error) {
-	rows, err := q.db.Query(ctx, listOpenProjectReviewPlacements, arg.WorkspaceID, arg.ProjectIds)
+func (q *Queries) ListOpenWorkflowReviewPlacements(ctx context.Context, arg ListOpenWorkflowReviewPlacementsParams) ([]ListOpenWorkflowReviewPlacementsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenWorkflowReviewPlacements,
+		arg.GoverningWorkflowID,
+		arg.WorkspaceID,
+		arg.IssueIds,
+		arg.ProjectIds,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListOpenProjectReviewPlacementsRow{}
+	items := []ListOpenWorkflowReviewPlacementsRow{}
 	for rows.Next() {
-		var i ListOpenProjectReviewPlacementsRow
+		var i ListOpenWorkflowReviewPlacementsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.ProjectID,
 			&i.StatusKey,
 			&i.Number,
+			&i.Category,
 		); err != nil {
 			return nil, err
 		}
@@ -457,22 +472,19 @@ func (q *Queries) ListOpenProjectReviewPlacements(ctx context.Context, arg ListO
 	return items, nil
 }
 
-const listOpenProjectReviewRounds = `-- name: ListOpenProjectReviewRounds :many
-SELECT r.id, r.workspace_id, r.issue_id, r.workflow_id, r.status_key, r.round_no, r.reviewer_id, r.submitted_by_type, r.submitted_by_id, r.return_to_type, r.return_to_id, r.step_criteria, r.issue_criteria, r.delivery, r.source_comment_id, r.comment_revision, r.source_run_id, r.next_status_key, r.back_status_key, r.submitted_at, r.state, r.decision_by, r.decision_reason, r.decided_at, r.invalidated_at FROM issue_reviews r
-WHERE r.workspace_id = $1 AND EXISTS (
-    SELECT 1 FROM issues i JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-    WHERE i.id = r.issue_id AND i.workspace_id = r.workspace_id AND i.project_id = ANY($2::uuid[])
-        AND s.category NOT IN ('done', 'closed')
-) ORDER BY r.issue_id, r.round_no DESC
+const listWorkflowReviewRounds = `-- name: ListWorkflowReviewRounds :many
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at FROM issue_reviews
+WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])
+ORDER BY issue_id, round_no DESC
 `
 
-type ListOpenProjectReviewRoundsParams struct {
+type ListWorkflowReviewRoundsParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ProjectIds  []uuid.UUID `json:"project_ids"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
 }
 
-func (q *Queries) ListOpenProjectReviewRounds(ctx context.Context, arg ListOpenProjectReviewRoundsParams) ([]IssueReview, error) {
-	rows, err := q.db.Query(ctx, listOpenProjectReviewRounds, arg.WorkspaceID, arg.ProjectIds)
+func (q *Queries) ListWorkflowReviewRounds(ctx context.Context, arg ListWorkflowReviewRoundsParams) ([]IssueReview, error) {
+	rows, err := q.db.Query(ctx, listWorkflowReviewRounds, arg.WorkspaceID, arg.IssueIds)
 	if err != nil {
 		return nil, err
 	}

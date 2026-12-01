@@ -34,7 +34,7 @@ import { Markdown } from "../shared/markdown";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { NavigationLink } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore } from "./chat-draft-store";
@@ -580,6 +580,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   compact?: boolean;
 }) {
   const api = useApi();
+  const navigation = useNavigation();
   const {
     id, workspace, currentUserId, draftScope, draftStore, detail, chat, agent, agentLabel, executor, agentsQuery, membersQuery,
     orderedMessages, runSummaryById, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
@@ -587,10 +588,28 @@ export function ChatConversationPane({ conversation, compact = false }: {
   } = conversation;
   const [scrolledUp, setScrolledUp] = useState(false);
   const [inspectedRun, setInspectedRun] = useState<{ runId: string; runSummary?: ChatRunSummary; initialRun?: Run } | null>(null);
+  const linkedRunId = compact ? null : (new URLSearchParams(navigation.search).get("run")?.trim() || null);
+  const openedLinkedRunRef = useRef<string | null>(null);
 
   useEffect(() => {
     setInspectedRun(null);
   }, [id]);
+
+  useEffect(() => {
+    if (!linkedRunId) {
+      openedLinkedRunRef.current = null;
+      return;
+    }
+    if (!chat) return;
+    const key = `${chat.id}:${linkedRunId}`;
+    if (openedLinkedRunRef.current === key) return;
+    openedLinkedRunRef.current = key;
+    const initialRun = activeRun?.id === linkedRunId
+      ? activeRun
+      : queuedRuns.find(run => run.id === linkedRunId);
+    const runSummary = runSummaryById.get(linkedRunId);
+    setInspectedRun({ runId: linkedRunId, runSummary, initialRun });
+  }, [activeRun, chat, linkedRunId, queuedRuns, runSummaryById]);
 
   const hasSquadMention = orderedMessages.some(message => message.body.includes("mention://squad/"));
   const hasProjectMention = orderedMessages.some(message => message.body.includes("mention://project/"));

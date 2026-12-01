@@ -47,6 +47,7 @@ export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilter
   if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
   if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
   if (filters.labelId !== undefined && !issue.labels.some(label => label.id === filters.labelId)) return false;
+  if (filters.typeKey !== undefined && (issue.issueTypeKey ?? "task") !== filters.typeKey) return false;
   if (filters.creator !== undefined && filters.creator !== encodeActorKey(issue.creator.type, issue.creator.id)) return false;
   if (filters.assignee !== undefined &&
     filters.assignee !== (issue.assignee ? encodeActorKey(issue.assignee.type, issue.assignee.id) : "none")) return false;

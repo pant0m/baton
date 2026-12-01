@@ -11,6 +11,7 @@ import { actorLabel } from "./issue-display";
 import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
 import { findById, findMember } from "../shared/actor-directory";
 import { issuePriorityLabel } from "./issue-priority";
+import { IssueTypeBadge, useWorkspaceIssueTypes } from "./use-issue-types";
 import type { DropSlot } from "./drop-plan";
 
 export type MoveTarget = { statusKey: string; slot: DropSlot; other?: boolean; menuTrigger?: HTMLButtonElement };
@@ -60,6 +61,9 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   const identifier = <span className={`shrink-0 font-mono tabular-nums text-muted ${row ? "min-w-16 text-caption" : "text-[11.5px] leading-4"}`}>
     {issue.identifier}
   </span>;
+  const hasCustomType = (issue.issueTypeKey ?? "task") !== "task";
+  const issueTypes = useWorkspaceIssueTypes(hasCustomType).data?.issueTypes;
+  const typeBadge = hasCustomType && <IssueTypeBadge typeKey={issue.issueTypeKey} issueTypes={issueTypes} />;
   const parentBadge = isRootInSwimlane && <Badge tone="info">{t("issueParentBadge")}</Badge>;
   const parentLineage = showParentPill && (() => {
     const parentIdentifier = directParent?.identifier;
@@ -138,6 +142,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 
   if (row) return <>
     {identifier}
+    {typeBadge}
     {parentLineage}
     {title}
     <div className="flex shrink-0 items-center gap-2.5">
@@ -152,8 +157,9 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 
   return <>
     <div className="flex min-w-0 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {identifier}
+        {typeBadge}
         {parentBadge}
       </div>
       <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{menu}{handle}</div>
@@ -210,7 +216,7 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } = useSortable({
     id: issue.id,
     data: { issue, target: { statusKey: issue.statusKey, other, slot: { kind: "card", id: issue.id } } satisfies MoveTarget },
-    disabled: { droppable: !!other || blocked },
+    disabled: { droppable: blocked },
   });
 
   const cardStyle: CSSProperties = {

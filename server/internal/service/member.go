@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -40,10 +42,39 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 }
 
 func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, userID uuid.UUID) error {
-	return s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
-		_, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID})
+	var issues, types []uuid.UUID
+	err := s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
+		if _, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return err
+		}
+		// The workspace serializes owner and type-default writes with member cleanup.
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		now := s.now()
+		var err error
+		issues, err = q.ClearIssueOwners(ctx, db.ClearIssueOwnersParams{
+			WorkspaceID: wsID, OwnerID: pgconv.UUID(userID), UpdatedAt: now,
+		})
+		if err != nil {
+			return fmt.Errorf("clear removed member's issue owners: %w", err)
+		}
+		types, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
+			WorkspaceID: wsID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
+		})
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	actor := Actor{Type: ActorMember, ID: actorID}
+	for _, id := range types {
+		s.publish(wsID, actor, EventIssueTypeChanged, id)
+	}
+	for batch := range slices.Chunk(issues, maxIndividualIssueEvents) {
+		s.publishBulkIssues(wsID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, batch))
+	}
+	return nil
 }
 
 func (s *WorkspaceService) changeMember(ctx context.Context, wsID, actorID, userID uuid.UUID, role string, change func(*db.Queries, db.Member) error) error {

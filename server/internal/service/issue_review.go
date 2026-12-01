@@ -396,10 +396,11 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 
 // Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
 func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, delivery ReviewDelivery, decision *ReviewDecision) (*Actor, error) {
-	if !before.ProjectID.Valid && !after.ProjectID.Valid {
-		return nil, nil
+	workflowID, err := applicableIssueWorkflowID(ctx, q, after.WorkspaceID, after.ProjectID, after.IssueTypeKey)
+	if err != nil {
+		return nil, err
 	}
-	steps, err := ApplicableIssueSteps(ctx, q, after.WorkspaceID, after.ProjectID)
+	steps, err := issueWorkflowSteps(ctx, q, after.WorkspaceID, workflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -407,33 +408,31 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 	if !ok {
 		return nil, ErrStatusNotInWorkflow
 	}
+	oldWorkflow := workflowID
 	projectChanged := before.ProjectID != after.ProjectID
-	if !projectChanged && !slices.ContainsFunc(steps, func(s Step) bool { return s.RequiresReview }) && decision == nil {
+	placementChanged := projectChanged || before.IssueTypeKey != after.IssueTypeKey
+	if placementChanged {
+		oldWorkflow, err = applicableIssueWorkflowID(ctx, q, before.WorkspaceID, before.ProjectID, before.IssueTypeKey)
+		if err != nil {
+			return nil, err
+		}
+	}
+	workflowChanged := oldWorkflow != workflowID
+	if !projectChanged && !workflowChanged && target.StatusKey == before.StatusKey && decision == nil {
+		return nil, nil
+	}
+	if !projectChanged && !workflowChanged && !slices.ContainsFunc(steps, func(s Step) bool { return s.RequiresReview }) && decision == nil {
 		return nil, nil
 	}
 	rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
 	if err != nil {
 		return nil, err
 	}
-	var workflowID uuid.UUID
-	if after.ProjectID.Valid {
-		project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: after.WorkspaceID, ID: after.ProjectID.Bytes})
+	if workflowChanged {
+		oldSteps, err := issueWorkflowSteps(ctx, q, before.WorkspaceID, oldWorkflow)
 		if err != nil {
 			return nil, err
 		}
-		workflowID = project.WorkflowID.Bytes
-	}
-	var oldWorkflow uuid.UUID
-	if projectChanged && before.ProjectID.Valid {
-		source, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: after.WorkspaceID, ID: before.ProjectID.Bytes})
-		if err != nil {
-			return nil, err
-		}
-		oldSteps, err := ApplicableIssueSteps(ctx, q, after.WorkspaceID, before.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		oldWorkflow = source.WorkflowID.Bytes
 		if abandonsReview(oldSteps, steps, before.StatusKey, target, oldWorkflow, workflowID, rounds) {
 			return nil, ErrReviewRequired
 		}
@@ -441,7 +440,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 	var fallback *Actor
 	if len(rounds) > 0 && rounds[0].State == "pending" {
 		prior := rounds[0]
-		if decision == nil || before.StatusKey != prior.StatusKey || projectChanged {
+		if decision == nil || before.StatusKey != prior.StatusKey || projectChanged || workflowChanged {
 			return nil, ErrReviewRequired
 		}
 		rounds[0], err = signReview(ctx, q, actor, before, prior, target, steps, *decision, s.now())
@@ -455,7 +454,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		return nil, ErrReviewConflict
 	}
 	var invalidate []string
-	if projectChanged && oldWorkflow != workflowID {
+	if workflowChanged {
 		// Approval remains attached to this issue while the same workflow governs its delivery.
 		for _, r := range rounds {
 			if r.State == "approved" && !r.InvalidatedAt.Valid {
@@ -488,15 +487,21 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 }
 
 // Project switches and workflow edits can move many issues without calling Move. Check those placements before applying the remap.
-func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, projectIDs []uuid.UUID, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string) ([]uuid.UUID, error) {
-	if len(projectIDs) == 0 || !slices.ContainsFunc(oldSteps, func(s Step) bool { return s.RequiresReview }) && !slices.ContainsFunc(newSteps, func(s Step) bool { return s.RequiresReview }) {
+func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, scope workflowIssueScope, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string) ([]uuid.UUID, error) {
+	if len(scope.issueIDs) == 0 && ((len(scope.projectIDs) == 0 && !scope.workflowID.Valid) || !slices.ContainsFunc(oldSteps, func(s Step) bool { return s.RequiresReview }) && !slices.ContainsFunc(newSteps, func(s Step) bool { return s.RequiresReview })) {
 		return nil, nil
 	}
-	rows, err := q.ListOpenProjectReviewPlacements(ctx, db.ListOpenProjectReviewPlacementsParams{WorkspaceID: ws, ProjectIds: projectIDs})
-	if err != nil {
+	rows, err := q.ListOpenWorkflowReviewPlacements(ctx, db.ListOpenWorkflowReviewPlacementsParams{
+		WorkspaceID: ws, ProjectIds: scope.projectIDs, IssueIds: scope.issueIDs, GoverningWorkflowID: scope.workflowID,
+	})
+	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	history, err := q.ListOpenProjectReviewRounds(ctx, db.ListOpenProjectReviewRoundsParams{WorkspaceID: ws, ProjectIds: projectIDs})
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	history, err := q.ListWorkflowReviewRounds(ctx, db.ListWorkflowReviewRoundsParams{WorkspaceID: ws, IssueIds: ids})
 	if err != nil {
 		return nil, err
 	}
@@ -524,10 +529,14 @@ func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, proje
 				continue
 			}
 			gate, retained := findIssueStep(newSteps, r.StatusKey)
-			if r.WorkflowID != newWorkflow || !retained || !gate.RequiresReview || target.Position <= gate.Position {
+			if oldWorkflow != newWorkflow || r.WorkflowID != newWorkflow || !retained || !gate.RequiresReview || target.Position <= gate.Position {
 				invalidate = append(invalidate, r.ID)
 				r.InvalidatedAt.Valid = true
 			}
+		}
+		if (row.Category == "done" || row.Category == "closed") && key == row.StatusKey &&
+			(len(rounds) == 0 || rounds[0].State != "pending") {
+			continue
 		}
 		if target.RequiresReview && (len(rounds) == 0 || rounds[0].State != "pending" || rounds[0].StatusKey != key) {
 			invalid = true
@@ -554,13 +563,16 @@ func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, proje
 		}
 	}
 	if len(blocked) > 0 {
+		if len(scope.issueIDs) > 0 {
+			return nil, ErrReviewRequired
+		}
 		return nil, ErrValidation{Field: "reviews", Message: "resolve review placement for issue numbers " + strings.Join(blocked, ", ")}
 	}
 	return invalidate, nil
 }
 
-func applyReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, projects []uuid.UUID, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string, now time.Time) error {
-	ids, err := planReviewMigration(ctx, q, ws, projects, oldSteps, newSteps, oldWorkflow, newWorkflow, remap)
+func applyReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, scope workflowIssueScope, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string, now time.Time) error {
+	ids, err := planReviewMigration(ctx, q, ws, scope, oldSteps, newSteps, oldWorkflow, newWorkflow, remap)
 	if err != nil || len(ids) == 0 {
 		return err
 	}

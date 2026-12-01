@@ -13,15 +13,16 @@ import { LoadFeedback } from "../shared/load-feedback";
 import type { DropSlot } from "./drop-plan";
 import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
 
-function DropArea({ statusKey, slot, disabled, pointerOnly, children }: {
+function DropArea({ statusKey, other, slot, disabled, pointerOnly, children }: {
   statusKey: string;
+  other?: boolean;
   slot: DropSlot;
   disabled: boolean;
   pointerOnly?: boolean;
   children: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({
-    id: `column:${statusKey}:${pointerOnly ? "body" : slot.kind}`, disabled, data: { target: { statusKey, slot }, pointerOnly },
+    id: `column:${statusKey}:${pointerOnly ? "body" : slot.kind}`, disabled, data: { target: { statusKey, other, slot }, pointerOnly },
   });
   return <div ref={setNodeRef} className={isOver ? "rounded-control bg-info-surface/70 ring-1 ring-info-ink/15" : undefined}>{children}</div>;
 }
@@ -75,7 +76,7 @@ export function BoardColumn({
     <Button variant="ghost" size="sm" className="w-full" loading={query.isFetchingNextPage}
       disabled={query.isFetching} onClick={() => { void query.fetchNextPage(); }}>{t("issueLoadMore")}</Button>
   );
-  const disabled = !!other || blocked || !query.data;
+  const disabled = blocked || !query.data;
   const title = <>
     <StatusDot color={color} />
     <h3 id={heading} tabIndex={-1} className="min-w-0 rounded-sm text-control font-semibold text-ink wrap-anywhere focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
@@ -112,7 +113,7 @@ export function BoardColumn({
           blocked ? "border-warning-ink/25 bg-warning-surface" : "border-divider/70 bg-surface-subtle/60 hover:border-border-strong"
         }`}
       >
-        <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}>
+        <DropArea statusKey={statusKey} other={other} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}>
           <button
             type="button"
             aria-expanded={false}
@@ -161,14 +162,14 @@ export function BoardColumn({
     {empty && <p className="rounded-control border border-dashed border-divider px-3 py-5 text-center text-caption text-muted/75">{emptyText}</p>}
     <SortableContext id={`status:${statusKey}`} items={cards.map(card => card.id)}
       strategy={verticalListSortingStrategy}>{listItems}</SortableContext>
-    <DropArea statusKey={statusKey} slot={{ kind: "end" }} disabled={disabled || cards.length === 0}>
+    <DropArea statusKey={statusKey} other={other} slot={{ kind: "end" }} disabled={disabled || cards.length === 0}>
       <div className={cards.length > 0 ? "mt-1.5 min-h-5" : undefined}>{more}</div>
     </DropArea>
   </>;
 
   return <section data-issue-column={statusKey} aria-labelledby={heading} className={`min-h-36 min-w-[16.5rem] flex-1 max-w-[22rem] rounded-panel border p-2.5 transition-colors
     ${blocked ? "border-warning-ink/25 bg-warning-surface" : "border-divider/70 bg-surface-subtle/60"}`}>
-    <DropArea statusKey={statusKey} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
+    <DropArea statusKey={statusKey} other={other} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
       pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>
   </section>;
 }

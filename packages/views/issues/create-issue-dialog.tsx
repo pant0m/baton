@@ -1,5 +1,5 @@
 import {
-  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
+  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, resolveIssueWorkflow, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
@@ -14,6 +14,7 @@ import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
+import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 export function CreateIssueDialog({
   initialProjectId, fixedProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
@@ -40,12 +41,20 @@ export function CreateIssueDialog({
   const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? "");
   const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority);
+  const issueTypesQuery = useWorkspaceIssueTypes();
+  const issueTypes = issueTypesQuery.data?.issueTypes;
+  const [selectedTypeKey, setSelectedTypeKey] = useState("task");
   const agentQuery = useWorkspaceAgents();
   const squadQuery = useWorkspaceSquads();
   const agents = agentQuery.data?.agents;
   const squads = squadQuery.data?.squads;
   const workload = useAgentWorkload();
   const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorKeyOf(initialAssignee ?? null));
+  const [assigneeTouched, setAssigneeTouched] = useState(() => Boolean(fields?.assignee || initialAssignee));
+  const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState("");
+  const [acceptanceTouched, setAcceptanceTouched] = useState(false);
   const labelQuery = useWorkspaceLabels();
   const labels = labelQuery.data?.labels;
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
@@ -55,27 +64,57 @@ export function CreateIssueDialog({
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; submit?: string }>({});
 
+  const selectedType = issueTypes?.find(item => item.key === selectedTypeKey);
   const project = fixedProject ?? projects.find(item => item.id === projectId);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
   const assignee = assigneeValue ? decodeActorKey(assigneeValue) : undefined;
   const unavailableAssignee = (assignee?.type === "agent" &&
     !agents?.some(agent => agent.id === assignee.id && agent.archivedAt === null)) ||
     (assignee?.type === "squad" && !squads?.some(squad => squad.id === assignee.id && isSquadSelectable(squad, agents)));
-  const subject = { projectId: chosenProject ?? null, project };
-  const steps = applicableSteps(subject, workflows);
+  const subject = { projectId: chosenProject ?? null, project, issueTypeKey: selectedTypeKey || "task" };
+  const resolved = resolveIssueWorkflow(subject, workflows, issueTypes);
+  const steps = resolved.steps;
   const memberIds = members && !membersTruncated ? new Set(members.map(item => item.userId)) : undefined;
   const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, {
-    memberIds, setsAssignee: assigneeValue !== "",
+    memberIds, setsAssignee: assigneeValue !== "", hasScopedWorkflow: resolved.isScoped,
   });
+
+  function handleTypeChange(nextKey: string) {
+    setSelectedTypeKey(nextKey);
+    setCustomFieldErrors({});
+    const nextType = issueTypes?.find(item => item.key === nextKey);
+    const nextSteps = applicableSteps({ projectId: chosenProject ?? null, project, issueTypeKey: nextKey || "task" }, workflows, issueTypes);
+    if (statusKey && nextSteps && !nextSteps.some(step => step.statusKey === statusKey)) {
+      setStatusKey("");
+      chatDraft?.onEdit({ statusKey: "" });
+    }
+    if (!assigneeTouched) {
+      const nextAssignee = nextType?.defaultAssignee ? actorKeyOf(nextType.defaultAssignee) : "";
+      setAssigneeValue(nextAssignee);
+      chatDraft?.onEdit({ assignee: nextAssignee });
+    }
+    if (!acceptanceTouched) {
+      setAcceptanceCriteria(nextType?.acceptanceTemplate ?? "");
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || unavailableAssignee) return;
-    if (!title.trim()) {
-      setErrors({ title: t("issueTitleRequired") });
+    const missingTitle = !title.trim();
+    const nextFieldErrors: Record<string, string> = {};
+    for (const customField of selectedType?.fields ?? []) {
+      if (customField.required && !(customFieldValues[customField.key] ?? "").trim()) {
+        nextFieldErrors[customField.key] = t("issueTypeCfgRequiredField", { name: customField.name });
+      }
+    }
+    if (missingTitle || Object.keys(nextFieldErrors).length > 0) {
+      setErrors(missingTitle ? { title: t("issueTitleRequired") } : {});
+      setCustomFieldErrors(nextFieldErrors);
       return;
     }
     setErrors({});
+    setCustomFieldErrors({});
     setBusy(true);
     try {
       let parentId: string | undefined;
@@ -88,11 +127,21 @@ export function CreateIssueDialog({
         }
       }
       const dependsOn = dependencies.trim().split(/[\s,，、]+/u).filter(Boolean);
+      const nonEmptyCustomFields: Record<string, string> = {};
+      for (const customField of selectedType?.fields ?? []) {
+        const raw = customFieldValues[customField.key] ?? "";
+        if (raw.trim() !== "") {
+          nonEmptyCustomFields[customField.key] = raw;
+        }
+      }
       const issue = await create.mutateAsync({
         title: title.trim(), description: description || undefined, projectId: chosenProject,
         statusKey: statusKey || undefined, priority, assignee, parentId,
         dependsOn: dependsOn.length ? dependsOn : undefined,
         labelIds: labelIds.length ? labelIds : undefined,
+        issueTypeKey: selectedTypeKey && selectedTypeKey !== "task" ? selectedTypeKey : undefined,
+        customFields: Object.keys(nonEmptyCustomFields).length > 0 ? nonEmptyCustomFields : undefined,
+        acceptanceCriteria: acceptanceCriteria.trim() ? acceptanceCriteria.trim() : undefined,
       });
       chatDraft?.onReceipt(issue.id);
       onClose();
@@ -114,6 +163,9 @@ export function CreateIssueDialog({
         setErrors({ parent: errorMessage(cause) });
       } else if (cause instanceof ApiError && cause.code === "validation" && cause.field === "title") {
         setErrors({ title: errorMessage(cause) });
+      } else if (cause instanceof ApiError && cause.code === "validation" && cause.field?.startsWith("custom_fields.")) {
+        const fieldKey = cause.field.slice("custom_fields.".length);
+        setCustomFieldErrors({ [fieldKey]: errorMessage(cause) });
       } else {
         setErrors({ submit: errorMessage(cause) });
       }
@@ -132,6 +184,12 @@ export function CreateIssueDialog({
             chatDraft?.onEdit({title:event.currentTarget.value});
             setErrors(previous => ({ ...previous, title: undefined }));
           }} />}</Field>
+        <Field label={t("issueTypeFieldLabel")}>{props => <Select {...props} value={selectedTypeKey}
+          onChange={event => handleTypeChange(event.currentTarget.value)}>
+          {issueTypes?.length
+            ? issueTypes.map(item => <option key={item.key} value={item.key}>{item.name}</option>)
+            : <option value="task">{t("issueTypeCfgFallbackTask")}</option>}
+        </Select>}</Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("projects")}>{props => <Select {...props} value={projectId} disabled={!!initialProjectId}
             onChange={event => { setProjectId(event.currentTarget.value); setStatusKey(""); chatDraft?.onEdit({projectId:event.currentTarget.value,statusKey:""}); }}>
@@ -153,13 +211,77 @@ export function CreateIssueDialog({
             <option value="">{t("issuePriorityUnset")}</option>
             {priorities.map(value => <option key={value} value={value}>{issuePriorityLabel(value)}</option>)}
           </Select>}</Field>
-          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => {setAssigneeValue(event.currentTarget.value);chatDraft?.onEdit({assignee:event.currentTarget.value});}}>
+          <Field label={t("issueAssignee")}>{props => <Select {...props} value={assigneeValue} onChange={event => {
+            setAssigneeTouched(true);
+            setAssigneeValue(event.currentTarget.value);
+            chatDraft?.onEdit({assignee:event.currentTarget.value});
+          }}>
             <option value="">{t("issueDefaultAssignee")}</option>
             <option value="none">{t("issueCreateNoAssignee")}</option>
             {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
             <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
           </Select>}</Field>
         </div>
+        {!!selectedType?.fields.length && (
+          <div className="grid gap-3 rounded-control border border-divider/80 bg-surface-subtle/35 p-3">
+            <p className="text-caption font-semibold text-muted">{t("issueCustomFieldsHeading")}</p>
+            {selectedType.fields.map(customField => {
+              const fieldValue = customFieldValues[customField.key] ?? "";
+              const fieldError = customFieldErrors[customField.key];
+              const updateValue = (nextValue: string) => {
+                setCustomFieldValues(previous => ({ ...previous, [customField.key]: nextValue }));
+                setCustomFieldErrors(previous => {
+                  if (!previous[customField.key]) return previous;
+                  const copy = { ...previous };
+                  delete copy[customField.key];
+                  return copy;
+                });
+              };
+              return (
+                <Field key={customField.key} label={customField.name} error={fieldError}>
+                  {props => {
+                    if (customField.kind === "textarea") {
+                      return (
+                        <Textarea
+                          {...props}
+                          rows={2}
+                          required={customField.required}
+                          placeholder={customField.placeholder || undefined}
+                          value={fieldValue}
+                          onChange={event => updateValue(event.currentTarget.value)}
+                        />
+                      );
+                    }
+                    if (customField.kind === "select") {
+                      return (
+                        <Select
+                          {...props}
+                          required={customField.required}
+                          value={fieldValue}
+                          onChange={event => updateValue(event.currentTarget.value)}
+                        >
+                          <option value="">{customField.placeholder || t("issueTypeCfgSelectPlaceholder")}</option>
+                          {customField.options.map(option => (
+                            <option key={option} value={option}>{option}</option>
+                          ))}
+                        </Select>
+                      );
+                    }
+                    return (
+                      <Input
+                        {...props}
+                        required={customField.required}
+                        placeholder={customField.placeholder || undefined}
+                        value={fieldValue}
+                        onChange={event => updateValue(event.currentTarget.value)}
+                      />
+                    );
+                  }}
+                </Field>
+              );
+            })}
+          </div>
+        )}
         {!!labels?.length && <div className="grid gap-1.5">
           <span className="font-medium">{t("labels")}</span>
           <LabelPicker label={t("labelPicker")} labels={labels} selected={labelIds} onToggle={id => {
@@ -185,6 +307,22 @@ export function CreateIssueDialog({
             setErrors(previous => ({ ...previous, dependencies: undefined }));
           }} />}
         </Field>
+        {(Boolean(selectedType?.acceptanceTemplate) || acceptanceCriteria !== "" || selectedTypeKey !== "task") && (
+          <Field label={t("issueTypeCfgAcceptanceLabel")}>
+            {props => (
+              <Textarea
+                {...props}
+                rows={3}
+                placeholder={t("issueTypeCfgAcceptancePlaceholder")}
+                value={acceptanceCriteria}
+                onChange={event => {
+                  setAcceptanceTouched(true);
+                  setAcceptanceCriteria(event.currentTarget.value);
+                }}
+              />
+            )}
+          </Field>
+        )}
         <Field label={t("issueDescription")}>{props => <Textarea {...props} value={description}
           onChange={event => {setDescription(event.currentTarget.value);chatDraft?.onEdit({description:event.currentTarget.value});}} />}</Field>
       </fieldset></DialogBody>

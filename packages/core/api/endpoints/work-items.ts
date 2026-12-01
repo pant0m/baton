@@ -9,16 +9,18 @@ import {
 import { PinSchema, PinListSchema } from "../../pins/schema";
 import { StatusSchema, StatusListSchema } from "../../statuses/schema";
 import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
+import { IssueTypeListSchema, issueTypeBody, parseIssueTypeResponse } from "../../issue-types/schema";
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
+import { IssueSummonListSchema, issueSummonBody, parseIssueSummonResponse } from "../../issues/summons-schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
-  statusPath, labelPath, issueViewPath, workflowPath, projectPath, resourcesPath, issuePath, pinsPath,
-  reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
+  statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
+  issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
 } from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
@@ -50,6 +52,18 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     deleteLabel(id) {
       return request(() => labelPath(id), { method: "DELETE" });
+    },
+    listIssueTypes(scope = {}) {
+      return request(issueTypesPath, scope, (data) => IssueTypeListSchema.parse(data));
+    },
+    createIssueType(input, scope = {}) {
+      return request(issueTypesPath, { ...scope, method: "POST", body: issueTypeBody(input) }, (data) => parseIssueTypeResponse(data));
+    },
+    updateIssueType(id, input, scope = {}) {
+      return request(() => issueTypePath(id), { ...scope, method: "PATCH", body: issueTypeBody(input) }, (data) => parseIssueTypeResponse(data));
+    },
+    deleteIssueType(id, scope = {}) {
+      return request(() => issueTypePath(id), { ...scope, method: "DELETE" });
     },
     listWorkflows(scope = {}) {
       return request("/api/workflows", scope, (data) => WorkflowListSchema.parse(data));
@@ -179,6 +193,16 @@ export function workItemEndpoints({ request }: RequestContext) {
         ...IssueChildrenSchema.parse(data),
         truncated: truncated(headers),
       }));
+    },
+    listIssueSummons(issueRef, scope = {}) {
+      return request(() => `${issuePath(issueRef)}/summons`, scope, (data) => IssueSummonListSchema.parse(data));
+    },
+    summonIssueCollaborator(issueRef, input, scope = {}) {
+      return request(
+        () => `${issuePath(issueRef)}/summon`,
+        { ...scope, method: "POST", body: issueSummonBody(input) },
+        (data) => parseIssueSummonResponse(data),
+      );
     },
     listPins(scope = {}) {
       return request(pinsPath, scope, (data) => PinListSchema.parse(data));

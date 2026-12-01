@@ -20,6 +20,12 @@ func (s *AgentService) Workload(ctx context.Context, wsID, caller uuid.UUID) ([]
 	if err != nil {
 		return nil, fmt.Errorf("list agent workload: %w", err)
 	}
+	for i := range rows {
+		row := &rows[i]
+		if row.LastRunFailureMessage != "" {
+			row.LastRunFailureMessage = PublicRunFailureMessage(row.LastRunStatus, row.LastRunFailureKind, row.LastRunFailureMessage)
+		}
+	}
 	return rows, nil
 }
 
@@ -96,4 +102,38 @@ func (s *RunService) ReportDirectoryWait(ctx context.Context, wsID, owner, runID
 		s.publishRun(Actor{Type: ActorMember, ID: owner}, row, audience)
 	}
 	return err
+}
+
+const agentSmokePrompt = "请仅回复 BATON-PROBE-OK，用于验证本机执行环境、模型与登录凭据是否正常。"
+
+type AgentSmokeTest struct {
+	ChatID uuid.UUID `json:"chat_id"`
+	RunID  uuid.UUID `json:"run_id"`
+}
+
+func (s *ChatService) SmokeTestAgent(ctx context.Context, wsID, userID, agentID uuid.UUID) (AgentSmokeTest, error) {
+	if _, run := RunPrincipalFrom(ctx); run {
+		return AgentSmokeTest{}, ErrRunForbidden
+	}
+	var chat db.Chat
+	var sent SendChatMessageResult
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: agentID})
+		if err != nil {
+			return agentWriteError("read smoke test agent", err)
+		}
+		if agent.ArchivedAt.Valid {
+			return ErrAgentAlreadyArchived
+		}
+		chat, sent, err = s.startChat(ctx, q, wsID, userID, CreateChatInput{
+			AgentID: agentID, Title: fmt.Sprintf("执行自检 · %s", agent.Name), Visibility: ChatVisibilityPrivate,
+		}, agentSmokePrompt)
+		return err
+	})
+	if err != nil {
+		return AgentSmokeTest{}, err
+	}
+	s.publishSentMessage(chat, userID, sent)
+	return AgentSmokeTest{ChatID: chat.ID, RunID: sent.Run.ID}, nil
 }

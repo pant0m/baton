@@ -50,6 +50,7 @@ type IssueViewFilters struct {
 	// Assignee is "none" or "<member|agent|squad>:<uuid>".
 	Assignee      string   `json:"assignee,omitempty"`
 	Priority      string   `json:"priority,omitempty"`
+	TypeKey       string   `json:"type_key,omitempty"`
 	LabelID       string   `json:"label_id,omitempty"`
 	StatusKeys    []string `json:"status_keys"`
 	HiddenColumns []string `json:"hidden_columns"`
@@ -111,7 +112,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 			return IssueViewFilters{}, ErrValidation{Field: field, Message: message}
 		}
 		switch key {
-		case "q", "project_id", "assignee", "priority", "label_id":
+		case "q", "project_id", "assignee", "priority", "label_id", "type_key":
 			var text *string
 			if err := json.Unmarshal(value, &text); err != nil || text == nil {
 				return invalid(key + " must be a string")
@@ -150,6 +151,11 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 					return invalid("invalid issue priority")
 				}
 				out.Priority = *text
+			case "type_key":
+				if *text != "" && !validIssueTypeKey(*text) {
+					return invalid("invalid issue type key")
+				}
+				out.TypeKey = *text
 			case "label_id":
 				id, ok := parseIssueViewID(*text)
 				if !ok {
@@ -216,13 +222,16 @@ func (r *issueViewReferences) add(filters IssueViewFilters) {
 		}
 	}
 	r.params.StatusKeys = append(r.params.StatusKeys, filters.StatusKeys...)
+	if filters.TypeKey != "" {
+		r.params.TypeKeys = append(r.params.TypeKeys, filters.TypeKey)
+	}
 }
 
 // existing maps "<kind>:<ref>" to true for every reference that is still present in the workspace.
 func (r *issueViewReferences) existing(ctx context.Context, q *db.Queries, wsID uuid.UUID) (map[string]bool, error) {
 	params := r.params
 	params.WorkspaceID = wsID
-	if len(params.ProjectIds)+len(params.LabelIds)+len(params.MemberIds)+len(params.AgentIds)+len(params.SquadIds)+len(params.StatusKeys) == 0 {
+	if len(params.ProjectIds)+len(params.LabelIds)+len(params.MemberIds)+len(params.AgentIds)+len(params.SquadIds)+len(params.StatusKeys)+len(params.TypeKeys) == 0 {
 		return nil, nil
 	}
 	rows, err := q.ListExistingIssueViewReferences(ctx, params)
@@ -251,6 +260,10 @@ func pruneIssueViewFilters(filters IssueViewFilters, found map[string]bool) (Iss
 	if filters.LabelID != "" && !found["label:"+filters.LabelID] {
 		filters.LabelID = ""
 		unavailable = append(unavailable, "label_id")
+	}
+	if filters.TypeKey != "" && !found["type:"+filters.TypeKey] {
+		filters.TypeKey = ""
+		unavailable = append(unavailable, "type_key")
 	}
 	statusKeys := slices.DeleteFunc(slices.Clone(filters.StatusKeys), func(key string) bool { return !found["status:"+key] })
 	if len(statusKeys) != len(filters.StatusKeys) {
@@ -329,7 +342,7 @@ func (s *IssueViewService) Create(ctx context.Context, wsID, ownerID uuid.UUID, 
 	if err := validateIssueViewLayout(in.Layout); err != nil {
 		return IssueView{}, err
 	}
-	filters, err := s.writableFilters(ctx, wsID, in.Filters, in.ProjectID != nil)
+	filters, typeKey, err := s.writableFilters(ctx, wsID, in.Filters, in.ProjectID != nil)
 	if err != nil {
 		return IssueView{}, err
 	}
@@ -353,6 +366,9 @@ func (s *IssueViewService) Create(ctx context.Context, wsID, ownerID uuid.UUID, 
 			if err != nil {
 				return fmt.Errorf("lock issue view project: %w", err)
 			}
+		}
+		if err := lockIssueViewType(ctx, q, wsID, typeKey); err != nil {
+			return err
 		}
 		count, err := q.CountIssueViewsByOwner(ctx, db.CountIssueViewsByOwnerParams{WorkspaceID: wsID, OwnerID: ownerID})
 		if err != nil {
@@ -392,14 +408,18 @@ func (s *IssueViewService) Update(ctx context.Context, wsID, userID, id uuid.UUI
 		return IssueView{}, err
 	}
 	var filters []byte
+	var typeKey string
 	if in.Filters != nil {
-		if filters, err = s.writableFilters(ctx, wsID, in.Filters, current.ProjectID.Valid); err != nil {
+		if filters, typeKey, err = s.writableFilters(ctx, wsID, in.Filters, current.ProjectID.Valid); err != nil {
 			return IssueView{}, err
 		}
 	}
 	var shared bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if err := lockIssueViewType(ctx, q, wsID, typeKey); err != nil {
+			return err
+		}
 		row, err := q.LockIssueViewForUpdate(ctx, db.LockIssueViewForUpdateParams{WorkspaceID: wsID, ID: id, OwnerID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrIssueViewNotFound
@@ -471,26 +491,46 @@ func (s *IssueViewService) owned(ctx context.Context, wsID, userID, id uuid.UUID
 }
 
 // writableFilters validates new filters and requires every reference to exist, so a view never starts out stale.
-func (s *IssueViewService) writableFilters(ctx context.Context, wsID uuid.UUID, raw json.RawMessage, projectScoped bool) ([]byte, error) {
+func (s *IssueViewService) writableFilters(ctx context.Context, wsID uuid.UUID, raw json.RawMessage, projectScoped bool) ([]byte, string, error) {
 	filters, err := ParseIssueViewFilters(raw, projectScoped)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if filters.TypeKey != "" {
+		if err := seedIssueTypes(ctx, s.queries, wsID, s.now()); err != nil {
+			return nil, "", err
+		}
 	}
 	var references issueViewReferences
 	references.add(filters)
 	found, err := references.existing(ctx, s.queries, wsID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if _, unavailable := pruneIssueViewFilters(filters, found); len(unavailable) > 0 {
 		field := unavailable[0]
-		return nil, ErrValidation{Field: "filters." + field, Message: field + " refers to something that does not exist in this workspace"}
+		return nil, "", ErrValidation{Field: "filters." + field, Message: field + " refers to something that does not exist in this workspace"}
 	}
 	encoded, err := json.Marshal(filters)
 	if err != nil {
-		return nil, fmt.Errorf("encode issue view filters: %w", err)
+		return nil, "", fmt.Errorf("encode issue view filters: %w", err)
 	}
-	return encoded, nil
+	return encoded, filters.TypeKey, nil
+}
+
+// Hold the type stable until this view's new filters commit.
+func lockIssueViewType(ctx context.Context, q *db.Queries, wsID uuid.UUID, key string) error {
+	if key == "" {
+		return nil
+	}
+	_, err := q.LockIssueViewType(ctx, db.LockIssueViewTypeParams{WorkspaceID: wsID, Key: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrValidation{Field: "filters.type_key", Message: "type_key refers to something that does not exist in this workspace"}
+	}
+	if err != nil {
+		return fmt.Errorf("lock issue view type: %w", err)
+	}
+	return nil
 }
 
 // OnProjectDeleted removes the views of a deleted project page inside the delete transaction.

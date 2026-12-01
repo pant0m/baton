@@ -41,6 +41,13 @@ const known = z.discriminatedUnion("action", [
   entry("due_date_changed", difference(date)),
   entry("parent_changed", difference(z.string().nullable())),
   entry("project_changed", difference(z.string().nullable())),
+  entry("issue_summoned", z.object({
+    summon_id: z.string(),
+    chat_id: z.string().nullish(),
+    run_id: z.string().nullish(),
+    target_type: withUnknown(["agent", "squad"]),
+    target_id: z.string(),
+  })),
 ]);
 
 const activityFields = base.extend({ action: z.string() });

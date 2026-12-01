@@ -1,4 +1,4 @@
-import { AgentSchema, AgentListSchema, GenerateAgentDraftSchema, agentBody } from "../../agents/schema";
+import { AgentSchema, AgentListSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody } from "../../agents/schema";
 import { MCPServerSchema, MCPServerListSchema, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
 import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
 import type { ApiClient } from "../client-contract";
@@ -34,6 +34,10 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
       };
       return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt, current_draft } },
         data => GenerateAgentDraftSchema.parse(data));
+    },
+    smokeTestAgent(agentId, scope = {}) {
+      return request(() => `${agentPath(agentId)}/smoke-test`, { ...scope, method: "POST" },
+        data => AgentSmokeTestResultSchema.parse(data));
     },
     listSkills(scope = {}) {
       return request(skillsPath, scope, data => SkillListSchema.parse(data));

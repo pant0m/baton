@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -39,7 +40,11 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 		if err != nil || project.WorkflowID == pgconv.UUID(target.ID) || !project.WorkflowID.Valid && target.IsDefault {
 			return err
 		}
-		oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(projectID))
+		oldID, err := applicableIssueWorkflowID(ctx, q, wsID, pgconv.UUID(projectID), "")
+		if err != nil {
+			return err
+		}
+		oldSteps, err := issueWorkflowSteps(ctx, q, wsID, oldID)
 		if err != nil {
 			return err
 		}
@@ -47,7 +52,7 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 		if err != nil {
 			return err
 		}
-		_, err = planReviewMigration(ctx, q, wsID, []uuid.UUID{projectID}, oldSteps, newSteps[target.ID], project.WorkflowID.Bytes, target.ID, nil)
+		_, err = planReviewMigration(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{projectID}}, oldSteps, newSteps[target.ID], oldID, target.ID, nil)
 		return err
 	})
 	return missing, err
@@ -116,7 +121,11 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		}
 		if !sameWorkflow {
 			now := s.now()
-			oldSteps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(projectID))
+			oldID, err := applicableIssueWorkflowID(ctx, q, wsID, pgconv.UUID(projectID), "")
+			if err != nil {
+				return err
+			}
+			oldSteps, err := issueWorkflowSteps(ctx, q, wsID, oldID)
 			if err != nil {
 				return err
 			}
@@ -124,10 +133,10 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 			if err != nil {
 				return err
 			}
-			if err := applyReviewMigration(ctx, q, wsID, []uuid.UUID{projectID}, oldSteps, targetSteps[target.ID], project.WorkflowID.Bytes, target.ID, applicable, now); err != nil {
+			if err := applyReviewMigration(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{projectID}}, oldSteps, targetSteps[target.ID], oldID, target.ID, applicable, now); err != nil {
 				return err
 			}
-			moves, err = s.moveWorkflowIssues(ctx, q, wsID, []uuid.UUID{projectID}, missing, applicable, now, IssueActivityReasonWorkflowSwitch)
+			moves, err = moveWorkflowIssues(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{projectID}}, missing, applicable, now, IssueActivityReasonWorkflowSwitch, nil, nil)
 			if err != nil {
 				return err
 			}
@@ -260,28 +269,31 @@ type workflowRemapColumn struct {
 	rebalance []uuid.UUID
 }
 
+// Project choices affect issues without an active type override. Workflow edits
+// also affect issues whose type explicitly selected the edited workflow.
+type workflowIssueScope struct {
+	projectIDs []uuid.UUID
+	issueIDs   []uuid.UUID
+	workflowID pgtype.UUID
+}
+
 type workflowIssueMoves struct {
 	ids       []uuid.UUID
 	positions map[string]struct{}
 }
 
 // The workspace lock stabilizes issue membership and position while the move is planned.
-func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectIDs []uuid.UUID, sources []StepUsage, remap map[string]string, now time.Time, reason IssueActivityReason) (workflowIssueMoves, error) {
-	if len(remap) == 0 {
-		return workflowIssueMoves{}, nil
-	}
-	rows, err := q.ListIssuesForWorkflowRemap(ctx, db.ListIssuesForWorkflowRemapParams{
-		WorkspaceID: wsID, ProjectIds: projectIDs, StatusKeys: slices.Sorted(maps.Keys(remap)),
-	})
-	if err != nil {
-		return workflowIssueMoves{}, fmt.Errorf("list issues for workflow remap: %w", err)
-	}
-	if len(rows) == 0 {
-		return workflowIssueMoves{}, nil
-	}
-	actor, err := ActorFromContext(ctx)
-	if err != nil {
-		return workflowIssueMoves{}, err
+func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, scope workflowIssueScope, sources []StepUsage, remap map[string]string, now time.Time, reason IssueActivityReason, lockIDs []uuid.UUID, beforeMove func() error) (workflowIssueMoves, error) {
+	var rows []db.ListIssuesForWorkflowRemapRow
+	if len(remap) > 0 {
+		var err error
+		rows, err = q.ListIssuesForWorkflowRemap(ctx, db.ListIssuesForWorkflowRemapParams{
+			WorkspaceID: wsID, ProjectIds: scope.projectIDs, IssueIds: scope.issueIDs, GoverningWorkflowID: scope.workflowID,
+			StatusKeys: slices.Sorted(maps.Keys(remap)),
+		})
+		if err != nil {
+			return workflowIssueMoves{}, fmt.Errorf("list issues for workflow remap: %w", err)
+		}
 	}
 	bySource := make(map[string][]uuid.UUID, len(remap))
 	movedIDs := make([]uuid.UUID, 0, len(rows))
@@ -290,7 +302,7 @@ func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries,
 		movedIDs = append(movedIDs, row.ID)
 	}
 
-	lockIDs := slices.Clone(movedIDs)
+	lockIDs = append(lockIDs, movedIDs...)
 	targets := groupRemapSources(sources, remap)
 	columns := make([]workflowRemapColumn, 0, len(targets))
 	for _, target := range slices.Sorted(maps.Keys(targets)) {
@@ -310,8 +322,22 @@ func (s *WorkflowService) moveWorkflowIssues(ctx context.Context, q *db.Queries,
 		}
 		columns = append(columns, column)
 	}
-	if _, err := q.LockIssueSet(ctx, db.LockIssueSetParams{WorkspaceID: wsID, Ids: lockIDs}); err != nil {
-		return workflowIssueMoves{}, fmt.Errorf("lock issues for workflow remap: %w", err)
+	if len(lockIDs) > 0 {
+		if _, err := q.LockIssueSet(ctx, db.LockIssueSetParams{WorkspaceID: wsID, Ids: lockIDs}); err != nil {
+			return workflowIssueMoves{}, fmt.Errorf("lock issues for workflow remap: %w", err)
+		}
+	}
+	if beforeMove != nil {
+		if err := beforeMove(); err != nil {
+			return workflowIssueMoves{}, err
+		}
+	}
+	if len(rows) == 0 {
+		return workflowIssueMoves{}, nil
+	}
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return workflowIssueMoves{}, err
 	}
 	moves := workflowIssueMoves{ids: movedIDs, positions: make(map[string]struct{})}
 	for _, column := range columns {

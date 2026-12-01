@@ -165,6 +165,9 @@ WHERE a.workspace_id = $1 AND a.id = ANY($6::uuid[])
 UNION ALL
 SELECT 'squad'::text, q.id::text FROM squads q
 WHERE q.workspace_id = $1 AND q.id = ANY($7::uuid[])
+UNION ALL
+SELECT 'type'::text, t.key FROM issue_types t
+WHERE t.workspace_id = $1 AND t.key = ANY($8::text[])
 `
 
 type ListExistingIssueViewReferencesParams struct {
@@ -175,6 +178,7 @@ type ListExistingIssueViewReferencesParams struct {
 	MemberIds   []uuid.UUID `json:"member_ids"`
 	AgentIds    []uuid.UUID `json:"agent_ids"`
 	SquadIds    []uuid.UUID `json:"squad_ids"`
+	TypeKeys    []string    `json:"type_keys"`
 }
 
 type ListExistingIssueViewReferencesRow struct {
@@ -192,6 +196,7 @@ func (q *Queries) ListExistingIssueViewReferences(ctx context.Context, arg ListE
 		arg.MemberIds,
 		arg.AgentIds,
 		arg.SquadIds,
+		arg.TypeKeys,
 	)
 	if err != nil {
 		return nil, err

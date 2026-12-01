@@ -28,11 +28,13 @@ FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key;
 -- name: CreateIssue :one
 INSERT INTO issues (
     workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id,
-    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at, acceptance_criteria
+    creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at, acceptance_criteria,
+    issue_type_key, custom_fields, owner_id
 )
 VALUES (
     @workspace_id, @number, @title, @description, @status_key, @priority, @assignee_type, @assignee_id,
-    @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at, @acceptance_criteria
+    @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at, @acceptance_criteria,
+    COALESCE(NULLIF(@issue_type_key::text, ''), 'task'), COALESCE(sqlc.narg(custom_fields)::jsonb, '{}'::jsonb), @owner_id
 )
 RETURNING *;
 
@@ -40,6 +42,7 @@ RETURNING *;
 UPDATE issues
 SET title = @title, description = @description, status_key = @status_key, priority = @priority,
     acceptance_criteria = @acceptance_criteria,
+    issue_type_key = @issue_type_key, custom_fields = @custom_fields, owner_id = @owner_id,
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
     parent_id = @parent_id, start_date = @start_date, due_date = @due_date, position = @position,
     revision = revision + CASE WHEN title <> @title OR description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
@@ -79,9 +82,11 @@ SELECT EXISTS (
 -- name: CountIssuesOnWorkflowStep :one
 SELECT count(*) FROM issues i
 LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
+LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
 JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = @workflow_id AND w.deleted_at IS NULL
 WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
-    AND (p.workflow_id = w.id OR (p.workflow_id IS NULL AND w.is_default));
+    AND (COALESCE(tw.id, p.workflow_id) = w.id OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default));
 
 -- name: CountProjectIssueProgress :many
 SELECT i.project_id,
@@ -118,6 +123,7 @@ WITH entries AS (
         AND (sqlc.narg(assignee_id)::uuid IS NULL OR (i.assignee_type = @assignee_type::text AND i.assignee_id = sqlc.narg(assignee_id)))
         AND (NOT @without_assignee::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
         AND (@priority::text = '' OR i.priority = @priority::text)
+        AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
         AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
         AND (CASE WHEN @exact_number::int > 0 THEN i.number = @exact_number
                   ELSE @pattern::text = '' OR i.title ILIKE @pattern::text END)
@@ -185,7 +191,8 @@ LIMIT @page_size;
 -- name: ProjectWorkflowMissingStatuses :many
 SELECT i.status_key, count(*) AS issue_count
 FROM issues i
-WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id
+LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
+WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id AND t.workflow_id IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM workflow_steps s
     WHERE s.workspace_id = i.workspace_id AND s.workflow_id = @workflow_id
@@ -194,10 +201,27 @@ WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id
 GROUP BY i.status_key;
 
 -- name: ListIssuesForWorkflowRemap :many
-SELECT id, status_key FROM issues
-WHERE workspace_id = @workspace_id AND project_id = ANY(@project_ids::uuid[])
-  AND status_key = ANY(@status_keys::text[])
-ORDER BY position, created_at DESC, id;
+SELECT i.id, i.status_key FROM issues i
+LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
+LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+LEFT JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = sqlc.narg(governing_workflow_id)::uuid
+WHERE i.workspace_id = @workspace_id
+    AND (i.id = ANY(@issue_ids::uuid[])
+        OR (t.workflow_id IS NULL AND i.project_id = ANY(@project_ids::uuid[]))
+        OR COALESCE(tw.id, p.workflow_id) = w.id
+        OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))
+    AND i.status_key = ANY(@status_keys::text[])
+ORDER BY i.position, i.created_at DESC, i.id;
+
+-- name: ClearIssueOwners :many
+WITH locked AS MATERIALIZED (
+    SELECT i.id FROM issues i WHERE i.workspace_id = @workspace_id AND i.owner_id = @owner_id
+    ORDER BY i.id FOR UPDATE
+)
+UPDATE issues i SET owner_id = NULL, updated_at = @updated_at
+WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT locked.id FROM locked)
+RETURNING i.id;
 
 -- name: SetWorkflowRemapIssuePositions :exec
 UPDATE issues i SET status_key = @status_key, position = (@positions::double precision[])[moved.slot], updated_at = @updated_at

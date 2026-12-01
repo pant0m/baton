@@ -467,7 +467,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.Outcome != "failed" {
 			return nil
 		}
-		if issue.ProjectID.Valid && issue.AssigneeType.String == ActorMember {
+		if issue.AssigneeType.String == ActorMember {
 			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -774,7 +774,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		if issue.ID == uuid.Nil {
 			return nil
 		}
-		if issue.ProjectID.Valid && issue.AssigneeType.String == ActorMember {
+		if issue.AssigneeType.String == ActorMember {
 			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err

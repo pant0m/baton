@@ -74,13 +74,17 @@ test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", ()
   const detail = workKeys.chat(ws, chatId);
   const paged = workKeys.chat(ws, chatId, { beforeTurnSeq: 10 });
   const eventsKey = workKeys.chatRunEvents(ws, chatId, runId);
+  const workloadKey = workKeys.agentWorkload(ws);
+  const summonsKey = workKeys.issueSummons(ws, issueId);
   const otherDetail = workKeys.chat(ws, "other-chat");
   const otherWsList = workKeys.chats(otherWs);
-  const keys: QueryKey[] = [list, detail, paged, eventsKey, otherDetail, otherWsList];
+  const keys: QueryKey[] = [list, detail, paged, eventsKey, workloadKey, summonsKey, otherDetail, otherWsList];
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("chat:changed", { id: chatId })]);
-  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([list, detail, paged]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([
+    list, detail, paged, workloadKey, summonsKey,
+  ]);
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("chat_message:changed", { id: "msg-1", chat_id: chatId })]);
@@ -92,6 +96,8 @@ test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", ()
   expect(client.getQueryState(paged)).toBeUndefined();
   expect(client.getQueryState(eventsKey)).toBeUndefined();
   expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workloadKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(summonsKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(otherDetail)?.isInvalidated).toBe(false);
   expect(client.getQueryState(otherWsList)?.isInvalidated).toBe(false);
 });

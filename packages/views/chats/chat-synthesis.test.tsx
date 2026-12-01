@@ -428,3 +428,94 @@ test("ChatSynthesisDialog preserves multi-predecessor diamond DAG dependencies a
     },
   });
 });
+
+test("ChatSynthesisDialog renders and validates required task custom fields before publishing bundle", async () => {
+  const messages = [wireMessage(1), wireMessage(2)];
+
+  const { writes } = mountSettings(<ChatDetailPage id="chat-synth" />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/chats/chat-synth" && method === "GET") {
+      return Response.json({
+        chat: wireChat({ next_turn_seq: 3 }),
+        messages,
+        active_run: null,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [coder] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members });
+    if (path === "/api/projects") return Response.json({ projects });
+    if (path === "/api/issue-types") {
+      return Response.json({
+        issue_types: [{
+          id: "type-task",
+          key: "task",
+          name: "Task",
+          color: "#64748b",
+          icon: "task",
+          description: "",
+          default_assignee: null,
+          workflow_id: null,
+          acceptance_template: "",
+          fields: [
+            { key: "service_owner", name: "Service Owner", kind: "text", required: true, placeholder: "platform", options: [] },
+          ],
+          is_builtin: true,
+          position: 0,
+          created_at: now,
+          updated_at: now,
+        }],
+      });
+    }
+    if (path === "/api/chats/chat-synth/synthesize-draft" && method === "POST") {
+      return Response.json({
+        draft: {
+          title: "带必填字段的任务包",
+          description: "描述",
+          acceptance_criteria: "",
+          suggested_subtasks: [{ title: "子任务 1", description: "", depends_on_indices: [] }],
+          source_message_ids: ["msg-1", "msg-2"],
+        },
+      });
+    }
+    if (path === "/api/chats/chat-synth/publish-issue-bundle" && method === "POST") {
+      return Response.json({
+        parent: wireIssue("iss-req", "ACM-301", String(input.title)),
+        subtasks: [wireIssue("iss-req-1", "ACM-302", "子任务 1")],
+        dependencies_created: 0,
+      }, { status: 201 });
+    }
+    return failure("not_found", 404);
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("chatSynthesisOpen") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
+  await waitFor(() => {
+    expect((dialog.getByLabelText(t("issueTitle")) as HTMLInputElement).value).toBe("带必填字段的任务包");
+  });
+
+  const ownerField = await dialog.findByLabelText("Service Owner");
+  fireEvent.click(dialog.getByRole("button", { name: t("chatSynthesisPublishSubmit") }));
+  expect(await dialog.findByText(t("issueTypeCfgRequiredField", { name: "Service Owner" }))).toBeTruthy();
+  expect(writes.some(w => w.path.endsWith("/publish-issue-bundle"))).toBe(false);
+
+  fireEvent.change(ownerField, { target: { value: "gateway-team" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("chatSynthesisPublishSubmit") }));
+  expect(await dialog.findByText(t("chatSynthesisReceiptTitle"))).toBeTruthy();
+  expect(writes.at(-1)).toEqual({
+    path: "/api/chats/chat-synth/publish-issue-bundle",
+    method: "POST",
+    body: {
+      source_message_id: "msg-2",
+      title: "带必填字段的任务包",
+      description: "描述",
+      acceptance_criteria: "",
+      priority: "none",
+      custom_fields: { service_owner: "gateway-team" },
+      subtasks: [{ title: "子任务 1" }],
+    },
+  });
+});

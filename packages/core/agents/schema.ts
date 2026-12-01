@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { withUnknown } from "../api/work-fields";
+import { RunStatusSchema } from "../runs/schema";
 
 const timestamp = z.iso.datetime({ offset: true });
 const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -162,13 +163,54 @@ export const AgentWorkloadSchema = z.object({
   running: z.int().nonnegative(),
   run_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   last_active_at: timestamp.nullish().transform(value => value ?? null),
-}).transform(({ agent_id, run_count, last_active_at, ...workload }) => ({
+  machine_name: z.string().nullish(),
+  cli_kind: z.string().nullish(),
+  configured_model: z.string().nullish(),
+  last_run_id: z.string().nullish(),
+  last_run_chat_id: z.string().nullish().transform(value => value ?? null),
+  last_run_status: z.string().nullish().transform(status => status ? RunStatusSchema.parse(status) : undefined),
+  last_run_failure_kind: z.string().nullish(),
+  last_run_failure_message: z.string().nullish(),
+  last_run_finished_at: z.string().nullish(),
+}).transform(({
+  agent_id,
+  run_count,
+  last_active_at,
+  machine_name,
+  cli_kind,
+  configured_model,
+  last_run_id,
+  last_run_chat_id,
+  last_run_status,
+  last_run_failure_kind,
+  last_run_failure_message,
+  last_run_finished_at,
+  ...workload
+}) => ({
   agentId: agent_id,
   ...workload,
   runCount: run_count,
   lastActiveAt: last_active_at,
+  lastRunChatId: last_run_chat_id,
+  ...(machine_name ? { machineName: machine_name } : {}),
+  ...(cli_kind ? { cliKind: cli_kind } : {}),
+  ...(configured_model ? { configuredModel: configured_model } : {}),
+  ...(last_run_id ? { lastRunId: last_run_id } : {}),
+  ...(last_run_status ? { lastRunStatus: last_run_status } : {}),
+  ...(last_run_failure_kind ? { lastRunFailureKind: last_run_failure_kind } : {}),
+  ...(last_run_failure_message ? { lastRunFailureMessage: last_run_failure_message } : {}),
+  ...(last_run_finished_at ? { lastRunFinishedAt: last_run_finished_at } : {}),
 }));
 
 export const AgentWorkloadListSchema = z.object({ agents: z.array(AgentWorkloadSchema) });
 export type AgentWorkload = z.infer<typeof AgentWorkloadSchema>;
 export type AgentWorkloadList = z.infer<typeof AgentWorkloadListSchema>;
+
+export const AgentSmokeTestResultSchema = z.object({
+  chat_id: z.string(),
+  run_id: z.string(),
+}).transform((r) => ({
+  chatId: r.chat_id,
+  runId: r.run_id,
+}));
+export type AgentSmokeTestResult = z.infer<typeof AgentSmokeTestResultSchema>;

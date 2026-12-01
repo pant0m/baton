@@ -220,8 +220,8 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
-		FallbackRoutes:     decodeFallbackRoutes(row.FallbackRoutes),
-		CreatedBy:          row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		FallbackRoutes: decodeFallbackRoutes(row.FallbackRoutes),
+		CreatedBy:      row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
 	var env map[string]string
@@ -461,6 +461,7 @@ func (s *AgentService) Restore(ctx context.Context, wsID, id uuid.UUID) (AgentRe
 
 func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, archive bool) (AgentResponse, error) {
 	var cancelled []archivedRun
+	var issueTypes []uuid.UUID
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
@@ -483,6 +484,12 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			return db.Agent{}, agentWriteError("set agent archive state", err)
 		}
 		if archive {
+			issueTypes, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
+				WorkspaceID: wsID, ActorType: pgconv.Text(ActorAgent), ActorID: pgconv.UUID(id), UpdatedAt: now,
+			})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("clear archived agent's issue type defaults: %w", err)
+			}
 			cancelled, err = s.Runs.archiveAgentRuns(ctx, tx, row)
 			if err != nil {
 				return db.Agent{}, err
@@ -497,6 +504,9 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	})
 	if err == nil {
 		actor, _ := ActorFromContext(ctx)
+		for _, id := range issueTypes {
+			s.publish(wsID, actor, EventIssueTypeChanged, id)
+		}
 		for _, run := range cancelled {
 			s.Runs.publishCancelled(actor, run.run, run.audience)
 			for _, input := range run.inputs {

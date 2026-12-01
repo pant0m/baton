@@ -20,12 +20,16 @@ test.each<[string, string, string[], DropSlot, string | null, string | null]>([
     .toEqual({ statusKey, beforeId, afterId });
 });
 
-test("refuses an unavailable project workflow, an illegal status, and other-status targets", () => {
+test("refuses an unavailable workflow or illegal status, and allows other-status targets only when in the card's workflow", () => {
   const issue = { id: "m", statusKey: "todo" };
   const target = { statusKey: "done", cards: [] };
   expect(planDrop(issue, target, { kind: "top" }, null)).toBeNull();
   expect(planDrop(issue, target, { kind: "top" }, [{ statusKey: "todo" }])).toBeNull();
-  expect(planDrop(issue, { ...target, other: true }, { kind: "top" }, steps)).toBeNull();
+  expect(planDrop(issue, { ...target, other: true }, { kind: "top" }, null)).toBeNull();
+  expect(planDrop(issue, { ...target, other: true }, { kind: "top" }, [{ statusKey: "todo" }])).toBeNull();
+  expect(planDrop({ id: "m", statusKey: "legacy" }, { statusKey: "legacy", other: true, cards: cards(["m", "a"]) }, { kind: "card", id: "a" }, steps)).toBeNull();
+  expect(planDrop(issue, { ...target, other: true }, { kind: "top" }, steps))
+    .toEqual({ statusKey: "done", beforeId: null, afterId: null });
   expect(planDrop(issue, { statusKey: "todo", cards: cards(["m", "a"]) }, { kind: "top" }, null)).toBeNull();
 });
 

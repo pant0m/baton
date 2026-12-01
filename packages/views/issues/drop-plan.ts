@@ -7,7 +7,8 @@ export type DropSlot = { kind: "top" | "end" } | { kind: "card"; id: string; bel
 export type DropColumn = { statusKey: string; other?: boolean; cards: readonly { id: string }[] };
 
 export function acceptsIssue(issue: Card, target: Pick<DropColumn, "statusKey" | "other">, steps: Steps) {
-  return !target.other && canMoveTo(issue, target.statusKey, steps);
+  if (target.other) return steps !== null && steps.some(step => step.statusKey === target.statusKey);
+  return canMoveTo(issue, target.statusKey, steps);
 }
 
 export function planDrop(issue: Card, target: DropColumn, slot: DropSlot, steps: Steps): MoveIssueInput | null {

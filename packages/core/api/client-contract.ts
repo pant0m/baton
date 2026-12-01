@@ -13,7 +13,10 @@ import type { Attachment, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
 import type { Comment, CommentList, CreateCommentInput, CreateCommentResponse, UpdateCommentInput } from "../comments/schema";
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
-import type { AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft, GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput } from "../agents/schema";
+import type {
+  AgentSmokeTestResult, AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft,
+  GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput,
+} from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
   Chat, ChatDetail, ChatListPage, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
@@ -30,6 +33,7 @@ import type {
 import type { IssueUsage, UsageBudget, UsageBudgetUpdateInput, UsageSummary, UsageSummaryInput } from "../usage/schema";
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
+import type { CreateIssueTypeInput, IssueType, IssueTypeList, UpdateIssueTypeInput } from "../issue-types/schema";
 import type { CreatedWebhook, CreateWebhookInput, UpdateWebhookInput, Webhook, WebhookList } from "../webhooks/schema";
 import type {
   UpdateWorkspaceCodeSettingsInput, WorkspaceCodeSettings, WorkspaceRepositoryList,
@@ -59,6 +63,7 @@ import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../work
 import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type { IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput } from "../issues/schema";
+import type { CreateIssueSummonInput, IssueSummon, IssueSummonList } from "../issues/summons-schema";
 import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
@@ -137,6 +142,10 @@ export interface ApiClient {
   createLabel(input: CreateLabelInput): Promise<Label>;
   updateLabel(id: string, input: UpdateLabelInput): Promise<Label>;
   deleteLabel(id: string): Promise<void>;
+  listIssueTypes(scope?: RequestScope): Promise<IssueTypeList>;
+  createIssueType(input: CreateIssueTypeInput, scope?: WriteScope): Promise<IssueType>;
+  updateIssueType(id: string, input: UpdateIssueTypeInput, scope?: WriteScope): Promise<IssueType>;
+  deleteIssueType(id: string, scope?: WriteScope): Promise<void>;
   listWorkflows(scope?: RequestScope): Promise<{ workflows: Workflow[] }>;
   getWorkflow(id: string, scope?: RequestScope): Promise<Workflow>;
   createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;
@@ -184,6 +193,7 @@ export interface ApiClient {
   archiveAgent(id: string): Promise<Agent>;
   restoreAgent(id: string): Promise<Agent>;
   generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
+  smokeTestAgent(agentId: string, scope?: RequestScope): Promise<AgentSmokeTestResult>;
   listSquads(input?: ListSquadsInput, scope?: RequestScope): Promise<SquadList>;
   getSquad(id: string, scope?: RequestScope): Promise<Squad>;
   getSquadBriefPreview(id: string, scope?: RequestScope): Promise<SquadBriefPreviewList>;
@@ -249,6 +259,8 @@ export interface ApiClient {
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput, scope?: WriteScope): Promise<MovedIssue>;
   listChildren(idOrIdentifier: string, scope?: RequestScope): Promise<IssueChildren>;
+  listIssueSummons(issueRef: string, scope?: RequestScope): Promise<IssueSummonList>;
+  summonIssueCollaborator(issueRef: string, input: CreateIssueSummonInput, scope?: RequestScope): Promise<IssueSummon>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;

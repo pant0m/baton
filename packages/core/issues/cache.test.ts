@@ -835,13 +835,18 @@ test("moving an issue with a different cached detail revision keeps the detail s
   expect(client.getQueryState(byId)?.isInvalidated).toBe(true);
 });
 
-test("label and creator filters decide which cached lists an issue belongs to", async () => {
+test("label, typeKey and creator filters decide which cached lists an issue belongs to", async () => {
   const { matchesIssue, listFilters } = await import("./cache");
   const labelled = IssueSchema.parse({ ...row("labelled"), labels: [{ id: "bug", name: "Bug", color: "#ef4444" }] });
+  const bugIssue = IssueSchema.parse({ ...row("bug-card"), issue_type_key: "bug", custom_fields: { severity: "sev1" }, owner_id: "user" });
   const filters = (input: Parameters<typeof workKeys.issues>[1]) => listFilters(workKeys.issues(ws, input));
   expect(matchesIssue(labelled, filters({ labelId: "bug" }))).toBe(true);
   expect(matchesIssue(labelled, filters({ labelId: "ui" }))).toBe(false);
   expect(matchesIssue(card, filters({ labelId: "bug" }))).toBe(false);
+  expect(matchesIssue(card, filters({ typeKey: "task" }))).toBe(true);
+  expect(matchesIssue(card, filters({ typeKey: "bug" }))).toBe(false);
+  expect(matchesIssue(bugIssue, filters({ typeKey: "bug" }))).toBe(true);
+  expect(matchesIssue(bugIssue, filters({ typeKey: "task" }))).toBe(false);
   expect(matchesIssue(card, filters({ creator: "member:user" }))).toBe(true);
   expect(matchesIssue(card, filters({ creator: "agent:user" }))).toBe(false);
 });

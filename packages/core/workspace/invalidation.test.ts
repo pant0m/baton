@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   adoptCommentRevision, adoptIssueText, authKeys, cacheSavedAgent, invalidateAccessTokens, invalidateGraphViews,
   invalidateIssueActivities, invalidateIssueReviewState, invalidateIssueViews, notificationKeys, primeIssueDetail,
-  refreshAgentPrivateMCPServers, refreshAgentSkills, refreshMCPServers, refreshMessagingChannels,
+  refreshAgentPrivateMCPServers, refreshAgentSkills, refreshIssueSummons, refreshIssueTypes, refreshMCPServers,
+  refreshMessagingChannels,
   refreshNotificationPreferences, refreshProjectResources, refreshReviewDiff, refreshSquadActiveGraph,
   refreshSubtaskGraph, refreshWebhooks, refreshWorkspaceCodeSettings, refreshWorkspaceRepositories, setCachedMe,
   tokenKeys, upsertCachedIssueView, workKeys,
@@ -57,6 +58,9 @@ test("exact refresh helpers mark only their own key stale", async () => {
       workKeys.issueSubtaskGraph(ws, "issue-2")],
     [() => refreshSquadActiveGraph(client, ws, "squad-1"), workKeys.squadActiveGraph(ws, "squad-1"),
       workKeys.squadActiveGraph(ws, "squad-2")],
+    [() => refreshIssueTypes(client, ws), workKeys.issueTypes(ws), workKeys.issueTypes(other)],
+    [() => refreshIssueSummons(client, ws, "issue-1"), workKeys.issueSummons(ws, "issue-1"),
+      workKeys.issueSummons(ws, "issue-2")],
     [() => invalidateAccessTokens(client), tokenKeys.all, authKeys.me],
   ];
   for (const [refresh, key, neighbour] of cases) {

@@ -37,6 +37,13 @@ export function subtaskGraphQueryOptions(api: ApiClient, wsId: string, issueId: 
   });
 }
 
+export function issueSummonsQueryOptions(api: ApiClient, wsId: string, issueId: string) {
+  return queryOptions({
+    queryKey: workKeys.issueSummons(wsId, issueId),
+    queryFn: ({ signal }) => api.listIssueSummons(issueId, { workspaceId: wsId, signal }),
+  });
+}
+
 /** A quick search of issues by text, used by the command palette. Kept apart from `issuesQueryOptions` lists. */
 export function issueSearchQueryOptions(api: ApiClient, wsId: string, q: string, limit: number) {
   return queryOptions({

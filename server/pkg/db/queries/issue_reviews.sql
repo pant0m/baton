@@ -50,19 +50,24 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 UPDATE runs SET first_delivery_at = COALESCE(first_delivery_at, @received_at)
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
 
--- name: ListOpenProjectReviewPlacements :many
-SELECT i.id, i.project_id, i.status_key, i.number FROM issues i
+-- name: ListOpenWorkflowReviewPlacements :many
+SELECT i.id, i.status_key, i.number, s.category FROM issues i
 JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = @workspace_id AND i.project_id = ANY(@project_ids::uuid[]) AND s.category NOT IN ('done', 'closed')
+LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
+LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+LEFT JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = sqlc.narg(governing_workflow_id)::uuid
+WHERE i.workspace_id = @workspace_id
+    AND (i.id = ANY(@issue_ids::uuid[]) OR (s.category NOT IN ('done', 'closed')
+        AND ((t.workflow_id IS NULL AND i.project_id = ANY(@project_ids::uuid[]))
+            OR COALESCE(tw.id, p.workflow_id) = w.id
+            OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))))
 ORDER BY i.number;
 
--- name: ListOpenProjectReviewRounds :many
-SELECT r.* FROM issue_reviews r
-WHERE r.workspace_id = @workspace_id AND EXISTS (
-    SELECT 1 FROM issues i JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-    WHERE i.id = r.issue_id AND i.workspace_id = r.workspace_id AND i.project_id = ANY(@project_ids::uuid[])
-        AND s.category NOT IN ('done', 'closed')
-) ORDER BY r.issue_id, r.round_no DESC;
+-- name: ListWorkflowReviewRounds :many
+SELECT * FROM issue_reviews
+WHERE workspace_id = @workspace_id AND issue_id = ANY(@issue_ids::uuid[])
+ORDER BY issue_id, round_no DESC;
 
 -- name: ReassignIssueReview :execrows
 UPDATE issue_reviews SET reviewer_id = @reviewer_id

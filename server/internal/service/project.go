@@ -230,11 +230,11 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 			return ErrProjectDeleteForbidden
 		}
 		if row.WorkflowID.Valid {
-			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id))
+			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id), "")
 			if err != nil {
 				return err
 			}
-			if err := applyReviewMigration(ctx, q, wsID, []uuid.UUID{id}, steps, nil, row.WorkflowID.Bytes, uuid.Nil, nil, s.now()); err != nil {
+			if err := applyReviewMigration(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{id}}, steps, nil, row.WorkflowID.Bytes, uuid.Nil, nil, s.now()); err != nil {
 				return err
 			}
 		}

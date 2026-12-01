@@ -24,6 +24,7 @@ type IssueListInput struct {
 	WithoutProject, WithoutAssignee      bool
 	StatusKeys                           []string
 	Priority, Query, Sort, Order, Cursor string
+	TypeKey                              string
 	Limit                                int32
 }
 
@@ -52,13 +53,16 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	if in.Priority != "" && !ValidPriority(in.Priority) {
 		return nil, nil, ErrValidation{Field: "priority", Message: "invalid issue priority"}
 	}
+	if in.TypeKey != "" && !validIssueTypeKey(in.TypeKey) {
+		return nil, nil, ErrValidation{Field: "type_key", Message: "invalid issue type key"}
+	}
 	if !utf8.ValidString(in.Query) || strings.ContainsRune(in.Query, 0) {
 		return nil, nil, ErrValidation{Field: "q", Message: "query must be valid text without null characters"}
 	}
 	params := db.ListIssuesParams{
 		WorkspaceID: wsID, ProjectID: in.ProjectID, WithoutProject: in.WithoutProject,
 		StatusKeys: in.StatusKeys, AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, WithoutAssignee: in.WithoutAssignee,
-		Priority: in.Priority, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
+		Priority: in.Priority, TypeKey: in.TypeKey, ParentID: in.ParentID, SortKey: sortKey, Direction: direction, PageSize: in.Limit + 1,
 		CreatorType: in.CreatorType, CreatorID: in.CreatorID, LabelID: in.LabelID,
 	}
 	if in.Query != "" {

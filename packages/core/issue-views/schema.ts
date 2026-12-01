@@ -9,7 +9,9 @@ export type IssueViewSnapshot = {
   filters: IssueViewFilters;
 };
 
-const unavailableNames = { project_id: "projectId", assignee: "assignee", label_id: "labelId", status_keys: "statusKey" } as const;
+const unavailableNames = {
+  project_id: "projectId", assignee: "assignee", label_id: "labelId", type_key: "typeKey", status_keys: "statusKey",
+} as const;
 export type UnavailableIssueViewFilter = typeof unavailableNames[keyof typeof unavailableNames];
 
 const filtersSchema = z.object({
@@ -19,6 +21,7 @@ const filtersSchema = z.object({
     .optional().catch(undefined),
   priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional().catch(undefined),
   label_id: z.string().optional(),
+  type_key: z.string().optional(),
   status_keys: z.array(z.string()).default([]),
   hidden_columns: z.array(z.string()).default([]),
 });
@@ -42,6 +45,7 @@ export const SavedIssueViewSchema = z.object({
   if (filters.assignee !== undefined) mapped.assignee = filters.assignee;
   if (filters.priority !== undefined) mapped.priority = filters.priority;
   if (filters.label_id !== undefined) mapped.labelId = filters.label_id;
+  if (filters.type_key !== undefined) mapped.typeKey = filters.type_key;
   return {
     ...view,
     projectId: project_id,
@@ -75,6 +79,7 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
       assignee: snapshot.filters.assignee,
       priority: snapshot.filters.priority,
       label_id: snapshot.filters.labelId,
+      type_key: snapshot.filters.typeKey || undefined,
       status_keys: [...snapshot.filters.statusKey ?? []],
       hidden_columns: [...snapshot.hiddenColumns],
     },
@@ -105,5 +110,6 @@ export function sameIssueViewSnapshot(a: IssueViewSnapshot, b: IssueViewSnapshot
     (a.filters.projectId || undefined) === (b.filters.projectId || undefined) &&
     a.filters.assignee === b.filters.assignee && a.filters.priority === b.filters.priority &&
     (a.filters.labelId || undefined) === (b.filters.labelId || undefined) &&
+    (a.filters.typeKey || undefined) === (b.filters.typeKey || undefined) &&
     sameSet(a.filters.statusKey, b.filters.statusKey);
 }

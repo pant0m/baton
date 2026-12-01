@@ -31,7 +31,11 @@ RETURNING *;
 DELETE FROM projects WHERE workspace_id = $1 AND id = $2;
 
 -- name: IsWorkflowUsedByProject :one
-SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND workflow_id = $2);
+SELECT EXISTS (
+    SELECT 1 FROM projects p WHERE p.workspace_id = $1 AND p.workflow_id = $2
+    UNION ALL
+    SELECT 1 FROM issue_types t WHERE t.workspace_id = $1 AND t.workflow_id = $2
+);
 
 -- name: ListProjectResources :many
 SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2

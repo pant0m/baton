@@ -547,6 +547,8 @@ test("chat synthesis and publish-issue-bundle schemas, endpoints, and cache inva
       projectId: "proj-1",
       priority: "high",
       assignee: { type: "squad", id: "squad-1" },
+      issueTypeKey: "task",
+      customFields: { service_name: "gateway" },
       subtasks: [
         { title: "Step 1", description: "Schema", dependsOnIndices: [] },
         { title: "Step 2", description: "Enqueue", dependsOnIndices: [0] },
@@ -566,6 +568,8 @@ test("chat synthesis and publish-issue-bundle schemas, endpoints, and cache inva
       priority: "high",
       assignee_type: "squad",
       assignee_id: "squad-1",
+      issue_type_key: "task",
+      custom_fields: { service_name: "gateway" },
       subtasks: [
         { title: "Step 1", description: "Schema", depends_on_indices: [] },
         { title: "Step 2", description: "Enqueue", depends_on_indices: [0] },

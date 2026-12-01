@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,11 +55,13 @@ type IssueInput struct {
 	Title, Description, StatusKey, Priority *string
 	Assignee                                *Actor
 	SetAssignee                             bool
+	IssueTypeKey                            *string
+	CustomFields                            map[string]string
 	// A nil pointer leaves the field alone. An invalid value clears it.
-	ProjectID, ParentID *pgtype.UUID
-	StartDate, DueDate  *pgtype.Date
-	Revision            *int32
-	Position            *float64
+	ProjectID, ParentID, OwnerID *pgtype.UUID
+	StartDate, DueDate           *pgtype.Date
+	Revision                     *int32
+	Position                     *float64
 	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
 	// LabelIDs replaces the issue's labels when SetLabels is true. An empty set clears them.
@@ -276,7 +279,13 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				row.ProjectID = parent.ProjectID
 			}
 		}
-		steps, err := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID)
+		if err := applyIssueOwner(ctx, q, &row, in.OwnerID); err != nil {
+			return err
+		}
+		if err := s.applyIssueTypeFields(ctx, q, &row, in, true); err != nil {
+			return err
+		}
+		steps, err := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID, row.IssueTypeKey)
 		if err != nil {
 			return err
 		}
@@ -318,7 +327,8 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
 			WorkspaceID: wsID, Number: number, Title: row.Title, Description: row.Description,
 			AcceptanceCriteria: row.AcceptanceCriteria,
-			StatusKey:          row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
+			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, ProjectID: row.ProjectID, ParentID: row.ParentID,
 			StartDate: row.StartDate, DueDate: row.DueDate, Position: position, CreatedAt: s.now(),
 		})
@@ -420,7 +430,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
-			(in.ProjectID != nil && *in.ProjectID != row.ProjectID)
+			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
+			(in.IssueTypeKey != nil && *in.IssueTypeKey != row.IssueTypeKey)
 	}
 	changesSquadAssignee := func(row db.Issue) bool {
 		if !in.SetAssignee {
@@ -444,10 +455,11 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before)
+		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before) || in.CustomFields != nil || in.IssueTypeKey != nil || in.OwnerID != nil
 		var target string
 		var step Step
 		var movesProject bool
+		var typed *db.Issue
 		if lockWorkspace {
 			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 				return err
@@ -459,6 +471,12 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			before, err = LoadIssue(ctx, q, workspace, ref)
 			if err != nil {
 				return err
+			}
+			if in.IssueTypeKey != nil || in.CustomFields != nil {
+				typed = new(before)
+				if err := s.applyIssueTypeFields(ctx, q, typed, in, false); err != nil {
+					return err
+				}
 			}
 			target, step, movesProject, err = s.issueUpdateStatus(ctx, tx, q, before, in)
 			if err != nil {
@@ -484,6 +502,12 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		before = row
 		applyIssueInput(&row, in)
+		if typed != nil {
+			row.IssueTypeKey, row.CustomFields = typed.IssueTypeKey, typed.CustomFields
+		}
+		if err := applyIssueOwner(ctx, q, &row, in.OwnerID); err != nil {
+			return err
+		}
 		if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
 			return err
 		}
@@ -501,7 +525,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
-		if changed || movesProject {
+		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey {
 			if _, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil); err != nil {
 				return err
 			}
@@ -511,7 +535,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				rid := *step.Handler.ID
 				reviewReviewerID = &rid
 			}
-		} else if in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) && before.ProjectID.Valid {
+		}
+		if reviewReviewerID == nil && in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) {
 			rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
 			if err != nil {
 				return err
@@ -540,7 +565,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		fieldsChanged = row != before || attachmentsChanged || labelsChanged
+		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 			return err
@@ -548,7 +573,8 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,
 			AcceptanceCriteria: row.AcceptanceCriteria,
-			StatusKey:          row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
+			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
 			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
 		})
@@ -594,7 +620,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if attachmentsChanged {
 			s.publish(wsID, actor, EventIssueAttachmentsChanged, issue.ID)
 		}
-		if in.StatusKey != nil || in.ProjectID != nil {
+		if in.StatusKey != nil || in.ProjectID != nil || in.IssueTypeKey != nil {
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{issue.ID})
 		} else if in.SetAssignee && issue.DependencyStartHeld {
 			s.Runs.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{issue.ID})
@@ -731,6 +757,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 			} else {
 				dependencyNeighbors = append(dependencyNeighbors, link.BlockerID)
 			}
+		}
+		if err := q.DeleteIssueSummons(ctx, db.DeleteIssueSummonsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return fmt.Errorf("clean up issue summons: %w", err)
 		}
 		if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("delete issue: %w", err)

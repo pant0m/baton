@@ -52,7 +52,7 @@ func (s *RunService) maybeAdvanceIssueOnRunStart(ctx context.Context, wsID uuid.
 		if err != nil {
 			return issueLookupError("read issue for run start", err)
 		}
-		steps, err := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID)
+		steps, err := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID, issue.IssueTypeKey)
 		if errors.Is(err, ErrWorkflowNotFound) {
 			return nil
 		}

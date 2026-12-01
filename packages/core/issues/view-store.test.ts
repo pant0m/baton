@@ -9,12 +9,12 @@ test("restores board filters only within the same workspace, member and project"
   store.getState().setView("list");
   store.getState().toggleColumn("cancelled");
   store.getState().toggleColumn("done");
-  store.getState().setFilters(undefined, { q: "draft", statusKey: ["done"] });
+  store.getState().setFilters(undefined, { q: "draft", statusKey: ["done"], typeKey: "bug" });
   store.getState().setFilters("atlas", { assignee: "none", priority: "high" });
   store.getState().setFilters("boreal", { q: "release" });
   store.getState().setFilters("atlas", {});
   expect(store.getState().filters).toEqual({
-    workspace: { q: "draft", statusKey: ["done"] },
+    workspace: { q: "draft", statusKey: ["done"], typeKey: "bug" },
     projects: { atlas: {}, boreal: { q: "release" } },
   });
   expect(createIssueViewStore(storage, "one", "owner").getState()).toMatchObject({

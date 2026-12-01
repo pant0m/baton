@@ -3,6 +3,7 @@ import type { ApiClient } from "../api/client";
 import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
 import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
+import type { CreateIssueSummonInput } from "./summons-schema";
 
 export { useMoveIssueMutation } from "./move";
 
@@ -116,6 +117,33 @@ export function useIssueDependencyMutation(api: ApiClient, wsId: string, issueId
         workPrefixes.issueChildren(wsId), workPrefixes.issueSubtaskGraph(wsId), workPrefixes.squadActiveGraph(wsId),
         workKeys.activities(wsId, issueId), workPrefixes.issueRuns(wsId),
       ].map(queryKey => invalidateWithFreshRead(client, { queryKey })));
+    },
+  });
+}
+
+export type SummonIssueVariables =
+  | { issueId: string; input: CreateIssueSummonInput }
+  | { issueRef: string; input: CreateIssueSummonInput }
+  | ({ issueId: string } & CreateIssueSummonInput);
+
+export function useSummonIssueMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (variables: SummonIssueVariables) => {
+      const issueRef = "issueId" in variables ? variables.issueId : variables.issueRef;
+      const input = "input" in variables ? variables.input : { target: variables.target, prompt: variables.prompt };
+      return api.summonIssueCollaborator(issueRef, input, { workspaceId: wsId });
+    },
+    onSuccess: async (summon, variables) => {
+      const issueRef = "issueId" in variables ? variables.issueId : variables.issueRef;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: workPrefixes.issueSummons(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.activities(wsId, summon.issueId), exact: true }),
+        ...(issueRef !== summon.issueId
+          ? [client.invalidateQueries({ queryKey: workKeys.activities(wsId, issueRef), exact: true })]
+          : []),
+        client.invalidateQueries({ queryKey: workPrefixes.chats(wsId) }),
+      ]);
     },
   });
 }

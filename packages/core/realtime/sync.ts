@@ -151,10 +151,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "activity:created": {
-        include(workPrefixes.issueReviews(wsId),false);
+        include(workPrefixes.issueReviews(wsId), false);
         const parsed = issueRefSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.activities(wsId, parsed.data.issue_id));
-        else include(workPrefixes.activities(wsId), false);
+        if (parsed.success) {
+          include(workKeys.activities(wsId, parsed.data.issue_id));
+          include(workKeys.issueSummons(wsId, parsed.data.issue_id));
+        } else {
+          include(workPrefixes.activities(wsId), false);
+          include(workPrefixes.issueSummons(wsId), false);
+        }
         break;
       }
       case "issue_attachments:changed": {
@@ -211,6 +216,12 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "label:changed":
         include(workKeys.labels(wsId));
         // Issues embed label summaries, so renames, recolours and deletions reach every issue cache.
+        allLists = true;
+        includeIssueFamilies();
+        break;
+      case "issue_type:changed":
+        include(workKeys.issueTypes(wsId));
+        include(workPrefixes.issueViews(wsId), false);
         allLists = true;
         includeIssueFamilies();
         break;
@@ -271,6 +282,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "chat:changed": {
+        include(workKeys.agentWorkload(wsId));
+        include(workPrefixes.issueSummons(wsId), false);
         include(workPrefixes.chats(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
@@ -284,6 +297,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "chat:deleted": {
         include(workKeys.agentWorkload(wsId));
+        include(workPrefixes.issueSummons(wsId), false);
         include(workPrefixes.chats(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
@@ -339,11 +353,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workPrefixes.issueSubtaskGraph(wsId), false);
           include(workPrefixes.squadActiveGraph(wsId), false);
           include(workPrefixes.chat(wsId), false);
+          include(workPrefixes.issueSummons(wsId), false);
           break;
         }
         const isChat = change.scope === "chat" || (change.chat_id != null && change.chat_id !== "");
         if (isChat) {
           include(workPrefixes.chats(wsId), false);
+          include(workPrefixes.issueSummons(wsId), false);
           include(workKeys.runInputs(wsId, change.id));
           if (change.chat_id) {
             const detail = workKeys.chat(wsId, change.chat_id);

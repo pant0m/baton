@@ -10,4 +10,5 @@ export * from "./dag-layout";
 export * from "./dag-schema";
 export * from "./swimlane-grouping";
 export * from "./handoff-swimlane";
+export * from "./summons-schema";
 export type { IssueDependencies } from "./dependencies-schema";

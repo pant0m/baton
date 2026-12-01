@@ -40,6 +40,7 @@ test("a settings link opens a dialog over the current page instead of navigating
 
   expect(sectionLink(t("statuses")).getAttribute("aria-current")).toBe("page");
   expect(sectionLink(t("settingsGeneral")).hasAttribute("aria-current")).toBe(false);
+  expect(sectionLink(t("issueTypeCfgNav")).getAttribute("href")).toBe(paths.settingsIssueTypes(slug));
   expect(sectionLink(t("settingsPlugins")).getAttribute("href")).toBe(paths.settingsPlugins(slug));
   expect(sectionLink(t("settingsQuickActions")).getAttribute("href")).toBe(paths.settingsQuickActions(slug));
   expect(sectionLink(t("settingsAutopilots")).getAttribute("href")).toBe(paths.settingsAutopilots(slug));
@@ -101,6 +102,7 @@ test("settings paths resolve to their views", () => {
   expect(settingsViewOf(slug, paths.settingsGeneral(slug))).toEqual({ section: "general" });
   expect(settingsViewOf(slug, paths.settingsMembers(slug))).toEqual({ section: "members" });
   expect(settingsViewOf(slug, paths.settingsStatuses(slug))).toEqual({ section: "statuses" });
+  expect(settingsViewOf(slug, paths.settingsIssueTypes(slug))).toEqual({ section: "issueTypes" });
   expect(settingsViewOf(slug, paths.settingsCode(slug))).toEqual({ section: "code" });
   expect(settingsViewOf(slug, paths.settingsNotifications(slug))).toEqual({ section: "notifications" });
   expect(settingsViewOf(slug, paths.mcpSettings(slug))).toEqual({ section: "mcpSettings" });

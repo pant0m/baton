@@ -229,6 +229,8 @@ export interface PublishChatIssueBundleInput {
   assignee?: ActorInput | null;
   assigneeType?: ActorInput["type"] | "";
   assigneeId?: string | null;
+  issueTypeKey?: string;
+  customFields?: Record<string, string>;
   subtasks?: readonly PublishChatIssueBundleSubtaskInput[];
 }
 
@@ -255,6 +257,8 @@ export function publishChatIssueBundleBody(input: PublishChatIssueBundleInput) {
     ...(input.priority !== undefined ? { priority: input.priority } : {}),
     ...(assigneeType !== undefined ? { assignee_type: assigneeType } : {}),
     ...(assigneeId !== undefined ? { assignee_id: assigneeId } : {}),
+    ...(input.issueTypeKey !== undefined ? { issue_type_key: input.issueTypeKey } : {}),
+    ...(input.customFields !== undefined ? { custom_fields: input.customFields } : {}),
     ...(input.subtasks !== undefined
       ? {
           subtasks: input.subtasks.map((sub) => ({

@@ -28,11 +28,11 @@ func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) boo
 var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
 
 type pendingSquadHandoff struct {
-	squadID     uuid.UUID
-	fromAgentID uuid.UUID
-	toAgentID   uuid.UUID
-	runID       pgtype.UUID
-	outcome     string
+	squadID      uuid.UUID
+	fromAgentID  uuid.UUID
+	toAgentID    uuid.UUID
+	runID        pgtype.UUID
+	outcome      string
 	linkEnqueued bool
 	enqueueIndex int
 }
@@ -118,10 +118,27 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	mayTrigger := !movedProject && row.StatusKey != "backlog" &&
 		(creating || before.StatusKey != "backlog" || (step.Category != "done" && step.Category != "closed"))
 	var candidate *Actor
-	fromStep := false
-	if mayTrigger && ShouldHandoff(HandoffInput{Creating: creating, StatusChanged: entered, HasProject: row.ProjectID.Valid, SetsAssignee: explicit, ChangesProject: movedProject}, step.Handler, true) {
+	fromStep, fromType := false, false
+	var hasScopedWorkflow bool
+	if mayTrigger && !explicit && step.Handler.ID != nil {
+		var err error
+		hasScopedWorkflow, err = issueHasScopedWorkflow(ctx, q, *row)
+		if err != nil {
+			return out, err
+		}
+	}
+	if mayTrigger && ShouldHandoff(HandoffInput{Creating: creating, StatusChanged: entered, HasProject: hasScopedWorkflow, SetsAssignee: explicit, ChangesProject: movedProject}, step.Handler, true) {
 		candidate = &Actor{Type: step.Handler.Type, ID: *step.Handler.ID}
 		fromStep = true
+	} else if creating && !explicit {
+		typ, err := q.GetIssueTypeByKey(ctx, db.GetIssueTypeByKeyParams{WorkspaceID: ws, Key: row.IssueTypeKey})
+		if err != nil {
+			return out, fmt.Errorf("read issue type assignee: %w", err)
+		}
+		if typ.DefaultAssigneeID.Valid {
+			candidate = &Actor{Type: typ.DefaultAssigneeType.String, ID: typ.DefaultAssigneeID.Bytes}
+			fromType = true
+		}
 	} else if explicit && row.AssigneeID.Valid && (creating || row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID) {
 		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	} else if mayTrigger && entered && !creating && before.StatusKey == "backlog" && row.AssigneeID.Valid {
@@ -236,8 +253,10 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		return out, nil
 	}
-	if fromStep {
+	if fromStep || fromType {
 		setIssueAssignee(row, candidate)
+	}
+	if fromStep {
 		out.handoff = candidate
 	}
 	canAgentAssignTrigger := isRun && (principal.IsChiefOfStaff ||
@@ -331,16 +350,9 @@ func activeSquadNonLeaderAgents(squad db.Squad, members []db.SquadMember, active
 }
 
 func setIssueWorkflowRunContext(ctx context.Context, q *db.Queries, issue db.Issue, step Step, p *db.EnqueueRunParams) error {
-	wf, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: issue.WorkspaceID, ID: issue.ProjectID.Bytes})
+	workflowID, err := applicableIssueWorkflowID(ctx, q, issue.WorkspaceID, issue.ProjectID, issue.IssueTypeKey)
 	if err != nil {
 		return err
-	}
-	workflowID := uuid.UUID(wf.WorkflowID.Bytes)
-	if !wf.WorkflowID.Valid {
-		workflowID, err = defaultWorkflowID(ctx, q, issue.WorkspaceID)
-		if err != nil {
-			return err
-		}
 	}
 	next := step.NextStatusKey
 	if next == nil {

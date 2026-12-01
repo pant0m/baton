@@ -23,6 +23,7 @@ import { actorLabel } from "./issue-display";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssueTitle } from "./issue-title";
 import { SubIssues } from "./sub-issues";
+import { IssueSummonSection } from "./issue-summon-section";
 import { IssueStatusHandoffSwimlane } from "./issue-handoff-swimlane";
 import { IssueReviewPanel } from "./issue-reviews";
 import { Timeline } from "./timeline";
@@ -153,6 +154,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
           })} />
         <SubIssues issue={issue} {...references} />
+        <IssueSummonSection issue={issue} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
         <IssueStatusHandoffSwimlane issue={issue} {...references} />
         <IssueReviewPanel key={issue.id} issue={issue} statuses={references.statuses} members={references.members} agents={agents} />
       </div>

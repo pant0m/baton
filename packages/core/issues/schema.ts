@@ -28,14 +28,22 @@ const issueFields = z.object({
   waiting_count: z.number().int().nonnegative().default(0),
   has_cancelled_blocker: z.boolean().default(false),
   labels: z.array(LabelSummarySchema).default([]),
+  issue_type_key: z.string().nullish(),
+  custom_fields: z.record(z.string(), z.string()).nullish(),
+  owner_id: z.string().nullish(),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
-  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, ...issue
+  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker,
+  issue_type_key, custom_fields, owner_id, ...issue
 }: T) {
   return {
-    ...issue, statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
+    ...issue,
+    ...(issue_type_key ? { issueTypeKey: issue_type_key } : {}),
+    ...(custom_fields && Object.keys(custom_fields).length > 0 ? { customFields: custom_fields } : {}),
+    ...(owner_id ? { ownerId: owner_id } : {}),
+    statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
   };
@@ -61,6 +69,9 @@ export type IssueChildren = z.infer<typeof IssueChildrenSchema> & { truncated: b
 
 type IssueFields = {
   acceptanceCriteria?: string;
+  issueTypeKey?: string;
+  customFields?: Readonly<Record<string, string>> | null;
+  ownerId?: string | null;
   statusKey?: string;
   priority?: Exclude<Priority, "unknown">;
   assignee?: ActorInput | null;
@@ -88,6 +99,7 @@ export type IssueListFilters = {
   assignee?: "none" | ActorKey;
   priority?: Exclude<Priority, "unknown">;
   labelId?: string;
+  typeKey?: string;
   creator?: ActorKey<"member" | "agent">;
   parentId?: string;
   q?: string;
@@ -102,6 +114,9 @@ export type ListIssuesInput = IssueListFilters & { cursor?: string };
 export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   return {
     acceptance_criteria: input.acceptanceCriteria,
+    issue_type_key: input.issueTypeKey,
+    custom_fields: input.customFields,
+    owner_id: input.ownerId,
     ...("dependsOn" in input && { depends_on: input.dependsOn }),
     ...("reviewSummary" in input && { review_summary: input.reviewSummary }),
     ...("reviewCommentId" in input && { review_comment_id: input.reviewCommentId }),
@@ -112,10 +127,10 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
 }
 
 export function normalizeIssueFilters({
-  statusKey, sort, limit, projectId, assignee, priority, labelId, creator, parentId, q, order,
+  statusKey, sort, limit, projectId, assignee, priority, labelId, typeKey, creator, parentId, q, order,
 }: IssueListFilters) {
   const filters = {
-    projectId, assignee, priority, labelId, creator, parentId, q, order,
+    projectId, assignee, priority, labelId, typeKey, creator, parentId, q, order,
     statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
     sort: sort === "position" ? undefined : sort,
     limit: limit === 50 ? undefined : limit,
@@ -134,6 +149,7 @@ export function issueListPath({ cursor, ...input }: ListIssuesInput) {
   if (filters.assignee !== undefined) query.set("assignee", filters.assignee);
   if (filters.priority !== undefined) query.set("priority", filters.priority);
   if (filters.labelId !== undefined) query.set("label_id", filters.labelId);
+  if (filters.typeKey !== undefined) query.set("type_key", filters.typeKey);
   if (filters.creator !== undefined) query.set("creator", filters.creator);
   if (filters.parentId !== undefined) query.set("parent_id", filters.parentId);
   if (filters.q !== undefined) query.set("q", filters.q);

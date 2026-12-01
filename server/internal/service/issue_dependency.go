@@ -324,8 +324,12 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
 			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: now, Attempt: 1,
 			RunMode: "rpc", TriggerContext: []byte("{}")}
-		if issue.ProjectID.Valid {
-			steps, err := ApplicableIssueSteps(ctx, q, ws, issue.ProjectID)
+		hasWorkflow, err := issueHasScopedWorkflow(ctx, q, issue)
+		if err != nil {
+			return err
+		}
+		if hasWorkflow {
+			steps, err := ApplicableIssueSteps(ctx, q, ws, issue.ProjectID, issue.IssueTypeKey)
 			if err != nil {
 				return err
 			}

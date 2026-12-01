@@ -174,7 +174,7 @@ test("issue usage and workload reads scope and validate their responses", async 
     byAgent: [{ agentId: "agent-1", totalTokens: 27700 }],
   });
   await expect(api.getAgentWorkload({ workspaceId: ws })).resolves.toEqual({
-    agents: [{ agentId: "agent-1", online: true, queued: 1, running: 2, runCount: 0, lastActiveAt: null }],
+    agents: [{ agentId: "agent-1", online: true, queued: 1, running: 2, runCount: 0, lastActiveAt: null, lastRunChatId: null }],
   });
   await expect(api.getAgentWorkload({ workspaceId: ws })).rejects.toMatchObject({ code: "invalid_response" });
   expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get("X-Workspace-ID")])).toEqual([

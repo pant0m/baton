@@ -158,6 +158,24 @@ test("issue schema keeps label summaries and defaults them to an empty list", ()
   expect(IssueSchema.parse(issue).labels).toEqual([]);
 });
 
+test("issue schema maps optional issue_type_key, custom_fields and owner_id without altering plain issues", () => {
+  const typed = IssueSchema.parse({
+    ...issue,
+    issue_type_key: "bug",
+    custom_fields: { severity: "sev1" },
+    owner_id: "user",
+  });
+  expect(typed).toMatchObject({
+    issueTypeKey: "bug",
+    customFields: { severity: "sev1" },
+    ownerId: "user",
+  });
+  const emptyExtras = IssueSchema.parse({ ...issue, custom_fields: {}, owner_id: null });
+  expect(emptyExtras).not.toHaveProperty("issueTypeKey");
+  expect(emptyExtras).not.toHaveProperty("customFields");
+  expect(emptyExtras).not.toHaveProperty("ownerId");
+});
+
 const workflowInput = {
   name: "Delivery", description: "", steps: [
     { statusKey: "review", handler: { type: "none", id: null } as const, instructions: "", nextStatusKey: null, backStatusKey: "todo" },
@@ -253,8 +271,8 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     priority: "high", parentId: "parent", q: "a & b", sort: "number", order: "desc", limit: 200, cursor: "a+/=" }),
     "GET", "/issues?project_id=none&status_key=review&status_key=todo&assignee=member%3A123&priority=high&parent_id=parent&q=a+%26+b&sort=number&order=desc&limit=200&cursor=a%2B%2F%3D",
     undefined, { issues: [issue], next_cursor: "next" }],
-  ["listIssues by label and creator", api => api.listIssues({ labelId: "bug", creator: "member:alice", sort: "updated", order: "desc" }),
-    "GET", "/issues?label_id=bug&creator=member%3Aalice&sort=updated&order=desc", undefined, { issues: [], next_cursor: null }],
+  ["listIssues by label, type and creator", api => api.listIssues({ labelId: "bug", typeKey: "incident", creator: "member:alice", sort: "updated", order: "desc" }),
+    "GET", "/issues?label_id=bug&type_key=incident&creator=member%3Aalice&sort=updated&order=desc", undefined, { issues: [], next_cursor: null }],
   ["listIssues without filters", api => api.listIssues(), "GET", "/issues", undefined, { issues: [], next_cursor: null }],
   ["listIssues without assignee", api => api.listIssues({ statusKey: "review", assignee: "none", sort: "position", limit: 50 }),
     "GET", "/issues?status_key=review&assignee=none", undefined, { issues: [], next_cursor: null }],
@@ -269,6 +287,11 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
       project_id: "project", priority: "urgent", start_date: "2026-11-27", due_date: "2026-12-01" }, issue],
   ["createIssue with labels", api => api.createIssue({ title: "Issue", labelIds: ["bug", "ui"] }),
     "POST", "/issues", { title: "Issue", label_ids: ["bug", "ui"] }, issue],
+  ["createIssue with issueTypeKey, customFields and ownerId", api => api.createIssue({
+    title: "Bug", issueTypeKey: "bug", customFields: { severity: "sev1" }, ownerId: "user",
+  }), "POST", "/issues", {
+    title: "Bug", issue_type_key: "bug", custom_fields: { severity: "sev1" }, owner_id: "user",
+  }, issue],
   ["updateIssue replaces labels", api => api.updateIssue("issue", { labelIds: [] }),
     "PATCH", "/issues/issue", { label_ids: [] }, issue],
   ["updateIssue clears nullable fields", api => api.updateIssue("issue", { startDate: null, dueDate: null,

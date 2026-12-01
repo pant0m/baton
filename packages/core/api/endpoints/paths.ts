@@ -1,6 +1,8 @@
 // Server routes shared by the endpoint modules.
 export const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(key)}`;
 export const labelPath = (id: string) => `/api/labels/${encodeURIComponent(id)}`;
+export const issueTypesPath = "/api/issue-types";
+export const issueTypePath = (id: string) => `${issueTypesPath}/${encodeURIComponent(id)}`;
 export const issueViewPath = (id: string) => `/api/issue-views/${encodeURIComponent(id)}`;
 export const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
 export const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;

@@ -2,9 +2,9 @@
 
 import {
   agentQueryOptions, cliKindLabel, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
-  useArchiveAgentMutation, useRestoreAgentMutation, type Agent, type Runtime,
+  useArchiveAgentMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, type Agent, type Runtime,
 } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog, SettingsGearIcon, SpeechIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog, SettingsGearIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
@@ -19,7 +19,7 @@ import { CLILogo } from "../shared/cli-logo";
 import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
-import { useAgentWorkload } from "../shared/agent-workload";
+import { AgentLastRunSummary, useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
 import { AgentForm } from "./agent-form";
 import { AgentRecentRuns } from "./agent-recent-runs";
@@ -72,6 +72,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const quickChat = useQuickChat();
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
+  const smokeTest = useSmokeTestAgentMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"settings" | "edit" | "archive" | "restore" | "chat" | "assign">();
   const [mountedAt] = useState(() => Date.now());
   const close = () => setDialog(undefined);
@@ -156,18 +157,35 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             </span>
           </span>
         </div>
+        {workload?.lastRunStatus && (
+          <div data-agent-health={agent.id}>
+            <AgentLastRunSummary workload={workload} showRunLink />
+          </div>
+        )}
         {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
-        {canUseActions && <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
-          {quickChat && (
-            <Button variant="secondary" aria-label={t("quickChatWithNamedAgent", { name: agent.name })}
-              onClick={() => quickChat.openDrawer({ agentId: agent.id })}>
-              <SpeechIcon />
-              {t("quickChatWithAgent")}
-            </Button>
-          )}
-          <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
-        </div>}
+        <div className="flex flex-wrap gap-2">
+          {canUseActions && <>
+            <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
+            {quickChat && (
+              <Button variant="secondary" aria-label={t("quickChatWithNamedAgent", { name: agent.name })}
+                onClick={() => quickChat.openDrawer({ agentId: agent.id })}>
+                <SpeechIcon />
+                {t("quickChatWithAgent")}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
+          </>}
+          <Button variant="secondary" disabled={!canUseActions} loading={smokeTest.isPending}
+            onClick={() => { void smokeTest.mutateAsync(agent.id).catch(() => undefined); }}>{t("agentSmokeTestButton")}</Button>
+        </div>
+        {smokeTest.data && <Callout tone="info" role="status">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="font-medium">{t("agentSmokeStarted")}</span>
+            <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId)}>{t("agentSmokeOpenChat")}</NavigationLink>
+            <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId, { runId: smokeTest.data.runId })}>{t("agentSmokeOpenRun")}</NavigationLink>
+          </div>
+        </Callout>}
+        {smokeTest.isError && <Callout tone="warning" role="alert">{errorMessage(smokeTest.error)}</Callout>}
       </header>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
         <div className="grid min-w-0 gap-5">

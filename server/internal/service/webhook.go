@@ -710,7 +710,7 @@ func (s *WebhookService) ExecuteInbound(ctx context.Context, rawToken string, in
 			decision.State = "returned"
 			decision.BackStatusKey = strings.TrimSpace(in.BackStatusKey)
 			if !pending.BackStatusKey.Valid && decision.BackStatusKey == "" {
-				steps, stepsErr := ApplicableIssueSteps(ctx, s.queries, hook.WorkspaceID, issueRow.ProjectID)
+				steps, stepsErr := ApplicableIssueSteps(ctx, s.queries, hook.WorkspaceID, issueRow.ProjectID, issueRow.IssueTypeKey)
 				if stepsErr == nil {
 					if gate, hasGate := findIssueStep(steps, pending.StatusKey); hasGate {
 						for _, candidate := range steps {

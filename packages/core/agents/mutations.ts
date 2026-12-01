@@ -36,3 +36,16 @@ export function useRestoreAgentMutation(api: ApiClient, wsId: string) {
 export function useGenerateAgentDraftMutation(api: ApiClient) {
   return useMutation({ mutationFn: (input: GenerateAgentDraftInput) => api.generateAgentDraft(input) });
 }
+
+export function useSmokeTestAgentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (agentId: string) => api.smokeTestAgent(agentId, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.agentWorkload(wsId), exact: true }),
+      ]);
+    },
+  });
+}

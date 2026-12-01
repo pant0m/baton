@@ -27,6 +27,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { findById, findMember } from "../shared/actor-directory";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { actorLabel, IssueTime } from "./issue-display";
+import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const ROLE_COL_WIDTH = 156;
 const COL_WIDTH = 164;
@@ -110,6 +111,7 @@ export function IssueStatusHandoffSwimlane({
 
   const activitiesQuery = useQuery(activitiesQueryOptions(api, wsId, issue.id));
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
+  const issueTypesQuery = useWorkspaceIssueTypes();
   const runHistory = useInfiniteQuery(issueRunsInfiniteQueryOptions(api, wsId, issue.id));
 
   // Mirror any active runs already loaded into React Query cache by Timeline without duplicating network queries.
@@ -162,8 +164,12 @@ export function IssueStatusHandoffSwimlane({
 
   const workflowSteps = useMemo(() => {
     const project = issue.projectId ? projects.find(p => p.id === issue.projectId) : undefined;
-    return applicableSteps({ projectId: issue.projectId, project }, workflowsQuery.data?.workflows);
-  }, [issue.projectId, projects, workflowsQuery.data?.workflows]);
+    return applicableSteps(
+      { projectId: issue.projectId, issueTypeKey: issue.issueTypeKey, project },
+      workflowsQuery.data?.workflows,
+      issueTypesQuery.data?.issueTypes,
+    );
+  }, [issue.issueTypeKey, issue.projectId, issueTypesQuery.data?.issueTypes, projects, workflowsQuery.data?.workflows]);
 
   const graph = useMemo(
     () =>

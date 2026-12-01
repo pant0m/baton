@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
-import { applicableSteps, canMoveTo, effectiveNext, handoffTarget, normalizeSteps, slotNeighbours, type Workflow, type WorkflowStep } from "../index";
+import { applicableSteps, canMoveTo, effectiveNext, handoffTarget, normalizeSteps, resolveIssueWorkflow, slotNeighbours, type Workflow, type WorkflowStep } from "../index";
 
 const categories = {
   custom_closed: "closed", custom_done: "done", done: "done", cancelled: "closed",
@@ -82,6 +82,44 @@ test("applicableSteps distinguishes an unloaded workflow list from a loaded empt
   expect(applicableSteps(subject, [{ id: "default", isDefault: true, steps: [] }])).toEqual([]);
 });
 
+test("applicableSteps prioritizes an issue type's workflow over project and default workflows and sorts steps", () => {
+  const triageSteps = [
+    { ...step("done"), position: 2 },
+    { ...step("todo"), position: 0 },
+    { ...step("review"), position: 1 },
+  ];
+  const withTriage = [
+    ...workflows,
+    { id: "triage", isDefault: false, steps: triageSteps },
+  ] satisfies Pick<Workflow, "id" | "isDefault" | "steps">[];
+  const issueTypes = [
+    { key: "bug", workflowId: "triage" },
+    { key: "task", workflowId: null },
+    { key: "stale", workflowId: "deleted-workflow" },
+  ];
+
+  // Type workflow overrides both project workflow and default workflow, sorted by step position
+  expect(applicableSteps(
+    { projectId: "project", issueTypeKey: "bug", project: { workflowId: "delivery", usesDefault: false } },
+    withTriage,
+    issueTypes,
+  )?.map((s) => s.statusKey)).toEqual(["todo", "review", "done"]);
+
+  // Falls back to project workflow when type has workflowId: null
+  expect(applicableSteps(
+    { projectId: "project", issueTypeKey: "task", project: { workflowId: "delivery", usesDefault: false } },
+    withTriage,
+    issueTypes,
+  )).toEqual(custom);
+
+  // Falls back to default/project workflow when type's workflowId is missing from workflows
+  expect(applicableSteps(
+    { projectId: null, issueTypeKey: "stale" },
+    withTriage,
+    issueTypes,
+  )).toEqual(defaults);
+});
+
 test("unloaded steps allow staying but offer no status change or handoff", () => {
   const issue = { statusKey: "todo", projectId: "project" };
   expect(canMoveTo(issue, "todo", null)).toBe(true);
@@ -108,9 +146,58 @@ test("handoffTarget previews only eligible member handoffs", () => {
   expect(handoffTarget(issue, "review", custom, { changesProject: true })).toBeNull();
   expect(handoffTarget({ ...issue, statusKey: "review" }, "review", custom, { memberIds })).toBeNull();
   expect(handoffTarget({ ...issue, projectId: null }, "review", custom, { memberIds })).toBeNull();
+  expect(handoffTarget({ ...issue, projectId: null }, "review", custom, { memberIds, hasScopedWorkflow: true }))
+    .toEqual({ type: "member", id: "reviewer" });
+  expect(handoffTarget({ ...issue, projectId: null }, "review", custom, { memberIds, hasScopedWorkflow: false }))
+    .toBeNull();
   expect(handoffTarget(issue, "done", custom, { memberIds })).toBeNull();
   expect(handoffTarget(issue, "missing", custom, { memberIds })).toBeNull();
   expect(handoffTarget(issue, "review", [step("review", { type: "agent", id: "reviewer" })], { memberIds })).toBeNull();
+});
+
+test("resolveIssueWorkflow returns workflowId, isScoped, and sorted steps across type, project, and default scopes", () => {
+  const triageSteps = [
+    { ...step("done"), position: 1 },
+    { ...step("todo"), position: 0 },
+  ];
+  const allWorkflows = [
+    ...workflows,
+    { id: "triage", isDefault: false, steps: triageSteps },
+  ] satisfies Pick<Workflow, "id" | "isDefault" | "steps">[];
+  const issueTypes = [
+    { key: "bug", workflowId: "triage" },
+    { key: "task", workflowId: null },
+  ];
+
+  expect(resolveIssueWorkflow({ projectId: null, issueTypeKey: "bug" }, null, issueTypes)).toEqual({
+    workflowId: null,
+    isScoped: false,
+    steps: null,
+  });
+  expect(resolveIssueWorkflow({ projectId: "proj-1", issueTypeKey: "task" }, null, issueTypes)).toEqual({
+    workflowId: null,
+    isScoped: true,
+    steps: null,
+  });
+  expect(resolveIssueWorkflow({ projectId: null, issueTypeKey: "bug" }, allWorkflows, issueTypes)).toEqual({
+    workflowId: "triage",
+    isScoped: true,
+    steps: [triageSteps[1], triageSteps[0]],
+  });
+  expect(resolveIssueWorkflow({ projectId: null, issueTypeKey: "task" }, allWorkflows, issueTypes)).toEqual({
+    workflowId: "default",
+    isScoped: false,
+    steps: defaults,
+  });
+  expect(resolveIssueWorkflow(
+    { projectId: "proj-1", issueTypeKey: "task", project: { workflowId: "delivery", usesDefault: false } },
+    allWorkflows,
+    issueTypes,
+  )).toEqual({
+    workflowId: "delivery",
+    isScoped: true,
+    steps: custom,
+  });
 });
 
 test.each([

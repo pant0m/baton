@@ -74,4 +74,7 @@ SELECT 'agent'::text, a.id::text FROM agents a
 WHERE a.workspace_id = @workspace_id AND a.id = ANY(@agent_ids::uuid[])
 UNION ALL
 SELECT 'squad'::text, q.id::text FROM squads q
-WHERE q.workspace_id = @workspace_id AND q.id = ANY(@squad_ids::uuid[]);
+WHERE q.workspace_id = @workspace_id AND q.id = ANY(@squad_ids::uuid[])
+UNION ALL
+SELECT 'type'::text, t.key FROM issue_types t
+WHERE t.workspace_id = @workspace_id AND t.key = ANY(@type_keys::text[]);

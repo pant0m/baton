@@ -296,6 +296,9 @@ type Issue struct {
 	UpdatedAt           time.Time   `json:"updated_at"`
 	AcceptanceCriteria  string      `json:"acceptance_criteria"`
 	DependencyStartHeld bool        `json:"dependency_start_held"`
+	IssueTypeKey        string      `json:"issue_type_key"`
+	CustomFields        []byte      `json:"custom_fields"`
+	OwnerID             pgtype.UUID `json:"owner_id"`
 }
 
 type IssueActivity struct {
@@ -387,6 +390,38 @@ type IssueStatus struct {
 	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+type IssueSummon struct {
+	ID            uuid.UUID   `json:"id"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	IssueID       uuid.UUID   `json:"issue_id"`
+	ChatID        uuid.UUID   `json:"chat_id"`
+	InitialRunID  pgtype.UUID `json:"initial_run_id"`
+	TargetType    string      `json:"target_type"`
+	TargetID      uuid.UUID   `json:"target_id"`
+	SummonedBy    uuid.UUID   `json:"summoned_by"`
+	PromptPreview string      `json:"prompt_preview"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+type IssueType struct {
+	ID                  uuid.UUID   `json:"id"`
+	WorkspaceID         uuid.UUID   `json:"workspace_id"`
+	Key                 string      `json:"key"`
+	Name                string      `json:"name"`
+	Color               string      `json:"color"`
+	Icon                string      `json:"icon"`
+	Description         string      `json:"description"`
+	DefaultAssigneeType pgtype.Text `json:"default_assignee_type"`
+	DefaultAssigneeID   pgtype.UUID `json:"default_assignee_id"`
+	WorkflowID          pgtype.UUID `json:"workflow_id"`
+	AcceptanceTemplate  string      `json:"acceptance_template"`
+	Fields              []byte      `json:"fields"`
+	IsBuiltin           bool        `json:"is_builtin"`
+	Position            int32       `json:"position"`
+	CreatedAt           time.Time   `json:"created_at"`
+	UpdatedAt           time.Time   `json:"updated_at"`
 }
 
 type IssueView struct {

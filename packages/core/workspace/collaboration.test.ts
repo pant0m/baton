@@ -88,6 +88,45 @@ test.each([false, true])("comment create invalidates the thread and conditionall
   expectInvalidations(...(attached ? [thread, index] : [thread]));
 });
 
+test("useCreateCommentMutation returns triggeredRuns and runInputs and invalidates run caches", async () => {
+  const { thread } = seed();
+  const issueRunsKey = workKeys.issueRuns(ws, issueId);
+  const runsKey = workKeys.runs(ws);
+  const runInputsKey = workKeys.runInputs(ws, "run-1");
+  for (const key of [issueRunsKey, runsKey, runInputsKey]) client.setQueryData(key, "before");
+
+  const { api, fetch } = apiWithFetch();
+  fetch.mockResolvedValueOnce(Response.json({
+    comment: { ...comment, attachments: [] },
+    triggered_runs: [{
+      id: "run-1",
+      agent_id: "agent-1",
+      status: "queued",
+      wait_reason: "runtime_offline",
+    }],
+    run_inputs: [{
+      id: "inp-1",
+      run_id: "run-1",
+      kind: "steer_comment",
+      author_type: "member",
+      author_id: "member",
+      body: "Note",
+      status: "pending",
+      created_at: time,
+    }],
+  }));
+
+  const response = await useCreateCommentMutation(api, ws).mutateAsync({ issueId, input: { body: "Note" } });
+  expect(response.triggeredRuns).toMatchObject([{
+    id: "run-1",
+    agentId: "agent-1",
+    status: "queued",
+    waitReason: "runtime_offline",
+  }]);
+  expect(response.runInputs).toMatchObject([{ id: "inp-1", runId: "run-1", kind: "steer_comment" }]);
+  expectInvalidations(thread, issueRunsKey, runsKey, runInputsKey);
+});
+
 test("comment edit invalidates only the thread since it cannot change attachments", async () => {
   const { thread } = seed();
   const { api, fetch } = apiWithFetch();

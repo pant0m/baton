@@ -219,7 +219,11 @@ func (q *Queries) GetProjectResource(ctx context.Context, arg GetProjectResource
 }
 
 const isWorkflowUsedByProject = `-- name: IsWorkflowUsedByProject :one
-SELECT EXISTS (SELECT 1 FROM projects WHERE workspace_id = $1 AND workflow_id = $2)
+SELECT EXISTS (
+    SELECT 1 FROM projects p WHERE p.workspace_id = $1 AND p.workflow_id = $2
+    UNION ALL
+    SELECT 1 FROM issue_types t WHERE t.workspace_id = $1 AND t.workflow_id = $2
+)
 `
 
 type IsWorkflowUsedByProjectParams struct {

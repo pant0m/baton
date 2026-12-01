@@ -130,6 +130,7 @@ function mountView(
   node: React.ReactNode,
   respond: (url: URL, method: string) => Response | undefined,
   pathname = paths.issues(workspace.slug),
+  search = "",
 ) {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = new URL(String(input));
@@ -147,7 +148,7 @@ function mountView(
     fetch,
     ...setup(
       <AuthGuard><WorkspaceGuard slug={workspace.slug}>{node}</WorkspaceGuard></AuthGuard>,
-      { api, cachedMe: me, navigation: { pathname } },
+      { api, cachedMe: me, navigation: { pathname, search } },
     ),
   };
 }
@@ -494,4 +495,54 @@ test("issue Timeline run cards display duration and open RunLogModal in-place", 
   fireEvent.click(screen.getByRole("button", { name: t("runFullLog") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
   expect(await dialog.findByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+});
+
+test("ChatDetailPage auto-opens RunLogModal when ?run= is present in navigation search without hitting /api/runs/:id", async () => {
+  const chatId = "chat-linked-run";
+  const linkedRunId = "smoke-run-42";
+  const chatDetail = {
+    chat: {
+      id: chatId,
+      workspace_id: workspace.id,
+      owner_user_id: "alice",
+      agent_id: agent.id,
+      title: "Smoke Test",
+      visibility: "private",
+      auto_mode: false,
+      next_turn_seq: 1,
+      pending_draft_recovery: null,
+      archived_at: null,
+      created_at: runStart,
+      updated_at: runEnd,
+    },
+    messages: [],
+    active_run: null,
+    queued_runs: [],
+    run_summaries: [],
+    pending_draft_recovery: null,
+  };
+
+  const { fetch } = mountView(
+    <ChatDetailPage id={chatId} />,
+    url => {
+      if (url.pathname === `/api/chats/${chatId}`) return Response.json(chatDetail);
+      if (url.pathname === `/api/chats/${chatId}/runs/${linkedRunId}/events`) {
+        return Response.json({ events: sampleEvents, has_more: false, next_after_seq: sampleEvents.length });
+      }
+    },
+    paths.chat(workspace.slug, chatId),
+    `?run=${linkedRunId}`,
+  );
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  expect(await dialog.findByText(t("runLogStepCount", { count: 5 }))).toBeTruthy();
+  expect(dialog.queryByRole("link", { name: t("runLogOpenDetail") })).toBeNull();
+
+  const calledPaths = fetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+  expect(calledPaths).toContain(`/api/chats/${chatId}/runs/${linkedRunId}/events`);
+  expect(calledPaths).not.toContain(`/api/runs/${linkedRunId}`);
+
+  // Closing the modal does not re-open it in a loop for the same linkedRunId.
+  fireEvent.click(dialog.getByRole("button", { name: t("close") }));
+  expect(screen.queryByRole("dialog", { name: t("runLogModalTitle") })).toBeNull();
 });

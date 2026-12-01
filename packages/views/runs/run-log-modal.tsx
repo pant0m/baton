@@ -622,7 +622,7 @@ export function RunLogModal({
   const api = useApi();
   const { id: workspaceId, slug } = useWorkspace();
 
-  const shouldFetchRunDetail = !chatId || (!initialRun && !runSummary);
+  const shouldFetchRunDetail = !chatId;
   const detailQuery = useQuery({
     ...runQueryOptions(api, workspaceId, runId),
     enabled: shouldFetchRunDetail,
@@ -823,13 +823,15 @@ export function RunLogModal({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              <NavigationLink
-                href={paths.run(slug, runId)}
-                onClick={onClose}
-                className="rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-ink no-underline! transition-colors hover:bg-surface-subtle"
-              >
-                {t("runLogOpenDetail")}
-              </NavigationLink>
+              {!chatId && (
+                <NavigationLink
+                  href={paths.run(slug, runId)}
+                  onClick={onClose}
+                  className="rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-ink no-underline! transition-colors hover:bg-surface-subtle"
+                >
+                  {t("runLogOpenDetail")}
+                </NavigationLink>
+              )}
               <IconButton aria-label={t("close")} title={t("close")} onClick={onClose}>
                 <CloseIcon />
               </IconButton>

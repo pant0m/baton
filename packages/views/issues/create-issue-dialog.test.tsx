@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
+import { builtinIssueTypes, failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
 async function open() {
   click(t("issueNew"));
@@ -219,4 +219,138 @@ test("the create dialog sends multiple prerequisite identifiers", async () => {
   expect(writes).toEqual([{
     path: "/api/issues", method: "POST", body: { title: "Release", depends_on: ["ACM-2", "ACM-3", "ACM-4"] },
   }]);
+});
+
+test("switching issue type renders dynamic custom fields, validates required fields, prefills assignee and acceptance template, and scopes workflow steps", async () => {
+  const configuredTypes = [
+    builtinIssueTypes[0]!,
+    {
+      ...builtinIssueTypes[1]!,
+      name: "缺陷",
+      default_assignee: { type: "agent", id: activeAgent.id },
+      workflow_id: "custom",
+      acceptance_template: "- 根因定位清晰\n- 附带回归测试",
+      fields: [
+        { key: "repro_env", name: "复现环境", kind: "text", required: true, placeholder: "如 macOS / Chrome", options: [] },
+        { key: "repro_steps", name: "复现步骤", kind: "textarea", required: false, placeholder: "1. 打开...", options: [] },
+        { key: "severity", name: "严重程度", kind: "select", required: true, placeholder: "", options: ["P0", "P1"] },
+      ],
+    },
+    builtinIssueTypes[2]!,
+  ];
+
+  const { writes } = mountIssues(<IssuesPage />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issue-types") return Response.json({ issue_types: configuredTypes });
+      if (url.pathname === "/api/issues" && method === "POST") {
+        return Response.json(issue(12, "todo", { issue_type_key: "bug", title: "Crash on login" }));
+      }
+    },
+  });
+
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  await within(dialog).findByRole("option", { name: "缺陷" });
+  await within(within(dialog).getByLabelText(t("issueAssignee"))).findByRole("option", { name: activeAgent.name });
+
+  // Initially on "task": default workflow offers "Review", no custom fields shown.
+  expect(within(within(dialog).getByLabelText(t("issueStatus"))).getByRole("option", { name: "Review" })).toBeTruthy();
+  expect(within(dialog).queryByLabelText("复现环境")).toBeNull();
+
+  // Switch to "bug": workflow steps narrow to "custom", assignee & acceptance criteria prefill, custom fields render.
+  field(dialog, t("issueTypeFieldLabel"), "bug");
+  expect(within(within(dialog).getByLabelText(t("issueStatus"))).queryByRole("option", { name: "Review" })).toBeNull();
+  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe(`agent:${activeAgent.id}`);
+  expect((within(dialog).getByLabelText(t("issueTypeCfgAcceptanceLabel")) as HTMLTextAreaElement).value)
+    .toBe("- 根因定位清晰\n- 附带回归测试");
+
+  fill(t("issueTitle"), "Crash on login");
+  click(t("issueCreate"));
+
+  // Required custom fields block submission with field-level alerts.
+  expectFieldError("复现环境", t("issueTypeCfgRequiredField", { name: "复现环境" }));
+  expectFieldError("严重程度", t("issueTypeCfgRequiredField", { name: "严重程度" }));
+  expect(writes).toEqual([]);
+
+  field(dialog, "复现环境", "macOS 15 / Safari");
+  field(dialog, "严重程度", "P0");
+  click(t("issueCreate"));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{
+    path: "/api/issues",
+    method: "POST",
+    body: {
+      title: "Crash on login",
+      assignee: { type: "agent", id: activeAgent.id },
+      issue_type_key: "bug",
+      custom_fields: { repro_env: "macOS 15 / Safari", severity: "P0" },
+      acceptance_criteria: "- 根因定位清晰\n- 附带回归测试",
+    },
+  }]);
+});
+
+test("a manually chosen assignee is preserved when switching issue types", async () => {
+  const configuredTypes = [
+    builtinIssueTypes[0]!,
+    {
+      ...builtinIssueTypes[1]!,
+      default_assignee: { type: "agent", id: activeAgent.id },
+    },
+  ];
+  const { writes } = mountIssues(<IssuesPage />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issue-types") return Response.json({ issue_types: configuredTypes });
+      if (url.pathname === "/api/issues" && method === "POST") return Response.json(issue(15));
+    },
+  });
+
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const dialog = await open();
+  await within(dialog).findByRole("option", { name: builtinIssueTypes[1]!.name });
+  field(dialog, t("issueAssignee"), "member:alice");
+  field(dialog, t("issueTypeFieldLabel"), "bug");
+  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe("member:alice");
+
+  fill(t("issueTitle"), "Keep manual assignee");
+  click(t("issueCreate"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{
+    path: "/api/issues",
+    method: "POST",
+    body: {
+      title: "Keep manual assignee",
+      assignee: { type: "member", id: "alice" },
+      issue_type_key: "bug",
+      acceptance_criteria: builtinIssueTypes[1]!.acceptance_template,
+    },
+  }]);
+});
+
+test("board cards show IssueTypeBadge only for non-task types and IssueFilters narrows and clears typeKey", async () => {
+  const { reads } = mountIssues(<IssuesPage />, {
+    issues: [
+      issue(1, "todo", { title: "Plain task" }),
+      issue(2, "todo", { title: "Login defect", issue_type_key: "bug" }),
+    ],
+  });
+
+  const plainCard = (await screen.findByRole("link", { name: "Plain task" })).closest("li")!;
+  const bugCard = (await screen.findByRole("link", { name: "Login defect" })).closest("li")!;
+  expect(plainCard.querySelector("[data-issue-type]")).toBeNull();
+  expect(await waitFor(() => bugCard.querySelector('[data-issue-type="bug"]')?.textContent)).toBe(builtinIssueTypes[1]!.name);
+
+  const typeSelect = screen.getByLabelText(t("typeFilterLabel")) as HTMLSelectElement;
+  await within(typeSelect).findByRole("option", { name: builtinIssueTypes[1]!.name });
+  fireEvent.change(typeSelect, { target: { value: "bug" } });
+
+  await waitFor(() => expect(reads.some(url => url.searchParams.get("type_key") === "bug")).toBe(true));
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Plain task" })).toBeNull());
+  expect(screen.getByRole("link", { name: "Login defect" })).toBeTruthy();
+
+  click(t("issueClearFilters"));
+  expect(await screen.findByRole("link", { name: "Plain task" })).toBeTruthy();
+  expect(typeSelect.value).toBe("");
 });

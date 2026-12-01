@@ -62,6 +62,7 @@ type WorkspaceService struct {
 	eventSource
 	pool                  *pgxpool.Pool
 	queries               *db.Queries
+	now                   func() time.Time
 	statuses              *StatusService
 	githubOAuthConfigured bool
 	jwtSecret             []byte
@@ -69,7 +70,7 @@ type WorkspaceService struct {
 }
 
 func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *WorkspaceService {
-	return &WorkspaceService{pool: pool, queries: queries, statuses: NewStatusService(pool, queries, now, StatusUsage{})}
+	return &WorkspaceService{pool: pool, queries: queries, now: now, statuses: NewStatusService(pool, queries, now, StatusUsage{})}
 }
 
 func (s *WorkspaceService) SetGitHubOAuthConfigured(configured bool) {

@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  applicableSteps, boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
-  projectsQueryOptions, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation, workflowsQueryOptions,
-  type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage, type ReviewDeliveryInput,
-  type WorkflowStep,
+  boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
+  projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation,
+  workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage,
+  type ReviewDeliveryInput, type WorkflowStep,
 } from "@baton/core";
 import { Button, Callout, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import { IssueFilters } from "./issue-filters";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
+import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 type MenuFocus = {
   issueId: string;
@@ -201,6 +202,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
+  const issueTypesQuery = useWorkspaceIssueTypes();
+  const issueTypes = issueTypesQuery.data?.issueTypes;
   const membersQuery = useQuery(membersQueryOptions(api, wsId));
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
@@ -236,11 +239,53 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const projects = projectsQuery.data?.projects ?? [];
   const getProject = (id: string | null) => id && id === fixedQuery.data?.id
     ? fixedQuery.data : projects.find(project => project.id === id);
-  const steps = applicableSteps({ projectId: selectedProjectId, project: getProject(selectedProjectId) }, workflows);
-  const stepsFor = (issue: Issue) => applicableSteps({ ...issue, project: getProject(issue.projectId) }, workflows);
+  const resolvedBoard = resolveIssueWorkflow(
+    { projectId: selectedProjectId, project: getProject(selectedProjectId), issueTypeKey: filters.typeKey },
+    workflows,
+    issueTypes,
+  );
+  const steps = resolvedBoard.steps;
+  const resolveFor = (issue: Issue) => resolveIssueWorkflow({ ...issue, project: getProject(issue.projectId) }, workflows, issueTypes);
+  const stepsFor = (issue: Issue) => resolveFor(issue).steps;
   const statusName = (key: string) => statusLabel(statuses.find(status => status.key === key) ?? key);
   const statusColor = (key: string) => statuses.find(status => status.key === key)?.color;
-  const workflowKeys = steps?.map(step => step.statusKey) ?? [];
+  const workflowKeys = (() => {
+    if (!steps) return [];
+    const baseKeys = steps.map(step => step.statusKey);
+    if (filters.typeKey || !workflows || !issueTypes) return baseKeys;
+    const baseSet = new Set(baseKeys);
+    const extraList: string[] = [];
+    const extraSeen = new Set<string>();
+    for (const issueType of issueTypes) {
+      if (issueType.workflowId === null) continue;
+      const bound = workflows.find(workflow => workflow.id === issueType.workflowId);
+      if (!bound) continue;
+      const sortedSteps = [...bound.steps].sort((a, b) => a.position - b.position);
+      for (const step of sortedSteps) {
+        if (!baseSet.has(step.statusKey) && !extraSeen.has(step.statusKey)) {
+          extraSeen.add(step.statusKey);
+          extraList.push(step.statusKey);
+        }
+      }
+    }
+    if (extraList.length === 0) return baseKeys;
+    const statusOrder = new Map(statuses.map((status, idx) => [status.key, idx]));
+    extraList.sort((left, right) => {
+      const leftIdx = statusOrder.get(left);
+      const rightIdx = statusOrder.get(right);
+      if (leftIdx !== undefined && rightIdx !== undefined) return leftIdx - rightIdx;
+      return 0;
+    });
+    const headExtras = extraList.filter(key => key === "backlog");
+    const middleExtras = extraList.filter(key => key !== "backlog");
+    const tailIndex = baseKeys.findIndex(key => {
+      if (key === "blocked" || key === "done" || key === "cancelled") return true;
+      const category = statuses.find(status => status.key === key)?.category;
+      return category === "done" || category === "closed";
+    });
+    if (tailIndex < 0) return [...headExtras, ...baseKeys, ...middleExtras];
+    return [...headExtras, ...baseKeys.slice(0, tailIndex), ...middleExtras, ...baseKeys.slice(tailIndex)];
+  })();
   const otherKeys = steps ? statuses.map(status => status.key)
     .filter(key => !workflowKeys.includes(key)) : [];
   const keys = [...workflowKeys, ...otherKeys];
@@ -345,18 +390,26 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   async function send(issue: Issue, target: MoveTarget, confirmedMember?: string, delivery?: ReviewDeliveryInput) {
     // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
     const current = cardsIn(issue.statusKey)?.find(card => card.id === issue.id);
-    const displayed = visibleWorkflow.includes(target.statusKey);
-    const known = workflowKeys.includes(target.statusKey);
-    const cards = displayed ? cardsIn(target.statusKey) : undefined;
-    const menuTop = target.menuTrigger && target.slot.kind === "top";
     const unchanged = () => {
       if (!target.menuTrigger) announce(t("issueDropUnchanged", { name: issue.identifier }));
     };
-    if (!current || !known || (!cards && !menuTop)) return unchanged();
-    const issueSteps = stepsFor(current);
+    if (!current) return unchanged();
+    const issueResolved = resolveFor(current);
+    const issueSteps = issueResolved.steps;
+    const targetCards = cardsIn(target.statusKey);
+    const displayed = visibleWorkflow.includes(target.statusKey) ||
+      (visibleOther.includes(target.statusKey) && Boolean(targetCards?.length));
+    const known = workflowKeys.includes(target.statusKey) ||
+      (issueSteps?.some(step => step.statusKey === target.statusKey) ?? false);
+    const cards = displayed ? targetCards : undefined;
+    const menuTop = target.menuTrigger && target.slot.kind === "top";
+    if (!known || (!cards && !menuTop)) return unchanged();
     const input = planDrop(current, { ...target, cards: cards ?? [] }, target.slot, issueSteps);
     if (!input) return unchanged();
-    const handler = handoffTarget(current, target.statusKey, issueSteps, { memberIds });
+    const handler = handoffTarget(current, target.statusKey, issueSteps, {
+      memberIds,
+      hasScopedWorkflow: issueResolved.isScoped,
+    });
     const requiresReview = !!issueSteps?.find((step) => step.statusKey === target.statusKey)?.requiresReview;
     if (handler && (handler.id !== confirmedMember || (requiresReview && !delivery))) {
       setPendingMove({ issue: current, target, memberId: handler.id, requiresReview });
@@ -400,7 +453,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const onMove = (issue: Issue, target: MoveTarget) => { void send(issue, target); };
   const destinations = (issue: Issue) => {
     const issueSteps = stepsFor(issue);
-    return workflowKeys.filter(statusKey => statusKey !== issue.statusKey && acceptsIssue(issue, { statusKey }, issueSteps));
+    const candidates = [...new Set([...workflowKeys, ...(issueSteps?.map(step => step.statusKey) ?? [])])];
+    return candidates.filter(statusKey => statusKey !== issue.statusKey && acceptsIssue(issue, { statusKey }, issueSteps));
   };
   const showColumns = (dragged: Issue | null) => {
     const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;

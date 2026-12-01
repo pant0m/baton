@@ -47,10 +47,37 @@ export const labelSummary = (id: string) => {
   return { id, name: found?.name ?? id, color: found?.color ?? "#71717a" };
 };
 
+export const builtinIssueTypes = [
+  {
+    id: "type-task", key: "task", name: "Task", color: "#64748b", icon: "task", description: "",
+    default_assignee: null, workflow_id: null, acceptance_template: "", fields: [],
+    is_builtin: true, position: 0, created_at: date, updated_at: date,
+  },
+  {
+    id: "type-bug", key: "bug", name: "Defect", color: "#dc2626", icon: "bug", description: "",
+    default_assignee: null, workflow_id: null, acceptance_template: "- Root cause identified\n- Regression test added",
+    fields: [
+      { key: "repro_env", name: "Environment", kind: "text", required: false, placeholder: "macOS / Chrome", options: [] },
+      { key: "repro_steps", name: "Reproduction steps", kind: "textarea", required: false, placeholder: "1. Open...", options: [] },
+    ],
+    is_builtin: true, position: 1, created_at: date, updated_at: date,
+  },
+  {
+    id: "type-research", key: "research", name: "Research", color: "#8b5cf6", icon: "search", description: "",
+    default_assignee: null, workflow_id: null, acceptance_template: "- Questions answered with evidence",
+    fields: [
+      { key: "research_questions", name: "Research questions", kind: "textarea", required: false, placeholder: "Core questions", options: [] },
+      { key: "target_scope", name: "Scope", kind: "text", required: false, placeholder: "Scope", options: [] },
+    ],
+    is_builtin: true, position: 2, created_at: date, updated_at: date,
+  },
+];
+
 export function issue(number: number, status_key = "todo", fields: Partial<{
   project_id: string; parent_id: string | null; priority: string; title: string; assignee: typeof alice; creator: { type: string; id: string };
   sub_issue_count: number; sub_issue_done_count: number; labels: { id: string; name: string; color: string }[];
   updated_at: string; waiting_count: number; has_cancelled_blocker: boolean;
+  issue_type_key: string; custom_fields: Record<string, string>; owner_id: string | null;
 }> = {}) {
   return {
     id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",
@@ -101,6 +128,7 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/labels") return Response.json({ labels });
+    if (path === "/api/issue-types") return Response.json({ issue_types: builtinIssueTypes });
     if (path === "/api/issue-views") return Response.json({ views: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
@@ -113,6 +141,7 @@ export function mountIssues(children: ReactNode, options: {
         (!params.has("assignee") || params.get("assignee") === (row.assignee ? `member:${row.assignee.id}` : "none")) &&
         (!params.has("priority") || params.get("priority") === row.priority) &&
         (!params.has("label_id") || (row.labels ?? []).some(label => label.id === params.get("label_id"))) &&
+        (!params.has("type_key") || ((row as { issue_type_key?: string }).issue_type_key ?? "task") === params.get("type_key")) &&
         (!params.has("creator") || params.get("creator") === `${row.creator.type}:${row.creator.id}`) &&
         (!params.has("q") || row.title.includes(params.get("q") ?? ""))),
       next_cursor: null,

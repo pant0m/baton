@@ -1,15 +1,18 @@
 import {
-  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, issuePullRequestsQueryOptions, issueQueryOptions,
-  paths, projectQueryOptions, quickActionsQueryOptions, useLinkIssuePullRequestMutation, useRunQuickActionMutation,
-  useUnlinkIssuePullRequestMutation, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
-  type Agent, type IssueDetail, type IssuePullRequest, type Member, type ProjectListItem, type PullRequestProvider,
+  ApiError, actorKeyOf, decodeActorKey, handoffTarget, issuePullRequestsQueryOptions, issueQueryOptions,
+  paths, projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, useLinkIssuePullRequestMutation,
+  useRunQuickActionMutation, useUnlinkIssuePullRequestMutation, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
+  type Agent, type IssueDetail, type IssuePullRequest, type IssueType, type IssueTypeField, type Member, type ProjectListItem, type PullRequestProvider,
   type PullRequestState, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput, type Workflow,
 } from "@baton/core";
-import { Badge, Button, Callout, CloseIcon, ColorSwatch, Field, FlowchartIcon, Input, PlusIcon, Select, type BadgeTone } from "@baton/ui";
+import {
+  Badge, Button, Callout, CloseIcon, ColorSwatch, Dialog, DialogBody, DialogFooter, DialogForm, Field,
+  FlowchartIcon, Input, PlusIcon, Select, type BadgeTone,
+} from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
-import { useAgentWorkload } from "../shared/agent-workload";
+import { AgentDispatchHealthHint, useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t, type MessageKey } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
@@ -27,6 +30,7 @@ import { IssueDependenciesSection } from "./issue-dependencies";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { IssueUsageSection } from "./issue-usage";
+import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
 
@@ -75,8 +79,9 @@ function workflowDisplayName(workflow: Pick<Workflow, "name" | "isDefault">): st
   return workflow.isDefault ? t("workflowDefaultName") : workflow.name;
 }
 
-function StatusField({ issue, statuses, members, membersTruncated, save, projectPending }: {
+function StatusField({ issue, issueTypes, statuses, members, membersTruncated, save, projectPending }: {
   issue: IssueDetail;
+  issueTypes?: readonly IssueType[];
   statuses: readonly Status[];
   members?: readonly Member[];
   membersTruncated?: boolean;
@@ -87,18 +92,16 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
   const { id, slug } = useWorkspace();
   const project = useQuery({ ...projectQueryOptions(api, id, issue.projectId ?? ""), enabled: !!issue.projectId });
   const workflows = useQuery(workflowsQueryOptions(api, id));
-  const steps = applicableSteps({ ...issue, project: project.data }, workflows.data?.workflows);
+  const issueTypeKey = issue.issueTypeKey ?? "task";
+  const resolved = resolveIssueWorkflow({ ...issue, issueTypeKey, project: project.data }, workflows.data?.workflows, issueTypes);
+  const steps = resolved.steps;
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
-  const activeWorkflow = !workflows.data?.workflows
-    ? undefined
-    : issue.projectId
-      ? !project.data
-        ? undefined
-        : project.data.usesDefault
-          ? workflows.data.workflows.find(workflow => workflow.isDefault)
-          : workflows.data.workflows.find(workflow => workflow.id === project.data.workflowId)
-      : workflows.data.workflows.find(workflow => workflow.isDefault);
-  const inheritedFromProject = Boolean(issue.projectId && project.data && !project.data.usesDefault);
+  const activeIssueType = issueTypes?.find(type => type.key === issueTypeKey);
+  const activeWorkflow = resolved.workflowId
+    ? workflows.data?.workflows.find(workflow => workflow.id === resolved.workflowId)
+    : undefined;
+  const typeWorkflow = activeWorkflow && activeIssueType?.workflowId === activeWorkflow.id ? activeWorkflow : undefined;
+  const inheritedFromProject = Boolean(!typeWorkflow && issue.projectId && project.data && !project.data.usesDefault);
   const visibleSteps = activeWorkflow
     ? [...activeWorkflow.steps]
       .sort((a, b) => a.position - b.position)
@@ -129,7 +132,7 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
           const next = event.target.value;
           if (!steps?.some(step => step.statusKey === next) || next === issue.statusKey) return;
           field.setError(undefined);
-          const target = handoffTarget(issue, next, steps, { memberIds });
+          const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped });
           if (target) setHandoff({ status: next, member: target.id });
           else apply(next);
         }}>
@@ -153,9 +156,9 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
             </NavigationLink>
           </div>
           <span className="text-[11px] text-muted">
-            {inheritedFromProject && project.data
-              ? t("workflowSourceProject", { project: project.data.name })
-              : t("workflowSourceDefault")}
+            {typeWorkflow && activeIssueType ? t("workflowSourceIssueType", { name: activeIssueType.name })
+              : inheritedFromProject && project.data ? t("workflowSourceProject", { project: project.data.name })
+                : t("workflowSourceDefault")}
           </span>
         </div>
         {visibleSteps.length > 0 && (
@@ -202,6 +205,110 @@ function StatusField({ issue, statuses, members, membersTruncated, save, project
         setHandoff(undefined);
       }} />}
   </div>;
+}
+
+function issueFieldValue(field: IssueTypeField, value: string | undefined) {
+  if (field.kind === "select" && value && !field.options.includes(value)) return "";
+  return value ?? "";
+}
+
+function CustomIssueField({ field, fields, value, save }: {
+  field: IssueTypeField;
+  fields: readonly IssueTypeField[];
+  value: string;
+  save: Save;
+}) {
+  const state = useFieldSave();
+  const [draft, setDraft] = useState<string>();
+  const commit = (next: string) => {
+    if (field.required && !next.trim()) {
+      state.setError(t("issueTypeCfgRequiredField", { name: field.name }));
+      return;
+    }
+    if (next === value) {
+      setDraft(undefined);
+      return;
+    }
+    const allowedKeys = new Set(fields.map(item => item.key));
+    void state.run(() => save(current => {
+      const retained = Object.fromEntries(
+        Object.entries(current.customFields ?? {}).filter(([key]) => allowedKeys.has(key)),
+      );
+      return { customFields: { ...retained, [field.key]: next } };
+    })).then(saved => { if (saved || field.kind === "select") setDraft(undefined); });
+  };
+  return <CustomFieldControl field={field} required={field.required} value={draft ?? value} saving={state.pending} error={state.error}
+    onChange={next => {
+      state.setError(undefined);
+      setDraft(next);
+      if (field.kind === "select") commit(next);
+    }} onBlur={() => { if (draft !== undefined && !state.pending) commit(draft); }} />;
+}
+
+function IssueTypeFields({ issue, issueTypes, save }: { issue: IssueDetail; issueTypes: readonly IssueType[]; save: Save }) {
+  const key = issue.issueTypeKey ?? "task";
+  const type = issueTypes.find(item => item.key === key);
+  const [transition, setTransition] = useState<IssueType>();
+  const [requiredValues, setRequiredValues] = useState<Record<string, string>>({});
+  const transitionSave = useFieldSave();
+  const requiredFields = transition?.fields.filter(field => field.required) ?? [];
+  async function changeType(nextKey: string) {
+    const next = issueTypes.find(item => item.key === nextKey);
+    if (!next) return;
+    const required = next.fields.filter(field => field.required);
+    if (required.some(field => !issueFieldValue(field, issue.customFields?.[field.key]).trim())) {
+      transitionSave.setError(undefined);
+      setRequiredValues(Object.fromEntries(required.map(field => [field.key, issueFieldValue(field, issue.customFields?.[field.key])])));
+      setTransition(next);
+      return;
+    }
+    await save(current => {
+      const nextKeys = new Set(next.fields.map(field => field.key));
+      const hasRetiredKey = Object.keys(current.customFields ?? {}).some(existingKey => !nextKeys.has(existingKey));
+      const hasInvalidValue = next.fields.some(field => (current.customFields?.[field.key] ?? "") !== issueFieldValue(field, current.customFields?.[field.key]));
+      if (!hasRetiredKey && !hasInvalidValue) return { issueTypeKey: nextKey };
+      const entries = next.fields
+        .filter(field => Object.hasOwn(current.customFields ?? {}, field.key))
+        .map(field => [field.key, issueFieldValue(field, current.customFields?.[field.key])]);
+      return { issueTypeKey: nextKey, customFields: Object.fromEntries(entries) };
+    });
+  }
+  return <>
+    <SelectField label={t("issueTypeFieldLabel")} value={key} onChange={changeType}>
+      {!type && <option value={key} disabled>{key}</option>}
+      {issueTypes.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
+    </SelectField>
+    {type && type.fields.length > 0 && <div className="grid gap-2 border-t border-divider pt-3">
+      <h3 className="text-control font-medium">{t("issueCustomFieldsHeading")}</h3>
+      {type.fields.map(field => <CustomIssueField key={`${key}:${field.key}`} field={field} fields={type.fields} value={issue.customFields?.[field.key] ?? ""} save={save} />)}
+    </div>}
+    {transition && <Dialog title={t("issueTypeFieldChangeHeading", { name: transition.name })}
+      onClose={() => setTransition(undefined)} busy={transitionSave.pending}>
+      <DialogForm onSubmit={event => {
+        event.preventDefault();
+        if (requiredFields.some(field => !requiredValues[field.key]?.trim())) return;
+        void transitionSave.run(() => save(current => ({
+          issueTypeKey: transition.key,
+          customFields: Object.fromEntries(transition.fields.map(field =>
+            [field.key, requiredValues[field.key] ?? issueFieldValue(field, current.customFields?.[field.key])])),
+        }))).then(saved => { if (saved) setTransition(undefined); });
+      }}>
+        <DialogBody>
+          <div className="grid gap-3">
+            {requiredFields.map(field => <CustomFieldControl key={field.key} field={field} required
+              value={requiredValues[field.key] ?? ""} saving={transitionSave.pending}
+              onChange={value => setRequiredValues(current => ({ ...current, [field.key]: value }))} />)}
+            {transitionSave.error && <Callout tone="warning" role="alert">{transitionSave.error}</Callout>}
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="submit" loading={transitionSave.pending}
+            disabled={requiredFields.some(field => !requiredValues[field.key]?.trim())}>{t("save")}</Button>
+          <Button variant="secondary" disabled={transitionSave.pending} onClick={() => setTransition(undefined)}>{t("cancel")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>}
+  </>;
 }
 
 function ParentField({ issue, save }: { issue: IssueDetail; save: Save }) {
@@ -667,6 +774,9 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
   const workload = useAgentWorkload();
+  const issueTypesQuery = useWorkspaceIssueTypes();
+  const issueTypes = issueTypesQuery.data?.issueTypes;
+  const assigneeHealth = issue.assignee?.type === "agent" ? workload.get(issue.assignee.id) : undefined;
   const assignee = actorKeyOf(issue.assignee);
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
@@ -677,7 +787,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     shadow-(--shadow-card) @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
     <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
-    <StatusField issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
+    <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
         await save({ priority });
@@ -685,6 +795,15 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     }}>
       {issue.priority === "unknown" && <option value="unknown" disabled>{projectPriorityLabel("unknown")}</option>}
       {Object.entries(projectPriorities).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}
+    </SelectField>
+    {!!issueTypes?.length && <IssueTypeFields issue={issue} issueTypes={issueTypes} save={save} />}
+    <SelectField label={t("issueOwnerLabel")} value={issue.ownerId ?? ""} disabled={!membersReady}
+      onChange={value => save({ ownerId: value || null })}>
+      <option value="">{t("issueOwnerUnset")}</option>
+      {issue.ownerId && !members.some(member => member.userId === issue.ownerId) && <option value={issue.ownerId} disabled>
+        {memberName(issue.ownerId, membersReady ? members : undefined, membersTruncated)}
+      </option>}
+      {members.map(member => <option key={member.userId} value={member.userId}>{member.name} · {member.email}</option>)}
     </SelectField>
     <div className="grid gap-1.5">
       <SelectField label={t("issueAssignee")} value={assignee} disabled={!membersReady && !agents && !squads}
@@ -695,6 +814,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         </option>}
         <ActorOptions members={members} agents={agents} squads={squads} workload={workload} />
       </SelectField>
+      {assigneeHealth && (assigneeHealth.machineName || assigneeHealth.cliKind || assigneeHealth.configuredModel ||
+        assigneeHealth.lastRunStatus) && <AgentDispatchHealthHint workload={assigneeHealth} showRunLink />}
       {issue.assignee?.type === "squad" && (
         <SquadAssigneeBadge squadId={issue.assignee.id} squads={squads} agents={agents} />
       )}

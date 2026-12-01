@@ -14,12 +14,21 @@ import (
 )
 
 type agentWorkloadResponse struct {
-	AgentID      uuid.UUID  `json:"agent_id"`
-	Online       bool       `json:"online"`
-	Queued       int64      `json:"queued"`
-	Running      int64      `json:"running"`
-	RunCount     int64      `json:"run_count"`
-	LastActiveAt *time.Time `json:"last_active_at"`
+	AgentID               uuid.UUID  `json:"agent_id"`
+	Online                bool       `json:"online"`
+	Queued                int64      `json:"queued"`
+	Running               int64      `json:"running"`
+	RunCount              int64      `json:"run_count"`
+	LastActiveAt          *time.Time `json:"last_active_at"`
+	MachineName           string     `json:"machine_name"`
+	CLIKind               string     `json:"cli_kind"`
+	ConfiguredModel       string     `json:"configured_model"`
+	LastRunID             *uuid.UUID `json:"last_run_id"`
+	LastRunChatID         *uuid.UUID `json:"last_run_chat_id"`
+	LastRunStatus         string     `json:"last_run_status"`
+	LastRunFailureKind    string     `json:"last_run_failure_kind"`
+	LastRunFailureMessage string     `json:"last_run_failure_message"`
+	LastRunFinishedAt     *time.Time `json:"last_run_finished_at"`
 }
 
 func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
@@ -32,12 +41,21 @@ func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
 	agents := make([]agentWorkloadResponse, 0, len(rows))
 	for _, row := range rows {
 		agents = append(agents, agentWorkloadResponse{
-			AgentID:      row.AgentID,
-			Online:       row.Online,
-			Queued:       row.Queued,
-			Running:      row.Running,
-			RunCount:     row.RunCount,
-			LastActiveAt: pgconv.PtrTimestamptz(row.LastActiveAt),
+			AgentID:               row.AgentID,
+			Online:                row.Online,
+			Queued:                row.Queued,
+			Running:               row.Running,
+			RunCount:              row.RunCount,
+			LastActiveAt:          pgconv.PtrTimestamptz(row.LastActiveAt),
+			MachineName:           row.MachineName,
+			CLIKind:               row.CliKind,
+			ConfiguredModel:       row.ConfiguredModel,
+			LastRunID:             pgconv.PtrUUID(row.LastRunID),
+			LastRunChatID:         pgconv.PtrUUID(row.LastRunChatID),
+			LastRunStatus:         row.LastRunStatus,
+			LastRunFailureKind:    row.LastRunFailureKind,
+			LastRunFailureMessage: row.LastRunFailureMessage,
+			LastRunFinishedAt:     pgconv.PtrTimestamptz(row.LastRunFinishedAt),
 		})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -69,4 +87,18 @@ func (h *Handler) readRunWaits(w http.ResponseWriter, r *http.Request, ws uuid.U
 		return nil, false
 	}
 	return waits, true
+}
+
+func (h *Handler) smokeTestAgent(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.chats.SmokeTestAgent(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.collaborationError(w, "smoke test agent", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
 }

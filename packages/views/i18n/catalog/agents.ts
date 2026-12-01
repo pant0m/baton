@@ -1,5 +1,15 @@
 /** Agents, skills, skill bindings and MCP servers. */
 export const agentMessages = {
+  agentHealthRecentFailure: "最近运行失败",
+  agentHealthLastFailure: "最近失败：{reason}",
+  agentHealthLastSuccess: "最近执行：成功",
+  agentHealthLastStatus: "最近执行：{status}",
+  agentHealthOpenLastRun: "查看最近运行",
+  agentHealthUnavailable: "暂时无法确认执行环境状态",
+  agentSmokeTestButton: "执行自检",
+  agentSmokeStarted: "已发起固定回复自检运行",
+  agentSmokeOpenChat: "查看自检会话",
+  agentSmokeOpenRun: "查看自检运行",
   agentFilter: "按归档状态筛选智能体",
   agentActive: "活跃",
   agentArchived: "已归档",

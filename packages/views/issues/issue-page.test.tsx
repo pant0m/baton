@@ -80,6 +80,9 @@ function mount(options: {
       { id: "bug", name: "Bug", color: "#ef4444", description: "", created_at: date, updated_at: date },
       { id: "ui", name: "UI", color: "#3b82f6", description: "", created_at: date, updated_at: date },
     ] });
+    if (path === "/api/issue-types") return Response.json({ issue_types: [
+      { id: "type-task", key: "task", name: "通用任务", color: "#64748b", icon: "task", description: "", default_assignee: null, workflow_id: null, acceptance_template: "", fields: [], is_builtin: true, position: 0, created_at: date, updated_at: date },
+    ] });
     if (path === "/api/members") return Response.json({ members: [
       { user_id: aliceId, name: aliceName, email: "a@example.test", role: "member" },
       { user_id: "bob", name: "Bob", email: "b@example.test", role: "member" },
@@ -125,6 +128,7 @@ function mount(options: {
       return Response.json(edited);
     }
     if (path === endpoint + "/activities") return Response.json({ activities: [] });
+    if (path === endpoint + "/summons") return Response.json({ summons: [] });
     if (path === endpoint + "/dependencies") return Response.json({ waiting_on: [], blocking: [] });
     if (path === endpoint + "/attachments") return Response.json({ attachments: [
       { ...file, comment_id: null }, { ...upload, comment_id: "root" },

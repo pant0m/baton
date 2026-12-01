@@ -338,7 +338,7 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 
 func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadArchiveResult, error) {
 	var result SquadArchiveResult
-	var issueIDs []uuid.UUID
+	var issueIDs, issueTypes []uuid.UUID
 	var snapshots []Issue
 	var cancelled []archivedRun
 	var transferred []db.Run
@@ -375,6 +375,12 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 		}
 		active := !leader.ArchivedAt.Valid
 		now := s.now()
+		issueTypes, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
+			WorkspaceID: wsID, ActorType: pgconv.Text(ActorSquad), ActorID: squadID, UpdatedAt: now,
+		})
+		if err != nil {
+			return fmt.Errorf("clear archived squad's issue type defaults: %w", err)
+		}
 		for _, workflow := range workflows {
 			count, err := transferSquadWorkflowSteps(ctx, q, workflow, row, active, now)
 			if err != nil {
@@ -424,6 +430,9 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 		return SquadArchiveResult{}, err
 	}
 	s.publish(wsID, actor, EventSquadChanged, id)
+	for _, id := range issueTypes {
+		s.publish(wsID, actor, EventIssueTypeChanged, id)
+	}
 	if result.TransferredWorkflowSteps > 0 {
 		s.publish(wsID, actor, EventWorkflowChanged, nil)
 	}

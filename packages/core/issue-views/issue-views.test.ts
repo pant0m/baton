@@ -61,6 +61,14 @@ function sent(fetch: ReturnType<typeof client>["fetch"]) {
 test("saved view schema maps the wire shape onto the toolbar filters", () => {
   expect(SavedIssueViewSchema.parse(wire)).toEqual(view);
   expect(SavedIssueViewListSchema.parse({ views: [wire] })).toEqual({ views: [view] });
+
+  const withType = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { ...wire.filters, type_key: "bug" },
+    unavailable_filters: ["type_key"],
+  });
+  expect(withType.filters.typeKey).toBe("bug");
+  expect(withType.unavailableFilters).toEqual(["typeKey"]);
 });
 
 test("saved view schema tolerates missing optional fields and values this client cannot express", () => {
@@ -154,6 +162,7 @@ test("snapshots compare by meaning, not by order or empty values", () => {
     { ...base, filters: { ...base.filters, priority: "high" as const } },
     { ...base, filters: { ...base.filters, assignee: "none" as const } },
     { ...base, filters: { ...base.filters, labelId: "bug" } },
+    { ...base, filters: { ...base.filters, typeKey: "incident" } },
     { ...base, filters: { ...base.filters, projectId: "none" } },
   ]) {
     expect(sameIssueViewSnapshot(base, changed)).toBe(false);

@@ -1,13 +1,13 @@
-import { createMemoryStorage } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { applyRealtimeEvents, createMemoryStorage } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { click, expectFieldError, fill } from "../test-support";
-import { issue, mountIssues, project } from "./issue-test-support";
+import { click, expectFieldError, fill, workspace } from "../test-support";
+import { builtinIssueTypes, issue, mountIssues, project } from "./issue-test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 
 const time = "2026-11-28T01:00:00Z";
-type WireFilters = Partial<Record<"q" | "project_id" | "assignee" | "priority" | "label_id", string>> & {
+type WireFilters = Partial<Record<"q" | "project_id" | "assignee" | "priority" | "label_id" | "type_key", string>> & {
   status_keys: string[]; hidden_columns: string[];
 };
 type WireView = ReturnType<typeof savedView>;
@@ -358,4 +358,56 @@ test("the selected view survives a reload, and is dropped once it is no longer a
   await screen.findByRole("link", { name: "Task 2" });
   expect(await trigger()).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("viewMenuActive", { name: "Team" }) })).toBeNull();
+});
+
+test("reconciles the active view when server type_key changes while clean, and preserves dirty user edits", async () => {
+  let currentTypes = [...builtinIssueTypes];
+  const bugView = savedView("type-view", { name: "Bugs", filters: { type_key: "bug" } });
+  const server = viewServer([bugView]);
+  const { client } = mountIssues(<IssuesPage />, {
+    issues: [
+      issue(1, "todo", { issue_type_key: "bug", title: "Bug card" }),
+      issue(2, "todo", { issue_type_key: "task", title: "Task card" }),
+    ],
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/issue-types") return Response.json({ issue_types: currentTypes });
+      return server.respond(url, method, body);
+    },
+  });
+
+  await screen.findByRole("link", { name: "Bug card" });
+  await choose("Bugs");
+  expect(await active("Bugs")).toBeTruthy();
+  expect(value(t("typeFilterLabel"))).toBe("bug");
+
+  // Server renames/clears type_key on the saved view when the issue type is deleted while the user has no dirty edits.
+  currentTypes = [builtinIssueTypes[0]!];
+  delete bugView.filters.type_key;
+  act(() => {
+    applyRealtimeEvents(client, workspace.id, [{
+      type: "issue_type:changed",
+      workspace_id: workspace.id,
+      actor: null,
+      payload: {},
+    }]);
+  });
+
+  await waitFor(() => expect(value(t("typeFilterLabel"))).toBe(""));
+  expect(await active("Bugs")).toBeTruthy();
+
+  // Now user makes a local dirty edit (priority = "high"); a subsequent server change to the view must NOT clobber it.
+  fill(t("issuePriority"), "high");
+  expect(await modified("Bugs")).toBeTruthy();
+  bugView.filters.q = "server-query";
+  act(() => {
+    applyRealtimeEvents(client, workspace.id, [{
+      type: "issue_view:changed",
+      workspace_id: workspace.id,
+      actor: null,
+      payload: {},
+    }]);
+  });
+
+  await waitFor(() => expect(value(t("issuePriority"))).toBe("high"));
+  expect((screen.getByLabelText(t("issueSearch")) as HTMLInputElement).value).toBe("");
 });

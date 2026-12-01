@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -32,6 +33,8 @@ type PublishIssueBundleInput struct {
 	AssigneeType       string               `json:"assignee_type"`
 	AssigneeID         *uuid.UUID           `json:"assignee_id"`
 	Subtasks           []BundleSubtaskInput `json:"subtasks"`
+	IssueTypeKey       *string              `json:"issue_type_key,omitempty"`
+	CustomFields       map[string]*string   `json:"custom_fields,omitempty"`
 }
 
 type PublishIssueBundleResult struct {
@@ -193,29 +196,6 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 				return fmt.Errorf("read project for issue bundle: %w", err)
 			}
 		}
-		steps, err := ApplicableIssueSteps(ctx, q, wsID, projectID)
-		if err != nil {
-			return err
-		}
-		step, ok := findIssueStep(steps, "todo")
-		if !ok {
-			return ErrStatusNotInWorkflow
-		}
-		if step.RequiresReview {
-			return ErrReviewRequired
-		}
-		if err := checkReviewPosition(steps, step, uuid.Nil, nil); err != nil {
-			return err
-		}
-
-		// Rank 5: chats (mutually exclusive with locking existing issues; we only INSERT new issues).
-		chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: chatID})
-		if err != nil {
-			return chatLookupError(err)
-		}
-		receiptAudience = chatAudience(chat)
-
-		// Determine parent & subtask assignees and acquire Rank 10 (squads) and Rank 11 (agents) locks once in canonical order.
 		parentRow := db.Issue{
 			WorkspaceID:        wsID,
 			Title:              title,
@@ -227,6 +207,38 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 			CreatorID:          actor.ID,
 			ProjectID:          projectID,
 		}
+		parentFields, subtaskFields, err := s.bundleCustomFields(ctx, q, wsID, in, len(normalizedSubtasks) > 0)
+		if err != nil {
+			return err
+		}
+		if err := s.applyIssueTypeFields(ctx, q, &parentRow, IssueInput{IssueTypeKey: in.IssueTypeKey, CustomFields: parentFields}, true); err != nil {
+			return err
+		}
+		step, hasScopedWorkflow, err := bundleIssueStep(ctx, q, parentRow)
+		if err != nil {
+			return err
+		}
+
+		subtaskType := db.Issue{WorkspaceID: wsID, ProjectID: projectID, StatusKey: "todo"}
+		var subtaskStep Step
+		var subtaskHasScopedWorkflow bool
+		if len(normalizedSubtasks) > 0 {
+			if err := s.applyIssueTypeFields(ctx, q, &subtaskType, IssueInput{CustomFields: subtaskFields}, true); err != nil {
+				return err
+			}
+			subtaskStep, subtaskHasScopedWorkflow, err = bundleIssueStep(ctx, q, subtaskType)
+			if err != nil {
+				return err
+			}
+		}
+
+		// Lock the existing chat before actors. All issues in the bundle are new.
+		chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: chatID})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		receiptAudience = chatAudience(chat)
+
 		if assignee != nil {
 			setIssueAssignee(&parentRow, assignee)
 		}
@@ -249,7 +261,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		}
 		var parentCandidate *Actor
 		parentFromStep := false
-		if ShouldHandoff(HandoffInput{Creating: true, StatusChanged: true, HasProject: projectID.Valid, SetsAssignee: assignee != nil}, step.Handler, true) {
+		if ShouldHandoff(HandoffInput{Creating: true, StatusChanged: true, HasProject: hasScopedWorkflow, SetsAssignee: assignee != nil}, step.Handler, true) {
 			parentCandidate = &Actor{Type: step.Handler.Type, ID: *step.Handler.ID}
 			parentFromStep = true
 		} else if assignee != nil {
@@ -258,8 +270,8 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		addCandidate(parentCandidate)
 
 		var subtaskStepCandidate *Actor
-		if len(normalizedSubtasks) > 0 && ShouldHandoff(HandoffInput{Creating: true, StatusChanged: true, HasProject: projectID.Valid, SetsAssignee: false}, step.Handler, true) {
-			subtaskStepCandidate = &Actor{Type: step.Handler.Type, ID: *step.Handler.ID}
+		if len(normalizedSubtasks) > 0 && ShouldHandoff(HandoffInput{Creating: true, StatusChanged: true, HasProject: subtaskHasScopedWorkflow}, subtaskStep.Handler, true) {
+			subtaskStepCandidate = &Actor{Type: subtaskStep.Handler.Type, ID: *subtaskStep.Handler.ID}
 			addCandidate(subtaskStepCandidate)
 		}
 
@@ -280,6 +292,15 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 			}
 			if !ok {
 				parentCandidate = nil
+			}
+		}
+
+		if subtaskStepCandidate != nil && subtaskStepCandidate.Type == ActorMember {
+			ok, err := isIssueMember(ctx, q, wsID, subtaskStepCandidate.ID)
+			if err != nil {
+				return err
+			}
+			if !ok {
 				subtaskStepCandidate = nil
 			}
 		}
@@ -356,15 +377,16 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 			Title:              parentRow.Title,
 			Description:        parentRow.Description,
 			AcceptanceCriteria: parentRow.AcceptanceCriteria,
-			StatusKey:          parentRow.StatusKey,
-			Priority:           parentRow.Priority,
-			AssigneeType:       parentRow.AssigneeType,
-			AssigneeID:         parentRow.AssigneeID,
-			CreatorType:        actor.Type,
-			CreatorID:          actor.ID,
-			ProjectID:          parentRow.ProjectID,
-			Position:           parentPos,
-			CreatedAt:          now,
+			IssueTypeKey:       parentRow.IssueTypeKey, CustomFields: parentRow.CustomFields,
+			StatusKey:    parentRow.StatusKey,
+			Priority:     parentRow.Priority,
+			AssigneeType: parentRow.AssigneeType,
+			AssigneeID:   parentRow.AssigneeID,
+			CreatorType:  actor.Type,
+			CreatorID:    actor.ID,
+			ProjectID:    parentRow.ProjectID,
+			Position:     parentPos,
+			CreatedAt:    now,
 		})
 		if err != nil {
 			return fmt.Errorf("create bundle parent issue: %w", err)
@@ -403,20 +425,21 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 				setIssueAssignee(&subRow, subtaskHandoff)
 			}
 			subCreated, err := q.CreateIssue(ctx, db.CreateIssueParams{
-				WorkspaceID: wsID,
-				Number:      subNum,
-				Title:       subRow.Title,
-				Description: subRow.Description,
-				StatusKey:   subRow.StatusKey,
-				Priority:    subRow.Priority,
+				WorkspaceID:  wsID,
+				Number:       subNum,
+				Title:        subRow.Title,
+				Description:  subRow.Description,
+				IssueTypeKey: subtaskType.IssueTypeKey, CustomFields: subtaskType.CustomFields,
+				StatusKey:    subRow.StatusKey,
+				Priority:     subRow.Priority,
 				AssigneeType: subRow.AssigneeType,
 				AssigneeID:   subRow.AssigneeID,
-				CreatorType: actor.Type,
-				CreatorID:   actor.ID,
-				ProjectID:   subRow.ProjectID,
-				ParentID:    subRow.ParentID,
-				Position:    subPos,
-				CreatedAt:   now,
+				CreatorType:  actor.Type,
+				CreatorID:    actor.ID,
+				ProjectID:    subRow.ProjectID,
+				ParentID:     subRow.ParentID,
+				Position:     subPos,
+				CreatedAt:    now,
 			})
 			if err != nil {
 				return fmt.Errorf("create bundle subtask issue: %w", err)
@@ -446,7 +469,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		queued = append(queued, parentRuns...)
 
 		for i := range subtaskRows {
-			subRuns, err := enqueueBundleIssueRuns(ctx, q, actor, &subtaskRows[i], step, true, squadByID, membersBySquad, agents)
+			subRuns, err := enqueueBundleIssueRuns(ctx, q, actor, &subtaskRows[i], subtaskStep, true, squadByID, membersBySquad, agents)
 			if err != nil {
 				return err
 			}
@@ -511,6 +534,77 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 	return result, nil
 }
 
+func (s *IssueService) bundleCustomFields(ctx context.Context, q *db.Queries, wsID uuid.UUID, in PublishIssueBundleInput, hasSubtasks bool) (parent, subtask map[string]string, err error) {
+	if len(in.CustomFields) == 0 {
+		return nil, nil, nil
+	}
+	parent = make(map[string]string, len(in.CustomFields))
+	for key, value := range in.CustomFields {
+		parent[key] = ""
+		if value != nil {
+			parent[key] = *value
+		}
+	}
+	if !hasSubtasks {
+		return parent, nil, nil
+	}
+	if in.IssueTypeKey == nil || *in.IssueTypeKey == DefaultIssueTypeKey {
+		return parent, parent, nil
+	}
+	if err := seedIssueTypes(ctx, q, wsID, s.now()); err != nil {
+		return nil, nil, err
+	}
+	getFields := func(key string) ([]IssueTypeField, error) {
+		row, err := q.GetIssueTypeByKey(ctx, db.GetIssueTypeByKeyParams{WorkspaceID: wsID, Key: key})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrValidation{Field: "issue_type_key", Message: "issue type must exist in this workspace"}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read bundle issue type: %w", err)
+		}
+		var fields []IssueTypeField
+		err = json.Unmarshal(row.Fields, &fields)
+		return fields, err
+	}
+	parentFields, err := getFields(*in.IssueTypeKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	taskFields, err := getFields(DefaultIssueTypeKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	subtask = make(map[string]string)
+	for _, field := range taskFields {
+		if value, ok := parent[field.Key]; ok {
+			subtask[field.Key] = value
+			if !slices.ContainsFunc(parentFields, func(f IssueTypeField) bool { return f.Key == field.Key }) {
+				delete(parent, field.Key)
+			}
+		}
+	}
+	return parent, subtask, nil
+}
+
+func bundleIssueStep(ctx context.Context, q *db.Queries, row db.Issue) (Step, bool, error) {
+	steps, err := ApplicableIssueSteps(ctx, q, row.WorkspaceID, row.ProjectID, row.IssueTypeKey)
+	if err != nil {
+		return Step{}, false, err
+	}
+	step, ok := findIssueStep(steps, row.StatusKey)
+	if !ok {
+		return Step{}, false, ErrStatusNotInWorkflow
+	}
+	if step.RequiresReview {
+		return Step{}, false, ErrReviewRequired
+	}
+	if err := checkReviewPosition(steps, step, uuid.Nil, nil); err != nil {
+		return Step{}, false, err
+	}
+	scoped, err := issueHasScopedWorkflow(ctx, q, row)
+	return step, scoped, err
+}
+
 func isBundleCandidateActive(candidate *Actor, squads map[uuid.UUID]db.Squad, agents map[uuid.UUID]db.Agent) bool {
 	if candidate == nil {
 		return false
@@ -560,7 +654,7 @@ func enqueueBundleIssueRuns(
 		RunMode:         "rpc",
 		TriggerContext:  []byte("{}"),
 	}
-	if fromStep && issue.ProjectID.Valid {
+	if fromStep {
 		if err := setIssueWorkflowRunContext(ctx, q, *issue, step, &base); err != nil {
 			return nil, err
 		}
