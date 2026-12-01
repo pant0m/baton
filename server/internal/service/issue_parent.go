@@ -85,7 +85,10 @@ func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string)
 		if err := attachIssueDependencyCounts(ctx, q, wsID, children); err != nil {
 			return err
 		}
-		return attachIssueLabels(ctx, q, wsID, children)
+		if err := attachIssueLabels(ctx, q, wsID, children); err != nil {
+			return err
+		}
+		return attachIssueTriageMeta(ctx, q, wsID, workspace.IssuePrefix, children)
 	})
 	return children, truncated, err
 }

@@ -14,7 +14,14 @@ import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } fr
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import { ProjectSchema, ProjectListSchema, ProjectWorkflowPreviewSchema, projectBody } from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
-import { IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema, issueBody, issueListPath } from "../../issues/schema";
+import {
+  IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema,
+  BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
+  batchIssuesBody, issueBody, issueListPath,
+} from "../../issues/schema";
+import {
+  createIssueWakeupBody, DeleteWakeupResultSchema, parseWakeupResponse, updateWakeupBody, WakeupListSchema,
+} from "../../issues/wakeups-schema";
 import { IssueSummonListSchema, issueSummonBody, parseIssueSummonResponse } from "../../issues/summons-schema";
 import {
   controlIssueEnvironmentBody, IssueEnvironmentListSchema, IssueEnvironmentLogsSchema,
@@ -33,6 +40,7 @@ import {
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
   issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
+  issuesBatchPath, issueDuplicatePath, issueSubscribePath, issueReadPath, issueWakeupsPath, wakeupPath,
 } from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
@@ -262,6 +270,62 @@ export function workItemEndpoints({ request }: RequestContext) {
         () => issueDeliverablePath(issueId, deliverableId),
         { ...scope, method: "DELETE" },
         (data) => DeleteIssueDeliverableResultSchema.parse(data),
+      );
+    },
+    batchIssues(input, scope = {}) {
+      return request(
+        issuesBatchPath,
+        { ...scope, method: "POST", body: batchIssuesBody(input) },
+        (data) => BatchIssuesResultSchema.parse(data),
+      );
+    },
+    markIssueDuplicate(id, duplicateOf, scope = {}) {
+      return request(
+        () => issueDuplicatePath(id),
+        { ...scope, method: "POST", body: { duplicate_of: duplicateOf } },
+        (data) => IssueDetailSchema.parse(data),
+      );
+    },
+    setIssueSubscribed(id, subscribed, scope = {}) {
+      return request(
+        () => issueSubscribePath(id),
+        { ...scope, method: "POST", body: { subscribed } },
+        (data) => IssueSubscriptionResultSchema.parse(data),
+      );
+    },
+    markIssueRead(id, scope = {}) {
+      return request(
+        () => issueReadPath(id),
+        { ...scope, method: "POST" },
+        (data) => IssueReadResultSchema.parse(data),
+      );
+    },
+    listIssueWakeups(issueId, scope = {}) {
+      return request(
+        () => issueWakeupsPath(issueId),
+        scope,
+        (data) => WakeupListSchema.parse(data),
+      );
+    },
+    createIssueWakeup(issueId, input, scope = {}) {
+      return request(
+        () => issueWakeupsPath(issueId),
+        { ...scope, method: "POST", body: createIssueWakeupBody(input) },
+        (data) => parseWakeupResponse(data),
+      );
+    },
+    updateWakeup(id, input, scope = {}) {
+      return request(
+        () => wakeupPath(id),
+        { ...scope, method: "PATCH", body: updateWakeupBody(input) },
+        (data) => parseWakeupResponse(data),
+      );
+    },
+    deleteWakeup(id, scope = {}) {
+      return request(
+        () => wakeupPath(id),
+        { ...scope, method: "DELETE" },
+        (data) => DeleteWakeupResultSchema.parse(data),
       );
     },
     listPins(scope = {}) {

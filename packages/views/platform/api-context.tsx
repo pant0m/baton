@@ -9,6 +9,10 @@ export function ApiProvider({ api, children }: { api: ApiClient; children: React
   return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
 }
 
+export function useOptionalApi(): ApiClient | null {
+  return useContext(ApiContext);
+}
+
 export function useApi(): ApiClient {
   const api = useContext(ApiContext);
   if (!api) throw new Error("ApiProvider is required");

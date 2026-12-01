@@ -33,6 +33,7 @@ import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { IssueUsageSection } from "./issue-usage";
+import { IssueDuplicateSection, IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
@@ -803,6 +804,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     shadow-(--shadow-card) @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
     <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
+    <IssueSubscriptionSection issue={issue} />
     <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
@@ -871,6 +873,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <IssueDependenciesSection issue={issue} statuses={statuses} />
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
+    <IssueDuplicateSection issue={issue} />
+    <IssueWakeupsSection issueId={issue.id} agents={agents} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />
   </aside>;

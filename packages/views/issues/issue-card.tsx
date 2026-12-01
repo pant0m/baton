@@ -1,15 +1,18 @@
 import { paths, type Agent, type Issue, type Member } from "@baton/core";
-import { Avatar, Badge, Button, Menu, type BadgeTone } from "@baton/ui";
+import { Avatar, Badge, Button, Checkbox, Icon, Menu, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
-import { type CSSProperties, type ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
+import { IssueHoverCard } from "../shared/issue-hover-card";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { actorLabel } from "./issue-display";
 import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
 import { findById, findMember } from "../shared/actor-directory";
+import { useIssueBatchSelection } from "./issue-list";
+import { useOptionalIssuePeek } from "./issue-peek-drawer";
 import { issuePriorityLabel } from "./issue-priority";
 import { IssueTypeBadge, useWorkspaceIssueTypes } from "./use-issue-types";
 import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";
@@ -42,6 +45,9 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   row?: boolean;
 }) {
   const { slug } = useWorkspace();
+  const peek = useOptionalIssuePeek();
+  const batchSelection = useIssueBatchSelection();
+  const shiftClickRef = useRef(false);
   const familyCtx = useIssueFamilyContext();
   const familyId = familyCtx?.familyIdFor(issue) ?? null;
   const directParent = familyCtx?.directParentFor(issue);
@@ -59,8 +65,17 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     },
   });
 
-  const identifier = <span className={`shrink-0 font-mono tabular-nums text-muted ${row ? "min-w-16 text-caption" : "text-[11.5px] leading-4"}`}>
-    {issue.identifier}
+  const unreadDot = issue.unread && (
+    <span
+      data-unread-dot={issue.identifier}
+      aria-label={t("issueUnreadBadge")}
+      title={t("issueUnreadBadge")}
+      className="inline-block size-2 shrink-0 rounded-full bg-action ring-2 ring-info-surface"
+    />
+  );
+  const identifier = <span className={`inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums text-muted ${row ? "min-w-16 text-caption" : "text-[11.5px] leading-4"}`}>
+    {unreadDot}
+    <span>{issue.identifier}</span>
   </span>;
   const hasCustomType = (issue.issueTypeKey ?? "task") !== "task";
   const issueTypes = useWorkspaceIssueTypes(hasCustomType).data?.issueTypes;
@@ -77,22 +92,24 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       : undefined;
     if (parentIdentifier) {
       return (
-        <span
-          data-parent-lineage={parentIdentifier}
-          title={tooltip}
-          style={pillStyle}
-          className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-divider px-2 py-0.5 text-[11px] leading-4 font-medium text-muted"
-        >
-          <NavigationLink
-            href={paths.issue(slug, parentIdentifier)}
+        <IssueHoverCard identifier={parentIdentifier} slug={slug} members={members} agents={agents}>
+          <span
+            data-parent-lineage={parentIdentifier}
             title={tooltip}
-            className="inline-flex shrink-0 items-center gap-1 text-muted! no-underline! hover:text-ink!"
+            style={pillStyle}
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-divider px-2 py-0.5 text-[11px] leading-4 font-medium text-muted"
           >
-            <span aria-hidden="true" className="shrink-0 font-mono text-[10px]">↳</span>
-            <span className="shrink-0 font-mono tabular-nums text-ink/85">{parentIdentifier}</span>
-          </NavigationLink>
-          {!row && <span className="truncate text-muted">· {parentTitle}</span>}
-        </span>
+            <NavigationLink
+              href={paths.issue(slug, parentIdentifier)}
+              title={tooltip}
+              className="inline-flex shrink-0 items-center gap-1 text-muted! no-underline! hover:text-ink!"
+            >
+              <span aria-hidden="true" className="shrink-0 font-mono text-[10px]">↳</span>
+              <span className="shrink-0 font-mono tabular-nums text-ink/85">{parentIdentifier}</span>
+            </NavigationLink>
+            {!row && <span className="truncate text-muted">· {parentTitle}</span>}
+          </span>
+        </IssueHoverCard>
       );
     }
     return (
@@ -141,7 +158,37 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       })),
     ]} />;
 
+  const peekButton = peek && (
+    <Button
+      variant="ghost"
+      aria-label={t("issuePeekAction", { identifier: issue.identifier })}
+      title={t("issuePeekShort")}
+      onClick={() => peek.openPeek(issue.id)}
+      className={`${moveTrigger} ${row ? "h-7 w-7" : "h-6 w-6"}`}
+    >
+      <Icon className="size-3.5 shrink-0">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M14 4v16" />
+      </Icon>
+    </Button>
+  );
+  const rowCheckbox = row && batchSelection && (
+    <Checkbox
+      aria-label={t("batchSelectIssue", { identifier: issue.identifier })}
+      checked={batchSelection.isSelected(issue.id)}
+      onClick={event => {
+        shiftClickRef.current = event.shiftKey;
+      }}
+      onChange={() => {
+        const shift = shiftClickRef.current;
+        shiftClickRef.current = false;
+        batchSelection.toggleIssue(issue.id, shift);
+      }}
+    />
+  );
+
   if (row) return <>
+    {rowCheckbox}
     {identifier}
     {typeBadge}
     {parentLineage}
@@ -153,7 +200,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       {priority}
       {person}
     </div>
-    <div className="flex shrink-0 items-center">{menu}{handle}</div>
+    <div className="flex shrink-0 items-center">{peekButton}{menu}{handle}</div>
   </>;
 
   return <>
@@ -163,7 +210,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
         {typeBadge}
         {parentBadge}
       </div>
-      <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{menu}{handle}</div>
+      <div className="-me-1 -mt-0.5 flex shrink-0 items-center">{peekButton}{menu}{handle}</div>
     </div>
     {parentLineage && <div className="min-w-0">{parentLineage}</div>}
     {title}
@@ -177,6 +224,8 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
 
 export function IssueRow(props: CardProps) {
   const keyboardFocused = useIsIssueKeyboardFocused(props.issue.id);
+  const batchSelection = useIssueBatchSelection();
+  const isRowSelected = batchSelection?.isSelected(props.issue.id) ?? false;
   const familyCtx = useIssueFamilyContext();
   const familyId = familyCtx?.familyIdFor(props.issue) ?? null;
   const hoveredFamilyId = familyCtx?.hoveredFamilyId ?? null;
@@ -202,6 +251,7 @@ export function IssueRow(props: CardProps) {
     onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
     className={`group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2 transition-[background-color,opacity,box-shadow]
       last:rounded-b-[calc(var(--radius-panel)-1px)] hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 sm:flex-nowrap
+      ${isRowSelected ? "bg-info-surface/25" : ""}
       ${keyboardFocused ? "bg-info-surface/30 ring-2 ring-inset ring-action" : ""}
       ${isDimmed ? "opacity-60" : ""}`}>
     <CardContent {...props} row />

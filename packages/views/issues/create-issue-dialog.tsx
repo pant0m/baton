@@ -63,9 +63,11 @@ export function CreateIssueDialog({
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
   const [dependencies, setDependencies] = useState(fields?.dependencies ?? "");
   const [parent, setParent] = useState(fields?.parent ?? "");
+  const [startDate, setStartDate] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? initialDescription ?? "");
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; submit?: string }>({});
+  const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; dueDate?: string; submit?: string }>({});
 
   const selectedType = issueTypes?.find(item => item.key === selectedTypeKey);
   const project = fixedProject ?? projects.find(item => item.id === projectId);
@@ -111,8 +113,12 @@ export function CreateIssueDialog({
         nextFieldErrors[customField.key] = t("issueTypeCfgRequiredField", { name: customField.name });
       }
     }
-    if (missingTitle || Object.keys(nextFieldErrors).length > 0) {
-      setErrors(missingTitle ? { title: t("issueTitleRequired") } : {});
+    const invalidDateOrder = Boolean(startDate && dueDate && dueDate < startDate);
+    if (missingTitle || invalidDateOrder || Object.keys(nextFieldErrors).length > 0) {
+      setErrors({
+        ...(missingTitle ? { title: t("issueTitleRequired") } : {}),
+        ...(invalidDateOrder ? { dueDate: t("issueDateOrder") } : {}),
+      });
       setCustomFieldErrors(nextFieldErrors);
       return;
     }
@@ -140,6 +146,8 @@ export function CreateIssueDialog({
       const issue = await create.mutateAsync({
         title: title.trim(), description: description || undefined, projectId: chosenProject,
         statusKey: statusKey || undefined, priority, assignee, parentId,
+        startDate: startDate || undefined,
+        dueDate: dueDate || undefined,
         dependsOn: dependsOn.length ? dependsOn : undefined,
         labelIds: labelIds.length ? labelIds : undefined,
         issueTypeKey: selectedTypeKey && selectedTypeKey !== "task" ? selectedTypeKey : undefined,
@@ -228,7 +236,7 @@ export function CreateIssueDialog({
               {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
               <ActorOptions members={members} agents={agents} squads={squads} workload={workload} recentPicks={recentPicks} />
             </Select>}</Field>
-            <RecentAssigneeChips
+              <RecentAssigneeChips
               recentPicks={recentPicks}
               selectedValue={assigneeValue}
               members={members}
@@ -243,6 +251,32 @@ export function CreateIssueDialog({
               }}
             />
           </div>
+          <Field label={t("issueStartDate")}>
+            {props => (
+              <Input
+                {...props}
+                type="date"
+                value={startDate}
+                onChange={event => {
+                  setStartDate(event.currentTarget.value);
+                  setErrors(prev => ({ ...prev, dueDate: undefined }));
+                }}
+              />
+            )}
+          </Field>
+          <Field label={t("issueDueDate")} error={errors.dueDate}>
+            {props => (
+              <Input
+                {...props}
+                type="date"
+                value={dueDate}
+                onChange={event => {
+                  setDueDate(event.currentTarget.value);
+                  setErrors(prev => ({ ...prev, dueDate: undefined }));
+                }}
+              />
+            )}
+          </Field>
         </div>
         {!!selectedType?.fields.length && (
           <div className="grid gap-3 rounded-control border border-divider/80 bg-surface-subtle/35 p-3">

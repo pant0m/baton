@@ -18,6 +18,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
 import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
+import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
 import { CommentThread, NewComment } from "./comment-thread";
 import { actorLabel, IssueTime } from "./issue-display";
 import { RunLiveActivity } from "./run-live-activity";
@@ -141,6 +142,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const { id, slug } = useWorkspace();
   const heading = useId();
   const section = useRef<HTMLElement>(null);
+  const annotationTray = useAnnotationTrayState();
   const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
   const { runs, history, active } = useIssueRunHistory(issueId);
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
@@ -171,7 +173,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   function matchesAssignee(run: Run) {
     return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
   }
-  return <section ref={section} aria-labelledby={heading}
+  return <CommentAnnotationTrayProvider value={annotationTray}><section ref={section} aria-labelledby={heading}
     className="grid min-w-0 self-start gap-4 border-t border-divider pt-5 @4xl:col-start-1 @4xl:row-start-2">
     <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
     <LoadFeedback queries={queries} />
@@ -265,6 +267,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         <Button variant="ghost" size="sm" className="ms-auto [@media(max-height:55.99rem)]:hidden"
           onClick={() => section.current?.scrollIntoView({ block: "end" })}>{t("issueJumpToBottom")}</Button>
       </div>
+      <CommentAnnotationTray issueId={issueId} agents={names.agents} tray={annotationTray} />
       <NewComment {...context} compact />
     </div>
     {inspectedRun && (
@@ -274,5 +277,5 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         onClose={() => setInspectedRun(null)}
       />
     )}
-  </section>;
+  </section></CommentAnnotationTrayProvider>;
 }

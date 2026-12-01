@@ -54,6 +54,23 @@ func (h *Hub) Reserve(workspaceID, userID uuid.UUID) (*Connection, error) {
 	return c, nil
 }
 
+// ConnectedUserIDs returns a snapshot of user IDs currently connected to workspaceID.
+func (h *Hub) ConnectedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	users := h.workspaces[workspaceID]
+	if len(users) == 0 {
+		return nil
+	}
+	out := make([]uuid.UUID, 0, len(users))
+	for id, connections := range users {
+		if len(connections) > 0 {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // Publish shares an immutable frame and does no socket I/O.
 func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	h.mu.Lock()

@@ -9,6 +9,9 @@ import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { indexBy } from "./actor-directory";
+import { HtmlSandboxBlock } from "./html-sandbox-block";
+import { IssueHoverCard } from "./issue-hover-card";
+import { MermaidDiagram } from "./mermaid-diagram";
 
 // Mention links may carry upper-case ids, so lookups compare ids case-insensitively.
 const lowerCaseId = (item: { id: string }) => item.id.toLowerCase();
@@ -16,12 +19,14 @@ const lowerCaseUserId = (member: Member) => member.userId.toLowerCase();
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad|project|workflow)/(${uuid})$`);
+const issueShorthand = /^issue-ref:\/\/([A-Z][A-Z0-9]{1,9}-\d+)$/;
+const inlineIssueToken = /(^|[\s([>])#([A-Z][A-Z0-9]{1,9}-\d+)\b/g;
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
 const external = /^(?:https?|mailto):/i;
 
 const schema = {
   ...defaultSchema,
-  protocols: { ...defaultSchema.protocols, href: ["http", "https", "mailto", "mention"], src: ["http", "https", "mailto"] },
+  protocols: { ...defaultSchema.protocols, href: ["http", "https", "mailto", "mention", "issue-ref"], src: ["http", "https", "mailto"] },
 };
 
 function ExternalLink({ href, children, download }: { href?: string; children: ReactNode; download?: boolean }) {
@@ -47,6 +52,9 @@ function restrictMentionLinks(parent: { children: MarkdownElement["children"] },
   parent.children = parent.children.map(child => {
     if (child.type !== "element") return child;
     const href = child.properties.href;
+    if (child.tagName === "a" && typeof href === "string" && /^issue-ref:/i.test(href) && child.position !== undefined) {
+      return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: plainText(child) }] };
+    }
     if (child.tagName === "a" && typeof href === "string" && /^mention:/i.test(href)) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -69,9 +77,49 @@ function restrictMentionLinks(parent: { children: MarkdownElement["children"] },
 
 type MarkdownNode = {
   type: string;
+  value?: string;
+  url?: string;
   position?: { start: { offset?: number }; end: { offset?: number } };
   children?: MarkdownNode[];
 };
+
+function linkInlineIssueRefs(node: MarkdownNode) {
+  if (!node.children || node.type === "link" || node.type === "linkReference" || node.type === "code" || node.type === "inlineCode") {
+    return;
+  }
+  const next: MarkdownNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "text" && typeof child.value === "string" && child.value.includes("#")) {
+      inlineIssueToken.lastIndex = 0;
+      let cursor = 0;
+      let matched = false;
+      for (let match = inlineIssueToken.exec(child.value); match !== null; match = inlineIssueToken.exec(child.value)) {
+        matched = true;
+        const prefix = match[1] ?? "";
+        const ident = match[2] ?? "";
+        const tokenStart = match.index + prefix.length;
+        if (tokenStart > cursor) {
+          next.push({ type: "text", value: child.value.slice(cursor, tokenStart) });
+        }
+        next.push({
+          type: "link",
+          url: `issue-ref://${ident}`,
+          children: [{ type: "text", value: `#${ident}` }],
+        });
+        cursor = tokenStart + 1 + ident.length;
+      }
+      if (matched) {
+        if (cursor < child.value.length) {
+          next.push({ type: "text", value: child.value.slice(cursor) });
+        }
+        continue;
+      }
+    }
+    linkInlineIssueRefs(child);
+    next.push(child);
+  }
+  node.children = next;
+}
 
 function literalFootnotes(node: MarkdownNode, source: string) {
   if (!node.children) return;
@@ -89,6 +137,21 @@ function literalFootnotes(node: MarkdownNode, source: string) {
 }
 
 const SmallHeading = ({ children }: { children?: ReactNode }) => <h6 className="font-semibold">{children}</h6>;
+
+function codeBlockLanguage(node: MarkdownElement | undefined): string | undefined {
+  const codeNode = node?.children.find(
+    (child): child is Extract<MarkdownElement["children"][number], { type: "element" }> =>
+      child.type === "element" && child.tagName === "code",
+  );
+  const rawClass = codeNode?.properties.className;
+  if (!Array.isArray(rawClass)) return undefined;
+  for (const item of rawClass) {
+    if (typeof item === "string" && item.startsWith("language-")) {
+      return item.slice("language-".length).toLowerCase();
+    }
+  }
+  return undefined;
+}
 
 function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
   // A failed write keeps the copy label; the code stays selectable by hand.
@@ -141,6 +204,17 @@ export function Markdown({
     h5: SmallHeading,
     h6: SmallHeading,
     a: ({ href, children, node }) => {
+      const shorthandIdent = href?.match(issueShorthand)?.[1];
+      if (shorthandIdent) {
+        return (
+          <IssueHoverCard identifier={shorthandIdent} slug={slug} members={members} agents={agents}>
+            <NavigationLink href={paths.issue(slug, shorthandIdent)} className="rounded-control bg-info-surface px-1.5 font-mono text-dense no-underline!"
+              data-issue-shorthand={shorthandIdent} title={t("mentionIssue")}>
+              {children}
+            </NavigationLink>
+          </IssueHoverCard>
+        );
+      }
       const match = href?.match(mention);
       const [, kind, identifier] = match ?? [];
       if (!kind || !identifier) {
@@ -153,10 +227,12 @@ export function Markdown({
       const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
       if (kind === "issue") {
         return (
-          <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
-            data-mention-kind="issue" title={t("mentionIssue")}>
-            {label}
-          </NavigationLink>
+          <IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
+            <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+              data-mention-kind="issue" title={t("mentionIssue")}>
+              {label}
+            </NavigationLink>
+          </IssueHoverCard>
         );
       }
       if (kind === "project") {
@@ -213,17 +289,29 @@ export function Markdown({
         : <ExternalLink href={url}>{alt || (url && <span className="inline-block max-w-full truncate align-bottom">{url}</span>)}</ExternalLink>;
     },
     table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
-    pre: ({ children, node }) => <CodeBlock raw={node ? plainText(node) : ""}>{children}</CodeBlock>,
+    pre: ({ children, node }) => {
+      const raw = node ? plainText(node) : "";
+      const language = codeBlockLanguage(node);
+      if (language === "mermaid") return <MermaidDiagram source={raw} />;
+      if (language === "html" || language === "htm") return <HtmlSandboxBlock source={raw} />;
+      return <CodeBlock raw={raw}>{children}</CodeBlock>;
+    },
   };
   return <div className="min-w-0 wrap-anywhere [&_a]:text-action [&_a]:underline [&_blockquote]:border-s-2 [&_blockquote]:border-border-strong
     [&_blockquote]:ps-3 [&_blockquote]:text-muted [&_code]:font-mono [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2
     [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
-    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[remarkGfm, () => (tree: MarkdownNode) => literalFootnotes(tree, normalized)]} rehypePlugins={[
+    <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[
+      remarkGfm,
+      () => (tree: MarkdownNode) => {
+        literalFootnotes(tree, normalized);
+        linkInlineIssueRefs(tree);
+      },
+    ]} rehypePlugins={[
       () => (tree: { children: MarkdownElement["children"] }) => restrictMentionLinks(tree, normalized),
       [rehypeSanitize, schema],
     ]}
       urlTransform={(url, key) =>
-        external.test(url) || attachment.test(url) || (key === "href" && mention.test(url)) ? url : undefined} components={components}>{normalized}</ReactMarkdown>
+        external.test(url) || attachment.test(url) || (key === "href" && (mention.test(url) || issueShorthand.test(url))) ? url : undefined} components={components}>{normalized}</ReactMarkdown>
   </div>;
 }

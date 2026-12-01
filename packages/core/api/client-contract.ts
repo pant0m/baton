@@ -11,7 +11,9 @@ import type {
 import type { ActivityList } from "../activities/schema";
 import type { Attachment, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
-import type { Comment, CommentList, CreateCommentInput, CreateCommentResponse, UpdateCommentInput } from "../comments/schema";
+import type {
+  Comment, CommentList, CommentReactionsResponse, CreateCommentInput, CreateCommentResponse, UpdateCommentInput,
+} from "../comments/schema";
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
 import type {
   AgentSmokeTestResult, AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft,
@@ -66,7 +68,13 @@ import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, Upd
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type { Project, ProjectList, ProjectWorkflowPreview, CreateProjectInput, UpdateProjectInput, UpdateProjectWorkflowInput } from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
-import type { IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput } from "../issues/schema";
+import type {
+  IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
+  BatchIssuesInput, BatchIssuesResult, IssueSubscriptionResult, IssueReadResult,
+} from "../issues/schema";
+import type {
+  CreateChatWakeupInput, CreateIssueWakeupInput, DeleteWakeupResult, UpdateWakeupInput, Wakeup, WakeupList,
+} from "../issues/wakeups-schema";
 import type { CreateIssueSummonInput, IssueSummon, IssueSummonList } from "../issues/summons-schema";
 import type {
   ControlIssueEnvironmentInput, IssueEnvironmentList, IssueEnvironmentLogs,
@@ -292,6 +300,16 @@ export interface ApiClient {
     scope?: WriteScope,
   ): Promise<IssueDeliverable>;
   deleteIssueDeliverable(issueId: string, deliverableId: string, scope?: WriteScope): Promise<DeleteIssueDeliverableResult>;
+  batchIssues(input: BatchIssuesInput, scope?: WriteScope): Promise<BatchIssuesResult>;
+  markIssueDuplicate(idOrIdentifier: string, duplicateOf: string | null, scope?: WriteScope): Promise<IssueDetail>;
+  setIssueSubscribed(idOrIdentifier: string, subscribed: boolean, scope?: WriteScope): Promise<IssueSubscriptionResult>;
+  markIssueRead(idOrIdentifier: string, scope?: WriteScope): Promise<IssueReadResult>;
+  listIssueWakeups(issueId: string, scope?: RequestScope): Promise<WakeupList>;
+  createIssueWakeup(issueId: string, input: CreateIssueWakeupInput, scope?: WriteScope): Promise<Wakeup>;
+  listChatWakeups(chatId: string, scope?: RequestScope): Promise<WakeupList>;
+  createChatWakeup(chatId: string, input: CreateChatWakeupInput, scope?: WriteScope): Promise<Wakeup>;
+  updateWakeup(id: string, input: UpdateWakeupInput, scope?: WriteScope): Promise<Wakeup>;
+  deleteWakeup(id: string, scope?: WriteScope): Promise<DeleteWakeupResult>;
   listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
   getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;
@@ -308,6 +326,8 @@ export interface ApiClient {
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;
   deleteComment(id: string): Promise<void>;
+  resolveComment(issueId: string, commentId: string, resolved: boolean, scope?: WriteScope): Promise<Comment>;
+  toggleCommentReaction(issueId: string, commentId: string, emoji: string, scope?: WriteScope): Promise<CommentReactionsResponse>;
   listActivities(issueId: string, scope?: RequestScope): Promise<ActivityList>;
   uploadAttachment(file: File, options?: UploadAttachmentOptions): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;

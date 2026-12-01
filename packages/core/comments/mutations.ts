@@ -53,3 +53,35 @@ export function useDeleteCommentMutation(api: ApiClient, wsId: string) {
     onSuccess: (_, { issueId }, before) => refreshThread(client, wsId, issueId, before?.attachments.length !== 0),
   });
 }
+
+export function useResolveCommentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ issueId, commentId, resolved }: { issueId: string; commentId: string; resolved: boolean }) =>
+      api.resolveComment(issueId, commentId, resolved, { workspaceId: wsId }),
+    onSuccess: async (updated, { issueId }) => {
+      const key = workKeys.comments(wsId, issueId);
+      client.setQueryData<CommentList>(key, current => current ? {
+        ...current,
+        comments: current.comments.map(item => item.id === updated.id ? updated : item),
+      } : current);
+      await refreshThread(client, wsId, updated.issueId || issueId, false);
+    },
+  });
+}
+
+export function useToggleCommentReactionMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ issueId, commentId, emoji }: { issueId: string; commentId: string; emoji: string }) =>
+      api.toggleCommentReaction(issueId, commentId, emoji, { workspaceId: wsId }),
+    onSuccess: async ({ reactions }, { issueId, commentId }) => {
+      const key = workKeys.comments(wsId, issueId);
+      client.setQueryData<CommentList>(key, current => current ? {
+        ...current,
+        comments: current.comments.map(item => item.id === commentId ? { ...item, reactions } : item),
+      } : current);
+      await refreshThread(client, wsId, issueId, false);
+    },
+  });
+}

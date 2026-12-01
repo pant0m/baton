@@ -31,18 +31,30 @@ const issueFields = z.object({
   issue_type_key: z.string().nullish(),
   custom_fields: z.record(z.string(), z.string()).nullish(),
   owner_id: z.string().nullish(),
+  duplicate_of_id: z.string().nullish(),
+  duplicate_of_identifier: z.string().nullish(),
+  unread: z.boolean().optional(),
+  subscribed: z.boolean().optional(),
+  subscriber_ids: z.array(z.string()).nullish(),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
   sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker,
-  issue_type_key, custom_fields, owner_id, ...issue
+  issue_type_key, custom_fields, owner_id,
+  duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids,
+  ...issue
 }: T) {
   return {
     ...issue,
     ...(issue_type_key ? { issueTypeKey: issue_type_key } : {}),
     ...(custom_fields && Object.keys(custom_fields).length > 0 ? { customFields: custom_fields } : {}),
     ...(owner_id ? { ownerId: owner_id } : {}),
+    duplicateOfId: duplicate_of_id ?? null,
+    duplicateOfIdentifier: duplicate_of_identifier ?? null,
+    unread: unread ?? false,
+    subscribed: subscribed ?? false,
+    subscriberIds: subscriber_ids ?? [],
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
@@ -189,3 +201,71 @@ export function issueListPath(input: ListIssuesInput) {
   const query = issueListParams(input);
   return query.size ? `/api/issues?${query}` : "/api/issues";
 }
+
+export const BatchSkippedIssueSchema = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  reason: z.string(),
+});
+export type BatchSkippedIssue = z.infer<typeof BatchSkippedIssueSchema>;
+
+export const BatchIssuesResultSchema = z.object({
+  updated_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+  deleted_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+  skipped: z.array(BatchSkippedIssueSchema).nullish().transform(items => items ?? []),
+}).transform(({ updated_ids, deleted_ids, skipped }) => ({
+  updatedIds: updated_ids,
+  deletedIds: deleted_ids,
+  skipped,
+}));
+export type BatchIssuesResult = z.infer<typeof BatchIssuesResultSchema>;
+
+export type BatchIssuesInput = {
+  issueIds: readonly string[];
+  action: "update" | "delete";
+  statusKey?: string;
+  priority?: Exclude<Priority, "unknown">;
+  assigneeType?: "member" | "agent" | "squad";
+  assigneeId?: string | null;
+  clearAssignee?: boolean;
+  ownerId?: string | null;
+  clearOwner?: boolean;
+  projectId?: string | null;
+  clearProject?: boolean;
+  addLabelIds?: readonly string[];
+};
+
+export function batchIssuesBody(input: BatchIssuesInput) {
+  return {
+    issue_ids: [...input.issueIds],
+    action: input.action,
+    ...(input.statusKey !== undefined ? { status_key: input.statusKey } : {}),
+    ...(input.priority !== undefined ? { priority: input.priority } : {}),
+    ...(input.assigneeType !== undefined ? { assignee_type: input.assigneeType } : {}),
+    ...(input.assigneeId !== undefined ? { assignee_id: input.assigneeId } : {}),
+    ...(input.clearAssignee !== undefined ? { clear_assignee: input.clearAssignee } : {}),
+    ...(input.ownerId !== undefined ? { owner_id: input.ownerId } : {}),
+    ...(input.clearOwner !== undefined ? { clear_owner: input.clearOwner } : {}),
+    ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
+    ...(input.clearProject !== undefined ? { clear_project: input.clearProject } : {}),
+    ...(input.addLabelIds !== undefined ? { add_label_ids: [...input.addLabelIds] } : {}),
+  };
+}
+
+export const IssueSubscriptionResultSchema = z.object({
+  subscribed: z.boolean(),
+  subscriber_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+}).transform(({ subscribed, subscriber_ids }) => ({
+  subscribed,
+  subscriberIds: subscriber_ids,
+}));
+export type IssueSubscriptionResult = z.infer<typeof IssueSubscriptionResultSchema>;
+
+export const IssueReadResultSchema = z.object({
+  issue_id: z.string(),
+  last_read_at: z.string(),
+}).transform(({ issue_id, last_read_at }) => ({
+  issueId: issue_id,
+  lastReadAt: last_read_at,
+}));
+export type IssueReadResult = z.infer<typeof IssueReadResultSchema>;

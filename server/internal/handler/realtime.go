@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -114,7 +115,21 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 type realtimePublisher struct {
 	hub      *realtime.Hub
 	webhooks *service.WebhookService
+	issues   *service.IssueService
 	logger   *slog.Logger
+}
+
+func personalizeCommentForUser(row service.Comment, userID uuid.UUID) service.Comment {
+	if len(row.Reactions) == 0 {
+		return row
+	}
+	cloned := make([]service.CommentReactionSummary, len(row.Reactions))
+	copy(cloned, row.Reactions)
+	for i := range cloned {
+		cloned[i].ReactedByMe = userID != uuid.Nil && slices.Contains(cloned[i].UserIDs, userID)
+	}
+	row.Reactions = cloned
+	return row
 }
 
 func (p realtimePublisher) Publish(event service.Event) {
@@ -125,6 +140,71 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
 		}
 	}()
+	if event.UserID == nil && (event.Type == service.EventIssueCreated || event.Type == service.EventIssueUpdated ||
+		event.Type == service.EventCommentCreated || event.Type == service.EventCommentUpdated) {
+		// Validate payload shape and JSON encoding once up front, even when no WebSocket clients are connected.
+		basePayload, err := realtimePayload(event)
+		if err != nil {
+			p.logger.Error("encode realtime event", "type", event.Type, "error", err)
+			return
+		}
+		baseWire := realtime.Event{Type: event.Type, WorkspaceID: event.WorkspaceID, Payload: basePayload}
+		if event.Actor.Type != "" {
+			baseWire.Actor = &realtime.Actor{Type: event.Actor.Type, ID: event.Actor.ID}
+		}
+		if _, err := baseWire.Encode(); err != nil {
+			p.logger.Error("encode realtime event", "type", event.Type, "error", err)
+			return
+		}
+		if p.webhooks != nil && !event.Shared {
+			neutral := event
+			if issue, ok := neutral.Value.(service.Issue); ok {
+				issue.Subscribed = false
+				issue.Unread = false
+				neutral.Value = issue
+			} else if comment, ok := neutral.Value.(service.Comment); ok {
+				neutral.Value = personalizeCommentForUser(comment, uuid.Nil)
+			}
+			p.webhooks.Enqueue(neutral)
+		}
+		recipients := p.hub.ConnectedUserIDs(event.WorkspaceID)
+		if len(recipients) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		for _, recipientID := range recipients {
+			userEvent := event
+			switch val := event.Value.(type) {
+			case service.Issue:
+				if p.issues != nil {
+					userEvent.Value = p.issues.PersonalizeIssueForUser(ctx, event.WorkspaceID, recipientID, val)
+				} else {
+					val.Subscribed = slices.Contains(val.SubscriberIDs, recipientID)
+					userEvent.Value = val
+				}
+			case service.Comment:
+				userEvent.Value = personalizeCommentForUser(val, recipientID)
+			}
+			payload, err := realtimePayload(userEvent)
+			if err != nil {
+				p.logger.Error("encode personalized realtime event", "type", event.Type, "error", err)
+				continue
+			}
+			target := recipientID
+			wire := realtime.Event{Type: event.Type, WorkspaceID: event.WorkspaceID, Payload: payload, UserID: &target}
+			if event.Actor.Type != "" {
+				wire.Actor = &realtime.Actor{Type: event.Actor.Type, ID: event.Actor.ID}
+			}
+			frame, err := wire.Encode()
+			if err != nil {
+				p.logger.Error("encode personalized realtime frame", "type", event.Type, "error", err)
+				continue
+			}
+			p.hub.Publish(wire.WorkspaceID, &target, frame)
+		}
+		return
+	}
 	payload, err := realtimePayload(event)
 	if err != nil {
 		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
@@ -169,6 +249,12 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, func(row service.DocCommentChanged) service.DocCommentChanged { return row })
 	case service.EventIssueDeliverableChanged:
 		return mapRealtimeValue(event, func(row service.IssueDeliverableChanged) service.IssueDeliverableChanged { return row })
+	case service.EventCommentReactionChanged:
+		return mapRealtimeValue(event, func(row service.CommentReactionChanged) service.CommentReactionChanged { return row })
+	case service.EventWakeupChanged:
+		return mapRealtimeValue(event, func(row service.WakeupChanged) service.WakeupChanged { return row })
+	case service.EventIssueSubscriberChanged:
+		return mapRealtimeValue(event, func(row service.IssueSubscriberChanged) service.IssueSubscriberChanged { return row })
 	case service.EventChatChanged:
 		return mapRealtimeValue(event, func(row db.Chat) map[string]uuid.UUID { return map[string]uuid.UUID{"id": row.ID} })
 	case service.EventChatMessageChanged:
@@ -202,7 +288,7 @@ func realtimePayload(event service.Event) (any, error) {
 				Placeholder bool      `json:"placeholder"`
 			}{row.ID, row.IssueID, row.Placeholder}
 		})
-	case service.EventActivityCreated, service.EventIssueAttachmentsChanged, service.EventIssuePRChanged, service.EventIssueEnvironmentChanged:
+	case service.EventActivityCreated, service.EventIssueAttachmentsChanged, service.EventIssuePRChanged, service.EventIssueEnvironmentChanged, service.EventIssueReadChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"issue_id": id} })
 	case service.EventProjectResourceChanged:
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })
@@ -248,6 +334,9 @@ func isChatRealtimeEvent(event service.Event) (bool, error) {
 	case service.EventRunInputChanged:
 		input, err := realtimeValue[service.RunInputChanged](event)
 		return err == nil && (input.Scope == "chat" || input.ChatID != nil || input.SourceChatMessageID.Valid || input.Kind == "steer_chat"), err
+	case service.EventWakeupChanged:
+		wakeup, err := realtimeValue[service.WakeupChanged](event)
+		return err == nil && wakeup.ChatID != nil, err
 	default:
 		return false, nil
 	}

@@ -517,7 +517,8 @@ func isReadOnlyChatScope() bool {
 
 func isReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update":
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update",
+		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel":
 		return true
 	default:
 		return false
@@ -1004,6 +1005,98 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "baton_wakeup_schedule",
+			Description: "Schedule a deferred wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"prompt"},
+				"properties": map[string]any{
+					"prompt": map[string]any{
+						"type":        "string",
+						"description": "Prompt text delivered when the wakeup fires.",
+					},
+					"delay_minutes": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Minutes from now to fire the wakeup.",
+					},
+					"fire_at": map[string]any{
+						"type":        "string",
+						"description": "Optional explicit RFC3339 timestamp to fire the wakeup.",
+					},
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Optional issue identifier or UUID (defaults to BATON_ISSUE_ID when omitted).",
+					},
+					"chat": map[string]any{
+						"type":        "string",
+						"description": "Optional chat UUID (defaults to BATON_CHAT_ID when omitted).",
+					},
+					"chat_id": map[string]any{
+						"type":        "string",
+						"description": "Alias for chat UUID.",
+					},
+					"agent_id": map[string]any{
+						"type":        "string",
+						"description": "Optional agent UUID override for issue wakeups.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_wakeup_list",
+			Description: "List deferred wakeups on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Optional issue identifier or UUID (defaults to BATON_ISSUE_ID when omitted).",
+					},
+					"chat": map[string]any{
+						"type":        "string",
+						"description": "Optional chat UUID (defaults to BATON_CHAT_ID when omitted).",
+					},
+					"chat_id": map[string]any{
+						"type":        "string",
+						"description": "Alias for chat UUID.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_wakeup_cancel",
+			Description: "Cancel a pending deferred wakeup by wakeup UUID.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Wakeup UUID to cancel.",
+					},
+					"wakeup_id": map[string]any{
+						"type":        "string",
+						"description": "Alias for wakeup UUID to cancel.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -1104,6 +1197,12 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callDocGet(ctx, params.Arguments)
 	case "baton_doc_update":
 		result = s.callDocUpdate(ctx, params.Arguments)
+	case "baton_wakeup_schedule":
+		result = s.callWakeupSchedule(ctx, params.Arguments)
+	case "baton_wakeup_list":
+		result = s.callWakeupList(ctx, params.Arguments)
+	case "baton_wakeup_cancel":
+		result = s.callWakeupCancel(ctx, params.Arguments)
 	default:
 		known = false
 	}
@@ -1801,6 +1900,151 @@ func (s *mcpStdioServer) callDocUpdate(ctx context.Context, raw json.RawMessage)
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(updated)
+}
+
+func resolveMCPWakeupPath(issueArg, chatArg, chatIDArg string) (string, error) {
+	issue := strings.TrimSpace(issueArg)
+	chat := strings.TrimSpace(chatArg)
+	if chat == "" {
+		chat = strings.TrimSpace(chatIDArg)
+	}
+	if issue != "" && chat != "" {
+		return "", usageError("specify at most one of issue or chat")
+	}
+	if issue == "" && chat == "" {
+		re := loadRunEnv()
+		issue = strings.TrimSpace(re.get("BATON_ISSUE_ID"))
+		if issue == "" {
+			chat = strings.TrimSpace(re.get("BATON_CHAT_ID"))
+		}
+	}
+	if issue != "" {
+		return issuePath(issue) + "/wakeups", nil
+	}
+	if chat != "" {
+		cid, err := uuid.Parse(chat)
+		if err != nil || cid == uuid.Nil {
+			return "", usageError("chat must be a valid UUID")
+		}
+		return "/api/chats/" + url.PathEscape(cid.String()) + "/wakeups", nil
+	}
+	return "", usageError("specify issue or chat (or run with BATON_ISSUE_ID / BATON_CHAT_ID)")
+}
+
+func (s *mcpStdioServer) callWakeupSchedule(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Prompt       string `json:"prompt"`
+		DelayMinutes *int   `json:"delay_minutes"`
+		FireAt       string `json:"fire_at"`
+		Issue        string `json:"issue"`
+		Chat         string `json:"chat"`
+		ChatID       string `json:"chat_id"`
+		AgentID      string `json:"agent_id"`
+		Workspace    string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Prompt) == "" {
+		return toolErrorResult(usageError("prompt is required"))
+	}
+	path, err := resolveMCPWakeupPath(args.Issue, args.Chat, args.ChatID)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	hasDelay := args.DelayMinutes != nil
+	fireAtRaw := strings.TrimSpace(args.FireAt)
+	if !hasDelay && fireAtRaw == "" {
+		return toolErrorResult(usageError("delay_minutes or fire_at is required"))
+	}
+	if hasDelay && *args.DelayMinutes <= 0 {
+		return toolErrorResult(usageError("delay_minutes must be a positive integer"))
+	}
+	payload := map[string]any{
+		"prompt": args.Prompt,
+	}
+	if hasDelay {
+		payload["delay_minutes"] = *args.DelayMinutes
+	}
+	if fireAtRaw != "" {
+		parsedTime, parseErr := time.Parse(time.RFC3339, fireAtRaw)
+		if parseErr != nil {
+			return toolErrorResult(usageError("fire_at must be a valid RFC3339 timestamp"))
+		}
+		payload["fire_at"] = parsedTime.UTC().Format(time.RFC3339Nano)
+	}
+	if agentRaw := strings.TrimSpace(args.AgentID); agentRaw != "" {
+		aid, parseErr := uuid.Parse(agentRaw)
+		if parseErr != nil || aid == uuid.Nil {
+			return toolErrorResult(usageError("agent_id must be a valid UUID"))
+		}
+		payload["agent_id"] = aid.String()
+	}
+
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var created json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, path, payload, &created); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(created)
+}
+
+func (s *mcpStdioServer) callWakeupList(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Chat      string `json:"chat"`
+		ChatID    string `json:"chat_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	path, err := resolveMCPWakeupPath(args.Issue, args.Chat, args.ChatID)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var resp json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(resp)
+}
+
+func (s *mcpStdioServer) callWakeupCancel(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		ID        string `json:"id"`
+		WakeupID  string `json:"wakeup_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	rawID := strings.TrimSpace(args.ID)
+	if rawID == "" {
+		rawID = strings.TrimSpace(args.WakeupID)
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil || id == uuid.Nil {
+		return toolErrorResult(usageError("id must be a valid UUID"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var cancelled json.RawMessage
+	if err := client.Do(ctx, http.MethodPatch, "/api/wakeups/"+url.PathEscape(id.String()), map[string]any{
+		"status": "cancelled",
+	}, &cancelled); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(cancelled)
 }
 
 func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map[string]any, error) {

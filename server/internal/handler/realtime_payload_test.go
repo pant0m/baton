@@ -73,6 +73,10 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventDocDeleted:              {value: id},
 		service.EventDocCommentChanged:       {value: service.DocCommentChanged{ID: id, DocID: id}},
 		service.EventIssueDeliverableChanged: {value: service.IssueDeliverableChanged{ID: id, IssueID: id}},
+		service.EventCommentReactionChanged:  {value: service.CommentReactionChanged{IssueID: id, CommentID: id}},
+		service.EventWakeupChanged:           {value: service.WakeupChanged{ID: id, IssueID: &id}},
+		service.EventIssueSubscriberChanged:  {value: service.IssueSubscriberChanged{IssueID: id, UserID: id}},
+		service.EventIssueReadChanged:        {value: id},
 	}
 }
 
@@ -196,6 +200,7 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 		service.EventRunChanged:      service.RunChanged{Scope: "chat", ChatID: &chatID},
 		service.EventRunEventCreated: service.RunEventCreated{ChatID: &chatID},
 		service.EventRunInputChanged: service.RunInputChanged{Scope: "chat", ChatID: &chatID},
+		service.EventWakeupChanged:   service.WakeupChanged{ID: uuid.New(), ChatID: &chatID},
 	} {
 		cases[eventType] = realtimePayloadCase{value: value, private: true}
 	}
@@ -220,6 +225,7 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 	want := []string{
 		service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged,
 		service.EventRunChanged, service.EventRunEventCreated, service.EventRunInputChanged,
+		service.EventWakeupChanged,
 	}
 	slices.Sort(want)
 	if !slices.Equal(privateTypes, want) {

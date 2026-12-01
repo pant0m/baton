@@ -80,11 +80,16 @@ export function issue(number: number, status_key = "todo", fields: Partial<{
   sub_issue_count: number; sub_issue_done_count: number; labels: { id: string; name: string; color: string }[];
   created_at: string; updated_at: string; waiting_count: number; has_cancelled_blocker: boolean;
   issue_type_key: string; custom_fields: Record<string, string>; owner_id: string | null;
+  start_date: string | null; due_date: string | null;
+  duplicate_of_id: string | null; duplicate_of_identifier: string | null;
+  unread: boolean; subscribed: boolean; subscriber_ids: string[];
 }> = {}) {
   return {
     id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",
-    status_key, priority: "none", assignee: null, creator: alice, project_id: null, parent_id: null, start_date: null,
-    due_date: null, position: number, revision: 1, created_at: date, updated_at: date, sub_issue_count: 0,
+    status_key, priority: "none", assignee: null, creator: alice, project_id: null, parent_id: null,
+    start_date: null as string | null,
+    due_date: null as string | null,
+    position: number, revision: 1, created_at: date, updated_at: date, sub_issue_count: 0,
     sub_issue_done_count: 0, ...fields,
   };
 }
@@ -168,7 +173,8 @@ export function mountIssues(children: ReactNode, options: {
     }
     if (path.startsWith("/api/issues/")) {
       if (path.endsWith("/deliverables")) return Response.json({ deliverables: [] });
-      const row = rows.find(row => path.endsWith("/" + row.identifier));
+      if (path.endsWith("/wakeups")) return Response.json({ wakeups: [] });
+      const row = rows.find(row => path.endsWith("/" + row.identifier) || path.endsWith("/" + row.id));
       return row ? Response.json(row) : failure("not_found", 404);
     }
     return failure("unexpected", 500);

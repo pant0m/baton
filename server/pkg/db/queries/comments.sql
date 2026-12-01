@@ -24,8 +24,16 @@ RETURNING *;
 
 -- name: MarkCommentDeleted :exec
 UPDATE comments
-SET body = '', is_note = false, mentions = '[]'::jsonb, deleted_at = @deleted_at, updated_at = @deleted_at
+SET body = '', is_note = false, mentions = '[]'::jsonb, resolved_at = NULL, resolved_by = NULL, deleted_at = @deleted_at, updated_at = @deleted_at
 WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: SetCommentResolved :one
+UPDATE comments
+SET resolved_at = sqlc.narg(resolved_at),
+    resolved_by = sqlc.narg(resolved_by),
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
 
 -- name: DeleteComment :exec
 DELETE FROM comments WHERE workspace_id = @workspace_id AND id = @id;

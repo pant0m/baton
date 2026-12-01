@@ -42,6 +42,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var result IssueMoveResult
 	var queued []db.Run
 	var moved, statusChanged bool
+	var beforeStatus string
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -160,6 +161,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 			}
 			previous := row
+			beforeStatus = row.StatusKey
 			moved = true
 			statusChanged = target != row.StatusKey
 			row.StatusKey = target
@@ -187,6 +189,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			})
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
+			}
+			if err := autoSubscribeIssueUpdate(ctx, q, previous, row, row.UpdatedAt); err != nil {
+				return err
 			}
 			if row.AssigneeType.String == ActorMember && row.AssigneeID.Valid &&
 				(previous.AssigneeType != row.AssigneeType || previous.AssigneeID != row.AssigneeID) {
@@ -224,10 +229,12 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if result.Rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, result.Issue.StatusKey)
 		}
+		var alreadyNotified []uuid.UUID
 		if s.Inbox != nil {
 			issueID := result.Issue.ID
 			actorID := actor.ID
 			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
+				alreadyNotified = append(alreadyNotified, *reviewReviewerID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 					WorkspaceID: wsID,
 					UserID:      *reviewReviewerID,
@@ -240,6 +247,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					Details:     map[string]any{"status_key": result.Issue.StatusKey},
 				})
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
+				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 					WorkspaceID: wsID,
 					UserID:      *assignedMemberID,
@@ -252,6 +260,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					Details:     map[string]any{"status_key": result.Issue.StatusKey},
 				})
 			}
+		}
+		if statusChanged {
+			s.notifySubscribersOnStatusChange(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
 		}
 	}
 	return result, err

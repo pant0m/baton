@@ -5,6 +5,7 @@ import { commonMessages } from "./catalog/common";
 import { docMessages } from "./catalog/docs";
 import { issueMessages } from "./catalog/issues";
 import { projectMessages } from "./catalog/projects";
+import { richMediaMessages } from "./catalog/rich-media";
 import { runMessages } from "./catalog/runs";
 import { settingsMessages } from "./catalog/settings-and-runtimes";
 import { squadMessages } from "./catalog/squads";
@@ -19,6 +20,7 @@ export const catalogSlices = {
   docs: docMessages,
   issues: issueMessages,
   projects: projectMessages,
+  richMedia: richMediaMessages,
   agents: agentMessages,
   runs: runMessages,
   settings: settingsMessages,
@@ -41,9 +43,9 @@ type AssertNoDuplicateKeys<Duplicates extends never> = Duplicates;
 export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
 
 export const zh: Readonly<typeof commonMessages & typeof docMessages & typeof issueMessages & typeof projectMessages
-  & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
+  & typeof richMediaMessages & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
   & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages> = Object.freeze({
-  ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...agentMessages, ...runMessages,
+  ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...richMediaMessages, ...agentMessages, ...runMessages,
   ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...usageMessages, ...viewMessages,
 });
 

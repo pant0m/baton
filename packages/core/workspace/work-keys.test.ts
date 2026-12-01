@@ -77,6 +77,8 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issueEnvironmentLogs: ["issue-1", "env-1"],
   issueDeliverables: ["issue-1"],
   issueSummons: ["issue-1"],
+  issueWakeups: ["issue-1"],
+  chatWakeups: ["chat-1"],
   docs: [{ projectId: "project-1", includeArchived: true }],
   doc: ["doc-1"],
   docRevisions: ["doc-1"],
@@ -143,6 +145,8 @@ test("keys sit under their prefixes", () => {
   under(workKeys.docComments(ws, "doc-1"), workPrefixes.docComments(ws));
   under(workKeys.runtimeProfiles(ws), workPrefixes.runtimeProfiles(ws));
   under(workKeys.issueSummons(ws, "issue-1"), workPrefixes.issueSummons(ws));
+  under(workKeys.issueWakeups(ws, "issue-1"), workPrefixes.issueWakeups(ws));
+  under(workKeys.chatWakeups(ws, "chat-1"), workPrefixes.chatWakeups(ws));
   under(workKeys.issueTypes(ws), workPrefixes.issueTypes(ws));
   under(workKeys.autopilotRuns(ws, "ap-1"), workPrefixes.autopilotRuns(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.

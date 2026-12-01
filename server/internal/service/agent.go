@@ -459,8 +459,14 @@ func (s *AgentService) Restore(ctx context.Context, wsID, id uuid.UUID) (AgentRe
 	return s.setArchived(ctx, wsID, id, false)
 }
 
+type cancelledAgentWakeup struct {
+	wakeup   db.Wakeup
+	audience *uuid.UUID
+}
+
 func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, archive bool) (AgentResponse, error) {
 	var cancelled []archivedRun
+	var cancelledWakeups []cancelledAgentWakeup
 	var issueTypes []uuid.UUID
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
@@ -494,6 +500,28 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			if err != nil {
 				return db.Agent{}, err
 			}
+			wakeups, err := q.CancelPendingWakeupsByAgent(ctx, db.CancelPendingWakeupsByAgentParams{
+				WorkspaceID: wsID,
+				AgentID:     id,
+				UpdatedAt:   now,
+			})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("cancel pending wakeups for archived agent: %w", err)
+			}
+			for _, w := range wakeups {
+				var aud *uuid.UUID
+				if w.ChatID.Valid {
+					chat, chatErr := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: w.ChatID.Bytes})
+					if chatErr == nil {
+						aud = chatAudience(chat)
+					} else if !errors.Is(chatErr, pgx.ErrNoRows) {
+						return db.Agent{}, fmt.Errorf("read wakeup chat audience: %w", chatErr)
+					} else {
+						continue
+					}
+				}
+				cancelledWakeups = append(cancelledWakeups, cancelledAgentWakeup{wakeup: w, audience: aud})
+			}
 			for _, hook := range s.OnAgentArchived {
 				if err := hook(ctx, tx, row); err != nil {
 					return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
@@ -512,6 +540,13 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			for _, input := range run.inputs {
 				s.Runs.publishRunInput(actor, run.run, input, run.audience)
 			}
+		}
+		for _, item := range cancelledWakeups {
+			s.publishScoped(wsID, actor, item.audience, EventWakeupChanged, WakeupChanged{
+				ID:      item.wakeup.ID,
+				IssueID: pgconv.PtrUUID(item.wakeup.IssueID),
+				ChatID:  pgconv.PtrUUID(item.wakeup.ChatID),
+			})
 		}
 	}
 	return view, err

@@ -73,6 +73,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
   const triageShortcuts: readonly ShortcutEntry[] = [
     { id: "triage-jk", label: t("shortcutIssueFocusMove"), keys: ["J", "K"], separator: "or" },
     { id: "triage-open", label: t("commandOpenIssue"), keys: ["Enter"] },
+    { id: "triage-peek", label: t("shortcutIssuePeek"), keys: ["Space"] },
     { id: "triage-create", label: t("issueNew"), keys: ["C"] },
     { id: "triage-status", label: t("shortcutIssueStatus"), keys: ["S"] },
     { id: "triage-assignee", label: t("shortcutIssueAssignee"), keys: ["A"] },

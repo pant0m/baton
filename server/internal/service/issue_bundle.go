@@ -394,6 +394,9 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		if err := RecordIssueActivities(ctx, q, actor, nil, parentCreated, IssueActivityContext{Handoff: parentHandoff}); err != nil {
 			return err
 		}
+		if err := autoSubscribeIssueCreate(ctx, q, parentCreated, now); err != nil {
+			return err
+		}
 
 		// Create subtasks under parent.
 		subtaskRows := make([]db.Issue, 0, len(normalizedSubtasks))
@@ -445,6 +448,9 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 				return fmt.Errorf("create bundle subtask issue: %w", err)
 			}
 			if err := RecordIssueActivities(ctx, q, actor, nil, subCreated, IssueActivityContext{Handoff: subtaskHandoff}); err != nil {
+				return err
+			}
+			if err := autoSubscribeIssueCreate(ctx, q, subCreated, now); err != nil {
 				return err
 			}
 			subtaskRows = append(subtaskRows, subCreated)
@@ -502,6 +508,9 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 			return err
 		}
 		if err := attachIssueDependencyCounts(ctx, q, wsID, allIssues); err != nil {
+			return err
+		}
+		if err := attachIssueTriageMeta(WithMemberActor(ctx, userID), q, wsID, workspace.IssuePrefix, allIssues); err != nil {
 			return err
 		}
 		for i := range allIssues {

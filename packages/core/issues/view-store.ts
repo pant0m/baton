@@ -4,7 +4,7 @@ import { createStore } from "zustand/vanilla";
 import type { StorageAdapter } from "../platform/storage";
 import { IssueDateWindowSchema, type IssueListFilters } from "./schema";
 
-export type IssueView = "board" | "swimlane" | "list";
+export type IssueView = "board" | "swimlane" | "list" | "gantt";
 export type IssueViewFilters = Pick<
   IssueListFilters,
   "projectId" | "assignee" | "priority" | "labelId" | "typeKey" | "createdWindow" | "updatedWindow" | "q"
@@ -69,7 +69,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     const old = storage.getItem(oldKey);
     if (old !== null) {
       try {
-        const value = z.object({ state: z.object({ view: z.enum(["board", "swimlane", "list"]), hiddenColumns: z.array(z.string()) }) })
+        const value = z.object({ state: z.object({ view: z.enum(["board", "swimlane", "list", "gantt"]), hiddenColumns: z.array(z.string()) }) })
           .strict().safeParse({ state: JSON.parse(old)?.state });
         if (value.success) storage.setItem(key, JSON.stringify({ ...value.data, version: 0 }));
       } catch { /* Invalid stored preferences use the defaults. */ }
@@ -130,7 +130,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         ...current,
         filters: parsed.success ? parsed.data : current.filters,
         activeViews: active.success ? active.data : current.activeViews,
-        view: view === "list" ? "list" : view === "swimlane" ? "swimlane" : "board",
+        view: view === "list" ? "list" : view === "swimlane" ? "swimlane" : view === "gantt" ? "gantt" : "board",
         hiddenColumns: Array.isArray(hiddenColumns) && hiddenColumns.every(key => typeof key === "string")
           ? [...new Set(hiddenColumns)] : current.hiddenColumns,
         collapsedColumns: Array.isArray(collapsedColumns) && collapsedColumns.every(key => typeof key === "string")

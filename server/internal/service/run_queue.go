@@ -107,10 +107,26 @@ func (s *RunService) archiveAgentRuns(ctx context.Context, tx pgx.Tx, agent db.A
 	return out, nil
 }
 
+var errIssueHasActiveRun = fmt.Errorf("issue has an active run")
+
 func (s *RunService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) ([]db.Run, error) {
+	return s.onIssueDeleted(ctx, tx, wsID, issueID, false)
+}
+
+func (s *RunService) onIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID, rejectActive bool) ([]db.Run, error) {
 	q := s.queries.WithTx(tx)
 	rows, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issueID)})
-	cancelled, err := s.cancelLockedRuns(ctx, q, rows, err)
+	if err != nil {
+		return nil, fmt.Errorf("lock unfinished runs: %w", err)
+	}
+	if rejectActive {
+		for _, r := range rows {
+			if activeRun(r.Status) {
+				return nil, errIssueHasActiveRun
+			}
+		}
+	}
+	cancelled, err := s.cancelLockedRuns(ctx, q, rows, nil)
 	if err != nil {
 		return nil, err
 	}

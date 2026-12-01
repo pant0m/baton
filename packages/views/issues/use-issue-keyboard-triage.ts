@@ -47,10 +47,12 @@ export function useIssueKeyboardTriage({
   rootRef,
   findIssueById,
   onOpenCreate,
+  onTogglePeek,
 }: {
   rootRef: RefObject<HTMLElement | null>;
   findIssueById: (id: string) => Issue | undefined;
   onOpenCreate: () => void;
+  onTogglePeek?: (issue: Issue) => void;
 }) {
   const { slug } = useWorkspace();
   const navigation = useNavigation();
@@ -63,6 +65,7 @@ export function useIssueKeyboardTriage({
     navigation,
     findIssueById,
     onOpenCreate,
+    onTogglePeek,
   });
   latestRef.current = {
     focusedIssueId,
@@ -70,6 +73,7 @@ export function useIssueKeyboardTriage({
     navigation,
     findIssueById,
     onOpenCreate,
+    onTogglePeek,
   };
 
   useEffect(() => {
@@ -84,6 +88,7 @@ export function useIssueKeyboardTriage({
         navigation: currentNav,
         findIssueById: resolveIssue,
         onOpenCreate: openCreate,
+        onTogglePeek: togglePeek,
       } = latestRef.current;
 
       if (event.key === "Escape") {
@@ -91,6 +96,27 @@ export function useIssueKeyboardTriage({
           event.preventDefault();
           setFocusedIssueId(null);
         }
+        return;
+      }
+
+      if (event.key === " " || event.code === "Space") {
+        if (!currentFocusedId || !togglePeek) return;
+        const targetEl = event.target instanceof Element ? event.target : null;
+        const activeEl = surface.ownerDocument.activeElement instanceof Element
+          ? surface.ownerDocument.activeElement
+          : null;
+        if (
+          targetEl?.closest(INTERACTIVE_ENTER_SELECTOR) ||
+          activeEl?.closest(INTERACTIVE_ENTER_SELECTOR)
+        ) {
+          return;
+        }
+        const visibleElements = getVisibleIssueElements(surface);
+        if (!visibleElements.some(el => el.dataset.issueId === currentFocusedId)) return;
+        const focusedIssue = resolveIssue(currentFocusedId);
+        if (!focusedIssue) return;
+        event.preventDefault();
+        togglePeek(focusedIssue);
         return;
       }
 

@@ -38,14 +38,19 @@ func (ErrStaleRevision) Error() string { return "issue revision is stale" }
 
 type Issue struct {
 	db.Issue
-	Identifier          string
-	SubIssueCount       int64
-	SubIssueDoneCount   int64
-	WaitingCount        int64
-	HasCancelledBlocker bool
-	Attachments         []db.Attachment
+	Identifier            string
+	SubIssueCount         int64
+	SubIssueDoneCount     int64
+	WaitingCount          int64
+	HasCancelledBlocker   bool
+	Attachments           []db.Attachment
 	// Labels is never nil once an issue has been read for a response.
-	Labels []LabelSummary
+	Labels                []LabelSummary
+	DuplicateOfID         *uuid.UUID
+	DuplicateOfIdentifier *string
+	Unread                bool
+	Subscribed            bool
+	SubscriberIDs         []uuid.UUID
 }
 
 type IssueInput struct {
@@ -65,9 +70,10 @@ type IssueInput struct {
 	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
 	// LabelIDs replaces the issue's labels when SetLabels is true. An empty set clears them.
-	DependsOn []string
-	LabelIDs  []uuid.UUID
-	SetLabels bool
+	DependsOn   []string
+	LabelIDs    []uuid.UUID
+	SetLabels   bool
+	AddLabelIDs []uuid.UUID
 }
 
 type ChatIssueSource struct {
@@ -341,6 +347,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
+		if err := autoSubscribeIssueCreate(ctx, q, created, created.CreatedAt); err != nil {
+			return err
+		}
 		if err := RecordIssueActivities(ctx, q, actor, nil, created, IssueActivityContext{}); err != nil {
 			return err
 		}
@@ -370,6 +379,13 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		if err := attachIssueDependencyCounts(ctx, q, wsID, issues); err != nil {
+			return err
+		}
+		metaCtx := ctx
+		if _, actorErr := ActorFromContext(metaCtx); actorErr != nil && actor.Type == ActorMember && actor.ID != uuid.Nil {
+			metaCtx = WithMemberActor(metaCtx, actor.ID)
+		}
+		if err := attachIssueTriageMeta(metaCtx, q, wsID, workspace.IssuePrefix, issues); err != nil {
 			return err
 		}
 		issue = issues[0]
@@ -445,6 +461,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var issue Issue
 	var queued []db.Run
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
+	var beforeStatus string
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
@@ -502,6 +519,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return ErrValidation{Field: "position", Message: "position requires a status change"}
 		}
 		before = row
+		beforeStatus = row.StatusKey
 		applyIssueInput(&row, in)
 		if typed != nil {
 			row.IssueTypeKey, row.CustomFields = typed.IssueTypeKey, typed.CustomFields
@@ -555,6 +573,24 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			if err != nil {
 				return err
 			}
+		} else if len(in.AddLabelIDs) > 0 {
+			if err := lockIssueLabels(ctx, q, wsID, in.AddLabelIDs); err != nil {
+				return err
+			}
+			prevLabels, err := q.ListIssueLabelIDs(ctx, db.ListIssueLabelIDsParams{WorkspaceID: wsID, IssueID: row.ID})
+			if err != nil {
+				return fmt.Errorf("list issue labels before batch add: %w", err)
+			}
+			if err := q.InsertIssueLabels(ctx, db.InsertIssueLabelsParams{
+				WorkspaceID: wsID, IssueID: row.ID, LabelIds: in.AddLabelIDs, CreatedAt: updatedAt,
+			}); err != nil {
+				return fmt.Errorf("insert batch issue labels: %w", err)
+			}
+			nextLabels, err := q.ListIssueLabelIDs(ctx, db.ListIssueLabelIDsParams{WorkspaceID: wsID, IssueID: row.ID})
+			if err != nil {
+				return fmt.Errorf("list issue labels after batch add: %w", err)
+			}
+			labelsChanged = !slices.Equal(prevLabels, nextLabels)
 		}
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
@@ -581,6 +617,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
+		}
+		if err := autoSubscribeIssueUpdate(ctx, q, before, updated, updatedAt); err != nil {
+			return err
 		}
 		queued, err = trigger.persist(ctx, q, &updated)
 		if err != nil {
@@ -629,10 +668,12 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if statusChanged {
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
 		}
+		var alreadyNotified []uuid.UUID
 		if s.Inbox != nil {
 			issueID := issue.ID
 			actorID := actor.ID
 			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
+				alreadyNotified = append(alreadyNotified, *reviewReviewerID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 					WorkspaceID: wsID,
 					UserID:      *reviewReviewerID,
@@ -645,6 +686,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 					Details:     map[string]any{"status_key": issue.StatusKey},
 				})
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
+				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 					WorkspaceID: wsID,
 					UserID:      *assignedMemberID,
@@ -657,6 +699,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 					Details:     map[string]any{"status_key": issue.StatusKey},
 				})
 			}
+		}
+		if statusChanged {
+			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
 		}
 	}
 	return issue, err
@@ -687,98 +732,9 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 			return fmt.Errorf("lock issue and children for delete: %w", err)
 		}
-		if s.deleteHooks.Deliverables != nil {
-			if err := s.deleteHooks.Deliverables(ctx, tx, wsID, row.ID); err != nil {
-				return fmt.Errorf("clean up issue deliverables: %w", err)
-			}
-		} else {
-			if err := q.DeleteIssueDeliverableVersionsByIssue(ctx, db.DeleteIssueDeliverableVersionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-				return fmt.Errorf("clean up issue deliverable versions: %w", err)
-			}
-			if err := q.DeleteIssueDeliverablesByIssue(ctx, db.DeleteIssueDeliverablesByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-				return fmt.Errorf("clean up issue deliverables: %w", err)
-			}
-		}
-		for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
-			if hook != nil {
-				if err := hook(ctx, tx, wsID, row.ID); err != nil {
-					return fmt.Errorf("clean up issue before cancelling runs: %w", err)
-				}
-			}
-		}
-		cancelled, err = s.Runs.OnIssueDeleted(ctx, tx, wsID, row.ID)
+		cancelled, children, childIDs, dependents, dependencyNeighbors, err = s.executeIssueDeleteTx(ctx, tx, q, wsID, row, actor, false)
 		if err != nil {
 			return err
-		}
-		if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
-			return err
-		}
-		if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return err
-		}
-		if err := q.DeleteIssueLabelsByIssue(ctx, db.DeleteIssueLabelsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return fmt.Errorf("clean up issue labels: %w", err)
-		}
-		if err := q.DeleteIssueReviews(ctx, db.DeleteIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return err
-		}
-		if err := q.DeleteIssueReviewLineComments(ctx, db.DeleteIssueReviewLineCommentsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return fmt.Errorf("clean up issue review line comments: %w", err)
-		}
-		if err := q.DeleteIssuePullRequestsByIssue(ctx, db.DeleteIssuePullRequestsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return fmt.Errorf("clean up issue pull requests: %w", err)
-		}
-		if err := q.DeleteIssueEnvironmentsByIssue(ctx, db.DeleteIssueEnvironmentsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return fmt.Errorf("clean up issue environments: %w", err)
-		}
-		if err := q.DeleteInboxItemsByIssue(ctx, db.DeleteInboxItemsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
-			return fmt.Errorf("clean up issue inbox items: %w", err)
-		}
-		for _, hook := range s.deleteHooks.Runs {
-			if err := hook(ctx, tx, wsID, row.ID); err != nil {
-				return fmt.Errorf("run issue delete hook: %w", err)
-			}
-		}
-		if s.deleteHooks.Pins != nil {
-			if err := s.deleteHooks.Pins(ctx, tx, wsID, row.ID); err != nil {
-				return fmt.Errorf("clean up issue pins: %w", err)
-			}
-		}
-		detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
-		parentID := pgconv.UUID(row.ID)
-		children, err = q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
-			WorkspaceID: wsID, ParentID: parentID, UpdatedAt: detached.UpdatedAt,
-		})
-		if err != nil {
-			return fmt.Errorf("clear child issue parents: %w", err)
-		}
-		childIDs = make([]uuid.UUID, 0, len(children))
-		for _, child := range children {
-			childIDs = append(childIDs, child.ID)
-		}
-		if err := recordIssueActivitySet(ctx, q, actor, childIDs, &db.Issue{ParentID: parentID}, detached, IssueActivityContext{}); err != nil {
-			return err
-		}
-		links, err := q.DeleteIssueDependencyLinks(ctx, db.DeleteIssueDependencyLinksParams{WorkspaceID: wsID, ID: row.ID})
-		if err != nil {
-			return fmt.Errorf("clear deleted issue dependencies: %w", err)
-		}
-		for _, link := range links {
-			if link.BlockerID == row.ID {
-				dependents = append(dependents, link.IssueID)
-				dependencyNeighbors = append(dependencyNeighbors, link.IssueID)
-				if err := s.Runs.recordDependencyActivity(ctx, q, actor, wsID, link.IssueID, "dependency_removed", row.ID); err != nil {
-					return err
-				}
-			} else {
-				dependencyNeighbors = append(dependencyNeighbors, link.BlockerID)
-			}
-		}
-		if err := q.DeleteIssueSummons(ctx, db.DeleteIssueSummonsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-			return fmt.Errorf("clean up issue summons: %w", err)
-		}
-		if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
-			return fmt.Errorf("delete issue: %w", err)
 		}
 		deletedID = row.ID
 		return nil
@@ -786,6 +742,141 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 	if err != nil {
 		return err
 	}
+	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
+	return nil
+}
+
+func (s *IssueService) executeIssueDeleteTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	q *db.Queries,
+	wsID uuid.UUID,
+	row db.Issue,
+	actor Actor,
+	rejectActiveRun bool,
+) (cancelled []db.Run, children []db.ClearIssueParentsRow, childIDs, dependents, dependencyNeighbors []uuid.UUID, err error) {
+	if s.deleteHooks.Deliverables != nil {
+		if err := s.deleteHooks.Deliverables(ctx, tx, wsID, row.ID); err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue deliverables: %w", err)
+		}
+	} else {
+		if err := q.DeleteIssueDeliverableVersionsByIssue(ctx, db.DeleteIssueDeliverableVersionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue deliverable versions: %w", err)
+		}
+		if err := q.DeleteIssueDeliverablesByIssue(ctx, db.DeleteIssueDeliverablesByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue deliverables: %w", err)
+		}
+	}
+	for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
+		if hook != nil {
+			if err := hook(ctx, tx, wsID, row.ID); err != nil {
+				return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue before cancelling runs: %w", err)
+			}
+		}
+	}
+	cancelled, err = s.Runs.onIssueDeleted(ctx, tx, wsID, row.ID, rejectActiveRun)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if err := q.DeleteIssueLabelsByIssue(ctx, db.DeleteIssueLabelsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue labels: %w", err)
+	}
+	if err := q.DeleteIssueReviews(ctx, db.DeleteIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if err := q.DeleteIssueReviewLineComments(ctx, db.DeleteIssueReviewLineCommentsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue review line comments: %w", err)
+	}
+	if err := q.DeleteIssuePullRequestsByIssue(ctx, db.DeleteIssuePullRequestsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue pull requests: %w", err)
+	}
+	if err := q.DeleteIssueEnvironmentsByIssue(ctx, db.DeleteIssueEnvironmentsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue environments: %w", err)
+	}
+	if err := q.DeleteInboxItemsByIssue(ctx, db.DeleteInboxItemsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue inbox items: %w", err)
+	}
+	if err := q.DeleteIssueSubscribersByIssue(ctx, db.DeleteIssueSubscribersByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue subscribers: %w", err)
+	}
+	if err := q.DeleteIssueReadsByIssue(ctx, db.DeleteIssueReadsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reads: %w", err)
+	}
+	if err := q.DeleteWakeupsByIssue(ctx, db.DeleteWakeupsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue wakeups: %w", err)
+	}
+	if err := q.ClearIssueDuplicatesPointingTo(ctx, db.ClearIssueDuplicatesPointingToParams{
+		WorkspaceID:   wsID,
+		DuplicateOfID: row.ID,
+		UpdatedAt:     s.now(),
+	}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clear duplicate pointers to deleted issue: %w", err)
+	}
+	for _, hook := range s.deleteHooks.Runs {
+		if err := hook(ctx, tx, wsID, row.ID); err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("run issue delete hook: %w", err)
+		}
+	}
+	if s.deleteHooks.Pins != nil {
+		if err := s.deleteHooks.Pins(ctx, tx, wsID, row.ID); err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue pins: %w", err)
+		}
+	}
+	detached := db.Issue{WorkspaceID: wsID, UpdatedAt: s.now()}
+	parentID := pgconv.UUID(row.ID)
+	children, err = q.ClearIssueParents(ctx, db.ClearIssueParentsParams{
+		WorkspaceID: wsID, ParentID: parentID, UpdatedAt: detached.UpdatedAt,
+	})
+	if err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clear child issue parents: %w", err)
+	}
+	childIDs = make([]uuid.UUID, 0, len(children))
+	for _, child := range children {
+		childIDs = append(childIDs, child.ID)
+	}
+	if err := recordIssueActivitySet(ctx, q, actor, childIDs, &db.Issue{ParentID: parentID}, detached, IssueActivityContext{}); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	links, err := q.DeleteIssueDependencyLinks(ctx, db.DeleteIssueDependencyLinksParams{WorkspaceID: wsID, ID: row.ID})
+	if err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clear deleted issue dependencies: %w", err)
+	}
+	for _, link := range links {
+		if link.BlockerID == row.ID {
+			dependents = append(dependents, link.IssueID)
+			dependencyNeighbors = append(dependencyNeighbors, link.IssueID)
+			if err := s.Runs.recordDependencyActivity(ctx, q, actor, wsID, link.IssueID, "dependency_removed", row.ID); err != nil {
+				return nil, nil, nil, nil, nil, err
+			}
+		} else {
+			dependencyNeighbors = append(dependencyNeighbors, link.BlockerID)
+		}
+	}
+	if err := q.DeleteIssueSummons(ctx, db.DeleteIssueSummonsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue summons: %w", err)
+	}
+	if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("delete issue: %w", err)
+	}
+	return cancelled, children, childIDs, dependents, dependencyNeighbors, nil
+}
+
+func (s *IssueService) publishIssueDeletedEffects(
+	ctx context.Context,
+	wsID uuid.UUID,
+	actor Actor,
+	deletedID uuid.UUID,
+	dependents, dependencyNeighbors []uuid.UUID,
+	cancelled []db.Run,
+	children []db.ClearIssueParentsRow,
+	childIDs []uuid.UUID,
+) {
 	s.publish(wsID, actor, EventIssueDeleted, deletedID)
 	s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, dependencyNeighbors)
 	for _, id := range dependents {
@@ -808,7 +899,6 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		s.publishBulkIssues(wsID, actor, positions, updates)
 	}
-	return nil
 }
 
 func issueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) (db.Workspace, error) {
@@ -866,6 +956,9 @@ func readIssueDetails(ctx context.Context, q *db.Queries, prefix string, row db.
 	if err := attachIssueDependencyCounts(ctx, q, row.WorkspaceID, issues); err != nil {
 		return Issue{}, err
 	}
+	if err := attachIssueTriageMeta(ctx, q, row.WorkspaceID, prefix, issues); err != nil {
+		return Issue{}, err
+	}
 	return issues[0], nil
 }
 
@@ -873,6 +966,8 @@ func issueDetails(prefix string, row db.Issue, total, done int64) Issue {
 	return Issue{
 		Issue: row, Identifier: FormatIssueIdentifier(prefix, row.Number),
 		SubIssueCount: total, SubIssueDoneCount: done,
+		DuplicateOfID: pgconv.PtrUUID(row.DuplicateOfID),
+		SubscriberIDs: []uuid.UUID{},
 	}
 }
 

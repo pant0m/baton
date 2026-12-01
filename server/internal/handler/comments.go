@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -15,19 +16,22 @@ import (
 )
 
 type commentResponse struct {
-	ID          uuid.UUID            `json:"id"`
-	IssueID     uuid.UUID            `json:"issue_id"`
-	RootID      *uuid.UUID           `json:"root_id"`
-	ReplyToID   *uuid.UUID           `json:"reply_to_id"`
-	Author      projectPerson        `json:"author"`
-	Body        string               `json:"body"`
-	IsNote      bool                 `json:"is_note"`
-	Mentions    []projectPerson      `json:"mentions"`
-	Revision    int32                `json:"revision"`
-	Deleted     bool                 `json:"deleted"`
-	CreatedAt   time.Time            `json:"created_at"`
-	UpdatedAt   time.Time            `json:"updated_at"`
-	Attachments []attachmentResponse `json:"attachments"`
+	ID          uuid.UUID                        `json:"id"`
+	IssueID     uuid.UUID                        `json:"issue_id"`
+	RootID      *uuid.UUID                       `json:"root_id"`
+	ReplyToID   *uuid.UUID                       `json:"reply_to_id"`
+	Author      projectPerson                    `json:"author"`
+	Body        string                           `json:"body"`
+	IsNote      bool                             `json:"is_note"`
+	Mentions    []projectPerson                  `json:"mentions"`
+	Revision    int32                            `json:"revision"`
+	Deleted     bool                             `json:"deleted"`
+	ResolvedAt  *time.Time                       `json:"resolved_at"`
+	ResolvedBy  *uuid.UUID                       `json:"resolved_by"`
+	Reactions   []service.CommentReactionSummary `json:"reactions"`
+	CreatedAt   time.Time                        `json:"created_at"`
+	UpdatedAt   time.Time                        `json:"updated_at"`
+	Attachments []attachmentResponse             `json:"attachments"`
 }
 
 func toCommentResponse(row service.Comment) commentResponse {
@@ -35,10 +39,16 @@ func toCommentResponse(row service.Comment) commentResponse {
 	for _, mention := range row.Mentions {
 		mentions = append(mentions, projectPerson{Type: mention.Type, ID: mention.ID})
 	}
+	reactions := row.Reactions
+	if reactions == nil {
+		reactions = []service.CommentReactionSummary{}
+	}
 	return commentResponse{
 		ID: row.ID, IssueID: row.IssueID, RootID: pgconv.PtrUUID(row.RootID), ReplyToID: pgconv.PtrUUID(row.ReplyToID),
 		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: row.Body, IsNote: row.IsNote,
-		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid,
+		ResolvedAt: pgconv.PtrTimestamptz(row.ResolvedAt), ResolvedBy: pgconv.PtrUUID(row.ResolvedBy),
+		Reactions: reactions, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Attachments: toAttachmentResponses(row.Attachments),
 	}
 }
@@ -161,6 +171,81 @@ func (h *Handler) deleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 	h.attachments.Kick()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) resolveComment(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrCommentNotFound)
+	if !ok {
+		return
+	}
+	var data struct {
+		Resolved *bool `json:"resolved"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	if data.Resolved == nil {
+		writeValidationError(w, "resolved", "resolved is required")
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "resolve comment", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.comments.Resolve(r.Context(), ws.ID, chi.URLParam(r, "issue"), id, actor, *data.Resolved)
+	if err != nil {
+		h.writeCommentError(w, "resolve comment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toCommentResponse(row))
+}
+
+func (h *Handler) toggleCommentReaction(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrCommentNotFound)
+	if !ok {
+		return
+	}
+	var data struct {
+		Emoji string `json:"emoji"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	reactions, err := h.comments.ToggleReaction(r.Context(), ws.ID, chi.URLParam(r, "issue"), id, member.UserID, data.Emoji)
+	if err != nil {
+		h.writeCommentError(w, "toggle comment reaction", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reactions []service.CommentReactionSummary `json:"reactions"`
+	}{Reactions: reactions})
+}
+
+func (h *Handler) deleteCommentReaction(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrCommentNotFound)
+	if !ok {
+		return
+	}
+	rawEmoji := chi.URLParam(r, "emoji")
+	if rawEmoji != "" {
+		if unescaped, err := url.PathUnescape(rawEmoji); err == nil {
+			rawEmoji = unescaped
+		}
+	} else {
+		rawEmoji = r.URL.Query().Get("emoji")
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	reactions, err := h.comments.RemoveReaction(r.Context(), ws.ID, chi.URLParam(r, "issue"), id, member.UserID, rawEmoji)
+	if err != nil {
+		h.writeCommentError(w, "remove comment reaction", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reactions []service.CommentReactionSummary `json:"reactions"`
+	}{Reactions: reactions})
 }
 
 func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

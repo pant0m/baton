@@ -135,7 +135,10 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		if err := attachIssueDependencyCounts(ctx, q, wsID, out); err != nil {
 			return err
 		}
-		return attachIssueLabels(ctx, q, wsID, out)
+		if err := attachIssueLabels(ctx, q, wsID, out); err != nil {
+			return err
+		}
+		return attachIssueTriageMeta(ctx, q, wsID, workspace.IssuePrefix, out)
 	})
 	if err != nil {
 		return nil, nil, err

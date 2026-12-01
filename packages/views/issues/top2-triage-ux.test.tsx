@@ -101,6 +101,11 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
     subIssueDoneCount: 0,
     waitingCount: 0,
     hasCancelledBlocker: false,
+    duplicateOfId: null,
+    duplicateOfIdentifier: null,
+    unread: false,
+    subscribed: false,
+    subscriberIds: [],
     labels: [],
     attachments: [],
   };

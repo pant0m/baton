@@ -1,0 +1,621 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
+)
+
+type IssueSubscribeResult struct {
+	Subscribed    bool        `json:"subscribed"`
+	SubscriberIDs []uuid.UUID `json:"subscriber_ids"`
+}
+
+type IssueReadResult struct {
+	IssueID    uuid.UUID `json:"issue_id"`
+	LastReadAt time.Time `json:"last_read_at"`
+}
+
+func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefix string, issues []Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	issueIDs := make([]uuid.UUID, 0, len(issues))
+	dupSet := make(map[uuid.UUID]struct{})
+	var dupIDs []uuid.UUID
+	for i := range issues {
+		issueIDs = append(issueIDs, issues[i].ID)
+		issues[i].DuplicateOfID = pgconv.PtrUUID(issues[i].Issue.DuplicateOfID)
+		if issues[i].SubscriberIDs == nil {
+			issues[i].SubscriberIDs = []uuid.UUID{}
+		}
+		if issues[i].DuplicateOfID != nil {
+			id := *issues[i].DuplicateOfID
+			if _, seen := dupSet[id]; !seen {
+				dupSet[id] = struct{}{}
+				dupIDs = append(dupIDs, id)
+			}
+		}
+	}
+
+	if len(dupIDs) > 0 {
+		numRows, err := q.ListIssueNumbersByIDs(ctx, db.ListIssueNumbersByIDsParams{
+			WorkspaceID: wsID,
+			Ids:         dupIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("read duplicate canonical numbers: %w", err)
+		}
+		identByID := make(map[uuid.UUID]string, len(numRows))
+		for _, r := range numRows {
+			identByID[r.ID] = FormatIssueIdentifier(prefix, r.Number)
+		}
+		for i := range issues {
+			if issues[i].DuplicateOfID != nil {
+				if ident, ok := identByID[*issues[i].DuplicateOfID]; ok {
+					s := ident
+					issues[i].DuplicateOfIdentifier = &s
+				}
+			}
+		}
+	}
+
+	subRows, err := q.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
+		WorkspaceID: wsID,
+		IssueIds:    issueIDs,
+	})
+	if err != nil {
+		return fmt.Errorf("list issue subscribers: %w", err)
+	}
+	subsByIssue := make(map[uuid.UUID][]uuid.UUID, len(issues))
+	for _, r := range subRows {
+		subsByIssue[r.IssueID] = append(subsByIssue[r.IssueID], r.UserID)
+	}
+	for i := range issues {
+		if subs := subsByIssue[issues[i].ID]; len(subs) > 0 {
+			issues[i].SubscriberIDs = subs
+		} else {
+			issues[i].SubscriberIDs = []uuid.UUID{}
+		}
+	}
+
+	actor, err := ActorFromContext(ctx)
+	if err != nil || actor.Type != ActorMember || actor.ID == uuid.Nil {
+		for i := range issues {
+			issues[i].Subscribed = false
+			issues[i].Unread = false
+		}
+		return nil
+	}
+
+	readRows, err := q.ListIssueReadsForUser(ctx, db.ListIssueReadsForUserParams{
+		WorkspaceID: wsID,
+		UserID:      actor.ID,
+		IssueIds:    issueIDs,
+	})
+	if err != nil {
+		return fmt.Errorf("list issue reads: %w", err)
+	}
+	readByIssue := make(map[uuid.UUID]time.Time, len(readRows))
+	for _, r := range readRows {
+		readByIssue[r.IssueID] = r.LastReadAt
+	}
+
+	for i := range issues {
+		issues[i].Subscribed = slices.Contains(issues[i].SubscriberIDs, actor.ID)
+		untouchedOwn := issues[i].CreatorType == ActorMember &&
+			issues[i].CreatorID == actor.ID &&
+			issues[i].UpdatedAt.Equal(issues[i].CreatedAt)
+		lastRead, hasRead := readByIssue[issues[i].ID]
+		issues[i].Unread = (!hasRead || lastRead.Before(issues[i].UpdatedAt)) && !untouchedOwn
+	}
+	return nil
+}
+
+// PersonalizeIssueForUser computes viewer-specific Subscribed and Unread flags for a single
+// recipient user so per-user WebSocket snapshots match GET /api/issues/{issue} byte-for-byte.
+func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID uuid.UUID, row Issue) Issue {
+	out := row
+	if userID == uuid.Nil {
+		out.Subscribed = false
+		out.Unread = false
+		return out
+	}
+	out.Subscribed = slices.Contains(out.SubscriberIDs, userID)
+	untouchedOwn := out.CreatorType == ActorMember &&
+		out.CreatorID == userID &&
+		out.UpdatedAt.Equal(out.CreatedAt)
+	if untouchedOwn {
+		out.Unread = false
+		return out
+	}
+	readRows, err := s.queries.ListIssueReadsForUser(ctx, db.ListIssueReadsForUserParams{
+		WorkspaceID: wsID,
+		UserID:      userID,
+		IssueIds:    []uuid.UUID{out.ID},
+	})
+	if err != nil {
+		out.Unread = false
+		return out
+	}
+	if len(readRows) == 0 {
+		out.Unread = true
+		return out
+	}
+	out.Unread = readRows[0].LastReadAt.Before(out.UpdatedAt)
+	return out
+}
+
+func autoSubscribeIssueCreate(ctx context.Context, q *db.Queries, row db.Issue, now time.Time) error {
+	var userIDs []uuid.UUID
+	add := func(id uuid.UUID) {
+		if id != uuid.Nil && !slices.Contains(userIDs, id) {
+			userIDs = append(userIDs, id)
+		}
+	}
+	if row.CreatorType == ActorMember {
+		add(row.CreatorID)
+	}
+	if row.OwnerID.Valid {
+		add(row.OwnerID.Bytes)
+	}
+	if row.AssigneeType.String == ActorMember && row.AssigneeID.Valid {
+		add(row.AssigneeID.Bytes)
+	}
+	if len(userIDs) == 0 {
+		return nil
+	}
+	if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
+		WorkspaceID: row.WorkspaceID,
+		IssueID:     row.ID,
+		UserIds:     userIDs,
+		CreatedAt:   now,
+	}); err != nil {
+		return fmt.Errorf("auto-subscribe issue actors: %w", err)
+	}
+	return nil
+}
+
+func autoSubscribeIssueUpdate(ctx context.Context, q *db.Queries, before, after db.Issue, now time.Time) error {
+	var userIDs []uuid.UUID
+	add := func(id uuid.UUID) {
+		if id != uuid.Nil && !slices.Contains(userIDs, id) {
+			userIDs = append(userIDs, id)
+		}
+	}
+	if after.OwnerID.Valid && after.OwnerID != before.OwnerID {
+		add(after.OwnerID.Bytes)
+	}
+	if after.AssigneeType.String == ActorMember && after.AssigneeID.Valid &&
+		(after.AssigneeType != before.AssigneeType || after.AssigneeID != before.AssigneeID) {
+		add(after.AssigneeID.Bytes)
+	}
+	if len(userIDs) == 0 {
+		return nil
+	}
+	if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
+		WorkspaceID: after.WorkspaceID,
+		IssueID:     after.ID,
+		UserIds:     userIDs,
+		CreatedAt:   now,
+	}); err != nil {
+		return fmt.Errorf("auto-subscribe updated issue actors: %w", err)
+	}
+	return nil
+}
+
+func (s *IssueService) notifySubscribersOnStatusChange(ctx context.Context, wsID uuid.UUID, issue Issue, beforeStatus string, actor Actor, excluded ...uuid.UUID) {
+	if s.Inbox == nil || beforeStatus == issue.StatusKey {
+		return
+	}
+	subs, err := s.queries.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
+		WorkspaceID: wsID,
+		IssueIds:    []uuid.UUID{issue.ID},
+	})
+	if err != nil || len(subs) == 0 {
+		return
+	}
+	skip := make(map[uuid.UUID]bool, len(excluded)+1)
+	if actor.Type == ActorMember && actor.ID != uuid.Nil {
+		skip[actor.ID] = true
+	}
+	for _, id := range excluded {
+		if id != uuid.Nil {
+			skip[id] = true
+		}
+	}
+	issueID := issue.ID
+	actorID := actor.ID
+	for _, sub := range subs {
+		if sub.UserID == uuid.Nil || skip[sub.UserID] {
+			continue
+		}
+		skip[sub.UserID] = true
+		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+			WorkspaceID: wsID,
+			UserID:      sub.UserID,
+			IssueID:     &issueID,
+			Kind:        "issue_status_changed",
+			Title:       fmt.Sprintf("Status changed on %s: %s", issue.Identifier, issue.Title),
+			Body:        fmt.Sprintf("%s -> %s", beforeStatus, issue.StatusKey),
+			ActorType:   actor.Type,
+			ActorID:     &actorID,
+			Details:     map[string]any{"from": beforeStatus, "to": issue.StatusKey, "status_key": issue.StatusKey},
+		})
+	}
+}
+
+func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref string, userID uuid.UUID, subscribed bool) (IssueSubscribeResult, error) {
+	if userID == uuid.Nil {
+		return IssueSubscribeResult{}, errMissingActor
+	}
+	var out IssueSubscribeResult
+	var issueID uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		issueID = issue.ID
+		ok, err := isIssueMember(ctx, q, wsID, userID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrNotMember
+		}
+		if subscribed {
+			if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
+				WorkspaceID: wsID,
+				IssueID:     issue.ID,
+				UserIds:     []uuid.UUID{userID},
+				CreatedAt:   s.now(),
+			}); err != nil {
+				return fmt.Errorf("subscribe to issue: %w", err)
+			}
+		} else {
+			if _, err := q.DeleteIssueSubscriber(ctx, db.DeleteIssueSubscriberParams{
+				WorkspaceID: wsID,
+				IssueID:     issue.ID,
+				UserID:      userID,
+			}); err != nil {
+				return fmt.Errorf("unsubscribe from issue: %w", err)
+			}
+		}
+		rows, err := q.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
+			WorkspaceID: wsID,
+			IssueIds:    []uuid.UUID{issue.ID},
+		})
+		if err != nil {
+			return fmt.Errorf("list issue subscribers: %w", err)
+		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.UserID)
+		}
+		out = IssueSubscribeResult{
+			Subscribed:    subscribed,
+			SubscriberIDs: ids,
+		}
+		return nil
+	})
+	if err == nil {
+		s.publish(wsID, Actor{Type: ActorMember, ID: userID}, EventIssueSubscriberChanged, IssueSubscriberChanged{
+			IssueID: issueID,
+			UserID:  userID,
+		})
+	}
+	return out, err
+}
+
+func (s *IssueService) MarkRead(ctx context.Context, wsID uuid.UUID, ref string, userID uuid.UUID) (IssueReadResult, error) {
+	if userID == uuid.Nil {
+		return IssueReadResult{}, errMissingActor
+	}
+	var out IssueReadResult
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		lastReadAt, err := q.UpsertIssueRead(ctx, db.UpsertIssueReadParams{
+			WorkspaceID: wsID,
+			IssueID:     issue.ID,
+			UserID:      userID,
+			Now:         s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("mark issue read: %w", err)
+		}
+		out = IssueReadResult{
+			IssueID:    issue.ID,
+			LastReadAt: lastReadAt,
+		}
+		return nil
+	})
+	if err == nil {
+		uid := userID
+		s.publishScoped(wsID, Actor{Type: ActorMember, ID: userID}, &uid, EventIssueReadChanged, out.IssueID)
+	}
+	return out, err
+}
+
+func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref string, duplicateOf *string) (Issue, error) {
+	if err := DenyChatRunPrincipal(ctx); err != nil {
+		return Issue{}, err
+	}
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return Issue{}, err
+	}
+	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && !principal.IsChiefOfStaff {
+		return Issue{}, ErrRunForbidden
+	}
+
+	var (
+		issue          Issue
+		beforeStatus   string
+		changed        bool
+		statusChanged  bool
+		cancelledRuns  []db.Run
+		cancelledInput []struct {
+			run db.Run
+			in  []db.RunInput
+		}
+	)
+
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		initial, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+
+		canonicalRef := ""
+		if duplicateOf != nil {
+			canonicalRef = strings.TrimSpace(*duplicateOf)
+		}
+		if canonicalRef == "" {
+			row, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.ID})
+			if err != nil {
+				return issueLookupError("lock issue to clear duplicate", err)
+			}
+			if !row.DuplicateOfID.Valid {
+				issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+				return err
+			}
+			prevDupID := row.DuplicateOfID.Bytes
+			updated, err := q.SetIssueDuplicate(ctx, db.SetIssueDuplicateParams{
+				WorkspaceID:   wsID,
+				ID:            row.ID,
+				DuplicateOfID: pgtype.UUID{},
+				StatusKey:     row.StatusKey,
+				Position:      row.Position,
+				UpdatedAt:     now,
+			})
+			if err != nil {
+				return fmt.Errorf("clear issue duplicate: %w", err)
+			}
+			actPayload, err := json.Marshal([]IssueActivityChange{{
+				Action:  "marked_duplicate",
+				Details: map[string]any{"duplicate_of_id": nil, "duplicate_of_identifier": nil, "previous_duplicate_of_id": prevDupID},
+			}})
+			if err != nil {
+				return err
+			}
+			if err := q.InsertIssueActivities(ctx, db.InsertIssueActivitiesParams{
+				WorkspaceID: wsID,
+				IssueIds:    []uuid.UUID{updated.ID},
+				ActorType:   actor.Type,
+				ActorID:     actor.ID,
+				Changes:     actPayload,
+				CreatedAt:   now,
+			}); err != nil {
+				return fmt.Errorf("insert duplicate clear activity: %w", err)
+			}
+			changed = true
+			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+			return err
+		}
+
+		canonicalInitial, err := LoadIssue(ctx, q, workspace, canonicalRef)
+		if errors.Is(err, ErrIssueNotFound) {
+			return ErrValidation{Field: "duplicate_of", Message: "duplicate_of must be an issue in this workspace"}
+		}
+		if err != nil {
+			return err
+		}
+		if canonicalInitial.ID == initial.ID {
+			return ErrValidation{Field: "duplicate_of", Message: "an issue cannot be a duplicate of itself"}
+		}
+
+		// Rank 2: lock "cancelled" status before Rank 5 (issues) so auto-cancel obeys canonical lock order.
+		canLockCancelled := s.lockIssueStatus(ctx, tx, wsID, "cancelled") == nil
+
+		pair := []uuid.UUID{initial.ID, canonicalInitial.ID}
+		slices.SortFunc(pair, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		for _, lockID := range pair {
+			if _, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: lockID}); err != nil {
+				return issueLookupError("lock duplicate issue pair", err)
+			}
+		}
+
+		row, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: initial.ID})
+		if err != nil {
+			return issueLookupError("read locked issue for duplicate", err)
+		}
+		canonical, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: canonicalInitial.ID})
+		if err != nil {
+			return ErrValidation{Field: "duplicate_of", Message: "duplicate_of must be an issue in this workspace"}
+		}
+
+		cycle, err := q.WouldCreateIssueDuplicateCycle(ctx, db.WouldCreateIssueDuplicateCycleParams{
+			WorkspaceID: wsID,
+			CanonicalID: canonical.ID,
+			IssueID:     row.ID,
+		})
+		if err != nil {
+			return fmt.Errorf("check issue duplicate cycle: %w", err)
+		}
+		if cycle {
+			return ErrValidation{Field: "duplicate_of", Message: "duplicate chain cannot form a cycle"}
+		}
+
+		before := row
+		beforeStatus = row.StatusKey
+		targetStatus := row.StatusKey
+		targetPos := row.Position
+
+		cat, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{
+			WorkspaceID: wsID,
+			Key:         row.StatusKey,
+		})
+		if err != nil {
+			return fmt.Errorf("read issue status category for duplicate: %w", err)
+		}
+		if cat != "done" && cat != "closed" && canLockCancelled {
+			rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
+			if err != nil {
+				return fmt.Errorf("list issue reviews for duplicate: %w", err)
+			}
+			hasPendingReview := len(rounds) > 0 && rounds[0].State == "pending"
+			if !hasPendingReview {
+				steps, stepsErr := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID, row.IssueTypeKey)
+				if stepsErr == nil {
+					if _, hasCancelled := findIssueStep(steps, "cancelled"); hasCancelled {
+						preview := row
+						preview.StatusKey = "cancelled"
+						if _, revErr := s.transitionReview(ctx, q, actor, before, preview, ReviewDelivery{}, nil); revErr == nil {
+							pos, posErr := IssuePositionAtTop(ctx, q, wsID, "cancelled")
+							if posErr != nil {
+								return posErr
+							}
+							targetStatus = "cancelled"
+							targetPos = pos
+							statusChanged = targetStatus != before.StatusKey
+						}
+					}
+				}
+			}
+		}
+
+		if statusChanged {
+			unfinished, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{
+				WorkspaceID: wsID,
+				IssueID:     pgconv.UUID(row.ID),
+			})
+			if err != nil {
+				return fmt.Errorf("lock unfinished runs on duplicate issue: %w", err)
+			}
+			for _, r := range unfinished {
+				if r.Status == "queued" {
+					saved, err := cancelRunTx(ctx, q, r, now)
+					if err != nil {
+						return err
+					}
+					inputs, err := terminalizeRunInputs(ctx, q, saved, "failed", "run_cancelled", now)
+					if err != nil {
+						return err
+					}
+					cancelledRuns = append(cancelledRuns, saved)
+					if len(inputs) > 0 {
+						cancelledInput = append(cancelledInput, struct {
+							run db.Run
+							in  []db.RunInput
+						}{run: saved, in: inputs})
+					}
+				}
+			}
+		}
+
+		updated, err := q.SetIssueDuplicate(ctx, db.SetIssueDuplicateParams{
+			WorkspaceID:   wsID,
+			ID:            row.ID,
+			DuplicateOfID: pgconv.UUID(canonical.ID),
+			StatusKey:     targetStatus,
+			Position:      targetPos,
+			UpdatedAt:     now,
+		})
+		if err != nil {
+			return fmt.Errorf("set issue duplicate: %w", err)
+		}
+
+		canonicalIdent := FormatIssueIdentifier(workspace.IssuePrefix, canonical.Number)
+		changes := []IssueActivityChange{{
+			Action: "marked_duplicate",
+			Details: map[string]any{
+				"duplicate_of_id":         canonical.ID,
+				"duplicate_of_identifier": canonicalIdent,
+			},
+		}}
+		changes = append(changes, ChangedIssueActivities(&before, updated, IssueActivityContext{})...)
+		actPayload, err := json.Marshal(changes)
+		if err != nil {
+			return fmt.Errorf("encode duplicate activity: %w", err)
+		}
+		if err := q.InsertIssueActivities(ctx, db.InsertIssueActivitiesParams{
+			WorkspaceID: wsID,
+			IssueIds:    []uuid.UUID{updated.ID},
+			ActorType:   actor.Type,
+			ActorID:     actor.ID,
+			Changes:     actPayload,
+			CreatedAt:   now,
+		}); err != nil {
+			return fmt.Errorf("insert duplicate activity: %w", err)
+		}
+		changed = true
+		issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+		return err
+	})
+	if err != nil {
+		return Issue{}, err
+	}
+	if changed {
+		s.publish(wsID, actor, EventIssueUpdated, issue)
+		s.publish(wsID, actor, EventActivityCreated, issue.ID)
+		for _, r := range cancelledRuns {
+			s.Runs.publishCancelled(actor, r)
+		}
+		for _, item := range cancelledInput {
+			for _, inp := range item.in {
+				s.Runs.publishRunInput(actor, item.run, inp, nil)
+			}
+		}
+		if statusChanged {
+			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{issue.ID})
+			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
+			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor)
+		}
+	}
+	return issue, nil
+}

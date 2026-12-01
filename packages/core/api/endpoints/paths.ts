@@ -80,3 +80,14 @@ export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIC
 export const autopilotsPath = "/api/autopilots";
 export const autopilotPath = (id: string) => `${autopilotsPath}/${encodeURIComponent(id)}`;
 export const autopilotCronPreviewPath = `${autopilotsPath}/cron-preview`;
+export const issuesBatchPath = "/api/issues/batch";
+export const issueDuplicatePath = (id: string) => `${issuePath(id)}/duplicate`;
+export const issueSubscribePath = (id: string) => `${issuePath(id)}/subscribe`;
+export const issueReadPath = (id: string) => `${issuePath(id)}/read`;
+export const issueCommentResolvePath = (issueId: string, commentId: string) =>
+  `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/resolve`;
+export const issueCommentReactionsPath = (issueId: string, commentId: string) =>
+  `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/reactions`;
+export const issueWakeupsPath = (issueId: string) => `${issuePath(issueId)}/wakeups`;
+export const chatWakeupsPath = (chatId: string) => `${chatPath(chatId)}/wakeups`;
+export const wakeupPath = (id: string) => `/api/wakeups/${encodeURIComponent(id)}`;

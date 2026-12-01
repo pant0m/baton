@@ -88,6 +88,7 @@ type Handler struct {
 	issueEnvironments *service.IssueEnvironmentService
 	docs              *service.DocService
 	issueDeliverables *service.IssueDeliverableService
+	wakeups           *service.WakeupService
 }
 
 func New(deps Deps) *Handler {
@@ -182,10 +183,11 @@ func New(deps Deps) *Handler {
 	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
 	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
+	h.wakeups = service.NewWakeupService(deps.Pool, deps.Queries, runs, deps.Now, deps.Logger)
 	if deps.WeixinHTTPClient != nil {
 		h.weixin.HTTPClient = deps.WeixinHTTPClient
 	}
-	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, logger: deps.Logger}
+	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, issues: h.issues, logger: deps.Logger}
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
 	h.runtimeProfiles = service.NewRuntimeProfileService(deps.Pool, deps.Queries, deps.Now)
 	h.runtimeProfiles.Runs = runs
@@ -198,6 +200,8 @@ func New(deps Deps) *Handler {
 	h.docs.SetEventLogger(deps.Logger)
 	h.issueDeliverables.SetPublisher(publisher)
 	h.issueDeliverables.SetEventLogger(deps.Logger)
+	h.wakeups.SetPublisher(publisher)
+	h.wakeups.SetEventLogger(deps.Logger)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
@@ -273,11 +277,18 @@ func (h *Handler) CloseAutopilots() {
 	}
 }
 
+func (h *Handler) CloseWakeups() {
+	if h.wakeups != nil {
+		h.wakeups.Close()
+	}
+}
+
 func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
 	weixinDone := h.weixin.Start(ctx)
 	autopilotsDone := h.autopilots.Start(ctx)
+	wakeupsDone := h.wakeups.Start(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -285,9 +296,11 @@ func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 		<-sweeperDone
 		<-weixinDone
 		<-autopilotsDone
+		<-wakeupsDone
 		h.CloseWebhooks()
 		h.CloseWeixin()
 		h.CloseAutopilots()
+		h.CloseWakeups()
 	}()
 	return done
 }
@@ -361,8 +374,10 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}/summons", h.listIssueSummons)
 	actor.Get("/api/issues", h.listIssues)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues", h.createIssue)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
 	actor.Get("/api/issues/{issue}/dependencies", h.listIssueDependencies)
@@ -374,8 +389,10 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/runs/{id}", h.getRun)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
+	actor.With(denyChatRunWrites).Patch("/api/issues/{issue}/comments/{id}/resolve", h.resolveComment)
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
+	h.wakeupRoutes(actor)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))
@@ -435,6 +452,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
+			scoped.Post("/api/issues/{issue}/subscribe", h.subscribeIssue)
+			scoped.Post("/api/issues/{issue}/read", h.markIssueRead)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)
 			scoped.Post("/api/issues/{issue}/pull-requests", h.linkIssuePullRequest)
 			scoped.Delete("/api/issues/{issue}/pull-requests/{prId}", h.deleteIssuePullRequest)
@@ -450,6 +469,9 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
+			scoped.Post("/api/issues/{issue}/comments/{id}/reactions", h.toggleCommentReaction)
+			scoped.Delete("/api/issues/{issue}/comments/{id}/reactions/{emoji}", h.deleteCommentReaction)
+			scoped.Delete("/api/issues/{issue}/comments/{id}/reactions", h.deleteCommentReaction)
 			writes := scoped.With(requireWorkspaceAdmin)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
 			writes.Patch("/api/workspace", h.updateWorkspace)

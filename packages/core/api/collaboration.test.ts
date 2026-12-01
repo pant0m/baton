@@ -17,6 +17,7 @@ const parsedComment = {
   id: "comment", issueId: "issue", rootId: "root", replyToId: "missing", author: { ...actor, type: "unknown" },
   body: "Note", isNote: true, mentions: [actor, { type: "issue", id: "related" }, { type: "unknown", id: "other" }], revision: 1, deleted: false,
   createdAt: time, updatedAt: time, attachments: [parsedAttachment],
+  resolvedAt: null, resolvedBy: null, reactions: [],
 };
 const issue = {
   id: "issue", number: 1, identifier: "BAT-1", title: "Issue", description: "", status_key: "todo", priority: "none",

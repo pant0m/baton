@@ -243,6 +243,18 @@ type Comment struct {
 	AuthorSquadID pgtype.UUID        `json:"author_squad_id"`
 	AuthorIsGuest bool               `json:"author_is_guest"`
 	SourceRunID   pgtype.UUID        `json:"source_run_id"`
+	ResolvedAt    pgtype.Timestamptz `json:"resolved_at"`
+	ResolvedBy    pgtype.UUID        `json:"resolved_by"`
+}
+
+type CommentReaction struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	CommentID   uuid.UUID `json:"comment_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Emoji       string    `json:"emoji"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type DaemonSetupToken struct {
@@ -350,6 +362,7 @@ type Issue struct {
 	IssueTypeKey        string      `json:"issue_type_key"`
 	CustomFields        []byte      `json:"custom_fields"`
 	OwnerID             pgtype.UUID `json:"owner_id"`
+	DuplicateOfID       pgtype.UUID `json:"duplicate_of_id"`
 }
 
 type IssueActivity struct {
@@ -466,6 +479,13 @@ type IssuePullRequest struct {
 	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
+type IssueRead struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	LastReadAt  time.Time `json:"last_read_at"`
+}
+
 type IssueReview struct {
 	ID                 uuid.UUID          `json:"id"`
 	WorkspaceID        uuid.UUID          `json:"workspace_id"`
@@ -507,6 +527,13 @@ type IssueStatus struct {
 	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+type IssueSubscriber struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type IssueSummon struct {
@@ -961,6 +988,23 @@ type VerificationCode struct {
 	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
 	InvalidatedAt pgtype.Timestamptz `json:"invalidated_at"`
 	CreatedAt     time.Time          `json:"created_at"`
+}
+
+type Wakeup struct {
+	ID            uuid.UUID   `json:"id"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+	ChatID        pgtype.UUID `json:"chat_id"`
+	AgentID       uuid.UUID   `json:"agent_id"`
+	CreatedByType string      `json:"created_by_type"`
+	CreatedByID   uuid.UUID   `json:"created_by_id"`
+	Prompt        string      `json:"prompt"`
+	FireAt        time.Time   `json:"fire_at"`
+	Status        string      `json:"status"`
+	FiredRunID    pgtype.UUID `json:"fired_run_id"`
+	FailureReason string      `json:"failure_reason"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 type Workflow struct {

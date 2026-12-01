@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { IssueHoverCard } from "../shared/issue-hover-card";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 
@@ -28,9 +29,11 @@ export function IssueDependenciesSection({ issue, statuses }: { issue: Issue; st
 
   function related(item: IssueDependencies["waitingOn"][number]) {
     return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <NavigationLink variant="title" href={paths.issue(slug, item.identifier)} className="min-w-0 wrap-anywhere">
-        <span className="font-mono text-caption text-muted">{item.identifier}</span>{" "}{item.title}
-      </NavigationLink>
+      <IssueHoverCard identifier={item.identifier} slug={slug} statuses={statuses}>
+        <NavigationLink variant="title" href={paths.issue(slug, item.identifier)} className="min-w-0 wrap-anywhere">
+          <span className="font-mono text-caption text-muted">{item.identifier}</span>{" "}{item.title}
+        </NavigationLink>
+      </IssueHoverCard>
       <Badge tone="neutral">{statusLabel(statuses.find(status => status.key === item.statusKey) ?? item.statusKey)}</Badge>
     </div>;
   }

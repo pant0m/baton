@@ -37,6 +37,7 @@ type Comment struct {
 	db.Comment
 	Mentions    []Mention
 	Attachments []db.Attachment
+	Reactions   []CommentReactionSummary
 }
 
 type CreateCommentInput struct {
@@ -113,6 +114,10 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 		if err != nil {
 			return err
 		}
+		reactionsByComment, err := listCommentReactionSummaries(ctx, q, wsID, ids)
+		if err != nil {
+			return err
+		}
 		byComment := make(map[uuid.UUID][]db.Attachment)
 		for _, attachment := range attachments {
 			id := attachment.CommentID.Bytes
@@ -125,6 +130,10 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 				return err
 			}
 			comment.Attachments = byComment[comment.ID]
+			comment.Reactions = reactionsByComment[comment.ID]
+			if comment.Reactions == nil {
+				comment.Reactions = []CommentReactionSummary{}
+			}
 			out = append(out, comment)
 		}
 		return nil
@@ -274,7 +283,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if err != nil {
 			return fmt.Errorf("create comment: %w", err)
 		}
-		out.Comment = Comment{Comment: row, Mentions: mentions}
+		out.Comment = Comment{Comment: row, Mentions: mentions, Reactions: []CommentReactionSummary{}}
 		if len(in.AttachmentIDs) != 0 {
 			if s.hooks.BindAttachments == nil {
 				return ErrValidation{Field: "attachment_ids", Message: "attachments are unavailable"}
@@ -347,6 +356,16 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
 		recipients[issue.CreatorID] = true
 	}
+	if subs, err := s.queries.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
+		WorkspaceID: wsID,
+		IssueIds:    []uuid.UUID{issue.ID},
+	}); err == nil {
+		for _, sub := range subs {
+			if sub.UserID != uuid.Nil {
+				recipients[sub.UserID] = true
+			}
+		}
+	}
 	if actor.Type == ActorMember {
 		delete(recipients, actor.ID)
 	}
@@ -382,6 +401,14 @@ func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request
 	comment.Attachments, err = listCommentAttachments(ctx, q, prior.WorkspaceID, []uuid.UUID{prior.ID})
 	if err != nil {
 		return CreateCommentResult{}, err
+	}
+	reactionsByComment, err := listCommentReactionSummaries(ctx, q, prior.WorkspaceID, []uuid.UUID{prior.ID})
+	if err != nil {
+		return CreateCommentResult{}, err
+	}
+	comment.Reactions = reactionsByComment[prior.ID]
+	if comment.Reactions == nil {
+		comment.Reactions = []CommentReactionSummary{}
 	}
 	actual := make(map[uuid.UUID]bool, len(comment.Attachments))
 	for _, a := range comment.Attachments {
@@ -468,6 +495,14 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if err != nil {
 			return err
 		}
+		reactionsByComment, err := listCommentReactionSummaries(ctx, q, wsID, []uuid.UUID{id})
+		if err != nil {
+			return err
+		}
+		current.Reactions = reactionsByComment[id]
+		if current.Reactions == nil {
+			current.Reactions = []CommentReactionSummary{}
+		}
 		if row.Body == body {
 			out = current
 			return nil
@@ -481,7 +516,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if err != nil {
 			return fmt.Errorf("edit comment: %w", err)
 		}
-		out = Comment{Comment: row, Mentions: mentions, Attachments: current.Attachments}
+		out = Comment{Comment: row, Mentions: mentions, Attachments: current.Attachments, Reactions: current.Reactions}
 		changed = true
 		return nil
 	})
@@ -534,6 +569,9 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 			}
 		}
 		deleted = CommentDeletion{ID: row.ID, IssueID: row.IssueID}
+		if err := q.DeleteCommentReactionsByComment(ctx, db.DeleteCommentReactionsByCommentParams{WorkspaceID: wsID, CommentID: row.ID}); err != nil {
+			return fmt.Errorf("delete comment reactions: %w", err)
+		}
 		replies := db.CommentHasRepliesParams{WorkspaceID: wsID, IssueID: root.IssueID, RootID: pgconv.UUID(root.ID)}
 		if row.ID == root.ID {
 			hasReplies, err := q.CommentHasReplies(ctx, replies)
@@ -562,6 +600,9 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 			if !hasReplies {
 				removedRoot = true
 				rootID = root.ID
+				if err := q.DeleteCommentReactionsByComment(ctx, db.DeleteCommentReactionsByCommentParams{WorkspaceID: wsID, CommentID: root.ID}); err != nil {
+					return fmt.Errorf("delete comment placeholder reactions: %w", err)
+				}
 				if err := q.DeleteComment(ctx, db.DeleteCommentParams{WorkspaceID: wsID, ID: root.ID}); err != nil {
 					return fmt.Errorf("delete comment placeholder: %w", err)
 				}
@@ -649,7 +690,11 @@ func validateCommentBody(body string) (string, error) {
 }
 
 func (s *IssueService) deleteComments(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {
-	err := s.queries.WithTx(tx).DeleteIssueComments(ctx, db.DeleteIssueCommentsParams{WorkspaceID: wsID, IssueID: issueID})
+	q := s.queries.WithTx(tx)
+	if err := q.DeleteCommentReactionsByIssue(ctx, db.DeleteCommentReactionsByIssueParams{WorkspaceID: wsID, IssueID: issueID}); err != nil {
+		return fmt.Errorf("delete issue comment reactions: %w", err)
+	}
+	err := q.DeleteIssueComments(ctx, db.DeleteIssueCommentsParams{WorkspaceID: wsID, IssueID: issueID})
 	if err != nil {
 		return fmt.Errorf("delete issue comments: %w", err)
 	}

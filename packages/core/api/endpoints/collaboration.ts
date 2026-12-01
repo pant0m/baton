@@ -2,7 +2,8 @@ import { z } from "zod";
 import { ActivityListSchema } from "../../activities/schema";
 import { IssueAttachmentListSchema } from "../../attachments/schema";
 import { upload } from "../../attachments/upload";
-import { CommentSchema, CommentListSchema, CreateCommentResponseSchema } from "../../comments/schema";
+import { CommentSchema, CommentListSchema, CommentReactionsResponseSchema, CreateCommentResponseSchema } from "../../comments/schema";
+import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import {
   ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
@@ -13,7 +14,10 @@ import { SquadActiveGraphSchema } from "../../issues/dag-schema";
 import { IssueDetailSchema, issueBody } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
-import { issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath } from "./paths";
+import {
+  issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath,
+  issueCommentResolvePath, issueCommentReactionsPath, chatWakeupsPath,
+} from "./paths";
 
 /** Squads, chats, issues published from chats, comments, activities, and attachments. */
 export function collaborationEndpoints({ request, baseUrl, options, requestHeaders }: RequestContext) {
@@ -158,6 +162,34 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     deleteComment(id) {
       return request(() => commentPath(id), { method: "DELETE" });
+    },
+    resolveComment(issueId, commentId, resolved, scope = {}) {
+      return request(
+        () => issueCommentResolvePath(issueId, commentId),
+        { ...scope, method: "PATCH", body: { resolved } },
+        (data) => CommentSchema.parse(data),
+      );
+    },
+    toggleCommentReaction(issueId, commentId, emoji, scope = {}) {
+      return request(
+        () => issueCommentReactionsPath(issueId, commentId),
+        { ...scope, method: "POST", body: { emoji } },
+        (data) => CommentReactionsResponseSchema.parse(data),
+      );
+    },
+    listChatWakeups(chatId, scope = {}) {
+      return request(
+        () => chatWakeupsPath(chatId),
+        scope,
+        (data) => WakeupListSchema.parse(data),
+      );
+    },
+    createChatWakeup(chatId, input, scope = {}) {
+      return request(
+        () => chatWakeupsPath(chatId),
+        { ...scope, method: "POST", body: createChatWakeupBody(input) },
+        (data) => parseWakeupResponse(data),
+      );
     },
     listActivities(issueId, scope = {}) {
       return request(() => `${issuePath(issueId)}/activities`, scope, (data, headers) => ({

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient, type QueryFilters } from
 import type { ApiClient } from "../api/client";
 import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
-import type { CreateIssueInput, Issue, UpdateIssueInput } from "./schema";
+import type { BatchIssuesInput, CreateIssueInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
 import type { CreateIssueSummonInput } from "./summons-schema";
 
 export { useMoveIssueMutation } from "./move";
@@ -144,6 +144,86 @@ export function useSummonIssueMutation(api: ApiClient, wsId: string) {
           : []),
         client.invalidateQueries({ queryKey: workPrefixes.chats(wsId) }),
       ]);
+    },
+  });
+}
+
+export function useBatchIssuesMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: BatchIssuesInput) => api.batchIssues(input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issues(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issue(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueChildren(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.projects(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.project(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.pins(wsId), exact: true }),
+      ]);
+    },
+  });
+}
+
+export function useMarkIssueDuplicateMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, duplicateOf }: { id: string; duplicateOf: string | null }) =>
+      api.markIssueDuplicate(id, duplicateOf, { workspaceId: wsId }),
+    onMutate: ({ id }) => cachedIssue(client, wsId, id),
+    onSuccess: async (issue, { id }, before) => {
+      writeIssue(client, wsId, issue, id);
+      await Promise.all([
+        before ? refreshIssueChange(client, wsId, { before, after: issue }) : refreshUpdateWithoutBaseline(client, wsId, id, issue),
+        client.invalidateQueries({ queryKey: workKeys.activities(wsId, issue.id), exact: true }),
+      ]);
+    },
+  });
+}
+
+export function useSetIssueSubscribedMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, subscribed }: { id: string; subscribed: boolean }) =>
+      api.setIssueSubscribed(id, subscribed, { workspaceId: wsId }),
+    onSuccess: async ({ subscribed, subscriberIds }, { id }) => {
+      const current = cachedIssue(client, wsId, id);
+      const refs = new Set([id, ...(current ? issueRefs(current) : [])]);
+      for (const ref of refs) {
+        client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
+          prev ? { ...prev, subscribed, subscriberIds } : prev);
+      }
+      await Promise.all([
+        ...Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
+        client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+      ]);
+    },
+  });
+}
+
+export function useMarkIssueReadMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.markIssueRead(id, { workspaceId: wsId }),
+    onSuccess: async ({ issueId }, id) => {
+      const current = cachedIssue(client, wsId, issueId || id);
+      const refs = new Set([id, issueId, ...(current ? issueRefs(current) : [])].filter(Boolean));
+      for (const ref of refs) {
+        client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
+          prev ? { ...prev, unread: false } : prev);
+      }
+      for (const { key, data } of issueLists(client, wsId)) {
+        if (data.pages.some(page => page.issues.some(item => (refs.has(item.id) || refs.has(item.identifier)) && item.unread))) {
+          client.setQueryData(key, {
+            ...data,
+            pages: data.pages.map(page => ({
+              ...page,
+              issues: page.issues.map(item =>
+                refs.has(item.id) || refs.has(item.identifier) ? { ...item, unread: false } : item),
+            })),
+          });
+        }
+      }
     },
   });
 }

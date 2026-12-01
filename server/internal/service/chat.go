@@ -1040,6 +1040,9 @@ func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) erro
 		if err := q.DeleteChatSummons(ctx, db.DeleteChatSummonsParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
 		}
+		if err := q.DeleteWakeupsByChat(ctx, db.DeleteWakeupsByChatParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return err
+		}
 		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id})
 	})
 	if err != nil {

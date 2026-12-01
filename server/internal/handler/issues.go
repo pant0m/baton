@@ -20,31 +20,36 @@ import (
 )
 
 type issueResponse struct {
-	ID                  uuid.UUID              `json:"id"`
-	Number              int32                  `json:"number"`
-	Identifier          string                 `json:"identifier"`
-	Title               string                 `json:"title"`
-	Description         string                 `json:"description"`
-	StatusKey           string                 `json:"status_key"`
-	Priority            string                 `json:"priority"`
-	Assignee            *projectPerson         `json:"assignee"`
-	Creator             projectPerson          `json:"creator"`
-	ProjectID           *uuid.UUID             `json:"project_id"`
-	ParentID            *uuid.UUID             `json:"parent_id"`
-	StartDate           *string                `json:"start_date"`
-	DueDate             *string                `json:"due_date"`
-	Position            float64                `json:"position"`
-	Revision            int32                  `json:"revision"`
-	CreatedAt           time.Time              `json:"created_at"`
-	UpdatedAt           time.Time              `json:"updated_at"`
-	SubIssueCount       int64                  `json:"sub_issue_count"`
-	SubIssueDoneCount   int64                  `json:"sub_issue_done_count"`
-	WaitingCount        int64                  `json:"waiting_count"`
-	HasCancelledBlocker bool                   `json:"has_cancelled_blocker"`
-	Labels              []labelSummaryResponse `json:"labels"`
-	IssueTypeKey        string                 `json:"issue_type_key,omitempty"`
-	CustomFields        map[string]string      `json:"custom_fields,omitempty"`
-	OwnerID             *uuid.UUID             `json:"owner_id,omitempty"`
+	ID                    uuid.UUID              `json:"id"`
+	Number                int32                  `json:"number"`
+	Identifier            string                 `json:"identifier"`
+	Title                 string                 `json:"title"`
+	Description           string                 `json:"description"`
+	StatusKey             string                 `json:"status_key"`
+	Priority              string                 `json:"priority"`
+	Assignee              *projectPerson         `json:"assignee"`
+	Creator               projectPerson          `json:"creator"`
+	ProjectID             *uuid.UUID             `json:"project_id"`
+	ParentID              *uuid.UUID             `json:"parent_id"`
+	StartDate             *string                `json:"start_date"`
+	DueDate               *string                `json:"due_date"`
+	DuplicateOfID         *uuid.UUID             `json:"duplicate_of_id"`
+	DuplicateOfIdentifier *string                `json:"duplicate_of_identifier"`
+	Unread                bool                   `json:"unread"`
+	Subscribed            bool                   `json:"subscribed"`
+	SubscriberIDs         []uuid.UUID            `json:"subscriber_ids"`
+	Position              float64                `json:"position"`
+	Revision              int32                  `json:"revision"`
+	CreatedAt             time.Time              `json:"created_at"`
+	UpdatedAt             time.Time              `json:"updated_at"`
+	SubIssueCount         int64                  `json:"sub_issue_count"`
+	SubIssueDoneCount     int64                  `json:"sub_issue_done_count"`
+	WaitingCount          int64                  `json:"waiting_count"`
+	HasCancelledBlocker   bool                   `json:"has_cancelled_blocker"`
+	Labels                []labelSummaryResponse `json:"labels"`
+	IssueTypeKey          string                 `json:"issue_type_key,omitempty"`
+	CustomFields          map[string]string      `json:"custom_fields,omitempty"`
+	OwnerID               *uuid.UUID             `json:"owner_id,omitempty"`
 }
 
 type issueDetailResponse struct {
@@ -63,12 +68,22 @@ func toIssueDetailResponse(row service.Issue) issueDetailResponse {
 }
 
 func toIssueResponse(row service.Issue) issueResponse {
+	subscriberIDs := row.SubscriberIDs
+	if subscriberIDs == nil {
+		subscriberIDs = []uuid.UUID{}
+	}
+	dupID := row.DuplicateOfID
+	if dupID == nil {
+		dupID = pgconv.PtrUUID(row.Issue.DuplicateOfID)
+	}
 	out := issueResponse{
 		ID: row.ID, Number: row.Number, Identifier: row.Identifier, Title: row.Title, Description: row.Description,
 		StatusKey: row.StatusKey, Priority: row.Priority, Creator: projectPerson{Type: row.CreatorType, ID: row.CreatorID},
 		ProjectID: pgconv.PtrUUID(row.ProjectID), ParentID: pgconv.PtrUUID(row.ParentID),
-		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate), Position: row.Position,
-		Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate),
+		DuplicateOfID: dupID, DuplicateOfIdentifier: row.DuplicateOfIdentifier,
+		Unread: row.Unread, Subscribed: row.Subscribed, SubscriberIDs: subscriberIDs,
+		Position: row.Position, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
 		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker,
 		Labels: toLabelSummaryResponses(row.Labels),
@@ -160,9 +175,9 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		case "parent_id":
 			in.ParentID, ok = readIssueUUID(w, field, raw)
 		case "start_date":
-			in.StartDate, ok = readProjectDate(w, field, raw)
+			in.StartDate, ok = readIssueDate(w, field, raw)
 		case "due_date":
-			in.DueDate, ok = readProjectDate(w, field, raw)
+			in.DueDate, ok = readIssueDate(w, field, raw)
 		case "issue_type_key":
 			in.IssueTypeKey, ok = readIssueValue[string](w, field, raw)
 		case "custom_fields":
@@ -231,6 +246,24 @@ func readIssueUUID(w http.ResponseWriter, field string, raw json.RawMessage) (*p
 	}
 	value := pgconv.UUIDPtr(id)
 	return &value, true
+}
+
+func readIssueDate(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.Date, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var value *string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		if value == nil || strings.TrimSpace(*value) == "" {
+			return &pgtype.Date{}, true
+		}
+		parsed, err := time.Parse(time.DateOnly, *value)
+		if err == nil && parsed.Year() > 0 && parsed.Format(time.DateOnly) == *value {
+			return &pgtype.Date{Time: parsed, Valid: true}, true
+		}
+	}
+	writeValidationError(w, field, "expected a YYYY-MM-DD date or null")
+	return nil, false
 }
 
 func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInput, bool) {
@@ -576,6 +609,86 @@ func (h *Handler) reportIssueCIStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) subscribeIssue(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		Subscribed *bool `json:"subscribed"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	if data.Subscribed == nil {
+		writeValidationError(w, "subscribed", "subscribed is required")
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	res, err := h.issues.SetSubscribed(r.Context(), ws.ID, chi.URLParam(r, "issue"), member.UserID, *data.Subscribed)
+	if err != nil {
+		h.writeIssueError(w, "subscribe issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) markIssueRead(w http.ResponseWriter, r *http.Request) {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	res, err := h.issues.MarkRead(r.Context(), ws.ID, chi.URLParam(r, "issue"), member.UserID)
+	if err != nil {
+		h.writeIssueError(w, "mark issue read", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) markIssueDuplicate(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !h.readCollaborationJSON(w, r, &fields, 16<<10) {
+		return
+	}
+	raw, present := fields["duplicate_of"]
+	if !present || len(fields) != 1 {
+		for k := range fields {
+			if k != "duplicate_of" {
+				writeValidationError(w, k, "unknown duplicate field")
+				return
+			}
+		}
+		writeValidationError(w, "duplicate_of", "duplicate_of is required")
+		return
+	}
+	var duplicateOf *string
+	if err := json.Unmarshal(raw, &duplicateOf); err != nil {
+		writeValidationError(w, "duplicate_of", "expected an issue identifier, UUID, or null")
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	issue, err := h.issues.MarkDuplicate(r.Context(), ws.ID, chi.URLParam(r, "issue"), duplicateOf)
+	if err != nil {
+		h.writeIssueError(w, "mark issue duplicate", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
+}
+
+func (h *Handler) batchIssues(w http.ResponseWriter, r *http.Request) {
+	var in service.BatchIssuesInput
+	if !h.readCollaborationJSON(w, r, &in, 256<<10) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "batch issues", err)
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	_, role := actorUserAndRole(r.Context(), member)
+	res, err := h.issues.Batch(r.Context(), ws.ID, actor, role, in)
+	if err != nil {
+		h.writeIssueError(w, "batch issues", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err error) {

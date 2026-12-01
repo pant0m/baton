@@ -1,10 +1,12 @@
 export {
   ISSUE_DATE_WINDOWS, IssueDateWindowSchema, IssueSchema, IssueDetailSchema, IssueListSchema, IssueChildrenSchema,
-  MovedIssueSchema, issueDateWindowMs, normalizeIssueFilters, issueListParams, issueListPath,
+  MovedIssueSchema, BatchSkippedIssueSchema, BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
+  batchIssuesBody, issueDateWindowMs, normalizeIssueFilters, issueListParams, issueListPath,
 } from "./schema";
 export type {
   Issue, IssueDetail, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
   ReviewDeliveryInput, IssueDateWindow, IssueListFilters, ListIssuesInput,
+  BatchSkippedIssue, BatchIssuesResult, BatchIssuesInput, IssueSubscriptionResult, IssueReadResult,
 } from "./schema";
 export { matchesIssue } from "./cache";
 export * from "./queries";
@@ -21,4 +23,5 @@ export * from "./handoff-swimlane";
 export * from "./summons-schema";
 export * from "./environments";
 export * from "./deliverables";
+export * from "./wakeups";
 export type { IssueDependencies } from "./dependencies-schema";

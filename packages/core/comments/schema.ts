@@ -5,6 +5,23 @@ import { RunInputSchema, RunSummarySchema, type RunInput, type RunSummary } from
 
 const mentionSchema = z.object({ type: withUnknown(["member", "agent", "squad", "issue"]), id: z.string() });
 
+export const CommentReactionSummarySchema = z.object({
+  emoji: z.string(),
+  count: z.number().int().nonnegative(),
+  user_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+  reacted_by_me: z.boolean().optional().default(false),
+}).transform(({ user_ids, reacted_by_me, ...reaction }) => ({
+  ...reaction,
+  userIds: user_ids,
+  reactedByMe: reacted_by_me,
+}));
+export type CommentReactionSummary = z.infer<typeof CommentReactionSummarySchema>;
+
+export const CommentReactionsResponseSchema = z.object({
+  reactions: z.array(CommentReactionSummarySchema).nullish().transform(items => items ?? []),
+});
+export type CommentReactionsResponse = z.infer<typeof CommentReactionsResponseSchema>;
+
 export const CommentSchema = z.object({
   id: z.string(),
   issue_id: z.string(),
@@ -19,9 +36,12 @@ export const CommentSchema = z.object({
   created_at: timestamp,
   updated_at: timestamp,
   attachments: z.array(AttachmentSchema).default([]),
-}).transform(({ issue_id, root_id, reply_to_id, is_note, created_at, updated_at, ...comment }) => ({
+  resolved_at: timestamp.nullish().transform(value => value ?? null),
+  resolved_by: z.string().nullish().transform(value => value ?? null),
+  reactions: z.array(CommentReactionSummarySchema).nullish().transform(items => items ?? []),
+}).transform(({ issue_id, root_id, reply_to_id, is_note, created_at, updated_at, resolved_at, resolved_by, ...comment }) => ({
   ...comment, issueId: issue_id, rootId: root_id, replyToId: reply_to_id, isNote: is_note,
-  createdAt: created_at, updatedAt: updated_at,
+  createdAt: created_at, updatedAt: updated_at, resolvedAt: resolved_at, resolvedBy: resolved_by,
 }));
 
 export const CommentListSchema = z.object({ comments: z.array(CommentSchema) });

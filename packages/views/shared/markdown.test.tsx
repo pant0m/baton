@@ -217,3 +217,32 @@ lines](mention://issue/${id})`,
     expect(text.closest("a, .rounded-control")).toBeNull();
   }
 });
+
+test("renders fenced mermaid and html blocks via rich-media renderers while keeping other code blocks plain", () => {
+  const source = [
+    "```mermaid",
+    "flowchart TD",
+    "  Planner[Planner Agent] --> Reviewer{Pass Gate?}",
+    "```",
+    "",
+    "```html",
+    '<base href="https://evil.test/"><div class="demo">Interactive Card</div>',
+    "```",
+    "",
+    "```ts",
+    "export const version = 3;",
+    "```",
+  ].join("\n");
+
+  const { container } = render(<Markdown slug="acme" members={[]} source={source} />);
+
+  expect(container.querySelector("[data-rich-media='mermaid'] svg[role='img']")).not.toBeNull();
+  expect(screen.getByText("Planner Agent")).toBeTruthy();
+
+  const iframe = screen.getByTitle(t("richMediaSandboxTitle"));
+  expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(iframe.getAttribute("srcdoc")).not.toContain("evil.test");
+
+  expect(container.querySelector("pre code")?.textContent).toBe("export const version = 3;\n");
+});

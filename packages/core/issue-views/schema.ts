@@ -29,11 +29,13 @@ export const SavedIssueViewFiltersSchema = z.object({
   hidden_columns: z.array(z.string()).default([]),
 });
 
+export const IssueViewLayoutSchema = z.enum(["board", "swimlane", "list", "gantt"]);
+
 export const SavedIssueViewSchema = z.object({
   id: z.string(),
   name: z.string(),
   project_id: z.string().nullable().default(null),
-  layout: z.enum(["board", "swimlane", "list"]).catch("board"),
+  layout: IssueViewLayoutSchema.catch("board"),
   filters: SavedIssueViewFiltersSchema,
   unavailable_filters: z.array(z.string()).default([]),
   shared: z.boolean(),

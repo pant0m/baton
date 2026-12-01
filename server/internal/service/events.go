@@ -57,6 +57,10 @@ const (
 	EventDocDeleted              = "doc:deleted"
 	EventDocCommentChanged       = "doc_comment:changed"
 	EventIssueDeliverableChanged = "issue_deliverable:changed"
+	EventCommentReactionChanged  = "comment_reaction:changed"
+	EventWakeupChanged           = "wakeup:changed"
+	EventIssueSubscriberChanged  = "issue_subscriber:changed"
+	EventIssueReadChanged        = "issue_read:changed"
 )
 
 type DocCommentChanged struct {
@@ -67,6 +71,22 @@ type DocCommentChanged struct {
 type IssueDeliverableChanged struct {
 	ID      uuid.UUID `json:"id"`
 	IssueID uuid.UUID `json:"issue_id"`
+}
+
+type CommentReactionChanged struct {
+	IssueID   uuid.UUID `json:"issue_id"`
+	CommentID uuid.UUID `json:"comment_id"`
+}
+
+type WakeupChanged struct {
+	ID      uuid.UUID  `json:"id"`
+	IssueID *uuid.UUID `json:"issue_id"`
+	ChatID  *uuid.UUID `json:"chat_id"`
+}
+
+type IssueSubscriberChanged struct {
+	IssueID uuid.UUID `json:"issue_id"`
+	UserID  uuid.UUID `json:"user_id"`
 }
 
 type CommentDeletion struct {
@@ -179,6 +199,9 @@ func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids
 		return nil, err
 	}
 	if err := attachIssueLabels(ctx, q, wsID, out); err != nil {
+		return nil, err
+	}
+	if err := attachIssueTriageMeta(context.Background(), q, wsID, workspace.IssuePrefix, out); err != nil {
 		return nil, err
 	}
 	return out, nil

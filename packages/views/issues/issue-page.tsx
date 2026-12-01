@@ -3,11 +3,11 @@
 import {
   ApiError, issueQueryOptions, membersQueryOptions,
   paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
-  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useUpdateIssueMutation,
+  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useMarkIssueReadMutation, useUpdateIssueMutation,
   adoptIssueText, invalidateIssueActivities, primeIssueDetail,
   type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../shared/actor-options";
@@ -141,6 +141,15 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     </header>
     <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_18.5rem] @4xl:grid-rows-[auto_1fr]">
       <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 shadow-(--shadow-card) sm:p-6">
+        {issue.duplicateOfId && (
+          <div className="flex flex-wrap items-center gap-2 rounded-control border border-warning-ink/30 bg-warning-surface/70 px-3 py-2 text-caption">
+            <Badge tone="warning">
+              {t("issueDuplicateBanner", {
+                identifier: issue.duplicateOfIdentifier ?? issue.duplicateOfId,
+              })}
+            </Badge>
+          </div>
+        )}
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
           <p className="text-caption text-muted wrap-anywhere">{t("issueCreatedBy", {
@@ -178,6 +187,16 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   const query = useQuery({ ...issueQueryOptions(api, id, issue), enabled: !deleting });
   const details = query.data;
   const notFound = query.error instanceof ApiError && query.error.status === 404;
+  const markRead = useMarkIssueReadMutation(api, id);
+  const markedReadRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!details || deleting || !details.unread) return;
+    if (markedReadRef.current === details.id) return;
+    if (typeof (api as { markIssueRead?: unknown }).markIssueRead !== "function") return;
+    markedReadRef.current = details.id;
+    markRead.mutate(details.id);
+  }, [api, deleting, details, markRead]);
 
   useEffect(() => {
     if (!details || deleting || details.identifier === issue) return;
