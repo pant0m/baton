@@ -340,20 +340,38 @@ func TestV080GitPluginRoutesRunCompareAndChatBundleHTTP(t *testing.T) {
 	issueField(t, prevFields, "mcp_count", "1")
 	issueField(t, prevFields, "skill_count", "1")
 
-	// 3) Install without trust_mcp -> 400 validation on trust_mcp.
-	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git", `{"url":"https://github.com/org/plug","trust_mcp":false}`)
+	// 3) Install without expected_commit_sha -> 400 validation; install with SHA but trust_mcp=false -> 400 validation on trust_mcp.
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git", `{"url":"https://github.com/org/plug","trust_mcp":true}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "expected_commit_sha")
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git",
+		fmt.Sprintf(`{"url":"https://github.com/org/plug","trust_mcp":false,"expected_commit_sha":%q}`, commitSHA))
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "trust_mcp")
 
-	// 4) Install with trust_mcp -> 201 Created, then sync -> 200 OK.
-	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git", `{"url":"https://github.com/org/plug","trust_mcp":true}`)
+	// 4) Install with mismatched expected_commit_sha -> 400 validation on expected_commit_sha.
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git",
+		`{"url":"https://github.com/org/plug","trust_mcp":true,"expected_commit_sha":"0000000000000000000000000000000000000000"}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "expected_commit_sha")
+
+	// 4b) Install with matching expected_commit_sha & trust_mcp -> 201 Created, then sync -> 200 OK.
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/install-git",
+		fmt.Sprintf(`{"url":"https://github.com/org/plug","trust_mcp":true,"expected_commit_sha":%q}`, commitSHA))
 	plugFields := projectFields(t, resp, body, http.StatusCreated)
 	plugID := fieldID(t, plugFields["id"])
 	issueField(t, plugFields, "source_kind", `"git"`)
+	issueField(t, plugFields, "source_ref", `"main"`)
 	issueField(t, plugFields, "source_commit_sha", fmt.Sprintf("%q", commitSHA))
 
 	commitSHA = "fedcba0987654321fedcba0987654321fedcba09"
-	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/"+plugID+"/sync-git", `{"trust_mcp":true}`)
+	// Sync with stale expected_commit_sha -> 400 validation on expected_commit_sha.
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/"+plugID+"/sync-git",
+		`{"trust_mcp":true,"expected_commit_sha":"1234567890abcdef1234567890abcdef12345678"}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "expected_commit_sha")
+
+	// Sync with matching expected_commit_sha -> 200 OK.
+	resp, body = workspaceResourceRequest(t, ownerClient, server, ws, csrf, "POST", "/api/plugins/"+plugID+"/sync-git",
+		fmt.Sprintf(`{"trust_mcp":true,"expected_commit_sha":%q}`, commitSHA))
 	syncedFields := projectFields(t, resp, body, http.StatusOK)
+	issueField(t, syncedFields, "source_ref", `"main"`)
 	issueField(t, syncedFields, "source_commit_sha", fmt.Sprintf("%q", commitSHA))
 
 	// 5) Chat synthesis + atomic issue bundle + Run compare (including private-chat cross-user denial).

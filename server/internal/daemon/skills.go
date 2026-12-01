@@ -213,6 +213,13 @@ func nonEmptyJSONObject(raw json.RawMessage) (string, bool) {
 	return string(trimmed), true
 }
 
+func stagedFileMode(content string) os.FileMode {
+	if strings.HasPrefix(content, "#!") {
+		return 0700
+	}
+	return 0600
+}
+
 func contentHash12(namespace, slug string, files map[string]string) string {
 	h := sha256.New()
 	writeField := func(s string) {
@@ -231,6 +238,9 @@ func contentHash12(namespace, slug string, files map[string]string) string {
 	for _, k := range keys {
 		writeField(k)
 		writeField(files[k])
+		if stagedFileMode(files[k]) == 0700 {
+			writeField("mode:0700")
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
@@ -295,7 +305,7 @@ func stageContentAddressedDir(ctx context.Context, staging *os.Root, hashDir, sl
 			tmpRoot.Close()
 			return "", err
 		}
-		f, err := tmpRoot.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, err := tmpRoot.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, stagedFileMode(files[rel]))
 		if err != nil {
 			tmpRoot.Close()
 			return "", err

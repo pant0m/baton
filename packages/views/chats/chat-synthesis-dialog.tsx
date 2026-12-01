@@ -42,7 +42,19 @@ interface SubtaskDraft {
   key: string;
   title: string;
   description: string;
-  dependsOnIndex: number | null;
+  dependsOnIndices: number[];
+}
+
+function normalizeDependsOnIndices(indices: readonly number[], maxExclusive: number): number[] {
+  const seen = new Set<number>();
+  const normalized: number[] = [];
+  for (const dep of indices) {
+    if (Number.isInteger(dep) && dep >= 0 && dep < maxExclusive && !seen.has(dep)) {
+      seen.add(dep);
+      normalized.push(dep);
+    }
+  }
+  return normalized.sort((a, b) => a - b);
 }
 
 const PRIORITY_OPTIONS: readonly { value: SelectablePriority; labelKey: "issuePriorityNone" | "issuePriorityUrgent" | "issuePriorityHigh" | "issuePriorityMedium" | "issuePriorityLow" }[] = [
@@ -116,15 +128,12 @@ export function ChatSynthesisDialog({
     setAcceptanceCriteria(draft.acceptanceCriteria);
     setTitleError(undefined);
     setSubtasks(
-      draft.suggestedSubtasks.map((sub, index) => {
-        const validPred = sub.dependsOnIndices.find(dep => dep >= 0 && dep < index);
-        return {
-          key: createSubtaskKey(),
-          title: sub.title,
-          description: sub.description,
-          dependsOnIndex: validPred !== undefined ? validPred : null,
-        };
-      }),
+      draft.suggestedSubtasks.map((sub, index) => ({
+        key: createSubtaskKey(),
+        title: sub.title,
+        description: sub.description,
+        dependsOnIndices: normalizeDependsOnIndices(sub.dependsOnIndices, index),
+      })),
     );
   }
 
@@ -159,7 +168,7 @@ export function ChatSynthesisDialog({
   function addSubtask() {
     setSubtasks(prev => [
       ...prev,
-      { key: createSubtaskKey(), title: "", description: "", dependsOnIndex: null },
+      { key: createSubtaskKey(), title: "", description: "", dependsOnIndices: [] },
     ]);
   }
 
@@ -167,15 +176,32 @@ export function ChatSynthesisDialog({
     setSubtasks(prev => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
   }
 
-  function removeSubtask(index: number) {
+  function toggleSubtaskDependency(subtaskIndex: number, depIndex: number) {
+    if (depIndex < 0 || depIndex >= subtaskIndex) return;
+    setSubtasks(prev =>
+      prev.map((item, idx) => {
+        if (idx !== subtaskIndex) return item;
+        const exists = item.dependsOnIndices.includes(depIndex);
+        const nextDeps = exists
+          ? item.dependsOnIndices.filter(dep => dep !== depIndex)
+          : [...item.dependsOnIndices, depIndex];
+        return { ...item, dependsOnIndices: normalizeDependsOnIndices(nextDeps, subtaskIndex) };
+      }),
+    );
+  }
+
+  function removeSubtask(removedIndex: number) {
     setSubtasks(prev =>
       prev
-        .filter((_, idx) => idx !== index)
-        .map(item => {
-          if (item.dependsOnIndex === null) return item;
-          if (item.dependsOnIndex === index) return { ...item, dependsOnIndex: null };
-          if (item.dependsOnIndex > index) return { ...item, dependsOnIndex: item.dependsOnIndex - 1 };
-          return item;
+        .filter((_, idx) => idx !== removedIndex)
+        .map((item, nextIndex) => {
+          const remapped = item.dependsOnIndices
+            .filter(dep => dep !== removedIndex)
+            .map(dep => (dep > removedIndex ? dep - 1 : dep));
+          return {
+            ...item,
+            dependsOnIndices: normalizeDependsOnIndices(remapped, nextIndex),
+          };
         }),
     );
   }
@@ -205,12 +231,17 @@ export function ChatSynthesisDialog({
       }
     });
 
-    const payloadSubtasks: PublishChatIssueBundleSubtaskInput[] = kept.map(({ item }) => {
-      const mappedDep = item.dependsOnIndex !== null ? indexMap.get(item.dependsOnIndex) : undefined;
+    const payloadSubtasks: PublishChatIssueBundleSubtaskInput[] = kept.map(({ item }, keptIdx) => {
+      const mappedDeps = normalizeDependsOnIndices(
+        item.dependsOnIndices
+          .map(dep => indexMap.get(dep))
+          .filter((dep): dep is number => dep !== undefined),
+        keptIdx,
+      );
       return {
         title: item.title.trim(),
         ...(item.description.trim() ? { description: item.description.trim() } : {}),
-        ...(mappedDep !== undefined ? { dependsOnIndices: [mappedDep] } : {}),
+        ...(mappedDeps.length > 0 ? { dependsOnIndices: mappedDeps } : {}),
       };
     });
 
@@ -467,23 +498,6 @@ export function ChatSynthesisDialog({
                             value={subtask.title}
                             onChange={event => updateSubtask(index, { title: event.currentTarget.value })}
                           />
-                          <Select
-                            aria-label={t("chatSynthesisSubtaskDepLabel", { index: index + 1 })}
-                            className="w-auto min-w-36"
-                            disabled={busy || index === 0}
-                            value={subtask.dependsOnIndex === null ? "" : String(subtask.dependsOnIndex)}
-                            onChange={event => {
-                              const raw = event.currentTarget.value;
-                              updateSubtask(index, { dependsOnIndex: raw === "" ? null : Number(raw) });
-                            }}
-                          >
-                            <option value="">{t("chatSynthesisSubtaskDepNone")}</option>
-                            {subtasks.slice(0, index).map((_, prevIndex) => (
-                              <option key={prevIndex} value={String(prevIndex)}>
-                                {t("chatSynthesisSubtaskDepOption", { index: prevIndex + 1 })}
-                              </option>
-                            ))}
-                          </Select>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -501,6 +515,41 @@ export function ChatSynthesisDialog({
                           value={subtask.description}
                           onChange={event => updateSubtask(index, { description: event.currentTarget.value })}
                         />
+                        {index > 0 && (
+                          <div
+                            role="group"
+                            aria-label={t("chatSynthesisSubtaskDepLabel", { index: index + 1 })}
+                            className="flex flex-wrap items-center gap-1.5"
+                          >
+                            <span className="text-dense font-medium text-muted">
+                              {t("chatSynthesisSubtaskDepLabel", { index: index + 1 })}
+                            </span>
+                            {subtasks.slice(0, index).map((prevSubtask, prevIndex) => {
+                              const checked = subtask.dependsOnIndices.includes(prevIndex);
+                              return (
+                                <label
+                                  key={prevSubtask.key}
+                                  title={prevSubtask.title.trim() || undefined}
+                                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control border px-2 py-0.5 text-dense transition-colors ${
+                                    checked
+                                      ? "border-action/50 bg-info-surface/60 text-ink"
+                                      : "border-divider bg-surface text-muted hover:text-ink"
+                                  }`}
+                                >
+                                  <Checkbox
+                                    checked={checked}
+                                    disabled={busy}
+                                    onChange={() => toggleSubtaskDependency(index, prevIndex)}
+                                  />
+                                  <span>{t("chatSynthesisSubtaskDepOption", { index: prevIndex + 1 })}</span>
+                                </label>
+                              );
+                            })}
+                            {subtask.dependsOnIndices.length === 0 && (
+                              <span className="text-dense text-muted">{t("chatSynthesisSubtaskDepNone")}</span>
+                            )}
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ol>

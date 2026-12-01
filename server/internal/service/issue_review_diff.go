@@ -55,6 +55,33 @@ type CreateReviewLineCommentInput struct {
 	Body          string `json:"body"`
 }
 
+func resolveReviewDiffSnapshot(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, round db.IssueReview) (*db.RunDiff, *uuid.UUID, error) {
+	if round.SourceRunID.Valid {
+		rid := uuid.UUID(round.SourceRunID.Bytes)
+		row, err := q.GetRunDiff(ctx, db.GetRunDiffParams{WorkspaceID: wsID, RunID: rid})
+		if err == nil {
+			return &row, &rid, nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, &rid, nil
+		}
+		return nil, nil, fmt.Errorf("read review run diff: %w", err)
+	}
+	row, err := q.GetLatestIssueRunDiffAtOrBefore(ctx, db.GetLatestIssueRunDiffAtOrBeforeParams{
+		WorkspaceID: wsID,
+		IssueID:     pgconv.UUID(issueID),
+		CreatedAt:   round.SubmittedAt,
+	})
+	if err == nil {
+		rid := row.RunID
+		return &row, &rid, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	return nil, nil, fmt.Errorf("read latest issue run diff: %w", err)
+}
+
 func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef string, reviewID uuid.UUID) (ReviewDiffResponse, error) {
 	out := ReviewDiffResponse{
 		ReviewID:     reviewID,
@@ -75,34 +102,14 @@ func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueR
 			return issueLookupError("read review round", err)
 		}
 
-		var diffRow db.RunDiff
-		var hasDiff bool
-		if round.SourceRunID.Valid {
-			row, err := q.GetRunDiff(ctx, db.GetRunDiffParams{WorkspaceID: wsID, RunID: round.SourceRunID.Bytes})
-			if err == nil {
-				diffRow = row
-				hasDiff = true
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read review run diff: %w", err)
-			}
+		diffRow, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, issue.ID, round)
+		if err != nil {
+			return err
 		}
-		if !hasDiff {
-			row, err := q.GetLatestIssueRunDiff(ctx, db.GetLatestIssueRunDiffParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
-			if err == nil {
-				diffRow = row
-				hasDiff = true
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read latest issue run diff: %w", err)
-			}
-		}
-		if hasDiff {
-			view := decodeRunDiffView(diffRow)
+		out.RunID = resolvedRunID
+		if diffRow != nil {
+			view := decodeRunDiffView(*diffRow)
 			out.Diff = &view
-			rid := diffRow.RunID
-			out.RunID = &rid
-		} else if round.SourceRunID.Valid {
-			rid := uuid.UUID(round.SourceRunID.Bytes)
-			out.RunID = &rid
 		}
 
 		rows, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
@@ -207,11 +214,13 @@ func (s *IssueService) CreateReviewLineComment(ctx context.Context, wsID uuid.UU
 		if round.State != "pending" {
 			return ErrReviewConflict
 		}
+		_, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, locked.ID, round)
+		if err != nil {
+			return err
+		}
 		var runID uuid.UUID
-		if round.SourceRunID.Valid {
-			runID = round.SourceRunID.Bytes
-		} else if diffRow, diffErr := q.GetLatestIssueRunDiff(ctx, db.GetLatestIssueRunDiffParams{WorkspaceID: wsID, IssueID: pgconv.UUID(locked.ID)}); diffErr == nil {
-			runID = diffRow.RunID
+		if resolvedRunID != nil {
+			runID = *resolvedRunID
 		}
 		saved, err := q.CreateReviewLineComment(ctx, db.CreateReviewLineCommentParams{
 			WorkspaceID:   wsID,

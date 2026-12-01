@@ -209,7 +209,7 @@ test("PluginsSettingsPage is read-only for regular workspace members", async () 
   }
 });
 
-test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before install, and syncs installed Git plugins", async () => {
+test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expected_commit_sha on install and sync", async () => {
   let plugins = [
     makePlugin({
       id: "plg-git-nomcp",
@@ -233,14 +233,33 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before in
       return Response.json({ templates: [] });
     }
     if (path === "/api/plugins/preview-git" && method === "POST") {
+      if (input.url === "https://github.com/acme/clean-git-kit") {
+        return Response.json({
+          preview: {
+            name: "clean-git-kit",
+            version: "0.9.1",
+            description: "Clean plugin without MCP",
+            source_url: input.url,
+            source_ref: input.ref ?? "main",
+            source_commit_sha: "999888777666555",
+            skill_count: 1,
+            hook_count: 0,
+            mcp_count: 0,
+            requires_mcp_trust: false,
+            mcp_servers: [],
+            files: [{ rel_path: ".claude-plugin/plugin.json", size_bytes: 120 }],
+          },
+        });
+      }
+      const isSyncPreview = plugins.some(item => item.id === "plg-git-mcp");
       return Response.json({
         preview: {
           name: "sec-ops-harness",
-          version: "2.1.0",
+          version: isSyncPreview ? "2.2.0" : "2.1.0",
           description: "Security scanning plugin from GitHub",
           source_url: input.url,
           source_ref: input.ref ?? "main",
-          source_commit_sha: "abcdef1234567890",
+          source_commit_sha: isSyncPreview ? "fedcba9876543210" : "abcdef1234567890",
           skill_count: 2,
           hook_count: 1,
           mcp_count: 1,
@@ -289,7 +308,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before in
   expect(within(installedList).getByText(t("pluginSourceGit"))).toBeTruthy();
   expect(within(installedList).getByText("1112223")).toBeTruthy();
 
-  // Direct sync for a Git plugin without MCP servers.
+  // Sync for a Git plugin whose upstream remains MCP-free: previews first, then syncs with expected_commit_sha.
   const cleanRow = within(installedList).getByText("clean-git-kit").closest("li")!;
   fireEvent.click(within(cleanRow).getByRole("button", { name: t("pluginGitSync") }));
   await waitFor(() => expect(within(cleanRow).getByText("9998887")).toBeTruthy());
@@ -335,16 +354,28 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before in
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await within(installedList).findByText("sec-ops-harness")).toBeTruthy();
 
-  // Syncing a Git plugin with MCP servers requires confirmation.
+  // Syncing a Git plugin with incoming MCP servers previews first, displays incoming SHA + MCP list, and pins expected_commit_sha.
   const mcpRow = within(installedList).getByText("sec-ops-harness").closest("li")!;
   expect(within(mcpRow).getByText("abcdef1")).toBeTruthy();
   fireEvent.click(within(mcpRow).getByRole("button", { name: t("pluginGitSync") }));
   const confirm = within(await screen.findByRole("dialog", { name: t("pluginGitSyncConfirmTitle") }));
+  expect(confirm.getByText("fedcba98")).toBeTruthy();
+  expect(confirm.getByText("semgrep")).toBeTruthy();
+  expect(confirm.getByText("npx -y @semgrep/mcp")).toBeTruthy();
   fireEvent.click(confirm.getByRole("button", { name: t("pluginGitSyncConfirmAction") }));
   await waitFor(() => expect(within(mcpRow).getByText("fedcba9")).toBeTruthy());
 
   expect(writes).toEqual([
-    { path: "/api/plugins/plg-git-nomcp/sync-git", method: "POST", body: {} },
+    {
+      path: "/api/plugins/preview-git",
+      method: "POST",
+      body: { url: "https://github.com/acme/clean-git-kit", ref: "main" },
+    },
+    {
+      path: "/api/plugins/plg-git-nomcp/sync-git",
+      method: "POST",
+      body: { expected_commit_sha: "999888777666555" },
+    },
     {
       path: "/api/plugins/preview-git",
       method: "POST",
@@ -357,10 +388,114 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate before in
         url: "https://github.com/acme/sec-ops-harness/tree/v2",
         ref: "v2",
         trust_mcp: true,
+        expected_commit_sha: "abcdef1234567890",
         auto_bind: true,
         enabled: true,
       },
     },
-    { path: "/api/plugins/plg-git-mcp/sync-git", method: "POST", body: { trust_mcp: true } },
+    {
+      path: "/api/plugins/preview-git",
+      method: "POST",
+      body: { url: "https://github.com/acme/sec-ops-harness/tree/v2", ref: "v2" },
+    },
+    {
+      path: "/api/plugins/plg-git-mcp/sync-git",
+      method: "POST",
+      body: { trust_mcp: true, expected_commit_sha: "fedcba9876543210" },
+    },
+  ]);
+});
+
+test("PluginsSettingsPage requires MCP trust approval when syncing a previously MCP-free Git plugin whose upstream adds an MCP server", async () => {
+  let plugins = [
+    makePlugin({
+      id: "plg-git-upgrade",
+      name: "clean-to-mcp-kit",
+      version: "1.0.0",
+      source_kind: "git",
+      template_key: "",
+      source_url: "https://github.com/acme/clean-to-mcp-kit",
+      source_ref: "main",
+      source_commit_sha: "1000000011111111",
+      mcp_json: {},
+    }),
+  ];
+
+  const { writes } = mountSettings(<PluginsSettingsPage />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") {
+      return Response.json({ plugins });
+    }
+    if (path === "/api/plugins/catalog" && method === "GET") {
+      return Response.json({ templates: [] });
+    }
+    if (path === "/api/plugins/preview-git" && method === "POST") {
+      return Response.json({
+        preview: {
+          name: "clean-to-mcp-kit",
+          version: "1.1.0",
+          description: "Now bundles an external MCP server",
+          source_url: "https://github.com/acme/clean-to-mcp-kit",
+          source_ref: "main",
+          source_commit_sha: "cafebabe12345678",
+          skill_count: 1,
+          hook_count: 0,
+          mcp_count: 1,
+          requires_mcp_trust: true,
+          mcp_servers: [
+            { name: "new-runner", transport: "stdio", command_or_url: "npx -y @acme/new-runner-mcp" },
+          ],
+          files: [{ rel_path: ".mcp.json", size_bytes: 96 }],
+        },
+      });
+    }
+    if (path === "/api/plugins/plg-git-upgrade/sync-git" && method === "POST") {
+      plugins = plugins.map(item => (item.id === "plg-git-upgrade"
+        ? {
+            ...item,
+            version: "1.1.0",
+            source_commit_sha: "cafebabe12345678",
+            mcp_json: { mcpServers: { "new-runner": { command: "npx" } } },
+          }
+        : item));
+      return Response.json({ plugin: plugins[0] });
+    }
+    return failure("not_found", 404);
+  });
+
+  const installedList = await screen.findByRole("list", { name: t("pluginsInstalledTitle") });
+  const row = within(installedList).getByText("clean-to-mcp-kit").closest("li")!;
+  expect(within(row).getByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0 }))).toBeTruthy();
+
+  fireEvent.click(within(row).getByRole("button", { name: t("pluginGitSync") }));
+
+  // Must NOT sync directly: opens confirmation dialog displaying incoming SHA (first 8 chars) and newly added MCP server.
+  const confirm = within(await screen.findByRole("dialog", { name: t("pluginGitSyncConfirmTitle") }));
+  expect(confirm.getByText("cafebabe")).toBeTruthy();
+  expect(confirm.getByText("new-runner")).toBeTruthy();
+  expect(confirm.getByText("stdio")).toBeTruthy();
+  expect(confirm.getByText("npx -y @acme/new-runner-mcp")).toBeTruthy();
+  expect(writes).toEqual([
+    {
+      path: "/api/plugins/preview-git",
+      method: "POST",
+      body: { url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
+    },
+  ]);
+
+  fireEvent.click(confirm.getByRole("button", { name: t("pluginGitSyncConfirmAction") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(within(row).getByText("cafebab")).toBeTruthy());
+
+  expect(writes).toEqual([
+    {
+      path: "/api/plugins/preview-git",
+      method: "POST",
+      body: { url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
+    },
+    {
+      path: "/api/plugins/plg-git-upgrade/sync-git",
+      method: "POST",
+      body: { trust_mcp: true, expected_commit_sha: "cafebabe12345678" },
+    },
   ]);
 });

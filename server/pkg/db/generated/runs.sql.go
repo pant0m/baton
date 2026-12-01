@@ -250,17 +250,25 @@ func (q *Queries) CountIssueCIFixRuns(ctx context.Context, arg CountIssueCIFixRu
 }
 
 const countUnfinishedSquadParallelRuns = `-- name: CountUnfinishedSquadParallelRuns :one
-SELECT count(*) FROM runs r
-WHERE r.workspace_id = $1 AND r.issue_id = $2 AND r.squad_id = $3
-    AND r.status IN ('queued', 'claimed', 'running')
-    AND (
-        r.trigger_kind = 'squad_parallel'
-        OR (r.trigger_kind = 'retry' AND EXISTS (
-            SELECT 1 FROM runs orig
-            WHERE orig.workspace_id = r.workspace_id AND orig.id = r.retry_of_run_id
-                AND orig.trigger_kind = 'squad_parallel'
-        ))
-    )
+WITH RECURSIVE parallel_tree(id, status) AS (
+    SELECT r.id, r.status
+    FROM runs r
+    WHERE r.workspace_id = $1
+      AND r.issue_id = $2
+      AND r.squad_id = $3
+      AND r.trigger_kind = 'squad_parallel'
+    UNION
+    SELECT child.id, child.status
+    FROM runs child
+    JOIN parallel_tree pt
+      ON child.retry_of_run_id = pt.id OR child.routed_from_run_id = pt.id
+    WHERE child.workspace_id = $1
+      AND child.issue_id = $2
+      AND child.squad_id = $3
+      AND child.trigger_kind IN ('retry', 'failover')
+)
+SELECT count(*) FROM parallel_tree
+WHERE status IN ('queued', 'claimed', 'running')
 `
 
 type CountUnfinishedSquadParallelRunsParams struct {
@@ -952,11 +960,43 @@ func (q *Queries) InsertRunToken(ctx context.Context, arg InsertRunTokenParams) 
 	return err
 }
 
+const isSquadParallelDescendant = `-- name: IsSquadParallelDescendant :one
+WITH RECURSIVE ancestors(id, trigger_kind, retry_of_run_id, routed_from_run_id) AS (
+    SELECT r.id, r.trigger_kind, r.retry_of_run_id, r.routed_from_run_id
+    FROM runs r
+    WHERE r.workspace_id = $1 AND r.id = $2
+    UNION
+    SELECT parent.id, parent.trigger_kind, parent.retry_of_run_id, parent.routed_from_run_id
+    FROM runs parent
+    JOIN ancestors a
+      ON parent.id = a.retry_of_run_id OR parent.id = a.routed_from_run_id
+    WHERE parent.workspace_id = $1
+      AND a.trigger_kind IN ('retry', 'failover')
+)
+SELECT EXISTS (
+    SELECT 1 FROM ancestors WHERE trigger_kind = 'squad_parallel'
+)
+`
+
+type IsSquadParallelDescendantParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) IsSquadParallelDescendant(ctx context.Context, arg IsSquadParallelDescendantParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isSquadParallelDescendant, arg.WorkspaceID, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-    WHERE r.workspace_id = $1 AND r.status = 'queued' AND COALESCE(r.runtime_id, a.runtime_id) = $2 AND a.archived_at IS NULL
+    WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
+        AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
             AND active.agent_id = r.agent_id AND active.status IN ('claimed', 'running')) < a.max_concurrency
 ), candidates AS (
@@ -1130,6 +1170,37 @@ func (q *Queries) ListOrphanRunCandidates(ctx context.Context, arg ListOrphanRun
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedRoutedRunsForRuntime = `-- name: ListQueuedRoutedRunsForRuntime :many
+SELECT id FROM runs
+WHERE workspace_id = $1 AND runtime_id = $2 AND status = 'queued' AND route_index > 0
+ORDER BY id
+`
+
+type ListQueuedRoutedRunsForRuntimeParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ListQueuedRoutedRunsForRuntime(ctx context.Context, arg ListQueuedRoutedRunsForRuntimeParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listQueuedRoutedRunsForRuntime, arg.WorkspaceID, arg.RuntimeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1335,6 +1406,44 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStrandedFailoverRunCandidates = `-- name: ListStrandedFailoverRunCandidates :many
+SELECT r.id FROM runs r
+LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = $1 AND r.status = 'queued' AND r.route_index > 0
+  AND (
+      r.runtime_id IS NULL
+      OR rt.id IS NULL
+      OR (rt.last_heartbeat_at < $2 AND r.created_at <= $3)
+  )
+ORDER BY r.id
+`
+
+type ListStrandedFailoverRunCandidatesParams struct {
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	HeartbeatCutoff time.Time `json:"heartbeat_cutoff"`
+	CreatedCutoff   time.Time `json:"created_cutoff"`
+}
+
+func (q *Queries) ListStrandedFailoverRunCandidates(ctx context.Context, arg ListStrandedFailoverRunCandidatesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listStrandedFailoverRunCandidates, arg.WorkspaceID, arg.HeartbeatCutoff, arg.CreatedCutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

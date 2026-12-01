@@ -28,20 +28,21 @@ func (q *Queries) DeleteIssueRunDiffs(ctx context.Context, arg DeleteIssueRunDif
 	return err
 }
 
-const getLatestIssueRunDiff = `-- name: GetLatestIssueRunDiff :one
+const getLatestIssueRunDiffAtOrBefore = `-- name: GetLatestIssueRunDiffAtOrBefore :one
 SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at FROM run_diffs
-WHERE workspace_id = $1 AND issue_id = $2
+WHERE workspace_id = $1 AND issue_id = $2 AND created_at <= $3
 ORDER BY created_at DESC, run_id DESC
 LIMIT 1
 `
 
-type GetLatestIssueRunDiffParams struct {
+type GetLatestIssueRunDiffAtOrBeforeParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
 
-func (q *Queries) GetLatestIssueRunDiff(ctx context.Context, arg GetLatestIssueRunDiffParams) (RunDiff, error) {
-	row := q.db.QueryRow(ctx, getLatestIssueRunDiff, arg.WorkspaceID, arg.IssueID)
+func (q *Queries) GetLatestIssueRunDiffAtOrBefore(ctx context.Context, arg GetLatestIssueRunDiffAtOrBeforeParams) (RunDiff, error) {
+	row := q.db.QueryRow(ctx, getLatestIssueRunDiffAtOrBefore, arg.WorkspaceID, arg.IssueID, arg.CreatedAt)
 	var i RunDiff
 	err := row.Scan(
 		&i.RunID,
@@ -111,8 +112,7 @@ ON CONFLICT (run_id) DO UPDATE SET
     truncated = EXCLUDED.truncated,
     secret_redacted = EXCLUDED.secret_redacted,
     total_additions = EXCLUDED.total_additions,
-    total_deletions = EXCLUDED.total_deletions,
-    created_at = EXCLUDED.created_at
+    total_deletions = EXCLUDED.total_deletions
 WHERE run_diffs.workspace_id = EXCLUDED.workspace_id
 RETURNING run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at
 `

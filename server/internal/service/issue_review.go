@@ -261,20 +261,6 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 	} else if actor.ID != round.ReviewerID {
 		return IssueMoveResult{}, ErrReviewForbidden
 	}
-	reasonRequired := decision.State != "approved"
-	if decision.State == "returned" && strings.TrimSpace(decision.Reason) == "" {
-		comments, cErr := s.queries.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: ws, ReviewID: round.ID})
-		if cErr != nil {
-			return IssueMoveResult{}, fmt.Errorf("list review line comments: %w", cErr)
-		}
-		if len(comments) > 0 {
-			reasonRequired = false
-		}
-	}
-	decision.Reason, err = validatedReviewText(decision.Reason, "reason", reasonRequired)
-	if err != nil {
-		return IssueMoveResult{}, err
-	}
 	var target string
 	switch decision.State {
 	case "approved":
@@ -291,6 +277,12 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 		target = "cancelled"
 	default:
 		return IssueMoveResult{}, ErrValidation{Field: "state", Message: "expected approved, returned or cancelled"}
+	}
+	// For "returned", whether an empty reason is allowed depends on inline review comments
+	// read under the issue row lock inside signReview, so only check bounds/NULs here.
+	decision.Reason, err = validatedReviewText(decision.Reason, "reason", decision.State == "cancelled")
+	if err != nil {
+		return IssueMoveResult{}, err
 	}
 	return s.Move(ctx, ws, ref, IssueMoveInput{StatusKey: target, decision: &decision})
 }
@@ -313,7 +305,10 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	if r.ID != decision.ID || r.State != "pending" {
 		return r, ErrReviewConflict
 	}
-	reason := decision.Reason
+	reason, err := validatedReviewText(decision.Reason, "reason", decision.State == "cancelled")
+	if err != nil {
+		return r, err
+	}
 	if decision.State == "returned" {
 		gate, found := findIssueStep(steps, r.StatusKey)
 		if !found || !reviewReturnTarget(target) || target.Position >= gate.Position || r.BackStatusKey.Valid && r.BackStatusKey.String != target.StatusKey {
@@ -323,6 +318,9 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 		if err != nil {
 			return r, fmt.Errorf("list review line comments for return: %w", err)
 		}
+		if reason == "" && len(comments) == 0 {
+			return r, ErrValidation{Field: "reason", Message: "expected text of up to 8000 characters"}
+		}
 		if section := formatReviewLineCommentsMarkdown(comments); section != "" {
 			if reason == "" {
 				reason = section
@@ -331,7 +329,7 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 			}
 		}
 	}
-	r, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
+	r, err = q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
 		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now)})
 	if err != nil {
 		return r, err

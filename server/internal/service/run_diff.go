@@ -23,11 +23,12 @@ const (
 )
 
 var diffSecretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`bat_(?:run_|whk_|setup_)?[0-9a-f]{40}`),
-	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]{20,}`),
-	regexp.MustCompile(`sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}`),
-	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`),
+	regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,})\b`),
+	regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+	regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}\b`),
+	regexp.MustCompile(`\bbat_(?:run_|whk_|setup_)?[A-Za-z0-9_-]{20,}\b`),
+	regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?`),
 }
 
 type RunDiffView struct {

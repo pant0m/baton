@@ -81,7 +81,8 @@ export function useInstallGitPluginMutation(api: ApiClient, wsId: string) {
 export function useSyncGitPluginMutation(api: ApiClient, wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, trustMcp }: SyncGitPluginInput) => syncGitPlugin(api, id, { trustMcp }, { workspaceId: wsId }),
+    mutationFn: ({ id, trustMcp, expectedCommitSha }: SyncGitPluginInput) =>
+      syncGitPlugin(api, id, { trustMcp, expectedCommitSha }, { workspaceId: wsId }),
     onSuccess: () => refreshPlugins(queryClient, wsId),
   });
 }

@@ -124,6 +124,19 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 		for _, row := range rows {
 			s.recover(ctx, wsID, row.ID, row.Generation)
 		}
+		grace := min(s.timeout, runtimeOnlineWindow)
+		stranded, err := s.runs.queries.ListStrandedFailoverRunCandidates(ctx, db.ListStrandedFailoverRunCandidatesParams{
+			WorkspaceID:     wsID,
+			HeartbeatCutoff: now.Add(-runtimeOnlineWindow),
+			CreatedCutoff:   now.Add(-grace),
+		})
+		if err != nil {
+			s.logError(ctx, "scan stranded failover runs", err)
+			continue
+		}
+		for _, runID := range stranded {
+			s.recoverStrandedFailover(ctx, wsID, runID, grace)
+		}
 	}
 }
 
@@ -149,6 +162,16 @@ func (s *RunSweeper) recover(ctx context.Context, wsID, runID uuid.UUID, generat
 	_, err := s.runs.RecoverOrphanRun(ctx, wsID, runID, generation, s.timeout)
 	if err != nil && !errors.Is(err, ErrRunNotFound) {
 		s.logError(ctx, "recover orphan run", err)
+	}
+}
+
+func (s *RunSweeper) recoverStrandedFailover(ctx context.Context, wsID, runID uuid.UUID, grace time.Duration) {
+	if ctx.Err() != nil {
+		return
+	}
+	_, err := s.runs.RecoverStrandedFailoverRun(ctx, wsID, runID, grace)
+	if err != nil && !errors.Is(err, ErrRunNotFound) {
+		s.logError(ctx, "recover stranded failover run", err)
 	}
 }
 

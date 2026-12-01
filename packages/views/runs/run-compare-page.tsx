@@ -99,7 +99,13 @@ function deltaToneClass(delta: number | null): string {
   return delta > 0 ? "text-warning-ink font-medium" : "text-success-ink font-medium";
 }
 
-function ToolDiffList({ items }: { items: readonly RunCompareToolDiffItem[] }) {
+function ToolDiffList({
+  items,
+  truncated,
+}: {
+  items: readonly RunCompareToolDiffItem[];
+  truncated: boolean;
+}) {
   const counts = useMemo(() => {
     let same = 0;
     let added = 0;
@@ -120,6 +126,11 @@ function ToolDiffList({ items }: { items: readonly RunCompareToolDiffItem[] }) {
           {t("runCompareToolDiffSummary", counts)}
         </span>
       </div>
+      {truncated && (
+        <p role="status" className="rounded-control border border-warning-ink/20 bg-warning-surface px-3 py-2 text-caption text-warning-ink">
+          {t("runCompareToolDiffTruncated")}
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="py-4 text-center text-control text-muted">{t("runCompareToolDiffEmpty")}</p>
       ) : (
@@ -422,7 +433,10 @@ export function RunComparePage({ leftRunId, rightRunId }: { leftRunId?: string; 
               </section>
             </>
           ) : (
-            <ToolDiffList items={compare.toolDiff} />
+            <ToolDiffList
+              items={compare.toolDiff}
+              truncated={compare.left.toolSequenceTruncated || compare.right.toolSequenceTruncated}
+            />
           )}
         </div>
       )}

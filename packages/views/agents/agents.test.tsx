@@ -1632,3 +1632,46 @@ test("AgentSettingsDialog edits, reorders, validates, and saves failover routing
     },
   });
 });
+
+test("AgentSettingsDialog rejects failover hops whose blank model resolves to the primary model", async () => {
+  const backupRuntime = {
+    ...runtime,
+    id: "rt-backup-dup",
+    machine_id: "machine-dup",
+    machine_name: "Backup Pi",
+    online: true,
+  };
+  const { writes } = mountAgents(
+    <AgentDetailPage id={agent.id} />,
+    undefined,
+    { runtimes: [runtime, backupRuntime] },
+  );
+
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentSettingsButton"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabFailover") })[0]!);
+  const addButton = dialog.getByRole("button", { name: t("agentFailoverAddHop") });
+
+  // Hop 1 uses the primary runtime with a blank model -> effective model equals primary agent.model ("test/model").
+  fireEvent.click(addButton);
+  const hop1 = within(document.querySelector('[data-failover-hop="1"]') as HTMLElement);
+  fireEvent.change(hop1.getByLabelText(t("agentFailoverRuntime")), { target: { value: runtime.id } });
+  expect((hop1.getByLabelText(t("agentFailoverModel")) as HTMLInputElement).value).toBe("");
+
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(dialog.getByRole("alert").textContent).toBe(t("agentFailoverValidationDupPrimary", { index: 1 }));
+  expect(writes).toHaveLength(0);
+
+  // Also reject two hops on the same backup runtime when one leaves model blank and the other specifies the primary model.
+  fireEvent.change(hop1.getByLabelText(t("agentFailoverRuntime")), { target: { value: backupRuntime.id } });
+  fireEvent.click(addButton);
+  const hop2 = within(document.querySelector('[data-failover-hop="2"]') as HTMLElement);
+  fireEvent.change(hop2.getByLabelText(t("agentFailoverRuntime")), { target: { value: backupRuntime.id } });
+  fireEvent.change(hop2.getByLabelText(t("agentFailoverModel")), { target: { value: agent.model } });
+
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(dialog.getByRole("alert").textContent).toBe(t("agentFailoverValidationDupHop", { index: 2 }));
+  expect(writes).toHaveLength(0);
+});

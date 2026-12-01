@@ -78,6 +78,7 @@ type RuntimeService struct {
 	pool                 *pgxpool.Pool
 	queries              *db.Queries
 	now                  func() time.Time
+	Runs                 *RunService
 	OnGenerationReplaced RuntimeGenerationReplacedHook
 }
 
@@ -364,6 +365,7 @@ type DeleteRuntimeResult struct {
 // Locks follow the canonical order runtimes, then agents, then runs.
 func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (DeleteRuntimeResult, error) {
 	result := DeleteRuntimeResult{DeletedRuntimeID: id, UnboundAgentIDs: []uuid.UUID{}}
+	var strandedFailoverRunIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := q.LockRuntimeForClaim(ctx, db.LockRuntimeForClaimParams{WorkspaceID: wsID, ID: id})
@@ -388,6 +390,12 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		if active {
 			return ErrRuntimeInUse
 		}
+		strandedFailoverRunIDs, err = q.ListQueuedRoutedRunsForRuntime(ctx, db.ListQueuedRoutedRunsForRuntimeParams{
+			WorkspaceID: wsID, RuntimeID: pgconv.UUID(id),
+		})
+		if err != nil {
+			return fmt.Errorf("list queued failover runs for runtime: %w", err)
+		}
 		if err := q.ClearRunsRuntime(ctx, db.ClearRunsRuntimeParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id)}); err != nil {
 			return fmt.Errorf("clear run runtime references: %w", err)
 		}
@@ -410,6 +418,20 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 	s.publishByContext(ctx, wsID, EventRuntimeChanged, id)
 	for _, agentID := range result.UnboundAgentIDs {
 		s.publishByContext(ctx, wsID, EventAgentChanged, agentID)
+	}
+	if len(strandedFailoverRunIDs) > 0 {
+		runs := s.Runs
+		if runs == nil {
+			runs = NewRunService(s.pool, s.queries, s.now)
+			runs.eventSource = s.eventSource
+		}
+		for _, runID := range strandedFailoverRunIDs {
+			if _, recErr := runs.RecoverStrandedFailoverRun(ctx, wsID, runID, 0); recErr != nil && !errors.Is(recErr, ErrRunNotFound) {
+				if s.logger != nil {
+					s.logger.Error("recover stranded failover run after runtime delete", "runtime_id", id, "run_id", runID, "error", recErr)
+				}
+			}
+		}
 	}
 	return result, nil
 }

@@ -332,9 +332,12 @@ test("IssueReviewPanel mounts ReviewDiffPanel and shows line comment count on th
   );
 
   expect(await screen.findByRole("region", { name: t("reviewDiffTitle") })).toBeTruthy();
-  expect(
-    await screen.findByRole("button", { name: t("reviewReturnWithComments", { count: 2 }) }),
-  ).toBeTruthy();
+  const returnButton = await screen.findByRole("button", {
+    name: t("reviewReturnWithComments", { count: 2 }),
+  }) as HTMLButtonElement;
+  expect(returnButton).toBeTruthy();
+  // Returning with inline line comments must be enabled even when the general reason field is empty.
+  expect(returnButton.disabled).toBe(false);
 });
 
 test("ReviewDiffPanel hides inline comment controls when the review is no longer pending", async () => {

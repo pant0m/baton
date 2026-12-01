@@ -63,6 +63,7 @@ export const runMessages = {
   runCompareToolDiffTitle: "工具调用序列差异",
   runCompareToolDiffEmpty: "两次运行均无工具调用记录。",
   runCompareToolDiffSummary: "相同 {same} · 新增 {added} · 移除 {removed}",
+  runCompareToolDiffTruncated: "仅对比前 500 次工具调用（总调用数与错误统计已覆盖全量运行事件）。",
   runCompareToolOpSame: "一致",
   runCompareToolOpAdded: "新增",
   runCompareToolOpRemoved: "移除",

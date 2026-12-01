@@ -17,8 +17,7 @@ ON CONFLICT (run_id) DO UPDATE SET
     truncated = EXCLUDED.truncated,
     secret_redacted = EXCLUDED.secret_redacted,
     total_additions = EXCLUDED.total_additions,
-    total_deletions = EXCLUDED.total_deletions,
-    created_at = EXCLUDED.created_at
+    total_deletions = EXCLUDED.total_deletions
 WHERE run_diffs.workspace_id = EXCLUDED.workspace_id
 RETURNING *;
 
@@ -26,9 +25,9 @@ RETURNING *;
 SELECT * FROM run_diffs
 WHERE workspace_id = $1 AND run_id = $2;
 
--- name: GetLatestIssueRunDiff :one
+-- name: GetLatestIssueRunDiffAtOrBefore :one
 SELECT * FROM run_diffs
-WHERE workspace_id = $1 AND issue_id = $2
+WHERE workspace_id = $1 AND issue_id = $2 AND created_at <= $3
 ORDER BY created_at DESC, run_id DESC
 LIMIT 1;
 

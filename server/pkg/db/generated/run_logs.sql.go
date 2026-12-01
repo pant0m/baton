@@ -253,6 +253,57 @@ func (q *Queries) ListRunEventsInternal(ctx context.Context, arg ListRunEventsIn
 	return items, nil
 }
 
+const listRunEventsInternalAfterSeq = `-- name: ListRunEventsInternalAfterSeq :many
+SELECT seq, kind, payload, created_at FROM run_events
+WHERE workspace_id = $1 AND run_id = $2 AND seq > $3
+ORDER BY seq
+LIMIT $4
+`
+
+type ListRunEventsInternalAfterSeqParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	AfterSeq    int64     `json:"after_seq"`
+	PageSize    int32     `json:"page_size"`
+}
+
+type ListRunEventsInternalAfterSeqRow struct {
+	Seq       int64     `json:"seq"`
+	Kind      string    `json:"kind"`
+	Payload   []byte    `json:"payload"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListRunEventsInternalAfterSeq(ctx context.Context, arg ListRunEventsInternalAfterSeqParams) ([]ListRunEventsInternalAfterSeqRow, error) {
+	rows, err := q.db.Query(ctx, listRunEventsInternalAfterSeq,
+		arg.WorkspaceID,
+		arg.RunID,
+		arg.AfterSeq,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunEventsInternalAfterSeqRow{}
+	for rows.Next() {
+		var i ListRunEventsInternalAfterSeqRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Payload,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunUsage = `-- name: ListRunUsage :many
 SELECT u.provider, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
     u.total_tokens, u.cost_usd, u.observation_seq FROM run_usage u

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A deterministic stand-in for the Codex CLI. It speaks only the exec surface Baton uses:
 // `--version`, `login status`, and `exec [resume <id>] --json ... -` with the prompt on stdin.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
 import {
   assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, fail, parseOptions, requireIssue,
@@ -61,7 +62,34 @@ const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
   args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
 });
 assertScrubbedDaemonEnv();
-const issue = requireIssue(prompt);
+const isFollowUpReview = prompt.includes("Plugin lifecycle gate audit required");
+const isFollowUpRepair = prompt.includes("Pre-completion verification failed");
+const issue = (isFollowUpReview || isFollowUpRepair) ? "FOLLOWUP" : requireIssue(prompt);
+
+if (prompt.includes("[e2e:plugin-hooks-secret]") && !isFollowUpReview && !isFollowUpRepair) {
+  const fakeSecret = "sk-" + "ant-api03-secret-token-should-be-redacted-1234567890abcdef";
+  writeFileSync(
+    join(process.cwd(), "leaked.go"),
+    `package demo\n\nconst DemoToken = "${fakeSecret}"\n`,
+  );
+  writeFileSync(join(process.cwd(), "status.txt"), "fixed\n");
+  writeFileSync(join(process.cwd(), "audit.txt"), "audited\n");
+} else if (prompt.includes("[e2e:plugin-hooks]") && !isFollowUpReview && !isFollowUpRepair) {
+  if (!prompt.includes("## Plugin Harness Gates")) fail("Expected Plugin Harness Gates in Codex prompt");
+  if (!prompt.includes("[PreComplete]") || !prompt.includes("[Stop]")) {
+    fail("Expected BOTH PreComplete and Stop plugin gates in non-native Codex prompt");
+  }
+  // Write a real clean code change plus a broken status.txt so the PreComplete plugin script triggers a real repair turn!
+  writeFileSync(
+    join(process.cwd(), "feature.go"),
+    "package demo\n\n// Answer computes the release verification value.\nfunc Answer() int {\n\treturn 42\n}\n",
+  );
+  writeFileSync(join(process.cwd(), "status.txt"), "broken\n");
+} else if (isFollowUpReview) {
+  writeFileSync(join(process.cwd(), "audit.txt"), "audited\n");
+} else if (isFollowUpRepair) {
+  writeFileSync(join(process.cwd(), "status.txt"), "fixed\n");
+}
 
 const effort = /^model_reasoning_effort="(\w+)"$/u.exec(overrides.find(value => value.startsWith("model_reasoning_effort=")) ?? "")?.[1]
   ?? "default";

@@ -2,7 +2,8 @@
 // A deterministic stand-in for the Claude Code CLI. It speaks only the print-mode surface Baton uses:
 // `--version`, `auth status`, and `-p --output-format stream-json|json` with the prompt on stdin, either
 // as plain text or, with `--input-format stream-json`, as a stream of user messages that stays open.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,14 +26,14 @@ if (args.length === 2 && args[0] === "auth" && args[1] === "status") {
   process.exit(0);
 }
 
-const { options } = parseOptions(args, {
+const { options, repeated } = parseOptions(args, {
   engine: "Claude Code",
   switches: ["-p", "--verbose", "--no-session-persistence", "--replay-user-messages"],
   valued: [
     "--output-format", "--input-format", "--permission-mode", "--effort", "--model", "--append-system-prompt", "--resume",
     "--mcp-config", "--tools",
   ],
-  repeated: ["--add-dir"],
+  repeated: ["--add-dir", "--plugin-dir"],
 });
 if (!options["-p"]) fail("Expected print mode (-p)");
 
@@ -78,8 +79,23 @@ const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
   args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
 });
 assertScrubbedDaemonEnv();
-const issue = requireIssue(prompt);
+const isFollowUpReview = prompt.includes("Plugin lifecycle gate audit required");
+const isFollowUpRepair = prompt.includes("Pre-completion verification failed");
+const issue = (isFollowUpReview || isFollowUpRepair) ? "FOLLOWUP" : requireIssue(prompt);
 if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
+
+if (prompt.includes("[e2e:plugin-hooks]") && !isFollowUpReview && !isFollowUpRepair) {
+  const sys = typeof options["--append-system-prompt"] === "string" ? options["--append-system-prompt"] : "";
+  if (!repeated["--plugin-dir"]?.length) fail("Expected --plugin-dir for Claude plugin run");
+  if (!sys.includes("[PreComplete]")) fail("Expected PreComplete gate in Claude system prompt");
+  if (sys.includes("[Stop]")) fail("Claude native-hooks engine must NOT duplicate Stop gate in system prompt");
+  writeFileSync(join(process.cwd(), "status.txt"), "fixed\n");
+  writeFileSync(join(process.cwd(), "audit.txt"), "audited\n");
+} else if (isFollowUpReview) {
+  writeFileSync(join(process.cwd(), "audit.txt"), "audited\n");
+} else if (isFollowUpRepair) {
+  writeFileSync(join(process.cwd(), "status.txt"), "fixed\n");
+}
 
 const sessionId = options["--resume"] ?? `claude-session-${BATON_RUN_ID}`;
 const effort = options["--effort"] ?? "default";

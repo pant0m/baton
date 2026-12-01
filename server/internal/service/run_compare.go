@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,30 +17,34 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-const maxCompareRunEvents = 500
+const (
+	maxCompareRunEvents   = 500
+	compareEventChunkSize = 500
+)
 
 type RunCompareSide struct {
-	RunID              uuid.UUID  `json:"run_id"`
-	Status             string     `json:"status"`
-	AgentID            uuid.UUID  `json:"agent_id"`
-	RuntimeID          *uuid.UUID `json:"runtime_id"`
-	CLIKind            string     `json:"cli_kind"`
-	Model              string     `json:"model"`
-	RouteIndex         int32      `json:"route_index"`
-	RouteReason        string     `json:"route_reason"`
-	RoutedFromRunID    *uuid.UUID `json:"routed_from_run_id"`
-	DurationMS         int64      `json:"duration_ms"`
-	TotalTokens        int64      `json:"total_tokens"`
-	CostUSD            *float64   `json:"cost_usd"`
-	ToolCallCount      int        `json:"tool_call_count"`
-	ErrorCount         int        `json:"error_count"`
-	VerificationPassed int        `json:"verification_passed"`
-	VerificationTotal  int        `json:"verification_total"`
-	DiffAdditions      int        `json:"diff_additions"`
-	DiffDeletions      int        `json:"diff_deletions"`
-	DiffFiles          int        `json:"diff_files"`
-	FinalText          string     `json:"final_text"`
-	ToolSequence       []string   `json:"tool_sequence"`
+	RunID                 uuid.UUID  `json:"run_id"`
+	Status                string     `json:"status"`
+	AgentID               uuid.UUID  `json:"agent_id"`
+	RuntimeID             *uuid.UUID `json:"runtime_id"`
+	CLIKind               string     `json:"cli_kind"`
+	Model                 string     `json:"model"`
+	RouteIndex            int32      `json:"route_index"`
+	RouteReason           string     `json:"route_reason"`
+	RoutedFromRunID       *uuid.UUID `json:"routed_from_run_id"`
+	DurationMS            int64      `json:"duration_ms"`
+	TotalTokens           int64      `json:"total_tokens"`
+	CostUSD               *float64   `json:"cost_usd"`
+	ToolCallCount         int        `json:"tool_call_count"`
+	ErrorCount            int        `json:"error_count"`
+	VerificationPassed    int        `json:"verification_passed"`
+	VerificationTotal     int        `json:"verification_total"`
+	DiffAdditions         int        `json:"diff_additions"`
+	DiffDeletions         int        `json:"diff_deletions"`
+	DiffFiles             int        `json:"diff_files"`
+	FinalText             string     `json:"final_text"`
+	ToolSequence          []string   `json:"tool_sequence"`
+	ToolSequenceTruncated bool       `json:"tool_sequence_truncated,omitempty"`
 }
 
 type RunCompareDeltas struct {
@@ -181,35 +188,85 @@ func (s *RunService) buildCompareSide(ctx context.Context, q *db.Queries, wsID u
 	}
 	side.Model = model
 
-	events, err := q.ListRunEventsInternal(ctx, db.ListRunEventsInternalParams{WorkspaceID: wsID, RunID: row.ID})
-	if err != nil {
-		return RunCompareSide{}, fmt.Errorf("load compare run events: %w", err)
-	}
-	if len(events) > maxCompareRunEvents {
-		events = events[:maxCompareRunEvents]
-	}
-	for _, ev := range events {
-		norm := protocol.NormalizeRunEvent(ev.Kind, ev.Payload)
-		switch norm.Kind {
-		case protocol.EventKindToolStart:
-			if norm.Tool != nil {
-				name := norm.Tool.Name
-				if name == "" {
-					name = norm.Tool.CallID
+	var completedText []string
+	var trailingText strings.Builder
+	var afterSeq int64 = -1
+	for {
+		chunk, err := q.ListRunEventsInternalAfterSeq(ctx, db.ListRunEventsInternalAfterSeqParams{
+			WorkspaceID: wsID,
+			RunID:       row.ID,
+			AfterSeq:    afterSeq,
+			PageSize:    compareEventChunkSize,
+		})
+		if err != nil {
+			return RunCompareSide{}, fmt.Errorf("load compare run events: %w", err)
+		}
+		if len(chunk) == 0 {
+			break
+		}
+		for _, ev := range chunk {
+			afterSeq = ev.Seq
+			norm := protocol.NormalizeRunEvent(ev.Kind, ev.Payload)
+			switch norm.Kind {
+			case protocol.EventKindToolStart:
+				if norm.Tool != nil {
+					name := norm.Tool.Name
+					if name == "" {
+						name = norm.Tool.CallID
+					}
+					side.ToolCallCount++
+					if len(side.ToolSequence) < maxCompareRunEvents {
+						side.ToolSequence = append(side.ToolSequence, name)
+					} else {
+						side.ToolSequenceTruncated = true
+					}
 				}
-				side.ToolSequence = append(side.ToolSequence, name)
-				side.ToolCallCount++
-			}
-		case protocol.EventKindToolEnd:
-			if norm.Tool != nil && norm.Tool.IsError {
+			case protocol.EventKindToolEnd:
+				if norm.Tool != nil && norm.Tool.IsError {
+					side.ErrorCount++
+				}
+			case protocol.EventKindError:
 				side.ErrorCount++
+			case protocol.EventKindMessage:
+				if norm.Text != nil {
+					switch t := norm.Text; t.Type {
+					case protocol.TextDelta:
+						trailingText.WriteString(t.Delta)
+					case protocol.TextBlock:
+						if trailingText.Len() != 0 {
+							completedText = append(completedText, trailingText.String())
+							trailingText.Reset()
+						}
+						if t.Text != "" {
+							completedText = append(completedText, t.Text)
+						}
+					case protocol.TextTurnEnd:
+						trailingText.Reset()
+						if joined := strings.Join(t.Texts, ""); joined != "" {
+							completedText = append(completedText, joined)
+						}
+					}
+				}
 			}
-		case protocol.EventKindError:
-			side.ErrorCount++
+		}
+		if len(chunk) < compareEventChunkSize {
+			break
 		}
 	}
-	if text, _ := reconstructChatOutput(events); text != "" {
-		side.FinalText = truncateExportText(text, 16000)
+	if trailingText.Len() != 0 {
+		completedText = append(completedText, trailingText.String())
+	}
+	if len(completedText) > 0 {
+		var joined strings.Builder
+		for _, seg := range completedText {
+			if joined.Len() != 0 && !compareSegmentsSeparated(joined.String(), seg) {
+				joined.WriteString("\n\n")
+			}
+			joined.WriteString(seg)
+		}
+		if text := joined.String(); text != "" {
+			side.FinalText = truncateExportText(text, 16000)
+		}
 	}
 
 	if diffRow, err := q.GetRunDiff(ctx, db.GetRunDiffParams{WorkspaceID: wsID, RunID: row.ID}); err == nil {
@@ -222,6 +279,12 @@ func (s *RunService) buildCompareSide(ctx context.Context, q *db.Queries, wsID u
 	}
 
 	return side, nil
+}
+
+func compareSegmentsSeparated(before, after string) bool {
+	last, _ := utf8.DecodeLastRuneInString(before)
+	first, _ := utf8.DecodeRuneInString(after)
+	return unicode.IsSpace(last) || unicode.IsSpace(first)
 }
 
 func diffToolSequences(left, right []string) []RunCompareToolDiffItem {

@@ -27,7 +27,9 @@ FOR UPDATE OF r;
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-    WHERE r.workspace_id = $1 AND r.status = 'queued' AND COALESCE(r.runtime_id, a.runtime_id) = $2 AND a.archived_at IS NULL
+    WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
+        AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
             AND active.agent_id = r.agent_id AND active.status IN ('claimed', 'running')) < a.max_concurrency
 ), candidates AS (
@@ -266,6 +268,22 @@ WHERE workspace_id = $1 AND runtime_id = $2 AND generation < $3
   AND status IN ('claimed', 'running')
 ORDER BY id;
 
+-- name: ListQueuedRoutedRunsForRuntime :many
+SELECT id FROM runs
+WHERE workspace_id = $1 AND runtime_id = $2 AND status = 'queued' AND route_index > 0
+ORDER BY id;
+
+-- name: ListStrandedFailoverRunCandidates :many
+SELECT r.id FROM runs r
+LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = $1 AND r.status = 'queued' AND r.route_index > 0
+  AND (
+      r.runtime_id IS NULL
+      OR rt.id IS NULL
+      OR (rt.last_heartbeat_at < sqlc.arg(heartbeat_cutoff) AND r.created_at <= sqlc.arg(created_cutoff))
+  )
+ORDER BY r.id;
+
 -- name: LockRunsByID :many
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
 ORDER BY id FOR UPDATE;
@@ -347,17 +365,42 @@ SELECT count(*) FROM runs
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND trigger_kind = 'ci_fix';
 
 -- name: CountUnfinishedSquadParallelRuns :one
-SELECT count(*) FROM runs r
-WHERE r.workspace_id = @workspace_id AND r.issue_id = @issue_id AND r.squad_id = @squad_id
-    AND r.status IN ('queued', 'claimed', 'running')
-    AND (
-        r.trigger_kind = 'squad_parallel'
-        OR (r.trigger_kind = 'retry' AND EXISTS (
-            SELECT 1 FROM runs orig
-            WHERE orig.workspace_id = r.workspace_id AND orig.id = r.retry_of_run_id
-                AND orig.trigger_kind = 'squad_parallel'
-        ))
-    );
+WITH RECURSIVE parallel_tree(id, status) AS (
+    SELECT r.id, r.status
+    FROM runs r
+    WHERE r.workspace_id = @workspace_id
+      AND r.issue_id = @issue_id
+      AND r.squad_id = @squad_id
+      AND r.trigger_kind = 'squad_parallel'
+    UNION
+    SELECT child.id, child.status
+    FROM runs child
+    JOIN parallel_tree pt
+      ON child.retry_of_run_id = pt.id OR child.routed_from_run_id = pt.id
+    WHERE child.workspace_id = @workspace_id
+      AND child.issue_id = @issue_id
+      AND child.squad_id = @squad_id
+      AND child.trigger_kind IN ('retry', 'failover')
+)
+SELECT count(*) FROM parallel_tree
+WHERE status IN ('queued', 'claimed', 'running');
+
+-- name: IsSquadParallelDescendant :one
+WITH RECURSIVE ancestors(id, trigger_kind, retry_of_run_id, routed_from_run_id) AS (
+    SELECT r.id, r.trigger_kind, r.retry_of_run_id, r.routed_from_run_id
+    FROM runs r
+    WHERE r.workspace_id = @workspace_id AND r.id = @id
+    UNION
+    SELECT parent.id, parent.trigger_kind, parent.retry_of_run_id, parent.routed_from_run_id
+    FROM runs parent
+    JOIN ancestors a
+      ON parent.id = a.retry_of_run_id OR parent.id = a.routed_from_run_id
+    WHERE parent.workspace_id = @workspace_id
+      AND a.trigger_kind IN ('retry', 'failover')
+)
+SELECT EXISTS (
+    SELECT 1 FROM ancestors WHERE trigger_kind = 'squad_parallel'
+);
 
 -- name: HasActiveOrQueuedSquadSynthesisRun :one
 SELECT EXISTS (

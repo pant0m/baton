@@ -30,7 +30,8 @@ var (
 	numberedStepRe     = regexp.MustCompile(`^\s*(?:step\s+|步骤\s*)?(\d+)[\.\)\]:：、]\s+(.+)$`)
 	bulletItemRe       = regexp.MustCompile(`^\s*[-*•]\s+(?:\[[ xX]\]\s+)?(.+)$`)
 	checkboxItemRe     = regexp.MustCompile(`^\s*[-*]\s+\[[ xX]\]\s+(.+)$`)
-	dependsOnNumberRe  = regexp.MustCompile(`(?i)(?:after\s+step|depends\s+on\s+step|depends\s+on|requires\s+step|依赖步骤|依赖)\s*#?(\d+)`)
+	dependsOnClauseRe  = regexp.MustCompile(`(?i)(?:after|depends\s+on|requires|依赖)\s*(?:steps?|tasks?|步骤)?\s*(#?\d+(?:\s*(?:[,、]\s*(?:&|\band\b|和|与)?|&|\band\b|和|与)\s*(?:steps?|tasks?|步骤)?\s*#?\d+)*)`)
+	depNumberTokenRe   = regexp.MustCompile(`\d+`)
 	markdownHeadingRe  = regexp.MustCompile(`^\s*#{1,6}\s+(.+)$`)
 	sequentialMarkerRe = regexp.MustCompile(`(?i)^(?:then|next|after\s+that|finally|verify|test|deploy|然后|接着|最后|验证|测试)\b`)
 )
@@ -386,31 +387,52 @@ func extractDraftSubtasks(messages []db.ChatMessage) []SynthesizedSubtask {
 	if len(chosen) == 0 {
 		return []SynthesizedSubtask{}
 	}
-	if len(chosen) > maxSynthesizedSubtasks {
-		chosen = chosen[:maxSynthesizedSubtasks]
+	subtasks := make([]SynthesizedSubtask, 0, min(len(chosen), maxSynthesizedSubtasks))
+	explicitStepNums := make(map[int]bool, len(chosen))
+	for _, step := range chosen {
+		if step.numbered && step.num > 0 {
+			explicitStepNums[step.num] = true
+		}
 	}
-
-	subtasks := make([]SynthesizedSubtask, 0, len(chosen))
+	stepNumToIdx := make(map[int]int, len(chosen))
 	for i, step := range chosen {
+		if len(subtasks) >= maxSynthesizedSubtasks {
+			break
+		}
 		rawText := strings.TrimSpace(mentionMarkupRe.ReplaceAllString(step.text, "$1"))
 		title, desc := splitSubtaskTitleDescription(rawText)
 		if title == "" {
 			continue
 		}
 		deps := []int{}
-		for _, m := range dependsOnNumberRe.FindAllStringSubmatch(rawText, -1) {
-			refNum, err := strconv.Atoi(m[1])
-			if err == nil && refNum >= 1 && refNum <= len(subtasks) {
-				depIdx := refNum - 1
-				if !slices.Contains(deps, depIdx) {
-					deps = append(deps, depIdx)
+		for _, m := range dependsOnClauseRe.FindAllStringSubmatch(rawText, -1) {
+			for _, numStr := range depNumberTokenRe.FindAllString(m[1], -1) {
+				refNum, err := strconv.Atoi(numStr)
+				if err == nil {
+					if depIdx, ok := stepNumToIdx[refNum]; ok {
+						if !slices.Contains(deps, depIdx) {
+							deps = append(deps, depIdx)
+						}
+					}
 				}
 			}
 		}
 		if len(deps) == 0 && len(subtasks) > 0 && step.numbered && sequentialMarkerRe.MatchString(title) {
 			deps = append(deps, len(subtasks)-1)
 		}
-		_ = i
+		retainedIdx := len(subtasks)
+		if step.numbered && step.num > 0 {
+			if _, exists := stepNumToIdx[step.num]; !exists {
+				stepNumToIdx[step.num] = retainedIdx
+			}
+		} else {
+			posNum := i + 1
+			if !explicitStepNums[posNum] {
+				if _, exists := stepNumToIdx[posNum]; !exists {
+					stepNumToIdx[posNum] = retainedIdx
+				}
+			}
+		}
 		subtasks = append(subtasks, SynthesizedSubtask{
 			Title:            clampRunes(title, maxSynthesizedTitleRunes),
 			Description:      clampRunes(desc, 4000),

@@ -31,19 +31,71 @@ export interface ParsedDiffFile {
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+const GIT_C_ESCAPES: Record<string, number> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+};
+
+function isOctalDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "7";
+}
+
 function unquoteGitPath(raw: string): string {
   const trimmed = raw.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed
-      .slice(1, -1)
-      .replace(/\\(["\\tnr])/g, (_, ch: string) => {
-        if (ch === "t") return "\t";
-        if (ch === "n") return "\n";
-        if (ch === "r") return "\r";
-        return ch;
-      });
+  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) {
+    return trimmed;
   }
-  return trimmed;
+  const inner = trimmed.slice(1, -1);
+  const bytes: number[] = [];
+  let literalStart = 0;
+
+  const flushLiteral = (end: number) => {
+    if (end > literalStart) {
+      for (const byte of utf8Encoder.encode(inner.slice(literalStart, end))) {
+        bytes.push(byte);
+      }
+    }
+  };
+
+  let i = 0;
+  while (i < inner.length) {
+    if (inner[i] !== "\\" || i + 1 >= inner.length) {
+      i += 1;
+      continue;
+    }
+    const next = inner[i + 1]!;
+    if (isOctalDigit(next) && isOctalDigit(inner[i + 2]) && isOctalDigit(inner[i + 3])) {
+      const value = Number.parseInt(inner.slice(i + 1, i + 4), 8);
+      if (value <= 0xff) {
+        flushLiteral(i);
+        bytes.push(value);
+        i += 4;
+        literalStart = i;
+        continue;
+      }
+    }
+    const escapedByte = GIT_C_ESCAPES[next];
+    if (escapedByte !== undefined) {
+      flushLiteral(i);
+      bytes.push(escapedByte);
+      i += 2;
+      literalStart = i;
+      continue;
+    }
+    i += 1;
+  }
+  flushLiteral(inner.length);
+  return utf8Decoder.decode(new Uint8Array(bytes));
 }
 
 function stripDiffPrefix(path: string, prefix: "a/" | "b/"): string {
@@ -78,6 +130,13 @@ function parseDiffGitPaths(line: string): { oldPath: string; newPath: string } {
     return {
       oldPath: stripDiffPrefix(left, "a/"),
       newPath: stripDiffPrefix(right, "b/"),
+    };
+  }
+  const quotedSplitIdx = rest.indexOf(' "b/');
+  if (quotedSplitIdx !== -1) {
+    return {
+      oldPath: stripDiffPrefix(rest.slice(0, quotedSplitIdx), "a/"),
+      newPath: stripDiffPrefix(rest.slice(quotedSplitIdx + 1), "b/"),
     };
   }
   const splitIdx = rest.indexOf(" b/");

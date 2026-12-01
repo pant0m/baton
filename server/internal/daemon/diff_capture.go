@@ -214,6 +214,10 @@ func resolveDiffTarget(ctx context.Context, runner gitRunner, repoDir, baseCommi
 // for a completed run relative to baseCommit. It returns ok=false with nil
 // error when no non-excluded files changed.
 func captureWorktreeRunDiff(ctx context.Context, runner gitRunner, repoDir, baseCommit, branch string) (protocol.UploadRunDiffRequest, bool, error) {
+	return captureWorktreeRunDiffWithRedactor(ctx, runner, repoDir, baseCommit, branch, nil)
+}
+
+func captureWorktreeRunDiffWithRedactor(ctx context.Context, runner gitRunner, repoDir, baseCommit, branch string, redact func(string) string) (protocol.UploadRunDiffRequest, bool, error) {
 	repoDir = strings.TrimSpace(repoDir)
 	baseCommit = strings.TrimSpace(baseCommit)
 	if repoDir == "" || baseCommit == "" {
@@ -277,7 +281,7 @@ func captureWorktreeRunDiff(ctx context.Context, runner gitRunner, repoDir, base
 		TotalDeletions: totalDeletions,
 	}
 
-	if findings := ScanDiffForSecrets(patch); len(findings) > 0 {
+	if findings := ScanUploadedDiffForSecrets(patch); len(findings) > 0 || (redact != nil && redact(patch) != patch) {
 		req.SecretRedacted = true
 		req.PatchText = ""
 		return req, true, nil
@@ -360,7 +364,7 @@ func (d *daemon) captureAndUploadRunDiff(
 				defer unlock()
 			}
 		}
-		req, hasDiff, capErr = captureWorktreeRunDiff(diffCtx, runner, repoDir, baseCommit, branch)
+		req, hasDiff, capErr = captureWorktreeRunDiffWithRedactor(diffCtx, runner, repoDir, baseCommit, branch, redact)
 	}()
 	if capErr != nil {
 		logWarn(fmt.Errorf("capture run diff for %s failed: %w", runID, capErr))

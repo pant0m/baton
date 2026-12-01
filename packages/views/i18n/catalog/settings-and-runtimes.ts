@@ -664,7 +664,8 @@ export const settingsMessages = {
   pluginSourceGit: "Git 仓库",
   pluginGitSync: "同步更新",
   pluginGitSyncConfirmTitle: "确认同步 Git 插件并信任 MCP 配置",
-  pluginGitSyncConfirmBody: "插件「{name}」包含 {count} 个 MCP 服务配置。同步到最新提交后，将继续信任并启用其 .mcp.json 中的命令与地址。",
+  pluginGitSyncConfirmBody: "即将把插件「{name}」同步到新版本，目标提交包含 {count} 个外部 MCP 服务配置。请核验以下本地命令与远程地址，确认安全后再信任并同步：",
+  pluginGitSyncConfirmCommitLabel: "目标提交",
   pluginGitSyncConfirmAction: "确认信任并同步",
   // Autopilots settings
   settingsAutopilots: "自动化",

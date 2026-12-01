@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,11 +63,11 @@ type secretPattern struct {
 
 var highConfidenceSecretPatterns = []secretPattern{
 	{name: "openai_or_anthropic_key", re: regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`)},
-	{name: "github_token", re: regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b`)},
+	{name: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{30,})\b`)},
 	{name: "aws_access_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
 	{name: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{20,}\b`)},
-	{name: "pem_private_key", re: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----`)},
-	{name: "baton_token", re: regexp.MustCompile(`\bbat_[A-Za-z0-9_-]{20,}\b`)},
+	{name: "pem_private_key", re: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |[A-Z ]*)?PRIVATE KEY-----`)},
+	{name: "baton_token", re: regexp.MustCompile(`\bbat_(?:run_|whk_|setup_)?[A-Za-z0-9_-]{20,}\b`)},
 }
 
 var rawCommitSHAPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -127,6 +128,95 @@ func ScanDiffForSecrets(diff string) []string {
 		}
 	}
 	slices.Sort(findings)
+	return findings
+}
+
+var diffHunkHeaderPattern = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
+
+// ScanUploadedDiffForSecrets scans EVERY hunk content line (+, -, and context)
+// of a unified diff patch using proper hunk line accounting so credentials
+// removed during cleanup or on lines starting with '--- '/'+++ '/'@@ ' inside
+// a hunk cannot bypass detection and survive in uploaded review patches.
+func ScanUploadedDiffForSecrets(diff string) []string {
+	var findings []string
+	seen := make(map[string]bool)
+	currentFile := ""
+	inHunk := false
+	oldRem := 0
+	newRem := 0
+
+	for line := range strings.SplitSeq(diff, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if !inHunk {
+			if strings.HasPrefix(line, "diff --git ") {
+				currentFile = ""
+				continue
+			}
+			if after, ok := strings.CutPrefix(line, "+++ "); ok {
+				target := strings.TrimSpace(after)
+				if target == "/dev/null" {
+					currentFile = ""
+				} else {
+					currentFile = strings.TrimPrefix(target, "b/")
+				}
+				continue
+			}
+			if m := diffHunkHeaderPattern.FindStringSubmatch(line); m != nil {
+				oldRem = 1
+				if m[1] != "" {
+					oldRem, _ = strconv.Atoi(m[1])
+				}
+				newRem = 1
+				if m[2] != "" {
+					newRem, _ = strconv.Atoi(m[2])
+				}
+				inHunk = oldRem > 0 || newRem > 0
+			}
+			continue
+		}
+
+		if len(line) == 0 {
+			continue
+		}
+		if strings.HasPrefix(line, `\ `) {
+			continue
+		}
+		content := line
+		switch line[0] {
+		case '+':
+			content = line[1:]
+			newRem--
+		case '-':
+			content = line[1:]
+			oldRem--
+		case ' ':
+			content = line[1:]
+			oldRem--
+			newRem--
+		default:
+			// Malformed or truncated hunk boundary; treat as non-hunk header and resync.
+			inHunk = false
+			if strings.HasPrefix(line, "diff --git ") {
+				currentFile = ""
+			}
+			continue
+		}
+		if oldRem <= 0 && newRem <= 0 {
+			inHunk = false
+		}
+		for _, p := range highConfidenceSecretPatterns {
+			if p.re.MatchString(content) {
+				label := p.name
+				if currentFile != "" {
+					label = fmt.Sprintf("%s (%s)", p.name, currentFile)
+				}
+				if !seen[label] {
+					seen[label] = true
+					findings = append(findings, label)
+				}
+			}
+		}
+	}
 	return findings
 }
 

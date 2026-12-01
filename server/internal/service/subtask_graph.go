@@ -172,31 +172,22 @@ func (s *SquadService) ActiveGraph(ctx context.Context, wsID, squadID uuid.UUID)
 		if len(activeKeys) == 0 {
 			return nil
 		}
-		rows, err := q.ListIssues(ctx, db.ListIssuesParams{
-			WorkspaceID:  wsID,
-			StatusKeys:   activeKeys,
-			AssigneeType: ActorSquad,
-			AssigneeID:   pgconv.UUID(squadID),
-			SortKey:      "updated",
-			Direction:    -1,
-			PageSize:     50,
+		const maxSquadGraphs = 10
+		parents, err := q.ListActiveSquadParentIssues(ctx, db.ListActiveSquadParentIssuesParams{
+			WorkspaceID: wsID,
+			StatusKeys:  activeKeys,
+			SquadID:     pgconv.UUID(squadID),
+			PageSize:    maxSquadGraphs,
 		})
 		if err != nil {
-			return fmt.Errorf("list active squad issues: %w", err)
+			return fmt.Errorf("list active squad parent issues: %w", err)
 		}
-		const maxSquadGraphs = 10
-		for _, row := range rows {
-			if row.SubIssueCount <= 0 {
-				continue
-			}
-			graph, err := buildSubtaskGraphTx(ctx, q, workspace, row.Issue, &squadSummary, statusCats)
+		for _, parent := range parents {
+			graph, err := buildSubtaskGraphTx(ctx, q, workspace, parent, &squadSummary, statusCats)
 			if err != nil {
 				return err
 			}
 			out.Graphs = append(out.Graphs, graph)
-			if len(out.Graphs) >= maxSquadGraphs {
-				break
-			}
 		}
 		return nil
 	})

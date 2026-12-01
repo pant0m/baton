@@ -357,6 +357,61 @@ func TestCaptureWorktreeRunDiffSecretRedaction(t *testing.T) {
 	}
 }
 
+func TestCaptureWorktreeRunDiffRedactsRemovedSecretsAndKnownRunSecrets(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("removed secret line in cleanup commit is still fail-closed redacted", func(t *testing.T) {
+		repoDir, _, runner := initDiffTestRepo(t)
+		oldSecret := "xoxb-" + "123456789012-123456789012-SecretSlackTokenValue"
+		writeDiffRepoFile(t, repoDir, "cleanup.go", "package demo\n\nconst Slack = \""+oldSecret+"\"\n")
+		baseWithSecret := gitCommitAllTest(t, runner, repoDir, "commit containing secret")
+
+		writeDiffRepoFile(t, repoDir, "cleanup.go", "package demo\n\nconst Slack = \"\"\n")
+		_ = gitCommitAllTest(t, runner, repoDir, "remove leaked secret")
+
+		req, hasDiff, err := captureWorktreeRunDiff(ctx, runner, repoDir, baseWithSecret, "main")
+		if err != nil {
+			t.Fatalf("captureWorktreeRunDiff error = %v", err)
+		}
+		if !hasDiff || !req.SecretRedacted || req.PatchText != "" {
+			t.Fatalf("expected removed secret to trigger SecretRedacted=true with empty patch, got %+v", req)
+		}
+	})
+
+	t.Run("known run secret caught by runRedactor is fail-closed redacted", func(t *testing.T) {
+		repoDir, baseCommit, runner := initDiffTestRepo(t)
+		customSecret := "custom-internal-webhook-signing-value-99887766"
+		writeDiffRepoFile(t, repoDir, "config.txt", "WEBHOOK_SIGNING="+customSecret+"\n")
+		_ = gitCommitAllTest(t, runner, repoDir, "write custom secret")
+
+		redactor := agent.NewRedactor(customSecret)
+		req, hasDiff, err := captureWorktreeRunDiffWithRedactor(ctx, runner, repoDir, baseCommit, "main", redactor.RedactString)
+		if err != nil {
+			t.Fatalf("captureWorktreeRunDiffWithRedactor error = %v", err)
+		}
+		if !hasDiff || !req.SecretRedacted || req.PatchText != "" {
+			t.Fatalf("expected runRedactor match to trigger SecretRedacted=true with empty patch, got %+v", req)
+		}
+	})
+
+	t.Run("hunk lines starting with --- or +++ or @@ still get scanned for secrets", func(t *testing.T) {
+		token := "sk-" + "ant-api03-HunkPrefixSecretValue1234567890"
+		patch := strings.Join([]string{
+			"diff --git a/notes.md b/notes.md",
+			"index 1111111..2222222 100644",
+			"--- a/notes.md",
+			"+++ b/notes.md",
+			"@@ -1,2 +1,2 @@",
+			"--- " + token,
+			"+++ clean",
+		}, "\n")
+		findings := ScanUploadedDiffForSecrets(patch)
+		if len(findings) == 0 {
+			t.Fatalf("expected secret on deleted '--- ' hunk line to be caught, got none")
+		}
+	})
+}
+
 func TestClientUploadRunDiffHTTPContract(t *testing.T) {
 	wsID, runID, runtimeID := uuid.New(), uuid.New(), uuid.New()
 

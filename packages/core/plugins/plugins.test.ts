@@ -317,6 +317,7 @@ test("git plugin preview, install, and sync mutations send expected payloads and
     url: "https://github.com/acme/pack",
     ref: "v1.0.0",
     trustMcp: true,
+    expectedCommitSha: "abcdef12",
     autoBind: true,
     enabled: true,
   });
@@ -328,6 +329,7 @@ test("git plugin preview, install, and sync mutations send expected payloads and
       url: "https://github.com/acme/pack",
       ref: "v1.0.0",
       trust_mcp: true,
+      expected_commit_sha: "abcdef12",
       auto_bind: true,
       enabled: true,
     },
@@ -335,12 +337,16 @@ test("git plugin preview, install, and sync mutations send expected payloads and
   expect(client.getQueryState(workKeys.plugins(ws))?.isInvalidated).toBe(true);
 
   client.setQueryData(workKeys.plugins(ws), { plugins: [installed] });
-  const synced = await useSyncGitPluginMutation(api, ws).mutateAsync({ id: "plg/1", trustMcp: true });
+  const synced = await useSyncGitPluginMutation(api, ws).mutateAsync({
+    id: "plg/1",
+    trustMcp: true,
+    expectedCommitSha: "99999999",
+  });
   expect(synced.sourceCommitSha).toBe("99999999");
   expect(calls.at(-1)).toEqual({
     url: "https://baton.test/api/plugins/plg%2F1/sync-git",
     method: "POST",
-    body: { trust_mcp: true },
+    body: { trust_mcp: true, expected_commit_sha: "99999999" },
   });
   expect(client.getQueryState(workKeys.plugins(ws))?.isInvalidated).toBe(true);
 });

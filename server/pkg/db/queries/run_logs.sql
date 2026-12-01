@@ -62,6 +62,12 @@ ORDER BY e.seq LIMIT @page_size;
 SELECT seq, kind, payload, created_at FROM run_events
 WHERE workspace_id = @workspace_id AND run_id = @run_id ORDER BY seq;
 
+-- name: ListRunEventsInternalAfterSeq :many
+SELECT seq, kind, payload, created_at FROM run_events
+WHERE workspace_id = @workspace_id AND run_id = @run_id AND seq > @after_seq
+ORDER BY seq
+LIMIT @page_size;
+
 -- name: DeleteChatRunEvents :exec
 DELETE FROM run_events e USING runs r
 WHERE e.workspace_id = @workspace_id AND e.workspace_id = r.workspace_id AND e.run_id = r.id AND r.chat_id = @chat_id;

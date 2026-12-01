@@ -224,4 +224,69 @@ describe("parseUnifiedDiff", () => {
       },
     ]);
   });
+
+  test("decodes Git C-quoted UTF-8 octal paths, spaces, escaped quotes, and C escapes", () => {
+    const patch = [
+      'diff --git "a/\\344\\270\\255\\346\\226\\207/\\346\\226\\207\\346\\241\\243.md" "b/\\344\\270\\255\\346\\226\\207/\\346\\226\\207\\346\\241\\243.md"',
+      '--- "a/\\344\\270\\255\\346\\226\\207/\\346\\226\\207\\346\\241\\243.md"',
+      '+++ "b/\\344\\270\\255\\346\\226\\207/\\346\\226\\207\\346\\241\\243.md"',
+      "@@ -1 +1 @@",
+      "-旧内容",
+      "+新内容",
+      'diff --git "a/docs/say \\"hi\\"\\\\sub\\tdir.md" "b/docs/say \\"hi\\"\\\\sub\\tdir.md"',
+      '--- "a/docs/say \\"hi\\"\\\\sub\\tdir.md"',
+      '+++ "b/docs/say \\"hi\\"\\\\sub\\tdir.md"',
+      "@@ -1 +1 @@",
+      "-before",
+      "+after",
+      'diff --git a/ascii name.md "b/\\344\\270\\255\\346\\226\\207 \\346\\226\\260\\345\\220\\215.md"',
+      "similarity index 100%",
+      "rename from ascii name.md",
+      'rename to "\\344\\270\\255\\346\\226\\207 \\346\\226\\260\\345\\220\\215.md"',
+      'diff --git "a/ctrl/\\a\\b\\f\\v\\r\\n.txt" "b/ctrl/\\a\\b\\f\\v\\r\\n.txt"',
+      '--- "a/ctrl/\\a\\b\\f\\v\\r\\n.txt"',
+      '+++ "b/ctrl/\\a\\b\\f\\v\\r\\n.txt"',
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+
+    const files = parseUnifiedDiff(patch);
+    expect(files).toHaveLength(4);
+
+    expect(files[0]).toMatchObject({
+      oldPath: "中文/文档.md",
+      newPath: "中文/文档.md",
+      path: "中文/文档.md",
+      additions: 1,
+      deletions: 1,
+    });
+    expect(files[1]).toMatchObject({
+      oldPath: 'docs/say "hi"\\sub\tdir.md',
+      newPath: 'docs/say "hi"\\sub\tdir.md',
+      path: 'docs/say "hi"\\sub\tdir.md',
+      additions: 1,
+      deletions: 1,
+    });
+    expect(files[2]).toMatchObject({
+      oldPath: "ascii name.md",
+      newPath: "中文 新名.md",
+      path: "中文 新名.md",
+    });
+    expect(files[3]).toMatchObject({
+      oldPath: "ctrl/\x07\b\f\v\r\n.txt",
+      newPath: "ctrl/\x07\b\f\v\r\n.txt",
+      path: "ctrl/\x07\b\f\v\r\n.txt",
+    });
+
+    const bomPatch = [
+      'diff --git a/plain.txt "b/\\357\\273\\277bom-file.txt"',
+      "similarity index 100%",
+      "rename from plain.txt",
+      'rename to "\\357\\273\\277bom-file.txt"',
+    ].join("\n");
+    const [bomFile] = parseUnifiedDiff(bomPatch);
+    expect(bomFile?.newPath).toBe("\uFEFFbom-file.txt");
+    expect(bomFile?.path).toBe("\uFEFFbom-file.txt");
+  });
 });

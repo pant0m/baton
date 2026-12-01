@@ -462,6 +462,74 @@ func (q *Queries) IssuePositionAtTop(ctx context.Context, arg IssuePositionAtTop
 	return position, err
 }
 
+const listActiveSquadParentIssues = `-- name: ListActiveSquadParentIssues :many
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held FROM issues i
+WHERE i.workspace_id = $1
+  AND i.status_key = ANY($2::text[])
+  AND i.assignee_type = 'squad'
+  AND i.assignee_id = $3
+  AND EXISTS (
+      SELECT 1 FROM issues c
+      WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+  )
+ORDER BY i.updated_at DESC, i.id DESC
+LIMIT $4
+`
+
+type ListActiveSquadParentIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	StatusKeys  []string    `json:"status_keys"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+	PageSize    int32       `json:"page_size"`
+}
+
+func (q *Queries) ListActiveSquadParentIssues(ctx context.Context, arg ListActiveSquadParentIssuesParams) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, listActiveSquadParentIssues,
+		arg.WorkspaceID,
+		arg.StatusKeys,
+		arg.SquadID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Issue{}
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Number,
+			&i.Title,
+			&i.Description,
+			&i.StatusKey,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.CreatorType,
+			&i.CreatorID,
+			&i.ProjectID,
+			&i.ParentID,
+			&i.StartDate,
+			&i.DueDate,
+			&i.Position,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptanceCriteria,
+			&i.DependencyStartHeld,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueChildren = `-- name: ListIssueChildren :many
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,

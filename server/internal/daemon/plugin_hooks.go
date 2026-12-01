@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -24,12 +25,13 @@ const (
 )
 
 // effectiveVerificationCheck binds a deterministic check to its per-check
-// blocking and repair-loop policy so project checks and bridged plugin hooks
-// can coexist cleanly without conflating advisory and blocking gates.
+// blocking, repair-loop, and environment policy so project checks and bridged
+// plugin hooks can coexist cleanly without conflating advisory and blocking gates.
 type effectiveVerificationCheck struct {
 	Check          protocol.VerificationCheck
 	BlockOnFailure bool
 	TriggerRepair  bool
+	ExtraEnv       map[string]string
 }
 
 type effectiveVerificationPolicy struct {
@@ -149,7 +151,7 @@ func extractPluginHooks(plugins []agent.StagedPlugin, nativeHooks bool) extracte
 
 				switch {
 				case (typ == "command" || typ == "check" || typ == "") && cmd != "":
-					expandedCmd := expandPluginRoot(cmd, plugin.DirPath)
+					preparedCmd := preparePluginHookCommand(cmd, plugin.DirPath)
 					baseName := buildPluginHookCheckName(pSlug, eventName, entry.Name, idx+1)
 					checkName := uniqueHookCheckName(baseName, seenCheckNames)
 
@@ -171,15 +173,21 @@ func extractPluginHooks(plugins []agent.StagedPlugin, nativeHooks bool) extracte
 						blockOnFailure = *entry.Blocking
 					}
 
+					var extraEnv map[string]string
+					if strings.TrimSpace(plugin.DirPath) != "" {
+						extraEnv = map[string]string{"CLAUDE_PLUGIN_ROOT": plugin.DirPath}
+					}
+
 					out.Checks = append(out.Checks, effectiveVerificationCheck{
 						Check: protocol.VerificationCheck{
 							Name:           checkName,
-							Command:        expandedCmd,
+							Command:        preparedCmd,
 							TimeoutSeconds: timeout,
 							When:           when,
 						},
 						BlockOnFailure: blockOnFailure,
 						TriggerRepair:  blockOnFailure,
+						ExtraEnv:       extraEnv,
 					})
 
 				case typ == "prompt" && promptText != "",
@@ -316,11 +324,68 @@ func decodePluginHookEntries(raw json.RawMessage) []rawPluginHookEntry {
 	return entries
 }
 
-func expandPluginRoot(s, pluginDir string) string {
-	if pluginDir == "" || !strings.Contains(s, "${CLAUDE_PLUGIN_ROOT}") {
-		return s
+// preparePluginHookCommand ensures ${CLAUDE_PLUGIN_ROOT} is expanded safely by
+// the shell from the CLAUDE_PLUGIN_ROOT environment variable without splicing
+// raw filesystem paths into shell syntax (avoiding whitespace splitting and
+// shell metacharacter injection, including inside nested $(...) substitutions).
+func preparePluginHookCommand(cmd, pluginDir string) string {
+	const token = "${CLAUDE_PLUGIN_ROOT}"
+	if strings.TrimSpace(pluginDir) == "" || !strings.Contains(cmd, token) {
+		return cmd
 	}
-	return strings.ReplaceAll(s, "${CLAUDE_PLUGIN_ROOT}", pluginDir)
+	type quoteFrame struct {
+		inSingle   bool
+		inDouble   bool
+		parenDepth int
+	}
+	frames := []quoteFrame{{}}
+	var b strings.Builder
+	b.Grow(len(cmd) + 16)
+	escaped := false
+	for i := 0; i < len(cmd); {
+		top := &frames[len(frames)-1]
+		if !escaped && strings.HasPrefix(cmd[i:], token) {
+			switch {
+			case top.inDouble:
+				b.WriteString(token)
+			case top.inSingle:
+				b.WriteString(`'"` + token + `"'`)
+			default:
+				b.WriteString(`"` + token + `"`)
+			}
+			i += len(token)
+			continue
+		}
+		if !escaped && !top.inSingle && cmd[i] == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			b.WriteString("$(")
+			frames = append(frames, quoteFrame{})
+			i += 2
+			continue
+		}
+		ch := cmd[i]
+		b.WriteByte(ch)
+		if escaped {
+			escaped = false
+		} else if ch == '\\' && !top.inSingle {
+			escaped = true
+		} else if ch == '\'' && !top.inDouble {
+			top.inSingle = !top.inSingle
+		} else if ch == '"' && !top.inSingle {
+			top.inDouble = !top.inDouble
+		} else if !top.inSingle && !top.inDouble && len(frames) > 1 {
+			if ch == '(' {
+				top.parenDepth++
+			} else if ch == ')' {
+				if top.parenDepth == 0 {
+					frames = frames[:len(frames)-1]
+				} else {
+					top.parenDepth--
+				}
+			}
+		}
+		i++
+	}
+	return b.String()
 }
 
 func buildPluginHookCheckName(pSlug, eventName, explicitName string, ordinal int) string {
@@ -487,7 +552,7 @@ func (d *daemon) runPluginHookReviewTurn(
 	)
 	dur := time.Since(start).Milliseconds()
 
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(turnErr, context.Canceled) {
 		outcome.Outcome = "cancelled"
 		outcome.FinalText = ""
 		return true
@@ -508,5 +573,12 @@ func (d *daemon) runPluginHookReviewTurn(
 		IsError:    turnErr != nil,
 		DurationMs: &dur,
 	})
+	if turnErr != nil {
+		outcome.Outcome = "failed"
+		outcome.FailureKind = agent.FailurePermanent
+		outcome.FailureCode = FailureCodeVerificationFailed
+		outcome.FailureMessage = sanitizeRunText(fmt.Sprintf("enforced plugin hook review failed: %s", turnErr.Error()), runRedactor)
+		outcome.FinalText = ""
+	}
 	return true
 }

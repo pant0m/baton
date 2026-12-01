@@ -14,8 +14,14 @@ import (
 )
 
 const clearRunsRuntime = `-- name: ClearRunsRuntime :exec
-UPDATE runs SET runtime_id = NULL
-WHERE workspace_id = $1 AND runtime_id = $2
+WITH locked AS MATERIALIZED (
+    SELECT r.id FROM runs r
+    WHERE r.workspace_id = $1 AND r.runtime_id = $2
+    ORDER BY r.id
+    FOR UPDATE
+)
+UPDATE runs r SET runtime_id = NULL
+WHERE r.workspace_id = $1 AND r.id IN (SELECT id FROM locked)
 `
 
 type ClearRunsRuntimeParams struct {

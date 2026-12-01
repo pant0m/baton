@@ -64,7 +64,8 @@ func TestExtractPluginHooksParsingAndNativeDeduplication(t *testing.T) {
 		t.Fatalf("nonNative.Checks len = %d, want 3: %+v", len(nonNative.Checks), nonNative.Checks)
 	}
 	if nonNative.Checks[0].Check.Name != "plugin:a-disk-plugin:disk-lint" ||
-		nonNative.Checks[0].Check.Command != "sh "+diskDir+"/scripts/lint.sh" ||
+		nonNative.Checks[0].Check.Command != `sh "${CLAUDE_PLUGIN_ROOT}"/scripts/lint.sh` ||
+		nonNative.Checks[0].ExtraEnv["CLAUDE_PLUGIN_ROOT"] != diskDir ||
 		nonNative.Checks[0].Check.TimeoutSeconds != 45 ||
 		nonNative.Checks[0].Check.When != "on_code_change" ||
 		!nonNative.Checks[0].BlockOnFailure || !nonNative.Checks[0].TriggerRepair {
@@ -792,5 +793,241 @@ exec "$@"
 	}
 	if !strings.Contains(string(argsBytes), "run-plugins") || !strings.Contains(string(argsBytes), ":ro") {
 		t.Fatalf("expected staged plugin dir mounted :ro in docker args:\n%s", string(argsBytes))
+	}
+}
+
+type staticOutcomeSession struct {
+	events    chan agent.Event
+	usage     chan protocol.UsageSnapshot
+	sessionID chan string
+	res       agent.Result
+}
+
+func newStaticOutcomeSession(res agent.Result) agent.Session {
+	s := &staticOutcomeSession{
+		events:    make(chan agent.Event),
+		usage:     make(chan protocol.UsageSnapshot),
+		sessionID: make(chan string),
+		res:       res,
+	}
+	close(s.events)
+	close(s.usage)
+	close(s.sessionID)
+	return s
+}
+
+func (s *staticOutcomeSession) Events() <-chan agent.Event            { return s.events }
+func (s *staticOutcomeSession) Usage() <-chan protocol.UsageSnapshot  { return s.usage }
+func (s *staticOutcomeSession) SessionID() <-chan string              { return s.sessionID }
+func (s *staticOutcomeSession) Wait() (agent.Result, error)           { return s.res, nil }
+func (s *staticOutcomeSession) Cancel()                               {}
+
+func TestPluginHooksEnforceTurnSessionOutcomeFailedBlocksCompletion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh plugin hook fixture")
+	}
+	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "plugin-hook-enforce-fail")
+	browseRoot := filepath.Dir(cloneDir)
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wsID, runtimeID, runID, issueID, projID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	mockSrv := newHarnessMockServer(t, runID)
+	cfg := Config{
+		APIURL: mockSrv.server.URL, PAT: testPAT, WorkspaceID: wsID.String(),
+		DataDir: dataDir, BrowseRoot: browseRoot, MaxConcurrency: 1,
+		RunHeartbeatInterval: time.Second, AllowFileGitURLs: true,
+	}
+	client, err := newClient(cfg, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nonNativeKind := engineKindMatching(t, func(c agent.EngineCapabilities) bool {
+		return !c.NativeHooks
+	})
+
+	var startCount atomic.Int32
+	d := &daemon{
+		cfg:     cfg,
+		client:  client,
+		runtime: protocol.RegisteredRuntime{ID: runtimeID, WorkspaceID: wsID, MachineID: "m1", Generation: 1},
+		skills:  SkillManager{DataDir: dataDir},
+		locks:   &DirLocks{},
+		active:  make(map[uuid.UUID]*activeRun),
+		adapter: staticSessionAdapter{
+			kind: nonNativeKind,
+			start: func(_ context.Context, opts agent.RunOptions) (agent.Session, error) {
+				if startCount.Add(1) == 1 {
+					_ = os.WriteFile(filepath.Join(opts.WorkDir, "work.txt"), []byte("change\n"), 0600)
+					return newCompletedSession("s-main", "done"), nil
+				}
+				// Enforced review turn returns Outcome="failed" with nil Go error!
+				return newStaticOutcomeSession(agent.Result{
+					Outcome:        "failed",
+					FailureKind:    agent.FailurePermanent,
+					FailureMessage: "security review rejected diff",
+				}), nil
+			},
+		},
+	}
+
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{
+			ID: runID, WorkspaceID: wsID, Scope: "issue", IssueID: issueID,
+			AgentID: agentID, RuntimeID: runtimeID, Generation: 1, RunMode: "json", TriggerKind: "assign",
+		},
+		RunToken: testRunToken,
+		Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "BAT-206", Title: "Enforced review failure"},
+		Project: &protocol.ProjectSnapshot{
+			ID:   projID,
+			Name: "EnforceFailRepo",
+			Resources: []protocol.ProjectResourceSnapshot{{
+				ID: uuid.New(), Kind: "local_directory", MachineID: "m1", Path: cloneDir,
+				Mode: "worktree", AutoPR: true, BaseBranch: "main",
+			}},
+		},
+		Agent: protocol.AgentExecutionConfig{ID: agentID, Name: "Auditor"},
+		Plugins: []protocol.PluginBundle{{
+			ID:        uuid.New(),
+			Name:      "strict-review",
+			Version:   "1.0.0",
+			HooksJSON: json.RawMessage(`{"hooks":{"PreComplete":[{"matcher":"*","hooks":[{"type":"prompt","prompt":"Review security invariants.","enforce_turn":true}]}]}}`),
+		}},
+	}
+
+	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(time.Minute), func(err error) {
+		t.Errorf("unexpected fatal error: %v", err)
+	})
+
+	fin := receive(t, mockSrv.finishedCh)
+	if fin.Outcome != "failed" || fin.FailureCode != FailureCodeVerificationFailed {
+		t.Fatalf("FinishRunRequest = %+v, want failed / %q when enforced review session fails", fin, FailureCodeVerificationFailed)
+	}
+	if !strings.Contains(fin.FailureMessage, "security review rejected diff") {
+		t.Fatalf("FailureMessage = %q, want failure reason propagated", fin.FailureMessage)
+	}
+	if fin.BranchName != "" {
+		if _, err := localGit(WorkspaceConfig{AllowFileGitURLs: true}).Output(t.Context(), bareDir, "rev-parse", "--verify", "refs/heads/"+fin.BranchName); err == nil {
+			t.Fatalf("branch %s was pushed despite failed enforced review turn", fin.BranchName)
+		}
+	}
+	var sawReviewErrorEnd bool
+	for _, ev := range mockSrv.recordedEvents() {
+		norm := protocol.NormalizeRunEvent(ev.Kind, ev.Payload)
+		if ev.Kind == protocol.EventKindToolEnd && norm.Tool != nil && norm.Tool.Name == "baton_plugin_hook:review" && norm.Tool.IsError {
+			sawReviewErrorEnd = true
+		}
+	}
+	if !sawReviewErrorEnd {
+		t.Fatal("expected baton_plugin_hook:review tool_end event with IsError=true")
+	}
+}
+
+func TestPluginHooksUnquotedPathWithSpacesAndExecutableCacheVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX sh executable permission fixture")
+	}
+	_, cloneDir := initBareAndCloneRepo(t, "acme", "plugin-hook-spaces")
+	browseRoot := filepath.Dir(cloneDir)
+	spacedBase := filepath.Join(t.TempDir(), "path with spaces")
+	if err := os.MkdirAll(spacedBase, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dataDir, err := canonicalPath(spacedBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scriptContent := "#!/bin/sh\nset -eu\ntest -n \"${CLAUDE_PLUGIN_ROOT:-}\"\ntest -z \"${BATON_RUN_TOKEN:-}\"\necho spaced-root-ok\n"
+	plugin := protocol.PluginBundle{
+		ID:        uuid.New(),
+		Name:      "spaced-gate",
+		Version:   "1.0.0",
+		HooksJSON: json.RawMessage(`{"hooks":{"PreComplete":[{"matcher":"*","hooks":[{"type":"command","name":"direct-unquoted","command":"${CLAUDE_PLUGIN_ROOT}/scripts/check.sh"}]}]}}`),
+		Files:     []protocol.SkillFile{{RelPath: "scripts/check.sh", Content: scriptContent}},
+	}
+
+	// Verify that a legacy hash (without mode:0700) does NOT collide with the new executable cache hash.
+	files, err := preparePluginFiles(plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newHash := contentHash12("plugin:"+plugin.Name+"@"+plugin.Version, pluginSlug(plugin.Name), files)
+	nonExecFiles := map[string]string{"scripts/check.sh": "echo no shebang\n"}
+	execFiles := map[string]string{"scripts/check.sh": "#!/bin/sh\necho with shebang\n"}
+	if contentHash12("plugin", "p", nonExecFiles) == contentHash12("plugin", "p", execFiles) {
+		t.Fatal("executable and non-executable files should hash differently")
+	}
+	_ = newHash
+
+	wsID, runtimeID, runID, issueID, projID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	mockSrv := newHarnessMockServer(t, runID)
+	cfg := Config{
+		APIURL: mockSrv.server.URL, PAT: testPAT, WorkspaceID: wsID.String(),
+		DataDir: dataDir, BrowseRoot: browseRoot, MaxConcurrency: 1,
+		RunHeartbeatInterval: time.Second, AllowFileGitURLs: true,
+	}
+	client, err := newClient(cfg, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nonNativeKind := engineKindMatching(t, func(c agent.EngineCapabilities) bool {
+		return !c.NativeHooks
+	})
+
+	d := &daemon{
+		cfg:     cfg,
+		client:  client,
+		runtime: protocol.RegisteredRuntime{ID: runtimeID, WorkspaceID: wsID, MachineID: "m1", Generation: 1},
+		skills:  SkillManager{DataDir: dataDir},
+		locks:   &DirLocks{},
+		active:  make(map[uuid.UUID]*activeRun),
+		adapter: staticSessionAdapter{
+			kind: nonNativeKind,
+			start: func(_ context.Context, opts agent.RunOptions) (agent.Session, error) {
+				_ = os.WriteFile(filepath.Join(opts.WorkDir, "work.txt"), []byte("ok\n"), 0600)
+				return newCompletedSession("s-spaces", "done"), nil
+			},
+		},
+	}
+
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{
+			ID: runID, WorkspaceID: wsID, Scope: "issue", IssueID: issueID,
+			AgentID: agentID, RuntimeID: runtimeID, Generation: 1, RunMode: "json", TriggerKind: "assign",
+		},
+		RunToken: testRunToken,
+		Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "BAT-207", Title: "Spaces in plugin root"},
+		Project: &protocol.ProjectSnapshot{
+			ID:   projID,
+			Name: "SpacesRepo",
+			Resources: []protocol.ProjectResourceSnapshot{{
+				ID: uuid.New(), Kind: "local_directory", MachineID: "m1", Path: cloneDir, Mode: "worktree",
+			}},
+		},
+		Agent:   protocol.AgentExecutionConfig{ID: agentID, Name: "Builder"},
+		Plugins: []protocol.PluginBundle{plugin},
+	}
+
+	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(time.Minute), func(err error) {
+		t.Errorf("unexpected fatal error: %v", err)
+	})
+
+	fin := receive(t, mockSrv.finishedCh)
+	if fin.Outcome != "completed" || len(fin.Verification) != 1 || !fin.Verification[0].Passed {
+		t.Fatalf("unquoted plugin root with spaces failed: %+v", fin)
+	}
+	if !strings.Contains(fin.Verification[0].OutputSnippet, "spaced-root-ok") {
+		t.Fatalf("expected spaced-root-ok in snippet, got %q", fin.Verification[0].OutputSnippet)
+	}
+
+	// Verify nested $(...) command substitution inside double quotes still quotes unquoted ${CLAUDE_PLUGIN_ROOT}!
+	nested := preparePluginHookCommand(`echo "$(sh ${CLAUDE_PLUGIN_ROOT}/scripts/check.sh)"`, "/tmp/dir with spaces")
+	if nested != `echo "$(sh "${CLAUDE_PLUGIN_ROOT}"/scripts/check.sh)"` {
+		t.Fatalf("preparePluginHookCommand nested $() = %q", nested)
 	}
 }

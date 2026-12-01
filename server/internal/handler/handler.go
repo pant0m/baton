@@ -183,6 +183,7 @@ func New(deps Deps) *Handler {
 	}
 	h.agents.OnAgentArchived = slices.Clone(deps.OnAgentArchived)
 	h.agents.Runs = runs
+	h.runtimes.Runs = runs
 	h.runs.Inbox = h.inbox
 	h.runs.OnShipPR = h.vcsPRs.UpsertFromShipRun
 	h.runs.SetPublisher(publisher)

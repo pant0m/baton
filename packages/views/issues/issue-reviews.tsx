@@ -157,6 +157,7 @@ function ReviewActions({
   const eligibleReviewers = members.filter((member) =>
     member.userId === round.reviewerId || round.submittedBy.type !== "member" || member.userId !== round.submittedBy.id);
   const hasReason = reason.trim().length > 0;
+  const canReturn = (hasReason || lineCommentCount > 0) && Boolean(back);
   function decide(state: ReviewDecisionInput["state"]) {
     return act(() =>
       api.decideIssueReview(round.issueId, round.id, {
@@ -169,7 +170,7 @@ function ReviewActions({
   return (
     <fieldset disabled={busy} className="grid gap-3">
       {(canSign || canCancel) && (
-        <Field label={t("reviewReason")} hint={!hasReason ? t("reviewReasonHint") : undefined}>
+        <Field label={t("reviewReason")} hint={!hasReason && lineCommentCount === 0 ? t("reviewReasonHint") : undefined}>
           {(p) => <Textarea {...p} value={reason} onChange={(e) => setReason(e.target.value)} />}
         </Field>
       )}
@@ -191,7 +192,7 @@ function ReviewActions({
           {canSign && (
             <>
               <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
-              <Button variant="secondary" disabled={!hasReason || !back} onClick={() => void decide("returned")}>
+              <Button variant="secondary" disabled={!canReturn} onClick={() => void decide("returned")}>
                 {lineCommentCount > 0
                   ? t("reviewReturnWithComments", { count: lineCommentCount })
                   : t("reviewReturn")}

@@ -124,16 +124,31 @@ func validateFallbackRoutes(routes []FallbackRoute) ([]FallbackRoute, error) {
 	return normalized, nil
 }
 
-func validateFallbackRoutesAgainstPrimary(primaryRuntime pgtype.UUID, primaryModel string, routes []FallbackRoute) error {
-	if !primaryRuntime.Valid {
-		return nil
+func effectiveFallbackModel(hopModel, primaryModel string) string {
+	m := strings.TrimSpace(hopModel)
+	if m == "" {
+		return strings.TrimSpace(primaryModel)
 	}
-	primaryID := uuid.UUID(primaryRuntime.Bytes)
+	return m
+}
+
+func validateFallbackRoutesAgainstPrimary(primaryRuntime pgtype.UUID, primaryModel string, routes []FallbackRoute) error {
 	model := strings.TrimSpace(primaryModel)
+	type routeKey struct {
+		runtimeID uuid.UUID
+		model     string
+	}
+	seen := make(map[routeKey]struct{}, len(routes))
 	for _, r := range routes {
-		if r.RuntimeID == primaryID && strings.TrimSpace(r.Model) == model {
+		effModel := effectiveFallbackModel(r.Model, model)
+		if primaryRuntime.Valid && r.RuntimeID == uuid.UUID(primaryRuntime.Bytes) && effModel == model {
 			return ErrValidation{Field: "fallback_routes", Message: "fallback route cannot match the primary runtime and model"}
 		}
+		key := routeKey{runtimeID: r.RuntimeID, model: effModel}
+		if _, dup := seen[key]; dup {
+			return ErrValidation{Field: "fallback_routes", Message: "duplicate fallback route for the same runtime and model"}
+		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }

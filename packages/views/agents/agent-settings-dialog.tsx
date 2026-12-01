@@ -198,10 +198,11 @@ function validateFailoverDrafts(
     if (row.onErrors.length === 0) {
       return { error: t("agentFailoverValidationErrorsRequired", { index: hopIndex }) };
     }
-    if (primaryRuntimeId && row.runtimeId === primaryRuntimeId && model === trimmedPrimaryModel) {
+    const effectiveModel = model || trimmedPrimaryModel;
+    if (primaryRuntimeId && row.runtimeId === primaryRuntimeId && effectiveModel === trimmedPrimaryModel) {
       return { error: t("agentFailoverValidationDupPrimary", { index: hopIndex }) };
     }
-    const key = `${row.runtimeId}\0${model}`;
+    const key = `${row.runtimeId}\0${effectiveModel}`;
     if (seen.has(key)) {
       return { error: t("agentFailoverValidationDupHop", { index: hopIndex }) };
     }

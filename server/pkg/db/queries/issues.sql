@@ -237,3 +237,16 @@ RETURNING *;
 UPDATE issues SET assignee_type = NULL, assignee_id = NULL, updated_at = @updated_at, revision = revision + 1
 WHERE workspace_id = @workspace_id AND id = @id AND assignee_type = 'squad' AND assignee_id = @squad_id
 RETURNING *;
+
+-- name: ListActiveSquadParentIssues :many
+SELECT i.* FROM issues i
+WHERE i.workspace_id = @workspace_id
+  AND i.status_key = ANY(@status_keys::text[])
+  AND i.assignee_type = 'squad'
+  AND i.assignee_id = @squad_id
+  AND EXISTS (
+      SELECT 1 FROM issues c
+      WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+  )
+ORDER BY i.updated_at DESC, i.id DESC
+LIMIT @page_size;

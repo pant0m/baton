@@ -220,3 +220,22 @@ test("RunDetailPage displays failover badge, effective model, failover compare l
   const genericCompareLink = screen.getByRole("link", { name: t("runCompareAction") });
   expect(genericCompareLink.getAttribute("href")).toBe(paths.runCompare(workspace.slug, "run-hop-1"));
 });
+
+test("RunComparePage surfaces truncation notice when tool sequence is capped at 500", async () => {
+  const truncatedPayload = {
+    ...comparePayload,
+    left: { ...comparePayload.left, tool_call_count: 510, tool_sequence_truncated: true },
+  };
+  mountSettings(
+    <RunComparePage leftRunId="run-left" rightRunId="run-right" />,
+    (path) => {
+      if (path === "/api/runs") return Response.json({ runs: [wireRun("run-left"), wireRun("run-right")], next_cursor: null });
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (path === "/api/runs/compare") return Response.json(truncatedPayload);
+      return failure("not_found", 404);
+    },
+  );
+  await screen.findByRole("table", { name: t("runCompareTitle") });
+  fireEvent.click(screen.getByRole("button", { name: t("runCompareTabTools") }));
+  expect(await screen.findByText(t("runCompareToolDiffTruncated"))).toBeTruthy();
+});

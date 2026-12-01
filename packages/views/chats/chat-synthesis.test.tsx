@@ -222,9 +222,8 @@ test("ChatSynthesisDialog auto-synthesizes latest 12 turns, re-synthesizes on se
   fireEvent.change(dialog.getByLabelText(t("chatSynthesisSubtaskTitleLabel", { index: 2 })), {
     target: { value: "补齐回归集成测试" },
   });
-  fireEvent.change(dialog.getByLabelText(t("chatSynthesisSubtaskDepLabel", { index: 2 })), {
-    target: { value: "0" },
-  });
+  const subtask2Deps = dialog.getByRole("group", { name: t("chatSynthesisSubtaskDepLabel", { index: 2 }) });
+  fireEvent.click(within(subtask2Deps).getByRole("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 1 }) }));
 
   // Submit atomic bundle.
   fireEvent.click(dialog.getByRole("button", { name: t("chatSynthesisPublishSubmit") }));
@@ -319,5 +318,113 @@ test("QuickChatDrawer exposes synthesis action when active chat has messages and
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
   await waitFor(() => {
     expect((dialog.getByLabelText(t("issueTitle")) as HTMLInputElement).value).toBe("接口定义与拆分");
+  });
+});
+
+test("ChatSynthesisDialog preserves multi-predecessor diamond DAG dependencies across load, editing, row removal, blank-row skipping, and publish", async () => {
+  const messages = [wireMessage(1), wireMessage(2)];
+
+  const { writes } = mountSettings(<ChatDetailPage id="chat-synth" />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/chats/chat-synth" && method === "GET") {
+      return Response.json({
+        chat: wireChat({ next_turn_seq: 3 }),
+        messages,
+        active_run: null,
+        queued_runs: [],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [coder] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members });
+    if (path === "/api/projects") return Response.json({ projects });
+    if (path === "/api/chats/chat-synth/synthesize-draft" && method === "POST") {
+      return Response.json({
+        draft: {
+          title: "菱形依赖发布流水线",
+          description: "验证多前置依赖保留与索引重排",
+          acceptance_criteria: "- 联调子任务同时依赖前后端子任务",
+          suggested_subtasks: [
+            { title: "临时前置准备", description: "", depends_on_indices: [] },
+            { title: "后端接口实现", description: "API", depends_on_indices: [0] },
+            { title: "前端页面实现", description: "UI", depends_on_indices: [0] },
+            { title: "待清空草稿行", description: "", depends_on_indices: [1] },
+            { title: "端到端联调验收", description: "E2E", depends_on_indices: [1, 2, 3, 2, 99] },
+          ],
+          source_message_ids: ["msg-1", "msg-2"],
+        },
+      });
+    }
+    if (path === "/api/chats/chat-synth/publish-issue-bundle" && method === "POST") {
+      return Response.json({
+        parent: wireIssue("iss-diamond", "ACM-201", String(input.title)),
+        subtasks: [
+          wireIssue("iss-d1", "ACM-202", "后端接口实现"),
+          wireIssue("iss-d2", "ACM-203", "前端页面实现"),
+          wireIssue("iss-d3", "ACM-204", "端到端联调验收"),
+        ],
+        dependencies_created: 2,
+      }, { status: 201 });
+    }
+    return failure("not_found", 404);
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("chatSynthesisOpen") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
+
+  await waitFor(() => {
+    expect((dialog.getByLabelText(t("issueTitle")) as HTMLInputElement).value).toBe("菱形依赖发布流水线");
+  });
+
+  // Initial load preserves ALL valid deduplicated predecessors on subtask #5 (indices 1, 2, 3 -> #2, #3, #4).
+  const initialDeps5 = dialog.getByRole("group", { name: t("chatSynthesisSubtaskDepLabel", { index: 5 }) });
+  expect(within(initialDeps5).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 1 }) }).checked).toBe(false);
+  expect(within(initialDeps5).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 2 }) }).checked).toBe(true);
+  expect(within(initialDeps5).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 3 }) }).checked).toBe(true);
+  expect(within(initialDeps5).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 4 }) }).checked).toBe(true);
+
+  // Remove subtask #1 -> remaining subtasks shift down and all predecessor indices remap cleanly.
+  fireEvent.click(dialog.getByRole("button", { name: t("chatSynthesisSubtaskRemove", { index: 1 }) }));
+
+  const remappedDeps4 = dialog.getByRole("group", { name: t("chatSynthesisSubtaskDepLabel", { index: 4 }) });
+  const dep1Box = within(remappedDeps4).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 1 }) });
+  const dep2Box = within(remappedDeps4).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 2 }) });
+  const dep3Box = within(remappedDeps4).getByRole<HTMLInputElement>("checkbox", { name: t("chatSynthesisSubtaskDepOption", { index: 3 }) });
+  expect(dep1Box.checked).toBe(true);
+  expect(dep2Box.checked).toBe(true);
+  expect(dep3Box.checked).toBe(true);
+
+  // Toggle predecessor #2 off and back on to verify multi-select interactive editing.
+  fireEvent.click(dep2Box);
+  expect(dep2Box.checked).toBe(false);
+  expect(dep1Box.checked).toBe(true);
+  fireEvent.click(dep2Box);
+  expect(dep2Box.checked).toBe(true);
+
+  // Blank out subtask #3 so submit skips it and drops its dependency while keeping both #1 and #2 -> [0, 1].
+  fireEvent.change(dialog.getByLabelText(t("chatSynthesisSubtaskTitleLabel", { index: 3 })), {
+    target: { value: "   " },
+  });
+
+  fireEvent.click(dialog.getByRole("button", { name: t("chatSynthesisPublishSubmit") }));
+  expect(await dialog.findByText(t("chatSynthesisReceiptTitle"))).toBeTruthy();
+
+  expect(writes[1]).toEqual({
+    path: "/api/chats/chat-synth/publish-issue-bundle",
+    method: "POST",
+    body: {
+      source_message_id: "msg-2",
+      title: "菱形依赖发布流水线",
+      description: "验证多前置依赖保留与索引重排",
+      acceptance_criteria: "- 联调子任务同时依赖前后端子任务",
+      priority: "none",
+      subtasks: [
+        { title: "后端接口实现", description: "API" },
+        { title: "前端页面实现", description: "UI" },
+        { title: "端到端联调验收", description: "E2E", depends_on_indices: [0, 1] },
+      ],
+    },
   });
 });

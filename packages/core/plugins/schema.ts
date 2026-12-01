@@ -252,6 +252,7 @@ export interface InstallGitPluginInput {
   url: string;
   ref?: string;
   trustMcp?: boolean;
+  expectedCommitSha?: string;
   autoBind?: boolean;
   enabled?: boolean;
 }
@@ -259,10 +260,12 @@ export interface InstallGitPluginInput {
 export interface SyncGitPluginInput {
   id: string;
   trustMcp?: boolean;
+  expectedCommitSha?: string;
 }
 
 export interface SyncGitPluginOptions {
   trustMcp?: boolean;
+  expectedCommitSha?: string;
 }
 
 export interface CreatePluginInput {
@@ -320,6 +323,7 @@ export function installGitPluginBody(input: InstallGitPluginInput) {
     url: input.url,
     ...(input.ref !== undefined ? { ref: input.ref } : {}),
     ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
+    ...(input.expectedCommitSha ? { expected_commit_sha: input.expectedCommitSha } : {}),
     ...(input.autoBind !== undefined ? { auto_bind: input.autoBind } : {}),
     ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
   };
@@ -328,6 +332,7 @@ export function installGitPluginBody(input: InstallGitPluginInput) {
 export function syncGitPluginBody(input: SyncGitPluginOptions = {}) {
   return {
     ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
+    ...(input.expectedCommitSha ? { expected_commit_sha: input.expectedCommitSha } : {}),
   };
 }
 

@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -155,10 +157,17 @@ func (d *daemon) runPreCompleteVerification(
 				container = &copySpec
 			}
 
+			cmdEnv := bundle.Agent.EnvVars
+			if len(ec.ExtraEnv) > 0 {
+				cmdEnv = make(map[string]string, len(bundle.Agent.EnvVars)+len(ec.ExtraEnv))
+				maps.Copy(cmdEnv, bundle.Agent.EnvVars)
+				maps.Copy(cmdEnv, ec.ExtraEnv)
+			}
+
 			cmdRes, runErr := agent.RunVerificationCommand(ctx, agent.CommandSpec{
 				Command:     check.Command,
 				Dir:         work.Name(),
-				EnvVars:     bundle.Agent.EnvVars,
+				EnvVars:     cmdEnv,
 				Timeout:     timeout,
 				OutputLimit: maxVerificationOutputBytes,
 				Redactor:    runRedactor,
@@ -388,10 +397,23 @@ func (d *daemon) runFollowUpTurn(
 		}
 	}()
 
-	_, waitErr := session.Wait()
+	res, waitErr := session.Wait()
+	drain.Wait()
 	if waitErr != nil {
 		d.log(fmt.Errorf("%s failed: %w", label, waitErr))
+		return waitErr
 	}
-	drain.Wait()
-	return waitErr
+	if res.Outcome == "cancelled" {
+		return context.Canceled
+	}
+	if res.Outcome != "" && res.Outcome != "completed" {
+		msg := strings.TrimSpace(res.FailureMessage)
+		if msg == "" {
+			msg = fmt.Sprintf("%s ended with outcome %q", label, res.Outcome)
+		}
+		err := errors.New(msg)
+		d.log(fmt.Errorf("%s failed: %w", label, err))
+		return err
+	}
+	return nil
 }

@@ -465,6 +465,7 @@ export const RunCompareSideSchema = z.object({
   diff_files: z.number().int().nonnegative().optional().default(0),
   final_text: z.string().nullish().transform(value => value ?? ""),
   tool_sequence: z.array(z.string()).nullish().transform(items => items ?? []),
+  tool_sequence_truncated: z.boolean().optional().default(false),
 }).transform(row => ({
   runId: row.run_id,
   status: row.status,
@@ -487,6 +488,7 @@ export const RunCompareSideSchema = z.object({
   diffFiles: row.diff_files,
   finalText: row.final_text,
   toolSequence: row.tool_sequence,
+  toolSequenceTruncated: row.tool_sequence_truncated,
 }));
 
 export const RunCompareDeltasSchema = z.object({

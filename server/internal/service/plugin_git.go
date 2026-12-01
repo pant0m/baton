@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -60,15 +62,17 @@ type PreviewGitPluginResult struct {
 }
 
 type InstallGitPluginInput struct {
-	URL      string `json:"url"`
-	Ref      string `json:"ref"`
-	TrustMCP bool   `json:"trust_mcp"`
-	AutoBind bool   `json:"auto_bind"`
-	Enabled  *bool  `json:"enabled"`
+	URL               string `json:"url"`
+	Ref               string `json:"ref"`
+	ExpectedCommitSHA string `json:"expected_commit_sha"`
+	TrustMCP          bool   `json:"trust_mcp"`
+	AutoBind          bool   `json:"auto_bind"`
+	Enabled           *bool  `json:"enabled"`
 }
 
 type SyncGitPluginInput struct {
-	TrustMCP bool `json:"trust_mcp"`
+	ExpectedCommitSHA string `json:"expected_commit_sha"`
+	TrustMCP          bool   `json:"trust_mcp"`
 }
 
 type parsedGitPluginBundle struct {
@@ -261,10 +265,10 @@ func (s *PluginService) gitHTTPClient() *http.Client {
 	return client
 }
 
-func gitAPIJSONGet(ctx context.Context, client *http.Client, endpoint string, accept string, limit int64, dst any) error {
+func gitAPIJSONGetWithHeaders(ctx context.Context, client *http.Client, endpoint string, accept string, limit int64, dst any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return fmt.Errorf("construct git API request: %w", err)
+		return nil, fmt.Errorf("construct git API request: %w", err)
 	}
 	if accept != "" {
 		req.Header.Set("Accept", accept)
@@ -272,29 +276,38 @@ func gitAPIJSONGet(ctx context.Context, client *http.Client, endpoint string, ac
 	req.Header.Set("User-Agent", "Baton-Plugin-Importer")
 	resp, err := client.Do(req)
 	if err != nil {
-		return ErrValidation{Field: "url", Message: "could not reach the Git API"}
+		return nil, ErrValidation{Field: "url", Message: "could not reach the Git API"}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return ErrValidation{Field: "url", Message: fmt.Sprintf("Git API returned HTTP %d", resp.StatusCode)}
+		return nil, ErrValidation{Field: "url", Message: fmt.Sprintf("Git API returned HTTP %d", resp.StatusCode)}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return ErrValidation{Field: "url", Message: "could not read Git API response"}
+		return nil, ErrValidation{Field: "url", Message: "could not read Git API response"}
 	}
 	if int64(len(raw)) > limit {
-		return ErrValidation{Field: "url", Message: "Git API response exceeded size limit"}
+		return nil, ErrValidation{Field: "url", Message: "Git API response exceeded size limit"}
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return ErrValidation{Field: "url", Message: "invalid Git API JSON response"}
+		return nil, ErrValidation{Field: "url", Message: "invalid Git API JSON response"}
 	}
-	return nil
+	return resp.Header, nil
 }
 
-func (s *PluginService) fetchGitPlugin(ctx context.Context, rawURL, refOverride string) (parsedGitPluginBundle, error) {
+func gitAPIJSONGet(ctx context.Context, client *http.Client, endpoint string, accept string, limit int64, dst any) error {
+	_, err := gitAPIJSONGetWithHeaders(ctx, client, endpoint, accept, limit, dst)
+	return err
+}
+
+func (s *PluginService) fetchGitPlugin(ctx context.Context, rawURL, refOverride, expectedCommitSHA string) (parsedGitPluginBundle, error) {
 	refOverride = strings.TrimSpace(refOverride)
 	if err := validateGitPluginRef(refOverride); err != nil {
 		return parsedGitPluginBundle{}, err
+	}
+	expectedCommitSHA = strings.TrimSpace(expectedCommitSHA)
+	if expectedCommitSHA != "" && !gitPluginCommitSHA.MatchString(expectedCommitSHA) {
+		return parsedGitPluginBundle{}, ErrValidation{Field: "expected_commit_sha", Message: "expected_commit_sha must be a valid hex commit SHA"}
 	}
 	loc, err := parseGitPluginURL(rawURL, s.HTTPClient != nil)
 	if err != nil {
@@ -316,17 +329,17 @@ func (s *PluginService) fetchGitPlugin(ctx context.Context, rawURL, refOverride 
 			base = "https://api.github.com"
 		}
 		repoPath := "/repos/" + url.PathEscape(loc.owner) + "/" + url.PathEscape(loc.repo)
-		ref, commitSHA, files, err = fetchGitHubOrGiteaPlugin(ctx, client, base+repoPath, ref, loc.subpath, "application/vnd.github+json")
+		ref, commitSHA, files, err = fetchGitHubOrGiteaPlugin(ctx, client, base+repoPath, ref, loc.subpath, expectedCommitSHA, "application/vnd.github+json")
 	case "gitea":
 		base := "https://" + loc.host + "/api/v1"
 		repoPath := "/repos/" + url.PathEscape(loc.owner) + "/" + url.PathEscape(loc.repo)
-		ref, commitSHA, files, err = fetchGitHubOrGiteaPlugin(ctx, client, base+repoPath, ref, loc.subpath, "application/json")
+		ref, commitSHA, files, err = fetchGitHubOrGiteaPlugin(ctx, client, base+repoPath, ref, loc.subpath, expectedCommitSHA, "application/json")
 	case "gitlab":
 		base := strings.TrimRight(s.GitLabAPIBase, "/")
 		if base == "" {
 			base = "https://gitlab.com/api/v4"
 		}
-		ref, commitSHA, files, err = fetchGitLabPlugin(ctx, client, base, loc.projectPath, ref, loc.subpath)
+		ref, commitSHA, files, err = fetchGitLabPlugin(ctx, client, base, loc.projectPath, ref, loc.subpath, expectedCommitSHA)
 	default:
 		return parsedGitPluginBundle{}, ErrValidation{Field: "url", Message: "unsupported git provider"}
 	}
@@ -336,7 +349,7 @@ func (s *PluginService) fetchGitPlugin(ctx context.Context, rawURL, refOverride 
 	return parseFetchedGitPlugin(loc, ref, commitSHA, files)
 }
 
-func fetchGitHubOrGiteaPlugin(ctx context.Context, client *http.Client, repoBase, ref, subpath, accept string) (string, string, []PluginFileInput, error) {
+func fetchGitHubOrGiteaPlugin(ctx context.Context, client *http.Client, repoBase, ref, subpath, expectedCommitSHA, accept string) (string, string, []PluginFileInput, error) {
 	if ref == "" {
 		var repo struct {
 			DefaultBranch string `json:"default_branch"`
@@ -357,6 +370,12 @@ func fetchGitHubOrGiteaPlugin(ctx context.Context, client *http.Client, repoBase
 	}
 	if !gitPluginCommitSHA.MatchString(commit.SHA) {
 		return "", "", nil, ErrValidation{Field: "url", Message: "git host returned an invalid commit SHA"}
+	}
+	if expectedCommitSHA != "" && !strings.EqualFold(commit.SHA, expectedCommitSHA) {
+		return "", "", nil, ErrValidation{
+			Field:   "expected_commit_sha",
+			Message: fmt.Sprintf("upstream ref %q resolved to commit %s, expected %s; preview again before applying", ref, commit.SHA, expectedCommitSHA),
+		}
 	}
 	var tree struct {
 		Truncated bool `json:"truncated"`
@@ -470,7 +489,7 @@ func fetchGitHubOrGiteaPlugin(ctx context.Context, client *http.Client, repoBase
 	return ref, commit.SHA, files, nil
 }
 
-func fetchGitLabPlugin(ctx context.Context, client *http.Client, apiBase, projectPath, ref, subpath string) (string, string, []PluginFileInput, error) {
+func fetchGitLabPlugin(ctx context.Context, client *http.Client, apiBase, projectPath, ref, subpath, expectedCommitSHA string) (string, string, []PluginFileInput, error) {
 	projBase := apiBase + "/projects/" + url.PathEscape(projectPath)
 	if ref == "" {
 		var proj struct {
@@ -493,18 +512,17 @@ func fetchGitLabPlugin(ctx context.Context, client *http.Client, apiBase, projec
 	if !gitPluginCommitSHA.MatchString(commit.ID) {
 		return "", "", nil, ErrValidation{Field: "url", Message: "GitLab returned an invalid commit SHA"}
 	}
+	if expectedCommitSHA != "" && !strings.EqualFold(commit.ID, expectedCommitSHA) {
+		return "", "", nil, ErrValidation{
+			Field:   "expected_commit_sha",
+			Message: fmt.Sprintf("upstream ref %q resolved to commit %s, expected %s; preview again before applying", ref, commit.ID, expectedCommitSHA),
+		}
+	}
 
-	treeEndpoint := projBase + "/repository/tree?recursive=true&per_page=100&ref=" + url.QueryEscape(commit.ID)
+	const maxGitLabTreePages = 10
+	baseTreeEndpoint := projBase + "/repository/tree?recursive=true&per_page=100&ref=" + url.QueryEscape(commit.ID)
 	if subpath != "" {
-		treeEndpoint += "&path=" + url.QueryEscape(subpath)
-	}
-	var entries []struct {
-		Path string `json:"path"`
-		Type string `json:"type"`
-		Mode string `json:"mode"`
-	}
-	if err := gitAPIJSONGet(ctx, client, treeEndpoint, "application/json", 8<<20, &entries); err != nil {
-		return "", "", nil, err
+		baseTreeEndpoint += "&path=" + url.QueryEscape(subpath)
 	}
 
 	paths := make(map[string]skillPathEntry)
@@ -513,31 +531,56 @@ func fetchGitLabPlugin(ctx context.Context, client *http.Client, apiBase, projec
 		relPath  string
 	}
 	var fileRefs []fileRef
-	for _, entry := range entries {
-		rel := entry.Path
-		if subpath != "" {
-			if !strings.HasPrefix(rel, subpath+"/") {
+	visitedPages := make(map[string]struct{}, maxGitLabTreePages)
+	nextPage := "1"
+	for pageCount := 0; nextPage != ""; pageCount++ {
+		if pageCount >= maxGitLabTreePages {
+			return "", "", nil, ErrValidation{Field: "url", Message: "repository tree is too large and exceeds pagination limit"}
+		}
+		if _, dup := visitedPages[nextPage]; dup {
+			return "", "", nil, ErrValidation{Field: "url", Message: "GitLab API returned a repeating pagination cursor"}
+		}
+		visitedPages[nextPage] = struct{}{}
+		treeEndpoint := baseTreeEndpoint
+		if nextPage != "1" {
+			treeEndpoint += "&page=" + url.QueryEscape(nextPage)
+		}
+		var entries []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			Mode string `json:"mode"`
+		}
+		headers, err := gitAPIJSONGetWithHeaders(ctx, client, treeEndpoint, "application/json", 8<<20, &entries)
+		if err != nil {
+			return "", "", nil, err
+		}
+		for _, entry := range entries {
+			rel := entry.Path
+			if subpath != "" {
+				if !strings.HasPrefix(rel, subpath+"/") {
+					continue
+				}
+				rel = strings.TrimPrefix(rel, subpath+"/")
+			}
+			if err := validateSkillPath(rel); err != nil {
+				return "", "", nil, err
+			}
+			isDir := entry.Type == "tree" || entry.Mode == "040000"
+			if err := addSkillPath(paths, rel, isDir); err != nil {
+				return "", "", nil, err
+			}
+			if isDir {
 				continue
 			}
-			rel = strings.TrimPrefix(rel, subpath+"/")
+			if entry.Type != "blob" || (entry.Mode != "" && entry.Mode != "100644" && entry.Mode != "100755") {
+				return "", "", nil, ErrValidation{Field: "files", Message: "plugin repository may only contain regular files"}
+			}
+			if len(fileRefs) >= MaxPluginFiles {
+				return "", "", nil, ErrValidation{Field: "files", Message: "at most 64 plugin files are allowed"}
+			}
+			fileRefs = append(fileRefs, fileRef{fullPath: entry.Path, relPath: rel})
 		}
-		if err := validateSkillPath(rel); err != nil {
-			return "", "", nil, err
-		}
-		isDir := entry.Type == "tree" || entry.Mode == "040000"
-		if err := addSkillPath(paths, rel, isDir); err != nil {
-			return "", "", nil, err
-		}
-		if isDir {
-			continue
-		}
-		if entry.Type != "blob" || (entry.Mode != "" && entry.Mode != "100644" && entry.Mode != "100755") {
-			return "", "", nil, ErrValidation{Field: "files", Message: "plugin repository may only contain regular files"}
-		}
-		if len(fileRefs) >= MaxPluginFiles {
-			return "", "", nil, ErrValidation{Field: "files", Message: "at most 64 plugin files are allowed"}
-		}
-		fileRefs = append(fileRefs, fileRef{fullPath: entry.Path, relPath: rel})
+		nextPage = strings.TrimSpace(headers.Get("X-Next-Page"))
 	}
 	if len(fileRefs) == 0 {
 		return "", "", nil, ErrValidation{Field: "url", Message: "no plugin files found at repository path"}
@@ -627,17 +670,140 @@ func countHooksFromJSON(raw []byte) int {
 	return count
 }
 
-func parseMCPServersFromJSON(raw []byte) ([]GitPluginMCPServerPreview, error) {
-	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "{}" {
-		return []GitPluginMCPServerPreview{}, nil
+func normalizeManifestMCPPath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "://") ||
+		strings.ContainsAny(p, "\\\x00") || strings.ContainsFunc(p, unicode.IsControl) {
+		return "", ErrValidation{Field: "manifest_json", Message: "manifest mcpServers path must be a relative file path inside the plugin"}
+	}
+	for strings.HasPrefix(p, "./") {
+		p = strings.TrimPrefix(p, "./")
+	}
+	if p == "" || p == "." || p == ".." {
+		return "", ErrValidation{Field: "manifest_json", Message: "manifest mcpServers path must be a relative file path inside the plugin"}
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", ErrValidation{Field: "manifest_json", Message: "manifest mcpServers path must not contain path traversal segments"}
+		}
+	}
+	if err := validateSkillPath(p); err != nil {
+		return "", ErrValidation{Field: "manifest_json", Message: "manifest mcpServers path must be a valid relative plugin file path"}
+	}
+	return p, nil
+}
+
+func extractMCPServerMap(raw []byte, field string, allowEnvelope bool) (map[string]map[string]any, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "{}" {
+		return map[string]map[string]any{}, nil
 	}
 	var root map[string]any
-	if err := json.Unmarshal(raw, &root); err != nil || root == nil {
-		return nil, ErrValidation{Field: "mcp_json", Message: ".mcp.json must be a JSON object"}
+	if err := json.Unmarshal([]byte(trimmed), &root); err != nil || root == nil {
+		return nil, ErrValidation{Field: field, Message: field + " must be a JSON object"}
 	}
 	serversObj := root
-	if nested, ok := root["mcpServers"].(map[string]any); ok {
-		serversObj = nested
+	if allowEnvelope {
+		if nestedRaw, exists := root["mcpServers"]; exists {
+			nested, ok := nestedRaw.(map[string]any)
+			if !ok || nested == nil {
+				return nil, ErrValidation{Field: field, Message: "mcpServers must be a JSON object"}
+			}
+			serversObj = nested
+		}
+	}
+	out := make(map[string]map[string]any, len(serversObj))
+	for name, val := range serversObj {
+		if strings.TrimSpace(name) == "" {
+			return nil, ErrValidation{Field: field, Message: "MCP server name must not be empty"}
+		}
+		cfg, ok := val.(map[string]any)
+		if !ok || cfg == nil {
+			return nil, ErrValidation{Field: field, Message: fmt.Sprintf("MCP server %q must be a JSON object", name)}
+		}
+		out[name] = cfg
+	}
+	return out, nil
+}
+
+func loadManifestMCPFile(rawPath string, filesByPath map[string]string, dst map[string]map[string]any) error {
+	cleanPath, err := normalizeManifestMCPPath(rawPath)
+	if err != nil {
+		return err
+	}
+	content, ok := filesByPath[cleanPath]
+	if !ok {
+		return ErrValidation{Field: "manifest_json", Message: fmt.Sprintf("manifest mcpServers references missing file %q", cleanPath)}
+	}
+	normBytes, err := normalizeJSONObject(json.RawMessage(content), "mcp_json")
+	if err != nil {
+		return err
+	}
+	servers, err := extractMCPServerMap(normBytes, "mcp_json", true)
+	if err != nil {
+		return err
+	}
+	maps.Copy(dst, servers)
+	return nil
+}
+
+func mergeManifestMCPServers(manifestBytes []byte, filesByPath map[string]string, dst map[string]map[string]any) error {
+	if len(manifestBytes) == 0 {
+		return nil
+	}
+	var manifestObj map[string]json.RawMessage
+	if err := json.Unmarshal(manifestBytes, &manifestObj); err != nil || manifestObj == nil {
+		return nil
+	}
+	rawVal, hasMCP := manifestObj["mcpServers"]
+	if !hasMCP {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(rawVal)
+	if len(trimmed) == 0 {
+		return ErrValidation{Field: "manifest_json", Message: "manifest mcpServers must be a JSON object, relative file path, or array of relative file paths"}
+	}
+	switch trimmed[0] {
+	case '{':
+		servers, err := extractMCPServerMap(trimmed, "manifest_json", false)
+		if err != nil {
+			return err
+		}
+		maps.Copy(dst, servers)
+		return nil
+	case '"':
+		var relPath string
+		if err := json.Unmarshal(trimmed, &relPath); err != nil {
+			return ErrValidation{Field: "manifest_json", Message: "invalid manifest mcpServers file path"}
+		}
+		return loadManifestMCPFile(relPath, filesByPath, dst)
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return ErrValidation{Field: "manifest_json", Message: "invalid manifest mcpServers path array"}
+		}
+		for _, item := range items {
+			ti := bytes.TrimSpace(item)
+			if len(ti) == 0 || ti[0] != '"' {
+				return ErrValidation{Field: "manifest_json", Message: "manifest mcpServers array must contain only relative file path strings"}
+			}
+			var relPath string
+			if err := json.Unmarshal(ti, &relPath); err != nil {
+				return ErrValidation{Field: "manifest_json", Message: "invalid path in manifest mcpServers array"}
+			}
+			if err := loadManifestMCPFile(relPath, filesByPath, dst); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return ErrValidation{Field: "manifest_json", Message: "manifest mcpServers must be a JSON object, relative file path, or array of relative file paths"}
+	}
+}
+
+func buildMCPServerPreviews(serversObj map[string]map[string]any) []GitPluginMCPServerPreview {
+	if len(serversObj) == 0 {
+		return []GitPluginMCPServerPreview{}
 	}
 	names := make([]string, 0, len(serversObj))
 	for name := range serversObj {
@@ -647,10 +813,7 @@ func parseMCPServersFromJSON(raw []byte) ([]GitPluginMCPServerPreview, error) {
 
 	servers := make([]GitPluginMCPServerPreview, 0, len(names))
 	for _, name := range names {
-		cfg, ok := serversObj[name].(map[string]any)
-		if !ok {
-			continue
-		}
+		cfg := serversObj[name]
 		transport, _ := cfg["transport"].(string)
 		if transport == "" {
 			transport, _ = cfg["type"].(string)
@@ -674,7 +837,7 @@ func parseMCPServersFromJSON(raw []byte) ([]GitPluginMCPServerPreview, error) {
 			CommandOrURL: target,
 		})
 	}
-	return servers, nil
+	return servers
 }
 
 func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files []PluginFileInput) (parsedGitPluginBundle, error) {
@@ -688,7 +851,9 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	var manifestRaw, hooksRaw, mcpRaw json.RawMessage
 	skillCount := 0
 	filePreviews := make([]GitPluginFilePreview, 0, len(files))
+	filesByPath := make(map[string]string, len(files))
 	for _, f := range files {
+		filesByPath[f.RelPath] = f.Content
 		filePreviews = append(filePreviews, GitPluginFilePreview{
 			RelPath:   f.RelPath,
 			SizeBytes: len(f.Content),
@@ -762,13 +927,27 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	if err != nil {
 		return parsedGitPluginBundle{}, err
 	}
-	mcpBytes, err := normalizeJSONObject(mcpRaw, "mcp_json")
+	rootMCPBytes, err := normalizeJSONObject(mcpRaw, "mcp_json")
 	if err != nil {
 		return parsedGitPluginBundle{}, err
 	}
-	mcpServers, err := parseMCPServersFromJSON(mcpBytes)
+	mergedMCP, err := extractMCPServerMap(rootMCPBytes, "mcp_json", true)
 	if err != nil {
 		return parsedGitPluginBundle{}, err
+	}
+	if err := mergeManifestMCPServers(manifestBytes, filesByPath, mergedMCP); err != nil {
+		return parsedGitPluginBundle{}, err
+	}
+	mcpServers := buildMCPServerPreviews(mergedMCP)
+	mcpBytes := []byte("{}")
+	if len(mergedMCP) > 0 {
+		mcpBytes, err = json.Marshal(map[string]any{"mcpServers": mergedMCP})
+		if err != nil {
+			return parsedGitPluginBundle{}, fmt.Errorf("encode merged mcp servers: %w", err)
+		}
+		if len(mcpBytes) > 256<<10 {
+			return parsedGitPluginBundle{}, ErrValidation{Field: "mcp_json", Message: "mcp_json exceeds 256 KiB limit"}
+		}
 	}
 	hookCount := countHooksFromJSON(hooksBytes)
 
@@ -797,7 +976,7 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 }
 
 func (s *PluginService) PreviewFromGit(ctx context.Context, in PreviewGitPluginInput) (PreviewGitPluginResult, error) {
-	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref)
+	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref, "")
 	if err != nil {
 		return PreviewGitPluginResult{}, err
 	}
@@ -805,7 +984,10 @@ func (s *PluginService) PreviewFromGit(ctx context.Context, in PreviewGitPluginI
 }
 
 func (s *PluginService) InstallFromGit(ctx context.Context, wsID, actorID uuid.UUID, in InstallGitPluginInput) (PluginDetail, error) {
-	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref)
+	if strings.TrimSpace(in.ExpectedCommitSHA) == "" {
+		return PluginDetail{}, ErrValidation{Field: "expected_commit_sha", Message: "expected_commit_sha from preview is required"}
+	}
+	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref, in.ExpectedCommitSHA)
 	if err != nil {
 		return PluginDetail{}, err
 	}
@@ -872,6 +1054,9 @@ func (s *PluginService) InstallFromGit(ctx context.Context, wsID, actorID uuid.U
 }
 
 func (s *PluginService) SyncFromGit(ctx context.Context, wsID, id uuid.UUID, in SyncGitPluginInput) (PluginDetail, error) {
+	if strings.TrimSpace(in.ExpectedCommitSHA) == "" {
+		return PluginDetail{}, ErrValidation{Field: "expected_commit_sha", Message: "expected_commit_sha from preview is required"}
+	}
 	existing, err := s.q.GetPlugin(ctx, db.GetPluginParams{WorkspaceID: wsID, ID: id})
 	if err != nil {
 		return PluginDetail{}, pluginWriteError("read plugin for git sync", err)
@@ -879,7 +1064,7 @@ func (s *PluginService) SyncFromGit(ctx context.Context, wsID, id uuid.UUID, in 
 	if existing.SourceKind != "git" || existing.SourceUrl == "" {
 		return PluginDetail{}, ErrValidation{Field: "source_kind", Message: "only git plugins can be synced"}
 	}
-	bundle, err := s.fetchGitPlugin(ctx, existing.SourceUrl, existing.SourceRef)
+	bundle, err := s.fetchGitPlugin(ctx, existing.SourceUrl, existing.SourceRef, in.ExpectedCommitSHA)
 	if err != nil {
 		return PluginDetail{}, err
 	}

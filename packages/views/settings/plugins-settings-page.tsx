@@ -87,13 +87,14 @@ export function PluginsSettingsPage() {
   const pluginsQuery = useQuery(pluginsQueryOptions(api, workspace.id));
   const catalogQuery = useQuery(pluginCatalogQueryOptions(api, workspace.id));
   const installTemplate = useInstallPluginTemplateMutation(api, workspace.id);
+  const previewGitPlugin = usePreviewGitPluginMutation(api, workspace.id);
   const syncGitPlugin = useSyncGitPluginMutation(api, workspace.id);
   const updatePlugin = useUpdatePluginMutation(api, workspace.id);
   const deletePlugin = useDeletePluginMutation(api, workspace.id);
 
   const [gitInstallOpen, setGitInstallOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [syncConfirmPlugin, setSyncConfirmPlugin] = useState<Plugin>();
+  const [syncApproval, setSyncApproval] = useState<{ plugin: Plugin; incoming: GitPluginPreview }>();
   const [syncingId, setSyncingId] = useState<string>();
   const [uninstalling, setUninstalling] = useState<Plugin>();
   const [installingKey, setInstallingKey] = useState<string>();
@@ -133,12 +134,26 @@ export function PluginsSettingsPage() {
     }
   }
 
-  async function handleSyncGit(plugin: Plugin, trustMcp?: boolean) {
-    if (!canManage || syncGitPlugin.isPending) return;
+  const syncBusy = previewGitPlugin.isPending || syncGitPlugin.isPending;
+
+  async function handleSyncGit(plugin: Plugin) {
+    if (!canManage || syncBusy) return;
     setActionError(undefined);
+    syncGitPlugin.reset();
     setSyncingId(plugin.id);
     try {
-      await syncGitPlugin.mutateAsync({ id: plugin.id, ...(trustMcp !== undefined ? { trustMcp } : {}) });
+      const incoming = await previewGitPlugin.mutateAsync({
+        url: plugin.sourceUrl,
+        ...(plugin.sourceRef ? { ref: plugin.sourceRef } : {}),
+      });
+      if (incoming.requiresMcpTrust) {
+        setSyncApproval({ plugin, incoming });
+        return;
+      }
+      await syncGitPlugin.mutateAsync({
+        id: plugin.id,
+        ...(incoming.sourceCommitSha ? { expectedCommitSha: incoming.sourceCommitSha } : {}),
+      });
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {
@@ -184,7 +199,7 @@ export function PluginsSettingsPage() {
               const mcpCount = countMcps(plugin.mcpJson);
               const busyEnabled = togglingKey === `${plugin.id}:enabled`;
               const busyAutoBind = togglingKey === `${plugin.id}:autoBind`;
-              const busySync = syncingId === plugin.id && syncGitPlugin.isPending;
+              const busySync = syncingId === plugin.id && syncBusy;
               const shortSha = plugin.sourceCommitSha ? plugin.sourceCommitSha.slice(0, 7) : "";
               return (
                 <li key={plugin.id} className="grid gap-3 py-3.5 first:pt-0 last:pb-0">
@@ -235,15 +250,8 @@ export function PluginsSettingsPage() {
                           variant="secondary"
                           size="sm"
                           loading={busySync}
-                          disabled={syncGitPlugin.isPending}
-                          onClick={() => {
-                            if (mcpCount > 0) {
-                              syncGitPlugin.reset();
-                              setSyncConfirmPlugin(plugin);
-                            } else {
-                              void handleSyncGit(plugin);
-                            }
-                          }}
+                          disabled={syncBusy}
+                          onClick={() => { void handleSyncGit(plugin); }}
                         >
                           {t("pluginGitSync")}
                         </Button>
@@ -333,7 +341,7 @@ export function PluginsSettingsPage() {
         <ImportPluginDialog onClose={() => setImportOpen(false)} />
       )}
 
-      {canManage && syncConfirmPlugin && (
+      {canManage && syncApproval && (
         <ConfirmDialog
           title={t("pluginGitSyncConfirmTitle")}
           confirmLabel={t("pluginGitSyncConfirmAction")}
@@ -342,25 +350,57 @@ export function PluginsSettingsPage() {
           error={syncGitPlugin.isError ? errorMessage(syncGitPlugin.error) : undefined}
           onClose={() => {
             syncGitPlugin.reset();
-            setSyncConfirmPlugin(undefined);
+            setSyncApproval(undefined);
           }}
           onConfirm={() => {
-            setSyncingId(syncConfirmPlugin.id);
+            setSyncingId(syncApproval.plugin.id);
             syncGitPlugin.mutate(
-              { id: syncConfirmPlugin.id, trustMcp: true },
               {
-                onSuccess: () => setSyncConfirmPlugin(undefined),
+                id: syncApproval.plugin.id,
+                trustMcp: true,
+                ...(syncApproval.incoming.sourceCommitSha
+                  ? { expectedCommitSha: syncApproval.incoming.sourceCommitSha }
+                  : {}),
+              },
+              {
+                onSuccess: () => setSyncApproval(undefined),
                 onSettled: () => setSyncingId(undefined),
               },
             );
           }}
         >
-          <p className="text-muted">
-            {t("pluginGitSyncConfirmBody", {
-              name: syncConfirmPlugin.name,
-              count: countMcps(syncConfirmPlugin.mcpJson),
-            })}
-          </p>
+          <div className="grid gap-3">
+            <p className="text-muted">
+              {t("pluginGitSyncConfirmBody", {
+                name: syncApproval.plugin.name,
+                count: syncApproval.incoming.mcpServers.length || syncApproval.incoming.mcpCount,
+              })}
+            </p>
+            {syncApproval.incoming.sourceCommitSha && (
+              <div className="flex flex-wrap items-center gap-2 text-caption">
+                <span className="text-muted">{t("pluginGitSyncConfirmCommitLabel")}</span>
+                <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-dense text-ink">
+                  {syncApproval.incoming.sourceCommitSha.slice(0, 8)}
+                </code>
+              </div>
+            )}
+            {syncApproval.incoming.mcpServers.length > 0 && (
+              <ul className="grid gap-1.5 text-caption">
+                {syncApproval.incoming.mcpServers.map(server => (
+                  <li
+                    key={server.name}
+                    className="flex flex-wrap items-center gap-2 rounded-control border border-warning-ink/20 bg-surface/80 px-2.5 py-1.5"
+                  >
+                    <strong className="font-medium text-ink">{server.name}</strong>
+                    {server.transport && <Badge tone="neutral">{server.transport}</Badge>}
+                    {server.commandOrUrl && (
+                      <code className="font-mono text-dense text-ink wrap-anywhere">{server.commandOrUrl}</code>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </ConfirmDialog>
       )}
 
@@ -635,6 +675,7 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
         url: url.trim(),
         ...(trimmedRef ? { ref: trimmedRef } : {}),
         trustMcp: preview.requiresMcpTrust ? trustMcp : false,
+        ...(preview.sourceCommitSha ? { expectedCommitSha: preview.sourceCommitSha } : {}),
         autoBind,
         enabled: true,
       });
