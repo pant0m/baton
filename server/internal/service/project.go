@@ -101,7 +101,11 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 const projectListLimit = 500
 
 func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
-	if run, ok := RunPrincipalFrom(ctx); ok {
+	// A run started by a member sees what that member sees. A run started by
+	// an agent or the system (squad synthesis, review, escalation, parent
+	// wake-up) has no member to filter by and keeps workspace-wide access, as
+	// it must still reach the tasks of its own private project.
+	if run, ok := RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
 		if run.TriggerUserRole == RoleOwner {
 			return false, uuid.Nil
 		}

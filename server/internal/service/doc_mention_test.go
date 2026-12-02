@@ -283,13 +283,15 @@ func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
 		t.Errorf("context_project_id errors differ or succeeded: missing=%v hidden=%v", missingErr, hiddenErr)
 	}
 
-	// Memberless run principal must not see private projects or issues.
+	// A run started by an agent or the system works inside private projects
+	// too (squad synthesis reading its child tasks), so it is not filtered by
+	// a member.
 	memberlessCtx := service.WithRunPrincipal(t.Context(), service.RunPrincipal{WorkspaceID: f.ws}, "test")
-	if _, err := projects.Get(memberlessCtx, f.ws, privProj.ID); err == nil {
-		t.Errorf("memberless run principal read private project")
+	if _, err := projects.Get(memberlessCtx, f.ws, privProj.ID); err != nil {
+		t.Errorf("run without a trigger member lost its private project: %v", err)
 	}
-	if _, err := f.issues.Get(memberlessCtx, f.ws, privIssue.ID.String()); err == nil {
-		t.Errorf("memberless run principal read private issue")
+	if _, err := f.issues.Get(memberlessCtx, f.ws, privIssue.ID.String()); err != nil {
+		t.Errorf("run without a trigger member lost a private task: %v", err)
 	}
 }
 
