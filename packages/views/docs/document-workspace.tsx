@@ -90,7 +90,9 @@ export default function DocumentWorkspace({
                 ...(draft.title.trim() !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
-                ...(session.liveBody ? {} : { content: draft.content }),
+                ...(!session.liveBody && draft.content !== base.content
+                  ? { content: draft.content }
+                  : {}),
               },
               { workspaceId: ws.id },
             );

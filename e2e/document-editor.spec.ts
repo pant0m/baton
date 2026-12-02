@@ -362,3 +362,14 @@ test("move dialog can immediately return a document to the root", async ({ page 
     await expect(link.locator("..")).toHaveCSS("padding-left", parent ? "12px" : "0px");
   }
 });
+
+test("solo rename sends one title change across a concurrent body save", async ({ page }) => {
+  const { doc, ws, body } = await openDoc(page, "initial");
+  const writes: unknown[] = [];
+  page.on("request", r => { if (r.method() === "PATCH" && r.url().endsWith(doc.id)) writes.push(r.postDataJSON()); });
+  await page.getByLabel(t("docTitleLabel"), {exact:true}).fill("Renamed");
+  expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {expected_revision: 1, content: "peer body"})).ok()).toBe(true);
+  await expect(body).toHaveText("peer body");
+  expect(writes).toEqual([{expected_revision: 1, title: "Renamed"}]);
+  await expect(page.locator("article").getByRole("alert")).toHaveCount(0);
+});

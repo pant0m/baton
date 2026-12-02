@@ -343,7 +343,7 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   fireEvent.click(screen.getByRole("button", {name:t("docConflictReloadLatest")}));
   expect(await screen.findByText("My unsaved title")).toBeTruthy();
   fill(t("docTitleLabel"), "Recovered title");
-  await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title",content:currentRootDetail.content}), {timeout:3500});
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title"}), {timeout:3500});
   fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
   fireEvent.click(screen.getByRole("button", {name:t("docTabHistory")}));
   expect(await within(inspector).findByText("Initial commit")).toBeTruthy();
