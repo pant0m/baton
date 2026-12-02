@@ -441,3 +441,34 @@ func TestShipPushesCleanTaskHistory(t *testing.T) {
 		t.Fatalf("%+v pushed=%v", out, pushed)
 	}
 }
+func TestShipScansMergedSourceHistory(t *testing.T) {
+	f := newTaskRepo(t)
+	f.cfg.AllowFileGitURLs = true
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	f.git(t, f.repo, "init", "--bare", remote)
+	f.git(t, f.repo, "remote", "add", "origin", remote)
+	f.git(t, f.repo, "push", "origin", "main")
+	w, release := f.prepare(t)
+	defer release()
+	f.git(t, f.repo, "switch", "-c", "source")
+	writeTestFile(t, filepath.Join(f.repo, "secret"), "ghp_"+strings.Repeat("A", 30))
+	f.git(t, f.repo, "add", "secret")
+	f.git(t, f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "secret")
+	f.git(t, f.repo, "rm", "secret")
+	f.git(t, f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "remove secret")
+	f.git(t, f.repo, "switch", "main")
+	f.git(t, w.workDir, "-c", "user.name=Test", "-c", "user.email=test@example.test", "merge", "--no-ff", "--no-edit", "source")
+	out, err := w.finalize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := &f.b.Project.Resources[0]
+	res.BaseBranch = "main"
+	res.AutoPR = true
+	result := runExecutionOutcome{BranchName: out.Branch}
+	result.Outcome = "completed"
+	shipCompletedRun(t.Context(), &f.locks, &workspace{localWorktree: w, resource: res}, f.b, &result, ShipOptions{AllowFileGitURLs: true})
+	if result.FailureCode != FailureCodeShipSecretDetected || f.git(t, f.repo, "ls-remote", "origin", "refs/heads/"+w.branch) != "" {
+		t.Fatalf("ship: %+v", result)
+	}
+}

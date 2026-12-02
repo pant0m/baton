@@ -699,3 +699,57 @@ func TestSafePreparationFailureCodeAllowsBranchCheckedOut(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func (f *taskRepoFixture) selectIssue(issue protocol.RelatedIssue, r *protocol.TaskRelationships) {
+	f.b.Run.IssueID = issue.ID
+	f.b.Issue.ID = issue.ID
+	f.b.Issue.Identifier = issue.Identifier
+	f.b.TaskRelationships = r
+}
+
+func TestParentStartPreservesHistoryAndSkipsShip(t *testing.T) {
+	f := newTaskRepo(t)
+	parent := protocol.RelatedIssue{ID: f.b.Issue.ID, Identifier: f.b.Issue.Identifier}
+	parentBranch := f.deliver(t)
+	writeTestFile(t, filepath.Join(f.repo, "draft"), "user draft")
+	child := protocol.RelatedIssue{ID: uuid.New(), Identifier: "BAT-8"}
+	f.selectIssue(child, &protocol.TaskRelationships{Parent: &parent})
+	w, release := f.prepare(t)
+	if got := f.git(t, w.workDir, "show", "HEAD:a.txt"); got != "maker" {
+		t.Fatalf("lost parent file: %s", got)
+	}
+	f.git(t, w.workDir, "merge-base", "--is-ancestor", parentBranch, "HEAD")
+	if _, err := os.Stat(filepath.Join(w.workDir, "draft")); !os.IsNotExist(err) {
+		t.Fatalf("replayed local draft: %v", err)
+	}
+	writeTestFile(t, filepath.Join(w.workDir, "child"), "child")
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	f.b.TaskRelationships.Parent = nil
+	w, release = f.prepare(t)
+	defer release()
+	if !w.parentStarted {
+		t.Fatal("lost parent origin on continuation")
+	}
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.AllowFileGitURLs = true
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	f.git(t, f.repo, "init", "--bare", remote)
+	f.git(t, f.repo, "remote", "add", "origin", remote)
+	f.git(t, f.repo, "push", "origin", "main")
+	res := &f.b.Project.Resources[0]
+	res.BaseBranch = "main"
+	res.AutoPR = true
+	result := runExecutionOutcome{BranchName: w.branch}
+	result.Outcome = "completed"
+	shipCompletedRun(t.Context(), &f.locks, &workspace{localWorktree: w, resource: res}, f.b, &result, ShipOptions{AllowFileGitURLs: true})
+	if got := f.git(t, f.repo, "ls-remote", "origin", "refs/heads/"+w.branch); got != "" {
+		t.Fatalf("child branch pushed: %s", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.repo, "draft")); err != nil || string(data) != "user draft" {
+		t.Fatalf("source draft %q, %v", data, err)
+	}
+}

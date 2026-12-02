@@ -54,12 +54,14 @@ func (o worktreeOwner) fingerprint() string {
 }
 
 type localBranchRecord struct {
-	state      string
-	checkpoint string
-	owner      worktreeOwner
+	parentStarted bool
+	state         string
+	checkpoint    string
+	owner         worktreeOwner
 }
 
 type localBranchPlan struct {
+	parentStarted  bool
 	taskModel      bool
 	name           string
 	base           string
@@ -82,6 +84,7 @@ func (p localBranchPlan) altName(runID string) string {
 // localWorktreeSession manages a single isolated git worktree created for a
 // local_directory project resource configured with mode="worktree".
 type localWorktreeSession struct {
+	parentStarted     bool
 	readOnly          bool
 	releaseTaskLock   func()
 	taskModel         bool
@@ -298,15 +301,25 @@ func prepareLocalWorktreeSession(
 		cleanupEnvOnErr = false
 		return &localWorktreeSession{cfg: cfg, locks: locks, gitRoot: gitRoot, gitRootLockKey: gitRootLockKey, runEnvDir: runEnvDir, worktreePath: worktreePath, workDir: workDir, branch: branch, baseCommit: start, taskModel: true, readOnly: true, runID: runSegment}, nil
 	}
-	if err := checkUntrackedReplayLimits(ctx, cfg, gitRoot); err != nil {
-		return nil, err
+	if taskModel && plan.tracksState && !plan.continues && !plan.reset && bundle.TaskRelationships != nil && bundle.TaskRelationships.Parent != nil {
+		_, tip := ownedTaskTip(ctx, cfg, gitRoot, plan.owner.WorkspaceID, *bundle.TaskRelationships.Parent)
+		if tip != "" {
+			plan.base = tip
+			plan.parentStarted = true
+		}
 	}
+	userState := headSHA
+	if !plan.parentStarted {
+		if err := checkUntrackedReplayLimits(ctx, cfg, gitRoot); err != nil {
+			return nil, err
+		}
 
-	userState, err := captureUserWorkingSnapshot(ctx, cfg, gitRoot, runEnvDir, headSHA)
-	if err != nil {
-		return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("could not capture uncommitted changes: %v", err)}
+		userState, err = captureUserWorkingSnapshot(ctx, cfg, gitRoot, runEnvDir, headSHA)
+		if err != nil {
+			return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("could not capture uncommitted changes: %v", err)}
+		}
+
 	}
-
 	actualBranch, createdBranch, err := addLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan, runSegment)
 	if err != nil {
 		var prep *PreparationError
@@ -318,6 +331,7 @@ func prepareLocalWorktreeSession(
 
 	wt := &localWorktreeSession{
 		taskModel:       plan.taskModel,
+		parentStarted:   plan.parentStarted,
 		cfg:             cfg,
 		locks:           locks,
 		gitRoot:         gitRoot,
@@ -370,7 +384,10 @@ func prepareLocalWorktreeSession(
 			}
 			wt.baseCommit = baseline
 		}
-		_ = wt.recordState(ctx, wt.baseCommit)
+		if err := wt.recordState(ctx, wt.baseCommit); err != nil {
+			rollback()
+			return nil, &PreparationError{"worktree_replay_failed", err.Error()}
+		}
 	}
 
 	if _, err := os.Stat(wt.workDir); err != nil {
@@ -765,6 +782,9 @@ func (w *localWorktreeSession) recordState(ctx context.Context, checkpoint strin
 	var msg strings.Builder
 	msg.WriteString("baton: local worktree branch state\n\n")
 	fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerWorkspace, w.owner.WorkspaceID)
+	if w.parentStarted {
+		msg.WriteString("Baton-Parent-Start: true\n")
+	}
 	if !w.owner.taskModel {
 		fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerAgent, w.owner.AgentID)
 	}
@@ -968,6 +988,20 @@ func resolveLocalBranchPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 	return fallback
 }
 
+func ownedTaskTip(ctx context.Context, cfg WorkspaceConfig, root, workspaceID string, issue protocol.RelatedIssue) (string, string) {
+	owner := worktreeOwner{taskModel: true, WorkspaceID: workspaceID, IssueID: issue.ID.String()}
+	name := "baton/" + sanitizeBranchSegment(issue.Identifier, shortUUIDSegment(owner.IssueID))
+	for _, branch := range []string{name, name + "-" + owner.fingerprint()} {
+		if _, ok := readVerifiedBranchRecord(ctx, cfg, root, branch, owner); ok {
+			tip, err := localGit(cfg).Output(ctx, root, "rev-parse", "--verify", "refs/heads/"+branch)
+			if err == nil {
+				return branch, tip
+			}
+		}
+	}
+	return "", ""
+}
+
 func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, name, headSHA string, owner worktreeOwner) (localBranchPlan, bool) {
 	plan := localBranchPlan{
 		taskModel:      owner.taskModel,
@@ -985,6 +1019,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 	if !owned {
 		return localBranchPlan{}, false
 	}
+	plan.parentStarted = record.parentStarted
 	// If the user merged the branch into HEAD, reset cleanly from current HEAD.
 	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", "refs/heads/"+name, "HEAD"); err == nil {
 		plan.reset = true
@@ -1022,6 +1057,8 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 		}
 		v = strings.TrimSpace(v)
 		switch strings.TrimSpace(k) {
+		case "Baton-Parent-Start":
+			rec.parentStarted = v == "true"
 		case ownerTrailerWorkspace:
 			rec.owner.WorkspaceID = v
 		case ownerTrailerAgent:
@@ -1116,6 +1153,9 @@ func isBranchUnavailableError(output string) bool {
 }
 
 func replayUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, wtPath string, plan localBranchPlan, snapshot string) ([]string, error) {
+	if plan.parentStarted {
+		return nil, nil
+	}
 	carried := plan.base
 	if plan.continues {
 		var err error
