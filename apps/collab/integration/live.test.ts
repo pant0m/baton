@@ -1249,6 +1249,45 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     const reopened = await connect(id);
     expect(markdown(reopened.document)).toBe("acknowledged hello");
   });
+  test("neutralized document mentions neither create extra revisions nor duplicate paragraphs on reconcile", async () => {
+    const target = await create("target"),
+      neutral = `[doc](mention://doc/${target})`,
+      legacy = `[Legacy Title](mention://doc/${target})`;
+
+    // 1. A live save whose only difference from stored body is a doc mention label creates no revision.
+    const labelOnlyId = await create(`Check ${neutral}`),
+      labelOnlyClient = await connect(labelOnlyId);
+    patch(labelOnlyClient.document, `Check ${legacy}`);
+    await eventually(() => labelOnlyClient.unsyncedChanges === 0);
+    const afterLabelOnly = await apiCall("GET", "/api/docs/" + labelOnlyId);
+    expect.soft(afterLabelOnly.revision).toBe(1);
+    drop(labelOnlyClient);
+
+    // 2. After saving a legacy mention, an offline metadata change + live edit must not duplicate the paragraph.
+    const id = await create("initial"),
+      a = await connect(id);
+    patch(a.document, `Check ${legacy}`);
+    await eventually(() => a.unsyncedChanges === 0);
+    const saved = await apiCall("GET", "/api/docs/" + id);
+    expect(saved.revision).toBe(2);
+    expect(saved.content).toBe(`Check ${neutral}`);
+
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      await apiCall("PATCH", "/api/docs/" + id, {
+        expected_revision: 2,
+        title: "Renamed",
+      });
+      text(a, 0).insert(0, "Now ");
+      await eventually(() => a.unsyncedChanges === 0);
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const reconciled = await apiCall("GET", "/api/docs/" + id);
+    expect(reconciled.content).toBe(`Now Check ${neutral}`);
+  });
   test("removed member loses presence and access", async () => {
     const id = await create(),
       owner = await connect(id);

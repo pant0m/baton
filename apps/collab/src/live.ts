@@ -661,10 +661,12 @@ export class Live {
         await this.reconcile();
         continue;
       }
-      this.revision = (await response.json()).revision;
+      const saved: { revision: number; content: string } =
+        await response.json();
+      this.revision = saved.revision;
       for (const [key, proof] of Object.entries(image.proofs ?? {}))
         if (this.proofs[key] === proof) delete this.proofs[key];
-      this.base = content;
+      this.base = saved.content;
       this.needsSnapshot = false;
       this.retrySave = false;
       for (const [key, v] of contributors)

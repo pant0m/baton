@@ -115,7 +115,9 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
           { status: 400 },
         ),
       )
-      .mockResolvedValueOnce(Response.json({ revision: 2 }));
+      .mockResolvedValueOnce(
+        Response.json({ revision: 2, content: "A one\n\nB two" }),
+      );
     vi.stubGlobal("fetch", fetch);
     await expect(live.flush()).rejects.toThrow("503");
     expect(checkpoint()).toBe(before);

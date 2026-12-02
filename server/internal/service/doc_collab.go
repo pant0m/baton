@@ -120,6 +120,7 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 			}
 		}
 		in.Writers = mapped
+		in.Content = normalized
 	}
 	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
 }

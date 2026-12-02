@@ -777,7 +777,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			if current.Revision != in.ExpectedRevision {
 				return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
 			}
-			if current.Content == in.live.Content {
+			if current.Content == *newContent {
 				out = toDocDetail(current)
 				return in.live.persist(ctx, q, out)
 			}
@@ -790,7 +790,11 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			if reason != "" {
 				return &DocRevisionConflictError{Code: "doc_edit_failed", Reason: reason, CurrentDoc: toDocDetail(current)}
 			}
-			if replacement == current.Content {
+			validated, err := validateDocContent(replacement)
+			if err != nil {
+				return err
+			}
+			if validated == current.Content {
 				out = toDocDetail(current)
 				rev, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: current.Revision})
 				if err != nil {
@@ -799,7 +803,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				out.BlockAuthors, err = revisionAuthors(rev)
 				return err
 			}
-			newContent = &replacement
+			newContent = &validated
 		} else if current.Revision != in.ExpectedRevision {
 			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
 			if newContent == nil || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {

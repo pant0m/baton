@@ -308,7 +308,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 			h.writeDocError(w, "save collaborative document", err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"revision": d.Revision})
+		writeJSON(w, 200, map[string]any{"revision": d.Revision, "content": d.Content})
 	default:
 		http.NotFound(w, r)
 	}
