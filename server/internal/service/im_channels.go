@@ -441,9 +441,7 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 	if err != nil {
 		return IMInboundResponse{}, err
 	}
-	agentID := row.AgentID
 	sendRes, err := s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
-		AgentID:    &agentID,
 		Body:       ev.Text,
 		BusyAction: "queue",
 	})
@@ -451,7 +449,6 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 		chatID, err = s.createFreshThreadChat(ctx, row, ev.ExternalThreadKey)
 		if err == nil {
 			sendRes, err = s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
-				AgentID:    &agentID,
 				Body:       ev.Text,
 				BusyAction: "queue",
 			})

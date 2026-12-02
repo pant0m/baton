@@ -589,10 +589,10 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
 
     // Module 15a: Bidirectional IM Bot Channels (`Feishu`, `WeCom`, `DingTalk`, `Telegram`, `Slack`) on Agent Detail Page!
     await page.goto(`/${owner.slug}/agents/${agent.id}`);
-    await expect(page.getByRole("heading", { name: t("imChannelsSectionTitle") })).toBeVisible();
+    await expect(page.getByRole("heading", { name: t("imChannelsCompactTitle") })).toBeVisible();
+    await page.getByRole("button", { name: t("imChannelAddButton") }).first().click();
+    await page.getByRole("menuitem", { name: t("imProviderFeishu") }).click();
     const feishuCard = page.locator('[data-im-provider="feishu"]');
-    await expect(feishuCard).toBeVisible();
-    await feishuCard.getByRole("button", { name: t("imChannelConnectNamed", { provider: t("imProviderFeishu") }) }).click();
 
     const imDialog = page.getByRole("dialog", { name: t("imChannelDialogTitle", { provider: t("imProviderFeishu") }) });
     await expect(imDialog).toBeVisible();
@@ -662,6 +662,10 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await page.keyboard.press("Escape");
 
     // Module 16b & 16c: Chat Follow-Up Suggestion Chips + Voice Dictation Custom Vocabulary Popover!
+    // The composer only offers dictation tools where the browser can recognise speech; headless Chromium cannot.
+    await page.addInitScript(() => {
+      Object.assign(window, { webkitSpeechRecognition: class { start() {} stop() {} abort() {} } });
+    });
     await page.goto(`/${owner.slug}/chats`);
     await page.getByRole("button", { name: t("chatNew"), exact: true }).click();
     await page.getByRole("button", { name: t("chatQuickPickerAdvanced"), exact: true }).click();
@@ -685,6 +689,7 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await expect(chipGroup).toBeVisible();
 
     // Open Voice Dictation Vocabulary Popover (`词表`) and add domain terms (`Baton`, `PKCE`)!
+    await page.getByRole("button", { name: t("chatComposerAdd"), exact: true }).click();
     await page.getByRole("button", { name: t("voiceVocabPopoverLabel"), exact: true }).click();
     const vocabPopover = page.getByRole("dialog", { name: t("voiceVocabPopoverLabel"), exact: true });
     await expect(vocabPopover).toBeVisible();

@@ -351,6 +351,6 @@ test("an offline runtime is deleted after confirming and its agents are unbound"
 
   await page.goto(paths.agent(owner.slug, agent!.id));
   await expect(page.getByRole("heading", { name: agent!.name, exact: true })).toBeVisible();
-  await expect(page.getByText(t("agentNoRuntime"), { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("agentChooseRuntime"), exact: true })).toBeVisible();
   await expect(page.getByText(retiredName, { exact: true })).toHaveCount(0);
 });

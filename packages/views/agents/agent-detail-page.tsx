@@ -1,12 +1,15 @@
 "use client";
 
 import {
-  agentQueryOptions, cliKindLabel, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
+  agentQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
   useArchiveAgentMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, type Agent, type Runtime,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, ConfirmDialog, SettingsGearIcon, SpeechIcon, StatusDot } from "@baton/ui";
+import {
+  Avatar, Badge, Button, Callout, ConfirmDialog, IconButton, Menu, MoreHorizontalIcon,
+  PlusIcon, SlidersIcon, SpeechIcon, SplitPaneIcon, StatusDot,
+} from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { useQuickChat } from "../chats/quick-chat-context";
 import { errorMessage } from "../shared/error-message";
@@ -15,15 +18,16 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { CLILogo } from "../shared/cli-logo";
-import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
+import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
+import { RunDuration, RunStatusBadge } from "../runs/run-display";
 import { AgentLastRunSummary, useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
 import { AgentForm } from "./agent-form";
 import { AgentRecentRuns } from "./agent-recent-runs";
 import { formatAgentRelativeTime } from "./agent-relative-time";
+import { AgentRuntimePopover, AgentRuntimeValue } from "./agent-runtime-popover";
 import { AgentSettingsDialog } from "./agent-settings-dialog";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
@@ -42,10 +46,11 @@ export function AgentDetailPage({ id }: { id: string }) {
   return (
     <TeamShell activeSection="agents">
       <section className="grid gap-5 pb-16">
-        <div className="justify-self-start">
-          <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.agents(workspace.slug)}>{t("agentBackToList")}</NavigationLink>
-        </div>
-        {!agent.data && <h1 className="text-title font-semibold tracking-tight">{t("agents")}</h1>}
+        {!agent.data && (
+          <NavigationLink variant="title" className="justify-self-start text-control" href={paths.agents(workspace.slug)}>
+            {t("agents")}
+          </NavigationLink>
+        )}
         <LoadFeedback queries={[agent, runtimes]} />
         {agent.data && <AgentDetail key={agent.data.id} agent={agent.data} runtimes={runtimes.data?.runtimes} />}
       </section>
@@ -78,11 +83,21 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const restore = useRestoreAgentMutation(api, workspace.id);
   const smokeTest = useSmokeTestAgentMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"settings" | "edit" | "archive" | "restore" | "chat" | "assign">();
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const propertiesId = useId();
+  const propertiesHeading = useId();
   const [mountedAt] = useState(() => Date.now());
   const close = () => setDialog(undefined);
   const statusMutation = dialog === "archive" ? archive : restore;
-  const isRunning = Boolean(runningRuns.data?.runs.length || claimedRuns.data?.runs.length);
-  const dotTone = agent.archivedAt ? "warning" : runtime ? (runtime.online ? (isRunning ? "busy" : "online") : "offline") : undefined;
+  const activeRun = runningRuns.data?.runs[0] ?? claimedRuns.data?.runs[0];
+  const dotTone = agent.archivedAt ? "warning" : runtime?.online ? (activeRun ? "busy" : "online") : "offline";
+  const statusLabel = {
+    warning: "agentStatusArchived", offline: "agentStatusOffline",
+    busy: "agentStatusOnlineRunning", online: "agentStatusOnlineIdle",
+  } as const;
+  const activeRunHref = activeRun && (activeRun.chatId
+    ? paths.chat(workspace.slug, activeRun.chatId, { runId: activeRun.id })
+    : paths.run(workspace.slug, activeRun.id));
 
   const runsData = recentRuns.data;
   const runsLast7d = runsData
@@ -100,107 +115,124 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
     close();
   }
 
+  const moreActions = [
+    ...(canUseActions && quickChat ? [{
+      id: "quick-chat", label: t("quickChatWithAgent"), onSelect: () => quickChat.openDrawer({ agentId: agent.id }),
+    }] : []),
+    ...(canManage ? [{
+      id: "settings", label: t("agentRuntimeSettings"), onSelect: () => setDialog("settings"),
+    }] : []),
+    {
+      id: "smoke-test", label: t("agentSmokeTestButton"), disabled: !canUseActions || smokeTest.isPending,
+      onSelect: () => smokeTest.mutate(agent.id),
+    },
+    ...(canManage && (!agent.isChiefOfStaff || agent.archivedAt) ? [{
+      id: "archive", label: t(agent.archivedAt ? "agentRestore" : "agentArchive"),
+      onSelect: () => setDialog(agent.archivedAt ? "restore" : "archive"),
+    }] : []),
+  ];
+
   return (
     <>
-      <header className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) md:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <Avatar name={agent.name} kind="agent" size="lg" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-              badge={dotTone ? <StatusDot tone={dotTone} pulse={dotTone === "busy"} /> : undefined} />
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
-              {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
-              {connectedWeixin && (
-                <Badge tone="success">
-                  <StatusDot tone="online" />
-                  {t("agentWeixinConnectedBadge")}
-                </Badge>
-              )}
-              {connectedIMChannels.map(channel => (
-                <Badge key={channel.id} tone="success">
-                  <StatusDot tone="online" />
-                  {imProviderLabel(channel.provider)}
-                </Badge>
-              ))}
-            </div>
-          </div>
+      <header className="flex h-12 items-center justify-between gap-2 border-b border-divider pb-3 sm:gap-3">
+        <nav aria-label={t("agentBreadcrumb")} className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          <NavigationLink variant="title" className="shrink-0 text-control text-muted!" href={paths.agents(workspace.slug)}>
+            {t("agents")}
+          </NavigationLink>
+          <span aria-hidden="true" className="text-muted">›</span>
+          <Avatar name={agent.name} kind="agent" size="xs" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
+          <span aria-current="page" className="truncate text-control font-medium text-ink" title={agent.name}>{agent.name}</span>
+          {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+        </nav>
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          {canUseActions && (
+            <IconButton aria-label={t("agentStartChat")} title={t("agentStartChat")} onClick={() => setDialog("chat")}>
+              <SpeechIcon />
+            </IconButton>
+          )}
           {canManage && (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setDialog("settings")}>
-                <SettingsGearIcon />
-                {t("agentSettingsButton")}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setDialog("edit")}>{t("agentEdit")}</Button>
-              {(!agent.isChiefOfStaff || agent.archivedAt) && (
-                <Button variant="secondary" size="sm" onClick={() => setDialog(agent.archivedAt ? "restore" : "archive")}>
-                  {t(agent.archivedAt ? "agentRestore" : "agentArchive")}
-                </Button>
-              )}
-            </div>
+            <IconButton aria-label={t("agentEdit")} title={t("agentEdit")} onClick={() => setDialog("edit")}>
+              <SlidersIcon />
+            </IconButton>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {runtime && (
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-divider bg-surface-subtle/50 px-2 py-0.5 text-caption text-ink">
-              <CLILogo cli={runtime.cliKind} size="xs" />
-              <span className="font-medium">{cliKindLabel(runtime.cliKind)}</span>
-              <span className="text-muted">· {runtime.machineName}</span>
-            </span>
+          {canUseActions && (
+            <Button size="sm" aria-label={t("agentAssignIssue")} title={t("agentAssignIssue")} onClick={() => setDialog("assign")}
+              className="max-sm:size-8 max-sm:px-0">
+              <PlusIcon />
+              <span className="hidden sm:inline">{t("agentAssignIssue")}</span>
+            </Button>
           )}
-          <span className="inline-flex items-center rounded-md border border-divider bg-surface-subtle/50 px-2 py-0.5 font-mono text-dense text-ink">
-            {agent.model || t("agentModelDefault")}
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-caption text-muted tabular-nums">
-            <span>{t("agentRunCount")}</span>
-            <span className="font-medium text-ink">{formatCount(workload?.runCount ?? 0)}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-caption text-muted tabular-nums">
-            <span>{t("agentLastActive")}</span>
-            <span className="font-medium text-ink">
-              {workload?.lastActiveAt ? (
-                <time dateTime={workload.lastActiveAt} title={formatDateTime(workload.lastActiveAt)}>
-                  {formatAgentRelativeTime(workload.lastActiveAt, mountedAt)}
-                </time>
-              ) : (
-                t("agentNeverRun")
-              )}
-            </span>
-          </span>
+          <Menu label={t("agentMoreActions")} icon={<MoreHorizontalIcon />} items={moreActions} align="end"
+            triggerClassName="size-8 p-0" />
+          <IconButton aria-label={t(propertiesOpen ? "agentCollapseProperties" : "agentExpandProperties")}
+            title={t(propertiesOpen ? "agentCollapseProperties" : "agentExpandProperties")}
+            aria-expanded={propertiesOpen} aria-controls={propertiesId} onClick={() => setPropertiesOpen(value => !value)}>
+            <SplitPaneIcon />
+          </IconButton>
         </div>
-        {workload?.lastRunStatus && (
-          <div data-agent-health={agent.id}>
-            <AgentLastRunSummary workload={workload} showRunLink />
-          </div>
-        )}
-        {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
-        <div className="flex flex-wrap gap-2">
-          {canUseActions && <>
-            <Button onClick={() => setDialog("chat")}>{t("agentStartChat")}</Button>
-            {quickChat && (
-              <Button variant="secondary" aria-label={t("quickChatWithNamedAgent", { name: agent.name })}
-                onClick={() => quickChat.openDrawer({ agentId: agent.id })}>
-                <SpeechIcon />
-                {t("quickChatWithAgent")}
-              </Button>
-            )}
-            <Button variant="secondary" onClick={() => setDialog("assign")}>{t("agentAssignIssue")}</Button>
-          </>}
-          <Button variant="secondary" disabled={!canUseActions} loading={smokeTest.isPending}
-            onClick={() => { void smokeTest.mutateAsync(agent.id).catch(() => undefined); }}>{t("agentSmokeTestButton")}</Button>
-        </div>
-        {smokeTest.data && <Callout tone="info" role="status">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-medium">{t("agentSmokeStarted")}</span>
-            <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId)}>{t("agentSmokeOpenChat")}</NavigationLink>
-            <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId, { runId: smokeTest.data.runId })}>{t("agentSmokeOpenRun")}</NavigationLink>
-          </div>
-        </Callout>}
-        {smokeTest.isError && <Callout tone="warning" role="alert">{errorMessage(smokeTest.error)}</Callout>}
       </header>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
-        <div className="grid min-w-0 gap-5">
-          <AgentRecentRuns agentId={agent.id} />
-          <section className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+
+      <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
+        <div className="grid w-full min-w-0 flex-1 gap-8">
+          <div className="flex min-w-0 items-start gap-3">
+            <Avatar name={agent.name} kind="agent" size="lg" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
+              badge={<StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
+            <div className="grid min-w-0 gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
+                {connectedWeixin && (
+                  <Badge tone="success">
+                    <StatusDot tone="online" />
+                    {t("agentWeixinConnectedBadge")}
+                  </Badge>
+                )}
+                {connectedIMChannels.map(channel => (
+                  <Badge key={channel.id} tone="success">
+                    <StatusDot tone="online" />
+                    {imProviderLabel(channel.provider)}
+                  </Badge>
+                ))}
+              </div>
+              {agent.description && <p className="max-w-prose text-[13.5px] whitespace-pre-wrap text-muted wrap-anywhere">{agent.description}</p>}
+            </div>
+          </div>
+
+          <section className="grid gap-2">
+            <h2 className="text-heading font-semibold">{t("agentCurrentActivity")}</h2>
+            {activeRun && activeRunHref ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-control">
+                <RunStatusBadge status={activeRun.status} />
+                <NavigationLink href={activeRunHref}>{t("runViewLogs")}</NavigationLink>
+                {(activeRun.status === "running" && activeRun.startedAt) && (
+                  <span className="text-muted"><RunDuration {...activeRun} /></span>
+                )}
+              </div>
+            ) : runningRuns.isSuccess && claimedRuns.isSuccess && (
+              <p className="text-control text-muted">{t("agentCurrentIdle")}</p>
+            )}
+            {workload?.lastRunStatus && workload.lastRunStatus !== "completed" && (!activeRun || workload.lastRunId !== activeRun.id) && (
+              <div data-agent-health={agent.id}>
+                <AgentLastRunSummary workload={workload} showRunLink />
+              </div>
+            )}
+            {smokeTest.data && <Callout tone="info" role="status">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-medium">{t("agentSmokeStarted")}</span>
+                <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId)}>{t("agentSmokeOpenChat")}</NavigationLink>
+                <NavigationLink href={paths.chat(workspace.slug, smokeTest.data.chatId, { runId: smokeTest.data.runId })}>{t("agentSmokeOpenRun")}</NavigationLink>
+              </div>
+            </Callout>}
+            {smokeTest.isError && <Callout tone="warning" role="alert">{errorMessage(smokeTest.error)}</Callout>}
+          </section>
+
+          <div className="[&>section>ul]:border-0 [&>section>ul]:bg-transparent [&>section>ul]:px-0 [&>section>ul]:shadow-none">
+            <AgentRecentRuns agentId={agent.id} />
+          </div>
+          <div className="[&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0 [&>section]:shadow-none">
+            <AgentIMChannelsSection compact agentId={agent.id} agentName={agent.name} canManage={canManage}
+              channels={messagingChannels.data?.channels ?? []} />
+          </div>
+          <section className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>
               {canManage && (
@@ -209,105 +241,98 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                 </Button>
               )}
             </div>
-            <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{agent.instructions || t("agentNone")}</p>
+            <p className="max-w-prose text-control whitespace-pre-wrap wrap-anywhere">
+              {agent.instructions || <span className="text-muted">{t("agentInstructionsEmpty")}</span>}
+            </p>
           </section>
-          <AgentSkillsPanel agentId={agent.id} canManage={canManage} runtime={runtime} />
-          <AgentMCPPanel agentId={agent.id} canManage={canManage} />
-          <AgentIMChannelsSection
-            agentId={agent.id}
-            agentName={agent.name}
-            canManage={canManage}
-            channels={messagingChannels.data?.channels ?? []}
-          />
+          <div className="grid gap-8 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0 [&>section]:shadow-none">
+            <AgentSkillsPanel agentId={agent.id} canManage={canManage} runtime={runtime} />
+            <AgentMCPPanel agentId={agent.id} canManage={canManage} />
+          </div>
         </div>
-        <section className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-          <h2 className="text-heading font-semibold">{t("agentExecutionConfig")}</h2>
-          <dl className="grid gap-3">
-            <Detail label={t("agentStatus")}>
-              {agent.archivedAt ? (
-                <Badge tone="neutral">
-                  <StatusDot tone="warning" />
-                  {t("agentStatusArchived")}
-                </Badge>
-              ) : runtime?.online ? (
-                isRunning ? (
-                  <Badge tone="info">
-                    <StatusDot tone="busy" pulse />
-                    {t("agentStatusOnlineRunning")}
-                  </Badge>
-                ) : (
-                  <Badge tone="success">
-                    <StatusDot tone="online" />
-                    {t("agentStatusOnlineIdle")}
-                  </Badge>
-                )
-              ) : (
-                <Badge tone="neutral">
-                  <StatusDot tone="offline" />
-                  {t("agentStatusOffline")}
-                </Badge>
-              )}
-            </Detail>
-            <Detail label={t("agentCreator")}>
-              <span className="inline-flex items-center gap-2">
-                <Avatar kind="member" size="xs" name={creatorLabel} avatar={creator?.avatar} seed={creator?.userId ?? agent.createdBy} />
-                <span className="wrap-anywhere">{creatorLabel}</span>
-              </span>
-            </Detail>
-            <Detail label={t("agentRuntime")}>
-              {runtime ? (
-                <div className="grid gap-1.5">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <StatusDot tone={runtime.online ? "online" : "offline"} />
-                    <span className="wrap-anywhere">{runtime.machineName}</span>
-                    <RuntimeStatus online={runtime.online} />
+
+        <aside id={propertiesId} aria-labelledby={propertiesHeading} hidden={!propertiesOpen}
+          className="w-full border-t border-divider pt-4 lg:w-72 lg:shrink-0 lg:self-stretch lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+          {propertiesOpen && (
+            <div className="grid gap-4">
+              <h2 id={propertiesHeading} className="text-heading font-semibold">{t("agentExecutionConfig")}</h2>
+              <dl className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-control">
+                <Detail label={t("agentStatus")} inline>
+                  <span className="flex items-center gap-2">
+                    <StatusDot tone={dotTone} pulse={dotTone === "busy"} />
+                    {t(statusLabel[dotTone])}
                   </span>
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <span className="text-caption text-muted">{t("agentCli")}</span>
-                    <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />
-                  </div>
-                </div>
-              ) : (
-                <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="full" />
-              )}
-            </Detail>
-            <Detail label={t("agentModel")}>{agent.model || t("agentDefault")}</Detail>
-            <Detail label={t("agentThinking")}>{thinkingLabel(agent.thinkingLevel)}</Detail>
-            <Detail label={t("agentConcurrency")}><span className="tabular-nums">{agent.maxConcurrency}</span></Detail>
-            <Detail label={t("agentGuardrails")}>
-              <AgentGuardrailBadges agent={agent} showDefaultDoomLoop />
-            </Detail>
-            <Detail label={t("agentCustomArgs")}>
-              {agent.customArgs.length ? <ol className="list-decimal space-y-1 pl-5">
-                {agent.customArgs.map((arg, index) => <li key={index}><code className="whitespace-pre-wrap">{arg}</code></li>)}
-              </ol> : t("agentNone")}
-            </Detail>
-            <Detail label={t("agentEnvCount", { count: agent.envVarKeys.length })}>
-              {agent.envVarKeys.length ? <ul className="flex flex-wrap gap-2">
-                {agent.envVarKeys.map(key => <li key={key}><Badge tone="neutral"><code>{key}</code></Badge></li>)}
-              </ul> : t("agentNone")}
-            </Detail>
-          </dl>
-          <dl className="grid gap-3 border-t border-divider pt-4">
-            <Detail label={t("agentRunsLast7d")}>
-              <span className="tabular-nums">
-                {runsLast7d === undefined
-                  ? "—"
-                  : t(runsLast7dHasMore ? "agentRunsLast7dMore" : "agentRunsLast7dCount", { count: runsLast7d })}
-              </span>
-            </Detail>
-            <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
-            <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
-            {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}
-          </dl>
-          {canManage && (
-            <div className="border-t border-divider pt-3">
-              <Button variant="secondary" size="sm" className="w-full" onClick={() => setDialog("edit")}>
-                {t("agentAllSettings")}
-              </Button>
+                </Detail>
+                <Detail label={t("agentOwner")} inline>
+                  <span className="flex items-center gap-2">
+                    <Avatar kind="member" size="xs" name={creatorLabel} avatar={creator?.avatar} seed={creator?.userId ?? agent.createdBy} />
+                    <span className="wrap-anywhere">{creatorLabel}</span>
+                  </span>
+                </Detail>
+                <Detail label={t("agentRuntimeProperty")} inline>
+                  {canManage && canUseActions ? (
+                    <AgentRuntimePopover agentId={agent.id} runtimeId={agent.runtimeId} runtime={runtime} runtimes={runtimes ?? []} />
+                  ) : runtime ? <AgentRuntimeValue runtime={runtime} />
+                    : <AgentRuntime runtimeId={agent.runtimeId} runtimes={runtimes} cli="full" />}
+                </Detail>
+                <Detail label={t("agentModel")} inline>
+                  {canManage ? (
+                    <Button variant="ghost" size="sm" className="max-w-full justify-start px-1.5 text-left text-ink"
+                      onClick={() => setDialog("edit")}>
+                      <span className="truncate" title={agent.model}>{agent.model || t("agentModelDefault")}</span>
+                    </Button>
+                  ) : agent.model || t("agentModelDefault")}
+                </Detail>
+              </dl>
+
+              <details className="border-t border-divider pt-3">
+                <summary className="cursor-pointer rounded-control text-control font-medium text-muted hover:text-ink">
+                  {t("agentAdvancedProperties")}
+                </summary>
+                <dl className="grid gap-3 pt-3 text-control">
+                  <Detail label={t("agentThinking")}>{thinkingLabel(agent.thinkingLevel)}</Detail>
+                  <Detail label={t("agentConcurrency")}><span className="tabular-nums">{agent.maxConcurrency}</span></Detail>
+                  <Detail label={t("agentGuardrails")}>
+                    <AgentGuardrailBadges agent={agent} showDefaultDoomLoop />
+                  </Detail>
+                  <Detail label={t("agentCustomArgs")}>
+                    {agent.customArgs.length ? <ol className="list-decimal space-y-1 pl-5">
+                      {agent.customArgs.map((arg, index) => <li key={index}><code className="whitespace-pre-wrap">{arg}</code></li>)}
+                    </ol> : t("agentNone")}
+                  </Detail>
+                  <Detail label={t("agentEnvCount", { count: agent.envVarKeys.length })}>
+                    {agent.envVarKeys.length ? <ul className="flex flex-wrap gap-2">
+                      {agent.envVarKeys.map(key => <li key={key}><Badge tone="neutral"><code>{key}</code></Badge></li>)}
+                    </ul> : t("agentNone")}
+                  </Detail>
+                  <Detail label={t("agentRunsLast7d")}>
+                    <span className="tabular-nums">
+                      {runsLast7d === undefined
+                        ? "—"
+                        : t(runsLast7dHasMore ? "agentRunsLast7dMore" : "agentRunsLast7dCount", { count: runsLast7d })}
+                    </span>
+                  </Detail>
+                  <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
+                  <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
+                  {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}
+                  <Detail label={t("agentRunCount")}>{formatCount(workload?.runCount ?? 0)}</Detail>
+                  <Detail label={t("agentLastActive")}>
+                    {workload?.lastActiveAt ? (
+                      <time dateTime={workload.lastActiveAt} title={formatDateTime(workload.lastActiveAt)}>
+                        {formatAgentRelativeTime(workload.lastActiveAt, mountedAt)}
+                      </time>
+                    ) : t("agentNeverRun")}
+                  </Detail>
+                </dl>
+                {canManage && (
+                  <Button variant="ghost" size="sm" className="mt-2" onClick={() => setDialog("edit")}>
+                    {t("agentAllSettings")}
+                  </Button>
+                )}
+              </details>
             </div>
           )}
-        </section>
+        </aside>
       </div>
       {canUseActions && dialog === "chat" && <NewChatDialog initialAgentId={agent.id} onClose={close} />}
       {canUseActions && dialog === "assign" && <AssignIssueDialog agentId={agent.id} onClose={close} />}
@@ -327,9 +352,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   );
 }
 
-function Detail({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="min-w-0">
+function Detail({ label, children, inline = false }: { label: string; children: ReactNode; inline?: boolean }) {
+  return <div className={inline ? "contents" : "min-w-0"}>
     <dt className="text-caption text-muted">{label}</dt>
-    <dd className="wrap-anywhere">{children}</dd>
+    <dd className="min-w-0 wrap-anywhere">{children}</dd>
   </div>;
 }

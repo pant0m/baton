@@ -339,7 +339,8 @@ test("v0.8.0 deep end-to-end: multi-hop failover persistence & Inbox notice, Dia
 
   // 1. Configure 2 Failover Hops in UI -> Save -> Reload page -> Reopen dialog -> verify persistence!
   await page.goto(`/${owner.slug}/agents/${agentId}`);
-  await page.getByRole("button", { name: t("agentSettingsButton"), exact: true }).click();
+  await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
   let dlg = page.getByRole("dialog", { name: t("agentSettingsDialogLabel") });
   await dlg.getByRole("button", { name: t("agentSettingsTabFailover") }).first().click();
 
@@ -359,7 +360,8 @@ test("v0.8.0 deep end-to-end: multi-hop failover persistence & Inbox notice, Dia
 
   // Reload & verify persistence!
   await page.reload();
-  await page.getByRole("button", { name: t("agentSettingsButton"), exact: true }).click();
+  await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
   dlg = page.getByRole("dialog", { name: t("agentSettingsDialogLabel") });
   await dlg.getByRole("button", { name: t("agentSettingsTabFailover") }).first().click();
   await expect(dlg.getByLabel(t("agentFailoverModel")).nth(0)).toHaveValue("gpt-5.4");
@@ -506,7 +508,8 @@ test("v0.8.0 deep end-to-end: multi-hop failover persistence & Inbox notice, Dia
   });
 
   await page.goto(`/${owner.slug}/chats/${chatId}`);
-  await page.getByRole("button", { name: t("chatSynthesisOpen") }).click();
+  await page.getByRole("button", { name: t("chatMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("chatSynthesisOpen"), exact: true }).click();
   const synDlg = page.getByRole("dialog", { name: t("chatSynthesisDialogTitle") });
   await expect(synDlg).toBeVisible({ timeout: 10_000 });
   await expect(synDlg.locator("input").filter({ hasText: /^$/ }).first()).toBeVisible({ timeout: 10_000 });

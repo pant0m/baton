@@ -65,12 +65,15 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
     await expect(page).toHaveURL(new RegExp(`/${owner.slug}/chats/`));
     await expect(page.getByText(t("chatVisibilityWorkspaceBadge"), { exact: true }).first()).toBeVisible();
 
-    const autoBtn = page.getByRole("button", { name: t("chatAutoModeOff"), exact: true });
-    await expect(autoBtn).toHaveAttribute("aria-pressed", "false");
-    await autoBtn.click();
-    await expect(page.getByRole("button", { name: t("chatAutoModeOn"), exact: true })).toHaveAttribute("aria-pressed", "true");
+    // AUTO mode is switched from the composer's add menu and shows as a chip while it is on.
+    const autoChip = (target: typeof page) => target.getByRole("button", { name: new RegExp(`^${t("chatAutoModeOn")}`, "u") });
+    await page.getByRole("button", { name: t("chatComposerAdd"), exact: true }).click();
+    const autoItem = page.getByRole("menuitemcheckbox", { name: t("chatAutoMenu"), exact: true });
+    await expect(autoItem).toHaveAttribute("aria-checked", "false");
+    await autoItem.click();
+    await expect(autoChip(page)).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("button", { name: t("chatAutoModeOn"), exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(autoChip(page)).toBeVisible();
 
     // Owner also creates a private topic that must remain invisible to teammates.
     await page.goto(`/${owner.slug}/chats`);
@@ -86,10 +89,12 @@ test("team invites, member role management, shared topics, and AUTO mode work ac
     await expect(memberPage.getByText("Shared Sprint Kickoff")).toBeVisible();
     await expect(memberPage.getByText("Owner Private Notes")).toHaveCount(0);
 
+    // The list filters are folded away until asked for.
+    await memberPage.getByRole("button", { name: t("chatFilters"), exact: true }).click();
     await memberPage.getByRole("button", { name: t("chatVisibilityWorkspace"), exact: true }).click();
     await expect(memberPage.getByText("Shared Sprint Kickoff")).toBeVisible();
     await memberPage.getByText("Shared Sprint Kickoff").click();
-    await expect(memberPage.getByRole("button", { name: t("chatAutoModeOn"), exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(autoChip(memberPage)).toBeVisible();
   } finally {
     await otherContext.close();
   }

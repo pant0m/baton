@@ -487,6 +487,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}); err != nil {
 				return fmt.Errorf("delete agent issue session for fresh continuation: %w", err)
 			}
+		} else if req.Outcome == "failed" && req.SessionID == "" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
+			if err := q.DeleteAgentIssueSessionForRuntime(ctx, db.DeleteAgentIssueSessionForRuntimeParams{
+				WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
+			}); err != nil {
+				return fmt.Errorf("delete failed issue session: %w", err)
+			}
 		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
@@ -506,8 +512,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				syncedDescSHA = issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, reviewFeedback)
 			} else if req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
-					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID,
-				}); gErr == nil && existing.RuntimeID == row.RuntimeID.Bytes && existing.SessionID == sessionID {
+					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
+				}); gErr == nil && existing.SessionID == sessionID {
 					syncedIssueSeq = existing.SyncedIssueSeq
 					syncedStatusKey = existing.SyncedStatusKey
 					syncedDescSHA = existing.SyncedDescriptionSha
@@ -1453,10 +1459,10 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 
 func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, error) {
 	if req.Outcome == "failed" {
-		if err := q.DeleteAgentChatSessionForAgent(ctx, db.DeleteAgentChatSessionForAgentParams{
-			WorkspaceID: chat.WorkspaceID,
-			ChatID:      chat.ID,
-			AgentID:     row.AgentID,
+		if err := q.DeleteAgentChatSessionForRuntime(ctx, db.DeleteAgentChatSessionForRuntimeParams{
+			WorkspaceID: chat.WorkspaceID, RuntimeID: row.RuntimeID.Bytes,
+			ChatID:  chat.ID,
+			AgentID: row.AgentID,
 		}); err != nil {
 			return db.ChatMessage{}, err
 		}

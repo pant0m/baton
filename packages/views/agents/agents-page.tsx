@@ -146,7 +146,7 @@ export function AgentsPage() {
                         <span className="truncate">{agent.model}</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center rounded-md border border-divider/70 bg-surface-subtle/30 px-2 py-0.5 font-mono text-dense text-muted">
+                      <span className="inline-flex items-center whitespace-nowrap rounded-md border border-divider/70 bg-surface-subtle/30 px-2 py-0.5 font-mono text-dense text-muted">
                         {t("agentModelDefault")}
                       </span>
                     )}

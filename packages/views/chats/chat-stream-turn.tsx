@@ -109,9 +109,7 @@ export function ChatStreamTurn({
   members,
   membersReady = true,
   membersTruncated = false,
-  stopping,
   stopError,
-  onStop,
   onOpenRunLog,
 }: {
   chatId: string;
@@ -121,9 +119,7 @@ export function ChatStreamTurn({
   members: readonly Member[];
   membersReady?: boolean;
   membersTruncated?: boolean;
-  stopping: boolean;
   stopError?: string;
-  onStop: () => void;
   onOpenRunLog?: () => void;
 }) {
   const api = useApi();
@@ -164,9 +160,6 @@ export function ChatStreamTurn({
           >
             <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
             <span>{t("runFullLog")}</span>
-          </Button>
-          <Button variant="ghost" className="min-h-8 px-2.5 py-1 text-caption" loading={stopping} onClick={onStop}>
-            {t("chatStop")}
           </Button>
         </div>
       </div>

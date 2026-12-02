@@ -306,8 +306,6 @@ export interface UpdateChatInput {
   title?: string;
   visibility?: ChatVisibility;
   auto_mode?: boolean;
-  agentId?: string;
-  agent_id?: string;
 }
 
 export type ChatBusyAction = "steer" | "queue";
@@ -319,8 +317,6 @@ export interface SendChatMessageInput {
   target_run_id?: string;
   skill_slug?: string;
   context_project_id?: string;
-  agentId?: string;
-  agent_id?: string;
 }
 
 export function normalizeChatListFilters({ includeArchived, visibility, limit, cursor }: ListChatsInput = {}) {

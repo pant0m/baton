@@ -59,7 +59,8 @@ test("v0.8.0 end-to-end: failover routing, run compare, inline review diff & lin
 
   // 1. Configure Failover Route via Agent Settings -> 降级路由 tab
   await page.goto(`/${owner.slug}/agents/${agentId}`);
-  await page.getByRole("button", { name: t("agentSettingsButton"), exact: true }).click();
+  await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
   const dlg = page.getByRole("dialog", { name: t("agentSettingsDialogLabel") });
   await dlg.getByRole("button", { name: t("agentSettingsTabFailover") }).first().click();
   await dlg.getByRole("button", { name: t("agentFailoverAddHop") }).click();
@@ -310,7 +311,8 @@ test("v0.8.0 end-to-end: failover routing, run compare, inline review diff & lin
   });
 
   await page.goto(`/${owner.slug}/chats/${chatId}`);
-  await page.getByRole("button", { name: t("chatSynthesisOpen") }).click();
+  await page.getByRole("button", { name: t("chatMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("chatSynthesisOpen"), exact: true }).click();
   const synDlg = page.getByRole("dialog", { name: t("chatSynthesisDialogTitle") });
   await expect(synDlg).toBeVisible({ timeout: 10_000 });
   await expect(synDlg.getByText("实现服务端 Git API 预检接口")).toBeVisible({ timeout: 10_000 });

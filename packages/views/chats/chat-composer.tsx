@@ -2,7 +2,6 @@
 
 import {
   agentsQueryOptions,
-  cliKindLabel,
   generateClientOpId,
   issueSearchQueryOptions,
   membersQueryOptions,
@@ -19,10 +18,9 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Badge, Button, Callout, CloseIcon, Select } from "@baton/ui";
+import { Badge, Button, Callout, CloseIcon, PlusIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { agentName } from "../shared/actor-options";
 import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -246,13 +244,10 @@ export function ChatComposer({
   executorBlockedTone = "info",
   executorBlockedMessage,
   executorNotice,
-  suggestions = [],
   activeRun,
-  agents: externalAgents,
-  runtimes: externalRuntimes,
-  selectedAgentId,
-  switchingAgent = false,
-  onSelectAgent,
+  agentLabel,
+  onStop,
+  stopping = false,
   sending,
   restoringChat,
   autoMode = false,
@@ -274,14 +269,10 @@ export function ChatComposer({
   executorBlockedMessage?: string;
   /** Non-blocking executor hint shown beside the send button, e.g. the agent has no runtime yet. */
   executorNotice?: string;
-  /** Opening prompts that only fill an empty composer; they never send on their own. */
-  suggestions?: readonly string[];
   activeRun: Run | null;
-  agents?: readonly Agent[];
-  runtimes?: readonly Runtime[];
-  selectedAgentId?: string;
-  switchingAgent?: boolean;
-  onSelectAgent?: (agentId: string) => void;
+  agentLabel?: string;
+  onStop?: () => void;
+  stopping?: boolean;
   sending: boolean;
   restoringChat: boolean;
   autoMode?: boolean;
@@ -306,6 +297,28 @@ export function ChatComposer({
   const [selectedSkill, setSelectedSkill] = useState<SkillSlashOption>();
   const [selectedProjectId, setSelectedProjectId] = useState<string>();
   const [selectedProjectName, setSelectedProjectName] = useState<string>();
+  const [addOpen, setAddOpen] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!addOpen) return;
+    addRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    function close() { setAddOpen(false); setProjectMenuOpen(false); }
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !addRef.current?.contains(event.target)) close();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        close();
+        addRef.current?.querySelector("button")?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [addOpen]);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
 
   const pendingOpIdRef = useRef<string | null>(null);
@@ -340,7 +353,7 @@ export function ChatComposer({
 
   useEffect(() => {
     pendingOpIdRef.current = null;
-  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId, selectedAgentId]);
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId]);
 
   useEffect(() => {
     setSelectedSkill(undefined);
@@ -366,27 +379,10 @@ export function ChatComposer({
   const readOnly = chatArchived || agentArchived;
   const canSend = !readOnly && !executorBlocked;
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
-  const isSameAgentActiveRun = !selectedAgentId || activeRun?.agentId === selectedAgentId;
-  const isSteerable = activeRun !== null && activeRun.status === "running" && activeRun.steerable && isSameAgentActiveRun;
+  const isSteerable = activeRun?.status === "running" && activeRun.steerable;
   const selectedMode: ChatBusyAction = isSteerable
     ? (busyPreference?.runId === activeRun.id ? busyPreference.mode : "steer")
     : "queue";
-
-  const startableAgents = useMemo(
-    () => (externalAgents ?? [])
-      .filter(item => item.archivedAt === null)
-      .sort((a, b) => Number(b.isChiefOfStaff) - Number(a.isChiefOfStaff)),
-    [externalAgents],
-  );
-  const currentSelectedAgent = selectedAgentId ? findById(externalAgents, selectedAgentId) : undefined;
-  const currentInStartable = Boolean(selectedAgentId && startableAgents.some(item => item.id === selectedAgentId));
-  const showAgentSwitcher = Boolean(selectedAgentId && (startableAgents.length > 0 || currentSelectedAgent));
-  const canSwitchAgent = Boolean(
-    !chatArchived
-      && onSelectAgent
-      && (currentInStartable ? startableAgents.length > 1 : startableAgents.length > 0),
-  );
-  const agentSwitcherDisabled = !canSwitchAgent || sending || switchingAgent;
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
@@ -593,10 +589,9 @@ export function ChatComposer({
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
-    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id" | "agentId"> = {
+    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id"> = {
       ...(selectedSkill ? { skill_slug: selectedSkill.name } : {}),
       ...(selectedProjectId ? { context_project_id: selectedProjectId } : {}),
-      ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
     };
 
     const input: SendChatMessageInput = isBusy
@@ -649,6 +644,7 @@ export function ChatComposer({
           </div>
         </Callout>
       )}
+      {canSend && executorNotice && <p role="status" className="text-caption text-muted">{executorNotice}</p>}
 
       <form
         className="grid min-w-0 gap-2.5"
@@ -657,30 +653,12 @@ export function ChatComposer({
           void submit();
         }}
       >
-        {canSend && !draft && suggestions.length > 0 && (
-          <div role="group" aria-label={t("chatSuggestionsLabel")} className="flex flex-wrap gap-2">
-            {suggestions.map(suggestion => (
-              <Button
-                key={suggestion}
-                variant="ghost"
-                className="min-h-8 rounded-full border border-divider bg-canvas/60 px-3 py-1 text-caption hover:border-action/40 hover:bg-info-surface/60"
-                onClick={() => {
-                  setDraft(suggestion);
-                  textareaRef.current?.focus();
-                }}
-              >
-                {suggestion}
-              </Button>
-            ))}
-          </div>
-        )}
-
-        <div className={`relative grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
+        <div className={`relative grid min-w-0 gap-2 rounded-2xl border px-3.5 py-2.5 shadow-xs transition-colors ${
           readOnly
             ? "border-divider bg-surface-subtle/60 opacity-80"
             : displayError
               ? "border-error bg-surface ring-1 ring-error/20"
-              : "border-divider bg-canvas/50 focus-within:border-action focus-within:bg-surface focus-within:ring-2 focus-within:ring-action/15"
+              : "border-divider bg-surface focus-within:border-action"
         }`}>
           {mentionActive && (
             <UnifiedComposerPopover
@@ -704,8 +682,9 @@ export function ChatComposer({
             />
           )}
 
-          {(selectedSkill || selectedProjectId) && (
+          {(selectedSkill || selectedProjectId || autoMode) && (
             <div className="flex flex-wrap items-center gap-1.5 px-1">
+              {autoMode && <Button size="sm" variant="ghost" disabled={!onToggleAutoMode || autoModePending} onClick={onToggleAutoMode}>{t("chatAutoModeOn")} ×</Button>}
               {selectedSkill && (
                 <Badge tone="info" className="gap-1">
                   <span className="font-mono" aria-label={t("composerSkillSelected", { name: selectedSkill.name })}>
@@ -753,7 +732,7 @@ export function ChatComposer({
             aria-haspopup="listbox"
             aria-controls={popoverOpen ? listId : undefined}
             aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
-            placeholder={t("chatComposerPlaceholder")}
+            placeholder={agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder")}
             className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
             onCompositionStart={() => {
               composingRef.current = true;
@@ -817,115 +796,31 @@ export function ChatComposer({
             }}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/70 pt-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {showAgentSwitcher && selectedAgentId && (
-                <div className="w-auto max-w-52 shrink-0">
-                  <Select
-                    data-testid="chat-agent-switcher"
-                    aria-label={t("chatSwitchAgentLabel")}
-                    className="h-7 w-auto! max-w-full truncate px-2 py-0.5 text-caption font-medium"
-                    value={selectedAgentId}
-                    disabled={agentSwitcherDisabled}
-                    onChange={event => {
-                      const next = event.target.value;
-                      if (next && next !== selectedAgentId) {
-                        onSelectAgent?.(next);
-                      }
-                    }}
-                  >
-                    {!currentInStartable && currentSelectedAgent && (
-                      <option value={currentSelectedAgent.id} disabled>
-                        {agentName(currentSelectedAgent.id, externalAgents)}
-                      </option>
-                    )}
-                    {startableAgents.map(item => {
-                      const rt = item.runtimeId ? findById(externalRuntimes, item.runtimeId) : undefined;
-                      const optionLabel = rt?.cliKind ? `${item.name} · ${cliKindLabel(rt.cliKind)}` : item.name;
-                      return (
-                        <option key={item.id} value={item.id}>
-                          {optionLabel}
-                        </option>
-                      );
-                    })}
-                  </Select>
-                </div>
-              )}
+          <div className="flex items-center justify-between gap-2">
+            <div ref={addRef} className="relative">
+              <Button type="button" variant="ghost" disabled={!canSend || sending} aria-haspopup="menu" aria-expanded={addOpen}
+                aria-label={t("chatComposerAdd")} className="size-7 min-h-0! rounded-full p-0!" onClick={() => { setAddOpen(!addOpen); setProjectMenuOpen(false); }}>
+                <PlusIcon />
+              </Button>
               {canSend && (
-                <div className="relative flex items-center gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={sending}
-                    aria-label={t("composerTriggerMention")}
-                    className="min-h-7 px-2 font-mono text-caption text-muted hover:text-ink"
-                    onMouseDown={event => event.preventDefault()}
-                    onClick={() => insertTriggerChar("@")}
-                  >
-                    @
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={sending}
-                    aria-label={t("composerTriggerSkill")}
-                    className="min-h-7 px-2 font-mono text-caption text-muted hover:text-ink"
-                    onMouseDown={event => event.preventDefault()}
-                    onClick={() => insertTriggerChar("/")}
-                  >
-                    /
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={sending}
-                    aria-label={t("composerProjectContextLabel")}
-                    aria-expanded={projectMenuOpen}
-                    className="min-h-7 px-2 text-caption text-muted hover:text-ink"
-                    onClick={() => {
-                      setTrigger(undefined);
-                      setProjectMenuOpen(prev => !prev);
-                    }}
-                  >
-                    {selectedProjectName ?? t("composerProjectContextNone")}
-                  </Button>
-                  {onToggleAutoMode && (
-                    <button
-                      type="button"
-                      aria-pressed={autoMode}
-                      disabled={sending || autoModePending}
-                      title={t(autoMode ? "chatAutoModeOnHint" : "chatAutoModeOffHint")}
-                      onClick={onToggleAutoMode}
-                      className={`inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-60 ${
-                        autoMode
-                          ? "border-action/50 bg-info-surface text-info-ink"
-                          : "border-divider bg-surface text-muted hover:border-border-strong hover:text-ink"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`size-1.5 rounded-full ${autoMode ? "bg-action" : "bg-muted/60"}`}
-                      />
-                      <span>{t(autoMode ? "chatAutoModeOn" : "chatAutoModeOff")}</span>
-                    </button>
+                <div role="menu" aria-label={t("chatComposerAdd")} hidden={!addOpen}
+                  className="absolute bottom-full left-0 z-30 mb-2 grid w-48 gap-1 rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) [&[hidden]]:hidden">
+                  <Button role="menuitem" aria-expanded={projectMenuOpen} aria-haspopup="listbox" title={selectedProjectName ?? t("composerProjectContextNone")} variant="ghost" onClick={() => setProjectMenuOpen(open => !open)}>{t("composerProjectContextLabel")}</Button>
+                  <Button role="menuitem" title={t("composerTriggerSkill")} variant="ghost" onClick={() => { setAddOpen(false); insertTriggerChar("/"); }}>{t("chatSkillMenu")}</Button>
+                  <Button role="menuitem" title={t("composerTriggerMention")} variant="ghost" onClick={() => { setAddOpen(false); insertTriggerChar("@"); }}>{t("chatMentionMenu")}</Button>
+                  {onToggleAutoMode && <Button role="menuitemcheckbox" title={t(autoMode ? "chatAutoModeOnHint" : "chatAutoModeOffHint")} aria-checked={autoMode} variant="ghost" disabled={autoModePending}
+                    onClick={() => { setAddOpen(false); onToggleAutoMode(); }}>{t("chatAutoMenu")}</Button>}
+                  {typeof window !== "undefined" && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window) && (
+                    <VoiceDictationButton workspaceId={workspace.id} knownTerms={knownVoiceTerms} disabled={sending} onTranscript={handleVoiceTranscript} />
                   )}
-                  <VoiceDictationButton
-                    workspaceId={workspace.id}
-                    knownTerms={knownVoiceTerms}
-                    disabled={sending}
-                    onTranscript={handleVoiceTranscript}
-                  />
                   {projectMenuOpen && (
-                    <ul
+                    <div
                       role="listbox"
                       aria-label={t("composerProjectContextLabel")}
-                      className="absolute bottom-full left-0 z-20 mb-1.5 max-h-52 min-w-44 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+                      className="grid max-h-52 w-full text-left overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
                     >
                       {selectedProjectId && (
-                        <li
+                        <button type="button"
                           role="option"
                           aria-selected={false}
                           className="cursor-pointer rounded-control px-2.5 py-1.5 text-caption text-muted hover:bg-surface-subtle hover:text-ink"
@@ -934,18 +829,19 @@ export function ChatComposer({
                             setSelectedProjectId(undefined);
                             setSelectedProjectName(undefined);
                             setProjectMenuOpen(false);
+                            setAddOpen(false);
                           }}
                         >
                           {t("composerProjectContextClear")}
-                        </li>
+                        </button>
                       )}
                       {(projectsQuery.data?.projects ?? []).length === 0 ? (
-                        <li role="presentation" className="px-2.5 py-1.5 text-caption text-muted">
+                        <p role="presentation" className="px-2.5 py-1.5 text-caption text-muted">
                           {t("composerProjectContextEmpty")}
-                        </li>
+                        </p>
                       ) : (
                         (projectsQuery.data?.projects ?? []).map(project => (
-                          <li
+                          <button type="button"
                             key={project.id}
                             role="option"
                             aria-selected={selectedProjectId === project.id}
@@ -955,16 +851,19 @@ export function ChatComposer({
                               setSelectedProjectId(project.id);
                               setSelectedProjectName(project.name);
                               setProjectMenuOpen(false);
+                              setAddOpen(false);
                             }}
                           >
                             {project.name}
-                          </li>
+                          </button>
                         ))
                       )}
-                    </ul>
+                    </div>
                   )}
                 </div>
               )}
+            </div>
+            <div className="ml-auto flex items-center gap-2">
               {!readOnly && isBusy ? (
                 isSteerable ? (
                   <div
@@ -997,24 +896,14 @@ export function ChatComposer({
                   </div>
                 ) : (
                   <p role="status" className="text-caption text-muted">
-                    {!isSameAgentActiveRun && activeRun && selectedAgentId
-                      ? t("chatBusyOtherAgentQueueHint", {
-                        activeAgent: agentName(activeRun.agentId, externalAgents),
-                        nextAgent: agentName(selectedAgentId, externalAgents),
-                      })
-                      : t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
+                    {t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
                   </p>
                 )
-              ) : canSend && executorNotice ? (
-                <p role="status" className="text-caption text-muted">{executorNotice}</p>
-              ) : canSend ? (
-                <span className="hidden px-1 text-caption text-muted 2xl:inline">{t("chatSendShortcutHint")}</span>
               ) : null}
+              {activeRun && onStop && <Button variant="ghost" loading={stopping} aria-label={t("chatStop")} className="size-7 min-h-0! rounded-full p-0!" onClick={onStop}>■</Button>}
+              {(!activeRun || draft.trim() || !onStop) && <Button type="submit" loading={sending} disabled={!canSend || !draft.trim()} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
+                    className="size-7 min-h-0! rounded-full p-0!">↑</Button>}
             </div>
-
-            <Button type="submit" loading={sending} disabled={!canSend} className="ml-auto min-h-8 shrink-0 px-4 py-1.5 text-caption">
-              {t("chatSend")}
-            </Button>
           </div>
         </div>
 

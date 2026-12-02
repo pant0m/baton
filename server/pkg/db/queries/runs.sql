@@ -167,7 +167,7 @@ WHERE t.token_hash = @token_hash AND t.expires_at > sqlc.arg(now)::timestamptz A
     AND t.chat_id IS NOT DISTINCT FROM r.chat_id AND r.status IN ('claimed', 'running');
 
 -- name: GetAgentIssueSession :one
-SELECT * FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3;
+SELECT * FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3 AND runtime_id = $4;
 
 -- name: ListRunProjectResources :many
 SELECT * FROM project_resources WHERE workspace_id = $1 AND project_id = $2
@@ -233,12 +233,10 @@ VALUES (
     @workspace_id, @agent_id, @issue_id, @runtime_id, @session_id,
     @synced_issue_seq, @synced_status_key, @synced_description_sha, @updated_at
 )
-ON CONFLICT (agent_id, issue_id) DO UPDATE SET
-    runtime_id = excluded.runtime_id,
+ON CONFLICT (agent_id, issue_id, runtime_id) DO UPDATE SET
     session_id = excluded.session_id,
     synced_issue_seq = CASE
-        WHEN agent_issue_sessions.runtime_id = excluded.runtime_id
-         AND agent_issue_sessions.session_id = excluded.session_id
+        WHEN agent_issue_sessions.session_id = excluded.session_id
         THEN GREATEST(agent_issue_sessions.synced_issue_seq, excluded.synced_issue_seq)
         ELSE excluded.synced_issue_seq
     END,
@@ -250,6 +248,10 @@ WHERE agent_issue_sessions.workspace_id = excluded.workspace_id;
 -- name: DeleteAgentIssueSession :exec
 DELETE FROM agent_issue_sessions
 WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND issue_id = @issue_id;
+
+-- name: DeleteAgentIssueSessionForRuntime :exec
+DELETE FROM agent_issue_sessions
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND issue_id = @issue_id AND runtime_id = @runtime_id;
 
 -- name: ExtendRunTokensExpiry :exec
 UPDATE run_tokens

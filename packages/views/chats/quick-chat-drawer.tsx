@@ -1,7 +1,7 @@
 "use client";
 
 import { paths, useChat, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, Menu, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
@@ -342,16 +342,10 @@ function QuickChatConversation({
               </div>
             )}
           </div>
-          {detail.messages.length > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="shrink-0"
-              onClick={() => setSynthesisOpen(true)}
-            >
-              {t("chatSynthesisOpen")}
-            </Button>
-          )}
+          <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!" items={[
+            ...(detail.messages.length ? [{ id: "synthesis", label: t("chatSynthesisOpen"), onSelect: () => setSynthesisOpen(true) }] : []),
+            ...(!chat.archivedAt ? [{ id: "schedule", label: t("wakeupScheduleButton"), onSelect: conversation.openWakeupSchedule }] : []),
+          ]} />
         </div>
         <ChatConversationAlerts conversation={conversation} />
       </div>

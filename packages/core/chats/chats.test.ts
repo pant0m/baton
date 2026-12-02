@@ -1,5 +1,5 @@
 import { MutationObserver, QueryClient, type QueryKey } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, expectTypeOf, test, vi } from "vitest";
 import {
   ApiError,
   ChatDetailSchema,
@@ -26,12 +26,19 @@ import {
   useUpdateChat,
   workKeys,
   type ApiClient,
+  type UpdateChatInput,
+  type SendChatMessageInput,
 } from "../index";
 
 const now = "2026-11-27T01:00:00Z";
 const ws = "ws-1";
 const chatId = "chat/1";
 const runId = "run/1";
+
+test("a chat update or message cannot override the assigned agent", () => {
+  expectTypeOf<Extract<keyof UpdateChatInput, "agentId" | "agent_id">>().toBeNever();
+  expectTypeOf<Extract<keyof SendChatMessageInput, "agentId" | "agent_id">>().toBeNever();
+});
 
 const wireChat = {
   id: chatId,

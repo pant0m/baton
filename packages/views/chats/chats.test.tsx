@@ -226,8 +226,8 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   expect(screen.getByText(t("chatSelectPrompt"))).toBeTruthy();
   const list = screen.getByRole("region", { name: t("chatListLabel") });
   expect(within(list).getByText("Coder Bot")).toBeTruthy();
-  expect(within(list).getByText(t("runtimeOnline"))).toBeTruthy();
-  expect(within(list).getByText("pi")).toBeTruthy();
+  expect(within(list).queryByText("pi")).toBeNull();
+  click(t("chatFilters"));
   expect(screen.queryByText(t("chatArchivedBadge"))).toBeNull();
 
   fireEvent.click(screen.getByLabelText(t("chatShowArchived")));
@@ -310,10 +310,7 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   });
 
   expect(await screen.findByRole("heading", { name: "排查构建失败" })).toBeTruthy();
-  expect(screen.getByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
-  expect(screen.queryByText(t("chatPrivacyNotice", { machine: "Mac mini", owner: "Bob" }))).toBeNull();
-  expect(screen.getByText(t("chatModelDefault"))).toBeTruthy();
-  expect(screen.getByText("pi 1.6.1")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Coder Bot/ })).toBeTruthy();
   expect(screen.getByText(t("chatMessageCancelled"))).toBeTruthy();
   expect(screen.getByText(t("chatMessageFailed"))).toBeTruthy();
   expect(screen.getByText(t("chatQueuedCount", { count: 1 }))).toBeTruthy();
@@ -565,7 +562,8 @@ test("ChatDetailPage delete flow navigates back to chats list only after server 
   }, "owner", { chatDraftStorage });
 
   await screen.findByRole("heading", { name: "排查构建失败" });
-  click(t("chatDelete"));
+  click(t("chatMoreActions"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("chatDelete") }));
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(t("chatDeleteWarning"))).toBeTruthy();
@@ -1027,7 +1025,7 @@ const emptyDetail = {
   pending_draft_recovery: null,
 };
 
-test("the chats launchpad starts a chat with an active agent in one click and names its executor", async () => {
+test("the sidebar picker starts a chat with an active agent in one click", async () => {
   const { writes, navigation } = mountSettings(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (path, method) => {
     if (path === "/api/chats" && method === "GET") return Response.json({ chats: [], next_cursor: null });
     if (path === "/api/chats" && method === "POST") {
@@ -1039,15 +1037,11 @@ test("the chats launchpad starts a chat with an active agent in one click and na
     return failure("unexpected", 500);
   });
 
-  const start = await screen.findByRole("button", { name: t("chatLaunchpadStartWith", { name: "Coder Bot" }) });
-  expect(screen.getByRole("heading", { name: t("chatsTitle"), level: 2 })).toBeTruthy();
   expect(screen.getByText(t("chatSelectPrompt"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t("chatLaunchpadStartWith", { name: "Old Bot" }) })).toBeNull();
-  const card = start.closest("li")!;
-  expect(within(card).getByText(t("chatModelBadge", { model: "auto/flash" }))).toBeTruthy();
-  expect(within(card).getByText("pi")).toBeTruthy();
-  expect(await within(card).findByText(t("chatExecutorBadge", { machine: "Mac mini", owner: "Bob" }))).toBeTruthy();
-
+  click(t("chatNew"));
+  const start = await screen.findByRole("button", { name: /Coder Bot/ });
+  await waitFor(() => expect(start).toHaveProperty("disabled", false));
+  expect(screen.queryByRole("button", { name: /Old Bot/ })).toBeNull();
   fireEvent.click(start);
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-launch")));
   expect(writes).toEqual([{ path: "/api/chats", method: "POST", body: { agent_id: boundAgent.id } }]);
@@ -1091,20 +1085,18 @@ test("the workbench shows the list beside the selected chat and keeps a single p
   expect(screen.getByText(t("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
 });
 
-test("opening suggestions only fill the composer and the model badge shows the agent model", async () => {
+test("welcome starters fill and focus the composer", async () => {
   const { writes } = mountChatRoute(
     <ChatDetailPage id="chat-1" />,
     paths.chat(workspace.slug, "chat-1"),
     chatRouteResponder(emptyDetail, [{ ...boundAgent, model: "auto/flash" }]),
   );
-  expect(await screen.findByText(t("chatModelBadge", { model: "auto/flash" }))).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) })).toBeTruthy();
   const suggestions = await screen.findByRole("group", { name: t("chatSuggestionsLabel") });
   fireEvent.click(within(suggestions).getByRole("button", { name: t("chatSuggestionPlan") }));
   const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   expect(composer.value).toBe(t("chatSuggestionPlan"));
   expect(document.activeElement).toBe(composer);
-  // Suggestions disappear once there is a draft, so they never overwrite typed text.
-  expect(screen.queryByRole("group", { name: t("chatSuggestionsLabel") })).toBeNull();
   expect(writes).toEqual([]);
 });
 
@@ -1116,10 +1108,10 @@ test("the unbound-agent hint sits beside the composer instead of the header", as
   );
   const hint = await screen.findByText(t("chatComposerUnboundHint"));
   const composer = screen.getByLabelText(t("chatComposerLabel"));
-  expect(hint.closest("form")).toBe(composer.closest("form"));
+  expect(hint.closest("section")).toBe(composer.closest("section"));
   expect(screen.queryByText(t("chatExecutorNoRuntime"))).toBeNull();
   expect(screen.queryByText(t("chatPrivacyNoticeNoRuntime"))).toBeNull();
-  expect((screen.getByRole("button", { name: t("chatSend") }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getByRole("button", { name: t("chatSend") })).toHaveProperty("disabled", true);
 });
 
 test("only the in-progress turn shows elapsed time; past turns offer their time and a copy button", async () => {
@@ -1250,7 +1242,7 @@ test("ChatMessageCard differentiates empty vs partial cancelled bubbles, hides C
   expect(bodyFailed!.getByRole("button", { name: t("chatCopyMessage") })).toBeTruthy();
 });
 
-test("ChatDetailPage omits redundant agent badge when title is empty or matches agent name", async () => {
+test("ChatDetailPage links the agent even when the chat title falls back to its name", async () => {
   const untitled = mountChatRoute(
     <ChatDetailPage id="chat-1" />,
     paths.chat(workspace.slug, "chat-1"),
@@ -1262,7 +1254,7 @@ test("ChatDetailPage omits redundant agent badge when title is empty or matches 
   );
   const heading = await screen.findByRole("heading", { name: boundAgent.name });
   const header = heading.closest("header")!;
-  expect(within(header).getAllByText(boundAgent.name)).toHaveLength(1);
+  expect(within(header).getByRole("link", { name: new RegExp(boundAgent.name) })).toBeTruthy();
   untitled.unmount();
 
   mountChatRoute(
@@ -1275,7 +1267,7 @@ test("ChatDetailPage omits redundant agent badge when title is empty or matches 
     }),
   );
   const sameHeading = await screen.findByRole("heading", { name: boundAgent.name });
-  expect(within(sameHeading.closest("header")!).getAllByText(boundAgent.name)).toHaveLength(1);
+  expect(within(sameHeading.closest("header")!).getByRole("link", { name: new RegExp(boundAgent.name) })).toBeTruthy();
 });
 
 test("ChatComposer supports @ 6-entity mentions, / skill chips, project context, and Chief of Staff starter cards", async () => {
@@ -1392,7 +1384,8 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   expect(screen.getByLabelText(t("composerSkillSelected", { name: "code-review" }))).toBeTruthy();
 
   // Pick project context in footer toolbar.
-  fireEvent.click(screen.getByRole("button", { name: t("composerProjectContextLabel") }));
+  click(t("chatComposerAdd"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("composerProjectContextLabel") }));
   const projectList = await screen.findByRole("listbox", { name: t("composerProjectContextLabel") });
   fireEvent.click(await within(projectList).findByText("Baton Web"));
 

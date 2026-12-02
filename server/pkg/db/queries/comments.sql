@@ -90,14 +90,15 @@ ORDER BY created_at DESC, id DESC;
 
 -- name: ListIssueDeltaCommentsInternal :many
 SELECT recent.* FROM (
-    SELECT * FROM comments
-    WHERE workspace_id = @workspace_id
-        AND issue_id = @issue_id
+    SELECT c.* FROM comments c
+    LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = c.source_run_id
+    WHERE c.workspace_id = @workspace_id
+        AND c.issue_id = @issue_id
         AND deleted_at IS NULL
         AND NOT is_note
         AND issue_seq > @after_issue_seq
         AND issue_seq <= @up_to_issue_seq
-        AND NOT (author_type = 'agent' AND author_id = @agent_id)
-    ORDER BY issue_seq DESC, id DESC LIMIT 30
+        AND (r.id IS NULL OR r.agent_id <> @agent_id OR r.runtime_id IS DISTINCT FROM sqlc.arg('runtime_id')::uuid)
+    ORDER BY issue_seq DESC, c.id DESC LIMIT 30
 ) recent
 ORDER BY issue_seq ASC, id ASC;

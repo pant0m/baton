@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { Agent, ChatDetail, ChatMessage, Member, Run, Runtime } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
@@ -483,6 +483,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     const queryClient = createTestQueryClient();
     const { unmount } = renderLiveConversation(queryClient);
 
+    fireEvent.click(await screen.findByRole("button", { name: t("chatComposerAdd") }));
     const startMicBtn = await screen.findByRole("button", { name: t("voiceDictationStart") });
 
     // Add custom workspace vocabulary via the Vocab popover inside ChatComposer
@@ -491,7 +492,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
     const vocabInput = screen.getByPlaceholderText(t("voiceVocabInputPlaceholder"));
     fireEvent.change(vocabInput, { target: { value: "Baton" } });
-    fireEvent.click(screen.getByRole("button", { name: t("voiceVocabAdd") }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: t("voiceVocabPopoverLabel") })).getByRole("button", { name: t("voiceVocabAdd") }));
 
     fireEvent.change(vocabInput, { target: { value: "Worktree" } });
     fireEvent.keyDown(vocabInput, { key: "Enter" });

@@ -294,7 +294,9 @@ test.each([activeAgent, archivedAgent])("agent smoke-test action for $id", async
     if (url.pathname.endsWith("/private-mcp-servers")) return Response.json({ private_mcp_servers: [] });
     if (url.pathname === "/api/messaging-channels") return Response.json({ channels: [] });
   });
-  const button = await screen.findByRole("button", { name: t("agentSmokeTestButton") });
+  const menuTrigger = await screen.findByRole("button", { name: t("agentMoreActions") });
+  fireEvent.click(menuTrigger);
+  const button = screen.getByRole("menuitem", { name: t("agentSmokeTestButton") });
   expect(button).toHaveProperty("disabled", Boolean(agent.archived_at));
   fireEvent.click(button);
   if (agent.archived_at) {

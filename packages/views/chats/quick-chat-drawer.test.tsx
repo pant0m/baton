@@ -171,7 +171,7 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   fireEvent.click(within(panel).getByRole("button", { name: t("chatSend") }));
   expect(await within(panel).findByText("Streaming in the drawer")).toBeTruthy();
   expect(within(panel).getByText("Draft the changelog")).toBeTruthy();
-  expect(within(panel).getByRole("button", { name: t("chatStop") })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: t("chatStop") }).closest("form")).toBeTruthy();
 
   detail = {
     ...detail,

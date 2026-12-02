@@ -172,7 +172,8 @@ test("ChatSynthesisDialog auto-synthesizes latest 12 turns, re-synthesizes on se
   });
 
   // Open dialog from ChatDetailPage header button.
-  fireEvent.click(await screen.findByRole("button", { name: t("chatSynthesisOpen") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
 
   // Auto-synthesized with latest 12 non-empty messages.
@@ -312,7 +313,8 @@ test("QuickChatDrawer exposes synthesis action when active chat has messages and
   const switchSelect = await drawer.findByLabelText(t("quickChatSwitchLabel"));
   fireEvent.change(switchSelect, { target: { value: "chat-qc" } });
 
-  const openBtn = await drawer.findByRole("button", { name: t("chatSynthesisOpen") });
+  fireEvent.click(await drawer.findByRole("button", { name: t("chatMoreActions") }));
+  const openBtn = drawer.getByRole("menuitem", { name: t("chatSynthesisOpen") });
   fireEvent.click(openBtn);
 
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
@@ -371,7 +373,8 @@ test("ChatSynthesisDialog preserves multi-predecessor diamond DAG dependencies a
     return failure("not_found", 404);
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: t("chatSynthesisOpen") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
 
   await waitFor(() => {
@@ -491,7 +494,8 @@ test("ChatSynthesisDialog renders and validates required task custom fields befo
     return failure("not_found", 404);
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: t("chatSynthesisOpen") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
   await waitFor(() => {
     expect((dialog.getByLabelText(t("issueTitle")) as HTMLInputElement).value).toBe("带必填字段的任务包");

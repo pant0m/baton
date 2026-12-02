@@ -159,7 +159,7 @@ func TestRunUsageOrderingAndSessionFences(t *testing.T) {
 	if err != nil || row.SessionID != session.SessionID {
 		t.Fatalf("run session = %q, %v", row.SessionID, err)
 	}
-	saved, err := f.q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: f.ws, AgentID: f.agent, IssueID: issue.ID})
+	saved, err := f.q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: f.ws, AgentID: f.agent, IssueID: issue.ID, RuntimeID: session.RuntimeID})
 	if err != nil || saved.RuntimeID != session.RuntimeID || saved.SessionID != session.SessionID {
 		t.Fatalf("saved continuation = %+v, %v", saved, err)
 	}

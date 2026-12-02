@@ -17,6 +17,8 @@ import {
   DialogForm,
   Field,
   Input,
+  Menu,
+  PlusIcon,
   StatusDot,
 } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -269,12 +271,14 @@ export function AgentIMChannelsSection({
   canManage,
   channels,
   embedded = false,
+  compact = false,
 }: {
   agentId: string;
   agentName: string;
   canManage: boolean;
   channels: readonly MessagingChannel[];
   embedded?: boolean;
+  compact?: boolean;
 }) {
   const api = useApi();
   const workspace = useWorkspace();
@@ -313,23 +317,69 @@ export function AgentIMChannelsSection({
   }
 
   const editingChannel = editingProvider ? byProvider.get(editingProvider) : undefined;
-  const wrapperClass = embedded
-    ? "grid gap-3 border-t border-divider pt-5"
-    : "grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)";
+  const configuredProviders = IM_BOT_PROVIDERS.filter(provider => {
+    const ch = byProvider.get(provider);
+    return Boolean(ch && ch.status !== "disconnected");
+  });
+  const unconfiguredProviders = IM_BOT_PROVIDERS.filter(provider => !configuredProviders.includes(provider));
+  const visibleProviders = compact ? configuredProviders : IM_BOT_PROVIDERS;
+  const addMenuItems = unconfiguredProviders.map(provider => ({
+    id: provider,
+    label: imProviderLabel(provider),
+    onSelect: () => setEditingProvider(provider),
+  }));
+  const wrapperClass = compact
+    ? "grid gap-2.5"
+    : embedded
+      ? "grid gap-3 border-t border-divider pt-5"
+      : "grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)";
 
   return (
     <section className={wrapperClass}>
-      <div className="grid gap-1">
-        <h2 className={embedded ? "text-body font-semibold text-ink" : "text-heading font-semibold"}>
-          {t("imChannelsSectionTitle")}
-        </h2>
-        <p className="text-caption text-muted">{t("imChannelsSectionIntro")}</p>
-      </div>
+      {compact ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-heading font-semibold">{t("imChannelsCompactTitle")}</h2>
+            <span className="text-caption text-muted tabular-nums">{configuredProviders.length}</span>
+          </div>
+          {canManage && addMenuItems.length > 0 && configuredProviders.length > 0 && (
+            <Menu
+              label={t("imChannelAddButton")}
+              icon={<span className="inline-flex items-center gap-1.5 whitespace-nowrap"><PlusIcon /><span>{t("imChannelAddButton")}</span></span>}
+              items={addMenuItems}
+              align="end"
+              triggerClassName="px-2.5 py-1 text-caption"
+            />
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-1">
+          <h2 className={embedded ? "text-body font-semibold text-ink" : "text-heading font-semibold"}>
+            {t("imChannelsSectionTitle")}
+          </h2>
+          <p className="text-caption text-muted">{t("imChannelsSectionIntro")}</p>
+        </div>
+      )}
 
       {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
 
-      <div className="grid gap-2.5">
-        {IM_BOT_PROVIDERS.map(provider => {
+      {compact && configuredProviders.length === 0 ? (
+        canManage && addMenuItems.length > 0 ? (
+          <div className="justify-self-start">
+            <Menu
+              label={t("imChannelAddButton")}
+              icon={<span className="inline-flex items-center gap-1.5 whitespace-nowrap"><PlusIcon /><span>{t("imChannelAddButton")}</span></span>}
+              items={addMenuItems}
+              align="start"
+              triggerClassName="border border-divider bg-surface px-3 py-1.5 text-control shadow-2xs"
+            />
+          </div>
+        ) : (
+          <p className="text-control text-muted">{t("imChannelsCompactEmpty")}</p>
+        )
+      ) : (
+        <div className="grid gap-2.5">
+          {visibleProviders.map(provider => {
           const channel = byProvider.get(provider);
           const label = imProviderLabel(provider);
           const monogram = providerMonogram(provider);
@@ -434,6 +484,7 @@ export function AgentIMChannelsSection({
           );
         })}
       </div>
+      )}
 
       {canManage && editingProvider && (
         <IMChannelConnectDialog

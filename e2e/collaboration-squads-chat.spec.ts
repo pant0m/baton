@@ -342,11 +342,13 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
   await expect(page.getByText(t("chatDraftRecoveredNotice"), { exact: true })).toBeVisible();
   await expect.poll(async () => (await detail()).pending_draft_recovery).toBeNull();
 
-  await button(page, t("chatArchive")).click();
+  await page.getByRole("button", { name: t("chatMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("chatArchive"), exact: true }).click();
   await expect(page.getByText(t("chatArchivedBanner"), { exact: true })).toBeVisible();
   await button(page, t("chatRestore")).first().click();
   await expect(editor).toBeVisible();
-  await button(page, t("chatDelete")).click();
+  await page.getByRole("button", { name: t("chatMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("chatDelete"), exact: true }).click();
   const confirm = t("chatConfirmDelete");
   await button(page.getByRole("dialog", { name: confirm, exact: true }), confirm).click();
   await expect(page).toHaveURL(`/${owner.slug}/chats`);

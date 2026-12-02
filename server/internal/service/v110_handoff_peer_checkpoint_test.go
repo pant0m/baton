@@ -60,7 +60,7 @@ func registerTestRuntime(t *testing.T, svc *service.RuntimeService, wsID, ownerI
 	return res.Runtimes[0]
 }
 
-func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
+func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -72,19 +72,18 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 	rt2 := registerTestRuntime(t, runtimeSvc, f.ws, f.owner, "machine-b", "test-harness-b")
 
 	agentSvc := service.NewAgentService(f.pool, q, clk.Now)
-	agent1, err := agentSvc.Create(ctx, f.ws, f.owner, service.AgentInput{
-		Name:      new("Architect"),
+	agent, err := agentSvc.Create(ctx, f.ws, f.owner, service.AgentInput{
+		Name:      new("Mika"),
 		RuntimeID: new(pgconv.UUID(rt1.ID)),
 	})
 	if err != nil {
-		t.Fatalf("create agent1: %v", err)
+		t.Fatalf("create Mika: %v", err)
 	}
-	agent2, err := agentSvc.Create(ctx, f.ws, f.owner, service.AgentInput{
-		Name:      new("Implementer"),
-		RuntimeID: new(pgconv.UUID(rt2.ID)),
-	})
-	if err != nil {
-		t.Fatalf("create agent2: %v", err)
+	switchRuntime := func(runtimeID uuid.UUID) {
+		t.Helper()
+		if _, err := agentSvc.Update(ctx, f.ws, agent.ID, service.AgentInput{RuntimeID: new(pgconv.UUID(runtimeID))}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	runs := service.NewRunService(f.pool, q, clk.Now)
@@ -98,7 +97,7 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 	testutil.AddWorkspaceMember(t, f.pool, f.ws, teammate, service.RoleMember)
 
 	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{
-		AgentID:    agent1.ID,
+		AgentID:    agent.ID,
 		Title:      "Architecture & Implementation Handoff",
 		Visibility: service.ChatVisibilityWorkspace,
 	})
@@ -106,25 +105,15 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		t.Fatalf("create shared chat: %v", err)
 	}
 
-	// Workspace member can switch default responder in a shared chat, while Title remains owner/admin-only.
 	if _, err := chats.Update(ctx, f.ws, teammate, chat.ID, service.UpdateChatInput{Title: new("Hijack")}); !errors.Is(err, service.ErrChatForbidden) {
 		t.Fatalf("teammate title update = %v, want ErrChatForbidden", err)
 	}
-	switched, err := chats.Update(ctx, f.ws, teammate, chat.ID, service.UpdateChatInput{AgentID: &agent2.ID})
-	if err != nil || switched.AgentID != agent2.ID {
-		t.Fatalf("teammate responder switch = %+v, %v", switched, err)
-	}
-	switchedBack, err := chats.Update(ctx, f.ws, f.owner, chat.ID, service.UpdateChatInput{AgentID: &agent1.ID})
-	if err != nil || switchedBack.AgentID != agent1.ID {
-		t.Fatalf("owner switch back = %+v, %v", switchedBack, err)
-	}
 
-	// Turn 1: Agent 1 establishes its native session.
 	clk.Advance(time.Second)
 	turn1, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
 		Body: "Design the multi-agent chat handoff schema",
 	})
-	if err != nil || turn1.Run == nil || turn1.Run.AgentID != agent1.ID {
+	if err != nil || turn1.Run == nil || turn1.Run.AgentID != agent.ID {
 		t.Fatalf("send turn 1 = %+v, %v", turn1, err)
 	}
 	bundle1, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
@@ -142,24 +131,23 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		RuntimeID:  rt1.ID,
 		Generation: rt1.Generation,
 		Outcome:    "completed",
-		SessionID:  "sess-architect-1",
-		FinalText:  "Use composite primary key (chat_id, agent_id) with synced_turn_seq.",
+		SessionID:  "codex-s1",
+		FinalText:  "Use composite primary key (chat_id, agent_id, runtime_id) with synced_turn_seq.",
 	}); err != nil {
 		t.Fatalf("finish turn 1: %v", err)
 	}
 
-	// Turn 2: Switch responder to Agent 2 via SendMessage(AgentID: &agent2.ID).
+	switchRuntime(rt2.ID)
 	clk.Advance(time.Second)
 	turn2, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID: &agent2.ID,
-		Body:    "Implement the SQL migration based on Architect's plan",
+		Body: "Implement the SQL migration based on Architect's plan",
 	})
-	if err != nil || turn2.Run == nil || turn2.Run.AgentID != agent2.ID {
-		t.Fatalf("send turn 2 to agent2 = %+v, %v", turn2, err)
+	if err != nil || turn2.Run == nil || turn2.Run.AgentID != agent.ID {
+		t.Fatalf("send turn 2 to second harness = %+v, %v", turn2, err)
 	}
 	detailAfterSwitch, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
-	if err != nil || detailAfterSwitch.Chat.AgentID != agent2.ID {
-		t.Fatalf("chat default agent after turn 2 = %v, %v; want %v", detailAfterSwitch.Chat.AgentID, err, agent2.ID)
+	if err != nil || detailAfterSwitch.Chat.AgentID != agent.ID {
+		t.Fatalf("chat default agent after turn 2 = %v, %v; want %v", detailAfterSwitch.Chat.AgentID, err, agent.ID)
 	}
 
 	bundle2, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt2.ID, Generation: rt2.Generation})
@@ -167,96 +155,72 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		t.Fatalf("claim turn 2 = %v, %v", bundle2, err)
 	}
 	if bundle2.Chat.SessionSynced || len(bundle2.Chat.History) != 2 {
-		t.Fatalf("expected full history (2 msgs) for cold agent2, got synced=%v history=%d", bundle2.Chat.SessionSynced, len(bundle2.Chat.History))
+		t.Fatalf("expected full history (2 msgs) for cold second harness, got synced=%v history=%d", bundle2.Chat.SessionSynced, len(bundle2.Chat.History))
 	}
 	if _, err := runs.StartRun(ctx, f.ws, f.owner, bundle2.Run.ID, protocol.StartRunRequest{RuntimeID: rt2.ID, Generation: rt2.Generation, Steerable: true}); err != nil {
 		t.Fatalf("start turn 2: %v", err)
 	}
 
-	// Cross-agent steer MUST be rejected with 400 validation on agent_id.
 	_, err = chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID:     &agent1.ID,
-		Body:        "Steer wrong agent",
-		BusyAction:  "steer",
-		TargetRunID: &bundle2.Run.ID,
-	})
-	var valErr service.ErrValidation
-	if !errors.As(err, &valErr) || valErr.Field != "agent_id" {
-		t.Fatalf("cross-agent steer err = %v, want ErrValidation on agent_id", err)
-	}
-
-	// Busy conflict without busy_action reports Agent 2 (the actual active run's agent), even when targeting Agent 1.
-	_, err = chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID: &agent1.ID,
-		Body:    "Ambiguous busy send",
+		Body: "Ambiguous busy send",
 	})
 	var busyErr *service.BusyRunError
-	if !errors.As(err, &busyErr) || len(busyErr.BusyRecipients) != 1 || busyErr.BusyRecipients[0].AgentID != agent2.ID {
-		t.Fatalf("busy error recipients = %+v, %v; want agent2 (%v)", busyErr, err, agent2.ID)
+	if !errors.As(err, &busyErr) || len(busyErr.BusyRecipients) != 1 || busyErr.BusyRecipients[0].AgentID != agent.ID {
+		t.Fatalf("busy error recipients = %+v, %v; want second harness (%v)", busyErr, err, agent.ID)
 	}
 
-	// Valid steer to Agent 2 while running.
 	clk.Advance(time.Second)
 	steered, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID:     &agent2.ID,
 		Body:        "Also add an index on expires_at",
 		BusyAction:  "steer",
 		TargetRunID: &bundle2.Run.ID,
 	})
 	if err != nil || steered.RunInput == nil {
-		t.Fatalf("steer agent2 = %+v, %v", steered, err)
+		t.Fatalf("steer second harness = %+v, %v", steered, err)
 	}
 
-	// Queue Turn 3 back to Agent 1 while Agent 2 is still running!
+	switchRuntime(rt1.ID)
 	clk.Advance(time.Second)
 	turn3, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID:    &agent1.ID,
 		Body:       "Review Implementer's migration",
 		BusyAction: "queue",
 	})
-	if err != nil || turn3.Run == nil || turn3.Run.AgentID != agent1.ID {
-		t.Fatalf("queue turn 3 for agent1 = %+v, %v", turn3, err)
+	if err != nil || turn3.Run == nil || turn3.Run.AgentID != agent.ID {
+		t.Fatalf("queue turn 3 for Mika = %+v, %v", turn3, err)
 	}
 
-	// Strict per-chat serialization: rt1 CANNOT claim Agent 1's queued turn while Agent 2's run is active on rt2!
 	blockedClaim, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
 	if err != nil || blockedClaim != nil {
 		t.Fatalf("expected per-chat serialization to block rt1 claim while rt2 active, got %v, %v", blockedClaim, err)
 	}
 
-	// Finish Agent 2's Turn 2 even though chat.AgentID already changed to Agent 1!
 	clk.Advance(time.Second)
 	if _, err := runs.FinishRun(ctx, f.ws, f.owner, bundle2.Run.ID, protocol.FinishRunRequest{
 		RuntimeID:  rt2.ID,
 		Generation: rt2.Generation,
 		Outcome:    "completed",
-		SessionID:  "sess-implementer-1",
+		SessionID:  "claude-s1",
 		FinalText:  "Migration implemented with expires_at index.",
 	}); err != nil {
 		t.Fatalf("finish turn 2 after responder switch: %v", err)
 	}
 
-	// Now rt1 CAN claim Agent 1's Turn 3 with warm session + exact Delta!
 	bundle3, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
 	if err != nil || bundle3 == nil {
 		t.Fatalf("claim turn 3 = %v, %v", bundle3, err)
 	}
-	if bundle3.Run.SessionID != "sess-architect-1" || !bundle3.Chat.SessionSynced {
-		t.Fatalf("turn 3 session = %q synced=%v, want sess-architect-1 & true", bundle3.Run.SessionID, bundle3.Chat.SessionSynced)
+	if bundle3.Run.SessionID != "codex-s1" || !bundle3.Chat.SessionSynced {
+		t.Fatalf("turn 3 session = %q synced=%v, want codex-s1 & true", bundle3.Run.SessionID, bundle3.Chat.SessionSynced)
 	}
-	// Delta for Agent 1 must include (ordered by turn_seq ASC, created_at ASC):
-	// 1) Turn 2 user prompt ("Implement the SQL migration...") [turn_seq=2, Steered=false]
-	// 2) Agent 2's assistant reply ("Migration implemented with expires_at index.") [turn_seq=2, Role="assistant", AuthorName="Implementer"]
-	// 3) Steer message to Agent 2 ("Also add an index on expires_at") [turn_seq=3, Steered=true]
-	// And MUST NOT include Agent 1's own messages or Turn 3's trigger prompt!
+
 	if len(bundle3.Chat.Delta) != 3 {
 		t.Fatalf("turn 3 delta len = %d (%+v), want 3", len(bundle3.Chat.Delta), bundle3.Chat.Delta)
 	}
 	if bundle3.Chat.Delta[0].Body != "Implement the SQL migration based on Architect's plan" || bundle3.Chat.Delta[0].Steered {
 		t.Fatalf("delta[0] = %+v", bundle3.Chat.Delta[0])
 	}
-	if bundle3.Chat.Delta[1].Role != "assistant" || bundle3.Chat.Delta[1].AuthorName != "Implementer" || bundle3.Chat.Delta[1].Body != "Migration implemented with expires_at index." {
-		t.Fatalf("delta[1] (agent2 reply) = %+v", bundle3.Chat.Delta[1])
+	if bundle3.Chat.Delta[1].Role != "assistant" || bundle3.Chat.Delta[1].AuthorName != "Mika" || bundle3.Chat.Delta[1].Body != "Migration implemented with expires_at index." {
+		t.Fatalf("delta[1] (second harness reply) = %+v", bundle3.Chat.Delta[1])
 	}
 	if bundle3.Chat.Delta[2].Body != "Also add an index on expires_at" || !bundle3.Chat.Delta[2].Steered {
 		t.Fatalf("delta[2] (steer) = %+v", bundle3.Chat.Delta[2])
@@ -270,17 +234,16 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		RuntimeID:  rt1.ID,
 		Generation: rt1.Generation,
 		Outcome:    "completed",
-		SessionID:  "sess-architect-1",
+		SessionID:  "codex-s1",
 		FinalText:  "Reviewed: ship it.",
 	}); err != nil {
 		t.Fatalf("finish turn 3: %v", err)
 	}
 
-	// Turn 4: Agent 2 fails — MUST delete ONLY Agent 2's session, leaving Agent 1's session intact!
+	switchRuntime(rt2.ID)
 	clk.Advance(time.Second)
 	turn4, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
-		AgentID: &agent2.ID,
-		Body:    "Run migration benchmark",
+		Body: "Run migration benchmark",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +253,7 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		t.Fatalf("claim turn 4 = %v, %v", bundle4, err)
 	}
 	if !bundle4.Chat.SessionSynced || len(bundle4.Chat.Delta) != 2 {
-		t.Fatalf("agent2 turn 4 synced=%v delta=%+v, want synced=true & 2 delta items", bundle4.Chat.SessionSynced, bundle4.Chat.Delta)
+		t.Fatalf("second harness turn 4 synced=%v delta=%+v, want synced=true & 2 delta items", bundle4.Chat.SessionSynced, bundle4.Chat.Delta)
 	}
 	if _, err := runs.StartRun(ctx, f.ws, f.owner, bundle4.Run.ID, protocol.StartRunRequest{RuntimeID: rt2.ID, Generation: rt2.Generation}); err != nil {
 		t.Fatal(err)
@@ -306,40 +269,43 @@ func TestV110MultiAgentChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		t.Fatalf("finish failed turn 4: %v", err)
 	}
 
-	// Verify Agent 1's session survived while Agent 2's session was deleted!
 	s1, err := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{
 		WorkspaceID: f.ws,
 		ChatID:      chat.ID,
-		AgentID:     agent1.ID,
+		AgentID:     agent.ID,
 		RuntimeID:   rt1.ID,
 	})
-	if err != nil || s1.SessionID != "sess-architect-1" {
-		t.Fatalf("agent1 session after agent2 failure = %+v, %v; want sess-architect-1", s1, err)
+	if err != nil || s1.SessionID != "codex-s1" {
+		t.Fatalf("Mika session after second harness failure = %+v, %v; want codex-s1", s1, err)
 	}
 	if _, err := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{
 		WorkspaceID: f.ws,
 		ChatID:      chat.ID,
-		AgentID:     agent2.ID,
+		AgentID:     agent.ID,
 		RuntimeID:   rt2.ID,
 	}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("expected agent2 session deleted after failure, got err=%v", err)
+		t.Fatalf("expected second harness session deleted after failure, got err=%v", err)
 	}
 
-	// Verify chat wakeup fires for wakeup's target agent (agent1) even though chat.AgentID is currently agent2!
+	switchRuntime(rt1.ID)
 	ownerCtx := service.WithMemberActor(ctx, f.owner)
+	if _, err := wakeups.CreateForChat(ownerCtx, f.ws, chat.ID, service.Actor{Type: service.ActorMember, ID: f.owner}, service.CreateChatWakeupInput{
+		AgentID: new(uuid.New()), DelayMinutes: new(5), Prompt: "Change responder",
+	}); err == nil {
+		t.Fatal("accepted wakeup for a different chat agent")
+	}
 	wakeup, err := wakeups.CreateForChat(ownerCtx, f.ws, chat.ID, service.Actor{Type: service.ActorMember, ID: f.owner}, service.CreateChatWakeupInput{
-		AgentID:      &agent1.ID,
 		DelayMinutes: new(5),
 		Prompt:       "Check deployment metrics",
 	})
-	if err != nil || wakeup.AgentID != agent1.ID {
-		t.Fatalf("create chat wakeup for agent1 = %+v, %v", wakeup, err)
+	if err != nil || wakeup.AgentID != agent.ID {
+		t.Fatalf("create chat wakeup for Mika = %+v, %v", wakeup, err)
 	}
 	clk.Advance(6 * time.Minute)
 	wakeups.RunDueOnce(ctx)
 	bundleWake, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
-	if err != nil || bundleWake == nil || bundleWake.Run.AgentID != agent1.ID {
-		t.Fatalf("claim chat wakeup run for agent1 = %v, %v", bundleWake, err)
+	if err != nil || bundleWake == nil || bundleWake.Run.AgentID != agent.ID {
+		t.Fatalf("claim chat wakeup run for Mika = %v, %v", bundleWake, err)
 	}
 }
 
@@ -382,7 +348,7 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 
-	// Run 1 claims cold session, posts a self-authored comment, and finishes with session "issue-sess-v1".
+	// Run 1 claims cold session, posts a self-authored comment, and finishes with session "issue-codex-s1".
 	bundle1, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
 	if err != nil || bundle1 == nil {
 		t.Fatalf("claim run 1 = %v, %v", bundle1, err)
@@ -408,7 +374,7 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 		RuntimeID:  rt1.ID,
 		Generation: rt1.Generation,
 		Outcome:    "completed",
-		SessionID:  "issue-sess-v1",
+		SessionID:  "issue-codex-s1",
 		FinalText:  "Initial pass complete",
 	}); err != nil {
 		t.Fatalf("finish run 1: %v", err)
@@ -436,6 +402,42 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 
 	// 2. Hand off the issue temporarily to ReviewerBot and post a comment to ReviewerBot so it is NOT bundled into BackendEng's run_inputs!
 	rt2 := registerTestRuntime(t, runtimeSvc, f.ws, f.owner, "issue-machine-b", "test-harness-b")
+	if _, err := agentSvc.Update(ctx, f.ws, agent1.ID, service.AgentInput{RuntimeID: new(pgconv.UUID(rt2.ID))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := comments.Create(ownerCtx, f.ws, issue.Identifier, ownerActor, service.CreateCommentInput{Body: "Review on second harness"}); err != nil {
+		t.Fatal(err)
+	}
+	review, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt2.ID, Generation: rt2.Generation})
+	if err != nil || review == nil || review.Run.SessionID != "" || review.Issue.SessionSynced {
+		t.Fatalf("cold issue claim on second harness = %+v, %v", review, err)
+	}
+	if _, err := runs.StartRun(ctx, f.ws, f.owner, review.Run.ID, protocol.StartRunRequest{RuntimeID: rt2.ID, Generation: rt2.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	principal, err := runs.AuthenticateRunToken(ctx, review.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewCtx := service.WithRunPrincipal(ctx, principal, review.RunToken)
+	progress, err := comments.Create(reviewCtx, f.ws, issue.Identifier, agentAssignee, service.CreateCommentInput{Body: "Second harness progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runs.FinishRun(ctx, f.ws, f.owner, review.Run.ID, protocol.FinishRunRequest{
+		RuntimeID: rt2.ID, Generation: rt2.Generation, Outcome: "completed", SessionID: "issue-claude-s1", FinalText: "Review complete",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for runtimeID, want := range map[uuid.UUID]string{rt1.ID: "issue-codex-s1", rt2.ID: "issue-claude-s1"} {
+		session, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: f.ws, AgentID: agent1.ID, IssueID: issue.ID, RuntimeID: runtimeID})
+		if err != nil || session.SessionID != want {
+			t.Fatalf("runtime %s: issue session %+v, %v", runtimeID, session, err)
+		}
+	}
+	if _, err := agentSvc.Update(ctx, f.ws, agent1.ID, service.AgentInput{RuntimeID: new(pgconv.UUID(rt1.ID))}); err != nil {
+		t.Fatal(err)
+	}
 	agent2, err := agentSvc.Create(ctx, f.ws, f.owner, service.AgentInput{
 		Name:      new("ReviewerBot"),
 		RuntimeID: new(pgconv.UUID(rt2.ID)),
@@ -478,11 +480,16 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 	if err != nil || bundle2 == nil {
 		t.Fatalf("claim run 2 = %v, %v", bundle2, err)
 	}
-	if bundle2.Run.SessionID != "issue-sess-v1" || !bundle2.Issue.SessionSynced {
+	if bundle2.Run.SessionID != "issue-codex-s1" || !bundle2.Issue.SessionSynced {
 		t.Fatalf("run 2 session = %q synced=%v", bundle2.Run.SessionID, bundle2.Issue.SessionSynced)
 	}
 	if !bundle2.Issue.DescriptionChanged {
 		t.Fatal("expected DescriptionChanged = true after description edit")
+	}
+	if !slices.ContainsFunc(bundle2.Issue.DeltaComments, func(dc protocol.IssueDeltaComment) bool {
+		return dc.IssueSeq == progress.IssueSeq && dc.Body == progress.Body
+	}) {
+		t.Fatalf("returning harness missing progress: %+v", bundle2.Issue.DeltaComments)
 	}
 	// DeltaComments MUST contain sideComment, MUST NOT contain self-authored comment, and MUST NOT duplicate triggerComment!
 	var deltaBodies []string
@@ -499,6 +506,22 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 		return dc.IssueSeq == sideComment.IssueSeq && strings.Contains(dc.Body, "remember 64 KiB cap")
 	}) {
 		t.Fatalf("DeltaComments missing sideComment (%v): got %+v (bodies=%v)", sideComment.ID, bundle2.Issue.DeltaComments, deltaBodies)
+	}
+	if _, err := runs.StartRun(ctx, f.ws, f.owner, bundle2.Run.ID, protocol.StartRunRequest{RuntimeID: rt1.ID, Generation: rt1.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runs.FinishRun(ctx, f.ws, f.owner, bundle2.Run.ID, protocol.FinishRunRequest{
+		RuntimeID: rt1.ID, Generation: rt1.Generation, Outcome: "failed", FailureKind: "permanent",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key := db.GetAgentIssueSessionParams{WorkspaceID: f.ws, AgentID: agent1.ID, IssueID: issue.ID, RuntimeID: rt1.ID}
+	if _, err := q.GetAgentIssueSession(ctx, key); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("failed runtime still has issue session: %v", err)
+	}
+	key.RuntimeID = rt2.ID
+	if session, err := q.GetAgentIssueSession(ctx, key); err != nil || session.SessionID != "issue-claude-s1" {
+		t.Fatalf("second runtime lost its issue session: %+v, %v", session, err)
 	}
 }
 
@@ -987,6 +1010,13 @@ func TestV110HeartbeatTokenSlidingRenewalAndCheckpointContinuations(t *testing.T
 		t.Fatalf("update session: %v", err)
 	}
 
+	otherRuntime := uuid.New()
+	if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
+		WorkspaceID: f.ws, AgentID: bot.ID, IssueID: issue.ID, RuntimeID: otherRuntime,
+		SessionID: "prior-harness", UpdatedAt: clk.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cp1, err := issues.CreateCheckpoint(ctx0, f.ws, issue.Identifier, service.CreateIssueCheckpointInput{
 		Body:         "Completed Phase A (AST parser); next: Phase B (typechecker)",
 		Continue:     new(true),
@@ -1007,12 +1037,12 @@ func TestV110HeartbeatTokenSlidingRenewalAndCheckpointContinuations(t *testing.T
 	}); err != nil {
 		t.Fatalf("finish run 0: %v", err)
 	}
-	if _, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
-		WorkspaceID: f.ws,
-		AgentID:     bot.ID,
-		IssueID:     issue.ID,
-	}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("expected FreshSession=true checkpoint to wipe agent_issue_sessions, got err=%v", err)
+	for _, runtimeID := range []uuid.UUID{rt1.ID, otherRuntime} {
+		if _, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
+			WorkspaceID: f.ws, AgentID: bot.ID, IssueID: issue.ID, RuntimeID: runtimeID,
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("fresh checkpoint left session on %s: %v", runtimeID, err)
+		}
 	}
 
 	// 2. Claim Continuation Hop 1 -> verify fresh session + ContinuationSummary + ContinuationHop == 1!

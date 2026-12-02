@@ -25,7 +25,6 @@ import {
   type Member,
   type ProjectListItem,
   type Run,
-  type Runtime,
   type SendChatMessageInput,
   type Squad,
   type Workflow,
@@ -42,9 +41,9 @@ import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, useRuntimes } from "../shared/runtime-display";
+import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
-import { useChatDraftScopeStore } from "./chat-draft-store";
+import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
@@ -100,54 +99,14 @@ function sortMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   });
 }
 
-export function ChatAgentHandoffDivider({
-  agentId,
-  agents,
-  runtimes,
-}: {
-  agentId: string;
-  agents?: readonly Agent[];
-  runtimes?: readonly Runtime[];
-}) {
-  const targetAgent = findById(agents, agentId);
-  const label = targetAgent
-    ? (targetAgent.archivedAt !== null ? t("agentArchivedName", { name: targetAgent.name }) : targetAgent.name)
-    : agentName(agentId, agents);
-  const targetRuntime = targetAgent?.runtimeId ? findById(runtimes, targetAgent.runtimeId) : undefined;
-  return (
-    <div
-      data-testid="chat-agent-handoff-divider"
-      role="separator"
-      className="my-1 flex items-center gap-3 text-caption text-muted"
-    >
-      <span aria-hidden="true" className="h-px flex-1 bg-divider" />
-      <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-divider bg-surface-subtle/80 px-3 py-1 text-dense font-medium text-muted">
-        <Avatar
-          name={label}
-          kind="agent"
-          size="xs"
-          avatar={targetAgent?.avatar}
-          seed={targetAgent?.id ?? agentId}
-          isChiefOfStaff={targetAgent?.isChiefOfStaff}
-        />
-        <span className="wrap-anywhere">{t("chatAgentHandoffDivider", { agent: label })}</span>
-        {targetRuntime?.cliKind && <RuntimeCLIBadge cliKind={targetRuntime.cliKind} />}
-      </span>
-      <span aria-hidden="true" className="h-px flex-1 bg-divider" />
-    </div>
-  );
-}
-
 export function ChatMessageCard({
   message,
   previous,
-  agentLabel,
   agentId,
   canManageAgent = false,
   slug,
   members,
   agents,
-  runtimes,
   squads,
   projects,
   workflows,
@@ -155,19 +114,16 @@ export function ChatMessageCard({
   membersTruncated,
   chatVisibility = "private",
   currentUserId,
-  compact = false,
   runSummary,
   onOpenRunLog,
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
-  agentLabel: string;
   agentId?: string;
   canManageAgent?: boolean;
   slug: string;
   members: readonly Member[];
   agents?: readonly Agent[];
-  runtimes?: readonly Runtime[];
   squads?: readonly Squad[];
   projects?: readonly ProjectListItem[];
   workflows?: readonly Workflow[];
@@ -175,7 +131,6 @@ export function ChatMessageCard({
   membersTruncated: boolean;
   chatVisibility?: ChatVisibility;
   currentUserId?: string;
-  compact?: boolean;
   runSummary?: ChatRunSummary;
   onOpenRunLog?: () => void;
 }) {
@@ -183,24 +138,8 @@ export function ChatMessageCard({
   const hasBody = message.body.trim().length > 0;
   const isSharedWorkspaceChat = chatVisibility === "workspace";
   const speakerMember = isUser && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
-  const turnAgent = !isUser
-    ? (findById(agents, message.authorId) ?? (agentId ? findById(agents, agentId) : undefined))
-    : undefined;
-  const turnAgentId = !isUser ? (turnAgent?.id ?? (message.authorId || agentId)) : undefined;
-  const turnAgentLabel = !isUser
-    ? (turnAgent
-      ? (turnAgent.archivedAt !== null ? t("agentArchivedName", { name: turnAgent.name }) : turnAgent.name)
-      : (message.authorId && message.authorId !== agentId ? agentName(message.authorId, agents) : agentLabel))
-    : "";
-  const turnRuntime = turnAgent?.runtimeId ? findById(runtimes, turnAgent.runtimeId) : undefined;
-  const isSelfUser = !isUser ? false : !isSharedWorkspaceChat || !currentUserId || message.authorId === currentUserId;
-  const userAvatarName = speakerMember?.name ?? (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown"));
-  const userSpeakerLabel = isSharedWorkspaceChat
-    ? (speakerMember
-      ? (isSelfUser ? t("chatSpeakerSelf", { name: speakerMember.name }) : speakerMember.name)
-      : (isSelfUser ? t("chatRoleUser") : t("chatSpeakerUnknown")))
-    : t("chatRoleUser");
-
+  const turnAgentId = message.authorId || agentId;
+  const isSelfUser = message.authorId === currentUserId;
   const runDurationMs = !isUser && runSummary
     ? (runSummary.durationMs
       ?? (runSummary.startedAt && runSummary.finishedAt
@@ -219,45 +158,15 @@ export function ChatMessageCard({
   const runTimeWindow = !isUser && runSummary
     ? formatRunTimeWindow(runSummary.startedAt, runSummary.finishedAt, runSummary.createdAt)
     : null;
-  const showRunFooter = !isUser && message.runId !== null && Boolean(runMetaLabel || onOpenRunLog);
+  const actionClass = "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
 
   return (
-    <article
-      className={`group grid min-w-0 gap-2 rounded-2xl ${compact ? "px-3 py-2.5" : "px-4 py-3.5"} ${
-        isUser
-          ? isSelfUser
-            ? "ml-auto w-full max-w-[88%] rounded-br-sm border border-action/25 bg-info-surface text-ink"
-            : "w-full max-w-[88%] rounded-bl-sm border border-divider bg-surface-subtle/60 text-ink"
-          : "w-full max-w-[96%] rounded-bl-sm border border-divider bg-surface text-ink shadow-(--shadow-card)"
-      }`}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {!isUser && <Avatar name={turnAgentLabel} kind="agent" size="xs" avatar={turnAgent?.avatar} seed={turnAgent?.id ?? turnAgentId} isChiefOfStaff={turnAgent?.isChiefOfStaff} />}
-          {isUser && isSharedWorkspaceChat && <Avatar name={userAvatarName} kind="member" size="xs" avatar={speakerMember?.avatar} seed={speakerMember?.userId ?? message.authorId} />}
-          <span className="font-medium text-ink">{isUser ? userSpeakerLabel : turnAgentLabel}</span>
-          {!isUser && turnRuntime?.cliKind && <RuntimeCLIBadge cliKind={turnRuntime.cliKind} />}
-          {message.status === "cancelled" && (
-            <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>
-          )}
-          {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
-          {isUser && message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <IssueTime value={message.createdAt} />
-          {hasBody && (
-            <CopyButton
-              variant="ghost"
-              size="md"
-              className="min-h-7 gap-1 px-2 py-0.5 text-caption opacity-70 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              value={message.body}
-              copyLabel={t("chatCopyMessage")}
-              copiedLabel={t("chatCopied")}
-              failedLabel={t("chatCopyFailed")}
-            />
-          )}
-        </div>
-      </div>
+    <article className={isUser ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
+      {isUser && isSharedWorkspaceChat && !isSelfUser && <span className="text-caption font-medium text-muted">{speakerMember?.name ?? t("chatSpeakerUnknown")}</span>}
+      {message.status === "cancelled" && <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>}
+      {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
+      {message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
+      <div className={isUser ? "rounded-2xl bg-surface-subtle px-4 py-2.5 text-ink" : undefined}>
       {hasBody && (
         <Markdown
           source={message.body}
@@ -271,6 +180,7 @@ export function ChatMessageCard({
           membersTruncated={membersTruncated}
         />
       )}
+      </div>
       {message.status === "cancelled" && !hasBody && (
         <p className="text-caption text-muted">{t("chatMessageStoppedBeforeReply")}</p>
       )}
@@ -289,32 +199,19 @@ export function ChatMessageCard({
           )}
         </div>
       )}
-      {hasBody && <ChatIssueAction message={message} previous={previous} />}
-      {showRunFooter && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/60 pt-2 text-caption text-muted">
-          <div className="flex flex-wrap items-center gap-2">
-            {runMetaLabel && (
-              <span
-                title={runTimeWindow?.title}
-                className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-muted tabular-nums"
-              >
-                {runMetaLabel}
-              </span>
-            )}
-          </div>
-          {onOpenRunLog && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-h-7 gap-1 px-2 py-0.5 text-caption"
-              onClick={onOpenRunLog}
-            >
-              <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
-              <span>{t("runFullLog")}</span>
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+        {!isUser && <>
+          {runMetaLabel && <span title={runTimeWindow?.title}>{runMetaLabel}</span>}
+          {runMetaLabel && <span aria-hidden="true">·</span>}
+          <IssueTime value={message.createdAt} />
+        </>}
+        {hasBody && <CopyButton iconOnly className={isUser ? actionClass : undefined} value={message.body}
+          copyLabel={t("chatCopyMessage")} copiedLabel={t("chatCopied")} failedLabel={t("chatCopyFailed")} />}
+        {onOpenRunLog && <Button variant="ghost" size="sm" className={actionClass} onClick={onOpenRunLog}>{t("runFullLog")}</Button>}
+        {(hasBody || message.publishedIssueId) && <div className={message.publishedIssueId ? undefined : actionClass}>
+          <ChatIssueAction message={message} previous={previous} />
+        </div>}
+      </div>
     </article>
   );
 }
@@ -353,7 +250,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 
   const [ackError, setAckError] = useState<{ runId: string; message: string } | null>(null);
   const [persistenceError, setPersistenceError] = useState<string | null>(null);
-  const [optimisticAgent, setOptimisticAgent] = useState<{ chatId: string; agentId: string } | null>(null);
+  const [schedulingChatId, setSchedulingChatId] = useState<string>();
   const [earlier, setEarlier] = useState<EarlierMessagesState>({
     chatId: id,
     messages: [],
@@ -386,10 +283,9 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 
   const agents = agentsQuery.data?.agents;
   const runtimes = runtimesQuery.data?.runtimes;
-  const selectedAgentId = optimisticAgent?.chatId === id ? optimisticAgent.agentId : chat?.agentId;
-  const agent = findById(agents, selectedAgentId);
+  const agent = findById(agents, chat?.agentId);
   const runtime = agent?.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
-  const agentLabel = selectedAgentId ? agentName(selectedAgentId, agents) : "";
+  const agentLabel = chat ? agentName(chat.agentId, agents) : "";
   const executorContext: ChatExecutorContext = {
     agentsPending: agentsQuery.isPending,
     agentsError: agentsQuery.isError,
@@ -544,26 +440,6 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     }
   }
 
-  function selectAgent(nextAgentId: string) {
-    if (!chat || !nextAgentId || nextAgentId === selectedAgentId) return;
-    setOptimisticAgent({ chatId: chat.id, agentId: nextAgentId });
-    updateChat.mutate(
-      { id: chat.id, input: { agentId: nextAgentId } },
-      {
-        onSuccess: updated => {
-          setOptimisticAgent(current =>
-            current?.chatId === updated.id && current.agentId === updated.agentId ? null : current,
-          );
-        },
-        onError: () => {
-          setOptimisticAgent(current =>
-            current?.chatId === chat.id && current.agentId === nextAgentId ? null : current,
-          );
-        },
-      },
-    );
-  }
-
   async function send(input: SendChatMessageInput): Promise<boolean> {
     try {
       await sendMessage.mutateAsync({ id, input });
@@ -601,8 +477,9 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     detail,
     chat,
     notFound,
-    selectedAgentId,
-    selectAgent,
+    schedulingWakeup: schedulingChatId === id,
+    openWakeupSchedule: () => setSchedulingChatId(id),
+    setSchedulingWakeup: (open: boolean) => setSchedulingChatId(open ? id : undefined),
     agent,
     runtime,
     agentLabel,
@@ -630,7 +507,9 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 export type ChatConversation = ReturnType<typeof useChatConversation>;
 
 /** Draft persistence and recovery acknowledgement problems, with a manual retry for the latter. */
-export function ChatWakeupsBanner({ chatId, archived = false }: { chatId: string; archived?: boolean }) {
+export function ChatWakeupsBanner({ chatId, archived = false, scheduling, setScheduling }: {
+  chatId: string; archived?: boolean; scheduling: boolean; setScheduling: (open: boolean) => void;
+}) {
   const api = useApi();
   const workspace = useWorkspace();
   const wakeupsQuery = useChatWakeups(api, workspace.id, chatId);
@@ -639,7 +518,6 @@ export function ChatWakeupsBanner({ chatId, archived = false }: { chatId: string
   const deleteWakeup = useDeleteWakeupMutation(api, workspace.id);
 
   const [open, setOpen] = useState(false);
-  const [scheduling, setScheduling] = useState(false);
   const [preset, setPreset] = useState<WakeupPreset>("30m");
   const [customTime, setCustomTime] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -651,8 +529,7 @@ export function ChatWakeupsBanner({ chatId, archived = false }: { chatId: string
   const nextPending = pendingWakeups[0];
   const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
 
-  if (archived && wakeups.length === 0) return null;
-  if (!supported && wakeups.length === 0) return null;
+  if (!wakeups.length && !wakeupsQuery.isError && (!scheduling || archived || !supported)) return null;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -732,7 +609,7 @@ export function ChatWakeupsBanner({ chatId, archived = false }: { chatId: string
               onClick={() => {
                 setFormError(undefined);
                 setOpen(true);
-                setScheduling(s => !s);
+                setScheduling(!scheduling);
               }}
             >
               <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>
@@ -742,7 +619,8 @@ export function ChatWakeupsBanner({ chatId, archived = false }: { chatId: string
         </div>
       </div>
 
-      {open && (
+      {wakeupsQuery.isError && <Callout tone="warning" role="alert">{chatErrorMessage(wakeupsQuery.error)}</Callout>}
+      {(open || scheduling) && (
         <div className="mx-auto mt-2 grid max-w-3xl gap-2.5 pb-1.5">
           {scheduling && !archived && (
             <form onSubmit={event => void handleSubmit(event)} className="grid gap-2 rounded-control border border-divider bg-surface p-2.5">
@@ -892,8 +770,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const api = useApi();
   const navigation = useNavigation();
   const {
-    id, workspace, currentUserId, draftScope, draftStore, detail, chat, selectedAgentId, selectAgent, agent, agentLabel, executor,
-    agentsQuery, runtimesQuery, membersQuery,
+    id, workspace, currentUserId, draftScope, draftStore, detail, chat, agent, agentLabel, executor,
+    agentsQuery, membersQuery,
     orderedMessages, runSummaryById, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
     restoreChat, updateChat, send, stop,
   } = conversation;
@@ -934,6 +812,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const queuedStopError = stopRun.isError && (!activeRun || stopRun.variables?.runId !== activeRun.id)
     ? chatErrorMessage(stopRun.error)
     : undefined;
+  const hasDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
 
@@ -970,69 +849,19 @@ export function ChatConversationPane({ conversation, compact = false }: {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   }
 
-  if (!chat) return null;
-
   const members = membersQuery.data?.members ?? [];
   const membersReady = !membersQuery.isPending;
   const membersTruncated = membersQuery.data?.truncated ?? false;
   const allAgents = agentsQuery.data?.agents;
-  const allRuntimes = runtimesQuery.data?.runtimes;
   const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
 
   const streamAgent = activeRun ? findById(allAgents, activeRun.agentId) : undefined;
   const streamAgentLabel = activeRun
     ? (streamAgent
       ? (streamAgent.archivedAt !== null ? t("agentArchivedName", { name: streamAgent.name }) : streamAgent.name)
-      : (activeRun.agentId === selectedAgentId ? agentLabel : agentName(activeRun.agentId, allAgents)))
+      : (activeRun.agentId === chat?.agentId ? agentLabel : agentName(activeRun.agentId, allAgents)))
     : agentLabel;
 
-  const transcriptEntries = useMemo(() => {
-    const runAgentById = new Map<string, string>();
-    for (const msg of orderedMessages) {
-      if (msg.role === "assistant" && msg.runId && msg.authorId) {
-        runAgentById.set(msg.runId, msg.authorId);
-      }
-    }
-    if (activeRun) runAgentById.set(activeRun.id, activeRun.agentId);
-    for (const queuedRun of queuedRuns) runAgentById.set(queuedRun.id, queuedRun.agentId);
-
-    const items: Array<{ message: ChatMessage; previous?: ChatMessage; handoffToAgentId?: string }> = [];
-    let lastResponderId: string | undefined;
-
-    for (let index = 0; index < orderedMessages.length; index += 1) {
-      const message = orderedMessages[index]!;
-      let responderId: string | undefined;
-      if (message.role === "assistant") {
-        responderId = message.authorId || undefined;
-      } else {
-        responderId = message.runId ? runAgentById.get(message.runId) : undefined;
-        if (!responderId) {
-          const next = orderedMessages[index + 1];
-          if (next?.role === "assistant") responderId = next.authorId || undefined;
-        }
-      }
-
-      let handoffToAgentId: string | undefined;
-      if (responderId) {
-        if (lastResponderId !== undefined && responderId !== lastResponderId) {
-          handoffToAgentId = responderId;
-        }
-        lastResponderId = responderId;
-      }
-
-      items.push({
-        message,
-        previous: orderedMessages[index - 1],
-        handoffToAgentId,
-      });
-    }
-
-    const activeRunHandoffAgentId = activeRun && lastResponderId !== undefined && activeRun.agentId !== lastResponderId
-      ? activeRun.agentId
-      : undefined;
-
-    return { items, activeRunHandoffAgentId };
-  }, [orderedMessages, activeRun, queuedRuns]);
   const conversationVoiceTerms = useMemo(() => {
     const terms: string[] = [];
     if (agentLabel) terms.push(agentLabel);
@@ -1055,13 +884,16 @@ export function ChatConversationPane({ conversation, compact = false }: {
     workflowsQuery.data?.workflows,
   ]);
 
+  if (!chat) return null;
+
   return (
     <>
-      <ChatWakeupsBanner chatId={chat.id} archived={chat.archivedAt !== null} />
+      <ChatWakeupsBanner key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
+        scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-y-auto"
+          className={`min-h-0 flex-1 overflow-y-auto ${transcriptEmpty ? "grid items-center" : ""}`}
           onScroll={event => {
             const target = event.currentTarget;
             const atBottom = target.scrollHeight - target.scrollTop - target.clientHeight <= STICK_TO_BOTTOM_THRESHOLD;
@@ -1098,67 +930,35 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md justify-items-center gap-1">
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    <p className="font-semibold text-ink">{agentLabel}</p>
-                    {agent?.isChiefOfStaff && <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>}
-                  </div>
-                  <p className="text-caption text-muted">{t("chatMessagesEmpty")}</p>
+                  <h2 className="text-heading font-semibold text-ink">{t("chatWelcomeTitle", { agent: agentLabel })}</h2>
+                  <p className="max-w-md text-caption text-muted">{agent?.description || t("chatMessagesEmpty")}</p>
                 </div>
-                {agent?.isChiefOfStaff && !chat.archivedAt && agent.archivedAt === null && (() => {
-                  const visibleStarters = CHIEF_OF_STAFF_STARTERS.filter(
-                    starter => !starter.adminOnly || workspace.role !== "member",
-                  );
-                  if (!visibleStarters.length) return null;
-                  const gridClass = compact || visibleStarters.length === 1
-                    ? "max-w-md grid-cols-1"
-                    : visibleStarters.length === 2
-                      ? "sm:grid-cols-2"
-                      : "sm:grid-cols-3";
-                  return (
-                    <div
-                      role="group"
-                      aria-label={t("chatChiefStartersLabel")}
-                      className={`grid w-full gap-2.5 text-left ${gridClass}`}
-                    >
-                      {visibleStarters.map(starter => (
-                        <button
-                          key={starter.id}
-                          type="button"
-                          onClick={() => draftStore.getState().setDraft(starter.prompt)}
-                          className="grid cursor-pointer content-start gap-1.5 rounded-panel border border-divider bg-surface p-3.5 text-left transition-colors hover:border-action/50 hover:bg-info-surface/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-                        >
-                          <span className="text-control font-semibold text-ink">{starter.title}</span>
-                          <span className="text-caption leading-relaxed text-muted">{starter.description}</span>
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })()}
+                {!hasDraft && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
+                  <div role="group" aria-label={t(agent?.isChiefOfStaff ? "chatChiefStartersLabel" : "chatSuggestionsLabel")} className="grid w-full max-w-sm gap-2">
+                    {(agent?.isChiefOfStaff
+                      ? CHIEF_OF_STAFF_STARTERS.filter(item => !item.adminOnly || workspace.role !== "member")
+                      : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map(item => (
+                      <button key={item.prompt} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
+                        onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>{item.title}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            {transcriptEntries.items.map(({ message, previous, handoffToAgentId }) => {
+            {orderedMessages.map((message, index) => {
               const summary = message.runId ? runSummaryById.get(message.runId) : undefined;
               const runId = message.role === "assistant" ? message.runId : null;
               return (
                 <div key={message.id} className="contents">
-                  {handoffToAgentId && (
-                    <ChatAgentHandoffDivider
-                      agentId={handoffToAgentId}
-                      agents={allAgents}
-                      runtimes={allRuntimes}
-                    />
-                  )}
                   <ChatMessageCard
                     message={message}
-                    previous={previous}
-                    agentLabel={agentLabel}
-                    agentId={selectedAgentId ?? chat.agentId}
+                    previous={orderedMessages[index - 1]}
+                    agentId={chat.agentId}
                     canManageAgent={workspace.role !== "member"}
                     slug={workspace.slug}
                     members={members}
                     agents={allAgents}
-                    runtimes={allRuntimes}
                     squads={squadsQuery.data?.squads}
                     projects={projectsQuery.data?.projects}
                     workflows={workflowsQuery.data?.workflows}
@@ -1166,7 +966,6 @@ export function ChatConversationPane({ conversation, compact = false }: {
                     membersTruncated={membersTruncated}
                     chatVisibility={chat.visibility}
                     currentUserId={currentUserId}
-                    compact={compact}
                     runSummary={summary}
                     onOpenRunLog={runId ? () => setInspectedRun({
                       runId,
@@ -1189,7 +988,6 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 onSendPrompt={prompt => send({
                   body: prompt,
                   client_op_id: generateClientOpId(),
-                  ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
                 })}
                 onInsertPrompt={prompt => {
                   if (composerRef.current) {
@@ -1203,24 +1001,15 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
             {activeRun && (
               <>
-                {transcriptEntries.activeRunHandoffAgentId && (
-                  <ChatAgentHandoffDivider
-                    agentId={transcriptEntries.activeRunHandoffAgentId}
-                    agents={allAgents}
-                    runtimes={allRuntimes}
-                  />
-                )}
                 <ChatStreamTurn
                   chatId={chat.id}
                   activeRun={activeRun}
                   agentLabel={streamAgentLabel}
-                  agent={streamAgent ?? (activeRun.agentId === selectedAgentId ? agent : undefined)}
+                  agent={streamAgent ?? agent}
                   members={members}
                   membersReady={membersReady}
                   membersTruncated={membersTruncated}
-                  stopping={stoppingRunId === activeRun.id}
                   stopError={stopRun.isError && stopRun.variables?.runId === activeRun.id ? chatErrorMessage(stopRun.error) : undefined}
-                  onStop={() => void stop(activeRun.id)}
                   onOpenRunLog={() => setInspectedRun({ runId: activeRun.id, initialRun: activeRun, agentId: activeRun.agentId })}
                 />
               </>
@@ -1304,13 +1093,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
           executorBlockedTone={executor.status === "error" ? "warning" : "info"}
           executorBlockedMessage={executor.gateHint}
           executorNotice={executor.status === "unbound" ? t("chatComposerUnboundHint") : undefined}
-          suggestions={transcriptEmpty && !agent?.isChiefOfStaff ? OPENING_SUGGESTIONS : undefined}
+          agentLabel={agentLabel}
           activeRun={activeRun}
-          agents={allAgents}
-          runtimes={allRuntimes}
-          selectedAgentId={selectedAgentId ?? chat.agentId}
-          switchingAgent={updateChat.isPending}
-          onSelectAgent={selectAgent}
+          onStop={activeRun ? () => void stop(activeRun.id) : undefined}
+          stopping={stopRun.isPending}
           sending={sendMessage.isPending}
           restoringChat={restoreChat.isPending}
           autoMode={chat.autoMode}

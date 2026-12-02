@@ -124,10 +124,10 @@ test("Claude Code and Codex agents show their CLI and complete issue runs with a
       const row = page.getByRole("row").filter({ has: page.getByText(agents[kind].name, { exact: true }) });
       await expectEngine(row, label);
     }
-    for (const [kind, label, version] of [["claude", "Claude Code", "2.1.332"], ["codex", "Codex", "0.171.0"]] as const) {
+    for (const [kind, label] of [["claude", "Claude Code"], ["codex", "Codex"]] as const) {
       await page.goto(paths.agent(owner.slug, ids[kind]));
       await expect(page.getByRole("heading", { name: agents[kind].name, exact: true }).first()).toBeVisible();
-      await expectEngine(page.locator("main"), label, version);
+      await expectEngine(page.locator("main"), label);
     }
     await page.goto(paths.squad(owner.slug, squad.id));
     await expect(page.getByRole("heading", { name: "Mixed CLI squad", exact: true }).first()).toBeVisible();

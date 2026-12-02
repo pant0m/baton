@@ -1,9 +1,10 @@
 import { onlineManager } from "@tanstack/react-query";
-import { setCurrentWorkspace, workKeys, type Workspace } from "@baton/core";
+import { cliKindLabel, paths, setCurrentWorkspace, workKeys, type Workspace } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { IssuePeerAsksSection } from "../issues/issue-peer-asks-section";
 import { issue, project } from "../issues/issue-test-support";
 import { failure, library, mountSettings, step, workflow } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
@@ -64,6 +65,15 @@ function mountAgents(children: ReactNode,
       default: return failure("unexpected", 500);
     }
   }, role);
+}
+
+function openAgentMenu() {
+  click(t("agentMoreActions"));
+  return within(screen.getByRole("menu", { name: t("agentMoreActions") }));
+}
+
+function selectAgentAction(label: string) {
+  fireEvent.click(openAgentMenu().getByRole("menuitem", { name: label }));
 }
 
 const runtimeRadio = (name: RegExp | string) => screen.getByRole("radio", { name });
@@ -291,10 +301,10 @@ test("edits only changed fields and sends replacement values and null for cleare
   expect(screen.getByText(t("agentEnvCount", { count: 3 }))).toBeTruthy();
   expect(screen.getByText(t("agentThinkingXhigh"))).toBeTruthy();
   expect(screen.getByText("very quiet")).toBeTruthy();
-  const runtimeStatus = await screen.findByText(t("runtimeOnline"));
-  expect(runtimeStatus.closest("dd")?.querySelector(".bg-online")?.getAttribute("aria-hidden")).toBe("true");
-  expect(within(runtimeStatus.closest("dd")!).getByText("pi 1.6.1")).toBeTruthy();
-  expect(within(runtimeStatus.closest("dd")!).getByText("Pi")).toBeTruthy();
+  const switcher = within(screen.getByTestId("agent-harness-switcher"));
+  const runtimeStatus = await switcher.findByRole("status", { name: t("runtimeOnline") });
+  expect(runtimeStatus.querySelector(".bg-online")?.getAttribute("aria-hidden")).toBe("true");
+  expect(switcher.getByText("Pi")).toBeTruthy();
 
   click(t("agentEdit"));
   const dialog = within(screen.getByRole("dialog"));
@@ -332,21 +342,20 @@ test("archives and restores after confirmation", async () => {
   }, { role: "admin" });
 
   await screen.findByRole("heading", { name: agent.name });
-  click(t("agentArchive"));
+  selectAgentAction(t("agentArchive"));
   expect(screen.getByText(t("agentArchiveWarning"))).toBeTruthy();
   click(t("cancel"));
   expect(writes).toEqual([]);
-  click(t("agentArchive"));
+  selectAgentAction(t("agentArchive"));
   click(t("agentConfirmArchive"));
-  await screen.findByRole("button", { name: t("agentRestore") });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByText(t("agentArchived"))).toBeTruthy();
+  expect(screen.getByRole("navigation", { name: t("agentBreadcrumb") }).textContent).toContain(t("agentArchived"));
+  expect(screen.queryByTestId("agent-harness-switcher")).toBeNull();
   expect(screen.queryByRole("button", { name: t("agentStartChat") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("agentAssignIssue") })).toBeNull();
-  click(t("agentRestore"));
+  selectAgentAction(t("agentRestore"));
   expect(screen.getByText(t("agentRestoreHelp"))).toBeTruthy();
   click(t("agentConfirmRestore"));
-  await screen.findByRole("button", { name: t("agentArchive") });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes.map(({ path, method }) => [path, method])).toEqual([
     [`${agentPath}/archive`, "POST"], [`${agentPath}/restore`, "POST"],
@@ -365,7 +374,12 @@ test("workspace members can chat and assign tasks on active agents without admin
   await screen.findByRole("heading", { name: agent.name });
   expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
   expect(screen.getByRole("button", { name: t("agentAssignIssue") })).toBeTruthy();
-  for (const key of ["agentCreate", "agentGenerate", "agentEdit", "agentArchive", "agentRestore", "agentSettingsButton"] as const) {
+  expect(screen.queryByTestId("agent-harness-switcher")).toBeNull();
+  const menu = openAgentMenu();
+  for (const key of ["agentArchive", "agentRestore", "agentRuntimeSettings"] as const) {
+    expect(menu.queryByRole("menuitem", { name: t(key) })).toBeNull();
+  }
+  for (const key of ["agentCreate", "agentGenerate", "agentEdit"] as const) {
     expect(screen.queryByRole("button", { name: t(key) })).toBeNull();
   }
   expect(localSkillsRequested).toBe(false);
@@ -398,10 +412,10 @@ test("starts a private chat with the detail agent and waits for the server befor
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/chats/new-chat"));
 });
 
-test("the quick-chat button sits beside the private chat dialog and opens the drawer with the detail agent suggested", async () => {
+test("the quick-chat menu action opens the drawer with the detail agent suggested", async () => {
   const standalone = mountAgents(<AgentDetailPage id={agent.id} />);
   await screen.findByRole("heading", { name: agent.name });
-  expect(screen.queryByRole("button", { name: t("quickChatWithNamedAgent", { name: agent.name }) })).toBeNull();
+  expect(openAgentMenu().queryByRole("menuitem", { name: t("quickChatWithAgent") })).toBeNull();
   standalone.unmount();
 
   mountAgents(<AppShell><AgentDetailPage id={agent.id} /></AppShell>, path => {
@@ -411,9 +425,7 @@ test("the quick-chat button sits beside the private chat dialog and opens the dr
   });
   await screen.findByRole("heading", { name: agent.name });
   expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
-  const quick = screen.getByRole("button", { name: t("quickChatWithNamedAgent", { name: agent.name }) });
-  expect(quick.textContent).toBe(t("quickChatWithAgent"));
-  fireEvent.click(quick);
+  selectAgentAction(t("quickChatWithAgent"));
   const drawer = screen.getByRole("region", { name: t("quickChatTitle") });
   const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
   expect(starts.map(button => button.getAttribute("aria-label"))).toEqual([
@@ -422,13 +434,159 @@ test("the quick-chat button sits beside the private chat dialog and opens the dr
   ]);
 });
 
-test("agent details reserve bottom space for the floating quick-chat launcher", async () => {
+test("agent details show a single action bar and keep advanced properties collapsed", async () => {
   mountAgents(<AgentDetailPage id={agent.id} />);
 
   const title = await screen.findByRole("heading", { name: agent.name });
-  const detail = title.closest("section");
-  expect(detail?.contains(screen.getByText(t("agentCreatedAt")))).toBe(true);
-  expect(detail?.classList.contains("pb-16")).toBe(true);
+  expect(await screen.findByText(t("agentCurrentIdle"))).toBeTruthy();
+  const page = title.closest("section");
+  expect(page?.classList.contains("pb-16")).toBe(true);
+  const breadcrumb = within(screen.getByRole("navigation", { name: t("agentBreadcrumb") }));
+  expect(breadcrumb.getByRole("link", { name: t("agents") }).getAttribute("href")).toBe("/acme-inc/agents");
+  const bar = breadcrumb.getByText(agent.name).closest("header");
+  expect(bar?.classList.contains("h-12")).toBe(true);
+  expect(bar?.contains(screen.getByRole("button", { name: t("agentStartChat") }))).toBe(true);
+  expect(bar?.contains(screen.getByRole("button", { name: t("agentAssignIssue") }))).toBe(true);
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  const properties = within(screen.getByRole("complementary", { name: t("agentExecutionConfig") }));
+  expect(properties.getByText(t("agentOwner"))).toBeTruthy();
+  expect(properties.queryByText(t("agentCreator"))).toBeNull();
+  const summary = properties.getByText(t("agentAdvancedProperties"));
+  const disclosure = summary.closest("details");
+  expect(disclosure?.open).toBe(false);
+  expect(disclosure?.contains(properties.getByText(t("agentCreatedAt")))).toBe(true);
+  fireEvent.click(summary);
+  expect(disclosure?.open).toBe(true);
+  click(t("agentCollapseProperties"));
+  expect(screen.queryByRole("complementary", { name: t("agentExecutionConfig") })).toBeNull();
+  click(t("agentExpandProperties"));
+  expect(screen.getByRole("complementary", { name: t("agentExecutionConfig") })).toBeTruthy();
+});
+
+test.each([false, true])("the smoke-test action respects archived state (%s)", async isArchived => {
+  const smokePath = agentPath + "/smoke-test";
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath) return Response.json({ ...agent, archived_at: isArchived ? timestamp : null });
+    if (path === smokePath && method === "POST") return Response.json({ chat_id: "smoke-chat", run_id: "smoke-run" });
+  });
+
+  await screen.findByRole("heading", { name: agent.name });
+  const smoke = openAgentMenu().getByRole("menuitem", { name: t("agentSmokeTestButton") });
+  expect(smoke).toHaveProperty("disabled", isArchived);
+  fireEvent.click(smoke);
+  if (isArchived) {
+    expect(writes).toEqual([]);
+    return;
+  }
+  expect(await screen.findByText(t("agentSmokeStarted"))).toBeTruthy();
+  expect(screen.getByRole("link", { name: t("agentSmokeOpenRun") }).getAttribute("href"))
+    .toBe(paths.chat(workspace.slug, "smoke-chat", { runId: "smoke-run" }));
+  expect(writes).toEqual([{ path: smokePath, method: "POST", body: undefined }]);
+});
+
+const claudeHarness = { ...runtime, id: "claude-harness", cli_kind: "claude", cli_version: "2.1.0" };
+const codexHarness = { ...runtime, id: "codex-harness", cli_kind: "codex", cli_version: "1.2.0" };
+
+test("switches from Claude to Codex inline with a model reset and closes after success", async () => {
+  let stored = { ...agent, runtime_id: claudeHarness.id };
+  let resolvePatch: (() => void) | undefined;
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath && method === "GET") return Response.json(stored);
+    if (path === agentPath && method === "PATCH") {
+      return new Promise<Response>(resolve => {
+        resolvePatch = () => {
+          stored = { ...stored, runtime_id: codexHarness.id, model: "" };
+          resolve(Response.json(stored));
+        };
+      });
+    }
+  }, { runtimes: [codexHarness, claudeHarness] });
+
+  await screen.findByText(claudeHarness.machine_name, { exact: false });
+  const trigger = screen.getByTestId("agent-harness-switcher");
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("dialog", { name: t("agentChooseRuntime") }));
+  expect(panel.queryByRole("button", { name: claudeHarness.machine_name })).toBeNull();
+  expect(panel.getByText(t("agentHarnessOnlineCount", { online: 2, total: 2 }))).toBeTruthy();
+  expect(panel.getByRole("button", { name: new RegExp(cliKindLabel("claude"), "u"), pressed: true })).toBeTruthy();
+  const codex = panel.getByRole("button", { name: new RegExp(cliKindLabel("codex"), "u"), pressed: false });
+  fireEvent.click(codex);
+  await waitFor(() => expect(writes).toEqual([
+    { path: agentPath, method: "PATCH", body: { runtime_id: codexHarness.id, model: "" } },
+  ]));
+  expect(screen.getByRole("dialog", { name: t("agentChooseRuntime") })).toBeTruthy();
+  await act(async () => { resolvePatch?.(); });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("agentChooseRuntime") })).toBeNull());
+  expect(trigger.textContent).toContain(cliKindLabel("codex"));
+  expect(screen.getByRole("button", { name: t("agentModelDefault") })).toBeTruthy();
+  expect(document.activeElement).toBe(trigger);
+});
+
+test("drills up to machines and switches to the same Harness on another machine without resetting the model", async () => {
+  const remoteClaude = { ...offlineRuntime, id: "remote-claude", machine_name: "A remote laptop", cli_kind: "claude" };
+  let stored = { ...agent, runtime_id: claudeHarness.id };
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath && method === "PATCH") stored = { ...stored, runtime_id: remoteClaude.id };
+    if (path === agentPath) return Response.json(stored);
+  }, { runtimes: [remoteClaude, codexHarness, claudeHarness] });
+
+  await screen.findByText(claudeHarness.machine_name, { exact: false });
+  const trigger = screen.getByTestId("agent-harness-switcher");
+  fireEvent.click(trigger);
+  let panel = within(screen.getByRole("dialog", { name: t("agentChooseRuntime") }));
+  expect(panel.getAllByRole("button").slice(1).map(button => button.textContent)).toEqual([
+    cliKindLabel("claude"), cliKindLabel("codex"),
+  ]);
+  fireEvent.click(panel.getByRole("button", { name: claudeHarness.machine_name }));
+  const machines = panel.getAllByRole("button");
+  expect(machines.map(button => button.textContent)).toEqual([
+    claudeHarness.machine_name + t("agentHarnessOnlineCount", { online: 2, total: 2 }) + "›",
+    remoteClaude.machine_name + t("agentHarnessOnlineCount", { online: 0, total: 1 }) + "›",
+  ]);
+  fireEvent.click(machines[1]!);
+  expect(panel.getByRole("button", { name: remoteClaude.machine_name })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog", { name: t("agentChooseRuntime") }), { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: t("agentChooseRuntime") })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  fireEvent.click(trigger);
+  panel = within(screen.getByRole("dialog", { name: t("agentChooseRuntime") }));
+  fireEvent.click(panel.getByRole("button", { name: claudeHarness.machine_name }));
+  fireEvent.click(panel.getByRole("button", { name: new RegExp(remoteClaude.machine_name, "u") }));
+  fireEvent.click(panel.getByRole("button", { name: new RegExp(cliKindLabel("claude"), "u"), pressed: false }));
+  await waitFor(() => expect(trigger.textContent).toContain(remoteClaude.machine_name));
+  expect(writes).toEqual([{ path: agentPath, method: "PATCH", body: { runtime_id: remoteClaude.id } }]);
+  expect(screen.getByRole("button", { name: agent.model })).toBeTruthy();
+});
+
+test("an unbound agent starts at the machine list and shows versions for matching Harnesses", async () => {
+  const otherClaude = { ...claudeHarness, id: "claude-older", cli_version: "1.0.0" };
+  mountAgents(<AgentDetailPage id={agent.id} />, path =>
+    path === agentPath ? Response.json({ ...agent, runtime_id: null }) : undefined,
+  { runtimes: [claudeHarness, offlineRuntime, otherClaude] });
+
+  const trigger = await screen.findByRole("button", { name: t("agentChooseRuntime") });
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("dialog", { name: t("agentChooseRuntime") }));
+  expect(panel.queryByRole("button", { name: /Claude/u })).toBeNull();
+  fireEvent.click(panel.getByRole("button", { name: new RegExp(claudeHarness.machine_name, "u") }));
+  const harnesses = panel.getAllByRole("button", { name: /Claude/u });
+  expect(harnesses.map(button => button.textContent)).toEqual([
+    cliKindLabel("claude") + "· " + otherClaude.cli_version,
+    cliKindLabel("claude") + "· " + claudeHarness.cli_version,
+  ]);
+});
+
+test("an empty issue peer-asks response leaves the sidebar section unmounted", async () => {
+  const path = "/api/issues/issue-101/peer-asks";
+  const { client, fetch } = mountSettings(<IssuePeerAsksSection issueId="issue-101" />, requestPath =>
+    requestPath === path ? Response.json({ peer_asks: [] }) : failure("unexpected", 500));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(String(url)).pathname === path)).toBe(true));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryByTestId("issue-peer-asks-section")).toBeNull();
+  expect(screen.queryByText(t("peerAsksTitle"))).toBeNull();
+  expect(screen.queryByText(t("peerAsksEmpty"))).toBeNull();
 });
 
 test("opens issue creation with the detail agent and loads project, workflow and status choices", async () => {
@@ -929,6 +1087,7 @@ test("execution guardrails validate numeric limits, serialize snake_case fields,
   });
 
   await screen.findByRole("heading", { name: agent.name });
+  fireEvent.click(screen.getByText(t("agentAdvancedProperties")));
   expect(screen.getByText(t("agentGuardrailTokensBadge", { tokens: "120,000" }))).toBeTruthy();
   expect(screen.getByText(t("agentGuardrailCostBadge", { cost: "$2.50" }))).toBeTruthy();
   expect(screen.getByText(t("agentDoomLoopDisabledBadge"))).toBeTruthy();
@@ -1263,7 +1422,7 @@ test("AgentSettingsDialog organizes settings and capabilities, toggles inherited
   }, { runtimes: [claudeRuntime] });
 
   await screen.findByRole("heading", { name: agent.name });
-  click(t("agentSettingsButton"));
+  selectAgentAction(t("agentRuntimeSettings"));
 
   const dialog = within(screen.getByRole("dialog", { name: t("agentSettingsDialogLabel") }));
   expect(dialog.getByText(t("agentSettingsGroupCapabilities"))).toBeTruthy();
@@ -1480,7 +1639,7 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
   });
 
   await screen.findByRole("heading", { name: agent.name });
-  click(t("agentSettingsButton"));
+  selectAgentAction(t("agentRuntimeSettings"));
   const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
 
   // Editing General tab triggers unsaved changes badge and banner when switching tabs.
@@ -1549,7 +1708,7 @@ test("AgentSettingsDialog edits, reorders, validates, and saves failover routing
   );
 
   await screen.findByRole("heading", { name: agent.name });
-  click(t("agentSettingsButton"));
+  selectAgentAction(t("agentRuntimeSettings"));
   const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
 
   // Navigate to Settings -> Failover Routing tab.
@@ -1648,7 +1807,7 @@ test("AgentSettingsDialog rejects failover hops whose blank model resolves to th
   );
 
   await screen.findByRole("heading", { name: agent.name });
-  click(t("agentSettingsButton"));
+  selectAgentAction(t("agentRuntimeSettings"));
   const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
 
   fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabFailover") })[0]!);

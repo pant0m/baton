@@ -76,6 +76,7 @@ test("chat list filters by visibility, displays shared badge, and NewChatDialog 
   expect(within(sharedLink.closest("li")!).getByText(t("chatVisibilityWorkspaceBadge"))).toBeTruthy();
 
   // Switch visibility filter to "团队共享".
+  fireEvent.click(screen.getByRole("button", { name: t("chatFilters") }));
   fireEvent.click(screen.getByRole("button", { name: t("chatVisibilityWorkspace") }));
   await waitFor(() => expect(requests.some(r => r.url === "/api/chats?include_archived=false&visibility=workspace")).toBe(true));
 
@@ -147,26 +148,27 @@ test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream 
   });
 
   // Speaker names distinguish self vs teammate in shared chats.
-  expect(await screen.findByText(t("chatSpeakerSelf", { name: "Alice" }))).toBeTruthy();
-  expect(screen.getByText("Bob")).toBeTruthy();
+  expect(await screen.findByText("Bob")).toBeTruthy();
+  expect(screen.queryByText(t("chatSpeakerSelf", { name: "Alice" }))).toBeNull();
 
   // Collapsed tool summary pill shows completed count.
   expect(await screen.findByText(t("chatStreamToolsCompletedSummary", { total: 2 }))).toBeTruthy();
 
   // Admin header exposes quick switch-runtime link.
-  const switchLink = screen.getByRole("link", { name: t("chatSwitchRuntime") });
+  const switchLink = screen.getByRole("link", { name: new RegExp(agent.name) });
   expect(switchLink.getAttribute("href")).toBe(paths.agent(workspace.slug, agent.id));
 
   // AUTO toggle pill calls PATCH /api/chats/{id} with { auto_mode: true }.
-  const autoButton = screen.getByRole("button", { name: t("chatAutoModeOff") });
-  expect(autoButton.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: t("chatComposerAdd") }));
+  const autoButton = screen.getByRole("menuitemcheckbox", { name: t("chatAutoMenu") });
+  expect(autoButton.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(autoButton);
   await waitFor(() => expect(requests).toContainEqual({
     url: "/api/chats/chat-shared",
     method: "PATCH",
     body: { auto_mode: true },
   }));
-  expect(await screen.findByRole("button", { name: t("chatAutoModeOn") })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: new RegExp(t("chatAutoModeOn")) })).toBeTruthy();
 });
 
 test("non-steerable running chat distinguishes running queue hint from claimed starting hint", async () => {
@@ -284,10 +286,10 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
 
   expect(await screen.findByRole("heading", { name: "Team Chief Room" })).toBeTruthy();
   // Role B P0: non-owner member cannot manage chat lifecycle.
-  expect(screen.queryByRole("button", { name: t("chatRename") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("chatArchive") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("chatMakePrivate") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("chatDelete") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("chatMoreActions") }));
+  for (const key of ["chatRename", "chatArchive", "chatMakePrivate", "chatDelete"] as const) {
+    expect(screen.queryByRole("menuitem", { name: t(key) })).toBeNull();
+  }
 
   // Role B P1: admin-only Chief starters are hidden for regular members.
   const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel") });

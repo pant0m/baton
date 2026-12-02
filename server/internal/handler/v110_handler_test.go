@@ -42,68 +42,61 @@ func TestV110MultiAgentChatPeerAsksAndCheckpointsHTTP(t *testing.T) {
 	agent1ID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"AlphaBot","runtime_id":%q}`, rt1.ID))
 	agent2ID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"BravoBot","runtime_id":%q}`, rt2.ID))
 
-	// =========================================================================
-	// Part 1: Multi-Agent Chat Switching & Cross-Agent Steer Rejection over HTTP
-	// =========================================================================
 	chatCreated := collaborationFields(t, f.projectFixture, "POST", "/api/chats",
-		fmt.Sprintf(`{"agent_id":%q,"title":"Shared Multi-Agent Room","visibility":"workspace"}`, agent1ID), http.StatusCreated)
-	chatID := fieldID(t, nestedFields(t, chatCreated["chat"])["id"])
-	chatPath := "/api/chats/" + chatID
-
-	// Workspace member switches default responder via PATCH /api/chats/{id}.
-	patchedChat := collaborationFields(t, peerMember, "PATCH", chatPath,
-		fmt.Sprintf(`{"agent_id":%q}`, agent2ID), http.StatusOK)
-	issueField(t, nestedFields(t, patchedChat["chat"]), "agent_id", jsonString(agent2ID))
-
-	// Send message overriding responder back to agent1ID -> updates chat default agent & enqueues for agent1ID.
-	sent1 := collaborationFields(t, f.projectFixture, "POST", chatPath+"/messages",
-		fmt.Sprintf(`{"agent_id":%q,"body":"Turn 1 for AlphaBot"}`, agent1ID), http.StatusCreated)
-	chatRun1ID := fieldID(t, nestedFields(t, sent1["run"])["id"])
-	issueField(t, nestedFields(t, sent1["run"]), "agent_id", jsonString(agent1ID))
-
-	// Claim & start chatRun1 as steerable on rt1.
+		fmt.Sprintf(`{"agent_id":%q,"title":"Harness handoff","visibility":"workspace"}`, agent1ID), http.StatusCreated)
+	chatPath := "/api/chats/" + fieldID(t, nestedFields(t, chatCreated["chat"])["id"])
+	for _, endpoint := range []struct{ method, path, payload string }{
+		{"PATCH", chatPath, fmt.Sprintf(`{"agent_id":%q}`, agent2ID)},
+		{"POST", chatPath + "/messages", fmt.Sprintf(`{"agent_id":%q,"body":"change responder"}`, agent2ID)},
+	} {
+		resp, body := collaborationRequest(t, peerMember, endpoint.method, endpoint.path, endpoint.payload)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s responder override = %d %s", endpoint.method, resp.StatusCode, body)
+		}
+	}
 	claim1Req, _ := json.Marshal(protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
-	resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claim1Req), f.ws.String())
-	var chatBundle1 protocol.RunExecutionBundle
-	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &chatBundle1) != nil || chatBundle1.Run.ID.String() != chatRun1ID {
-		t.Fatalf("claim chatRun1 = %d %s", resp.StatusCode, body)
-	}
-	startChat1, _ := json.Marshal(protocol.StartRunRequest{RuntimeID: rt1.ID, Generation: rt1.Generation, Steerable: true})
-	resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+chatRun1ID+"/start", string(startChat1), f.ws.String())
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("start chatRun1 = %d %s", resp.StatusCode, body)
-	}
-
-	// Cross-agent steer (targeting agent2 while agent1's run is active) MUST return 400 validation on agent_id!
-	resp, body = collaborationRequest(t, f.projectFixture, "POST", chatPath+"/messages",
-		fmt.Sprintf(`{"agent_id":%q,"body":"Steer wrong agent","busy_action":"steer","target_run_id":%q}`, agent2ID, chatRun1ID))
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_id")
-
-	// Queueing next turn for agent2 while agent1 is running succeeds with 201!
-	sent2 := collaborationFields(t, f.projectFixture, "POST", chatPath+"/messages",
-		fmt.Sprintf(`{"agent_id":%q,"body":"Turn 2 queued for BravoBot","busy_action":"queue"}`, agent2ID), http.StatusCreated)
-	issueField(t, nestedFields(t, sent2["run"]), "agent_id", jsonString(agent2ID))
-
-	// Finish chatRun1 and chatRun2 cleanly.
-	finishChat1, _ := json.Marshal(protocol.FinishRunRequest{
-		RuntimeID: rt1.ID, Generation: rt1.Generation, Outcome: "completed", SessionID: "http-chat-a1", FinalText: "AlphaBot reply",
-	})
-	resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+chatRun1ID+"/finish", string(finishChat1), f.ws.String())
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("finish chatRun1 = %d %s", resp.StatusCode, body)
-	}
 	claim2Req, _ := json.Marshal(protocol.ClaimRequest{RuntimeID: rt2.ID, Generation: rt2.Generation})
-	resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claim2Req), f.ws.String())
-	var chatBundle2 protocol.RunExecutionBundle
-	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &chatBundle2) != nil {
-		t.Fatalf("claim chatRun2 = %d %s", resp.StatusCode, body)
+	for i, turn := range []struct {
+		runtime                uuid.UUID
+		generation             int64
+		session, prompt, reply string
+	}{
+		{rt1.ID, rt1.Generation, "codex-s1", "Plan", "First plan"},
+		{rt2.ID, rt2.Generation, "claude-s1", "Review", "Reviewed plan"},
+		{rt1.ID, rt1.Generation, "codex-s1", "Continue", "Done"},
+	} {
+		if i > 0 {
+			collaborationFields(t, f.projectFixture, "PATCH", "/api/agents/"+agent1ID, fmt.Sprintf(`{"runtime_id":%q}`, turn.runtime), http.StatusOK)
+		}
+		sent := collaborationFields(t, f.projectFixture, "POST", chatPath+"/messages", fmt.Sprintf(`{"body":%q}`, turn.prompt), http.StatusCreated)
+		run := nestedFields(t, sent["run"])
+		issueField(t, run, "agent_id", jsonString(agent1ID))
+		runID := fieldID(t, run["id"])
+		call := func(path string, request any) string {
+			t.Helper()
+			data, err := json.Marshal(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, body := f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+path, string(data), f.ws.String())
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s = %d %s", path, resp.StatusCode, body)
+			}
+			return body
+		}
+		var bundle protocol.RunExecutionBundle
+		if err := json.Unmarshal([]byte(call("claim", protocol.ClaimRequest{RuntimeID: turn.runtime, Generation: turn.generation})), &bundle); err != nil || bundle.Run.ID.String() != runID || bundle.Chat == nil {
+			t.Fatalf("claim turn %d: %+v %v", i+1, bundle, err)
+		}
+		if i == 1 && (bundle.Run.SessionID != "" || len(bundle.Chat.History) != 2) {
+			t.Fatalf("cold harness history = %+v", bundle.Chat)
+		}
+		if i == 2 && (bundle.Run.SessionID != turn.session || !bundle.Chat.SessionSynced || len(bundle.Chat.Delta) != 2 || bundle.Chat.Delta[0].Body != "Review" || bundle.Chat.Delta[1].Body != "Reviewed plan") {
+			t.Fatalf("returning harness session=%q chat=%+v", bundle.Run.SessionID, bundle.Chat)
+		}
+		call(runID+"/start", protocol.StartRunRequest{RuntimeID: turn.runtime, Generation: turn.generation})
+		call(runID+"/finish", protocol.FinishRunRequest{RuntimeID: turn.runtime, Generation: turn.generation, Outcome: "completed", SessionID: turn.session, FinalText: turn.reply})
 	}
-	startChat2, _ := json.Marshal(protocol.StartRunRequest{RuntimeID: rt2.ID, Generation: rt2.Generation})
-	_, _ = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+chatBundle2.Run.ID.String()+"/start", string(startChat2), f.ws.String())
-	finishChat2, _ := json.Marshal(protocol.FinishRunRequest{
-		RuntimeID: rt2.ID, Generation: rt2.Generation, Outcome: "completed", SessionID: "http-chat-a2", FinalText: "BravoBot reply",
-	})
-	_, _ = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+chatBundle2.Run.ID.String()+"/finish", string(finishChat2), f.ws.String())
 
 	// =========================================================================
 	// Part 2: Peer Asks & Checkpoints HTTP Endpoints + Auth Boundaries

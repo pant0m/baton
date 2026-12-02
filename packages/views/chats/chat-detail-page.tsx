@@ -6,14 +6,13 @@ import {
   useDeleteChat,
   useUpdateChat,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, Menu, StatusDot } from "@baton/ui";
 import { useState } from "react";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { chatErrorMessage } from "./chat-composer";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
@@ -41,7 +40,7 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const conversation = useChatConversation(id, { enabled: !deleting && !deleted });
   const {
-    chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, agent, runtime, agentLabel, executor,
+    chatQuery, agentsQuery, runtimesQuery, membersQuery, detail, chat, notFound, agent, agentLabel, executor,
     draftStore, restoreChat,
   } = conversation;
 
@@ -117,30 +116,32 @@ export function ChatDetailPage({ id }: { id: string }) {
   }
 
   const headerDotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
-  const trimmedTitle = chat.title.trim();
-  const showAgentBadge = editingTitle || (trimmedTitle !== "" && trimmedTitle !== agentLabel);
+  const title = chat.title.trim() || agentLabel;
+  const agentIdentity = <>
+    <Avatar name={agentLabel} kind="agent" size="xs" avatar={agent?.avatar} seed={chat.agentId}
+      isChiefOfStaff={agent?.isChiefOfStaff} badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
+    <span className="truncate text-control font-medium">{agentLabel}</span>
+  </>;
   const canManageChat = chat.ownerUserId === me.user.id || workspace.role !== "member";
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="grid shrink-0 gap-2 border-b border-divider bg-surface px-4 py-3 md:px-6">
-        {backLink}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <Avatar name={agentLabel} kind="agent" size="md" className="mt-0.5"
-              avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
-              badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
-            <div className="grid min-w-0 flex-1 gap-1.5">
+      <header className="flex h-12 min-h-12 shrink-0 items-center justify-between gap-3 border-b border-divider bg-surface px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {backLink}
+          {agent ? <NavigationLink href={paths.agent(workspace.slug, chat.agentId)} className="flex min-w-0 items-center gap-1.5 text-muted no-underline! hover:text-ink">{agentIdentity}</NavigationLink>
+            : <span className="flex min-w-0 items-center gap-1.5 text-muted">{agentIdentity}</span>}
+          <span aria-hidden="true" className="text-muted/60">›</span>
               {editingTitle && canManageChat ? (
                 <form
-                  className="flex flex-wrap items-start gap-2"
+                  className="flex min-w-0 items-center gap-1"
                   onSubmit={event => {
                     event.preventDefault();
                     submitTitle();
                   }}
                 >
-                  <div className="min-w-48 flex-1">
-                    <Input
+                  <div className="min-w-0 flex-1">
+                    <Input className="h-7" autoFocus
                       aria-label={t("chatTitleLabel")}
                       value={titleDraft}
                       disabled={updateChat.isPending}
@@ -150,11 +151,6 @@ export function ChatDetailPage({ id }: { id: string }) {
                         if (titleError) setTitleError(undefined);
                       }}
                     />
-                    {(titleError || updateChat.isError) && (
-                      <p role="alert" className="mt-1 text-caption text-error">
-                        {titleError ?? chatErrorMessage(updateChat.error)}
-                      </p>
-                    )}
                   </div>
                   <Button type="submit" loading={updateChat.isPending}>{t("save")}</Button>
                   <Button
@@ -170,110 +166,37 @@ export function ChatDetailPage({ id }: { id: string }) {
                   </Button>
                 </form>
               ) : (
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <h2 className="text-heading font-semibold tracking-tight wrap-anywhere">
-                    {chat.title.trim() || agentLabel}
-                  </h2>
+                <div className="flex min-w-0 items-center gap-2">
+                  <h2 className="min-w-0 truncate text-control font-semibold text-ink">{canManageChat
+                    ? <button className="block max-w-full cursor-pointer truncate" onClick={openTitleEdit}>{title}</button>
+                    : title}</h2>
                   {chat.visibility === "workspace" && (
                     <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
                   )}
                   {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
-                  {canManageChat && (
-                    <Button variant="ghost" className="min-h-7 px-2 py-0.5 text-caption" onClick={openTitleEdit}>
-                      {t("chatRename")}
-                    </Button>
-                  )}
                 </div>
               )}
-
-              <div className="flex flex-wrap items-center gap-1.5 text-caption">
-                {showAgentBadge && <Badge tone="info">{agentLabel}</Badge>}
-                {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} version={runtime.cliVersion} />}
-                {agent && (
-                  <Badge tone="neutral">{agent.model ? t("chatModelBadge", { model: agent.model }) : t("chatModelDefault")}</Badge>
-                )}
-                {/* Trust boundary: always name the machine and owner that will see the plaintext. */}
-                {executor.status === "ready" && <Badge tone="neutral">{executor.badgeText}</Badge>}
-                {executor.status === "ready" && executor.runtimeOnline !== null && (
-                  <RuntimeStatus online={executor.runtimeOnline} />
-                )}
-                {agent && workspace.role !== "member" && (
-                  <NavigationLink
-                    variant="title"
-                    className="text-caption text-action"
-                    href={paths.agent(workspace.slug, agent.id)}
-                  >
-                    {t("chatSwitchRuntime")}
-                  </NavigationLink>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {(detail.messages.length > 0 || canManageChat) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {detail.messages.length > 0 && (
-                <Button
-                  variant="secondary"
-                  className="min-h-8 px-2.5 py-1 text-caption"
-                  onClick={() => setSynthesisOpen(true)}
-                >
-                  {t("chatSynthesisOpen")}
-                </Button>
-              )}
-              {canManageChat && (
-                <>
-                  {!chat.archivedAt && (
-                    <Button
-                      variant="ghost"
-                      className="min-h-8 px-2.5 py-1 text-caption"
-                      loading={updateChat.isPending && !editingTitle}
-                      onClick={() => updateChat.mutate({
-                        id: chat.id,
-                        input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" },
-                      })}
-                    >
-                      {t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace")}
-                    </Button>
-                  )}
-                  {chat.archivedAt ? (
-                    <Button
-                      variant="ghost"
-                      className="min-h-8 px-2.5 py-1 text-caption"
-                      loading={restoreChat.isPending}
-                      onClick={() => restoreChat.mutate(chat.id)}
-                    >
-                      {t("chatRestore")}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      className="min-h-8 px-2.5 py-1 text-caption"
-                      loading={archiveChat.isPending}
-                      onClick={() => archiveChat.mutate(chat.id)}
-                    >
-                      {t("chatArchive")}
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    className="min-h-8 px-2.5 py-1 text-caption text-danger-ink hover:bg-danger-surface"
-                    onClick={() => {
-                      deleteChat.reset();
-                      setConfirmingDelete(true);
-                    }}
-                  >
-                    {t("chatDelete")}
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
         </div>
+        <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!"
+          panelClassName={canManageChat ? "w-48 [&>button:last-child]:border-t [&>button:last-child]:border-divider [&>button:last-child]:text-danger-ink" : "w-48"}
+          items={[
+            ...(canManageChat ? [{ id: "rename", label: t("chatRename"), onSelect: openTitleEdit }] : []),
+            ...(agent ? [{ id: "settings", label: t("chatAgentSettings"), onSelect: () => push(paths.agent(workspace.slug, chat.agentId)) }] : []),
+            ...(detail.messages.length ? [{ id: "synthesis", label: t("chatSynthesisOpen"), onSelect: () => setSynthesisOpen(true) }] : []),
+            ...(!chat.archivedAt && typeof api.createChatWakeup === "function" ? [{ id: "schedule", label: t("wakeupScheduleButton"), onSelect: conversation.openWakeupSchedule }] : []),
+            ...(canManageChat && !chat.archivedAt ? [{ id: "share", label: t(chat.visibility === "workspace" ? "chatMakePrivate" : "chatMakeWorkspace"),
+              disabled: updateChat.isPending, onSelect: () => updateChat.mutate({ id, input: { visibility: chat.visibility === "workspace" ? "private" : "workspace" } }) }] : []),
+            ...(canManageChat ? [
+              { id: "archive", label: t(chat.archivedAt ? "chatRestore" : "chatArchive"), disabled: archiveChat.isPending || restoreChat.isPending,
+                onSelect: () => chat.archivedAt ? restoreChat.mutate(id) : archiveChat.mutate(id) },
+              { id: "delete", label: t("chatDelete"), onSelect: () => { deleteChat.reset(); setConfirmingDelete(true); } },
+            ] : []),
+          ]} />
+      </header>
+      {editingTitle && (titleError || updateChat.isError) && <p role="alert" className="px-4 text-caption text-error">{titleError ?? chatErrorMessage(updateChat.error)}</p>}
         {headerError && <Callout tone="warning" role="alert">{headerError}</Callout>}
         <ChatConversationAlerts conversation={conversation} />
         <LoadFeedback queries={[chatQuery, ...[agentsQuery, runtimesQuery, membersQuery].filter(query => query.isError)]} />
-      </header>
 
       <ChatConversationPane conversation={conversation} />
 

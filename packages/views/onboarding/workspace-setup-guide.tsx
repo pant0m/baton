@@ -127,7 +127,7 @@ export function WorkspaceSetupGuide({
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 max-sm:basis-full">
           <h2 id={titleId} className={isCollapsed ? "sr-only" : "text-body font-semibold tracking-tight text-ink"}>
             {t("guideTitle")}
           </h2>

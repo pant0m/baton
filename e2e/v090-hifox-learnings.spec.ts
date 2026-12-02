@@ -274,7 +274,8 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     // 4. Agent Detail: 1-Click Smoke Check (`执行自检`) + Chat-Scoped Run Link
     // =========================================================================
     await page.goto(`/${owner.slug}/agents/${devAgentId}`);
-    const smokeBtn = page.getByRole("button", { name: t("agentSmokeTestButton") });
+    await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+    const smokeBtn = page.getByRole("menuitem", { name: t("agentSmokeTestButton"), exact: true });
     await expect(smokeBtn).toBeEnabled();
     await smokeBtn.click();
 

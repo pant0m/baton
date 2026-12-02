@@ -75,8 +75,7 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
       return request(() => withQuery(chatPath(id), { limit, before_turn_seq: beforeTurnSeq }), scope,
         data => ChatDetailSchema.parse(data));
     },
-    updateChat(id, { title, visibility, auto_mode, agentId, agent_id }) {
-      const resolvedAgentId = agentId ?? agent_id;
+    updateChat(id, { title, visibility, auto_mode }) {
       return request(
         () => chatPath(id),
         {
@@ -85,14 +84,12 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
             ...(title !== undefined ? { title } : {}),
             ...(visibility !== undefined ? { visibility } : {}),
             ...(auto_mode !== undefined ? { auto_mode } : {}),
-            ...(resolvedAgentId !== undefined ? { agent_id: resolvedAgentId } : {}),
           },
         },
         data => ChatEnvelopeSchema.parse(data),
       );
     },
-    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id, agentId, agent_id }) {
-      const resolvedAgentId = agentId ?? agent_id;
+    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id }) {
       return request(() => `${chatPath(id)}/messages`, {
         method: "POST",
         body: {
@@ -102,7 +99,6 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
           target_run_id,
           skill_slug,
           context_project_id,
-          ...(resolvedAgentId !== undefined ? { agent_id: resolvedAgentId } : {}),
         },
       }, data => SendChatMessageResponseSchema.parse(data));
     },

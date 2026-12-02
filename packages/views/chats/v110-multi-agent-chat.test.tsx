@@ -1,5 +1,5 @@
-import { applyRealtimeEvents, createApiClient } from "@baton/core";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createApiClient } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -137,8 +137,8 @@ function wireRun(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("renders per-turn assistant authors & CLI badges, handoff divider, and switches responding agent from ChatComposer", async () => {
-  let currentAgentId = agentCodex.id;
+test("keeps historical replies borderless and sends to the fixed chat agent through the compact composer", async () => {
+  const currentAgentId = agentCodex.id;
   const writes: Array<{ path: string; method: string; body: unknown }> = [];
 
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
@@ -162,14 +162,10 @@ test("renders per-turn assistant authors & CLI badges, handoff divider, and swit
         pending_draft_recovery: null,
       });
     }
-    if (path === "/api/chats/chat-multi" && method === "PATCH") {
-      currentAgentId = (body as { agent_id: string }).agent_id;
-      return Response.json({ chat: wireChat({ agent_id: currentAgentId }) });
-    }
     if (path === "/api/chats/chat-multi/messages" && method === "POST") {
       return Response.json({
         message: wireMessage({ id: "m-u3", turn_seq: 5, body: (body as { body: string }).body, run_id: "run-3" }),
-        run: wireRun({ id: "run-3", agent_id: (body as { agent_id: string }).agent_id }),
+        run: wireRun({ id: "run-3", agent_id: agentCodex.id }),
         run_input: null,
       }, { status: 201 });
     }
@@ -192,149 +188,26 @@ test("renders per-turn assistant authors & CLI badges, handoff divider, and swit
     { api, cachedMe: me },
   );
 
-  // Both historical assistant messages show their respective turn author names and CLI badges!
-  const turn1Reply = (await screen.findByText("Here is the PostgreSQL migration.")).closest("article")!;
-  const turn2Reply = (await screen.findByText("Lock rank 15 is strictly monotonic.")).closest("article")!;
-  expect(within(turn1Reply).getByText("Claude Architect")).toBeTruthy();
-  expect(within(turn1Reply).getByText("claude")).toBeTruthy();
-  expect(within(turn2Reply).getByText("Codex Reviewer")).toBeTruthy();
-  expect(within(turn2Reply).getByText("codex")).toBeTruthy();
-
-  // Engine handoff divider renders once between Turn 1 and Turn 2!
-  const dividers = screen.getAllByTestId("chat-agent-handoff-divider");
-  expect(dividers).toHaveLength(1);
-  expect(within(dividers[0]!).getByText(t("chatAgentHandoffDivider", { agent: "Codex Reviewer" }))).toBeTruthy();
-
-  // Switcher lists both active agents with CLI labels and switches back to Claude Architect.
-  const switcher = screen.getByTestId("chat-agent-switcher") as HTMLSelectElement;
-  expect(switcher.value).toBe(agentCodex.id);
-  expect(within(switcher).getByRole("option", { name: "Claude Architect · Claude Code" })).toBeTruthy();
-  expect(within(switcher).getByRole("option", { name: "Codex Reviewer · Codex" })).toBeTruthy();
-
-  fireEvent.change(switcher, { target: { value: agentClaude.id } });
-  await waitFor(() => {
-    expect(writes).toContainEqual({
-      path: "/api/chats/chat-multi",
-      method: "PATCH",
-      body: { agent_id: agentClaude.id },
-    });
-  });
-
+  const reply = (await screen.findByText("Here is the PostgreSQL migration.")).closest("article")!;
+  expect(reply.className).not.toContain("border");
+  expect(within(reply).queryByText("Claude Architect")).toBeNull();
+  expect(screen.queryByTestId("chat-agent-handoff-divider")).toBeNull();
+  expect(screen.queryByTestId("chat-agent-switcher")).toBeNull();
+  const more = screen.getByRole("button", { name: t("chatMoreActions") });
+  expect(more.closest("header")?.classList.contains("h-12")).toBe(true);
+  fireEvent.click(more);
+  expect(screen.getByRole("menuitem", { name: t("chatAgentSettings") })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: t("chatWakeupsBannerLabel") })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("wakeupScheduleButton") }));
+  expect(screen.getByLabelText(t("wakeupPromptLabel"))).toBeTruthy();
+  fireEvent.click(within(screen.getByRole("region", { name: t("chatWakeupsBannerLabel") })).getByRole("button", { name: t("cancel") }));
+  expect(screen.queryByRole("region", { name: t("chatWakeupsBannerLabel") })).toBeNull();
+  click(t("chatComposerAdd"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("chatMentionMenu") }));
   const composer = screen.getByLabelText(t("chatComposerLabel"));
+  expect(composer).toHaveProperty("value", "@");
   fireEvent.change(composer, { target: { value: "Summarize final changes" } });
   click(t("chatSend"));
-
-  await waitFor(() => {
-    expect(writes.some(w => w.path === "/api/chats/chat-multi/messages")).toBe(true);
-  });
-  const sent = writes.find(w => w.path === "/api/chats/chat-multi/messages");
-  expect(sent?.body).toMatchObject({
-    body: "Summarize final changes",
-    agent_id: agentClaude.id,
-  });
-});
-
-test("switching agents while a steerable run is active keeps stream identity on the active agent and queues instead of steering", async () => {
-  let currentAgentId = agentClaude.id;
-  const writes: Array<{ path: string; method: string; body: unknown }> = [];
-
-  const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
-    const parsedUrl = new URL(String(url));
-    const path = parsedUrl.pathname;
-    const method = init?.method ?? "GET";
-    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (method !== "GET") writes.push({ path, method, body });
-
-    if (path === "/api/chats/chat-multi" && method === "GET") {
-      return Response.json({
-        chat: wireChat({ agent_id: currentAgentId }),
-        messages: [
-          wireMessage({ id: "m-u1", turn_seq: 1, role: "user", body: "Implement migration", run_id: "run-active-claude" }),
-        ],
-        active_run: wireRun({ id: "run-active-claude", agent_id: agentClaude.id, status: "running", steerable: true }),
-        queued_runs: [],
-        pending_draft_recovery: null,
-      });
-    }
-    if (path === "/api/chats/chat-multi" && method === "PATCH") {
-      currentAgentId = (body as { agent_id: string }).agent_id;
-      return Response.json({ chat: wireChat({ agent_id: currentAgentId }) });
-    }
-    if (path === "/api/chats/chat-multi/messages" && method === "POST") {
-      return Response.json({
-        message: wireMessage({ id: "m-u2", turn_seq: 2, body: (body as { body: string }).body, run_id: "run-queued-codex" }),
-        run: wireRun({ id: "run-queued-codex", agent_id: agentCodex.id, status: "queued", steerable: false }),
-        run_input: null,
-      }, { status: 201 });
-    }
-    if (path.endsWith("/events")) {
-      return Response.json({
-        events: [{ seq: 1, kind: "message", payload: { type: "delta", delta: "Writing SQL migration..." }, created_at: time }],
-        has_more: false,
-        next_after_seq: 1,
-      });
-    }
-    if (path.endsWith("/wakeups")) return Response.json({ wakeups: [] });
-    if (path.endsWith("/suggestions")) return Response.json({ suggestions: [] });
-    if (path === "/api/agents") return Response.json({ agents: [agentClaude, agentCodex] });
-    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeClaude, runtimeCodex] });
-    if (path === "/api/members") return Response.json({ members });
-    return failure("unexpected", 500);
-  });
-
-  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
-  const { client } = setup(
-    <AuthGuard>
-      <WorkspaceGuard slug={workspace.slug}>
-        <ChatDetailPage id="chat-multi" />
-      </WorkspaceGuard>
-    </AuthGuard>,
-    { api, cachedMe: me },
-  );
-
-  // Initially Claude is running and steerable, so steer/queue radio group is offered.
-  expect(await screen.findByText("Writing SQL migration...")).toBeTruthy();
-  expect(screen.getByRole("radio", { name: t("chatBusySteer") })).toBeTruthy();
-
-  // Switch composer agent to Codex Reviewer while Claude's run is still streaming!
-  const switcher = screen.getByTestId("chat-agent-switcher") as HTMLSelectElement;
-  fireEvent.change(switcher, { target: { value: agentCodex.id } });
-
-  // Steer radios disappear because activeRun belongs to Claude Architect, not Codex Reviewer!
-  await waitFor(() => {
-    expect(screen.queryByRole("radio", { name: t("chatBusySteer") })).toBeNull();
-  });
-  expect(
-    screen.getByText(t("chatBusyOtherAgentQueueHint", { activeAgent: "Claude Architect", nextAgent: "Codex Reviewer" })),
-  ).toBeTruthy();
-
-  // Meanwhile, the live streaming card STILL displays Claude Architect's identity!
-  const streamCard = screen.getByText("Writing SQL migration...").closest("article")!;
-  expect(within(streamCard).getByText("Claude Architect")).toBeTruthy();
-
-  // Sending a prompt queues it for Codex Reviewer without target_run_id!
-  const composer = screen.getByLabelText(t("chatComposerLabel"));
-  fireEvent.change(composer, { target: { value: "Review Claude's migration as soon as it finishes" } });
-  click(t("chatSend"));
-
-  await waitFor(() => {
-    expect(writes.some(w => w.path === "/api/chats/chat-multi/messages")).toBe(true);
-  });
-  const sent = writes.find(w => w.path === "/api/chats/chat-multi/messages");
-  expect(sent?.body).toMatchObject({
-    body: "Review Claude's migration as soon as it finishes",
-    busy_action: "queue",
-    agent_id: agentCodex.id,
-  });
-  expect((sent?.body as { target_run_id?: unknown }).target_run_id).toBeUndefined();
-
-  //Realtime chat:changed keeps state consistent.
-  act(() => {
-    applyRealtimeEvents(client, workspace.id, [{
-      type: "chat:changed",
-      workspace_id: workspace.id,
-      actor: null,
-      payload: { id: "chat-multi" },
-    }]);
-  });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.body).toEqual({ body: "Summarize final changes", client_op_id: expect.any(String) });
 });

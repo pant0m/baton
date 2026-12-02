@@ -272,23 +272,27 @@ test("AgentDetailPage renders all 5 bidirectional IM platforms, connects credent
   expect(await screen.findByText("https://baton.test/api/webhooks/im/feishu/tok_initial")).toBeTruthy();
   expect(screen.getByText("invalid_auth: token revoked")).toBeTruthy();
 
-  // Verify all 5 bidirectional IM platform cards are present.
-  for (const key of [
-    "imProviderFeishu",
-    "imProviderWecom",
-    "imProviderDingtalk",
-    "imProviderTelegram",
-    "imProviderSlack",
-  ] as const) {
-    expect(screen.getAllByText(t(key)).length).toBeGreaterThanOrEqual(1);
+  // Connected platforms show as cards; the rest stay folded behind the add menu until needed.
+  for (const provider of ["feishu", "slack"]) {
+    expect(document.querySelector(`[data-im-provider="${provider}"]`)).toBeTruthy();
   }
+  for (const provider of ["wecom", "dingtalk", "telegram"]) {
+    expect(document.querySelector(`[data-im-provider="${provider}"]`)).toBeNull();
+  }
+  fireEvent.click(screen.getByRole("button", { name: t("imChannelAddButton") }));
+  const addMenu = within(screen.getByRole("menu", { name: t("imChannelAddButton") }));
+  expect(addMenu.getAllByRole("menuitem").map(item => item.textContent)).toEqual([
+    t("imProviderWecom"), t("imProviderDingtalk"), t("imProviderTelegram"),
+  ]);
+  fireEvent.keyDown(screen.getByRole("menu", { name: t("imChannelAddButton") }), { key: "Escape" });
 
   // Rotate Feishu inbound webhook token.
   fireEvent.click(screen.getByRole("button", { name: t("imChannelRotateTokenNamed", { provider: t("imProviderFeishu") }) }));
   expect(await screen.findByText("https://baton.test/api/webhooks/im/feishu/tok_rotated")).toBeTruthy();
 
   // Connect Telegram via IMChannelConnectDialog.
-  fireEvent.click(screen.getByRole("button", { name: t("imChannelConnectNamed", { provider: t("imProviderTelegram") }) }));
+  fireEvent.click(screen.getByRole("button", { name: t("imChannelAddButton") }));
+  fireEvent.click(within(screen.getByRole("menu", { name: t("imChannelAddButton") })).getByRole("menuitem", { name: t("imProviderTelegram") }));
   const connectDialog = within(await screen.findByRole("dialog", {
     name: t("imChannelDialogTitle", { provider: t("imProviderTelegram") }),
   }));

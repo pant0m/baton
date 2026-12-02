@@ -584,11 +584,11 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
-		session, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: agent.ID, IssueID: row.IssueID.Bytes})
+		session, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: agent.ID, IssueID: row.IssueID.Bytes, RuntimeID: runtimeID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read agent issue session: %w", err)
 		}
-		if err == nil && session.RuntimeID == runtimeID && session.SessionID != "" {
+		if err == nil && session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
@@ -602,6 +602,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 					IssueID:       issueRow.ID,
 					AfterIssueSeq: session.SyncedIssueSeq,
 					UpToIssueSeq:  upToSeq,
+					RuntimeID:     runtimeID,
 					AgentID:       agent.ID,
 				})
 				if dErr != nil {
@@ -1074,6 +1075,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 			AfterTurnSeq:     session.SyncedTurnSeq,
 			UpToTurnSeq:      run.ChatTurnSeq.Int64,
 			TriggerMessageID: msg.ID,
+			RuntimeID:        run.RuntimeID.Bytes,
 			AgentID:          run.AgentID,
 		})
 		if dErr != nil {

@@ -404,16 +404,10 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 		if chat.ArchivedAt.Valid {
 			return ErrChatArchived
 		}
-		targetAgentID := chat.AgentID
-		if in.AgentID != nil {
-			if *in.AgentID == uuid.Nil {
-				return ErrValidation{Field: "agent_id", Message: "agent_id must be a valid UUID"}
-			}
-			targetAgentID = *in.AgentID
-		} else if principal, fromRun := RunPrincipalFrom(ctx); fromRun && principal.Scope == "chat" && principal.ChatID == chat.ID && principal.AgentID != uuid.Nil {
-			targetAgentID = principal.AgentID
+		if in.AgentID != nil && *in.AgentID != chat.AgentID {
+			return ErrValidation{Field: "agent_id", Message: "chat wakeup must target the chat agent"}
 		}
-		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: targetAgentID})
+		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: chat.AgentID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
 			if in.AgentID != nil && errors.Is(err, pgx.ErrNoRows) {
 				return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
@@ -858,11 +852,15 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			return wakeupFireEffect{}, fmt.Errorf("lock wakeup chat: %w", err)
 		}
 		audience := chatAudience(chat)
-		if chat.ArchivedAt.Valid {
+		if chat.ArchivedAt.Valid || w.AgentID != chat.AgentID {
+			reason := "target chat is archived"
+			if w.AgentID != chat.AgentID {
+				reason = "target agent no longer owns the chat"
+			}
 			failed, markErr := q.MarkWakeupFailed(ctx, db.MarkWakeupFailedParams{
 				WorkspaceID:   w.WorkspaceID,
 				ID:            w.ID,
-				FailureReason: "target chat is archived",
+				FailureReason: reason,
 				UpdatedAt:     now,
 			})
 			if markErr != nil {

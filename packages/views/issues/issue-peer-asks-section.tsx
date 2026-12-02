@@ -211,6 +211,8 @@ export function IssuePeerAsksSection({
   const peerAsksQuery = useIssuePeerAsks(api, wsId, issueId);
 
   const asks = peerAsksQuery.data?.peer_asks ?? [];
+  if (!peerAsksQuery.isError && asks.length === 0) return null;
+
   const pendingCount = asks.filter(item => item.status === "pending").length;
 
   return (
@@ -242,11 +244,7 @@ export function IssuePeerAsksSection({
             />
           ))}
         </ul>
-      ) : (
-        peerAsksQuery.isSuccess && (
-          <p className="text-caption text-muted">{t("peerAsksEmpty")}</p>
-        )
-      )}
+      ) : null}
     </section>
   );
 }

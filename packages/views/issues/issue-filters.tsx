@@ -108,12 +108,12 @@ export function IssueFilters({
       </Select>}</Field></div>
       <div className={selectBox}><Field label={t("createdWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("createdWindowFilterLabel")} value={filters.createdWindow ?? ""}
         onChange={event => onChange({ ...filters, createdWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
-        <option value="">{t("dateWindowAny")}</option>
+        <option value="">{t("createdWindowAny")}</option>
         {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
       </Select>}</Field></div>
       <div className={selectBox}><Field label={t("updatedWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("updatedWindowFilterLabel")} value={filters.updatedWindow ?? ""}
         onChange={event => onChange({ ...filters, updatedWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
-        <option value="">{t("dateWindowAny")}</option>
+        <option value="">{t("updatedWindowAny")}</option>
         {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
       </Select>}</Field></div>
       <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}

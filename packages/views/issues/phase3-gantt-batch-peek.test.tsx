@@ -709,8 +709,9 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
     { api, cachedMe: me, navigation: { pathname: `/${workspace.slug}/chats/chat-1` } },
   );
 
+  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("wakeupScheduleButton") }));
   const banner = await screen.findByRole("region", { name: t("chatWakeupsBannerLabel") });
-  fireEvent.click(within(banner).getByRole("button", { name: t("wakeupScheduleButton") }));
   fill(t("wakeupPromptLabel"), "Ping on build completion");
   fireEvent.click(within(banner).getByRole("button", { name: t("wakeupSubmit") }));
   await within(banner).findByText("Ping on build completion");

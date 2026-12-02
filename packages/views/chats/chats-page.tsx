@@ -5,7 +5,7 @@ import {
   type Agent, type Chat, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, Checkbox, EmptyState, Input, SearchIcon, SegmentedControl, SpeechIcon, StatusDot,
+  Avatar, Badge, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
 } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
@@ -16,8 +16,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
-import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
-import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
+import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
 
@@ -95,7 +94,7 @@ function QuickNewChatPopover({
     <div
       role="dialog"
       aria-label={t("chatQuickPickerLabel")}
-      className="absolute top-full right-0 z-40 mt-1.5 w-72 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover)"
+      className="absolute top-full right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover)"
     >
       <div className="border-b border-divider p-2">
         <div className="relative">
@@ -132,7 +131,6 @@ function QuickNewChatPopover({
           <ul className="grid gap-0.5">
             {matchingAgents.map(agent => {
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
-              const runtime = agent.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
               const dotTone = executor.runtimeOnline === true
                 ? "online"
                 : executor.runtimeOnline === false
@@ -160,7 +158,6 @@ function QuickNewChatPopover({
                     <span className="min-w-0 flex-1 truncate text-control font-medium text-ink">
                       {agent.name}
                     </span>
-                    {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
                     {isStarting && (
                       <span aria-hidden="true" className="text-caption text-muted">…</span>
                     )}
@@ -201,6 +198,7 @@ function ChatList({ selected }: { selected: boolean }) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [visibility, setVisibility] = useState<ChatVisibilityFilter>("all");
   const [search, setSearch] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -235,20 +233,22 @@ function ChatList({ selected }: { selected: boolean }) {
         ${selected ? "max-md:hidden" : ""}`}
     >
       <h2 id={headingId} className="sr-only">{t("chatListLabel")}</h2>
-      <header className="grid shrink-0 gap-3 border-b border-divider p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="grid min-w-0 gap-0.5">
-            <h1 className="text-heading font-semibold tracking-tight">{t("chatsTitle")}</h1>
-            <p className="text-caption text-muted">{t("chatsIntro")}</p>
-          </div>
+      <header className="flex h-12 shrink-0 items-center border-b border-divider px-3">
+        <div className="flex w-full items-center gap-1">
+          <h1 className="mr-auto text-body font-semibold tracking-tight">{t("chatsTitle")}</h1>
+          <Button variant="ghost" aria-label={t("chatFilters")} aria-expanded={filtersOpen}
+            className="relative size-7 min-h-0! p-0!" onClick={() => setFiltersOpen(open => !open)}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="M2 4h12M4 8h8M6 12h4" /></svg>
+            {(query || visibility !== "all" || includeArchived) && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-action" />}
+          </Button>
           <div ref={pickerAnchorRef} className="relative shrink-0">
             <Button
-              className="shrink-0"
+              variant="ghost" aria-label={t("chatNew")} className="size-7 min-h-0! p-0!"
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
               onClick={() => setPickerOpen(open => !open)}
             >
-              {t("chatNew")}
+              <PlusIcon />
             </Button>
             {pickerOpen && (
               <QuickNewChatPopover
@@ -266,6 +266,8 @@ function ChatList({ selected }: { selected: boolean }) {
             )}
           </div>
         </div>
+      </header>
+      {filtersOpen && <div className="grid gap-2 border-b border-divider px-3 py-2">
         <div className="relative">
           <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
             <SearchIcon />
@@ -297,7 +299,7 @@ function ChatList({ selected }: { selected: boolean }) {
           />
           <span>{t("chatShowArchived")}</span>
         </label>
-      </header>
+        </div>}
 
       <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-2">
         <LoadFeedback
@@ -322,14 +324,13 @@ function ChatList({ selected }: { selected: boolean }) {
               const current = pathname === href;
               const agent = findById(agents, chat.agentId);
               const displayAgentName = agentName(chat.agentId, agents);
-              const runtime = agent?.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
               const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
               return (
                 <li
                   key={chat.id}
-                  className={`relative flex min-w-0 items-start gap-2.5 rounded-control px-3 py-2.5 transition-colors
-                    ${current ? "bg-info-surface ring-1 ring-inset ring-action/20" : "hover:bg-canvas"}`}
+                  className={`relative flex min-w-0 items-center gap-2.5 rounded-control px-3 py-2 transition-colors
+                    ${current ? "bg-surface-subtle" : "hover:bg-canvas"}`}
                 >
                   <Avatar name={displayAgentName} kind="agent" size="sm" className="mt-0.5"
                     avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
@@ -344,19 +345,14 @@ function ChatList({ selected }: { selected: boolean }) {
                       >
                         {chat.title.trim() || displayAgentName}
                       </NavigationLink>
+                      <span className="shrink-0 text-caption text-muted"><IssueTime value={chat.updatedAt} /></span>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-2 text-caption text-muted">
+                      <span className="truncate">{displayAgentName}</span>
                       {chat.visibility === "workspace" && (
                         <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
                       )}
                       {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
-                    </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted">
-                      <span className="truncate">{displayAgentName}</span>
-                      {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
-                      {executor.runtimeOnline !== null && <RuntimeStatus online={executor.runtimeOnline} />}
-                      <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-caption">
-                        <span className="sr-only">{t("chatUpdatedAt")}</span>
-                        <IssueTime value={chat.updatedAt} />
-                      </span>
                     </div>
                   </div>
                 </li>
@@ -401,52 +397,6 @@ export function ChatsWorkbench({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * The chat list route's main pane: nothing is selected yet. With active agents it doubles as a launchpad that
- * starts a chat in one click; otherwise it stays a calm empty state.
- */
 export function ChatsPage() {
-  const workspace = useWorkspace();
-  const { push } = useNavigation();
-  const { agents, runtimes, members, executorContext } = useChatExecutorData();
-  const startable = orderStartableAgents(agents);
-
-  if (startable.length === 0) {
-    return (
-      <div className="grid flex-1 place-items-center p-6">
-        <EmptyState
-          icon={<SpeechIcon />}
-          title={t("chatsTitle")}
-          description={t("chatSelectPrompt")}
-          className="w-full max-w-md"
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <section className="mx-auto grid w-full max-w-3xl content-start gap-5 px-4 py-8 md:px-6 md:py-12">
-        <div className="grid justify-items-start gap-3">
-          <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-panel border border-divider bg-surface text-muted shadow-(--shadow-card)">
-            <SpeechIcon />
-          </span>
-          <div className="grid gap-1">
-            <h2 className="text-title font-semibold tracking-tight">{t("chatsTitle")}</h2>
-            <p className="max-w-prose text-muted">{t("chatSelectPrompt")}</p>
-          </div>
-        </div>
-        <div className="grid gap-2.5">
-          <p className="text-caption font-medium text-muted">{t("chatLaunchpadAgentsLabel")}</p>
-          <ChatAgentStartCards
-            agents={startable}
-            runtimes={runtimes}
-            members={members}
-            executorContext={executorContext}
-            onCreated={chat => push(paths.chat(workspace.slug, chat.id))}
-          />
-        </div>
-      </section>
-    </div>
-  );
+  return <p className="grid flex-1 place-items-center p-6 text-control text-muted">{t("chatSelectPrompt")}</p>;
 }

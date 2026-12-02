@@ -404,15 +404,16 @@ func (q *Queries) ListIssueComments(ctx context.Context, arg ListIssueCommentsPa
 
 const listIssueDeltaCommentsInternal = `-- name: ListIssueDeltaCommentsInternal :many
 SELECT recent.id, recent.workspace_id, recent.issue_id, recent.root_id, recent.reply_to_id, recent.author_type, recent.author_id, recent.body, recent.is_note, recent.mentions, recent.revision, recent.deleted_at, recent.created_at, recent.updated_at, recent.client_op_id, recent.author_squad_id, recent.author_is_guest, recent.source_run_id, recent.resolved_at, recent.resolved_by, recent.issue_seq FROM (
-    SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id, author_squad_id, author_is_guest, source_run_id, resolved_at, resolved_by, issue_seq FROM comments
-    WHERE workspace_id = $1
-        AND issue_id = $2
+    SELECT c.id, c.workspace_id, c.issue_id, c.root_id, c.reply_to_id, c.author_type, c.author_id, c.body, c.is_note, c.mentions, c.revision, c.deleted_at, c.created_at, c.updated_at, c.client_op_id, c.author_squad_id, c.author_is_guest, c.source_run_id, c.resolved_at, c.resolved_by, c.issue_seq FROM comments c
+    LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = c.source_run_id
+    WHERE c.workspace_id = $1
+        AND c.issue_id = $2
         AND deleted_at IS NULL
         AND NOT is_note
         AND issue_seq > $3
         AND issue_seq <= $4
-        AND NOT (author_type = 'agent' AND author_id = $5)
-    ORDER BY issue_seq DESC, id DESC LIMIT 30
+        AND (r.id IS NULL OR r.agent_id <> $5 OR r.runtime_id IS DISTINCT FROM $6::uuid)
+    ORDER BY issue_seq DESC, c.id DESC LIMIT 30
 ) recent
 ORDER BY issue_seq ASC, id ASC
 `
@@ -423,6 +424,7 @@ type ListIssueDeltaCommentsInternalParams struct {
 	AfterIssueSeq int64     `json:"after_issue_seq"`
 	UpToIssueSeq  int64     `json:"up_to_issue_seq"`
 	AgentID       uuid.UUID `json:"agent_id"`
+	RuntimeID     uuid.UUID `json:"runtime_id"`
 }
 
 func (q *Queries) ListIssueDeltaCommentsInternal(ctx context.Context, arg ListIssueDeltaCommentsInternalParams) ([]Comment, error) {
@@ -432,6 +434,7 @@ func (q *Queries) ListIssueDeltaCommentsInternal(ctx context.Context, arg ListIs
 		arg.AfterIssueSeq,
 		arg.UpToIssueSeq,
 		arg.AgentID,
+		arg.RuntimeID,
 	)
 	if err != nil {
 		return nil, err

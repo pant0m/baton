@@ -119,7 +119,7 @@ test("peer ask schemas and v1.1 run trigger/input kinds parse wire payloads and 
   expect(RunInputKindSchema.parse("peer_reply")).toBe("peer_reply");
 });
 
-test("peer ask query, reply & cancel mutations, realtime sync, and multi-agent chat mutations wire cleanly", async () => {
+test("peer ask query, reply & cancel mutations, realtime sync, and chat mutations wire cleanly", async () => {
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = String(input);
@@ -162,7 +162,7 @@ test("peer ask query, reply & cancel mutations, realtime sync, and multi-agent c
           id: "chat-9",
           workspace_id: ws,
           owner_user_id: "user-1",
-          agent_id: (body as { agent_id: string }).agent_id,
+          agent_id: "agent-claude",
           title: "Architecture Chat",
           created_at: now,
           updated_at: later,
@@ -245,7 +245,7 @@ test("peer ask query, reply & cancel mutations, realtime sync, and multi-agent c
   }]);
   expect(client.getQueryState(workKeys.issuePeerAsks(ws, issueId))?.isInvalidated).toBe(true);
 
-  // Multi-agent chat updateChat and sendChatMessage serialize agent_id and update/invalidate chat caches.
+  // Updating the title and queueing a message preserve the assigned agent and refresh chat caches.
   client.setQueryData(workKeys.chat(ws, "chat-9"), {
     chat: {
       id: "chat-9",
@@ -269,20 +269,19 @@ test("peer ask query, reply & cancel mutations, realtime sync, and multi-agent c
   });
   client.setQueryData(workKeys.chats(ws), { chats: [], nextCursor: null });
 
-  await useUpdateChat(api, ws).mutateAsync({ id: "chat-9", input: { agentId: "agent-codex" } });
+  await useUpdateChat(api, ws).mutateAsync({ id: "chat-9", input: { title: "Architecture review" } });
   expect(calls.find(call => call.url.endsWith("/api/chats/chat-9") && call.method === "PATCH")?.body).toEqual({
-    agent_id: "agent-codex",
+    title: "Architecture review",
   });
   expect(client.getQueryState(workKeys.chat(ws, "chat-9"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.chats(ws))?.isInvalidated).toBe(true);
 
   await useSendChatMessage(api, ws).mutateAsync({
     id: "chat-9",
-    input: { body: "Review the diff", agentId: "agent-codex", busy_action: "queue" },
+    input: { body: "Review the diff", busy_action: "queue" },
   });
   expect(calls.find(call => call.url.endsWith("/api/chats/chat-9/messages") && call.method === "POST")?.body).toEqual({
     body: "Review the diff",
-    agent_id: "agent-codex",
     busy_action: "queue",
   });
 });

@@ -312,6 +312,28 @@ func (q *Queries) DeleteAgentIssueSession(ctx context.Context, arg DeleteAgentIs
 	return err
 }
 
+const deleteAgentIssueSessionForRuntime = `-- name: DeleteAgentIssueSessionForRuntime :exec
+DELETE FROM agent_issue_sessions
+WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3 AND runtime_id = $4
+`
+
+type DeleteAgentIssueSessionForRuntimeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) DeleteAgentIssueSessionForRuntime(ctx context.Context, arg DeleteAgentIssueSessionForRuntimeParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentIssueSessionForRuntime,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.IssueID,
+		arg.RuntimeID,
+	)
+	return err
+}
+
 const deleteChatRunTokens = `-- name: DeleteChatRunTokens :exec
 DELETE FROM run_tokens WHERE workspace_id = $1 AND chat_id = $2
 `
@@ -715,17 +737,23 @@ func (q *Queries) FindActiveRunTokenInternal(ctx context.Context, arg FindActive
 }
 
 const getAgentIssueSession = `-- name: GetAgentIssueSession :one
-SELECT workspace_id, agent_id, issue_id, runtime_id, session_id, updated_at, synced_issue_seq, synced_status_key, synced_description_sha FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3
+SELECT workspace_id, agent_id, issue_id, runtime_id, session_id, updated_at, synced_issue_seq, synced_status_key, synced_description_sha FROM agent_issue_sessions WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3 AND runtime_id = $4
 `
 
 type GetAgentIssueSessionParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
 	IssueID     uuid.UUID `json:"issue_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
 }
 
 func (q *Queries) GetAgentIssueSession(ctx context.Context, arg GetAgentIssueSessionParams) (AgentIssueSession, error) {
-	row := q.db.QueryRow(ctx, getAgentIssueSession, arg.WorkspaceID, arg.AgentID, arg.IssueID)
+	row := q.db.QueryRow(ctx, getAgentIssueSession,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.IssueID,
+		arg.RuntimeID,
+	)
 	var i AgentIssueSession
 	err := row.Scan(
 		&i.WorkspaceID,
@@ -3447,12 +3475,10 @@ VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9
 )
-ON CONFLICT (agent_id, issue_id) DO UPDATE SET
-    runtime_id = excluded.runtime_id,
+ON CONFLICT (agent_id, issue_id, runtime_id) DO UPDATE SET
     session_id = excluded.session_id,
     synced_issue_seq = CASE
-        WHEN agent_issue_sessions.runtime_id = excluded.runtime_id
-         AND agent_issue_sessions.session_id = excluded.session_id
+        WHEN agent_issue_sessions.session_id = excluded.session_id
         THEN GREATEST(agent_issue_sessions.synced_issue_seq, excluded.synced_issue_seq)
         ELSE excluded.synced_issue_seq
     END,

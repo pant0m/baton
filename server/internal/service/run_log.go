@@ -273,8 +273,8 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 		var syncedIssueSeq int64
 		var syncedStatusKey, syncedDescSHA string
 		if existing, getErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
-			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
-		}); getErr == nil && existing.RuntimeID == req.RuntimeID && existing.SessionID == req.SessionID {
+			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes, RuntimeID: req.RuntimeID,
+		}); getErr == nil && existing.SessionID == req.SessionID {
 			syncedIssueSeq = existing.SyncedIssueSeq
 			syncedStatusKey = existing.SyncedStatusKey
 			syncedDescSHA = existing.SyncedDescriptionSha
