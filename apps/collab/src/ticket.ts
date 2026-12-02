@@ -26,6 +26,7 @@ export function verify(token: string, name: string, secret: string): Ticket {
     !uuid.test(t.doc) ||
     !uuid.test(t.epoch) ||
     !uuid.test(t.id) ||
+    t.id === "00000000-0000-0000-0000-000000000000" ||
     t.type !== "member"
   )
     reject("rejected");

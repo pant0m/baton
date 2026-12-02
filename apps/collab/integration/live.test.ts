@@ -395,6 +395,24 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       (await apiCall("GET", "/api/docs/" + id + "/revisions/2")).content,
     ).toBe("typing first\n\nsecond\n\nlast");
   });
+  test("run without a triggering member updates an idle live viewer", async () => {
+    const id = await create(),
+      viewer = await connect(id);
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "automation" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() => markdown(viewer.document).endsWith("automation"));
+  });
   test("block authors and contributors match separate writers", async () => {
     const id = await create(),
       a = await connect(id),
@@ -731,8 +749,8 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   test("removed member loses presence and access", async () => {
     const id = await create(),
-      a = await connect(id, other);
-    const owner = await connect(id);
+      owner = await connect(id);
+    const a = await connect(id, other);
     text(a, 0).insert(0, "before removal ");
     await eventually(() =>
       markdown(owner.document).startsWith("before removal "),
@@ -749,6 +767,22 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       204,
     );
     await eventually(() => reason === "rejected");
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "agent after removal" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() =>
+      markdown(owner.document).endsWith("agent after removal"),
+    );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       markdown(owner.document),
     );

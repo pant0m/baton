@@ -118,6 +118,8 @@ async function recheckSlots(workspace?: string | null, doc?: string | null) {
       .map(async (slot) => {
         try {
           await checkAccess(slot);
+          const viewer = slot.ticket!;
+          lives.get(viewer.doc + "/" + viewer.epoch)?.useViewer(viewer.id);
         } catch (error) {
           closeDenied(slot, error);
         }

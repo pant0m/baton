@@ -42,6 +42,15 @@ func TestLiveDocumentProcesses(t *testing.T) {
 	}
 	uri.Path = "/" + f.server.Pool.Config().ConnConfig.Database
 	reset := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/agent-trigger" {
+			_, err := f.server.Pool.Exec(r.Context(), "UPDATE runs SET triggered_by_type='agent', triggered_by_id=agent_id WHERE workspace_id=$1 AND id=$2", f.ws, f.bundle.Run.ID)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		_, e := f.server.Pool.Exec(r.Context(), "UPDATE doc_collab_states SET state=NULL WHERE workspace_id=$1 AND doc_id=$2", f.ws, r.URL.Query().Get("id"))
 		if e != nil {
 			http.Error(w, e.Error(), 500)
@@ -60,6 +69,7 @@ func TestLiveDocumentProcesses(t *testing.T) {
 	}
 	defer func() { goServer.Process.Kill(); goServer.Wait() }()
 	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "integration/live.test.ts", "--reporter=verbose", "--testTimeout=15000")
+
 	cmd.Dir = filepath.Join("..", "..", "..", "apps", "collab")
 	cmd.Env = append(append(os.Environ(), shared...), "LIVE_RESET="+reset.URL, "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
 	output, err := cmd.CombinedOutput()

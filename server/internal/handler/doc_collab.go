@@ -109,7 +109,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := uuid.Parse(r.Header.Get("X-Member-ID"))
-	if err != nil {
+	if err != nil || user == uuid.Nil {
 		http.Error(w, "member required", 400)
 		return
 	}
@@ -181,11 +181,11 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id, epoc
 	if epoch != uuid.Nil {
 		query.Set("epoch", epoch.String())
 	}
-	if viewer, ok := service.ViewerFromContext(ctx); ok {
+	if viewer, ok := service.ViewerFromContext(ctx); ok && viewer.UserID != uuid.Nil {
 		query.Set("viewer", viewer.UserID.String())
-	} else if run, ok := service.RunPrincipalFrom(ctx); ok {
+	} else if run, ok := service.RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
 		query.Set("viewer", run.TriggerUserID.String())
-	} else if member, e := service.ActorFromContext(ctx); e == nil && member.Type == service.ActorMember {
+	} else if member, e := service.ActorFromContext(ctx); e == nil && member.Type == service.ActorMember && member.ID != uuid.Nil {
 		query.Set("viewer", member.ID.String())
 	}
 	if actor.Type == service.ActorAgent {
