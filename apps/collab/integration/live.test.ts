@@ -160,6 +160,35 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   afterAll(async () => {
     await stop("SIGTERM");
   });
+  test("first join keeps BOM and UTF-8 author ranges", async () => {
+    const id = await create("\uFEFF甲\n\n乙"),
+      b = await connect(id, other);
+    expect(markdown(b.document)).toBe("\uFEFF甲\n\n乙");
+    text(b, 1).insert(0, "B");
+    await eventually(() => b.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("\uFEFF甲\n\nB乙");
+    expect(d.block_authors[0]).toMatchObject({ start: 0, end: 8 });
+    expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1]).toMatchObject({
+      start: 8,
+      end: 12,
+      id: process.env.LIVE_OTHER_ID,
+    });
+  });
+  test("rewriting the first block to match the second keeps the actual writer", async () => {
+    const id = await create("foo\n\nbar"),
+      a = await connect(id, other);
+    a.document.transact(() => {
+      text(a, 0).delete(0, 3);
+      text(a, 0).insert(0, "bar");
+    });
+    await eventually(() => a.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("bar\n\nbar");
+    expect(d.block_authors[0].id).toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1].id).not.toBe(process.env.LIVE_OTHER_ID);
+  });
   test("NUL input is refused before relay and cannot delay member removal", async () => {
     const project = await apiCall(
       "POST",
