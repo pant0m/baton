@@ -186,7 +186,7 @@ export function ReviewDiffPanel({
   issueId,
   reviewId,
   canComment,
-  showLocalMerge = true,
+  showLocalMerge = false,
   isPendingReview,
   currentUserId,
   canAdmin,

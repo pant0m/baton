@@ -545,7 +545,15 @@ export function IssueReviewPanel({
                 <ReviewDiffPanel
                   issueId={issue.id}
                   reviewId={r.id}
-                  showLocalMerge={r.id !== approvedMergeRound?.id && !r.waitingForMerge && !roundPrUrl(r)}
+                  showLocalMerge={
+                    r.state === "approved" &&
+                    !r.invalidatedAt &&
+                    !cancelled &&
+                    !usesPR &&
+                    r.id !== approvedMergeRound?.id &&
+                    !r.waitingForMerge &&
+                    !roundPrUrl(r)
+                  }
                   canComment={false}
                   isPendingReview={false}
                   currentUserId={me.user.id}
