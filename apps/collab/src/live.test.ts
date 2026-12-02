@@ -64,7 +64,7 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       id: crypto.randomUUID(),
       name: "A",
       avatar: "",
-      exp: 100,
+      exp: Date.now() / 1000 + 300,
     };
     const other = { ...ticket, id: crypto.randomUUID(), name: "B" };
     const notify = vi.fn();
@@ -81,14 +81,19 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       notify,
     );
     for (const [index, author] of [ticket, other].entries()) {
-      const block = doc.getXmlFragment("body").get(index) as Y.XmlElement;
-      doc.transact(
-        () => (block.get(0) as Y.XmlText).insert(0, author.name + " "),
-        {
-          source: "connection",
-          connection: { context: { ticket: author } },
-        },
+      const peer = new Y.Doc();
+      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+      const vector = Y.encodeStateVector(doc);
+      const block = peer.getXmlFragment("body").get(index) as Y.XmlElement;
+      (block.get(0) as Y.XmlText).insert(0, author.name + " ");
+      live.acceptUpdate(
+        Y.encodeStateAsUpdate(peer, vector),
+        { context: { ticket: author } } as Parameters<
+          (typeof live)["acceptUpdate"]
+        >[1],
+        () => {},
       );
+      peer.destroy();
     }
     const reader = crypto.randomUUID();
     live.useViewer(reader);
@@ -147,7 +152,7 @@ test("oversize reconciliation retains the draft and skips the same rejected head
       type: "member",
       name: "A",
       avatar: "",
-      exp: 100,
+      exp: Date.now() / 1000 + 300,
     };
     const snapshot = {
       revision: 1,
@@ -190,3 +195,78 @@ test("oversize reconciliation retains the draft and skips the same rejected head
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test.each([200 * 1024, (2 << 20) - 64])(
+  "journal latency at %i Markdown bytes",
+  async (size) => {
+    const directory = mkdtempSync(join(tmpdir(), "baton-latency-"));
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.resetModules();
+    const { Live } = await import("./live");
+    const { createHmac } = await import("node:crypto");
+    const doc = new Y.Doc(),
+      peer = new Y.Doc();
+    const t: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      id: crypto.randomUUID(),
+      type: "member",
+      name: "Editor",
+      avatar: "",
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    const payload = Buffer.from(JSON.stringify(t)).toString("base64url");
+    t.token =
+      payload +
+      "." +
+      createHmac("sha256", "benchmark-secret")
+        .update(payload)
+        .digest("base64url");
+    try {
+      const live = new Live(doc, t, {
+        epoch: t.epoch,
+        state: null,
+        revision: 1,
+        state_revision: 0,
+        content: "a".repeat(size),
+      });
+      const samples: number[] = [];
+      const append = live["journalInput"].bind(live);
+      live["journalInput"] = (update, ticket) => {
+        const start = performance.now();
+        append(update, ticket);
+        samples.push(performance.now() - start);
+      };
+      Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+      const block = peer.getXmlFragment("body").get(0) as Y.XmlElement;
+      const text = block.get(0) as Y.XmlText;
+      for (let i = 0; i < 48; i++) {
+        const vector = Y.encodeStateVector(peer);
+        text.insert(0, "x");
+        live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
+          context: { ticket: t },
+        } as Parameters<typeof live.acceptUpdate>[1], () => {});
+      }
+      const cold = samples[0]!;
+      samples.sort((a, b) => a - b);
+      console.log(
+        "journal latency (ms)",
+        JSON.stringify({
+          size,
+          n: samples.length,
+          cold,
+          median: (samples[23]! + samples[24]!) / 2,
+          p95: samples[45],
+        }),
+      );
+      expect(markdown(doc)).toHaveLength(size + 48);
+    } finally {
+      doc.destroy();
+      peer.destroy();
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

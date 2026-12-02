@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -158,6 +159,34 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   afterAll(async () => {
     await stop("SIGTERM");
+  });
+  test("journal write failure refuses input before another provider sees it", async () => {
+    const dir = process.env.BATON_COLLAB_STATE_DIR!;
+    const id = await create("hello"),
+      a = await connect(id),
+      b = await connect(id, other);
+    let reason = "",
+      leaked = false;
+    a.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    b.document.on("update", () => {
+      leaked ||= markdown(b.document) !== "hello";
+    });
+    try {
+      chmodSync(dir, 0o500);
+      text(a, 0).insert(0, "X");
+      await eventually(() => !!reason || leaked);
+      expect(reason).toBe("rejected");
+      expect(leaked).toBe(false);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    drop(a);
+    drop(b);
+    await stop("SIGKILL");
+    await start();
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe("hello");
   });
   test("sidecar refuses a short shared secret at startup", async () => {
     const child = spawn(process.execPath, ["dist/collab.cjs"], {

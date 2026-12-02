@@ -1,4 +1,9 @@
 import {
+  appendFileSync,
+  openSync,
+  closeSync,
+  fsyncSync,
+  truncateSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -8,7 +13,7 @@ import {
   writeFileSync,
   existsSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
 import { anchors } from "@baton/editor";
@@ -25,6 +30,7 @@ export type Snapshot = {
 };
 type Change = { actor: Actor; order: number };
 type Journal = {
+  proofs?: Record<string, { token?: string; acceptedAt: number }>;
   limitHead?: { epoch: string; revision: number };
   base: string;
   revision: number;
@@ -38,6 +44,14 @@ const directory = process.env.BATON_COLLAB_STATE_DIR || ".baton-collab";
 const maxMarkdownBytes = 2 << 20;
 const maxStateBytes = 8 << 20;
 const maxCheckpointBytes = 32 << 20;
+function syncDirectory(path: string) {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
 function checkRejectedHead(log: Journal, snapshot: Snapshot) {
   if (
     log.limitHead?.epoch === snapshot.epoch &&
@@ -45,9 +59,75 @@ function checkRejectedHead(log: Journal, snapshot: Snapshot) {
   )
     reject("document_limit", 4429);
 }
+function recordWriters(
+  fragment: Y.XmlFragment,
+  events: Y.YEvent<Y.AbstractType<unknown>>[],
+  writers: Map<Y.XmlElement | Y.XmlText | Y.XmlHook, Change>,
+  change: Change,
+) {
+  for (const event of events) {
+    if (event.target === fragment) {
+      for (const item of event.changes.added)
+        for (const node of item.content.getContent()) {
+          if (node instanceof Y.XmlElement || node instanceof Y.XmlText)
+            writers.set(node, change);
+        }
+    } else {
+      const index = event.path[0];
+      if (typeof index === "number") writers.set(fragment.get(index), change);
+    }
+  }
+}
 function readJournal(path: string): Journal {
   if (statSync(path).size > maxCheckpointBytes) reject("document_limit", 4429);
-  return JSON.parse(readFileSync(path, "utf8"));
+  const raw = readFileSync(path, "utf8");
+  const [header, ...rows] = raw.split("\n");
+  const log: Journal = JSON.parse(header!);
+  if (!rows.length) return log; // previous single-image format
+  const tail = rows.pop()!;
+  if (tail)
+    truncateSync(path, Buffer.byteLength(raw) - Buffer.byteLength(tail));
+  if (!rows.length) return log;
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, Buffer.from(log.state, "base64"));
+    const fragment = doc.getXmlFragment("body");
+    const writers = new Map<Y.XmlElement | Y.XmlText | Y.XmlHook, Change>();
+    let order = 0;
+    for (const [key, actor] of Object.entries(log.writers)) {
+      const prior = log.order?.[Number(key)] ?? 0;
+      order = Math.max(order, prior);
+      writers.set(fragment.get(Number(key)), { actor, order: prior });
+    }
+    fragment.observeDeep((events, txn) =>
+      recordWriters(fragment, events, writers, txn.origin),
+    );
+    for (const line of rows) {
+      const { ticket, update, acceptedAt } = JSON.parse(line);
+      const actor = { type: ticket.type, id: ticket.id };
+      log.ticket = ticket;
+      log.contributors = log.contributors.filter((c) => c.id !== actor.id);
+      log.contributors.push(actor);
+      (log.proofs ??= {})[actor.id] = { token: ticket.token, acceptedAt };
+      Y.applyUpdate(doc, Buffer.from(update, "base64"), {
+        actor,
+        order: ++order,
+      });
+    }
+    log.writers = {};
+    log.order = {};
+    fragment.toArray().forEach((node, i) => {
+      const writer = writers.get(node);
+      if (writer) {
+        log.writers[i] = writer.actor;
+        log.order![i] = writer.order;
+      }
+    });
+    log.state = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
+    return log;
+  } finally {
+    doc.destroy();
+  }
 }
 function journalFiles(prefix = "") {
   if (!existsSync(directory)) return [];
@@ -152,10 +232,12 @@ export class Live {
   useViewer(id: string) {
     this.viewer = id;
   }
+  private proofs: NonNullable<Journal["proofs"]> = {};
   private viewer: string;
   private readonly fragment;
   private readonly path;
   private obsoletePaths: string[] = [];
+  private repairLength?: number;
   private retired = false;
   async retire() {
     this.retired = true;
@@ -190,7 +272,8 @@ export class Live {
     this.revision = snapshot.revision;
     this.base = snapshot.content;
     this.needsSnapshot = snapshot.state_revision !== snapshot.revision;
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (mkdirSync(directory, { recursive: true, mode: 0o700 }))
+      syncDirectory(dirname(directory));
     const recoverJournal = (
       log: Journal,
       path: string,
@@ -208,6 +291,7 @@ export class Live {
     };
     if (existsSync(this.path)) {
       const log = readJournal(this.path);
+      Object.assign(this.proofs, log.proofs);
       checkRejectedHead(log, snapshot);
       let base = log.base;
       if (snapshot.state) {
@@ -250,6 +334,7 @@ export class Live {
       const oldPath = join(directory, file);
       if (oldPath === this.path) continue;
       const log = readJournal(oldPath);
+      Object.assign(this.proofs, log.proofs);
       checkRejectedHead(log, snapshot);
       const old = new Y.Doc();
       Y.applyUpdate(old, Buffer.from(log.state, "base64"));
@@ -296,20 +381,7 @@ export class Live {
       this.ticket = t;
       this.contributors.delete(t.id);
       this.contributors.set(t.id, change);
-      for (const event of events) {
-        if (event.target === this.fragment) {
-          for (const item of event.changes.added)
-            for (const node of item.content.getContent()) {
-              if (node instanceof Y.XmlElement || node instanceof Y.XmlText)
-                this.writers.set(node, change);
-            }
-        } else {
-          const index = event.path[0];
-          if (typeof index === "number")
-            this.writers.set(this.fragment.get(index), change);
-        }
-      }
-      this.checkpoint();
+      recordWriters(this.fragment, events, this.writers, change);
     });
   }
   // A batch keeps its permission to finish before a workspace access change,
@@ -354,18 +426,70 @@ export class Live {
     const candidate = new Y.Doc();
     try {
       Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
+      let changed = false;
+      candidate.once("update", () => {
+        changed = true;
+      });
       Y.applyUpdate(candidate, update);
+      // The protocol would otherwise retain unresolved dependencies outside
+      // the admitted image and apply them on a later connection's update.
+      if (candidate.store.pendingStructs || candidate.store.pendingDs)
+        reject("rejected");
+      if (!changed) return false;
       this.checkSize(candidate, this.base, connection.context.ticket);
 
+      const ticket: Ticket = connection.context.ticket;
+      this.journalInput(update, ticket);
+      this.needsSnapshot = true;
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
       Y.applyUpdate(this.doc, update, { source: "connection", connection });
-      if (version === this.version) return false;
+      if (version === this.version) {
+        const actor = { id: ticket.id, type: ticket.type };
+        this.contributors.set(actor.id, { actor, order: ++this.version });
+      }
       this.savedAdmissions.add(release);
       return true;
     } finally {
       candidate.destroy();
     }
+  }
+  private journalInput(update: Uint8Array, ticket: Ticket) {
+    const acceptedAt = Date.now();
+    if (acceptedAt >= ticket.exp * 1000) reject("ticket_expired", 4401);
+    const entry =
+      JSON.stringify({
+        ticket,
+        acceptedAt,
+        update: Buffer.from(update).toString("base64"),
+      }) + "\n";
+    try {
+      if (this.repairLength !== undefined) {
+        truncateSync(this.path, this.repairLength);
+        this.repairLength = undefined;
+      }
+      if (
+        !existsSync(this.path) ||
+        statSync(this.path).size + Buffer.byteLength(entry) > maxCheckpointBytes
+      )
+        this.checkpoint();
+      const previous = statSync(this.path).size;
+      if (previous + Buffer.byteLength(entry) > maxCheckpointBytes)
+        reject("document_limit", 4429);
+      try {
+        appendFileSync(this.path, entry, { flush: true });
+      } catch (error) {
+        this.repairLength = previous;
+        truncateSync(this.path, previous);
+        this.repairLength = undefined;
+        throw error;
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === "document_limit")
+        throw error;
+      reject("rejected");
+    }
+    this.proofs[ticket.id] = { token: ticket.token, acceptedAt };
   }
   private checkSize(candidate: Y.Doc, base: string, ticket: Ticket) {
     const stateBytes = Y.encodeStateAsUpdate(candidate).length;
@@ -396,6 +520,7 @@ export class Live {
       }
     });
     return {
+      proofs: this.proofs,
       limitHead: this.limitHead,
       base: this.base,
       revision: this.revision,
@@ -412,10 +537,12 @@ export class Live {
   private writeCheckpoint(serialized: string, path = this.path) {
     if (Buffer.byteLength(serialized) > maxCheckpointBytes)
       reject("document_limit", 4429);
-    writeFileSync(path + ".new", serialized, {
+    writeFileSync(path + ".new", serialized + "\n", {
+      flush: true,
       mode: 0o600,
     });
     renameSync(path + ".new", path);
+    syncDirectory(dirname(path));
   }
   private async reconcile() {
     const head: { epoch: string; revision: number } = await (
@@ -508,7 +635,10 @@ export class Live {
       this.needsSnapshot = false;
       this.retrySave = false;
       for (const [key, v] of contributors)
-        if (this.contributors.get(key) === v) this.contributors.delete(key);
+        if (this.contributors.get(key) === v) {
+          this.contributors.delete(key);
+          delete this.proofs[key];
+        }
       for (const [key, v] of writers)
         if (this.writers.get(key) === v) this.writers.delete(key);
       if (changed !== this.version) this.checkpoint();
