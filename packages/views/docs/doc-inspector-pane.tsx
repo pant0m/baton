@@ -27,6 +27,17 @@ import { Markdown } from "../shared/markdown";
 import { DocCommentComposer } from "./doc-comment-composer";
 import { DocRevisionPreviewDialog } from "./doc-dialogs";
 
+function RevisionSource({ revision, slug }: { revision: DocRevision; slug: string }) {
+  const source = revision.source;
+  if (!source) return null;
+  const label = t(source.kind === "issue" ? "docSourceIssue" : source.kind === "discussion" ? "docSourceDiscussion" : "docSourceChat");
+  if (!source.id) return <span>{label}</span>;
+  let href = paths.chat(slug, source.id, revision.run_id ? { runId: revision.run_id } : undefined);
+  if (source.kind === "issue") href = paths.issue(slug, source.id);
+  if (source.doc_id && source.thread_id) href = paths.doc(slug, source.doc_id) + "?thread=" + encodeURIComponent(source.thread_id);
+  return <NavigationLink href={href}>{label} {source.label}</NavigationLink>;
+}
+
 export type DocInspectorTab = "outline" | "comments" | "history";
 
 export function DocInspectorPane({
@@ -313,9 +324,7 @@ export function DocInspectorPane({
                           {t("docRevisionBadge", { revision: rev.revision })}
                         </Badge>
                         {rev.group_revision && rev.group_revision !== rev.revision && <span>{t("docGroupRange", { first: rev.group_revision, last: rev.revision })}</span>}
-                        {rev.source && <NavigationLink href={rev.source.kind === "issue" ? paths.issue(slug, rev.source.id) : paths.chat(slug, rev.source.id, rev.run_id ? {runId: rev.run_id} : undefined)}>
-                          {t(rev.source.kind === "issue" ? "docSourceIssue" : rev.source.kind === "discussion" ? "docSourceDiscussion" : "docSourceChat")} {rev.source.label}
-                        </NavigationLink>}
+                        <RevisionSource revision={rev} slug={slug} />
                         {isCurrent && <Badge tone="neutral">{t("docHistoryCurrentBadge")}</Badge>}
                       </div>
                       <span className="text-dense text-muted">{formatDateTimeShort(rev.createdAt)}</span>

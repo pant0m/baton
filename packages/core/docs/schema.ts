@@ -74,7 +74,7 @@ export const DocRevisionSchema = z
     id: z.string(),
     workspace_id: z.string(),
     doc_id: z.string(),
-    source: z.object({ kind: z.enum(["chat", "discussion", "issue"]).catch("chat"), id: z.string(), label: z.string().optional() }).nullish(),
+    source: z.object({ kind: z.enum(["chat", "discussion", "issue"]).catch("chat"), id: z.string().optional(), doc_id: z.string().optional(), thread_id: z.string().optional(), label: z.string().optional() }).nullish(),
     run_id: z.string().nullish(),
     group_revision: z.number().int().optional(),
     block_authors: blockAuthors,

@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"baton/server/internal/service"
+	"baton/server/internal/testutil"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
@@ -207,6 +208,55 @@ func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
 	for _, n := range []int32{4, 5, 6, 7, 9} {
 		if _, err := docs.Revision(ctx, f.ws, d.ID, n); err != nil {
 			t.Fatal(n, err)
+		}
+	}
+}
+
+func TestDocHistoryCrossDocumentDiscussionSourceVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Secret"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Source", Content: "restricted quote", ProjectID: &project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := docs.CreateComment(ctx, f.ws, source.ID, f.actor, service.CreateDocCommentInput{Body: "Work on another document", MentionAgentID: &f.agent, AnchorQuote: source.Content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Public", Content: "initial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := service.RunPrincipal{WorkspaceID: f.ws, AgentID: f.agent, RunID: *root.RunID, ChatID: *root.ChatID, TriggerUserID: f.owner}
+	_, err = docs.Edit(service.WithRunPrincipal(ctx, principal, "test"), f.ws, target.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: "initial", New: "final"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider := createWorkspaceUser(t, f.q, "history-outsider@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, outsider, service.RoleMember)
+	for _, viewer := range []uuid.UUID{f.owner, outsider} {
+		history, err := docs.ListRevisions(service.WithMemberActor(t.Context(), viewer), f.ws, target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var info map[string]string
+		if err = json.Unmarshal(history[0].Source, &info); err != nil {
+			t.Fatal(err)
+		}
+		if info["kind"] != "discussion" {
+			t.Fatal(info)
+		}
+		if viewer == f.owner {
+			if info["doc_id"] != source.ID.String() || info["thread_id"] != root.ID.String() || info["label"] != source.Content {
+				t.Fatal(info)
+			}
+		} else if len(info) != 1 || history[0].RunID != nil {
+			t.Fatal("hidden discussion exposed", info)
 		}
 	}
 }

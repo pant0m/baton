@@ -21,9 +21,11 @@ type BlockAuthor struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 type DocSource struct {
-	Kind  string    `json:"kind"`
-	ID    uuid.UUID `json:"id"`
-	Label string    `json:"label,omitempty"`
+	DocID    *uuid.UUID `json:"doc_id,omitempty"`
+	ThreadID *uuid.UUID `json:"thread_id,omitempty"`
+	Kind     string     `json:"kind"`
+	ID       uuid.UUID  `json:"id"`
+	Label    string     `json:"label,omitempty"`
 }
 type EditDocInput struct {
 	Old        string  `json:"old"`
@@ -131,13 +133,13 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 			}
 			if chat.DocThreadID.Valid {
 				source.Kind = "discussion"
-				if chat.DocID.Bytes == d.ID {
-					root, e := q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, ID: chat.DocThreadID.Bytes})
-					if e != nil {
-						return DocDetail{}, e
-					}
-					source.Label = summarizeContextText(root.AnchorQuote, 80)
+				source.DocID = pgconv.PtrUUID(chat.DocID)
+				source.ThreadID = pgconv.PtrUUID(chat.DocThreadID)
+				root, e := q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: d.WorkspaceID, DocID: chat.DocID.Bytes, ID: chat.DocThreadID.Bytes})
+				if e != nil {
+					return DocDetail{}, e
 				}
+				source.Label = summarizeContextText(root.AnchorQuote, 80)
 			}
 		} else if run.IssueID != uuid.Nil {
 			issue, e := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: d.WorkspaceID, ID: run.IssueID})
@@ -226,6 +228,36 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+// A public document can be edited from a discussion on a private one.
+func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[uuid.UUID]bool) (DocRevision, error) {
+	out := toDocRevision(r)
+	filter, user := docViewer(ctx)
+	if !filter || r.Source == nil {
+		return out, nil
+	}
+	var source DocSource
+	if err := json.Unmarshal(r.Source, &source); err != nil {
+		return DocRevision{}, err
+	}
+	if source.Kind != "discussion" {
+		return out, nil
+	}
+	allowed, known := readable[source.ID]
+	if !known {
+		_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return DocRevision{}, err
+		}
+		allowed = err == nil
+		readable[source.ID] = allowed
+	}
+	if !allowed {
+		out.Source = json.RawMessage(`{"kind":"discussion"}`)
+		out.RunID = nil
+	}
+	return out, nil
+}
+
 func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision int32) (DocRevision, error) {
 	return readDocSnapshot(ctx, s, ws, id, func(q *db.Queries, _ db.Doc) (DocRevision, error) {
 		r, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: ws, DocID: id, Revision: revision})
@@ -235,6 +267,6 @@ func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision in
 		if err != nil {
 			return DocRevision{}, err
 		}
-		return toDocRevision(r), nil
+		return visibleRevision(ctx, q, r, make(map[uuid.UUID]bool))
 	})
 }
