@@ -1,0 +1,76 @@
+import { expect, test } from "vitest";
+import { collapseMentions, expandMentions, mentionInsertion, type MentionRef } from "./mention-text";
+
+const agent = "55660960-12af-4646-b124-f6cc0ec45ec4";
+const member = "11111111-2222-4333-8444-555555555555";
+const project = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const link = (label: string, type: string, id: string) => `[@${label}](mention://${type}/${id})`;
+
+test("mention links collapse to their visible name and expand back to the same markdown", () => {
+  const markdown = `请 ${link("Baton UI/UX 体验设计师", "agent", agent)} 看一下，抄送 ${link("李煜", "member", member)}。`;
+  const { text, mentions } = collapseMentions(markdown);
+  expect(text).toBe("请 @Baton UI/UX 体验设计师 看一下，抄送 @李煜。");
+  expect(mentions.get("Baton UI/UX 体验设计师")).toEqual({ type: "agent", id: agent });
+  expect(expandMentions(text, mentions)).toBe(markdown);
+});
+
+test("escaped label characters are shown plainly and escaped again on the way back", () => {
+  const markdown = link("Architect \\[Lead\\] \\`x\\`", "agent", agent) + " hi";
+  const { text, mentions } = collapseMentions(markdown);
+  expect(text).toBe("@Architect [Lead] `x` hi");
+  expect(expandMentions(text, mentions)).toBe(markdown);
+});
+
+test("the longest matching name wins, and unknown @words and existing links are left alone", () => {
+  const mentions = new Map<string, MentionRef>([
+    ["Baton", { type: "project", id: project }],
+    ["Baton UI", { type: "agent", id: agent }],
+  ]);
+  expect(expandMentions("@Baton UI and @Baton and @nobody", mentions))
+    .toBe(`${link("Baton UI", "agent", agent)} and ${link("Baton", "project", project)} and @nobody`);
+  const raw = `see ${link("Baton", "project", project)}`;
+  expect(expandMentions(raw, mentions)).toBe(raw);
+});
+
+test("links that cannot be shown by name without changing their meaning stay as written", () => {
+  // Two entities share one name: only the first collapses.
+  const clash = `${link("Alex", "member", member)} ${link("Alex", "agent", agent)}`;
+  const collapsed = collapseMentions(clash);
+  expect(collapsed.text).toBe(`@Alex ${link("Alex", "agent", agent)}`);
+  expect(expandMentions(collapsed.text, collapsed.mentions)).toBe(clash);
+
+  // Collapsing "@Baton" before " UI" would read as the longer name, so nothing collapses.
+  const ambiguous = `${link("Baton", "project", project)} UI ${link("Baton UI", "agent", agent)}`;
+  expect(collapseMentions(ambiguous)).toEqual({ text: ambiguous, mentions: new Map() });
+
+  // Labels without the @ marker, other link schemes and malformed IDs are not mentions to collapse.
+  for (const other of [`[Related](mention://issue/${agent})`, "[@x](https://example.test)", "[@x](mention://agent/nope)"]) {
+    expect(collapseMentions(other).text).toBe(other);
+  }
+});
+
+test("a name only links where it stands as its own word", () => {
+  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
+  const mika = link("Mika", "agent", agent);
+  expect(expandMentions("mail me@Mika.dev or @Mikado, but 请@Mika看 and (@Mika)", mentions))
+    .toBe(`mail me@Mika.dev or @Mikado, but 请${mika}看 and (${mika})`);
+});
+
+test("typing keeps a stable round trip so the caret never jumps", () => {
+  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
+  for (const typed of ["@", "@Mi", "@Mika", "@Mika ", "a@Mika你好", "(@Mika)", "@Mika @Mika", "mail me@Mikado"]) {
+    const markdown = expandMentions(typed, mentions);
+    expect(collapseMentions(markdown).text).toBe(typed);
+  }
+});
+
+test("choosing a suggestion inserts its name, or the full link when the name is already taken", () => {
+  const mentions = new Map<string, MentionRef>();
+  expect(mentionInsertion({ type: "agent", id: agent, name: "Mika" }, mentions)).toBe("@Mika ");
+  expect(mentions.get("Mika")).toEqual({ type: "agent", id: agent });
+  expect(mentionInsertion({ type: "agent", id: agent, name: "Mika" }, mentions)).toBe("@Mika ");
+  expect(mentionInsertion({ type: "member", id: member, name: "Mika" }, mentions)).toBe(`${link("Mika", "member", member)} `);
+  expect(mentionInsertion({ type: "issue", id: project, name: "Fix login", insertLabel: "ACM-1 Fix login" }, mentions))
+    .toBe("@ACM-1 Fix login ");
+  expect(mentions.get("ACM-1 Fix login")).toEqual({ type: "issue", id: project });
+});

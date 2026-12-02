@@ -1,5 +1,5 @@
 import type { AgentWorkload } from "@baton/core";
-import { Badge, StatusDot } from "@baton/ui";
+import { Avatar, Badge, StatusDot } from "@baton/ui";
 import { Fragment } from "react";
 import { t, type MessageKey } from "../i18n";
 import { AgentWorkloadBadges, workloadOptionLabel } from "./agent-workload";
@@ -34,6 +34,8 @@ export interface UnifiedMentionOption {
   insertLabel?: string;
   workload?: AgentWorkload;
   isChiefOfStaff?: boolean;
+  /** Stored avatar of an agent or member; the picture falls back to one derived from the ID. */
+  avatar?: string | null;
 }
 
 export interface SkillSlashOption {
@@ -226,25 +228,30 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
                     ref={node => {
                       if (index === activeIndex) node?.scrollIntoView?.({ block: "nearest" });
                     }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-3 py-2 aria-selected:bg-info-surface"
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-2.5 py-1.5 aria-selected:bg-info-surface"
                     onMouseDown={event => event.preventDefault()}
                     onClick={() => onSelect(option)}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      {option.type === "agent" && option.workload && (
-                        <StatusDot tone={option.workload.online ? "online" : "offline"} />
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      {(option.type === "agent" || option.type === "member" || option.type === "squad") && (
+                        <Avatar name={option.name} kind={option.type} size="sm" avatar={option.avatar} seed={option.id}
+                          isChiefOfStaff={option.isChiefOfStaff}
+                          badge={option.type === "agent" && option.workload
+                            ? <StatusDot tone={option.workload.online ? "online" : "offline"} />
+                            : undefined} />
                       )}
                       {option.secondary && (
                         <span className="shrink-0 font-mono text-caption text-muted">{option.secondary}</span>
                       )}
                       <span className="min-w-0 truncate text-body text-ink">{option.name}</span>
-                      {option.isChiefOfStaff && (
+                      {option.isChiefOfStaff && option.name !== t("mentionChiefOfStaffBadge") && (
                         <Badge tone="info">{t("mentionChiefOfStaffBadge")}</Badge>
                       )}
                     </span>
                     {extended && (
                       <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 text-caption text-muted">
-                        <span>{typeLabel}</span>
+                        {/* The group heading already names the kind; repeating it on every row is noise. */}
+                        <span className={showGroups ? "sr-only" : undefined}>{typeLabel}</span>
                         <AgentWorkloadBadges workload={option.workload} />
                       </span>
                     )}

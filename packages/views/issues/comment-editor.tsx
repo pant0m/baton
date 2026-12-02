@@ -11,8 +11,9 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
+import { collapseMentions, expandMentions, mentionInsertion } from "../shared/mention-text";
 import {
-  formatMentionMarkdown, groupMentionOptions, UnifiedComposerPopover,
+  groupMentionOptions, UnifiedComposerPopover,
   type MentionEntityType, type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
@@ -54,9 +55,12 @@ export function CommentEditor({
   const api = useApi();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [value, setValue] = useState(initial);
-  const text = useRef(initial);
-  const selection = useRef({ start: initial.length, end: initial.length });
+  // The input shows mention links by name; `markdown` below is what gets previewed and submitted.
+  const [shown] = useState(() => collapseMentions(initial));
+  const mentions = useRef(shown.mentions);
+  const [value, setValue] = useState(shown.text);
+  const text = useRef(shown.text);
+  const selection = useRef({ start: shown.text.length, end: shown.text.length });
   const restore = useRef(false);
   const composing = useRef(false);
   const pendingDictation = useRef<string[]>([]);
@@ -89,7 +93,9 @@ export function CommentEditor({
   if (mention) {
     const term = mention.term.toLowerCase();
     for (const member of members) {
-      if (member.name.toLowerCase().includes(term)) rawSuggestions.push({ type: "member", id: member.userId, name: member.name });
+      if (member.name.toLowerCase().includes(term)) {
+        rawSuggestions.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });
+      }
     }
     if (comment) {
       const activeAgents = (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
@@ -97,7 +103,7 @@ export function CommentEditor({
         if (agent.name.toLowerCase().includes(term)) {
           rawSuggestions.push({
             type: "agent", id: agent.id, name: agent.name, workload: workload.get(agent.id),
-            isChiefOfStaff: agent.isChiefOfStaff,
+            isChiefOfStaff: agent.isChiefOfStaff, avatar: agent.avatar,
           });
         }
       }
@@ -169,7 +175,7 @@ export function CommentEditor({
 
   function selectMention(option: UnifiedMentionOption) {
     if (!mention) return;
-    insert(formatMentionMarkdown(option), mention);
+    insert(mentionInsertion(option, mentions.current), mention);
     textarea.current?.focus();
   }
 
@@ -215,12 +221,13 @@ export function CommentEditor({
       setInvalid(t("issueCommentRequired"));
       return;
     }
-    if ([...value].length > limit) {
+    const markdown = expandMentions(value, mentions.current);
+    if ([...markdown].length > limit) {
       setInvalid(t("issueMarkdownTooLong"));
       return;
     }
     setMention(undefined);
-    void onSubmit(value, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
+    void onSubmit(markdown, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
   }
 
   const compactToolbarActions = <>
@@ -249,7 +256,7 @@ export function CommentEditor({
     event.preventDefault();
     submitForm();
   }}>
-    {preview ? (value ? <Markdown source={value} slug={slug} members={members} agents={agents.data?.agents}
+    {preview ? (value ? <Markdown source={expandMentions(value, mentions.current)} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
       membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} hideLabel={compact} error={invalid ?? error} hint={!compact && comment === "create" ? t("commentNoteHint") : undefined}>

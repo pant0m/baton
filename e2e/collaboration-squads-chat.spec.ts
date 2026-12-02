@@ -70,7 +70,8 @@ async function mention(page: Page, agent: string, text: string) {
   // The option label gains live workload (" · 执行中 1") while the agent is busy.
   const name = new RegExp(`^${escapeRegExp(`${agent} ${t("mentionAgent")}`)}(?: · |$)`, "u");
   await page.getByRole("option", { name }).click();
-  await expect(editor).toHaveValue(/mention:\/\/agent\//u);
+  // The editor shows the mention by name; the canonical link is only in the submitted comment.
+  await expect(editor).toHaveValue(`${text} @${agent} `);
   await button(page, t("issueSend")).click();
 }
 

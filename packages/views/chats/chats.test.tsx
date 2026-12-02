@@ -1365,7 +1365,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   const composer = screen.getByLabelText(t("chatComposerLabel"));
   expect(composer).toHaveProperty("value", t("chatChiefStarterImportPrompt"));
 
-  // Typing @ opens grouped 6-kind mention popover and inserts canonical mention markdown.
+  // Typing @ opens the grouped 6-kind mention popover; the input shows the name, the message carries the link.
   fireEvent.change(composer, { target: { value: "Review @", selectionStart: 8, selectionEnd: 8 } });
   const mentionList = await screen.findByRole("listbox", { name: t("mentionActors") });
   await within(mentionList).findByText("Baton Web");
@@ -1374,10 +1374,10 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   expect(within(mentionList).getByText("ACM-42")).toBeTruthy();
   expect(within(mentionList).getByText("Ship Flow")).toBeTruthy();
   fireEvent.click(within(mentionList).getByText("Baton Web"));
-  expect(composer).toHaveProperty("value", `Review [@Baton Web](mention://project/${projectId}) `);
+  expect(composer).toHaveProperty("value", "Review @Baton Web ");
 
   // Typing / opens skill selector and attaches removable skill chip.
-  const withSlash = `Review [@Baton Web](mention://project/${projectId}) /code`;
+  const withSlash = "Review @Baton Web /code";
   fireEvent.change(composer, { target: { value: withSlash, selectionStart: withSlash.length, selectionEnd: withSlash.length } });
   const skillList = await screen.findByRole("listbox", { name: t("composerSkillListLabel") });
   fireEvent.click(await within(skillList).findByText("/code-review"));
@@ -1394,6 +1394,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   await waitFor(() => expect(writes.some(write => write.path === "/api/chats/chat-chief/messages")).toBe(true));
   const sent = writes.find(write => write.path === "/api/chats/chat-chief/messages");
   expect(sent?.body).toMatchObject({
+    body: `Review [@Baton Web](mention://project/${projectId}) `,
     skill_slug: "code-review",
     context_project_id: projectId,
   });

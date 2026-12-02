@@ -31,7 +31,7 @@ test.each([
   ["agent", agent.id, "Dispatch", agent.name, "mentionAgent"],
   ["squad", squad.id, "Crew", squad.name, "mentionSquad"],
 ] as const)("inserts a canonical %s mention at the caret from the keyboard", async (type, id, query, name, label) => {
-  mountSettings(editor, path => {
+  const { writes } = mountSettings(editor, path => {
     if (path === "/api/agents") return Response.json({ agents: [agent, archivedAgent] });
     if (path === "/api/squads") return Response.json({ squads: [squad] });
     return failure("unexpected", 500);
@@ -44,10 +44,13 @@ test.each([
   const option = within(list).getByRole("option");
   expect(within(option).getByText(t(label))).toBeTruthy();
   fireEvent.keyDown(textarea, { key: "Enter" });
-  const inserted = `Ask [@${name}](mention://${type}/${id}) `;
+  // The input shows the plain name; the comment is sent with the canonical link.
+  const inserted = `Ask @${name.replace(/\\(.)/gu, "$1")} `;
   expect(textarea).toHaveProperty("value", inserted + "about this");
   expect(textarea).toHaveProperty("selectionStart", inserted.length);
   expect(screen.queryByRole("listbox")).toBeNull();
+  click(t("issueSend"));
+  await waitFor(() => expect(writes.at(-1)?.body).toMatchObject({ body: `Ask [@${name}](mention://${type}/${id}) about this` }));
 });
 
 test("the picker filters archived actors and squads without an active leader", async () => {

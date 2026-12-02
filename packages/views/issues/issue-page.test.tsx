@@ -359,7 +359,8 @@ test("keyboard mention escapes brackets, backslash and backtick and shows the cu
   fireEvent.keyDown(textarea, { key: "ArrowUp" });
   fireEvent.keyDown(textarea, { key: "Enter" });
   const body = String.raw`[@Alice \[QA\] \\ \`team](mention://member/${aliceId}) `;
-  expect((textarea as HTMLTextAreaElement).value).toBe(body);
+  // The input shows the plain name; the canonical, escaped link is what gets sent.
+  expect((textarea as HTMLTextAreaElement).value).toBe(`@${aliceName} `);
   click(t("issueSend"));
   await waitFor(() => expect(writes[0]?.body).toEqual({ body, attachment_ids: [], client_op_id: expect.any(String) }));
   expect(await screen.findByText("@" + aliceName)).toBeTruthy();

@@ -31,13 +31,13 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import {
   DEFAULT_MENTION_GROUP_ORDER,
   detectComposerTrigger,
-  formatMentionMarkdown,
   groupMentionOptions,
   UnifiedComposerPopover,
   type ComposerTrigger,
   type SkillSlashOption,
   type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
+import { collapseMentions, useMentionText } from "../shared/mention-text";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
@@ -284,9 +284,13 @@ export function ChatComposer({
 }) {
   const api = useApi();
   const workspace = useWorkspace();
-  const draft = useChatDraftStore(draftScope, state => state.draft);
+  // The store keeps markdown; the input shows mention links by name.
+  const storedDraft = useChatDraftStore(draftScope, state => state.draft);
   const recoveryNotice = useChatDraftStore(draftScope, state => state.recoveryNotice);
-  const setDraft = useChatDraftStore(draftScope, state => state.setDraft);
+  const setStoredDraft = useChatDraftStore(draftScope, state => state.setDraft);
+  const mentionText = useMentionText(storedDraft, setStoredDraft);
+  const draft = mentionText.text;
+  const setDraft = mentionText.setText;
   const clearDraft = useChatDraftStore(draftScope, state => state.clearDraft);
   const dismissRecoveryNotice = useChatDraftStore(draftScope, state => state.dismissRecoveryNotice);
 
@@ -323,6 +327,7 @@ export function ChatComposer({
 
   const pendingOpIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const forgetMentions = mentionText.forget;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const composingRef = useRef(false);
@@ -339,13 +344,14 @@ export function ChatComposer({
       textareaRef.current?.focus();
     },
     setPromptAndFocus: (prompt: string) => {
-      draftRef.current = prompt;
-      selectionRef.current = { start: prompt.length, end: prompt.length };
+      const shown = collapseMentions(prompt).text;
+      draftRef.current = shown;
+      selectionRef.current = { start: shown.length, end: shown.length };
       restoreCaretRef.current = true;
       pendingOpIdRef.current = null;
       setTrigger(undefined);
       setProjectMenuOpen(false);
-      setDraft(prompt);
+      setStoredDraft(prompt);
       setValidationError(undefined);
       textareaRef.current?.focus();
     },
@@ -361,7 +367,8 @@ export function ChatComposer({
     setSelectedProjectName(undefined);
     setProjectMenuOpen(false);
     setTrigger(undefined);
-  }, [draftScope.workspaceId, draftScope.chatId]);
+    forgetMentions();
+  }, [draftScope.workspaceId, draftScope.chatId, forgetMentions]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -433,6 +440,7 @@ export function ChatComposer({
           name: agent.name,
           workload: workloadMap.get(agent.id),
           isChiefOfStaff: agent.isChiefOfStaff,
+          avatar: agent.avatar,
         });
       }
     }
@@ -444,7 +452,7 @@ export function ChatComposer({
     }
     for (const member of membersQuery.data?.members ?? []) {
       if (member.name.toLowerCase().includes(term)) {
-        rawMentionOptions.push({ type: "member", id: member.userId, name: member.name });
+        rawMentionOptions.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });
       }
     }
     for (const issue of issuesQuery.data?.issues ?? []) {
@@ -509,7 +517,7 @@ export function ChatComposer({
 
   function selectMention(option: UnifiedMentionOption) {
     if (trigger?.kind !== "mention") return;
-    replaceRange(formatMentionMarkdown(option), trigger);
+    replaceRange(mentionText.insertionFor(option), trigger);
     setTrigger(undefined);
     textareaRef.current?.focus();
   }
@@ -585,7 +593,7 @@ export function ChatComposer({
     setValidationError(undefined);
     setTrigger(undefined);
     setProjectMenuOpen(false);
-    const body = draft;
+    const body = mentionText.toMarkdown(draft);
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
