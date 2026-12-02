@@ -2,128 +2,288 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
 import { WebSocketServer } from "ws";
-import { Live, internal, type Snapshot } from "./live";
+import { Live, internal, restorePending, type Snapshot } from "./live";
 import { reject, verify, type Ticket } from "./ticket";
 
-const secret=process.env.BATON_COLLAB_SECRET;
-if(!secret || !process.env.BATON_COLLAB_INTERNAL_URL)process.exit(0);
-const visitorMax=Number(process.env.BATON_COLLAB_MAX_CONNECTIONS || 8);
-const workspaceMax=Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
-if(![visitorMax,workspaceMax].every(n=>Number.isSafeInteger(n)&&n>0))throw new Error("invalid collaboration limits");
+const secret = process.env.BATON_COLLAB_SECRET;
+if (!secret || !process.env.BATON_COLLAB_INTERNAL_URL) process.exit(0);
+const visitorMax = Number(process.env.BATON_COLLAB_MAX_CONNECTIONS || 8);
+const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
+if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
+  throw new Error("invalid collaboration limits");
 
-type Session={ticket:Ticket;socket:Slot;snapshot:Snapshot};
-type Slot={ticket?:Ticket;closed?:boolean;connection?:Connection<Session>;renew?:NodeJS.Timeout;expiry?:NodeJS.Timeout;clientId?:number};
-const slots=new Set<Slot>();
-const lives=new Map<string,Live>();
-function clear(slot:Slot){
-  clearTimeout(slot.renew);clearTimeout(slot.expiry);slots.delete(slot);
+type Session = { ticket: Ticket; socket: Slot; snapshot: Snapshot };
+type Slot = {
+  ticket?: Ticket;
+  closed?: boolean;
+  connection?: Connection<Session>;
+  renew?: NodeJS.Timeout;
+  expiry?: NodeJS.Timeout;
+  clientId?: number;
+};
+const slots = new Set<Slot>();
+const lives = new Map<string, Live>();
+function clear(slot: Slot) {
+  clearTimeout(slot.renew);
+  clearTimeout(slot.expiry);
+  slots.delete(slot);
 }
-function schedule(slot:Slot,t:Ticket){
-  clearTimeout(slot.renew);clearTimeout(slot.expiry);
-  slot.ticket=t;
-  const remaining=t.exp*1000-Date.now();
-  slot.renew=setTimeout(()=>slot.connection?.requestToken(),Math.max(10,remaining-60000));
-  slot.expiry=setTimeout(()=>slot.connection?.close({code:4401,reason:"ticket_expired"}),Math.max(1,remaining));
+function schedule(slot: Slot, t: Ticket) {
+  clearTimeout(slot.renew);
+  clearTimeout(slot.expiry);
+  slot.ticket = t;
+  const remaining = t.exp * 1000 - Date.now();
+  slot.renew = setTimeout(
+    () => slot.connection?.requestToken(),
+    Math.max(10, remaining - 60000),
+  );
+  slot.expiry = setTimeout(
+    () => slot.connection?.close({ code: 4401, reason: "ticket_expired" }),
+    Math.max(1, remaining),
+  );
 }
-const engine=new Hocuspocus<Session>({
-  debounce:5000,maxDebounce:30000,
-  async onAuthenticate({documentName,token,context}){
-    const ticket=verify(token,documentName,secret);
-    const slot=context.socket;
-    if(slot.ticket||slot.closed)reject("rejected");
-    const active=[...slots].map(s=>s.ticket!);
-    if(active.filter(t=>t.id===ticket.id).length>=visitorMax)reject("visitor_limit",4429);
-    const names=new Set(active.filter(t=>t.workspace===ticket.workspace).map(t=>t.doc));
-    for(const live of lives.values())if(live.workspace===ticket.workspace)names.add(live.id);
-    if(!names.has(ticket.doc)&&names.size>=workspaceMax)reject("workspace_limit",4429);
-    slot.ticket=ticket;slots.add(slot);
-    try{
-      const snapshot:Snapshot=await (await internal(ticket,"load")).json();
-      if(snapshot.epoch!==ticket.epoch)reject("stale_epoch",4409);
-      if(Buffer.byteLength(snapshot.content)>2<<20)reject("document_limit",4429);
-      return {ticket,snapshot};
-    }catch(error){clear(slot);delete slot.ticket;throw error}
-  },
-  async onLoadDocument({documentName,document,context}){
-    const live=new Live(document,context.ticket,context.snapshot);
-    await live.flush();
-    lives.set(documentName,live);
-  },
-  async connected({connection,context}){
-    context.socket.connection=connection;
-    schedule(context.socket,context.ticket);
-  },
-  async onTokenSync({context,documentName,token}){
-    const t=verify(token,documentName,secret);
-    if(t.id!==context.ticket.id||t.workspace!==context.ticket.workspace)reject("rejected");
-    await internal(t,"check");
-    context.ticket=t;schedule(context.socket,t);
-    return {ticket:t};
-  },
-  async beforeHandleMessage({context}){
-    if(context.socket.ticket!.exp*1000<=Date.now())reject("ticket_expired",4401);
-  },
-  async beforeHandleAwareness({states,removedClients,context,document}){
-    if(!context)return;
-    const slot=context.socket;
-    const t=slot.ticket!;
-    for(const [id,value] of states){
-      if(slot.clientId===undefined && id!==document.clientID && !document.awareness.getStates().has(id))slot.clientId=id;
-      if(id!==slot.clientId){states.delete(id);continue}
-      states.set(id,{cursor:value.cursor??null,user:{id:t.id,type:t.type,name:t.name,avatar:t.avatar}});
-    }
-    for(const id of removedClients)if(id!==slot.clientId)removedClients.delete(id);
-  },
-  async onStoreDocument({documentName}){await lives.get(documentName)?.flush()},
-  async beforeUnloadDocument({documentName}){await lives.get(documentName)?.flush()},
-  async afterUnloadDocument({documentName}){lives.delete(documentName)},
-  async onDisconnect({context}){clear(context.socket);delete context.socket.ticket}
-});
-
-const agentTimers=new WeakMap<Document,NodeJS.Timeout>();
-const server=createServer(async(req,res)=>{
-  const received=Buffer.from(String(req.headers["x-collab-secret"]||""));
-  const expected=Buffer.from(secret);
-  if(req.method!=="POST"||received.length!==expected.length||!timingSafeEqual(received,expected)){res.writeHead(403).end();return}
-  try{
-    const url=new URL(req.url!,"http://localhost");
-    const workspace=url.searchParams.get("workspace"), id=url.searchParams.get("id");
-    if(url.pathname==="/internal/recheck"){
-      for(const slot of slots)if(slot.ticket?.workspace===workspace && slot.ticket.id===id){
-        try{await internal(slot.ticket,"check")}catch{slot.connection?.close({code:4403,reason:"rejected"})}
-      }
-    }else if(url.pathname==="/internal/flush"||url.pathname==="/internal/refresh"){
-      for(const [name,live] of lives)if(live.workspace===workspace && live.id===id){
-        await live.flush(url.pathname==="/internal/refresh");
-        const agent=url.searchParams.get("agent");
-        const doc=engine.documents.get(name);
-        if(agent && doc){
-          clearTimeout(agentTimers.get(doc));
-          doc.awareness.setLocalState({user:{id:agent,type:"agent",name:url.searchParams.get("name"),avatar:url.searchParams.get("avatar")}});
-          agentTimers.set(doc,setTimeout(()=>doc.awareness.setLocalState(null),3000));
+const engine = new Hocuspocus<Session>({
+  debounce: 5000,
+  maxDebounce: 30000,
+  async onAuthenticate({ documentName, token, context }) {
+    const ticket = verify(token, documentName, secret);
+    const slot = context.socket;
+    if (slot.ticket || slot.closed) reject("rejected");
+    const active = [...slots].map((s) => s.ticket!);
+    if (active.filter((t) => t.id === ticket.id).length >= visitorMax)
+      reject("visitor_limit", 4429);
+    const names = new Set(
+      active.filter((t) => t.workspace === ticket.workspace).map((t) => t.doc),
+    );
+    for (const live of lives.values())
+      if (live.workspace === ticket.workspace) names.add(live.id);
+    if (!names.has(ticket.doc) && names.size >= workspaceMax)
+      reject("workspace_limit", 4429);
+    slot.ticket = ticket;
+    slots.add(slot);
+    try {
+      const snapshot: Snapshot = await (await internal(ticket, "load")).json();
+      if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
+      if (Buffer.byteLength(snapshot.content) > 2 << 20)
+        reject("document_limit", 4429);
+      for (const active of slots) {
+        if (
+          active.ticket?.doc === ticket.doc &&
+          active.ticket.workspace === ticket.workspace &&
+          active.ticket.epoch !== ticket.epoch
+        ) {
+          const key = active.ticket.doc + "/" + active.ticket.epoch;
+          const retired = lives.get(key)?.retire();
+          active.connection?.close({ code: 4409, reason: "stale_epoch" });
+          await retired;
         }
       }
-    }else{res.writeHead(404).end();return}
-    res.writeHead(204).end();
-  }catch{res.writeHead(503).end()}
+      const live = lives.get(documentName);
+      if (live) {
+        live.useViewer(ticket.id);
+        await live.flush(true);
+      }
+      return { ticket, snapshot };
+    } catch (error) {
+      clear(slot);
+      delete slot.ticket;
+      throw error;
+    }
+  },
+  async onLoadDocument({ documentName, document, context }) {
+    try {
+      const live = new Live(document, context.ticket, context.snapshot);
+      await live.flush();
+      lives.set(documentName, live);
+    } catch (error) {
+      clear(context.socket);
+      delete context.socket.ticket;
+      throw error;
+    }
+  },
+  async connected({ connection, context }) {
+    context.socket.connection = connection;
+    schedule(context.socket, context.ticket);
+  },
+  async onTokenSync({ context, documentName, token }) {
+    const t = verify(token, documentName, secret);
+    if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
+      reject("rejected");
+    const snapshot: Snapshot = await (await internal(t, "load")).json();
+    if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
+    if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
+    context.ticket = t;
+    return { ticket: t };
+  },
+  async beforeHandleMessage({ context }) {
+    if (context.socket.ticket!.exp * 1000 <= Date.now())
+      reject("ticket_expired", 4401);
+  },
+  async beforeHandleAwareness({ states, removedClients, context, document }) {
+    if (!context) return;
+    const slot = context.socket;
+    const t = slot.ticket!;
+    for (const [id, value] of states) {
+      if (
+        slot.clientId === undefined &&
+        id !== document.clientID &&
+        !document.awareness.getStates().has(id)
+      )
+        slot.clientId = id;
+      if (id !== slot.clientId) {
+        states.delete(id);
+        continue;
+      }
+      states.set(id, {
+        cursor: value.cursor ?? null,
+        user: { id: t.id, type: t.type, name: t.name, avatar: t.avatar },
+      });
+    }
+    for (const id of removedClients)
+      if (id !== slot.clientId) removedClients.delete(id);
+  },
+  async onStoreDocument({ documentName }) {
+    await lives.get(documentName)?.flush();
+  },
+  async beforeUnloadDocument({ documentName }) {
+    await lives.get(documentName)?.flush();
+  },
+  async afterUnloadDocument({ documentName }) {
+    lives.delete(documentName);
+  },
+  async onDisconnect({ context }) {
+    clear(context.socket);
+    delete context.socket.ticket;
+  },
 });
-const sockets=new WebSocketServer({noServer:true,maxPayload:8<<20,perMessageDeflate:false});
-server.on("upgrade",(req,socket,head)=>{
-  if(req.url!=="/api/collab"){socket.destroy();return}
-  sockets.handleUpgrade(req,socket,head,ws=>{
-    const slot:Slot={};
-    const conn=engine.handleConnection(ws,new Request("http://localhost/api/collab"),{socket:slot} as Session);
-    ws.on("message",data=>conn.handleMessage(Buffer.isBuffer(data)?data:Buffer.from(data as ArrayBuffer)));
-    ws.on("close",()=>{slot.closed=true;clear(slot);conn.handleClose()});
-    ws.on("error",()=>ws.terminate());
+
+// A direct API commit can succeed while the reverse control path is down.
+const poll = setInterval(async () => {
+  for (const [name, live] of lives) {
+    try {
+      await live.flush(true);
+      const doc = engine.documents.get(name);
+      if (doc && engine.shouldUnloadDocument(doc))
+        await engine.unloadDocument(doc);
+    } catch (error) {
+      if (error instanceof Error && error.message === "stale_epoch") {
+        for (const connection of engine.documents.get(name)?.getConnections() ??
+          [])
+          connection.close({ code: 4409, reason: "stale_epoch" });
+      }
+    }
+  }
+}, 30000);
+poll.unref();
+
+const agentTimers = new WeakMap<Document, NodeJS.Timeout>();
+const server = createServer(async (req, res) => {
+  res.setHeader("X-Baton-Collab", "1");
+  const received = Buffer.from(String(req.headers["x-collab-secret"] || ""));
+  const expected = Buffer.from(secret);
+  if (
+    req.method !== "POST" ||
+    received.length !== expected.length ||
+    !timingSafeEqual(received, expected)
+  ) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const url = new URL(req.url!, "http://localhost");
+    const workspace = url.searchParams.get("workspace"),
+      id = url.searchParams.get("id");
+    if (url.pathname === "/internal/recheck") {
+      for (const slot of slots)
+        if (slot.ticket?.workspace === workspace && slot.ticket.id === id) {
+          try {
+            await internal(slot.ticket, "check");
+          } catch {
+            slot.connection?.close({ code: 4403, reason: "rejected" });
+          }
+        }
+    } else if (
+      url.pathname === "/internal/flush" ||
+      url.pathname === "/internal/refresh"
+    ) {
+      for (const [name, live] of lives)
+        if (live.workspace === workspace && live.id === id) {
+          const viewer = url.searchParams.get("viewer");
+          if (viewer) live.useViewer(viewer);
+          await live.flush(true);
+          const agent = url.searchParams.get("agent");
+          const doc = engine.documents.get(name);
+          if (agent && doc) {
+            clearTimeout(agentTimers.get(doc));
+            doc.awareness.setLocalState({
+              user: {
+                id: agent,
+                type: "agent",
+                name: url.searchParams.get("name"),
+                avatar: url.searchParams.get("avatar"),
+              },
+            });
+            agentTimers.set(
+              doc,
+              setTimeout(() => doc.awareness.setLocalState(null), 3000),
+            );
+          }
+        }
+    } else {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(204).end();
+  } catch {
+    res.writeHead(503).end();
+  }
+});
+const sockets = new WebSocketServer({
+  noServer: true,
+  maxPayload: 8 << 20,
+  perMessageDeflate: false,
+});
+server.on("upgrade", (req, socket, head) => {
+  if (req.url !== "/api/collab") {
+    socket.destroy();
+    return;
+  }
+  sockets.handleUpgrade(req, socket, head, (ws) => {
+    const slot: Slot = {};
+    const conn = engine.handleConnection(
+      ws,
+      new Request("http://localhost/api/collab"),
+      { socket: slot } as Session,
+    );
+    ws.on("message", (data) =>
+      conn.handleMessage(
+        Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer),
+      ),
+    );
+    ws.on("close", () => {
+      slot.closed = true;
+      clear(slot);
+      conn.handleClose();
+    });
+    ws.on("error", () => ws.terminate());
   });
 });
-server.listen(Number(process.env.BATON_COLLAB_PORT||8081),process.env.BATON_COLLAB_HOST||"127.0.0.1");
-async function stop(){
+void restorePending().then(() =>
+  server.listen(
+    Number(process.env.BATON_COLLAB_PORT || 8081),
+    process.env.BATON_COLLAB_HOST || "127.0.0.1",
+  ),
+);
+async function stop() {
+  clearInterval(poll);
   server.close();
-  for(const ws of sockets.clients)ws.close(1001,"shutdown");
-  try{await Promise.all([...lives.values()].map(live=>live.flush()));process.exit(0)}
-  catch{process.exit(1)}
+  for (const ws of sockets.clients) ws.close(1001, "shutdown");
+  try {
+    await Promise.all([...lives.values()].map((live) => live.flush()));
+    process.exit(0);
+  } catch {
+    process.exit(1);
+  }
 }
-process.once("SIGTERM",stop);
-process.once("SIGINT",stop);
+process.once("SIGTERM", stop);
+process.once("SIGINT", stop);

@@ -3,6 +3,7 @@ package service_test
 import (
 	"baton/server/internal/service"
 	"errors"
+	"github.com/google/uuid"
 	"testing"
 )
 
@@ -30,5 +31,36 @@ func TestCollabSaveAtomicAndStale(t *testing.T) {
 	s, err = docs.CollabSnapshot(ctx, f.ws, d.ID)
 	if err != nil || s.StateRevision != 2 || string(s.State) != string(in.State) {
 		t.Fatalf("snapshot: %v %v", s, err)
+	}
+}
+
+func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
+	writer := service.Actor{Type: service.ActorMember, ID: uuid.New()}
+	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Attribution", Content: "keep\n\nmove"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "move\n\nnew", State: []byte{1}, Contributors: []service.Actor{writer}, Writers: map[int]service.Actor{0: writer, 1: writer}}
+	d, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
+	if err != nil || d.BlockAuthors[0].Actor != owner || d.BlockAuthors[1].Actor != writer {
+		t.Fatalf("moved and changed block authors: %v, %v", d.BlockAuthors, err)
+	}
+	in.Revision = 2
+	in.Content = "move\n\nnewer"
+	_, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := docs.Revision(ctx, f.ws, d.ID, 3)
+	if err != nil || r.GroupRevision != 2 {
+		t.Fatalf("group = %d, %v", r.GroupRevision, err)
 	}
 }

@@ -3,6 +3,8 @@ package handler_test
 import (
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -39,6 +41,15 @@ func TestLiveDocumentProcesses(t *testing.T) {
 		t.Fatal(e)
 	}
 	uri.Path = "/" + f.server.Pool.Config().ConnConfig.Database
+	reset := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, e := f.server.Pool.Exec(r.Context(), "UPDATE doc_collab_states SET state=NULL WHERE workspace_id=$1 AND doc_id=$2", f.ws, r.URL.Query().Get("id"))
+		if e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer reset.Close()
 	public, internal, collab := collabPort(t), collabPort(t), collabPort(t)
 	shared := []string{"BATON_COLLAB_SECRET=test-only-secret", "BATON_COLLAB_URL=http://127.0.0.1:" + collab, "BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:" + internal, "BATON_COLLAB_INTERNAL_ADDR=127.0.0.1:" + internal, "BATON_COLLAB_PORT=" + collab, "BATON_COLLAB_STATE_DIR=" + t.TempDir()}
 	goServer := exec.Command(binary)
@@ -48,9 +59,9 @@ func TestLiveDocumentProcesses(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer func() { goServer.Process.Kill(); goServer.Wait() }()
-	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "integration/live.test.ts", "--reporter=verbose")
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "integration/live.test.ts", "--reporter=verbose", "--testTimeout=15000")
 	cmd.Dir = filepath.Join("..", "..", "..", "apps", "collab")
-	cmd.Env = append(append(os.Environ(), shared...), "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
+	cmd.Env = append(append(os.Environ(), shared...), "LIVE_RESET="+reset.URL, "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {

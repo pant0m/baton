@@ -154,6 +154,13 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id uuid.
 	}
 	u.Path = "/internal/" + action
 	query := url.Values{"workspace": {ws.String()}, "id": {id.String()}}
+	if viewer, ok := service.ViewerFromContext(ctx); ok {
+		query.Set("viewer", viewer.UserID.String())
+	} else if run, ok := service.RunPrincipalFrom(ctx); ok {
+		query.Set("viewer", run.TriggerUserID.String())
+	} else if member, e := service.ActorFromContext(ctx); e == nil && member.Type == service.ActorMember {
+		query.Set("viewer", member.ID.String())
+	}
 	if actor.Type == service.ActorAgent {
 		if agent, e := h.agents.Get(ctx, ws, actor.ID); e == nil {
 			query.Set("agent", actor.ID.String())
@@ -179,7 +186,7 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id uuid.
 		return nil
 	}
 	// A configuration mismatch must leave solo editing available.
-	if resp.StatusCode == 403 {
+	if resp.StatusCode == 403 || resp.Header.Get("X-Baton-Collab") != "1" {
 		return nil
 	}
 	return fmt.Errorf("collaboration control %s refused (%d)", action, resp.StatusCode)

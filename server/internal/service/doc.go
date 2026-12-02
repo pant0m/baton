@@ -599,7 +599,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		if err != nil {
 			return fmt.Errorf("create initial doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, created, rev, nil)
+		out, err = finishDocRevision(ctx, q, created, rev, nil, nil)
 		return err
 	})
 	if err != nil {
@@ -804,7 +804,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("create doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, updated, rev, nil)
+		out, err = finishDocRevision(ctx, q, updated, rev, nil, in.live)
 		if err == nil && in.live != nil {
 			return in.live.persist(ctx, q, out)
 		}
@@ -813,7 +813,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	if err != nil {
 		return DocDetail{}, err
 	}
-	s.publish(wsID, actor, EventDocChanged, out.ID)
+	if in.live == nil || out.Revision != in.live.Revision {
+		s.publish(wsID, actor, EventDocChanged, out.ID)
+	}
 	return out, nil
 }
 
@@ -1064,7 +1066,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		if err != nil {
 			return fmt.Errorf("create rollback doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev)
+		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev, nil)
 		return err
 	})
 	if err != nil {

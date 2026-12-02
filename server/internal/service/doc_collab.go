@@ -2,9 +2,8 @@ package service
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
-	"slices"
 
 	db "baton/server/pkg/db/generated"
 	"github.com/google/uuid"
@@ -50,6 +49,14 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 	if len(in.State) == 0 || in.Epoch == uuid.Nil {
 		return DocDetail{}, ErrValidation{Field: "state", Message: "missing snapshot"}
 	}
+	if len(in.Contributors) > 0 {
+		for _, writer := range in.Contributors {
+			if writer.Type != ActorMember || writer.ID == uuid.Nil {
+				return DocDetail{}, ErrValidation{Field: "contributors", Message: "invalid contributor"}
+			}
+		}
+		actor = in.Contributors[len(in.Contributors)-1]
+	}
 	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
 }
 func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) error {
@@ -60,27 +67,7 @@ func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) err
 	if count == 0 {
 		return &DocRevisionConflictError{Code: "stale_epoch", CurrentDoc: d}
 	}
-	if d.Revision == in.Revision {
-		return nil
-	}
-	if len(in.Contributors) == 0 {
-		return ErrValidation{Field: "contributors", Message: "missing writers"}
-	}
-	for index, actor := range in.Writers {
-		if index < 0 || index >= len(d.BlockAuthors) || !slices.Contains(in.Contributors, actor) {
-			return ErrValidation{Field: "writers", Message: "invalid block writer"}
-		}
-		d.BlockAuthors[index] = BlockAuthor{Actor: actor, UpdatedAt: d.UpdatedAt}
-	}
-	authors, err := json.Marshal(d.BlockAuthors)
-	if err != nil {
-		return err
-	}
-	contributors, err := json.Marshal(in.Contributors)
-	if err != nil {
-		return err
-	}
-	return q.SetLiveAuthors(ctx, db.SetLiveAuthorsParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Revision: d.Revision, Contributors: contributors, BlockAuthors: authors})
+	return nil
 }
 
 func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (context.Context, error) {

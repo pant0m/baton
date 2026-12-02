@@ -6,7 +6,8 @@
     "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/collab.cjs",
     "dev": "pnpm build && node dist/collab.cjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "eslint src integration --max-warnings 0"
   },
   "dependencies": {
     "@baton/editor": "workspace:*",

@@ -1110,12 +1110,13 @@ func (q *Queries) ReparentDocChildren(ctx context.Context, arg ReparentDocChildr
 }
 
 const setDocRevisionMetadata = `-- name: SetDocRevisionMetadata :exec
-UPDATE doc_revisions SET block_authors = $1, run_id = $2,
-    source = $3, group_revision = $4, group_started_at = $5
-WHERE workspace_id = $6 AND doc_id = $7 AND revision = $8
+UPDATE doc_revisions SET contributors = $1, block_authors = $2, run_id = $3,
+    source = $4, group_revision = $5, group_started_at = $6
+WHERE workspace_id = $7 AND doc_id = $8 AND revision = $9
 `
 
 type SetDocRevisionMetadataParams struct {
+	Contributors   []byte             `json:"contributors"`
 	BlockAuthors   []byte             `json:"block_authors"`
 	RunID          pgtype.UUID        `json:"run_id"`
 	Source         []byte             `json:"source"`
@@ -1128,6 +1129,7 @@ type SetDocRevisionMetadataParams struct {
 
 func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevisionMetadataParams) error {
 	_, err := q.db.Exec(ctx, setDocRevisionMetadata,
+		arg.Contributors,
 		arg.BlockAuthors,
 		arg.RunID,
 		arg.Source,

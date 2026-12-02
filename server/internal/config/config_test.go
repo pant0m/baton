@@ -298,3 +298,20 @@ func TestCLIDistDirConfig(t *testing.T) {
 		t.Fatalf("custom CLIDistDir = %q, want %q (%v, %v)", cfg.CLIDistDir, wantCustom, err, absErr)
 	}
 }
+
+func TestCollabRequiresBothSettings(t *testing.T) {
+	for _, tc := range []struct {
+		url, secret string
+		enabled     bool
+	}{
+		{"http://localhost:8081", "", false}, {"", "secret", false}, {"invalid", "secret", false}, {"http://localhost:8081", "secret", true},
+	} {
+		setConfigEnv(t)
+		t.Setenv("BATON_COLLAB_URL", tc.url)
+		t.Setenv("BATON_COLLAB_SECRET", tc.secret)
+		cfg, err := config.Load()
+		if err != nil || cfg.CollabEnabled() != tc.enabled {
+			t.Fatalf("collab enabled = %t, want %t, err=%v", cfg.CollabEnabled(), tc.enabled, err)
+		}
+	}
+}

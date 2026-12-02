@@ -49,7 +49,9 @@ func (q *Queries) GetDocCollab(ctx context.Context, arg GetDocCollabParams) (Doc
 
 const initDocCollab = `-- name: InitDocCollab :exec
 INSERT INTO doc_collab_states (workspace_id, doc_id)
-VALUES ($1,$2) ON CONFLICT DO NOTHING
+VALUES ($1,$2) ON CONFLICT (workspace_id, doc_id) DO UPDATE
+SET epoch = gen_random_uuid(), revision = 0
+WHERE doc_collab_states.state IS NULL AND doc_collab_states.revision > 0
 `
 
 type InitDocCollabParams struct {
@@ -87,29 +89,4 @@ func (q *Queries) SaveDocCollab(ctx context.Context, arg SaveDocCollabParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const setLiveAuthors = `-- name: SetLiveAuthors :exec
-UPDATE doc_revisions SET contributors = $1, block_authors = $2,
-group_revision=revision, group_started_at=created_at
-WHERE workspace_id = $3 AND doc_id = $4 AND revision = $5
-`
-
-type SetLiveAuthorsParams struct {
-	Contributors []byte    `json:"contributors"`
-	BlockAuthors []byte    `json:"block_authors"`
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	DocID        uuid.UUID `json:"doc_id"`
-	Revision     int32     `json:"revision"`
-}
-
-func (q *Queries) SetLiveAuthors(ctx context.Context, arg SetLiveAuthorsParams) error {
-	_, err := q.db.Exec(ctx, setLiveAuthors,
-		arg.Contributors,
-		arg.BlockAuthors,
-		arg.WorkspaceID,
-		arg.DocID,
-		arg.Revision,
-	)
-	return err
 }
