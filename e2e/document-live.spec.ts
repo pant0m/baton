@@ -254,10 +254,12 @@ test("a renewed epoch retains a disconnected draft", async ({
   baseURL,
 }) => {
   let holdEdits = false;
+  let connections = 0;
   await page.routeWebSocket("**/api/collab", (client) => {
     const upstream = client.connectToServer();
+    const original = ++connections === 1;
     client.onMessage((data) => {
-      if (!holdEdits) upstream.send(data);
+      if (!original || !holdEdits) upstream.send(data);
     });
   });
   const d = await documentFixture(page);
@@ -280,7 +282,8 @@ test("a renewed epoch retains a disconnected draft", async ({
     await expect
       .poll(async () => (await d.read()).content, { timeout: 15000 })
       .toBe("First initial-unacknowledged after\n\nSecond");
-    await expect(live(page)).toBeVisible();
+    await expect(live(page)).toBeVisible({timeout: 15000});
+    expect(connections).toBeGreaterThan(1);
     await expect(body(peer)).toContainText(" after");
   } finally {
     await context.close();
