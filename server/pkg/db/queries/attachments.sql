@@ -26,9 +26,38 @@ UPDATE attachments SET issue_id = @issue_id, comment_id = @comment_id, bound_at 
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
 -- name: GetDownloadableAttachment :one
+WITH document_refs AS (
+    SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
+    WHERE doc_attachment_ids(r.content) @> ARRAY[(@id::uuid)::text]
+)
 SELECT a.* FROM attachments a
-JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id
-WHERE a.id = @id AND a.size > 0;
+LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
+WHERE a.id = @id AND a.size > 0
+  AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id)::uuid)
+  AND (
+    NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    OR EXISTS (
+        SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
+        WHERE r.workspace_id = a.workspace_id AND dr.user_id = @user_id
+    )
+    OR EXISTS (
+        SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+        WHERE i.workspace_id = a.workspace_id
+          AND (i.id = a.issue_id OR i.id IN (
+              SELECT v.issue_id FROM issue_deliverable_versions v
+              WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+          ))
+          AND (i.project_id IS NULL OR m.role = 'owner' OR i.id = sqlc.narg(run_issue_id)::uuid
+              OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+              OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+              OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.workspace_id = i.workspace_id AND pm.project_id = i.project_id AND pm.user_id = m.user_id))
+    )
+  );
+
+-- name: ListDocumentAttachmentReferences :many
+SELECT a.id FROM attachments a
+WHERE a.workspace_id = @workspace_id AND a.id = ANY(doc_attachment_ids(@content::text)::uuid[]);
 
 -- name: ListIssueAttachments :many
 SELECT * FROM attachments

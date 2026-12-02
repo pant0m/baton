@@ -181,18 +181,50 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 }
 
 const getDownloadableAttachment = `-- name: GetDownloadableAttachment :one
+WITH document_refs AS (
+    SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
+    WHERE doc_attachment_ids(r.content) @> ARRAY[($2::uuid)::text]
+)
 SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at FROM attachments a
-JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1
+LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1::uuid
 WHERE a.id = $2 AND a.size > 0
+  AND (m.user_id IS NOT NULL OR a.workspace_id = $3::uuid)
+  AND (
+    NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    OR EXISTS (
+        SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
+        WHERE r.workspace_id = a.workspace_id AND dr.user_id = $1
+    )
+    OR EXISTS (
+        SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+        WHERE i.workspace_id = a.workspace_id
+          AND (i.id = a.issue_id OR i.id IN (
+              SELECT v.issue_id FROM issue_deliverable_versions v
+              WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
+          ))
+          AND (i.project_id IS NULL OR m.role = 'owner' OR i.id = $4::uuid
+              OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+              OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+              OR EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.workspace_id = i.workspace_id AND pm.project_id = i.project_id AND pm.user_id = m.user_id))
+    )
+  )
 `
 
 type GetDownloadableAttachmentParams struct {
-	UserID uuid.UUID `json:"user_id"`
-	ID     uuid.UUID `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	ID             uuid.UUID   `json:"id"`
+	RunWorkspaceID pgtype.UUID `json:"run_workspace_id"`
+	RunIssueID     pgtype.UUID `json:"run_issue_id"`
 }
 
 func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownloadableAttachmentParams) (Attachment, error) {
-	row := q.db.QueryRow(ctx, getDownloadableAttachment, arg.UserID, arg.ID)
+	row := q.db.QueryRow(ctx, getDownloadableAttachment,
+		arg.UserID,
+		arg.ID,
+		arg.RunWorkspaceID,
+		arg.RunIssueID,
+	)
 	var i Attachment
 	err := row.Scan(
 		&i.ID,
@@ -353,6 +385,36 @@ func (q *Queries) ListDescriptionAttachmentsForIssues(ctx context.Context, arg L
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocumentAttachmentReferences = `-- name: ListDocumentAttachmentReferences :many
+SELECT a.id FROM attachments a
+WHERE a.workspace_id = $1 AND a.id = ANY(doc_attachment_ids($2::text)::uuid[])
+`
+
+type ListDocumentAttachmentReferencesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Content     string    `json:"content"`
+}
+
+func (q *Queries) ListDocumentAttachmentReferences(ctx context.Context, arg ListDocumentAttachmentReferencesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDocumentAttachmentReferences, arg.WorkspaceID, arg.Content)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

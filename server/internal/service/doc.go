@@ -403,6 +403,26 @@ func docViewer(ctx context.Context) (bool, uuid.UUID) {
 	return false, uuid.Nil
 }
 
+// Check links before inserting a revision, since that revision itself may grant access.
+func validateDocAttachmentLinks(ctx context.Context, q *db.Queries, ws, user uuid.UUID, content string) error {
+	if !strings.Contains(content, "/api/attachments/") {
+		return nil
+	}
+	ids, err := q.ListDocumentAttachmentReferences(ctx, db.ListDocumentAttachmentReferencesParams{WorkspaceID: ws, Content: content})
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := readableAttachment(ctx, q, user, id); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "content", Message: "attachment is unavailable"}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 func visibleDocProject(ctx context.Context, q *db.Queries, ws uuid.UUID, project pgtype.UUID) error {
 	filter, user := docViewer(ctx)
 	if !filter || !project.Valid {
@@ -566,6 +586,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			return fmt.Errorf("next doc position: %w", err)
 		}
 		now := s.now()
+		if err := validateDocAttachmentLinks(ctx, q, wsID, actor.ID, content); err != nil {
+			return err
+		}
 		if err := validateDocMentions(ctx, q, wsID, ParseMentions(content)); err != nil {
 			return err
 		}
@@ -734,6 +757,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &merged
 		}
 		if newContent != nil {
+			if err := validateDocAttachmentLinks(ctx, q, wsID, actor.ID, *newContent); err != nil {
+				return err
+			}
 			if err := validateDocMentions(ctx, q, wsID, ParseMentions(*newContent)); err != nil {
 				return err
 			}

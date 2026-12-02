@@ -202,6 +202,18 @@ func (p realtimePublisher) Publish(event service.Event) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		var issueID uuid.UUID
+		switch value := event.Value.(type) {
+		case service.Issue:
+			issueID = value.ID
+		case service.Comment:
+			issueID = value.IssueID
+		}
+		recipients, err = p.issues.ConnectedReaders(ctx, event.WorkspaceID, issueID, recipients)
+		if err != nil {
+			p.logger.Error("resolve realtime issue readers", "error", err)
+			return
+		}
 		for _, recipientID := range recipients {
 			userEvent := event
 			switch val := event.Value.(type) {
