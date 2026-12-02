@@ -28,6 +28,12 @@ WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND (r.trigger_kind <> 'children_completed' OR NOT EXISTS (
+            SELECT 1 FROM issues child JOIN runs pending
+                ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
+            WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
+                AND pending.status IN ('queued', 'claimed', 'running')
+        ))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id

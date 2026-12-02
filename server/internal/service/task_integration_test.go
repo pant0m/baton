@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"baton/server/internal/daemon"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
@@ -87,21 +87,12 @@ func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
 	if _, err := f.issues.Move(service.WithRunPrincipal(ctx, principal, b.RunToken), f.ws, child.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	wake := f.claimByRunID(t, uuid.Nil)
-	if wake.Run.TriggerKind != "children_completed" || wake.Run.IssueID != parent.ID || len(wake.TaskRelationships.FinishedChildren) != 1 {
-		t.Fatalf("wakeup: %+v, %+v", wake.Run, wake.TaskRelationships)
+	followup, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), AgentID: worker.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "mention", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, CreatedAt: statusClock(), RunMode: "rpc"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	type prepared struct {
-		dir     string
-		release func()
-		err     error
-	}
-	ready := make(chan prepared, 1)
-	go func() { p, r, e := daemon.PrepareWorkspace(ctx, cfg, &locks, wake); ready <- prepared{p, r, e} }()
-	select {
-	case p := <-ready:
-		t.Fatalf("parent started before upstream finish: %+v", p)
-	case <-time.After(100 * time.Millisecond):
+	if early, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); early != nil || err != nil {
+		t.Fatalf("joined parent claimed while child still running: %v %v", early != nil, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "delivery"), []byte("final edit"), 0600); err != nil {
 		t.Fatal(err)
@@ -113,12 +104,20 @@ func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	p := <-ready
-	if p.err != nil {
-		t.Fatal(p.err)
+	f.claimByRunID(t, followup.ID)
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, followup.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil {
+		t.Fatal(err)
 	}
-	defer p.release()
-	if git(p.dir, "rev-parse", "HEAD^2") != tip || git(p.dir, "show", "HEAD:delivery") != "final edit" {
+	wake := f.claimByRunID(t, uuid.Nil)
+	if wake.Run.TriggerKind != "children_completed" || wake.Run.IssueID != parent.ID || len(wake.TaskRelationships.FinishedChildren) != 1 {
+		t.Fatalf("wakeup: %+v, %+v", wake.Run, wake.TaskRelationships)
+	}
+	p, closeParent, err := daemon.PrepareWorkspace(ctx, cfg, &locks, wake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeParent()
+	if git(p, "rev-parse", "HEAD^2") != tip || git(p, "show", "HEAD:delivery") != "final edit" {
 		t.Fatal("parent missed the finishing commit")
 	}
 }
