@@ -1,4 +1,4 @@
-import { decode, encode, extensions, splitBlocks } from "@baton/editor";
+import { authorsForBlocks, decode, encode, extensions, splitBlocks } from "@baton/editor";
 import {
   ApiError,
   paths,
@@ -121,7 +121,9 @@ export function RichBody(props: Props) {
     const { session } = latest.current;
     const element = host.current!;
     let source = "",
-      blocks: string[] = [];
+      blocks: string[] = [],
+      ranges: DocDetail["block_authors"],
+      mappedAuthors: (Author | undefined)[] = [];
     let connection: ReturnType<typeof connectEditor> | undefined;
     const pending = new Map<symbol, number>();
     const data = (a: Author) =>
@@ -159,16 +161,24 @@ export function RichBody(props: Props) {
     const build = (doc: Editor["state"]["doc"]) => {
       const p = latest.current,
         saved = p.session.base;
-      if (
-        source !== saved.content &&
-        p.authors &&
-        saved.block_authors?.length
-      ) {
-        source = saved.content;
-        blocks = splitBlocks(source);
+      if (p.authors && saved.block_authors?.length) {
+        if (source !== saved.content || ranges !== saved.block_authors) {
+          if (source !== saved.content) {
+            source = saved.content;
+            blocks = splitBlocks(source);
+          }
+          ranges = saved.block_authors;
+          mappedAuthors = authorsForBlocks(
+            saved.content,
+            saved.block_authors ?? [],
+          );
+        }
+      } else {
+        ranges = undefined;
+        mappedAuthors = [];
       }
       const authors = p.authors
-        ? blockAuthors(doc, blocks, saved.block_authors ?? [], {
+        ? blockAuthors(doc, blocks, mappedAuthors, {
             type: "member",
             id: p.userId,
             updated_at: saved.updatedAt,

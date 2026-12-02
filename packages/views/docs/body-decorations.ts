@@ -58,26 +58,29 @@ export function selectionAnchor(
 export function blockAuthors(
   doc: Node,
   original: readonly string[],
-  authors: readonly Author[],
+  authors: readonly (Author | undefined)[],
   local: Author,
 ) {
   if (!authors.length || authors.length !== original.length) return [];
-  const bySource = new Map<string, Author[]>();
+  const bySource = new Map<string, (Author | undefined)[]>();
   original.forEach((block, index) => {
     const key = block.replace(/[\r\n]+$/, "");
     if (!bySource.has(key)) bySource.set(key, []);
-    bySource.get(key)!.push(authors[index]!);
+    bySource.get(key)!.push(authors[index]);
   });
-  const result = doc.content.content.map(
-    (node) =>
-      bySource.get(encodeBlock(node).replace(/[\r\n]+$/, ""))?.shift() ?? local,
-  );
-  return new Set(result.map((a) => a.type + "/" + a.id)).size < 2 ? [] : result;
+  const result = doc.content.content.map((node) => {
+    const queue = bySource.get(encodeBlock(node).replace(/[\r\n]+$/, ""));
+    return queue && queue.length ? queue.shift() : local;
+  });
+  const present = result.filter((a): a is Author => Boolean(a));
+  return new Set(present.map((a) => a.type + "/" + a.id)).size < 2
+    ? []
+    : result;
 }
 
 export function decorations(
   doc: Node,
-  authors: readonly Author[],
+  authors: readonly (Author | undefined)[],
   comments: readonly Pick<
     DocComment,
     "id" | "parentId" | "anchorQuote" | "anchorPrefix" | "anchorSuffix"

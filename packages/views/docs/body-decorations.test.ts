@@ -1,4 +1,4 @@
-import { decode, splitBlocks } from "@baton/editor";
+import { authorsForBlocks, decode, splitBlocks } from "@baton/editor";
 import { expect, it } from "vitest";
 import { blockAuthors, decorations, selectionAnchor } from "./body-decorations";
 
@@ -45,4 +45,25 @@ it("highlights a discussion selection spanning a mention and a hard break", () =
     () => "",
   ).find();
   expect(highlights.map(({ from, to }) => [from, to])).toEqual([[from, to]]);
+});
+
+it("maps UTF-8 byte ranges onto editor blocks and keeps unattributed spans blank", () => {
+  const source = "first 😀\n\nsecond\n\nunattributed\n\nlast";
+  const encoder = new TextEncoder();
+  const blocks = splitBlocks(source);
+  const b0 = encoder.encode(blocks[0]!).length;
+  const b1 = b0 + encoder.encode(blocks[1]!).length;
+  const b2 = b1 + encoder.encode(blocks[2]!).length;
+  const b3 = b2 + encoder.encode(blocks[3]!).length;
+  const alice = { id: "alice", type: "member" as const, updated_at: "2026-12-02T00:00:00Z", start: 0, end: b1 };
+  const bot = { id: "bot", type: "agent" as const, updated_at: "2026-12-02T00:00:00Z", start: b2, end: b3 };
+  const mapped = authorsForBlocks(source, [alice, bot]);
+  expect(mapped.map((a) => a?.id)).toEqual(["alice", "alice", undefined, "bot"]);
+  expect(
+    blockAuthors(decode(source), blocks, mapped, {
+      id: "viewer",
+      type: "member",
+      updated_at: "2026-12-02T00:00:00Z",
+    }).map((a) => a?.id),
+  ).toEqual(["alice", "alice", undefined, "bot"]);
 });

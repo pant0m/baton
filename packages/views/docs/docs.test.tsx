@@ -1,5 +1,5 @@
 import { paths } from "@baton/core";
-import { decode, encode } from "@baton/editor";
+import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
@@ -387,7 +387,19 @@ test("document chips resolve pasted workspace links and hide inaccessible titles
 
 function mountRich(id:string, content:string, authorIds:string[] = [], updatedAt = timestamp) {
   const summary=makeDocSummary(id,"Rich document");
-  let current={...summary,content,updated_at:updatedAt,block_authors:authorIds.map(id => ({id,type:id === "alice" ? "member":"agent",updated_at:timestamp}))};
+  const encoder=new TextEncoder();
+  const blocks=splitBlocks(content);
+  let byteOffset=0;
+  const block_authors=authorIds.reduce<{id:string;type:"member"|"agent";updated_at:string;start:number;end:number}[]>((acc,authorId,i) => {
+    const len=encoder.encode(blocks[i] ?? "").length;
+    const start=byteOffset;
+    byteOffset+=len;
+    const prev=acc.at(-1);
+    if(prev && prev.id===authorId && prev.end===start) prev.end=byteOffset;
+    else acc.push({id:authorId,type:authorId === "alice" ? "member":"agent",updated_at:timestamp,start,end:byteOffset});
+    return acc;
+  },[]);
+  let current={...summary,content,updated_at:updatedAt,block_authors};
   return mountIssues(<DocsPage selectedDocId={id}/>,{
     issues:[issue(1)],
     respond:(url,method,body) => {
