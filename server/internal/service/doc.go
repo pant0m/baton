@@ -675,6 +675,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			return fmt.Errorf("load doc for update: %w", err)
 		}
 		if in.live != nil {
+			if current.ArchivedAt.Valid {
+				return ErrDocNotFound
+			}
 			if current.Revision != in.ExpectedRevision {
 				return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
 			}

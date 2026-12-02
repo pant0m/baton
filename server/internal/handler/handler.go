@@ -227,7 +227,8 @@ func New(deps Deps) *Handler {
 	h.issueEnvironments = service.NewIssueEnvironmentService(deps.Pool, deps.Queries, h.daemonRPC, h.runtimes, deps.Now)
 	h.issueEnvironments.SetPublisher(publisher)
 	h.issueEnvironments.SetEventLogger(deps.Logger)
-	h.docs.SetPublisher(publisher)
+	accessPublisher := collabAccessPublisher{Publisher: publisher, handler: h}
+	h.docs.SetPublisher(accessPublisher)
 	h.docs.SetEventLogger(deps.Logger)
 	h.issueDeliverables.SetPublisher(publisher)
 	h.issueDeliverables.SetEventLogger(deps.Logger)
@@ -258,7 +259,7 @@ func New(deps Deps) *Handler {
 	h.mcp.SetPublisher(publisher)
 	h.statuses.SetPublisher(publisher)
 	h.workflows.SetPublisher(publisher)
-	h.projects.SetPublisher(publisher)
+	h.projects.SetPublisher(accessPublisher)
 	h.issues.Inbox = h.inbox
 	h.issues.SetPublisher(publisher)
 	h.workflows.Runs = runs
@@ -276,7 +277,7 @@ func New(deps Deps) *Handler {
 	h.pins.SetPublisher(publisher)
 	h.issueViews.SetPublisher(publisher)
 	h.labels.SetPublisher(publisher)
-	h.workspaces.SetPublisher(publisher)
+	h.workspaces.SetPublisher(accessPublisher)
 	h.inbox.SetPublisher(publisher)
 	h.inbox.SetEventLogger(deps.Logger)
 	h.vcsPRs.SetPublisher(publisher)

@@ -24,11 +24,11 @@ func TestCollabControlRefusalAndFallback(t *testing.T) {
 	}))
 	defer upstream.Close()
 	h := &Handler{deps: Deps{Config: config.Config{CollabURL: upstream.URL, CollabSecret: "secret"}, Now: time.Now}}
-	if err := h.collabControl(t.Context(), "flush", uuid.New(), uuid.New(), service.Actor{}); err == nil {
+	if err := h.collabControl(t.Context(), "flush", uuid.New(), uuid.New(), uuid.New(), service.Actor{}); err == nil {
 		t.Fatal("accepted refusal")
 	}
 	code = 503
-	if err := h.collabControl(t.Context(), "flush", uuid.New(), uuid.New(), service.Actor{}); err != nil {
+	if err := h.collabControl(t.Context(), "flush", uuid.New(), uuid.New(), uuid.New(), service.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -81,7 +81,7 @@ func TestCollabCommittedWriteIsNotRepeatedAfterUpstreamFailure(t *testing.T) {
 	defer node.Close()
 	h.deps.Config.CollabURL = node.URL
 	var calls atomic.Int32
-	d, err := h.dispatchLiveWrite(t.Context(), uuid.New(), uuid.New(), service.Actor{}, func() (service.DocDetail, error) {
+	d, err := h.dispatchLiveWrite(t.Context(), uuid.New(), uuid.New(), uuid.New(), service.Actor{}, func() (service.DocDetail, error) {
 		calls.Add(1)
 		return service.DocDetail{Content: "written"}, nil
 	})

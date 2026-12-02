@@ -135,34 +135,23 @@ export function recover(base: string, direct: string, live: string) {
     .join("");
 }
 
-// Empty ProseMirror paragraphs contribute separators, but do not have their
-// own stored Markdown block. Associate writers with actual source intervals.
-export function blockIndices(doc: Y.Doc): number[][] {
+// Adjacent-node encoding includes exactly the separator emitted by the editor.
+// Switching adjacent list markers preserves their UTF-8 byte width.
+export function writerRanges(doc: Y.Doc) {
   const root = yXmlFragmentToProseMirrorRootNode(
     doc.getXmlFragment("body"),
     schema,
   );
-  const blocks = splitBlocks(encode(root));
-  let index = 0,
-    blockEnd = blocks[0]?.length ?? 0,
-    offset = 0;
+  let offset = 0;
   return root.content.content.map((node, i) => {
-    const raw = encodeBlock(node),
-      end = offset + raw.trimEnd().length;
-    const indices: number[] = [];
-    while (index < blocks.length && blockEnd <= offset) {
-      index++;
-      blockEnd += blocks[index]?.length ?? 0;
+    const raw = encodeBlock(node);
+    const start = offset;
+    const next = root.maybeChild(i + 1);
+    if (next) {
+      const pair = schema.node("doc", null, [node, next]);
+      offset +=
+        Buffer.byteLength(encode(pair)) - Buffer.byteLength(encodeBlock(next));
     }
-    if (raw.trim()) {
-      for (let j = index, stop = blockEnd; j < blocks.length; j++) {
-        indices.push(j);
-        if (stop >= end) break;
-        stop += blocks[j + 1]?.length ?? 0;
-      }
-    }
-    offset +=
-      raw.length + (i < root.childCount - 1 && !raw.endsWith("\n") ? 2 : 0);
-    return indices;
+    return { start, end: start + Buffer.byteLength(raw.trimEnd()) };
   });
 }

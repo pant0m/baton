@@ -127,6 +127,35 @@ func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, 
 	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, Contributors: r.Contributors, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
 }
 
+func (live *LiveSave) blockWriters(content string) map[int]Actor {
+	blocks := docmerge.Blocks(content)
+	ends := make([]int, len(blocks))
+	offset := 0
+	for i, block := range blocks {
+		offset += len(block)
+		ends[i] = offset
+	}
+	writers := make(map[int]Actor)
+	orders := make(map[int]int)
+	for _, span := range live.Writers {
+		if span.Start < 0 || span.Start >= span.End || span.End > len(content) || !slices.Contains(live.Contributors, span.Actor) {
+			continue
+		}
+		i, _ := slices.BinarySearch(ends, span.Start+1)
+		for i < len(ends) {
+			if span.Order >= orders[i] {
+				writers[i] = span.Actor
+				orders[i] = span.Order
+			}
+			if ends[i] >= span.End {
+				break
+			}
+			i++
+		}
+	}
+	return writers
+}
+
 func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRevision, restore *db.DocRevision, live *LiveSave) (DocDetail, error) {
 	var prev db.DocRevision
 	var err error
@@ -150,14 +179,10 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 			if err != nil {
 				return DocDetail{}, err
 			}
-			writers = live.Writers
+			writers = live.blockWriters(r.Content)
 		}
 		authors, err = blockAuthors(prev, r.Content, writer, writers)
-		for index, actor := range writers {
-			if index < 0 || index >= len(authors) || !slices.Contains(live.Contributors, actor) {
-				return DocDetail{}, ErrValidation{Field: "writers", Message: "invalid block writer"}
-			}
-		}
+
 	}
 	if err != nil {
 		return DocDetail{}, err
