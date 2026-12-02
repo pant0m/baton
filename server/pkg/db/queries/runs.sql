@@ -482,3 +482,11 @@ ORDER BY r.created_at ASC, r.id ASC;
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND triggered_by_type='member'
  AND triggered_by_id = @triggered_by_id AND status IN ('queued','claimed','running')
 ORDER BY id FOR UPDATE;
+
+-- name: CheckChatClaimDelivery :one
+SELECT (r.status = 'claimed' AND r.runtime_id = @runtime_id AND r.generation = @generation
+    AND r.claimed_at = @claimed_at AND rt.generation = r.generation)::boolean AS same_attempt,
+    (r.triggered_by_type <> 'member' OR EXISTS (SELECT 1 FROM members m
+        WHERE m.workspace_id = r.workspace_id AND m.user_id = r.triggered_by_id))::boolean AS member_present
+FROM runs r JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = @workspace_id AND r.id = @id;

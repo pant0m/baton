@@ -101,6 +101,19 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				return nil, nil
 			}
 		}
+		if err == nil && claim.ChatID.Valid {
+			state, checkErr := s.queries.CheckChatClaimDelivery(ctx, db.CheckChatClaimDeliveryParams{
+				WorkspaceID: wsID, ID: claim.ID, RuntimeID: claim.RuntimeID, Generation: claim.Generation, ClaimedAt: claim.ClaimedAt,
+			})
+			switch {
+			case errors.Is(checkErr, pgx.ErrNoRows), checkErr == nil && !state.SameAttempt:
+				return nil, nil
+			case checkErr != nil:
+				err = checkErr
+			case !state.MemberPresent:
+				err = errTriggerMemberRemoved
+			}
+		}
 		if err != nil {
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
