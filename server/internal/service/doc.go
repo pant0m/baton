@@ -460,7 +460,19 @@ func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool)
 		return row, err
 	}
 	row.Content = NeutralDocMentions(row.Content)
-	return row, visibleDocProject(ctx, q, ws, row.ProjectID)
+	if err := visibleDocProject(ctx, q, ws, row.ProjectID); err != nil {
+		return row, err
+	}
+	if lock {
+		pending, err := q.DocHistoryPending(ctx, db.DocHistoryPendingParams{WorkspaceID: ws, DocID: id})
+		if err != nil {
+			return row, err
+		}
+		if pending {
+			return row, ErrDocHistoryPending
+		}
+	}
+	return row, nil
 }
 
 func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput) ([]DocSummary, error) {

@@ -3,9 +3,11 @@ package service_test
 import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 	"time"
 )
@@ -408,5 +410,109 @@ func TestRevisionChatSourceUsesReaderVisibility(t *testing.T) {
 		if err := json.Unmarshal(v.Source, &source); err != nil || len(source) != 1 || source["kind"] != "chat" || v.RunID != nil {
 			t.Errorf("expected only generic chat-run attribution, got %s", v.Source)
 		}
+	}
+}
+
+func TestHistoryBackfillLockTimeoutAndResume(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Legacy", Content: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE doc_revisions SET block_authors=NULL WHERE doc_id=$1", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = tx.Exec(ctx, "select id from docs where id=$1 for update", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = service.BackfillDocHistory(ctx, f.pool)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("expected lock_timeout (55P03), got %v", err)
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.BackfillDocHistory(t.Context(), f.pool); err != nil {
+		t.Fatal(err)
+	}
+	d, err = docs.Get(t.Context(), f.ws, d.ID)
+	if err != nil || len(d.BlockAuthors) != 1 {
+		t.Fatal(d.BlockAuthors, err)
+	}
+}
+
+func TestHistoryBackfillCommitsBatchesAndKeepsConcurrentSaves(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	hot, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Hot", Content: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Legacy", Content: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, `INSERT INTO doc_revisions(workspace_id,doc_id,revision,title,content,author_type,author_id,created_at)
+ SELECT workspace_id,doc_id,n,title,content,author_type,author_id,created_at FROM doc_revisions CROSS JOIN generate_series(2,131) n WHERE doc_id=$1 AND revision=1`, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "update docs set revision=131 where id=$1", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = tx.Exec(ctx, "select id from doc_revisions where doc_id=$1 and revision=131 for update", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err = tx.QueryRow(ctx, "select pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- service.BackfillDocHistory(ctx, f.pool) }()
+	f.waitRunLock(t, ctx, pid, 1)
+	hot, err = docs.Update(ctx, f.ws, hot.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("two")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completed int
+	if err = f.pool.QueryRow(ctx, "select count(*) from doc_revisions where doc_id=$1 and block_authors is not null", legacy.ID).Scan(&completed); err != nil || completed != 129 {
+		t.Fatalf("committed revisions=%d err=%v", completed, err)
+	}
+	if err = <-result; err == nil {
+		t.Fatal("expected second batch to time out")
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = docs.Rollback(ctx, f.ws, legacy.ID, f.actor, service.RollbackDocInput{ExpectedRevision: 131, TargetRevision: 130}); !errors.Is(err, service.ErrDocHistoryPending) {
+		t.Fatalf("restore of pending revision: %v", err)
+	}
+	if err = service.BackfillDocHistory(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []service.DocDetail{hot, legacy} {
+		got, err := docs.Get(ctx, f.ws, d.ID)
+		if err != nil || len(got.BlockAuthors) != 1 || got.BlockAuthors[0].ID != f.owner {
+			t.Fatal(got, err)
+		}
+	}
+	restored, err := docs.Rollback(ctx, f.ws, legacy.ID, f.actor, service.RollbackDocInput{ExpectedRevision: 131, TargetRevision: 130})
+	if err != nil || len(restored.BlockAuthors) != 1 {
+		t.Fatal(restored, err)
 	}
 }
