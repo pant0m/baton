@@ -520,6 +520,9 @@ func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
 		h.writeProjectError(w, "remove project member", err)
 		return
 	}
+	if e := h.collabControl(r.Context(), "recheck", workspace.ID, userID, service.Actor{}); e != nil {
+		h.deps.Logger.Warn("recheck live membership", "error", e)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

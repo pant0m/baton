@@ -174,6 +174,9 @@ func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if !h.flushVisible(w, r, ws.ID, id, service.Actor{}) {
+		return
+	}
 	doc, err := h.docs.Get(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeDocError(w, "get doc", err)
@@ -209,6 +212,9 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if !h.flushVisible(w, r, ws.ID, id, actor) {
+		return
+	}
 	updated, err := h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
 		ExpectedRevision: *body.ExpectedRevision,
 		Title:            body.Title,
@@ -223,6 +229,7 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		h.writeDocError(w, "update doc", err)
 		return
 	}
+	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -309,6 +316,9 @@ func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if !h.flushVisible(w, r, ws.ID, id, actor) {
+		return
+	}
 	doc, err := h.docs.Rollback(r.Context(), ws.ID, id, actor, service.RollbackDocInput{
 		TargetRevision:   body.TargetRevision,
 		ExpectedRevision: body.ExpectedRevision,
@@ -317,6 +327,7 @@ func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
 		h.writeDocError(w, "rollback doc", err)
 		return
 	}
+	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -468,11 +479,15 @@ func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if !h.flushVisible(w, r, ws.ID, id, actor) {
+		return
+	}
 	d, err := h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
 	if err != nil {
 		h.writeDocError(w, "edit doc", err)
 		return
 	}
+	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, d)
 }
 func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {
