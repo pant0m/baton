@@ -187,3 +187,38 @@ DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.doc_id = 
     AND v.doc_id = r.doc_id AND v.doc_revision = r.revision)
  AND NOT EXISTS (SELECT 1 FROM issue_deliverables d WHERE d.workspace_id = r.workspace_id
     AND d.current_doc_id = r.doc_id AND d.current_doc_revision = r.revision);
+
+-- name: GetDocThreadChat :one
+SELECT * FROM chats WHERE workspace_id = @workspace_id AND doc_thread_id = @root_id::uuid AND agent_id = @agent_id
+ORDER BY created_at DESC,id DESC LIMIT 1;
+
+-- name: CreateDocThreadChat :one
+INSERT INTO chats(workspace_id,doc_id,doc_thread_id,owner_user_id,agent_id,title,visibility,auto_mode,created_at,updated_at)
+VALUES (@workspace_id,@doc_id,@root_id::uuid,@owner_user_id,@agent_id,@title,'private',true,@now,@now) RETURNING *;
+
+-- name: AttachDocCommentRun :one
+UPDATE doc_comments SET chat_id = @chat_id,run_id = @run_id WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND id = @id RETURNING *;
+
+-- name: DeleteDocThreadReplies :exec
+DELETE FROM doc_comments WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND parent_id = @root_id::uuid;
+
+-- name: UnlinkDocThreadChats :exec
+UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = @workspace_id AND doc_id = @doc_id
+AND (sqlc.narg(root_id)::uuid IS NULL OR doc_thread_id=sqlc.narg(root_id)::uuid);
+
+-- name: LatestDocThreadAgent :one
+SELECT agent_id FROM chats WHERE workspace_id = @workspace_id AND doc_thread_id = @root_id::uuid
+ORDER BY updated_at DESC,id DESC LIMIT 1;
+
+-- name: NotifyDocThread :many
+INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,actor_id,details,created_at)
+SELECT d.workspace_id,dr.user_id,CASE WHEN dr.user_id=ANY(@mentions::uuid[]) THEN 'doc_mentioned' ELSE 'doc_comment' END,
+ d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',@root_id::uuid),c.created_at
+FROM docs d JOIN doc_readers dr ON dr.workspace_id=d.workspace_id AND dr.doc_id=d.id
+JOIN doc_comments c ON c.workspace_id=d.workspace_id AND c.doc_id=d.id AND c.id = @comment_id
+WHERE d.workspace_id = @workspace_id AND d.id = @doc_id
+AND NOT (c.author_type='member' AND c.author_id=dr.user_id)
+AND (dr.user_id=ANY(@mentions::uuid[]) OR (d.created_by_type='member' AND dr.user_id=d.created_by_id)
+ OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
+ AND coalesce(earlier.parent_id,earlier.id) = @root_id::uuid AND earlier.author_type='member' AND earlier.author_id=dr.user_id))
+RETURNING *;

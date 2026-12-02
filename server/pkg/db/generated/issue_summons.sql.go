@@ -98,7 +98,7 @@ LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = (
     ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
 )
 WHERE s.workspace_id = $1 AND s.issue_id = $2
-    AND (c.visibility = 'workspace' OR c.owner_user_id = $3::uuid)
+    AND c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $3::uuid)
 ORDER BY s.created_at DESC, s.id DESC
 `
 
@@ -159,7 +159,7 @@ LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = (
     ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
 )
 WHERE s.workspace_id = $1 AND s.issue_id = $2 AND s.id = ANY($3::uuid[])
-    AND (c.visibility = 'workspace' OR c.owner_user_id = $4::uuid)
+    AND c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $4::uuid)
 `
 
 type ListVisibleIssueSummonLinksParams struct {

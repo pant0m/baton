@@ -6,6 +6,7 @@ RETURNING *;
 -- name: ListChats :many
 SELECT * FROM chats
 WHERE workspace_id = @workspace_id
+    AND doc_id IS NULL
     AND (
         (@visibility_filter::text = '' AND (visibility = 'workspace' OR owner_user_id = @owner_user_id))
         OR (@visibility_filter::text = 'private' AND visibility = 'private' AND owner_user_id = @owner_user_id)
@@ -17,8 +18,8 @@ ORDER BY updated_at DESC, id DESC LIMIT @page_size;
 
 -- name: GetChat :one
 SELECT * FROM chats
-WHERE workspace_id = @workspace_id
-    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+WHERE chats.workspace_id = @workspace_id
+    AND (chats.doc_id IS NULL AND (chats.visibility = 'workspace' OR chats.owner_user_id = @owner_user_id) OR chats.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=chats.workspace_id AND dr.doc_id=chats.doc_id AND dr.user_id = @owner_user_id))
     AND id = @id;
 
 -- name: GetChatInternal :one
@@ -26,7 +27,7 @@ SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: LockChat :one
 SELECT * FROM chats
-WHERE workspace_id = @workspace_id
+WHERE doc_id IS NULL AND workspace_id = @workspace_id
     AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
     AND id = @id
 FOR UPDATE;
@@ -104,7 +105,7 @@ FROM chats c JOIN chat_messages m
 LEFT JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = m.published_issue_id
 WHERE c.workspace_id = @workspace_id
     AND (c.visibility = 'workspace' OR c.owner_user_id = @owner_user_id)
-    AND c.id = @chat_id
+    AND c.doc_id IS NULL AND c.id = @chat_id
     AND m.id = @message_id AND m.withdrawn_at IS NULL;
 
 -- name: GetChatMessageByClientOpID :one
@@ -115,7 +116,7 @@ WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND author_id = @autho
 WITH eligible AS NOT MATERIALIZED (
     SELECT m.* FROM chats c
     JOIN chat_messages m ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
-    WHERE c.workspace_id = $1 AND (c.visibility = 'workspace' OR c.owner_user_id = $2) AND c.id = $3
+    WHERE c.workspace_id = $1 AND (c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $2) OR c.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=c.workspace_id AND dr.doc_id=c.doc_id AND dr.user_id=$2)) AND c.id = $3
         AND m.withdrawn_at IS NULL
         AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR m.turn_seq < sqlc.narg(before_turn_seq))
 )

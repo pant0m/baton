@@ -122,8 +122,30 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 		var source DocSource
 		if run.ChatID != uuid.Nil {
 			source = DocSource{Kind: "chat", ID: run.ChatID}
+			chat, e := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: d.WorkspaceID, ID: run.ChatID})
+			if e != nil {
+				return DocDetail{}, e
+			}
+			if chat.DocThreadID.Valid {
+				source.Kind = "discussion"
+				if chat.DocID.Bytes == d.ID {
+					root, e := q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, ID: chat.DocThreadID.Bytes})
+					if e != nil {
+						return DocDetail{}, e
+					}
+					source.Label = summarizeContextText(root.AnchorQuote, 80)
+				}
+			}
 		} else if run.IssueID != uuid.Nil {
-			source = DocSource{Kind: "issue", ID: run.IssueID}
+			issue, e := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: d.WorkspaceID, ID: run.IssueID})
+			if e != nil {
+				return DocDetail{}, e
+			}
+			ws, e := issueWorkspace(ctx, q, d.WorkspaceID)
+			if e != nil {
+				return DocDetail{}, e
+			}
+			source = DocSource{Kind: "issue", ID: run.IssueID, Label: FormatIssueIdentifier(ws.IssuePrefix, issue.Number)}
 		}
 		if source.Kind != "" {
 			r.Source, err = json.Marshal(source)

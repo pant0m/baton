@@ -274,6 +274,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
+	var discussionReply db.DocComment
+	var discussionInbox []db.InboxItem
 	var inputChanges []db.RunInput
 	var retryInputs []db.RunInput
 	var fallbacks []db.Run
@@ -469,6 +471,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			assistant, err = finishChatTurn(ctx, q, chat, row, req, sessionID, willRetry, now)
 			if err != nil {
 				return err
+			}
+			if !willRetry && chat.DocThreadID.Valid {
+				discussionReply, discussionInbox, err = finishDocDiscussion(ctx, q, chat, row, assistant.Body, req.Outcome, now)
+				if err != nil {
+					return err
+				}
 			}
 			if willRetry {
 				retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
@@ -722,6 +730,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	})
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
+	}
+	if discussionReply.ID != uuid.Nil {
+		s.publish(wsID, actor, EventDocCommentChanged, DocCommentChanged{ID: discussionReply.ID, DocID: discussionReply.DocID})
+		for _, item := range discussionInbox {
+			s.publishScoped(wsID, actor, &item.UserID, EventInboxChanged, nil)
+		}
 	}
 	if recordedPendingSources && moved == nil {
 		s.publish(wsID, actor, EventActivityCreated, uuid.UUID(initial.IssueID.Bytes))

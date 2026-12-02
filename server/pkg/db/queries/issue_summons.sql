@@ -14,7 +14,7 @@ LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = (
     ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
 )
 WHERE s.workspace_id = @workspace_id AND s.issue_id = @issue_id
-    AND (c.visibility = 'workspace' OR c.owner_user_id = sqlc.narg(viewer_id)::uuid)
+    AND c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = sqlc.narg(viewer_id)::uuid)
 ORDER BY s.created_at DESC, s.id DESC;
 
 -- name: DeleteIssueSummons :exec
@@ -33,4 +33,4 @@ LEFT JOIN runs r ON r.workspace_id = c.workspace_id AND r.id = (
     ORDER BY latest.created_at DESC, latest.id DESC LIMIT 1
 )
 WHERE s.workspace_id = @workspace_id AND s.issue_id = @issue_id AND s.id = ANY(@summon_ids::uuid[])
-    AND (c.visibility = 'workspace' OR c.owner_user_id = sqlc.narg(viewer_id)::uuid);
+    AND c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = sqlc.narg(viewer_id)::uuid);

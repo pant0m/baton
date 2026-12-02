@@ -226,6 +226,8 @@ type Chat struct {
 	UpdatedAt            time.Time          `json:"updated_at"`
 	Visibility           string             `json:"visibility"`
 	AutoMode             bool               `json:"auto_mode"`
+	DocID                pgtype.UUID        `json:"doc_id"`
+	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
 }
 
 type ChatMessage struct {
@@ -338,6 +340,12 @@ type DocComment struct {
 	RunID        pgtype.UUID        `json:"run_id"`
 	CreatedAt    time.Time          `json:"created_at"`
 	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+type DocReader struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	UserID      uuid.UUID `json:"user_id"`
 }
 
 type DocRevision struct {

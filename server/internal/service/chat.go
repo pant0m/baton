@@ -105,6 +105,9 @@ const (
 var sharedChatAudience = new(uuid.UUID)
 
 func chatAudience(chat db.Chat) *uuid.UUID {
+	if chat.DocID.Valid {
+		return new(uuid.UUID)
+	}
 	if chat.Visibility == ChatVisibilityWorkspace {
 		return sharedChatAudience
 	}
@@ -713,7 +716,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 
 func insertChatTurn(ctx context.Context, q *db.Queries, chat *db.Chat, userID uuid.UUID, body string, params db.InsertChatMessageParams) (db.ChatMessage, error) {
 	seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{
-		WorkspaceID: chat.WorkspaceID, OwnerUserID: userID, ID: chat.ID, UpdatedAt: params.CreatedAt,
+		WorkspaceID: chat.WorkspaceID, OwnerUserID: chat.OwnerUserID, ID: chat.ID, UpdatedAt: params.CreatedAt,
 	})
 	if err != nil {
 		return db.ChatMessage{}, err

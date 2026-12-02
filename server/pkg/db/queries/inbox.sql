@@ -28,7 +28,9 @@ LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_i
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE i.workspace_id = @workspace_id
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = @workspace_id
     AND i.user_id = @user_id
     AND i.archived_at IS NULL
     AND (i.snoozed_until IS NULL OR i.snoozed_until <= @now)
@@ -57,7 +59,9 @@ LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_i
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE i.workspace_id = @workspace_id
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = @workspace_id
     AND i.user_id = @user_id
     AND i.archived_at IS NULL
     AND i.snoozed_until > @now
@@ -86,7 +90,9 @@ LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_i
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE i.workspace_id = @workspace_id
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = @workspace_id
     AND i.user_id = @user_id
     AND i.archived_at IS NOT NULL
 ORDER BY i.archived_at DESC, i.id DESC
@@ -123,7 +129,9 @@ LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_i
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE i.workspace_id = @workspace_id
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = @workspace_id
     AND i.user_id = @user_id
     AND i.id = @id;
 

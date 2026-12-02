@@ -330,6 +330,20 @@ func (h *Handler) listDocComments(w http.ResponseWriter, r *http.Request) {
 		h.writeDocError(w, "list doc comments", err)
 		return
 	}
+	if thread := r.URL.Query().Get("thread"); thread != "" {
+		root, err := uuid.Parse(thread)
+		if err != nil {
+			writeValidationError(w, "thread", "expected a thread UUID")
+			return
+		}
+		filtered := comments[:0]
+		for _, c := range comments {
+			if c.ID == root || c.ParentID != nil && *c.ParentID == root {
+				filtered = append(filtered, c)
+			}
+		}
+		comments = filtered
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Comments []service.DocComment `json:"comments"`
 	}{Comments: comments})

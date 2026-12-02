@@ -239,7 +239,7 @@ func TestV100Phase2DocCommentsAndAgentWakeupLoopPrevention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load woken chat: %v", err)
 	}
-	if chatDetail.Chat.Visibility != service.ChatVisibilityWorkspace || chatDetail.Chat.Title != "Doc: Quarterly Strategy" {
+	if chatDetail.Chat.DocThreadID.Bytes != c1.ID || chatDetail.Chat.Visibility != service.ChatVisibilityPrivate || chatDetail.Chat.Title != "Doc: Quarterly Strategy" {
 		t.Fatalf("unexpected woken chat metadata: %+v", chatDetail.Chat)
 	}
 	if len(chatDetail.Messages) != 1 || !bytes.Contains([]byte(chatDetail.Messages[0].Body), []byte(doc.ID.String())) {
@@ -248,8 +248,8 @@ func TestV100Phase2DocCommentsAndAgentWakeupLoopPrevention(t *testing.T) {
 
 	// Verify Inbox item was created for the member.
 	inboxRes, err := inbox.List(ctx, f.ws, f.owner, "inbox", 20)
-	if err != nil || len(inboxRes.Items) == 0 {
-		t.Fatalf("expected inbox notification for doc wakeup, got %+v, %v", inboxRes, err)
+	if err != nil || len(inboxRes.Items) != 0 {
+		t.Fatalf("unexpected self notification, got %+v, %v", inboxRes, err)
 	}
 
 	// 2. Agent actor posting a comment with @DocWriter or mention_agent_id MUST NOT spawn a chat/run (loop prevention!).

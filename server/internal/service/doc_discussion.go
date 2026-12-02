@@ -1,0 +1,152 @@
+package service
+
+import (
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
+	"context"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"slices"
+	"strings"
+	"time"
+)
+
+func threadRoot(c db.DocComment) uuid.UUID {
+	if c.ParentID.Valid {
+		return c.ParentID.Bytes
+	}
+	return c.ID
+}
+func memberMentions(mentions []Mention) []uuid.UUID {
+	var members []uuid.UUID
+	for _, m := range mentions {
+		if m.Type == ActorMember {
+			members = append(members, m.ID)
+		}
+	}
+	return members
+}
+
+func discussionAgents(ctx context.Context, q *db.Queries, doc db.Doc, c db.DocComment, parent *db.DocComment, mentions []Mention, legacy *uuid.UUID) ([]uuid.UUID, error) {
+	if c.AuthorType != ActorMember {
+		return nil, nil
+	}
+	var ids []uuid.UUID
+	if legacy != nil {
+		ids = append(ids, *legacy)
+	}
+	for _, m := range mentions {
+		if m.Type == ActorAgent {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 && len(memberMentions(mentions)) == 0 {
+		if len(mentions) == 0 {
+			agent, err := resolveDocMentionAgent(ctx, q, doc.WorkspaceID, nil, c.Body)
+			if err != nil {
+				return nil, err
+			}
+			if agent != nil {
+				ids = append(ids, agent.ID)
+			}
+		}
+		if len(ids) == 0 && parent != nil {
+			if parent.AuthorType == ActorAgent {
+				ids = append(ids, parent.AuthorID)
+			} else {
+				id, err := q.LatestDocThreadAgent(ctx, db.LatestDocThreadAgentParams{WorkspaceID: doc.WorkspaceID, RootID: threadRoot(c)})
+				if err == nil {
+					ids = append(ids, id)
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return nil, err
+				}
+			}
+		}
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Compact(ids), nil
+}
+
+type discussionTurn struct {
+	chat    db.Chat
+	message db.ChatMessage
+	agent   db.Agent
+	run     db.Run
+}
+
+func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root, comment db.DocComment, ids []uuid.UUID, now time.Time) ([]discussionTurn, []uuid.UUID, error) {
+	author, err := runAuthorName(ctx, q, doc.WorkspaceID, comment.AuthorType, comment.AuthorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nQuoted passage (may have changed): %s\nNew comment from %s: %s\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.", doc.Title, doc.ID, doc.Revision, root.AnchorQuote, author, comment.Body, doc.ID, doc.ID, root.ID)
+	var turns []discussionTurn
+	var unavailable []uuid.UUID
+	for _, id := range ids {
+		ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: doc.WorkspaceID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, ErrValidation{Field: "body", Message: "agent must belong to this workspace"}
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if ag.ArchivedAt.Valid || !ag.RuntimeID.Valid {
+			unavailable = append(unavailable, id)
+			continue
+		}
+		chat, err := q.GetDocThreadChat(ctx, db.GetDocThreadChatParams{WorkspaceID: doc.WorkspaceID, RootID: root.ID, AgentID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			chat, err = q.CreateDocThreadChat(ctx, db.CreateDocThreadChatParams{WorkspaceID: doc.WorkspaceID, DocID: pgconv.UUID(doc.ID), RootID: root.ID, OwnerUserID: comment.AuthorID, AgentID: id, Title: buildDocWakeupTitle(doc.Title), Now: now})
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		msg, err := insertChatTurn(ctx, q, &chat, comment.AuthorID, prompt, db.InsertChatMessageParams{CreatedAt: now})
+		if err != nil {
+			return nil, nil, err
+		}
+		turns = append(turns, discussionTurn{chat: chat, message: msg, agent: ag})
+	}
+	for i := range turns {
+		ag, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: doc.WorkspaceID, ID: turns[i].agent.ID})
+		if err != nil {
+			return nil, nil, err
+		}
+		turns[i].agent = ag
+	}
+	for i := range turns {
+		turn := &turns[i]
+		if turn.agent.ArchivedAt.Valid || !turn.agent.RuntimeID.Valid {
+			unavailable = append(unavailable, turn.agent.ID)
+			continue
+		}
+		turn.run, err = enqueueChatMessage(ctx, q, turn.chat, turn.agent, turn.message, "chat", now, "", nil)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return turns, unavailable, nil
+}
+
+func notifyDocThread(ctx context.Context, q *db.Queries, c db.DocComment) ([]db.InboxItem, error) {
+	return q.NotifyDocThread(ctx, db.NotifyDocThreadParams{WorkspaceID: c.WorkspaceID, DocID: c.DocID, CommentID: c.ID, RootID: threadRoot(c), Mentions: memberMentions(ParseMentions(c.Body))})
+}
+
+func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run db.Run, text, outcome string, now time.Time) (db.DocComment, []db.InboxItem, error) {
+	if !chat.DocThreadID.Valid {
+		return db.DocComment{}, nil, nil
+	}
+	if outcome != "completed" {
+		text = "Agent run failed (" + outcome + ")."
+	} else if strings.TrimSpace(text) == "" {
+		text = "Agent run completed without a final reply."
+	}
+	c, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{WorkspaceID: chat.WorkspaceID, DocID: chat.DocID.Bytes, ParentID: chat.DocThreadID, Body: text, AuthorType: ActorAgent, AuthorID: run.AgentID, ChatID: pgconv.UUID(chat.ID), RunID: pgconv.UUID(run.ID), Now: now})
+	if err != nil {
+		return c, nil, err
+	}
+	items, err := notifyDocThread(ctx, q, c)
+	return c, items, err
+}

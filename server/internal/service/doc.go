@@ -91,22 +91,23 @@ type DocRevision struct {
 }
 
 type DocComment struct {
-	ID           uuid.UUID  `json:"id"`
-	WorkspaceID  uuid.UUID  `json:"workspace_id"`
-	DocID        uuid.UUID  `json:"doc_id"`
-	ParentID     *uuid.UUID `json:"parent_id"`
-	AnchorQuote  string     `json:"anchor_quote"`
-	AnchorPrefix string     `json:"anchor_prefix"`
-	AnchorSuffix string     `json:"anchor_suffix"`
-	Body         string     `json:"body"`
-	AuthorType   string     `json:"author_type"`
-	AuthorID     uuid.UUID  `json:"author_id"`
-	ResolvedAt   *time.Time `json:"resolved_at"`
-	ResolvedBy   *uuid.UUID `json:"resolved_by"`
-	ChatID       *uuid.UUID `json:"chat_id"`
-	RunID        *uuid.UUID `json:"run_id"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	UnavailableAgents []uuid.UUID `json:"unavailable_agents,omitempty"`
+	ID                uuid.UUID   `json:"id"`
+	WorkspaceID       uuid.UUID   `json:"workspace_id"`
+	DocID             uuid.UUID   `json:"doc_id"`
+	ParentID          *uuid.UUID  `json:"parent_id"`
+	AnchorQuote       string      `json:"anchor_quote"`
+	AnchorPrefix      string      `json:"anchor_prefix"`
+	AnchorSuffix      string      `json:"anchor_suffix"`
+	Body              string      `json:"body"`
+	AuthorType        string      `json:"author_type"`
+	AuthorID          uuid.UUID   `json:"author_id"`
+	ResolvedAt        *time.Time  `json:"resolved_at"`
+	ResolvedBy        *uuid.UUID  `json:"resolved_by"`
+	ChatID            *uuid.UUID  `json:"chat_id"`
+	RunID             *uuid.UUID  `json:"run_id"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
 }
 
 type ListDocsInput struct {
@@ -678,7 +679,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &replacement
 		} else if current.Revision != in.ExpectedRevision {
 			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
-			if newContent == nil || newIcon != nil && *newIcon != current.Icon || in.SetProject || in.Archived != nil {
+			if newContent == nil || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
 				return conflict
 			}
 			base, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: in.ExpectedRevision})
@@ -853,7 +854,12 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			return fmt.Errorf("move doc: %w", err)
 		}
 		out = toDocDetail(moved)
-		return nil
+		rev, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: moved.Revision})
+		if err != nil {
+			return err
+		}
+		out.BlockAuthors, err = revisionAuthors(rev)
+		return err
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -901,6 +907,9 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			DocID:       id,
 		}); err != nil {
 			return fmt.Errorf("reparent doc children: %w", err)
+		}
+		if err := q.UnlinkDocThreadChats(ctx, db.UnlinkDocThreadChatsParams{WorkspaceID: wsID, DocID: pgconv.UUID(id)}); err != nil {
+			return err
 		}
 		if err := q.DeleteDocCommentsByDoc(ctx, db.DeleteDocCommentsByDocParams{
 			WorkspaceID: wsID,
@@ -1148,20 +1157,6 @@ func buildDocWakeupTitle(docTitle string) string {
 	return full
 }
 
-func buildDocWakeupPrompt(doc db.Doc, anchorQuote, commentBody string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "You have been summoned on workspace document %q (ID: %s, current revision: %d).\n\n", doc.Title, doc.ID, doc.Revision)
-	if strings.TrimSpace(anchorQuote) != "" {
-		fmt.Fprintf(&b, "Quoted passage:\n> %s\n\n", strings.ReplaceAll(strings.TrimSpace(anchorQuote), "\n", "\n> "))
-	}
-	fmt.Fprintf(&b, "Comment:\n%s\n\n", strings.TrimSpace(commentBody))
-	fmt.Fprintf(&b, "Instructions:\n")
-	fmt.Fprintf(&b, "1. Read the full document using `baton doc get %s` (or MCP `baton_doc_get`).\n", doc.ID)
-	fmt.Fprintf(&b, "2. If edits are needed, update the document using `baton doc update %s --expected-revision %d --content-file <path> --summary \"...\"` (or MCP `baton_doc_update`).\n", doc.ID, doc.Revision)
-	fmt.Fprintf(&b, "3. Reply in this chat summarizing your review or revision.")
-	return b.String()
-}
-
 func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, actor Actor, in CreateDocCommentInput) (DocComment, error) {
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return DocComment{}, err
@@ -1183,14 +1178,10 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		return DocComment{}, err
 	}
 
-	var (
-		out         DocComment
-		docRow      db.Doc
-		parentRow   *db.DocComment
-		wokenChat   *db.Chat
-		wokenResult SendChatMessageResult
-		wokenAgent  *db.Agent
-	)
+	var out DocComment
+	var parentRow *db.DocComment
+	var turns []discussionTurn
+	var items []db.InboxItem
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		doc, err := visibleDoc(ctx, q, wsID, docID, true)
@@ -1203,7 +1194,15 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		if err := validateDocMentions(ctx, q, wsID, ParseMentions(body)); err != nil {
 			return err
 		}
-		docRow = doc
+		mentions := ParseMentions(body)
+		if err := validateMentionTargets(ctx, q, wsID, mentions, nil, false); err != nil {
+			return err
+		}
+		for _, m := range mentions {
+			if m.Type == ActorSquad {
+				return ErrValidation{Field: "body", Message: "squads cannot be mentioned in a document discussion"}
+			}
+		}
 
 		if in.ParentID != nil {
 			if *in.ParentID == uuid.Nil {
@@ -1223,106 +1222,68 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 			parentRow = &parent
 		}
 
-		var chatID, runID pgtype.UUID
-		// Inline @Agent wakeup ONLY runs for human member actors, NEVER for agent actors (prevents loops).
-		if actor.Type == ActorMember {
-			agent, err := resolveDocMentionAgent(ctx, q, wsID, in.MentionAgentID, body)
-			if err != nil {
-				return err
-			}
-			if agent != nil && s.Chats != nil {
-				prompt := buildDocWakeupPrompt(doc, anchorQuote, body)
-				chat, chatRes, err := s.Chats.startChat(ctx, q, wsID, actor.ID, CreateChatInput{
-					AgentID:    agent.ID,
-					Title:      buildDocWakeupTitle(doc.Title),
-					Visibility: ChatVisibilityWorkspace,
-					AutoMode:   true,
-				}, prompt)
-				if err != nil {
-					return err
-				}
-				chatID = pgconv.UUID(chat.ID)
-				if chatRes.Run != nil {
-					runID = pgconv.UUID(chatRes.Run.ID)
-				}
-				wokenChat = &chat
-				wokenResult = chatRes
-				wokenAgent = agent
-			}
+		var rootID pgtype.UUID
+		if parentRow != nil {
+			rootID = pgconv.UUID(threadRoot(*parentRow))
 		}
-
 		created, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{
 			WorkspaceID:  wsID,
 			DocID:        docID,
-			ParentID:     pgconv.UUIDPtr(in.ParentID),
+			ParentID:     rootID,
 			AnchorQuote:  anchorQuote,
 			AnchorPrefix: anchorPrefix,
 			AnchorSuffix: anchorSuffix,
 			Body:         body,
 			AuthorType:   actor.Type,
 			AuthorID:     actor.ID,
-			ChatID:       chatID,
-			RunID:        runID,
-			Now:          s.now(),
+
+			Now: s.now(),
 		})
 		if err != nil {
 			return fmt.Errorf("create doc comment: %w", err)
 		}
+		root := created
+		if rootID.Valid {
+			root, err = q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: wsID, DocID: docID, ID: rootID.Bytes})
+			if err != nil {
+				return err
+			}
+		}
+		ids, err := discussionAgents(ctx, q, doc, created, parentRow, mentions, in.MentionAgentID)
+		if err != nil {
+			return err
+		}
+		var unavailable []uuid.UUID
+		if len(ids) > 0 {
+			turns, unavailable, err = prepareDiscussionTurns(ctx, q, doc, root, created, ids, s.now())
+			if err != nil {
+				return err
+			}
+			for _, turn := range turns {
+				if turn.run.ID != uuid.Nil {
+					created, err = q.AttachDocCommentRun(ctx, db.AttachDocCommentRunParams{WorkspaceID: wsID, DocID: docID, ID: created.ID, ChatID: pgconv.UUID(turn.chat.ID), RunID: pgconv.UUID(turn.run.ID)})
+					if err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
 		out = toDocComment(created)
-		return nil
+		out.UnavailableAgents = unavailable
+		items, err = notifyDocThread(ctx, q, created)
+		return err
 	})
 	if err != nil {
 		return DocComment{}, err
 	}
-
 	s.publish(wsID, actor, EventDocCommentChanged, DocCommentChanged{ID: out.ID, DocID: docID})
-	if wokenChat != nil && s.Chats != nil {
-		s.Chats.publishSentMessage(*wokenChat, actor.ID, wokenResult)
+	for _, item := range items {
+		s.publishScoped(wsID, actor, &item.UserID, EventInboxChanged, nil)
 	}
-	if s.Inbox != nil {
-		actorID := actor.ID
-		recipients := make(map[uuid.UUID]struct{})
-		if docRow.CreatedByType == ActorMember && docRow.CreatedByID != uuid.Nil && !(actor.Type == ActorMember && docRow.CreatedByID == actor.ID) {
-			recipients[docRow.CreatedByID] = struct{}{}
-		}
-		if parentRow != nil && parentRow.AuthorType == ActorMember && parentRow.AuthorID != uuid.Nil && !(actor.Type == ActorMember && parentRow.AuthorID == actor.ID) {
-			recipients[parentRow.AuthorID] = struct{}{}
-		}
-		for userID := range recipients {
-			s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-				WorkspaceID: wsID,
-				UserID:      userID,
-				Kind:        "doc_comment",
-				Title:       fmt.Sprintf("New comment on doc: %s", docRow.Title),
-				Body:        out.Body,
-				ActorType:   actor.Type,
-				ActorID:     &actorID,
-				Details: map[string]any{
-					"doc_id":     docID,
-					"comment_id": out.ID,
-				},
-			})
-		}
-		if wokenAgent != nil && wokenChat != nil {
-			agentID := wokenAgent.ID
-			details := map[string]any{
-				"doc_id":     docID,
-				"comment_id": out.ID,
-				"chat_id":    wokenChat.ID,
-			}
-			if out.RunID != nil {
-				details["run_id"] = *out.RunID
-			}
-			s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-				WorkspaceID: wsID,
-				UserID:      actor.ID,
-				Kind:        "doc_agent_wakeup",
-				Title:       fmt.Sprintf("%s summoned on doc: %s", wokenAgent.Name, docRow.Title),
-				Body:        out.Body,
-				ActorType:   ActorAgent,
-				ActorID:     &agentID,
-				Details:     details,
-			})
+	for _, turn := range turns {
+		if turn.run.ID != uuid.Nil {
+			s.Chats.Runs.publishQueued(actor, turn.run, chatAudience(turn.chat))
 		}
 	}
 	return out, nil
@@ -1361,8 +1322,23 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 		if err != nil {
 			return fmt.Errorf("load doc comment for update: %w", err)
 		}
+		if in.Resolved != nil && existing.ParentID.Valid {
+			if validatedBody != nil {
+				return ErrValidation{Field: "body", Message: "edit a reply and resolve its thread in separate requests"}
+			}
+			commentID = existing.ParentID.Bytes
+			existing, err = q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: wsID, DocID: docID, ID: commentID})
+			if err != nil {
+				return err
+			}
+		}
+		if validatedBody != nil {
+			if err := validateMentionTargets(ctx, q, wsID, ParseMentions(*validatedBody), nil, false); err != nil {
+				return err
+			}
+		}
 		isAuthor := existing.AuthorType == actor.Type && existing.AuthorID == actor.ID
-		if validatedBody != nil && !isAuthor && !CanAdministerWorkspace(role) {
+		if !isAuthor && !CanAdministerWorkspace(role) {
 			return ErrDocCommentForbidden
 		}
 
@@ -1429,15 +1405,13 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 		if !isAuthor && !CanAdministerWorkspace(role) {
 			return ErrDocCommentForbidden
 		}
-		now := s.now()
-		if err := q.ReparentDocCommentReplies(ctx, db.ReparentDocCommentRepliesParams{
-			NewParentID: existing.ParentID,
-			UpdatedAt:   now,
-			WorkspaceID: wsID,
-			DocID:       docID,
-			CommentID:   commentID,
-		}); err != nil {
-			return fmt.Errorf("reparent doc comment replies: %w", err)
+		if !existing.ParentID.Valid {
+			if err := q.UnlinkDocThreadChats(ctx, db.UnlinkDocThreadChatsParams{WorkspaceID: wsID, DocID: pgconv.UUID(docID), RootID: pgconv.UUID(commentID)}); err != nil {
+				return err
+			}
+			if err := q.DeleteDocThreadReplies(ctx, db.DeleteDocThreadRepliesParams{WorkspaceID: wsID, DocID: docID, RootID: commentID}); err != nil {
+				return err
+			}
 		}
 		if err := q.DeleteDocComment(ctx, db.DeleteDocCommentParams{
 			WorkspaceID: wsID,

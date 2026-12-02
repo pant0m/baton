@@ -41,7 +41,7 @@ func (q *Queries) ClearChatPendingDraftRecovery(ctx context.Context, arg ClearCh
 const createChat = `-- name: CreateChat :one
 INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, visibility, auto_mode, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
+RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id
 `
 
 type CreateChatParams struct {
@@ -78,6 +78,8 @@ func (q *Queries) CreateChat(ctx context.Context, arg CreateChatParams) (Chat, e
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
@@ -190,9 +192,9 @@ func (q *Queries) GetAgentChatSession(ctx context.Context, arg GetAgentChatSessi
 }
 
 const getChat = `-- name: GetChat :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode FROM chats
-WHERE workspace_id = $1
-    AND (visibility = 'workspace' OR owner_user_id = $2)
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats
+WHERE chats.workspace_id = $1
+    AND (chats.doc_id IS NULL AND (chats.visibility = 'workspace' OR chats.owner_user_id = $2) OR chats.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=chats.workspace_id AND dr.doc_id=chats.doc_id AND dr.user_id = $2))
     AND id = $3
 `
 
@@ -218,12 +220,14 @@ func (q *Queries) GetChat(ctx context.Context, arg GetChatParams) (Chat, error) 
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
 
 const getChatInternal = `-- name: GetChatInternal :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode FROM chats WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats WHERE workspace_id = $1 AND id = $2
 `
 
 type GetChatInternalParams struct {
@@ -247,6 +251,8 @@ func (q *Queries) GetChatInternal(ctx context.Context, arg GetChatInternalParams
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
@@ -334,7 +340,7 @@ FROM chats c JOIN chat_messages m
 LEFT JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = m.published_issue_id
 WHERE c.workspace_id = $1
     AND (c.visibility = 'workspace' OR c.owner_user_id = $2)
-    AND c.id = $3
+    AND c.doc_id IS NULL AND c.id = $3
     AND m.id = $4 AND m.withdrawn_at IS NULL
 `
 
@@ -502,7 +508,7 @@ const listChatMessages = `-- name: ListChatMessages :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT m.id, m.workspace_id, m.chat_id, m.turn_seq, m.role, m.author_type, m.author_id, m.body, m.run_id, m.steered_run_id, m.client_op_id, m.withdrawn_at, m.status, m.created_at, m.updated_at, m.published_issue_id FROM chats c
     JOIN chat_messages m ON m.workspace_id = c.workspace_id AND m.chat_id = c.id
-    WHERE c.workspace_id = $1 AND (c.visibility = 'workspace' OR c.owner_user_id = $2) AND c.id = $3
+    WHERE c.workspace_id = $1 AND (c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $2) OR c.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=c.workspace_id AND dr.doc_id=c.doc_id AND dr.user_id=$2)) AND c.id = $3
         AND m.withdrawn_at IS NULL
         AND ($5::bigint IS NULL OR m.turn_seq < $5)
 )
@@ -645,8 +651,9 @@ func (q *Queries) ListChatMessagesUpToTurnSeqInternal(ctx context.Context, arg L
 }
 
 const listChats = `-- name: ListChats :many
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode FROM chats
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats
 WHERE workspace_id = $1
+    AND doc_id IS NULL
     AND (
         ($2::text = '' AND (visibility = 'workspace' OR owner_user_id = $3))
         OR ($2::text = 'private' AND visibility = 'private' AND owner_user_id = $3)
@@ -699,6 +706,8 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]Chat, e
 			&i.UpdatedAt,
 			&i.Visibility,
 			&i.AutoMode,
+			&i.DocID,
+			&i.DocThreadID,
 		); err != nil {
 			return nil, err
 		}
@@ -711,8 +720,8 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]Chat, e
 }
 
 const lockChat = `-- name: LockChat :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode FROM chats
-WHERE workspace_id = $1
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats
+WHERE doc_id IS NULL AND workspace_id = $1
     AND (visibility = 'workspace' OR owner_user_id = $2)
     AND id = $3
 FOR UPDATE
@@ -740,12 +749,14 @@ func (q *Queries) LockChat(ctx context.Context, arg LockChatParams) (Chat, error
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
 
 const lockChatInternal = `-- name: LockChatInternal :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode FROM chats WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockChatInternalParams struct {
@@ -769,6 +780,8 @@ func (q *Queries) LockChatInternal(ctx context.Context, arg LockChatInternalPara
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
@@ -804,7 +817,7 @@ const setChatArchivedAt = `-- name: SetChatArchivedAt :one
 UPDATE chats SET archived_at = $1, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
     AND (owner_user_id = $5 OR (visibility = 'workspace' AND $6::boolean))
-RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
+RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id
 `
 
 type SetChatArchivedAtParams struct {
@@ -839,6 +852,8 @@ func (q *Queries) SetChatArchivedAt(ctx context.Context, arg SetChatArchivedAtPa
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
@@ -937,7 +952,7 @@ func (q *Queries) SetChatMessageRun(ctx context.Context, arg SetChatMessageRunPa
 const setChatPendingDraftRecovery = `-- name: SetChatPendingDraftRecovery :one
 UPDATE chats SET pending_draft_recovery = $4, updated_at = $5
 WHERE workspace_id = $1 AND (visibility = 'workspace' OR owner_user_id = $2) AND id = $3
-RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
+RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id
 `
 
 type SetChatPendingDraftRecoveryParams struct {
@@ -970,6 +985,8 @@ func (q *Queries) SetChatPendingDraftRecovery(ctx context.Context, arg SetChatPe
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }
@@ -979,7 +996,7 @@ UPDATE chats
 SET title = $1, visibility = $2, auto_mode = $3, updated_at = $4
 WHERE workspace_id = $5 AND id = $6
     AND (owner_user_id = $7 OR (visibility = 'workspace' AND $8::boolean))
-RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
+RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id
 `
 
 type UpdateChatSettingsParams struct {
@@ -1018,6 +1035,8 @@ func (q *Queries) UpdateChatSettings(ctx context.Context, arg UpdateChatSettings
 		&i.UpdatedAt,
 		&i.Visibility,
 		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
 	)
 	return i, err
 }

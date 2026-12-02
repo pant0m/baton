@@ -20,7 +20,7 @@ JOIN chats c ON c.workspace_id = m.workspace_id AND c.id = m.chat_id
 WHERE m.workspace_id = $1
     AND c.archived_at IS NULL
     AND m.withdrawn_at IS NULL
-    AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
+    AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
     AND (
         (plainto_tsquery('simple', $3::text) <> ''::tsquery AND to_tsvector('simple', coalesce(m.body, '')) @@ plainto_tsquery('simple', $3::text))
         OR m.body ILIKE '%' || $4::text || '%' ESCAPE '\'
@@ -84,7 +84,7 @@ SELECT c.id AS chat_id, c.title AS chat_title, c.visibility, c.updated_at
 FROM chats c
 WHERE c.workspace_id = $1
     AND c.archived_at IS NULL
-    AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
+    AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
     AND (
         (plainto_tsquery('simple', $3::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.title, '')) @@ plainto_tsquery('simple', $3::text))
         OR c.title ILIKE '%' || $4::text || '%' ESCAPE '\'

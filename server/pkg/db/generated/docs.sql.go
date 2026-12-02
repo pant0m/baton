@@ -13,6 +13,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const attachDocCommentRun = `-- name: AttachDocCommentRun :one
+UPDATE doc_comments SET chat_id = $1,run_id = $2 WHERE workspace_id = $3 AND doc_id = $4 AND id = $5 RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at
+`
+
+type AttachDocCommentRunParams struct {
+	ChatID      pgtype.UUID `json:"chat_id"`
+	RunID       pgtype.UUID `json:"run_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       uuid.UUID   `json:"doc_id"`
+	ID          uuid.UUID   `json:"id"`
+}
+
+func (q *Queries) AttachDocCommentRun(ctx context.Context, arg AttachDocCommentRunParams) (DocComment, error) {
+	row := q.db.QueryRow(ctx, attachDocCommentRun,
+		arg.ChatID,
+		arg.RunID,
+		arg.WorkspaceID,
+		arg.DocID,
+		arg.ID,
+	)
+	var i DocComment
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DocID,
+		&i.ParentID,
+		&i.AnchorQuote,
+		&i.AnchorPrefix,
+		&i.AnchorSuffix,
+		&i.Body,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.ResolvedAt,
+		&i.ResolvedBy,
+		&i.ChatID,
+		&i.RunID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const clearDocsProject = `-- name: ClearDocsProject :exec
 UPDATE docs
 SET project_id = NULL,
@@ -207,6 +249,51 @@ func (q *Queries) CreateDocRevision(ctx context.Context, arg CreateDocRevisionPa
 	return i, err
 }
 
+const createDocThreadChat = `-- name: CreateDocThreadChat :one
+INSERT INTO chats(workspace_id,doc_id,doc_thread_id,owner_user_id,agent_id,title,visibility,auto_mode,created_at,updated_at)
+VALUES ($1,$2,$3::uuid,$4,$5,$6,'private',true,$7,$7) RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id
+`
+
+type CreateDocThreadChatParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	RootID      uuid.UUID   `json:"root_id"`
+	OwnerUserID uuid.UUID   `json:"owner_user_id"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	Title       string      `json:"title"`
+	Now         time.Time   `json:"now"`
+}
+
+func (q *Queries) CreateDocThreadChat(ctx context.Context, arg CreateDocThreadChatParams) (Chat, error) {
+	row := q.db.QueryRow(ctx, createDocThreadChat,
+		arg.WorkspaceID,
+		arg.DocID,
+		arg.RootID,
+		arg.OwnerUserID,
+		arg.AgentID,
+		arg.Title,
+		arg.Now,
+	)
+	var i Chat
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.AgentID,
+		&i.Title,
+		&i.NextTurnSeq,
+		&i.PendingDraftRecovery,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Visibility,
+		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
+	)
+	return i, err
+}
+
 const deleteDoc = `-- name: DeleteDoc :exec
 DELETE FROM docs
 WHERE workspace_id = $1 AND id = $2
@@ -265,6 +352,21 @@ type DeleteDocRevisionsByDocParams struct {
 
 func (q *Queries) DeleteDocRevisionsByDoc(ctx context.Context, arg DeleteDocRevisionsByDocParams) error {
 	_, err := q.db.Exec(ctx, deleteDocRevisionsByDoc, arg.WorkspaceID, arg.DocID)
+	return err
+}
+
+const deleteDocThreadReplies = `-- name: DeleteDocThreadReplies :exec
+DELETE FROM doc_comments WHERE workspace_id = $1 AND doc_id = $2 AND parent_id = $3::uuid
+`
+
+type DeleteDocThreadRepliesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	RootID      uuid.UUID `json:"root_id"`
+}
+
+func (q *Queries) DeleteDocThreadReplies(ctx context.Context, arg DeleteDocThreadRepliesParams) error {
+	_, err := q.db.Exec(ctx, deleteDocThreadReplies, arg.WorkspaceID, arg.DocID, arg.RootID)
 	return err
 }
 
@@ -400,6 +502,39 @@ func (q *Queries) GetDocRevision(ctx context.Context, arg GetDocRevisionParams) 
 	return i, err
 }
 
+const getDocThreadChat = `-- name: GetDocThreadChat :one
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id FROM chats WHERE workspace_id = $1 AND doc_thread_id = $2::uuid AND agent_id = $3
+ORDER BY created_at DESC,id DESC LIMIT 1
+`
+
+type GetDocThreadChatParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RootID      uuid.UUID `json:"root_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) GetDocThreadChat(ctx context.Context, arg GetDocThreadChatParams) (Chat, error) {
+	row := q.db.QueryRow(ctx, getDocThreadChat, arg.WorkspaceID, arg.RootID, arg.AgentID)
+	var i Chat
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.AgentID,
+		&i.Title,
+		&i.NextTurnSeq,
+		&i.PendingDraftRecovery,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Visibility,
+		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
+	)
+	return i, err
+}
+
 const isDocReferencedByDeliverable = `-- name: IsDocReferencedByDeliverable :one
 SELECT EXISTS (
     SELECT 1 FROM issue_deliverables d
@@ -420,6 +555,23 @@ func (q *Queries) IsDocReferencedByDeliverable(ctx context.Context, arg IsDocRef
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const latestDocThreadAgent = `-- name: LatestDocThreadAgent :one
+SELECT agent_id FROM chats WHERE workspace_id = $1 AND doc_thread_id = $2::uuid
+ORDER BY updated_at DESC,id DESC LIMIT 1
+`
+
+type LatestDocThreadAgentParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RootID      uuid.UUID `json:"root_id"`
+}
+
+func (q *Queries) LatestDocThreadAgent(ctx context.Context, arg LatestDocThreadAgentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, latestDocThreadAgent, arg.WorkspaceID, arg.RootID)
+	var agent_id uuid.UUID
+	err := row.Scan(&agent_id)
+	return agent_id, err
 }
 
 const listDocComments = `-- name: ListDocComments :many
@@ -758,6 +910,70 @@ func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams
 	return column_1, err
 }
 
+const notifyDocThread = `-- name: NotifyDocThread :many
+INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,actor_id,details,created_at)
+SELECT d.workspace_id,dr.user_id,CASE WHEN dr.user_id=ANY($1::uuid[]) THEN 'doc_mentioned' ELSE 'doc_comment' END,
+ d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',$2::uuid),c.created_at
+FROM docs d JOIN doc_readers dr ON dr.workspace_id=d.workspace_id AND dr.doc_id=d.id
+JOIN doc_comments c ON c.workspace_id=d.workspace_id AND c.doc_id=d.id AND c.id = $3
+WHERE d.workspace_id = $4 AND d.id = $5
+AND NOT (c.author_type='member' AND c.author_id=dr.user_id)
+AND (dr.user_id=ANY($1::uuid[]) OR (d.created_by_type='member' AND dr.user_id=d.created_by_id)
+ OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
+ AND coalesce(earlier.parent_id,earlier.id) = $2::uuid AND earlier.author_type='member' AND earlier.author_id=dr.user_id))
+RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
+`
+
+type NotifyDocThreadParams struct {
+	Mentions    []uuid.UUID `json:"mentions"`
+	RootID      uuid.UUID   `json:"root_id"`
+	CommentID   uuid.UUID   `json:"comment_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       uuid.UUID   `json:"doc_id"`
+}
+
+func (q *Queries) NotifyDocThread(ctx context.Context, arg NotifyDocThreadParams) ([]InboxItem, error) {
+	rows, err := q.db.Query(ctx, notifyDocThread,
+		arg.Mentions,
+		arg.RootID,
+		arg.CommentID,
+		arg.WorkspaceID,
+		arg.DocID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InboxItem{}
+	for rows.Next() {
+		var i InboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.UserID,
+			&i.IssueID,
+			&i.Kind,
+			&i.Title,
+			&i.Body,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Details,
+			&i.ReadAt,
+			&i.ArchivedAt,
+			&i.SnoozedUntil,
+			&i.ReturnedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
 DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.doc_id = $2
  AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
@@ -858,6 +1074,22 @@ func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevision
 		arg.DocID,
 		arg.Revision,
 	)
+	return err
+}
+
+const unlinkDocThreadChats = `-- name: UnlinkDocThreadChats :exec
+UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = $1 AND doc_id = $2
+AND ($3::uuid IS NULL OR doc_thread_id=$3::uuid)
+`
+
+type UnlinkDocThreadChatsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	RootID      pgtype.UUID `json:"root_id"`
+}
+
+func (q *Queries) UnlinkDocThreadChats(ctx context.Context, arg UnlinkDocThreadChatsParams) error {
+	_, err := q.db.Exec(ctx, unlinkDocThreadChats, arg.WorkspaceID, arg.DocID, arg.RootID)
 	return err
 }
 
