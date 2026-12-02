@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -254,9 +255,6 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
 	actorUserID, role := actorUserAndRole(r.Context(), member)
-	if in.Visibility != nil || in.SetLead {
-		defer h.drainLive(r.Context(), workspace.ID)()
-	}
 	project, err := h.projects.Update(r.Context(), workspace.ID, id, actorUserID, role, in)
 	if err != nil {
 		h.writeProjectError(w, "update project", err)
@@ -328,7 +326,19 @@ func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.projects.Delete(r.Context(), workspace.ID, id, member.UserID, member.Role); err != nil {
+	var acknowledgement *service.ProjectContents
+	query := r.URL.Query()
+	tasks, taskErr := strconv.ParseInt(query.Get("acknowledge_public_tasks"), 10, 64)
+	docs, docErr := strconv.ParseInt(query.Get("acknowledge_public_docs"), 10, 64)
+	if taskErr == nil && docErr == nil {
+		acknowledgement = &service.ProjectContents{Tasks: tasks, Docs: docs}
+	}
+	if err := h.projects.Delete(r.Context(), workspace.ID, id, member.UserID, member.Role, acknowledgement); err != nil {
+		var contents service.ProjectContents
+		if errors.As(err, &contents) {
+			writeErrorWithDetails(w, http.StatusConflict, "project_visibility_ack_required", contents.Error(), contents)
+			return
+		}
 		h.writeProjectError(w, "delete project", err)
 		return
 	}
@@ -519,7 +529,6 @@ func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	defer h.drainLive(r.Context(), workspace.ID)()
 	if err := h.projects.RemoveMember(r.Context(), workspace.ID, id, userID, member.UserID, member.Role); err != nil {
 		h.writeProjectError(w, "remove project member", err)
 		return

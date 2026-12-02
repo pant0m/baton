@@ -304,7 +304,7 @@ func TestCollabRequiresBothSettings(t *testing.T) {
 		url, secret string
 		enabled     bool
 	}{
-		{"http://localhost:8081", "", false}, {"", "secret", false}, {"invalid", "secret", false}, {"http://localhost:8081", "secret", true},
+		{"http://localhost:8081", "", false}, {"", "secret", false}, {"invalid", "secret", false}, {"http://localhost:8081", strings.Repeat("a", 31), false}, {"http://localhost:8081", strings.Repeat("é", 16), true},
 	} {
 		setConfigEnv(t)
 		t.Setenv("BATON_COLLAB_URL", tc.url)

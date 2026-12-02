@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 export type Actor = { type: "member" | "agent"; id: string };
 export type Ticket = Actor & {
+  token?: string;
   doc: string;
   workspace: string;
   epoch: string;
@@ -26,6 +27,7 @@ export function verify(token: string, name: string, secret: string): Ticket {
     !uuid.test(t.doc) ||
     !uuid.test(t.epoch) ||
     !uuid.test(t.id) ||
+    t.id === "00000000-0000-0000-0000-000000000000" ||
     t.type !== "member"
   )
     reject("rejected");
@@ -35,5 +37,5 @@ export function verify(token: string, name: string, secret: string): Ticket {
   if (doc !== t.doc) reject("rejected");
   if (epoch !== t.epoch || name !== doc + "/" + epoch)
     reject("stale_epoch", 4409);
-  return t;
+  return { ...t, token };
 }

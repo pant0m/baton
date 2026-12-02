@@ -156,7 +156,7 @@ test("deletes a project, removes its details and refreshes pins and affected iss
     client.setQueryData(key, { pins: [] });
   }
   const expectCache = cacheChanges();
-  await useDeleteProjectMutation(api, ws).mutateAsync("project");
+  await useDeleteProjectMutation(api, ws).mutateAsync({ id: "project" });
   check();
   expectCache({
     removed: [keys.project, keys.resources],

@@ -1,26 +1,44 @@
 import {
   decode,
-  encode,
+  encodeParts,
   encodeBlock,
-  merge,
+  compose,
   schema,
-  splitBlocks,
 } from "@baton/editor";
 import {
   initProseMirrorDoc,
   updateYFragment,
   yXmlFragmentToProseMirrorRootNode,
 } from "@tiptap/y-tiptap";
-import { diff3Merge, diffIndices } from "node-diff3";
+import { diffIndices } from "node-diff3";
 import * as Y from "yjs";
 
-export function markdown(doc: Y.Doc) {
-  return encode(
-    yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment("body"), schema),
+export function parts(doc: Y.Doc) {
+  const root = yXmlFragmentToProseMirrorRootNode(
+    doc.getXmlFragment("body"),
+    schema,
+  );
+  const bom = doc.getMap("markdown").get("bom") === true;
+  return encodeParts(
+    bom ? root.type.create({ ...root.attrs, bom }, root.content) : root,
   );
 }
 
+export function markdown(doc: Y.Doc) {
+  return parts(doc).join("");
+}
+
 export function patch(doc: Y.Doc, content: string) {
+  doc.transact(() => {
+    const metadata = doc.getMap("markdown");
+    if (content.startsWith("\uFEFF")) {
+      if (!metadata.has("bom")) metadata.set("bom", true);
+    } else if (metadata.has("bom")) metadata.delete("bom");
+    patchBody(doc, content);
+  });
+}
+
+function patchBody(doc: Y.Doc, content: string) {
   const fragment = doc.getXmlFragment("body");
   const target = decode(content);
   const { doc: current, meta } = initProseMirrorDoc(fragment, schema);
@@ -57,6 +75,15 @@ export function patch(doc: Y.Doc, content: string) {
       if (added > shared)
         insertBlocks(start + shared, offset + shared, added - shared);
     }
+    // A preserved CRDT node may have shifted. Its source coordinate must
+    // refer to this patch before a later move is classified by the encoder.
+    fragment.toArray().forEach((node, i) => {
+      if (node instanceof Y.XmlElement) {
+        const offset = target.child(i).attrs.sourceStart;
+        if (node.getAttribute("sourceStart") !== offset)
+          node.setAttribute("sourceStart", offset);
+      }
+    });
   });
   function insertBlocks(index: number, offset: number, count: number) {
     const scratch = new Y.Doc();
@@ -87,6 +114,7 @@ export function patch(doc: Y.Doc, content: string) {
 // continuing at the same position. Recognize that common insertion before
 // falling back to keeping two versions of an ambiguous block.
 function includesInsertion(base: string, checkpoint: string, draft: string) {
+  if (!base.trim()) return false;
   let start = 0;
   while (start < base.length && base[start] === checkpoint[start]) start++;
   const suffix = base.slice(start);
@@ -101,57 +129,58 @@ function includesInsertion(base: string, checkpoint: string, draft: string) {
 }
 
 export function recover(base: string, direct: string, live: string) {
-  const clean = merge(base, direct, live);
-  if (clean !== null) return clean;
-  const blocks = diff3Merge(
-    splitBlocks(direct),
-    splitBlocks(base),
-    splitBlocks(live),
-  ).flatMap((region) => {
-    if (region.ok) return region.ok;
-    const { a, b, o } = region.conflict;
-    if (a.length !== o.length || b.length !== o.length) return [...a, ...b];
-    return o.flatMap((original, i) => {
-      const directBlock = a[i]!,
-        liveBlock = b[i]!;
-      if (directBlock === original) return [liveBlock];
-      if (
-        liveBlock === original ||
-        directBlock === liveBlock ||
-        includesInsertion(original, liveBlock, directBlock)
-      )
-        return [directBlock];
-      if (includesInsertion(original, directBlock, liveBlock))
-        return [liveBlock];
-      return [directBlock, liveBlock];
-    });
-  });
-  return blocks
-    .map((block, i) =>
-      i < blocks.length - 1 && !block.endsWith("\n\n")
-        ? block.replace(/\n*$/, "\n\n")
-        : block,
-    )
-    .join("");
+  return compose(base, direct, live, recoverGap)!;
 }
 
-// Adjacent-node encoding includes exactly the separator emitted by the editor.
-// Switching adjacent list markers preserves their UTF-8 byte width.
-export function writerRanges(doc: Y.Doc) {
-  const root = yXmlFragmentToProseMirrorRootNode(
-    doc.getXmlFragment("body"),
-    schema,
+function recoverGap(original: string[], left: string[], right: string[]) {
+  // Keep existing byte-identical outer context once when a repeated chunk
+  // cannot serve as an anchor. This never certifies a successful merge.
+  const separate = (a: string, b: string) =>
+    !a || !b || a.endsWith("\n\n")
+      ? a + b
+      : a + (a.endsWith("\n") ? "\n" : "\n\n") + b;
+  let prefix = 0,
+    suffix = 0;
+  const shortest = Math.min(original.length, left.length, right.length);
+  while (
+    prefix < shortest &&
+    original[prefix] === left[prefix] &&
+    original[prefix] === right[prefix]
+  )
+    prefix++;
+  while (
+    prefix + suffix < shortest &&
+    original.at(-1 - suffix) === left.at(-1 - suffix) &&
+    original.at(-1 - suffix) === right.at(-1 - suffix)
+  )
+    suffix++;
+  const origSpan = original.slice(prefix, original.length - suffix),
+    leftSpan = left.slice(prefix, left.length - suffix),
+    rightSpan = right.slice(prefix, right.length - suffix);
+  const middle =
+    origSpan.length === 1 && leftSpan.length === 1 && rightSpan.length === 1
+      ? includesInsertion(origSpan[0]!, rightSpan[0]!, leftSpan[0]!)
+        ? leftSpan[0]!
+        : includesInsertion(origSpan[0]!, leftSpan[0]!, rightSpan[0]!)
+          ? rightSpan[0]!
+          : separate(leftSpan[0]!, rightSpan[0]!)
+      : separate(leftSpan.join(""), rightSpan.join(""));
+  return (
+    left.slice(0, prefix).join("") +
+    separate(middle, left.slice(left.length - suffix).join(""))
   );
+}
+
+export function writerRanges(doc: Y.Doc) {
   let offset = 0;
-  return root.content.content.map((node, i) => {
-    const raw = encodeBlock(node);
+  return parts(doc).map((part) => {
     const start = offset;
-    const next = root.maybeChild(i + 1);
-    if (next) {
-      const pair = schema.node("doc", null, [node, next]);
-      offset +=
-        Buffer.byteLength(encode(pair)) - Buffer.byteLength(encodeBlock(next));
-    }
-    return { start, end: start + Buffer.byteLength(raw.trimEnd()) };
+    offset += Buffer.byteLength(part);
+    return { start, end: offset };
   });
+}
+
+export function validateBody(body: string) {
+  if (/[\uD800-\uDFFF]/u.test(body) || body.includes("\0")) return "rejected";
+  return Buffer.byteLength(body) > 2 << 20 ? "document_limit" : null;
 }

@@ -99,8 +99,10 @@ func (s *AttachmentService) cleanupUpload(ctx context.Context, wsID, id uuid.UUI
 			ID: uuid.New(), WorkspaceID: wsID, StorageKey: lateKey, CreatedAt: s.now(),
 		})
 	} else {
-		err = queueAttachmentFiles(cleanupCtx, s.queries, db.DeleteAttachmentsAndQueueFilesParams{
-			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: s.now(),
+		err = pgx.BeginFunc(cleanupCtx, s.pool, func(tx pgx.Tx) error {
+			return queueAttachmentFiles(cleanupCtx, s.queries.WithTx(tx), db.LockAttachmentRemovalCandidatesParams{
+				WorkspaceID: wsID, Ids: []uuid.UUID{id},
+			}, s.now())
 		})
 	}
 	if err != nil {
@@ -147,8 +149,18 @@ func sanitiseFilename(name string) string {
 	return name
 }
 
+func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID) (db.Attachment, error) {
+	params := db.GetDownloadableAttachmentParams{UserID: userID, ID: id}
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		params.UserID = run.TriggerUserID
+		params.RunWorkspaceID = pgconv.UUID(run.WorkspaceID)
+		params.RunIssueID = pgconv.UUID(run.IssueID)
+	}
+	return q.GetDownloadableAttachment(ctx, params)
+}
+
 func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UUID) (db.Attachment, io.ReadSeekCloser, error) {
-	row, err := s.queries.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{UserID: userID, ID: id})
+	row, err := readableAttachment(ctx, s.queries, userID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.Attachment{}, nil, ErrAttachmentNotFound
 	}
@@ -177,7 +189,7 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 	}
 	description := initial.IssueID.Valid && !initial.CommentID.Valid
 	var issueID pgtype.UUID
-	bindingChanged := errors.New("attachment bound to description during deletion")
+	bindingChanged := errors.New("attachment description binding changed during deletion")
 	remove := func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var before db.Issue
@@ -199,29 +211,30 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			return ErrAttachmentNotFound
 		}
 		row := rows[0]
-		if !description && row.IssueID.Valid && !row.CommentID.Valid {
-			// Binding is one-way. Retry once to lock the issue before the attachment.
-			initial, description = row, true
+		isDescription := row.IssueID.Valid && !row.CommentID.Valid
+		if description != isDescription || isDescription && row.IssueID != initial.IssueID {
+			// A retained file may have been detached or rebound while we waited.
+			initial, description = row, isDescription
 			return bindingChanged
 		}
 		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrAttachmentForbidden
 		}
-		referenced, err := q.IsAttachmentReferencedByDeliverable(ctx, db.IsAttachmentReferencedByDeliverableParams{
+		referenced, err := q.AttachmentHasSavedReference(ctx, db.AttachmentHasSavedReferenceParams{
 			WorkspaceID:  wsID,
 			AttachmentID: id,
 		})
 		if err != nil {
-			return fmt.Errorf("check deliverable attachment reference: %w", err)
+			return fmt.Errorf("check saved attachment reference: %w", err)
 		}
 		if referenced {
 			return ErrAttachmentForbidden
 		}
 		issueID = row.IssueID
 		now := s.now()
-		if err := queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{
-			WorkspaceID: wsID, Ids: []uuid.UUID{id}, CreatedAt: now,
-		}); err != nil {
+		if err := queueAttachmentFiles(ctx, q, db.LockAttachmentRemovalCandidatesParams{
+			WorkspaceID: wsID, Ids: []uuid.UUID{id},
+		}, now); err != nil {
 			return err
 		}
 		if !description {
@@ -236,7 +249,7 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 		return RecordIssueActivities(ctx, q, actor, &before, after, IssueActivityContext{AttachmentsChanged: true})
 	}
 	err = pgx.BeginFunc(ctx, s.pool, remove)
-	if errors.Is(err, bindingChanged) {
+	for errors.Is(err, bindingChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, remove)
 	}
 	if err == nil && issueID.Valid {
@@ -253,9 +266,9 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 }
 
 func (s *AttachmentService) OnIssueDeleted(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {
-	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
-		WorkspaceID: wsID, IssueID: pgconv.UUID(issueID), CreatedAt: s.now(),
-	})
+	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.LockAttachmentRemovalCandidatesParams{
+		WorkspaceID: wsID, IssueID: pgconv.UUID(issueID),
+	}, s.now())
 }
 
 // CommentHooks fills in attachment binding when base leaves it unset and runs
@@ -278,17 +291,22 @@ func (s *AttachmentService) CommentHooks(base CommentHooks) CommentHooks {
 }
 
 func (s *AttachmentService) OnCommentDeleted(ctx context.Context, tx pgx.Tx, comment Comment) error {
-	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.DeleteAttachmentsAndQueueFilesParams{
-		WorkspaceID: comment.WorkspaceID, CommentID: pgconv.UUID(comment.ID), CreatedAt: s.now(),
-	})
+	return queueAttachmentFiles(ctx, s.queries.WithTx(tx), db.LockAttachmentRemovalCandidatesParams{
+		WorkspaceID: comment.WorkspaceID, CommentID: pgconv.UUID(comment.ID),
+	}, s.now())
 }
 
-// queueAttachmentFiles removes the rows and records durable deletion work in one statement.
-func queueAttachmentFiles(ctx context.Context, q *db.Queries, params db.DeleteAttachmentsAndQueueFilesParams) error {
-	if err := q.DeleteAttachmentsAndQueueFiles(ctx, params); err != nil {
-		return fmt.Errorf("delete attachments and queue files: %w", err)
+// Release the binding being removed. Check independent references in a fresh
+// statement after acquiring the locks, so a concurrent writer's commit is visible.
+func queueAttachmentFiles(ctx context.Context, q *db.Queries, params db.LockAttachmentRemovalCandidatesParams, now time.Time) error {
+	ids, err := q.LockAttachmentRemovalCandidates(ctx, params)
+	if err != nil {
+		return err
 	}
-	return nil
+	if err = q.DetachAttachmentBindings(ctx, db.DetachAttachmentBindingsParams{WorkspaceID: params.WorkspaceID, Ids: ids}); err != nil {
+		return err
+	}
+	return q.DeleteAttachmentsAndQueueFiles(ctx, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: params.WorkspaceID, Ids: ids, CreatedAt: now})
 }
 
 func AttachmentIDsError(field string) ErrValidation {
@@ -353,7 +371,7 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 		}
 	}
 	if len(remove) > 0 {
-		if err := queueAttachmentFiles(ctx, q, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: wsID, Ids: remove, CreatedAt: now}); err != nil {
+		if err := queueAttachmentFiles(ctx, q, db.LockAttachmentRemovalCandidatesParams{WorkspaceID: wsID, Ids: remove}, now); err != nil {
 			return false, err
 		}
 	}

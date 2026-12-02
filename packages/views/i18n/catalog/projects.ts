@@ -16,6 +16,8 @@ export const projectMessages = {
   projectDelete: "删除项目",
   projectConfirmDelete: "确认删除项目",
   projectDeleteWarning: "删除项目后，项目中的任务会保留，并解除与该项目的关联。",
+  projectDeleteVisibilityWarning: "删除项目后，工作区所有成员都能查看其中的 {tasks} 个任务和 {docs} 篇文档。",
+  projectDeleteVisibilityWarningEn: "Deleting this project will make {tasks} tasks and {docs} documents visible to everyone in the workspace.",
   projectBackToList: "返回项目列表",
   projectNotFound: "找不到此项目",
   projectEmptyTitle: "还没有项目",

@@ -50,8 +50,8 @@ export function useUpdateProjectWorkflowMutation(api: ApiClient, wsId: string) {
 export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.deleteProject(id),
-    onSuccess: async (_, id) => {
+    mutationFn: ({ id, acknowledgement }: { id: string; acknowledgement?: import("../api/errors").ProjectContents }) => api.deleteProject(id, acknowledgement),
+    onSuccess: async (_, { id }) => {
       const detail = { queryKey: workKeys.project(wsId, id), exact: true };
       removeUnobservedQueries(client, detail);
       await client.cancelQueries({ ...detail, type: "inactive" });

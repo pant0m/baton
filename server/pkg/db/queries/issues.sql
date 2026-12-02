@@ -1,3 +1,14 @@
+-- name: ConnectedIssueReaders :many
+SELECT m.user_id FROM members m
+JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = @issue_id
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+WHERE m.workspace_id = @workspace_id AND m.user_id = ANY(@user_ids::uuid[])
+  AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+    OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+    OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
+        AND pm.project_id = i.project_id AND pm.user_id = m.user_id));
+
 -- name: NextIssueNumber :one
 UPDATE workspaces SET issue_counter = issue_counter + 1
 WHERE id = @workspace_id

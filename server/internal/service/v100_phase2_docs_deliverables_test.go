@@ -186,7 +186,7 @@ func TestV100Phase2DocsOptimisticConcurrencyTreeDepthAndLifecycle(t *testing.T) 
 	}
 
 	// Deleting project clears docs.project_id = NULL.
-	if err := projects.Delete(ctx, f.ws, proj.ID, f.owner, service.RoleOwner); err != nil {
+	if err := projects.Delete(ctx, f.ws, proj.ID, f.owner, service.RoleOwner, nil); err != nil {
 		t.Fatalf("delete project: %v", err)
 	}
 	afterProjDel, err := docs.Get(ctx, f.ws, root.ID)
@@ -388,14 +388,14 @@ func TestV100Phase2DeliverablesConcurrencySignoffFreezeAndOrphanProtection(t *te
 		t.Fatalf("delete referenced attachment = %v, want ErrAttachmentForbidden", err)
 	}
 	// Orphan sweeper must NOT sweep deliverable-referenced attachments!
-	swept, err := f.q.SweepOrphanAttachments(ctx, db.SweepOrphanAttachmentsParams{
-		WorkspaceID: f.ws,
-		Cutoff:      now.Add(48 * time.Hour),
-		BatchSize:   100,
-		CreatedAt:   now,
-	})
-	if err != nil || swept != 0 {
-		t.Fatalf("SweepOrphanAttachments = %d, %v; want 0 swept", swept, err)
+	sweeper := service.NewAttachmentService(f.pool, f.q, store, func() time.Time { return now.Add(48 * time.Hour) }, nil)
+	if err := sweeper.SweepOrphans(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range attIDs {
+		if _, err := f.q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: f.ws, ID: id}); err != nil {
+			t.Fatalf("swept referenced attachment: %v", err)
+		}
 	}
 
 	// Add a Workspace Doc deliverable at revision 1, then advance doc to revision 2.

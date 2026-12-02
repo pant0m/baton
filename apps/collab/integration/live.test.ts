@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,7 +10,7 @@ import {
   type onCloseParameters,
 } from "@hocuspocus/provider";
 import * as Y from "yjs";
-import { markdown } from "../src/body";
+import { markdown, patch } from "../src/body";
 
 const api = process.env.LIVE_API,
   workspace = process.env.LIVE_WS!,
@@ -18,8 +19,12 @@ const api = process.env.LIVE_API,
 const clients = new Set<HocuspocusProvider>();
 let sidecar: ChildProcess;
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function eventually(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 120; i++) {
+async function eventually(
+  check: () => boolean | Promise<boolean>,
+  timeout = 4800,
+) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     if (await check()) return;
     await delay(40);
   }
@@ -81,7 +86,7 @@ async function connect(
     },
   });
   clients.add(p);
-  await eventually(() => p.synced || Boolean(failure));
+  await eventually(() => p.synced || Boolean(failure), 8000);
   if (refuse) expect(failure).toBe(refuse);
   else expect(failure).toBe("");
   return p;
@@ -155,6 +160,268 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   afterAll(async () => {
     await stop("SIGTERM");
   });
+  test("first join keeps BOM and UTF-8 author ranges", async () => {
+    const id = await create("\uFEFF甲\n\n乙"),
+      b = await connect(id, other);
+    expect(markdown(b.document)).toBe("\uFEFF甲\n\n乙");
+    text(b, 1).insert(0, "B");
+    await eventually(() => b.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("\uFEFF甲\n\nB乙");
+    expect(d.block_authors[0]).toMatchObject({ start: 0, end: 8 });
+    expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1]).toMatchObject({
+      start: 8,
+      end: 12,
+      id: process.env.LIVE_OTHER_ID,
+    });
+  });
+  test("rewriting the first block to match the second keeps the actual writer", async () => {
+    const id = await create("foo\n\nbar"),
+      a = await connect(id, other);
+    a.document.transact(() => {
+      text(a, 0).delete(0, 3);
+      text(a, 0).insert(0, "bar");
+    });
+    await eventually(() => a.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("bar\n\nbar");
+    expect(d.block_authors[0].id).toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1].id).not.toBe(process.env.LIVE_OTHER_ID);
+  });
+  test("NUL input is refused before relay and cannot delay member removal", async () => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      { name: "NUL body", visibility: "private" },
+      pat,
+      201,
+    );
+    const member = process.env.LIVE_OTHER_ID;
+    await apiCall(
+      "POST",
+      "/api/projects/" + project.id + "/members",
+      { user_id: member, role: "member" },
+      pat,
+      201,
+    );
+    const { id } = await apiCall(
+      "POST",
+      "/api/docs",
+      { title: "Body", content: "hello", project_id: project.id },
+      pat,
+      201,
+    );
+    const a = await connect(id),
+      b = await connect(id, other);
+    let reason = "",
+      leaked = false;
+    a.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    b.document.on("update", () => {
+      leaked ||= markdown(b.document) !== "hello";
+    });
+    text(a, 0).insert(0, "\0");
+    await eventually(() => !!reason || leaked);
+    expect(reason).toBe("rejected");
+    expect(leaked).toBe(false);
+    const start = performance.now();
+    await apiCall(
+      "DELETE",
+      "/api/projects/" + project.id + "/members/" + member,
+      undefined,
+      pat,
+      204,
+    );
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+  test("SIGKILL followed by revocation saves the two original authors", async () => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      { name: "Restart", visibility: "private" },
+      pat,
+      201,
+    );
+    const member = process.env.LIVE_OTHER_ID;
+    await apiCall(
+      "POST",
+      "/api/projects/" + project.id + "/members",
+      { user_id: member, role: "member" },
+      pat,
+      201,
+    );
+    const { id } = await apiCall(
+      "POST",
+      "/api/docs",
+      { title: "Mixed", content: "one\n\ntwo", project_id: project.id },
+      pat,
+      201,
+    );
+    const a = await connect(id),
+      b = await connect(id, other);
+    const statusURL = process.env.LIVE_RESET + "/save-status";
+    await fetch(statusURL + "?code=503");
+    try {
+      text(a, 0).insert(0, "A ");
+      await eventually(() => markdown(b.document).startsWith("A "));
+      text(b, 1).insert(0, "B ");
+      await eventually(() => markdown(a.document).includes("B two"));
+      await apiCall("GET", "/api/docs/" + id);
+      expect(Number(await (await fetch(statusURL)).text())).toBeGreaterThan(0);
+      await stop("SIGKILL");
+      drop(a);
+      drop(b);
+      expect((await fetch(process.env.LIVE_RESET + "/restart-go")).status).toBe(
+        204,
+      );
+      await eventually(async () => {
+        try {
+          return (await fetch(api + "/health")).ok;
+        } catch {
+          return false;
+        }
+      });
+
+      await apiCall(
+        "DELETE",
+        "/api/projects/" + project.id + "/members/" + member,
+        undefined,
+        pat,
+        204,
+      );
+    } finally {
+      await fetch(statusURL + "?code=0");
+      if (sidecar.signalCode || sidecar.exitCode !== null) await start();
+    }
+    expect(markdown((await connect(id)).document)).toBe("A one\n\nB two");
+    const saved = await apiCall("GET", "/api/docs/" + id);
+    expect(saved.block_authors[1].id).toBe(member);
+    await apiCall("POST", "/api/docs/" + id + "/collab-ticket", {}, other, 404);
+  });
+  test("permanent refusal keeps the draft accessible and reopening retries it", async () => {
+    const id = await create("hello"),
+      a = await connect(id);
+    const epoch = a.configuration.name.split("/")[1];
+    const statusURL = process.env.LIVE_RESET + "/save-status";
+    let reason = "";
+    a.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    await fetch(statusURL + "?code=400");
+    try {
+      text(a, 0).insert(0, "kept ");
+      await eventually(() => a.unsyncedChanges === 0);
+      await apiCall("GET", "/api/docs/" + id);
+      await eventually(() => reason === "rejected");
+      drop(a);
+      const draft = await fetch(
+        api + "/api/docs/" + id + "/recovered-drafts/" + epoch,
+        {
+          headers: {
+            "X-Workspace-ID": workspace,
+            Authorization: "Bearer " + pat,
+          },
+        },
+      );
+      expect(await draft.text()).toBe("kept hello");
+      await delay(250);
+      expect(Number(await (await fetch(statusURL)).text())).toBe(1);
+    } finally {
+      await fetch(statusURL + "?code=0");
+    }
+    expect(markdown((await connect(id)).document)).toBe("kept hello");
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+      "kept hello",
+    );
+  });
+  test("a deleted doc's accepted draft is recovered only on the private volume", async () => {
+    const id = await create("hello"),
+      a = await connect(id),
+      b = await connect(id, other);
+    const epoch = a.configuration.name.split("/")[1];
+    text(a, 0).insert(0, "kept ");
+    await eventually(() => markdown(b.document) === "kept hello");
+    await stop("SIGKILL");
+    drop(a);
+    drop(b);
+    try {
+      await apiCall("DELETE", "/api/docs/" + id);
+    } finally {
+      await start();
+    }
+    const dir = process.env.BATON_COLLAB_STATE_DIR,
+      file = [workspace, id, epoch].join("_") + ".json";
+    expect(existsSync(dir + "/" + file)).toBe(false);
+    const archived = readdirSync(dir + "/recovery").find(
+      (name) =>
+        name.startsWith(file.slice(0, -5) + "_") && name.endsWith(".md"),
+    );
+    expect(readFileSync(dir + "/recovery/" + archived, "utf8")).toBe(
+      "kept hello",
+    );
+    await apiCall(
+      "GET",
+      "/api/docs/" + id + "/recovered-drafts/" + epoch,
+      undefined,
+      pat,
+      404,
+    );
+  });
+  test("journal write failure refuses input before another provider sees it", async () => {
+    const dir = process.env.BATON_COLLAB_STATE_DIR!;
+    const id = await create("hello"),
+      a = await connect(id),
+      b = await connect(id, other);
+    let reason = "",
+      leaked = false;
+    a.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    b.document.on("update", () => {
+      leaked ||= markdown(b.document) !== "hello";
+    });
+    try {
+      chmodSync(dir, 0o500);
+      text(a, 0).insert(0, "X");
+      await eventually(() => !!reason || leaked);
+      expect(reason).toBe("rejected");
+      expect(leaked).toBe(false);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    drop(a);
+    drop(b);
+    await stop("SIGKILL");
+    await start();
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe("hello");
+  });
+  test("sidecar refuses a short shared secret at startup", async () => {
+    const child = spawn(process.execPath, ["dist/collab.cjs"], {
+      env: {
+        ...process.env,
+        BATON_COLLAB_PORT: "0",
+        BATON_COLLAB_SECRET: "a".repeat(31),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let message = "";
+    child.stderr.on("data", (bytes) => {
+      message += bytes;
+    });
+    try {
+      await eventually(() => child.exitCode !== null);
+      expect(message).toContain("BATON_COLLAB_SECRET");
+      expect(message).toContain("32");
+    } finally {
+      if (child.exitCode === null) {
+        const done = once(child, "exit");
+        child.kill();
+        await done;
+      }
+    }
+  });
   test("table followed by a noninitial ordered list saves its live writer", async () => {
     const id = await create("a\n| --- |\n2. item"),
       writer = await connect(id, other);
@@ -188,6 +455,19 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
     expect(d.block_authors[1].id).toBe(process.env.LIVE_OTHER_ID);
   });
+  test.each([524288, 1048576, 1572864, 2097150])(
+    "first sync of %i bytes fits the browser deadline",
+    async (size) => {
+      const content = "a".repeat(size);
+      const id = await create(content);
+      const start = performance.now();
+      const client = await connect(id);
+      const elapsed = Math.round(performance.now() - start);
+      console.log("first sync", size, elapsed, "ms");
+      expect(elapsed).toBeLessThan(8000);
+      expect(markdown(client.document) === content).toBe(true);
+    },
+  );
   test("oversized paste keeps the last savable body", async () => {
     const original = "a".repeat((2 << 20) - 2);
     const id = await create(original),
@@ -236,7 +516,25 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       new: "direct",
     });
     await eventually(() => markdown(fresh.document).endsWith("direct"));
-    expect(markdown(fresh.document)).toBe("pending first\n\nsecond\n\ndirect");
+    expect(markdown(fresh.document)).toBe("first\n\nsecond\n\ndirect");
+    const drafts = await apiCall(
+      "GET",
+      "/api/docs/" + id + "/recovered-drafts",
+      undefined,
+      other,
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].epoch).toBe(old.configuration.name.split("/")[1]);
+    const response = await fetch(
+      api + "/api/docs/" + id + "/recovered-drafts/" + drafts[0].id,
+      {
+        headers: {
+          Authorization: "Bearer " + other,
+          "X-Workspace-ID": workspace,
+        },
+      },
+    );
+    expect(await response.text()).toBe("pending first\n\nsecond\n\nlast");
   }, 45000);
   test("moving a live document closes its former viewer", async () => {
     const project = await apiCall(
@@ -249,15 +547,20 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     const id = await create();
     const former = await connect(id, other);
     const owner = await connect(id);
-    let closed = "";
+    let closed = "", code = 0, observed = 0;
+    const started = performance.now();
     former.on("close", ({ event }: onCloseParameters) => {
       closed = event.reason;
+      code = event.code;
+      observed = performance.now() - started;
     });
     await apiCall("PATCH", "/api/docs/" + id, {
       expected_revision: 1,
       project_id: project.id,
     });
     await eventually(() => closed === "rejected");
+    expect(code).toBe(1000);
+    console.log("move request start to socket close (ms)", observed);
     // Input kept in the disconnected editor remains a local draft.
     text(former, 0).insert(0, "private draft ");
     text(owner, 0).insert(0, "authorized ");
@@ -352,6 +655,74 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       expect(markdown(reader.document)).toBe("body");
     }
   });
+  test.each([true, false])(
+    "last writer removed, control available %s",
+    async (available) => {
+      const project = await apiCall(
+        "POST",
+        "/api/projects",
+        { name: "Shared", visibility: "private" },
+        pat,
+        201,
+      );
+      const members = "/api/projects/" + project.id + "/members";
+      await apiCall(
+        "POST",
+        members,
+        { user_id: process.env.LIVE_OTHER_ID, role: "member" },
+        pat,
+        201,
+      );
+      const doc = await apiCall(
+        "POST",
+        "/api/docs",
+        { title: "Drain", content: "one\n\ntwo", project_id: project.id },
+        pat,
+        201,
+      );
+      const a = await connect(doc.id),
+        b = await connect(doc.id, other);
+      let closed = "";
+      b.on("close", ({ event }: onCloseParameters) => {
+        closed = event.reason;
+      });
+      text(a, 0).insert(0, "A ");
+      await eventually(() => markdown(b.document).startsWith("A "));
+      text(b, 1).insert(0, "B ");
+      await eventually(
+        () => markdown(a.document).endsWith("B two") && b.unsyncedChanges === 0,
+      );
+      const control = (off: boolean) =>
+        fetch(process.env.LIVE_RESET + "/control?off=" + Number(off), {
+          method: "POST",
+        });
+      try {
+        if (!available) expect((await control(true)).status).toBe(204);
+        await apiCall(
+          "DELETE",
+          members + "/" + process.env.LIVE_OTHER_ID,
+          undefined,
+          pat,
+          204,
+        );
+        drop(a);
+        const history = async () =>
+          (await apiCall("GET", "/api/docs/" + doc.id + "/revisions"))
+            .revisions[0];
+        await eventually(
+          async () => (await history()).content === "A one\n\nB two",
+        );
+        expect((await history()).contributors.at(-1).id).toBe(
+          process.env.LIVE_OTHER_ID,
+        );
+        for (let i = 0; i < 350 && closed !== "rejected"; i++) await delay(100);
+        expect(closed).toBe("rejected");
+      } finally {
+        if (!available) await control(false);
+      }
+    },
+    45000,
+  );
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),
@@ -395,6 +766,24 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       (await apiCall("GET", "/api/docs/" + id + "/revisions/2")).content,
     ).toBe("typing first\n\nsecond\n\nlast");
   });
+  test("run without a triggering member updates an idle live viewer", async () => {
+    const id = await create(),
+      viewer = await connect(id);
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "automation" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() => markdown(viewer.document).endsWith("automation"));
+  });
   test("block authors and contributors match separate writers", async () => {
     const id = await create(),
       a = await connect(id),
@@ -420,7 +809,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     );
   });
   test("SIGKILL and direct API write recover pending edits exactly once", async () => {
-    const id = await create(),
+    const id = await create("first\n\nsecond\n\nanchor\n\nlast"),
       a = await connect(id),
       b = await connect(id, other);
     text(a, 0).insert(0, "saved ");
@@ -437,7 +826,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(direct.content).not.toContain("pending");
     await start();
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
-      "saved first\n\npending second\n\ndirect",
+      "saved first\n\npending second\n\nanchor\n\ndirect",
     );
     await eventually(
       () =>
@@ -447,7 +836,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
         markdown(b.document).endsWith("direct"),
     );
     expect(markdown(a.document)).toBe(
-      "saved first\n\npending second\n\ndirect",
+      "saved first\n\npending second\n\nanchor\n\ndirect",
     );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       markdown(b.document),
@@ -519,6 +908,63 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     const a = await connect(id);
     expect(markdown(a.document)).toBe("first\n\nsecond\n\nlast");
   });
+  test("saving verifies every ticket against its document, epoch and acceptance time", async () => {
+    const id = await create("hello"),
+      grant = await ticket(id),
+      peer = new Y.Doc();
+    try {
+      patch(peer, "saved");
+      const claims = JSON.parse(
+        Buffer.from(grant.ticket.split(".")[0], "base64url").toString(),
+      );
+      const exp = Math.floor(Date.now() / 1000) - 1,
+        acceptedAt = exp * 1000 - 1;
+      const expired = resign(grant.ticket, { exp });
+      const save = async (token: string, at: number, writer = claims.id) =>
+        fetch(
+          process.env.BATON_COLLAB_INTERNAL_URL +
+            "/internal/docs/" +
+            id +
+            "/save",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Collab-Secret": process.env.BATON_COLLAB_SECRET!,
+              "X-Workspace-ID": workspace,
+              "X-Member-ID": claims.id,
+            },
+            body: JSON.stringify({
+              epoch: grant.epoch,
+              revision: 1,
+              content: "saved",
+              state: Buffer.from(Y.encodeStateAsUpdate(peer)).toString(
+                "base64",
+              ),
+              contributors: [{ type: "member", id: writer }],
+              proofs: [{ token, acceptedAt: at }],
+              writers: [],
+            }),
+          },
+        );
+      for (const token of [
+        resign(grant.ticket, {}, "invalid"),
+        resign(grant.ticket, { doc: crypto.randomUUID() }),
+        resign(grant.ticket, { epoch: crypto.randomUUID() }),
+        resign(grant.ticket, { workspace: crypto.randomUUID() }),
+      ]) {
+        expect((await save(token, acceptedAt)).status).toBe(403);
+      }
+      expect((await save(expired, exp * 1000)).status).toBe(403);
+      expect(
+        (await save(expired, acceptedAt, process.env.LIVE_OTHER_ID)).status,
+      ).toBe(403);
+      expect((await save(expired, acceptedAt)).status).toBe(200);
+      expect((await apiCall("GET", "/api/docs/" + id)).content).toBe("saved");
+    } finally {
+      peer.destroy();
+    }
+  });
   test("bad signature, wrong document and expired ticket are refused", async () => {
     const id = await create();
     for (const [reason, transform] of [
@@ -577,6 +1023,29 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       ws.send(new Uint8Array((8 << 20) + 1));
       expect((await closed).code).toBe(1009);
     }
+  });
+  test("only bounded relative cursor positions reach other providers", async () => {
+    const id = await create(),
+      a = await connect(id),
+      b = await connect(id, other);
+    const pos = Y.createRelativePositionFromTypeIndex(text(b, 0), 0);
+    b.setAwarenessField("cursor", {
+      anchor: pos,
+      head: pos,
+      extra: "x".repeat(3 * 1024),
+    });
+    const state = () => a.awareness?.getStates().get(b.document.clientID);
+    await eventually(() => !!state()?.cursor?.anchor);
+    expect(state()?.cursor.extra).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(state()))).toBeLessThanOrEqual(
+      2048,
+    );
+    expect(
+      Y.createAbsolutePositionFromRelativePosition(
+        state()!.cursor.anchor,
+        a.document,
+      )?.index,
+    ).toBe(0);
   });
   test("presence identity comes from the ticket", async () => {
     const id = await create(),
@@ -731,8 +1200,8 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   test("removed member loses presence and access", async () => {
     const id = await create(),
-      a = await connect(id, other);
-    const owner = await connect(id);
+      owner = await connect(id);
+    const a = await connect(id, other);
     text(a, 0).insert(0, "before removal ");
     await eventually(() =>
       markdown(owner.document).startsWith("before removal "),
@@ -749,6 +1218,22 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       204,
     );
     await eventually(() => reason === "rejected");
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "agent after removal" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() =>
+      markdown(owner.document).endsWith("agent after removal"),
+    );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       markdown(owner.document),
     );

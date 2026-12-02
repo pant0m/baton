@@ -322,7 +322,7 @@ type resolvedDeliverableSource struct {
 	size         int64
 }
 
-func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID, attachmentID, docID *uuid.UUID, rawURL string) (resolvedDeliverableSource, error) {
+func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID, userID uuid.UUID, attachmentID, docID *uuid.UUID, rawURL string) (resolvedDeliverableSource, error) {
 	extURL, err := validateDeliverableExternalURL(rawURL)
 	if err != nil {
 		return resolvedDeliverableSource{}, err
@@ -349,8 +349,11 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID
 		if *attachmentID == uuid.Nil {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}
 		}
-		att, err := q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: wsID, ID: *attachmentID})
-		if errors.Is(err, pgx.ErrNoRows) || att.Size <= 0 {
+		if _, err := lockAttachments(ctx, q, wsID, []uuid.UUID{*attachmentID}, pgtype.UUID{}); err != nil {
+			return resolvedDeliverableSource{}, err
+		}
+		att, err := readableAttachment(ctx, q, userID, *attachmentID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && att.WorkspaceID != wsID {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}
 		}
 		if err != nil {
@@ -416,6 +419,24 @@ func checkIssueDeliverableActor(ctx context.Context, wsID, issueID uuid.UUID, ac
 	return nil
 }
 
+func checkRunDeliveryIssue(ctx context.Context, q *db.Queries, issue db.Issue) error {
+	run, ok := RunPrincipalFrom(ctx)
+	if !ok {
+		return nil
+	}
+	if run.WorkspaceID != issue.WorkspaceID {
+		return ErrIssueDeliverableNotFound
+	}
+	if run.IssueID == issue.ID || run.TriggerUserRole == RoleOwner {
+		return nil
+	}
+	err := visibleDocProject(ctx, q, issue.WorkspaceID, issue.ProjectID)
+	if errors.Is(err, ErrDocNotFound) {
+		return ErrIssueDeliverableNotFound
+	}
+	return err
+}
+
 func (s *IssueDeliverableService) List(ctx context.Context, wsID uuid.UUID, issueRef string) ([]IssueDeliverable, error) {
 	var out []IssueDeliverable
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -426,6 +447,9 @@ func (s *IssueDeliverableService) List(ctx context.Context, wsID uuid.UUID, issu
 		}
 		issue, err := LoadIssue(ctx, q, ws, issueRef)
 		if err != nil {
+			return err
+		}
+		if err := checkRunDeliveryIssue(ctx, q, issue); err != nil {
 			return err
 		}
 		filter, viewer := docViewer(ctx)
@@ -491,7 +515,7 @@ func (s *IssueDeliverableService) Upsert(ctx context.Context, wsID uuid.UUID, is
 			return issueLookupError("lock issue for deliverable upsert", err)
 		}
 
-		src, err := resolveDeliverableSource(ctx, q, wsID, in.AttachmentID, in.DocID, in.ExternalURL)
+		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
 		if err != nil {
 			return err
 		}
@@ -650,7 +674,7 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 			return fmt.Errorf("load deliverable for version upload: %w", err)
 		}
 
-		src, err := resolveDeliverableSource(ctx, q, wsID, in.AttachmentID, in.DocID, in.ExternalURL)
+		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
 		if err != nil {
 			return err
 		}
@@ -823,11 +847,8 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 
 	switch {
 	case ver.AttachmentID.Valid:
-		att, err := s.queries.GetAttachment(ctx, db.GetAttachmentParams{
-			WorkspaceID: deliverable.WorkspaceID,
-			ID:          ver.AttachmentID.Bytes,
-		})
-		if errors.Is(err, pgx.ErrNoRows) || att.Size <= 0 {
+		att, err := readableAttachment(ctx, s.queries, userID, ver.AttachmentID.Bytes)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && att.WorkspaceID != deliverable.WorkspaceID {
 			return DeliverableDownload{}, ErrIssueDeliverableNotFound
 		}
 		if err != nil {
@@ -862,7 +883,21 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 		}, nil
 
 	case ver.DocID.Valid:
-		if _, err := visibleDoc(ctx, s.queries, deliverable.WorkspaceID, ver.DocID.Bytes, false); err != nil {
+		if _, ok := RunPrincipalFrom(ctx); ok {
+			issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: deliverable.WorkspaceID, ID: deliverable.IssueID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return DeliverableDownload{}, ErrIssueDeliverableNotFound
+			}
+			if err != nil {
+				return DeliverableDownload{}, err
+			}
+			if err := checkRunDeliveryIssue(ctx, s.queries, issue); err != nil {
+				return DeliverableDownload{}, err
+			}
+		}
+		if _, err := visibleDoc(ctx, s.queries, deliverable.WorkspaceID, ver.DocID.Bytes, false); errors.Is(err, ErrDocNotFound) {
+			return DeliverableDownload{}, ErrIssueDeliverableNotFound
+		} else if err != nil {
 			return DeliverableDownload{}, err
 		}
 		docRev := int32(1)

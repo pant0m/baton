@@ -521,3 +521,27 @@ test("project creation surfaces a visible error alert when binding the optional 
     .toBe("/acme-inc/projects/proj-partial");
   expect(navigation.push).not.toHaveBeenCalled();
 });
+
+test("private project deletion confirms the server's retained task and doc counts", async () => {
+  const counts = { tasks: 2, docs: 3 };
+  let attempts = 0;
+  const { fetch, navigation } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
+    if (path === projectPath && method === "GET") return Response.json({ ...project, visibility: "private" });
+    if (path === projectPath && method === "DELETE") {
+      return ++attempts === 1
+        ? Response.json({ error: { code: "project_visibility_ack_required", message: "Confirm access", details: counts } }, { status: 409 })
+        : new Response(null, { status: 204 });
+    }
+  });
+  await screen.findByRole("heading", { name: "Atlas" });
+  click(t("projectDelete"));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: t("projectConfirmDelete") }));
+  await dialog.findByText(t("projectDeleteVisibilityWarning", counts));
+  expect(dialog.getByText(t("projectDeleteVisibilityWarningEn", counts))).toBeTruthy();
+  expect(navigation.push).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: t("projectConfirmDelete") }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));
+  const queries = fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => new URL(String(url)).search);
+  expect(queries).toEqual(["", "?acknowledge_public_tasks=2&acknowledge_public_docs=3"]);
+});

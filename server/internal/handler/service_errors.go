@@ -64,6 +64,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, action string, err er
 func writeCommonServiceError(w http.ResponseWriter, err error) bool {
 	var validation service.ErrValidation
 	switch {
+	case errors.Is(err, service.ErrDocHistoryPending):
+		writeError(w, http.StatusServiceUnavailable, "doc_history_pending", service.ErrDocHistoryPending.Error())
 	case errors.As(err, &validation):
 		writeValidationError(w, validation.Field, validation.Message)
 	case errors.Is(err, service.ErrNotMember):

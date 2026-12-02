@@ -8,11 +8,14 @@ import {
   TaskList,
 } from "@tiptap/extension-list";
 import { TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
+import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode, Mark, Schema } from "@tiptap/pm/model";
 import type { RootContent, Definition } from "mdast";
+import { anchors } from "./merge.ts";
 import { markdown, sourceBlocks } from "./blocks.ts";
-export { splitBlocks, authorColor } from "./blocks.ts";
-export { merge } from "./merge.ts";
+export { splitBlocks, authorColor, authorsForBlocks } from "./blocks.ts";
+export { splitChunks } from "./chunks.ts";
+export { merge, compose, anchors } from "./merge.ts";
 
 function rawNode(name: string, inline: boolean) {
   return ExtensionNode.create({
@@ -42,10 +45,35 @@ const blockTypes = [
 ];
 const sourceAttribute = Extension.create({
   name: "markdownSource",
+  // setContent replaces the root's children. Copy the decoded document mark
+  // to the root so deleting or moving the first paragraph cannot discard it.
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      appendTransaction(transactions, _old, state) {
+        if (
+          !transactions.some((tr) => tr.getMeta("preventUpdate") !== undefined)
+        )
+          return null;
+        const bom = state.doc.firstChild?.attrs.leadingBom === true;
+        return bom === state.doc.attrs.bom
+          ? null
+          : state.tr.setDocAttribute("bom", bom);
+      },
+    }),
+  ],
   addGlobalAttributes: () => [
     {
+      types: ["doc"],
+      attributes: { bom: { default: false, rendered: false } },
+    },
+    {
       types: blockTypes,
-      attributes: { source: { default: null, rendered: false } },
+      attributes: {
+        source: { default: null, rendered: false },
+        sourceStart: { default: null, rendered: false },
+        originalContent: { default: null, rendered: false },
+        leadingBom: { default: false, rendered: false },
+      },
     },
     {
       types: ["table"],
@@ -78,7 +106,11 @@ export const extensions = [
     group: "inline",
     inline: true,
     atom: true,
-    addAttributes: () => ({ href: { default: "" }, label: { default: "" } }),
+    addAttributes: () => ({
+      href: { default: "" },
+      label: { default: "" },
+      linkSource: { default: null, rendered: false },
+    }),
     renderHTML: ({ node }) => [
       "span",
       { "data-mention-kind": node.attrs.href.split("/")[2] },
@@ -114,6 +146,15 @@ function fromMarkdown(
     content: PMNode[] = [],
   ) => [schema.node(type, attrs, content)];
   switch (n.type) {
+    case "html":
+      return [
+        schema.node(
+          inline ? "rawInline" : "rawBlock",
+          { value: n.value },
+          undefined,
+          marks,
+        ),
+      ];
     case "text":
       return n.value ? [schema.text(n.value, marks)] : [];
     case "inlineCode":
@@ -135,7 +176,14 @@ function fromMarkdown(
         return [
           schema.node(
             "mention",
-            { href: n.url, label: n.children[0].value },
+            {
+              href: n.url,
+              label: n.children[0].value,
+              linkSource: source.slice(
+                n.position!.start.offset,
+                n.position!.end.offset,
+              ),
+            },
             undefined,
             marks,
           ),
@@ -252,12 +300,24 @@ function fromMarkdown(
 }
 
 export function decode(source: string, target: Schema = schema): PMNode {
+  const bom = source.startsWith("\uFEFF");
+  if (bom) source = source.slice(1);
   // A single plain paragraph needs neither a Markdown token stream nor an AST.
   // Avoid their per-character allocations for large legacy text documents.
   if (/^[\p{L}\p{N}][\p{L}\p{N} ]*$/u.test(source) && !source.endsWith(" ")) {
-    const paragraph = target.node("paragraph", { source }, target.text(source));
+    const parsed = target.node("paragraph", null, target.text(source));
+    const paragraph = parsed.type.create(
+      {
+        ...parsed.attrs,
+        leadingBom: bom,
+        source: bom ? "\uFEFF" + source : source,
+        sourceStart: 0,
+        originalContent: JSON.stringify(parsed.toJSON()),
+      },
+      parsed.content,
+    );
     originals.set(paragraph.attrs, paragraph);
-    return target.node("doc", null, [paragraph]);
+    return target.node("doc", { bom }, [paragraph]);
   }
   const tree = markdown.parse(source);
   const blocks = sourceBlocks(source, tree);
@@ -265,41 +325,54 @@ export function decode(source: string, target: Schema = schema): PMNode {
   for (const n of tree.children)
     if (n.type === "definition" && !definitions.has(n.identifier))
       definitions.set(n.identifier, n);
-  let offset = 0,
-    index = 0;
-  const nodes = blocks.map((raw) => {
-    const end = offset + raw.length;
-    while (
-      index < tree.children.length &&
-      tree.children[index]!.position!.end.offset! <= offset
-    )
-      index++;
+  let offset = bom ? 1 : 0;
+  let index = 0;
+  const nodes = blocks.map((raw, i) => {
+    const end = offset - (bom ? 1 : 0) + raw.length;
     const ast = tree.children[index];
-    const next = tree.children[index + 1];
-    const matches =
+    const single =
       ast &&
-      ast.position!.start.offset! >= offset &&
       ast.position!.end.offset! <= end &&
-      (!next || next.position!.start.offset! >= end);
-    // Goldmark can group several definitions, or split an extended GFM
-    // construct. Keep that source span as a single lossless display node.
-    const parsed = matches
+      (index + 1 >= tree.children.length ||
+        tree.children[index + 1]!.position!.start.offset! >= end);
+    const parsed = single
       ? fromMarkdown(target, ast, source, definitions)[0]!
       : raw.trim()
         ? target.node("rawBlock", { value: raw.trimEnd() })
         : target.node("paragraph");
-    offset = end;
+    while (
+      index < tree.children.length &&
+      tree.children[index]!.position!.start.offset! < end
+    )
+      index++;
+    const bytes = bom && !i ? "\uFEFF" + raw : raw;
     const node = parsed.type.create(
-      { ...parsed.attrs, source: raw },
+      {
+        ...parsed.attrs,
+        leadingBom: bom && !i,
+        source: bytes,
+        sourceStart: i ? offset : 0,
+        // Reference definitions can live outside this range. Retain their
+        // decoded meaning when the CRDT reconstructs the node in another process.
+        originalContent: JSON.stringify(parsed.toJSON()),
+      },
       parsed.content,
     );
+    offset += raw.length;
     originals.set(node.attrs, node);
     return node;
   });
   return target.node(
     "doc",
-    null,
-    nodes.length ? nodes : [target.node("paragraph")],
+    { bom },
+    nodes.length
+      ? nodes
+      : [
+          target.node(
+            "paragraph",
+            bom ? { leadingBom: true, source: "\uFEFF" } : null,
+          ),
+        ],
   );
 }
 
@@ -337,6 +410,20 @@ function astNode(n: PMNode): Ast {
       ast = { type: "text", value: n.text! };
       break;
     case "mention":
+      if (typeof n.attrs.linkSource === "string") {
+        const link = markdown.parse(n.attrs.linkSource).children[0];
+        const inline = link?.type === "paragraph" ? link.children[0] : null;
+        if (
+          inline?.type === "link" &&
+          inline.url === n.attrs.href &&
+          inline.children.length === 1 &&
+          inline.children[0]?.type === "text" &&
+          inline.children[0].value === n.attrs.label
+        ) {
+          ast = { type: "html", value: n.attrs.linkSource };
+          break;
+        }
+      }
       ast = {
         type: "link",
         url: n.attrs.href,
@@ -383,13 +470,24 @@ function astNode(n: PMNode): Ast {
       };
       break;
     case "taskItem":
-    case "listItem":
+    case "listItem": {
+      const items = children();
+      // The schema requires a leading paragraph even when Markdown starts
+      // the item directly with a nested block. Emitting it ends the list.
+      if (
+        items.length > 1 &&
+        items[0]?.type === "paragraph" &&
+        !items[0].children?.length &&
+        items[1]?.type !== "paragraph"
+      )
+        items.shift();
       ast = {
         type: "listItem",
         checked: n.attrs.checked,
-        children: children(),
+        children: items,
       };
       break;
+    }
     case "table":
       ast = { type: "table", align: n.attrs.align, children: children() };
       break;
@@ -423,22 +521,38 @@ function astNode(n: PMNode): Ast {
   }
   return ast;
 }
+function unchanged(node: PMNode) {
+  if (typeof node.attrs.source !== "string") return false;
+  const original = originals.get(node.attrs);
+  if (original) return original.eq(node);
+  const strip = (n: PMNode) =>
+    n.type.create(
+      {
+        ...n.attrs,
+        source: null,
+        sourceStart: null,
+        leadingBom: false,
+        originalContent: null,
+      },
+      n.content,
+      n.marks,
+    );
+  if (typeof node.attrs.originalContent === "string")
+    return JSON.stringify(strip(node).toJSON()) === node.attrs.originalContent;
+  const fromSource = decode(node.attrs.source, node.type.schema).firstChild;
+  return fromSource && strip(fromSource).eq(strip(node));
+}
+function serialize(node: PMNode) {
+  return (
+    markdown
+      .stringify({ type: "root", children: [astNode(node) as RootContent] })
+      .replace(/\n$/, "") + (node.attrs.source?.match(/[\r\n]*$/)?.[0] ?? "")
+  );
+}
 export function encodeBlock(node: PMNode): string {
   const cached = serialized.get(node);
   if (cached !== undefined) return cached;
-  const source = node.attrs.source;
-  const original =
-    originals.get(node.attrs) ??
-    (source != null ? decode(source, node.type.schema).firstChild : null);
-  const result =
-    source != null && original?.eq(node)
-      ? source
-      : markdown
-          .stringify({ type: "root", children: [astNode(node) as RootContent] })
-          .replace(/\n$/, "") +
-        (typeof source === "string"
-          ? (source.match(/[\r\n]*$/)?.[0] ?? "")
-          : "");
+  const result = unchanged(node) ? node.attrs.source : serialize(node);
   serialized.set(node, result);
   return result;
 }
@@ -466,39 +580,89 @@ function separateList(raw: string, previousMarker: string): string {
   }
   return result;
 }
-export function encode(doc: PMNode): string {
-  let lastMarker = "";
-  return doc.content.content
-    .map((node, i) => {
-      let raw = encodeBlock(node);
-      const isList = ["orderedList", "bulletList", "taskList"].includes(
-        node.type.name,
-      );
-      const marker = (value: string) =>
-        value
+export function encodeParts(doc: PMNode): string[] {
+  const nodes = doc.content.content;
+  const bom = doc.attrs.bom || nodes.some((n) => n.attrs.leadingBom);
+  const parts = nodes.map(encodeBlock);
+  // A reversal of source order creates a new seam. Regenerate the moved
+  // node while leaving siblings shifted by insertion or deletion untouched.
+  const order = nodes.flatMap((n) =>
+    typeof n.attrs.sourceStart === "number"
+      ? [String(n.attrs.sourceStart)]
+      : [],
+  );
+  const movedOffsets = new Set<string>();
+  if (order.some((v, i) => i > 0 && Number(v) <= Number(order[i - 1]))) {
+    const original = order.slice().sort((a, b) => Number(a) - Number(b));
+    const kept = new Set(
+      anchors(original, order, order).map(([, i]) => order[i]),
+    );
+    for (const offset of order) if (!kept.has(offset)) movedOffsets.add(offset);
+  }
+  const preserved = nodes.map((node, i) => {
+    const moved = movedOffsets.has(String(node.attrs.sourceStart));
+    if (moved) parts[i] = serialize(node);
+    if (node.attrs.leadingBom && parts[i]!.startsWith("\uFEFF"))
+      parts[i] = parts[i]!.slice(1);
+    return !moved && encodeBlock(node) === node.attrs.source;
+  });
+  for (let i = 1; i < nodes.length; i++) {
+    const left = nodes[i - 1]!,
+      right = nodes[i]!;
+    if (
+      preserved[i - 1] &&
+      preserved[i] &&
+      left.attrs.sourceStart + left.attrs.source.length ===
+        right.attrs.sourceStart
+    )
+      continue;
+    let a = parts[i - 1]!,
+      b = parts[i]!;
+    const separated = (x: string, y: string) => {
+      const joined = x + y;
+      const spans = sourceBlocks(joined, markdown.parse(joined));
+      return spans.length === 2 && spans[0] === x;
+    };
+    if (separated(a, b)) continue;
+    if (
+      left.type.name === "rawBlock" &&
+      /^\s*<!--/.test(a) &&
+      !a.includes("-->")
+    )
+      a += (a.endsWith("\n") ? "" : "\n") + "-->";
+    if (left.type.name === "codeBlock") {
+      const fence = a.match(/^(?:[ \t]*\r?\n)* {0,3}(`{3,}|~{3,})/)?.[1];
+      if (
+        fence &&
+        !a
+          .split(/\r\n|\r|\n/)
+          .slice(1)
+          .some((line) =>
+            line.match(/^ {0,3}(`+|~+)[ \t]*$/)?.[1]?.startsWith(fence),
+          )
+      )
+        a += (a.endsWith("\n") ? "" : "\n") + fence;
+    }
+    if (!/\n[ \t]*\r?\n$/.test(a)) a += a.endsWith("\n") ? "\n" : "\n\n";
+    if (
+      !separated(a, b) &&
+      left.type.name.endsWith("List") &&
+      right.type.name.endsWith("List")
+    ) {
+      const marker = (s: string) =>
+        s
           .match(/^\s*(?:\d+([.)])|([-+*]))/)
           ?.slice(1)
           .find(Boolean) ?? "";
-      if (isList && lastMarker && marker(raw) === lastMarker)
-        raw = separateList(raw, lastMarker);
-      lastMarker = isList ? marker(raw) : "";
-      const next = doc.maybeChild(i + 1);
-      if (!next || /\n[ \t]*\r?\n$/.test(raw)) return raw;
-      if (!raw.endsWith("\n")) return raw + "\n\n";
-      // A plain paragraph can continue a paragraph, list item or quotation.
-      // A heading changed into one needs an extra boundary in that context.
-      if (
-        next.type.name === "paragraph" &&
-        [
-          "paragraph",
-          "bulletList",
-          "orderedList",
-          "taskList",
-          "blockquote",
-        ].includes(node.type.name)
-      )
-        return raw + "\n";
-      return raw;
-    })
-    .join("");
+      if (preserved[i] && !preserved[i - 1]) a = separateList(a, marker(b));
+      else b = separateList(b, marker(a));
+    }
+    parts[i - 1] = a;
+    parts[i] = b;
+  }
+  if (bom && parts.length) parts[0] = "\uFEFF" + parts[0];
+  return parts;
+}
+export function encode(doc: PMNode): string {
+  return encodeParts(doc).join("");
 }

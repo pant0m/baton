@@ -1,104 +1,10 @@
 {
-  "split": [
-    [
-      "# Head\nparagraph\n\n- item\n  - child\n\n| H |\n|---|\n| x |",
-      [
-        "# Head\n",
-        "paragraph\n\n",
-        "- item\n  - child\n\n",
-        "| H |\n|---|\n| x |"
-      ]
-    ],
-    [
-      "\n```go\n\n# text\n```\r\n\r\nnext",
-      [
-        "\n```go\n\n# text\n```\r\n\r\n",
-        "next"
-      ]
-    ],
-    [
-      "first\n---\nsecond\n",
-      [
-        "first\n---\n",
-        "second\n"
-      ]
-    ],
-    [
-      "one\n\none",
-      [
-        "one\n\n",
-        "one"
-      ]
-    ],
-    [
-      "intro\n| first | second |\n| --- | --- |\n| a | b |\n\n# after",
-      [
-        "intro\n",
-        "| first | second |\n| --- | --- |\n| a | b |\n\n",
-        "# after"
-      ]
-    ],
-    [
-      "> one\n>\n> two\n\n    code\n    still code\n\n---\n",
-      [
-        "> one\n>\n> two\n\n",
-        "    code\n    still code\n\n",
-        "---\n"
-      ]
-    ],
-    [
-      "<div>\n# not a heading\n</div>\n\nlast\n",
-      [
-        "<div>\n# not a heading\n</div>\n\n",
-        "last\n"
-      ]
-    ],
-    [
-      "\r\n\t\r\n",
-      [
-        "\r\n\t\r\n"
-      ]
-    ],
-    [
-      "",
-      []
-    ],
-    [
-      "first\n\n- a\n  continuation\n\n  - nested\n\nlast",
-      [
-        "first\n\n",
-        "- a\n  continuation\n\n  - nested\n\n",
-        "last"
-      ]
-    ],
-    [
-      "[a]: /url\n[b]: /b\n\n[a] and [b]",
-      [
-        "[a]: /url\n[b]: /b\n\n",
-        "[a] and [b]"
-      ]
-    ],
-    [
-      "a\n\n[^a]: foot\n\n    body",
-      [
-        "a\n\n",
-        "[^a]: foot\n\n",
-        "    body"
-      ]
-    ],
-    [
-      "a\r# b",
-      [
-        "a\r# b"
-      ]
-    ]
-  ],
   "merge": [
     [
       "a\n\nb",
       "A\n\nb",
       "a\n\nB",
-      "A\n\nB"
+      null
     ],
     [
       "a\n\nb",
@@ -110,13 +16,13 @@
       "a\n\nb\n\nc",
       "a\n\nc",
       "a\n\nb\n\nC",
-      "a\n\nC"
+      null
     ],
     [
       "a\n\nb",
       "A\n\nb",
       "z\n\na\n\nb",
-      "z\n\nA\n\nb"
+      null
     ],
     [
       "a",
@@ -128,19 +34,153 @@
       "last",
       "LAST",
       "last\n\nnew",
-      "LAST\n\nnew"
+      null
     ],
     [
       "one\r\n\r\ntwo",
       "ONE\r\n\r\ntwo",
       "one\n\ntwo",
-      "ONE\n\ntwo"
+      null
     ],
     [
       "intro\n| H |\n| --- |\n| a |",
       "INTRO\n| H |\n| --- |\n| a |",
       "intro\n| H |\n| --- |\n| b |",
-      "INTRO\n| H |\n| --- |\n| b |"
+      null
+    ],
+    [
+      "todo\n\nother\n\ntodo\n\ntodo",
+      "Remote\n\nother\n\ntodo\n\ntodo",
+      "Local\n\nother\n\nOther edit\n\ntodo",
+      null
+    ],
+    [
+      "Pending\n\nPending\n\nPending",
+      "A\n\nPending\n\nPending",
+      "Pending\n\nB\n\nPending",
+      null
+    ],
+    [
+      "x\n\nx\n\ny",
+      "x\n\ny",
+      "X\n\nx\n\ny",
+      null
+    ],
+    [
+      "| A | B |\n| - | - |\n=======",
+      "| A | B |\n| - | - |\n=======\n\nnew",
+      "| A | B |\n| - | - |\nY======",
+      null
+    ],
+    [
+      "﻿one\n\ntwo",
+      "﻿new\n\none\n\ntwo",
+      "﻿ONE\n\ntwo",
+      null
+    ],
+    [
+      "a\n\nanchor\n\nb",
+      "A\n\nanchor\n\nb",
+      "a\n\nanchor\n\nB",
+      "A\n\nanchor\n\nB"
+    ],
+    [
+      "a",
+      "b",
+      "b",
+      "b"
     ]
+  ],
+  "chunks": [
+    [
+      "",
+      []
+    ],
+    [
+      " \t\r\n\n",
+      [
+        " \t\r\n\n"
+      ]
+    ],
+    [
+      "\r\na\n\t\nb",
+      [
+        "\r\na\n\t\n",
+        "b"
+      ]
+    ],
+    [
+      "a\r\r\n\n\u0000😀﻿",
+      [
+        "a\r\r\n\n",
+        "\u0000😀﻿"
+      ]
+    ],
+    [
+      " > quote\n- list\n# head\n\ntail",
+      [
+        " > quote\n- list\n# head\n\n",
+        "tail"
+      ]
+    ],
+    [
+      "   ~~~js\r\n\r\n ~~\r\n\r\n   ~~~~\t\r\n\r\nz",
+      [
+        "   ~~~js\r\n\r\n ~~\r\n\r\n   ~~~~\t\r\n\r\n",
+        "z"
+      ]
+    ],
+    [
+      "    ~~~\n\nx",
+      [
+        "    ~~~\n\n",
+        "x"
+      ]
+    ],
+    [
+      "```info\n\n﻿~~\n\n",
+      [
+        "```info\n\n﻿~~\n\n"
+      ]
+    ],
+    [
+      "﻿~~~\n\nx",
+      [
+        "﻿~~~\n\n",
+        "x"
+      ]
+    ],
+    [
+      "a\n\r \n\nb",
+      [
+        "a\n\r \n\n",
+        "b"
+      ]
+    ]
+  ],
+  "display": [
+    "# Head\nparagraph\n\n- item\n  - child\n\n| H |\n|---|\n| x |",
+    "\n```go\n\n# text\n```\r\n\r\nnext",
+    "first\n---\nsecond\n",
+    "one\n\none",
+    "intro\n| first | second |\n| --- | --- |\n| a | b |\n\n# after",
+    "> one\n>\n> two\n\n    code\n    still code\n\n---\n",
+    "<div>\n# not a heading\n</div>\n\nlast\n",
+    "\r\n\t\r\n",
+    "",
+    "first\n\n- a\n  continuation\n\n  - nested\n\nlast",
+    "[a]: /url\n[b]: /b\n\n[a] and [b]",
+    "a\n\n[^a]: foot\n\n    body",
+    "a\r# b",
+    "﻿Intro\n# Head\n\nLast",
+    "[a\\]]: /url\nplain",
+    "| A | B |\n| - | - |\n=======\n\nlast",
+    "| A | B |\n| - | - |\r\n\tcode\nnext",
+    "| A | B |\n| - | - |\n    code\n    line",
+    "| A | B |\n| - | - |\n=======\n---",
+    "| A | B |\n| - | - |\n=======\n| A | B |\n| - | - |",
+    "intro\n| a |\n|-|-|-|\nrow\n# End",
+    "intro\na | b\n- | -\nrow\n# End",
+    "[\nfoo\n]: /url\nbar\n"
   ]
 }

@@ -1,7 +1,11 @@
 package handler_test
 
 import (
+	"baton/server/internal/config"
+	"baton/server/internal/testutil"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -17,4 +21,25 @@ func TestDocTicketDisabledAfterAccessCheck(t *testing.T) {
 		t.Fatalf("disabled ticket: %v", reply)
 	}
 	collaborationFields(t, outsider, "POST", path, "{}", 404)
+}
+
+func TestWeakCollabSecretLeavesSoloEditingAvailable(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("solo editing contacted the sidecar")
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+	s := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.CollabURL = upstream.URL; cfg.CollabSecret = "short" }))
+	client, csrf := loginClient(t, s)
+	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
+	d := collaborationFields(t, f, "POST", "/api/docs", `{"title":"Solo","content":"first"}`, 201)
+	path := "/api/docs/" + fieldID(t, d["id"])
+	ticket := collaborationFields(t, f, "POST", path+"/collab-ticket", "{}", 200)
+	if string(ticket["enabled"]) != "false" {
+		t.Fatal("weak secret enabled ticket")
+	}
+	updated := collaborationFields(t, f, "PATCH", path, `{"expected_revision":1,"content":"second"}`, 200)
+	if string(updated["content"]) != `"second"` {
+		t.Fatalf("solo content: %s", updated["content"])
+	}
 }

@@ -52,7 +52,7 @@ function mapDocSummary<T extends z.infer<z.ZodObject<typeof docSummaryFields>>>(
 
 export const DocSummarySchema = z.object(docSummaryFields).transform(mapDocSummary);
 
-const blockAuthors = z.array(z.object({ type: DocActorTypeSchema, id: z.string(), updated_at: timestamp })).nullish();
+const blockAuthors = z.array(z.object({ type: DocActorTypeSchema, id: z.string(), updated_at: timestamp, start: z.number().int().optional(), end: z.number().int().optional() })).nullish();
 
 export const DocDetailSchema = z
   .object({

@@ -3,7 +3,6 @@ package service_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -636,13 +635,7 @@ func TestCommentSquadAutoAssignSerializesWithSquadArchive(t *testing.T) {
 			if err := <-archived; err != nil {
 				t.Fatal(err)
 			}
-			err = <-commented
-			if archiveFirst {
-				var validation service.ErrValidation
-				if !errors.As(err, &validation) {
-					t.Fatalf("archive-first comment err = %v, want ErrValidation", err)
-				}
-			} else if err != nil {
+			if err := <-commented; err != nil {
 				t.Fatal(err)
 			}
 			saved, err := f.issues.Get(ctx, f.ws, issue.Identifier)

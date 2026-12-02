@@ -3,9 +3,11 @@ package service_test
 import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 	"time"
 )
@@ -59,7 +61,7 @@ func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	v = save(4, "B B\n\nA\n\nC")
-	if v.BlockAuthors[0].ID != agent.ID {
+	if v.BlockAuthors[0].ID != owner.ID {
 		t.Fatal(v)
 	}
 	v, err = docs.Rollback(ctx, f.ws, d.ID, owner, service.RollbackDocInput{TargetRevision: 4, ExpectedRevision: 5})
@@ -302,6 +304,41 @@ func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
 		t.Fatal("pinned history would be deleted", err)
 	}
 }
+func TestSavingHistoricalTableBoundary(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	source := "| A | B |\n| - | - |\n=======\n\nlast"
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Historical table", Content: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old splitter stored the table, its setext-like row and the tail as
+	// three separately attributed blocks.
+	authors := []service.BlockAuthor{{Actor: f.actor}, {Actor: service.Actor{Type: service.ActorAgent, ID: f.agent}}, {Actor: f.actor}}
+	raw, err := json.Marshal(authors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE doc_revisions SET block_authors=$1 WHERE workspace_id=$2 AND doc_id=$3 AND revision=1", raw, f.ws, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := docs.Edit(ctx, f.ws, d.ID, f.actor, service.EditDocInput{Old: "last", New: "last edited"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Content != source+" edited" || len(next.BlockAuthors) != 1 || next.BlockAuthors[0].Start != len(source)-4 {
+		t.Fatalf("new revision: %q, authors %v", next.Content, next.BlockAuthors)
+	}
+	restored, err := docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{ExpectedRevision: next.Revision, TargetRevision: 1})
+	if err != nil || restored.Content != source || len(restored.BlockAuthors) != 0 {
+		t.Fatalf("restore: %v, %v", restored, err)
+	}
+	next, err = docs.Edit(ctx, f.ws, d.ID, f.actor, service.EditDocInput{Old: "=======", New: "updated row"})
+	if err != nil || len(next.BlockAuthors) != 1 || next.BlockAuthors[0].Start != 0 {
+		t.Fatalf("re-attribution: %v, %v", next.BlockAuthors, err)
+	}
+}
 
 func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
 	f := newRunFixture(t)
@@ -335,5 +372,182 @@ func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
 		if err != nil || d.Content != r.Content {
 			t.Fatalf("restore displayed revision %d: %v", r.Revision, err)
 		}
+	}
+}
+
+func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := f.createRunIssue(t, "backlog")
+	if _, err = f.pool.Exec(ctx, "update issues set project_id=$1 where workspace_id=$2 and id=$3", project.ID, f.ws, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	run := service.RunPrincipal{IssueID: issue.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
+	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := createWorkspaceUser(t, f.q, "history-reader@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+	ctx = service.WithViewer(t.Context(), reader, service.RoleMember)
+	rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	for _, v := range []service.DocRevision{rev, list[0]} {
+		var source map[string]any
+		if err := json.Unmarshal(v.Source, &source); err != nil || len(source) != 1 || source["kind"] != "issue" || v.RunID != nil {
+			t.Errorf("expected only generic issue-run attribution, got %s", v.Source)
+		}
+	}
+}
+
+func TestRevisionChatSourceUsesReaderVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	_, chat := newRunChat(t, f)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	run := service.RunPrincipal{ChatID: chat.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
+	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerRevision, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ownerSource service.DocSource
+	if err = json.Unmarshal(ownerRevision.Source, &ownerSource); err != nil || ownerSource.ID != chat.ID || ownerRevision.RunID == nil || *ownerRevision.RunID != run.RunID {
+		t.Fatalf("visible chat attribution: %s, %v", ownerRevision.Source, err)
+	}
+	reader := createWorkspaceUser(t, f.q, "history-reader@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+	ctx = service.WithViewer(t.Context(), reader, service.RoleMember)
+	rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	for _, v := range []service.DocRevision{rev, list[0]} {
+		var source map[string]any
+		if err := json.Unmarshal(v.Source, &source); err != nil || len(source) != 1 || source["kind"] != "chat" || v.RunID != nil {
+			t.Errorf("expected only generic chat-run attribution, got %s", v.Source)
+		}
+	}
+}
+
+func TestHistoryBackfillLockTimeoutAndResume(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Legacy", Content: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE doc_revisions SET block_authors=NULL WHERE doc_id=$1", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = tx.Exec(ctx, "select id from docs where id=$1 for update", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = service.BackfillDocHistory(ctx, f.pool)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("expected lock_timeout (55P03), got %v", err)
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = service.BackfillDocHistory(t.Context(), f.pool); err != nil {
+		t.Fatal(err)
+	}
+	d, err = docs.Get(t.Context(), f.ws, d.ID)
+	if err != nil || len(d.BlockAuthors) != 1 {
+		t.Fatal(d.BlockAuthors, err)
+	}
+}
+
+func TestHistoryBackfillCommitsBatchesAndKeepsConcurrentSaves(t *testing.T) {
+	f := newRunFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	hot, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Hot", Content: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Legacy", Content: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, `INSERT INTO doc_revisions(workspace_id,doc_id,revision,title,content,author_type,author_id,created_at)
+ SELECT workspace_id,doc_id,n,title,content,author_type,author_id,created_at FROM doc_revisions CROSS JOIN generate_series(2,131) n WHERE doc_id=$1 AND revision=1`, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "update docs set revision=131 where id=$1", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err = tx.Exec(ctx, "select id from doc_revisions where doc_id=$1 and revision=131 for update", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err = tx.QueryRow(ctx, "select pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- service.BackfillDocHistory(ctx, f.pool) }()
+	f.waitRunLock(t, ctx, pid, 1)
+	hot, err = docs.Update(ctx, f.ws, hot.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("two")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completed int
+	if err = f.pool.QueryRow(ctx, "select count(*) from doc_revisions where doc_id=$1 and block_authors is not null", legacy.ID).Scan(&completed); err != nil || completed != 129 {
+		t.Fatalf("committed revisions=%d err=%v", completed, err)
+	}
+	if err = <-result; err == nil {
+		t.Fatal("expected second batch to time out")
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = docs.Rollback(ctx, f.ws, legacy.ID, f.actor, service.RollbackDocInput{ExpectedRevision: 131, TargetRevision: 130}); !errors.Is(err, service.ErrDocHistoryPending) {
+		t.Fatalf("restore of pending revision: %v", err)
+	}
+	if err = service.BackfillDocHistory(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []service.DocDetail{hot, legacy} {
+		got, err := docs.Get(ctx, f.ws, d.ID)
+		if err != nil || len(got.BlockAuthors) != 1 || got.BlockAuthors[0].ID != f.owner {
+			t.Fatal(got, err)
+		}
+	}
+	restored, err := docs.Rollback(ctx, f.ws, legacy.ID, f.actor, service.RollbackDocInput{ExpectedRevision: 131, TargetRevision: 130})
+	if err != nil || len(restored.BlockAuthors) != 1 {
+		t.Fatal(restored, err)
 	}
 }

@@ -39,7 +39,7 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
-	writer := service.Actor{Type: service.ActorMember, ID: uuid.New()}
+	writer := service.Actor{Type: service.ActorMember, ID: addPhase3Member(t, f, "second-writer@example.test", service.RoleMember)}
 	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Attribution", Content: "keep\n\nmove"})
 	if err != nil {
 		t.Fatal(err)
@@ -49,11 +49,8 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "move\n\nnew", State: []byte{1}, Contributors: []service.Actor{writer}, Writers: []service.WriterRange{{Start: 0, End: 9, Actor: writer}}}
-	if _, err := docs.SaveLive(ctx, f.ws, d.ID, owner, in); !errors.As(err, new(service.ErrValidation)) {
-		t.Fatalf("save admitted under a reader instead of its writer: %v", err)
-	}
-	d, err = docs.SaveLive(service.WithMemberActor(ctx, writer.ID), f.ws, d.ID, writer, in)
-	if err != nil || d.BlockAuthors[0].Actor != owner || d.BlockAuthors[1].Actor != writer {
+	d, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
+	if err != nil || len(d.BlockAuthors) != 1 || d.BlockAuthors[0].Actor != writer || d.BlockAuthors[0].End != 9 {
 		t.Fatalf("moved and changed block authors: %v, %v", d.BlockAuthors, err)
 	}
 	in.Revision = 2
@@ -110,5 +107,34 @@ func TestTitleUpdateAcrossLiveBodySave(t *testing.T) {
 	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("Concurrent")})
 	if !errors.As(err, new(*service.DocRevisionConflictError)) {
 		t.Fatalf("concurrent rename: %v", err)
+	}
+}
+
+func TestLiveWriterRangesUseUTF8Coordinates(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Bytes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "a😀b", State: []byte{1}, Contributors: []service.Actor{f.actor}}
+	for _, bounds := range [][][2]int{{{-1, 1}}, {{0, 7}}, {{1, 2}}, {{2, 5}}, {{2, 2}}, {{1, 5}, {0, 1}}, {{0, 5}, {1, 6}}} {
+		in.Writers = nil
+		for _, span := range bounds {
+			in.Writers = append(in.Writers, service.WriterRange{Start: span[0], End: span[1], Actor: f.actor})
+		}
+		if _, err = docs.SaveLive(ctx, f.ws, d.ID, f.actor, in); !errors.As(err, new(service.ErrValidation)) {
+			t.Fatalf("%v: %v", bounds, err)
+		}
+	}
+	in.Writers = []service.WriterRange{{Start: 1, End: 5, Actor: f.actor}}
+	d, err = docs.SaveLive(ctx, f.ws, d.ID, f.actor, in)
+	if err != nil || len(d.BlockAuthors) != 3 || d.BlockAuthors[1].Start != 1 || d.BlockAuthors[1].End != 5 {
+		t.Fatal(d.BlockAuthors, err)
 	}
 }

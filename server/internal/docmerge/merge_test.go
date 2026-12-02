@@ -10,8 +10,8 @@ import (
 
 func TestMarkdownFixtures(t *testing.T) {
 	var cases struct {
-		Split [][]json.RawMessage
-		Merge [][]*string
+		Chunks [][]json.RawMessage
+		Merge  [][]*string
 	}
 	raw, err := os.ReadFile("testdata/cases.json")
 	if err != nil {
@@ -20,7 +20,7 @@ func TestMarkdownFixtures(t *testing.T) {
 	if err = json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range cases.Split {
+	for _, c := range cases.Chunks {
 		var input string
 		var want []string
 		if err = json.Unmarshal(c[0], &input); err != nil {

@@ -41,3 +41,34 @@ export function showAgent(target: Awareness, user: Agent) {
     entry.source.doc.destroy();
   }, 3000);
 }
+
+function position(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const p = value as Record<string, unknown>;
+  const itemId = (value: unknown) => {
+    if (!value || typeof value !== "object") return null;
+    const { client, clock } = value as { client: number; clock: number };
+    return [client, clock].every(
+      (n) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff,
+    )
+      ? { client, clock }
+      : null;
+  };
+  const type = itemId(p.type),
+    item = itemId(p.item);
+  if (!type && p.tname !== "body") return null;
+  return {
+    type,
+    tname: type ? null : "body",
+    item,
+    assoc: typeof p.assoc === "number" ? Math.sign(p.assoc) : 0,
+  };
+}
+
+export function cursorState(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const cursor = value as Record<string, unknown>;
+  const anchor = position(cursor.anchor),
+    head = position(cursor.head);
+  return anchor && head ? { anchor, head } : null;
+}

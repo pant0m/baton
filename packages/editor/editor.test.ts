@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 const cases: {
-  split: [string, string[]][];
+  display: string[];
   merge: [string, string, string, string | null][];
 } = JSON.parse(
   readFileSync(
@@ -22,12 +22,13 @@ import {
 } from "./index";
 
 describe("shared document fixtures", () => {
-  for (const [input, blocks] of cases.split)
+  for (const input of cases.display)
     it("maps source blocks: " + String(input).slice(0, 24), () => {
       const source = String(input);
-      expect(splitBlocks(source)).toEqual(blocks);
+      const display = splitBlocks(source);
+      expect(display.join("")).toBe(source);
       const doc = decode(source);
-      expect(doc.childCount).toBe(Math.max(1, blocks!.length));
+      expect(doc.childCount).toBe(Math.max(1, display.length));
       expect(encode(doc)).toBe(source);
     });
   for (const row of cases.merge)
@@ -60,7 +61,16 @@ it("keeps nested rich content and untouched source when another paragraph change
       "doc",
       null,
       value.content.content.map((n) =>
-        n.type.create({ ...n.attrs, source: null }, n.content, n.marks),
+        n.type.create(
+          {
+            ...n.attrs,
+            source: null,
+            sourceStart: null,
+            originalContent: null,
+          },
+          n.content,
+          n.marks,
+        ),
       ),
     );
   const rebuilt = structural(doc);
@@ -160,4 +170,78 @@ it("preserves a link with an empty label when its paragraph changes", () => {
     schema.node("paragraph", null, schema.text("!")).slice(0),
   );
   expect(encode(edited)).toBe(source + "!");
+});
+it("keeps a leading BOM outside editable content", () => {
+  const source = "\uFEFFIntro\n# Head\n\nLast";
+  const doc = decode(source);
+  expect(doc.childCount).toBe(3);
+  expect(doc.firstChild!.textContent).toBe("Intro");
+  const edited = schema.node("doc", doc.attrs, [
+    ...doc.content.content.slice(0, -1),
+    schema.node("paragraph", null, schema.text("Last edited")),
+  ]);
+  expect(encode(edited)).toBe(source + " edited");
+});
+
+it("preserves raw HTML and code when editing text inside a nested container", () => {
+  for (const content of [
+    "<div>\nHTML\n</div>",
+    "````js\nraw\n````",
+    "~~~~\nraw",
+    "```\nraw\n```",
+  ]) {
+    for (const prefix of ["> ", "> - ", "- > "]) {
+      const rest =
+        prefix === "> - " ? ">   " : prefix === "- > " ? "  > " : "> ";
+      const source =
+        prefix +
+        "edit\n" +
+        rest.trimEnd() +
+        "\n" +
+        content
+          .split("\n")
+          .map((line) => rest + line)
+          .join("\n");
+      const doc = decode(source);
+      let pos = 0;
+      doc.descendants((n, p) => {
+        if (n.isText && n.text === "edit") pos = p;
+      });
+      const edited = doc.replace(
+        pos,
+        pos + 4,
+        schema.node("paragraph", null, schema.text("first edit")).slice(0),
+      );
+      const reopened = decode(encode(edited));
+      expect(reopened.firstChild!.content.toJSON(), source).toEqual(
+        edited.firstChild!.content.toJSON(),
+      );
+    }
+  }
+});
+
+it("keeps appended paragraphs outside EOF fences", () => {
+  for (const fence of ["```", "~~~~~", "````"])
+    for (const suffix of ["", "\n", "\n\n"]) {
+      const before = decode("first\n\n" + fence + "text\nraw code" + suffix);
+      const added = schema.node("paragraph", null, schema.text("My paragraph"));
+      const reopened = decode(
+        encode(schema.node("doc", null, [...before.content.content, added])),
+      );
+      expect(reopened.childCount).toBe(3);
+      expect(reopened.child(1).textContent).toBe(before.child(1).textContent);
+      expect(reopened.lastChild!.textContent).toBe("My paragraph");
+    }
+});
+
+it("closes an open HTML comment only when a new seam follows", () => {
+  const source = "<!-- pending",
+    original = decode(source);
+  expect(encode(original)).toBe(source);
+  const added = schema.node("paragraph", null, schema.text("After"));
+  const saved = encode(
+    schema.node("doc", null, [...original.content.content, added]),
+  );
+  expect(saved).toBe("<!-- pending\n-->\n\nAfter");
+  expect(decode(saved).childCount).toBe(2);
 });

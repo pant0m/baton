@@ -62,6 +62,8 @@ func (h *Handler) docRoutes(actor chi.Router) {
 	actor.With(allowUnknownJSONFields).Post("/api/docs", h.createDoc)
 	actor.Get("/api/docs/{id}/reference", h.docReference)
 	actor.Post("/api/docs/{id}/collab-ticket", h.docTicket)
+	actor.Get("/api/docs/{id}/recovered-drafts", h.recoveredDraft)
+	actor.Get("/api/docs/{id}/recovered-drafts/{epoch}", h.recoveredDraft)
 	actor.Get("/api/docs/{id}", h.getDoc)
 	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
 	actor.Post("/api/docs/{id}/move", h.moveDoc)
@@ -87,7 +89,12 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		if code == "doc_edit_failed" {
 			message = "Read the document again and quote more context before retrying."
 		}
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": code, "message": message, "reason": revConflict.Reason}, "reason": revConflict.Reason, "current_doc": revConflict.CurrentDoc})
+		fields := map[string]string{"code": code, "message": message, "reason": revConflict.Reason}
+		if code == "doc_merge_conflict" {
+			fields["kind"] = code
+			fields["code"] = "revision_conflict"
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": fields, "reason": revConflict.Reason, "current_doc": revConflict.CurrentDoc})
 		return
 	}
 	if writeCollaborationError(w, err) {
@@ -212,10 +219,7 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if body.ProjectID.Set || body.Archived != nil {
-		defer h.drainLive(r.Context(), ws.ID)()
-	}
-	updated, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+	write := func() (service.DocDetail, error) {
 		return h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
 			ExpectedRevision: *body.ExpectedRevision,
 			Title:            body.Title,
@@ -226,7 +230,13 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 			Summary:          body.Summary,
 			Archived:         body.Archived,
 		})
-	})
+	}
+	var updated service.DocDetail
+	if body.ProjectID.Set || body.Archived != nil {
+		updated, err = write()
+	} else {
+		updated, err = h.liveWrite(r.Context(), ws.ID, id, actor, write)
+	}
 	if err != nil {
 		h.writeDocError(w, "update doc", err)
 		return
@@ -274,7 +284,6 @@ func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	defer h.drainLive(r.Context(), ws.ID)()
 	if err := h.docs.Delete(r.Context(), ws.ID, id, actor); err != nil {
 		h.writeDocError(w, "delete doc", err)
 		return

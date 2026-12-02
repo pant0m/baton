@@ -202,6 +202,18 @@ func (p realtimePublisher) Publish(event service.Event) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		var issueID uuid.UUID
+		switch value := event.Value.(type) {
+		case service.Issue:
+			issueID = value.ID
+		case service.Comment:
+			issueID = value.IssueID
+		}
+		recipients, err = p.issues.ConnectedReaders(ctx, event.WorkspaceID, issueID, recipients)
+		if err != nil {
+			p.logger.Error("resolve realtime issue readers", "error", err)
+			return
+		}
 		for _, recipientID := range recipients {
 			userEvent := event
 			switch val := event.Value.(type) {
@@ -244,6 +256,10 @@ func (p realtimePublisher) publishWire(event service.Event) {
 		return
 	}
 	wire := realtime.Event{Type: event.Type, WorkspaceID: event.WorkspaceID, Payload: payload, UserID: event.UserID}
+	// Released clients refetch the list on a document change with no ID.
+	if event.Type == service.EventDocAccessChanged {
+		wire.Type = service.EventDocChanged
+	}
 	if event.Actor.Type != "" {
 		wire.Actor = &realtime.Actor{Type: event.Actor.Type, ID: event.Actor.ID}
 	}

@@ -54,6 +54,7 @@ type Deps struct {
 }
 
 type Handler struct {
+	liveSockets       sync.Map // proxy connection ID to liveSocket
 	liveWrites        sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	DaemonHub         *daemonws.Hub
 	runSweeper        *service.RunSweeper
@@ -450,7 +451,7 @@ func (h *Handler) Routes() http.Handler {
 	authDeps.SkipSessionRenewal = true
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
 	router.With(middleware.RequireUser(authDeps), middleware.RequirePAT, workspace).Get("/api/daemon/ws", h.upgradeDaemon)
-	router.With(attachmentDownloadHeaders, requireUser).Get("/api/attachments/{id}", h.downloadAttachment)
+	router.With(attachmentDownloadHeaders, requireActor).Get("/api/attachments/{id}", h.downloadAttachment)
 	router.With(attachmentDownloadHeaders, requireActor).Get("/api/deliverables/{id}/download", h.downloadDeliverable)
 	router.Group(func(protected chi.Router) {
 		protected.Use(requireUser, middleware.RequireCSRF)

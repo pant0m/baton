@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { validateBody } from "./body";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { patch, markdown, recover, writerRanges } from "./body";
@@ -24,7 +26,7 @@ test("empty editor paragraphs do not shift stored block writers", () => {
     writerRanges(doc).map(({ start, end }) =>
       bytes.subarray(start, end).toString(),
     ),
-  ).toEqual(["first", "", "second"]);
+  ).toEqual(["first\n\n", "\n\n", "second"]);
 });
 
 test("an interior block keeps its CRDT identity across two disjoint insertions", () => {
@@ -36,13 +38,94 @@ test("an interior block keeps its CRDT identity across two disjoint insertions",
   expect(doc.getXmlFragment("body").get(2)).toBe(b);
   expect(doc.getXmlFragment("body").get(3)).toBe(c);
 });
-
-test("recovery recognizes checkpoint typing already extended by the solo editor", () => {
+test("recovery recognizes checkpoint typing already extended by the solo editor across an anchor", () => {
   expect(
     recover(
-      "First\n\nSecond",
-      "First before gap solo\n\nDirect",
-      "First before\n\nSecond",
+      "First\n\nAnchor\n\nSecond",
+      "First before gap solo\n\nAnchor\n\nDirect",
+      "First before\n\nAnchor\n\nSecond",
     ),
-  ).toBe("First before gap solo\n\nDirect");
+  ).toBe("First before gap solo\n\nAnchor\n\nDirect");
+});
+
+test("keeps both disputed spans in writer order when repeated blocks make alignment ambiguous", () => {
+  expect(
+    recover(
+      "todo\n\nother\n\ntodo\n\ntodo",
+      "Remote\n\nother\n\ntodo\n\ntodo",
+      "Local\n\nother\n\nOther edit\n\ntodo",
+    ),
+  ).toBe("Remote\n\nLocal\n\nother\n\nOther edit\n\ntodo");
+});
+
+test("keeps the document BOM when a live edit deletes the first block", () => {
+  const doc = new Y.Doc();
+  patch(doc, "\uFEFFfirst\n\nsecond");
+  doc.getXmlFragment("body").delete(0);
+  expect(markdown(doc)).toBe("\uFEFFsecond");
+  patch(doc, "second");
+  expect(markdown(doc)).toBe("second");
+});
+test("shares unchanged context in a near-limit repeated document on conflict", () => {
+  const prefix = "context\n\n".repeat(120000);
+  expect(
+    recover(prefix + "old", prefix + "direct", prefix + "live") ===
+      prefix + "direct\n\nlive",
+  ).toBe(true);
+});
+
+test("the serializer attributes a closing EOF fence to its code node", () => {
+  const doc = new Y.Doc();
+  patch(doc, "~~~\nx");
+  const paragraph = new Y.XmlElement("paragraph"),
+    text = new Y.XmlText();
+  text.insert(0, "😀");
+  paragraph.insert(0, [text]);
+  doc.getXmlFragment("body").insert(1, [paragraph]);
+  const bytes = Buffer.from(markdown(doc));
+  expect(
+    writerRanges(doc).map((r) => bytes.subarray(r.start, r.end).toString()),
+  ).toEqual(["~~~\nx\n~~~\n\n", "😀"]);
+  doc.destroy();
+});
+
+test("anchors and independent edits survive two separate conflicts exactly once", () => {
+  const render = (parts: string[]) => parts.join("\n\n");
+  const base = render(["a", "anchor 1", "b", "anchor 2", "c"]);
+  const direct = render(["A", "anchor 1", "direct", "anchor 2", "C"]);
+  const draft = render(["AA", "anchor 1", "b", "anchor 2", "CC"]);
+  expect(recover(base, direct, draft)).toBe(
+    render(["A", "AA", "anchor 1", "direct", "anchor 2", "C", "CC"]),
+  );
+});
+test("retains one copy of the large common paragraph during recovery", () => {
+  const common = "# Header\n\n" + "text ".repeat(222000) + "\n\n";
+  expect(
+    recover(common + "old", common + "direct", common + "live") ===
+      common + "direct\n\nlive",
+  ).toBe(true);
+});
+
+test("Go and Node admit the same Markdown byte vectors", () => {
+  const cases = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../server/internal/service/testdata/doc-body.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const v of cases) {
+    let accepted = false;
+    try {
+      const unit = new TextDecoder("utf-8", { fatal: true }).decode(
+        Buffer.from(v.unit, "base64"),
+      );
+      accepted = !validateBody(unit.repeat(v.repeat));
+    } catch {
+      /* ill-formed wire text */
+    }
+    expect(accepted, v.name).toBe(v.valid);
+  }
 });

@@ -174,14 +174,12 @@ func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	_, outsider := f.member(t, f.otherWorkspace(t), "comment-outsider@x.com", "member")
-	var responses []string
 	for _, id := range []uuid.UUID{outsider, uuid.New()} {
-		resp, body := f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":"[@Member](mention://member/%s)"}`, id))
-		assertStatusError(t, resp, body, 400, "validation", "body")
-		responses = append(responses, body)
-	}
-	if responses[0] != responses[1] {
-		t.Errorf("validation response for outsider = %s, unknown = %s", responses[0], responses[1])
+		text := fmt.Sprintf("[@Member](mention://member/%s)", id)
+		resp, body := f.request(t, "POST", path+"/comments", fmt.Sprintf(`{"body":%s}`, jsonString(text)))
+		row := projectFields(t, resp, body, 201)
+		issueField(t, commentFromEnvelope(t, row), "body", jsonString(text))
+		issueField(t, row, "triggered_runs", "[]")
 	}
 }
 
@@ -199,7 +197,7 @@ func TestCommentEditValidatesNewMentionKindWithStoredID(t *testing.T) {
 	edit := issueLink + fmt.Sprintf(" [Member](mention://member/%s)", id)
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "PATCH", "/api/comments/"+commentID,
 		fmt.Sprintf(`{"body":%s,"revision":1}`, jsonString(edit)))
-	assertStatusError(t, resp, body, 400, "validation", "body")
+	issueField(t, projectFields(t, resp, body, 200), "body", jsonString(edit))
 }
 
 func TestCommentListTruncationHeader(t *testing.T) {

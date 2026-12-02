@@ -40,7 +40,7 @@ func TestPinCleanupRollsBackWithTargetDeletion(t *testing.T) {
 		remove func() error
 	}{
 		{"issue", issue.ID, func() error { return issues.Delete(t.Context(), f.ws, issue.ID.String(), actor, "owner") }},
-		{"project", project.ID, func() error { return projects.Delete(t.Context(), f.ws, project.ID, f.owner, "owner") }},
+		{"project", project.ID, func() error { return projects.Delete(t.Context(), f.ws, project.ID, f.owner, "owner", nil) }},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			if _, err := pins.Create(t.Context(), f.ws, f.owner, tc.kind, tc.id); err != nil {

@@ -402,7 +402,7 @@ make check
 
 ### 实时文档协作服务的升级
 
-升级前备份 PostgreSQL 和协同状态卷。运行迁移后，Go 服务负责正文和历史，单个 Node 服务负责实时会话。把同一份随机密钥写入部署环境的 `BATON_COLLAB_SECRET`，配置 `BATON_COLLAB_URL=http://collab:8081`、`BATON_COLLAB_INTERNAL_ADDR=0.0.0.0:8082`，然后执行：
+升级前备份 PostgreSQL 和协同状态卷。运行迁移后，Go 服务负责正文和历史，单个 Node 服务负责实时会话。运行 `openssl rand -hex 32` 生成随机密钥；密钥短于 32 字节时 Go 使用单人模式。把同一份密钥写入部署环境的 `BATON_COLLAB_SECRET`，配置 `BATON_COLLAB_URL=http://collab:8081`、`BATON_COLLAB_INTERNAL_ADDR=0.0.0.0:8082`，然后执行：
 
 ```sh
 docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --profile collab up -d --build

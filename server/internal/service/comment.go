@@ -446,7 +446,15 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 	identifier := FormatIssueIdentifier(prefix, issue.Number)
 	issueID := issue.ID
 	actorID := actor.ID
+	users := make([]uuid.UUID, 0, len(recipients))
 	for userID := range recipients {
+		users = append(users, userID)
+	}
+	readers, err := s.queries.ConnectedIssueReaders(ctx, db.ConnectedIssueReadersParams{WorkspaceID: wsID, IssueID: issue.ID, UserIds: users})
+	if err != nil {
+		return
+	}
+	for _, userID := range readers {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 			WorkspaceID: wsID,
 			UserID:      userID,
@@ -578,9 +586,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 			out = current
 			return nil
 		}
-		if err := validateCommentMentions(ctx, q, wsID, mentions, current.Mentions); err != nil {
-			return err
-		}
+
 		row, err = q.EditComment(ctx, db.EditCommentParams{
 			WorkspaceID: wsID, ID: id, Body: body, IsNote: isNote, Mentions: payload, UpdatedAt: s.now(),
 		})

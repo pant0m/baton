@@ -91,8 +91,8 @@ func TestChatDocReferenceContextAndVisibility(t *testing.T) {
 	if err != nil || missing != ref {
 		t.Fatal("hidden and missing references differ", err)
 	}
-	if _, err = chats.SendMessage(hidden, f.ws, reader, chat.ID, service.SendChatMessageInput{Body: body, BusyAction: "queue"}); err == nil {
-		t.Fatal("accepted hidden document")
+	if sent, err := chats.SendMessage(hidden, f.ws, reader, chat.ID, service.SendChatMessageInput{Body: body, BusyAction: "queue"}); err != nil || sent.Message.Body != service.NeutralDocMentions(body) {
+		t.Fatal("chat lost unavailable reference", err)
 	}
 }
 

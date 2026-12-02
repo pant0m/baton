@@ -1,83 +1,46 @@
 package docmerge
 
-import (
-	"bytes"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	extast "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
-)
+import "strings"
 
-// Capture source offsets before Markdown parser consumption. Rendering the AST
-// would normalize delimiters and could discard whitespace or raw HTML.
-type sourceParser struct {
-	parser.BlockParser
-	starts map[ast.Node]int
-}
-
-func (p sourceParser) Open(parent ast.Node, r text.Reader, ctx parser.Context) (ast.Node, parser.State) {
-	_, pos := r.Position()
-	previous := ctx.LastOpenedBlock().Node
-	node, state := p.BlockParser.Open(parent, r, ctx)
-	if node != nil && parent.Kind() == ast.KindDocument {
-		start := pos.Start
-		if state&parser.RequireParagraph != 0 && previous != nil {
-			start = p.starts[previous]
+// Blocks partitions the original bytes, including all line separators.
+func Blocks(source string) []string {
+	var chunks []string
+	start, seen, gap := 0, false, false
+	var marker byte
+	width := 0
+	for offset := 0; offset < len(source); {
+		line, _, terminated := strings.Cut(source[offset:], "\n")
+		next := offset + len(line)
+		if terminated {
+			next++
 		}
-		p.starts[node] = start
-	}
-	return node, state
-}
-
-// GFM can split a table from the preceding paragraph even without a blank line.
-// Goldmark rewrites the paragraph's line span, so keep the header's source offset.
-type tableParser struct{ starts map[ast.Node]int }
-
-func (p tableParser) Transform(paragraph *ast.Paragraph, r text.Reader, ctx parser.Context) {
-	lines := paragraph.Lines()
-	if lines.Len() < 2 || paragraph.Parent().Kind() != ast.KindDocument {
-		return
-	}
-	original := lines.Sliced(0, lines.Len())
-	parent, prev := paragraph.Parent(), paragraph.PreviousSibling()
-	extension.NewTableParagraphTransformer().Transform(paragraph, r, ctx)
-	if lines.Len() == len(original) {
-		return
-	}
-	table := paragraph.NextSibling()
-	if paragraph.Parent() == nil {
-		table = parent.FirstChild()
-		if prev != nil {
-			table = prev.NextSibling()
+		line = strings.TrimSuffix(line, "\r")
+		blank := strings.Trim(line, " \t") == ""
+		if width == 0 && blank {
+			gap = seen
+		} else {
+			if gap {
+				chunks = append(chunks, source[start:offset])
+				start = offset
+			}
+			seen, gap = true, false
+			tail := strings.TrimLeft(line, " ")
+			if len(line)-len(tail) <= 3 && len(tail) > 0 && (tail[0] == '~' || tail[0] == 0x60) {
+				run := 1
+				for run < len(tail) && tail[run] == tail[0] {
+					run++
+				}
+				if width == 0 && run >= 3 {
+					marker, width = tail[0], run
+				} else if width > 0 && marker == tail[0] && run >= width && strings.Trim(tail[run:], " \t") == "" {
+					width = 0
+				}
+			}
 		}
+		offset = next
 	}
-	if table != nil && table.Kind() == extast.KindTable {
-		header := original[lines.Len()].Start
-		p.starts[table] = bytes.LastIndexByte(r.Source()[:header], '\n') + 1
+	if start < len(source) {
+		chunks = append(chunks, source[start:])
 	}
-}
-
-// Blocks keeps separators with the preceding block, and leading whitespace
-// with the first. Joining the result always reproduces the exact input.
-func Blocks(input string) []string {
-	if input == "" {
-		return nil
-	}
-	starts := make(map[ast.Node]int)
-	parsers := parser.DefaultBlockParsers()
-	for i, p := range parsers {
-		parsers[i].Value = sourceParser{p.Value.(parser.BlockParser), starts}
-	}
-	doc := parser.NewParser(parser.WithBlockParsers(parsers...), parser.WithParagraphTransformers(util.Prioritized(tableParser{starts}, 200))).Parse(text.NewReader([]byte(input)))
-	var out []string
-	start := 0
-	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
-		if next, ok := starts[n]; ok && next > start && n.PreviousSibling() != nil {
-			out = append(out, input[start:next])
-			start = next
-		}
-	}
-	return append(out, input[start:])
+	return chunks
 }

@@ -151,18 +151,19 @@ type AgentSkill struct {
 }
 
 type Attachment struct {
-	ID           uuid.UUID          `json:"id"`
-	WorkspaceID  uuid.UUID          `json:"workspace_id"`
-	UploaderType string             `json:"uploader_type"`
-	UploaderID   uuid.UUID          `json:"uploader_id"`
-	IssueID      pgtype.UUID        `json:"issue_id"`
-	CommentID    pgtype.UUID        `json:"comment_id"`
-	Filename     string             `json:"filename"`
-	ContentType  string             `json:"content_type"`
-	Size         int64              `json:"size"`
-	StorageKey   string             `json:"storage_key"`
-	CreatedAt    time.Time          `json:"created_at"`
-	BoundAt      pgtype.Timestamptz `json:"bound_at"`
+	ID             uuid.UUID          `json:"id"`
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	UploaderType   string             `json:"uploader_type"`
+	UploaderID     uuid.UUID          `json:"uploader_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	CommentID      pgtype.UUID        `json:"comment_id"`
+	Filename       string             `json:"filename"`
+	ContentType    string             `json:"content_type"`
+	Size           int64              `json:"size"`
+	StorageKey     string             `json:"storage_key"`
+	CreatedAt      time.Time          `json:"created_at"`
+	BoundAt        pgtype.Timestamptz `json:"bound_at"`
+	UsedInDocument bool               `json:"used_in_document"`
 }
 
 type AttachmentFileDeletion struct {
@@ -321,6 +322,12 @@ type Doc struct {
 	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt     time.Time          `json:"created_at"`
 	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+type DocAttachmentGrant struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	DocID        uuid.UUID `json:"doc_id"`
+	AttachmentID uuid.UUID `json:"attachment_id"`
 }
 
 type DocCollabState struct {

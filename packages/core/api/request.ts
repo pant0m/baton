@@ -45,6 +45,7 @@ export interface RequestContext {
 const errorWithDetailsSchema = ErrorResponseSchema.extend({
   current_doc: z.unknown().optional(),
   error: ErrorResponseSchema.shape.error.extend({
+    kind: z.unknown().optional(),
     current: z.unknown().optional(),
     current_doc: z.unknown().optional(),
     statuses: z.unknown().optional(),

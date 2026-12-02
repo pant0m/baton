@@ -61,6 +61,28 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 	return i, err
 }
 
+const countProjectContents = `-- name: CountProjectContents :one
+SELECT (SELECT count(*) FROM issues i WHERE i.workspace_id = $1 AND i.project_id = $2::uuid) AS tasks,
+       (SELECT count(*) FROM docs d WHERE d.workspace_id = $1 AND d.project_id = $2::uuid) AS docs
+`
+
+type CountProjectContentsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+type CountProjectContentsRow struct {
+	Tasks int64 `json:"tasks"`
+	Docs  int64 `json:"docs"`
+}
+
+func (q *Queries) CountProjectContents(ctx context.Context, arg CountProjectContentsParams) (CountProjectContentsRow, error) {
+	row := q.db.QueryRow(ctx, countProjectContents, arg.WorkspaceID, arg.ProjectID)
+	var i CountProjectContentsRow
+	err := row.Scan(&i.Tasks, &i.Docs)
+	return i, err
+}
+
 const countProjectMembers = `-- name: CountProjectMembers :one
 SELECT count(*)::bigint FROM project_members
 WHERE workspace_id = $1 AND project_id = $2

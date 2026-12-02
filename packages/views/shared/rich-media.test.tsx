@@ -251,3 +251,20 @@ describe("HtmlSandboxBlock", () => {
     }
   });
 });
+test.each([
+  "<!doctype html><html lang='en'><title>Widget</title><body><p>preview</p></body></html>",
+  "<!-- Widget markup --><article><p>preview</p></article>",
+  "<!-- example: <head> --><article><p>preview</p></article>",
+  "<template><html><head></head></html></template><p>preview</p>",
+  "<textarea><head></textarea><p>preview</p>",
+  "<div title='<html>'><p>preview</p></div>",
+  "<title>Widget</title><p>preview</p>",
+  "<!doctype html><html><head><title>Widget</title></head><body><p>preview</p></body></html>",
+])("places the application policy first for full documents and fragments", (source) => {
+  const wrapped = buildSandboxedHtmlDoc(source);
+  expect(wrapped.startsWith("<!DOCTYPE html>\n<html>\n<head>\n" + SANDBOX_CSP_META)).toBe(true);
+  const doc = new DOMParser().parseFromString(wrapped, "text/html");
+  expect(doc.head.firstElementChild?.outerHTML).toBe(SANDBOX_CSP_META);
+  expect(doc.body.querySelector("p")?.textContent).toBe("preview");
+  if (source.includes("<title>")) expect(doc.title).toBe("Widget");
+});

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 
 	"errors"
 
@@ -47,6 +48,10 @@ type WriterRange struct {
 	Order int   `json:"order"`
 }
 type LiveSave struct {
+	Proofs []struct {
+		Token      string
+		AcceptedAt int64
+	} `json:"proofs"`
 	Epoch        uuid.UUID     `json:"epoch"`
 	Revision     int32         `json:"revision"`
 	Content      string        `json:"content"`
@@ -68,9 +73,45 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 				return DocDetail{}, ErrValidation{Field: "contributors", Message: "invalid contributor"}
 			}
 		}
-		if actor != in.Contributors[len(in.Contributors)-1] {
-			return DocDetail{}, ErrValidation{Field: "contributors", Message: "save identity must match the last writer"}
+		actor = in.Contributors[len(in.Contributors)-1]
+	}
+	end := 0
+	for _, r := range in.Writers {
+		if !validRange(in.Content, r.Start, r.End, end) || !slices.Contains(in.Contributors, r.Actor) {
+			return DocDetail{}, ErrValidation{Field: "writers", Message: "invalid writer range"}
 		}
+		end = r.End
+	}
+	// Neutralization changes label widths. Translate the two ordered streams
+	// of endpoints into the offsets of the actual saved Markdown.
+	if normalized, compact := neutralDocContent(in.Content); normalized != in.Content {
+		var labels [][2]int
+		scanMentions(in.Content, func(start, end int) { labels = append(labels, [2]int{start, end}) })
+		idx, shift := 0, 0
+		translate := func(pos int) int {
+			for idx < len(labels) && labels[idx][1] <= pos {
+				width := labels[idx][1] - labels[idx][0]
+				replacement := 3
+				if compact {
+					replacement = min(3, width)
+				}
+				shift += replacement - width
+				idx++
+			}
+			if idx < len(labels) && labels[idx][0] < pos {
+				return labels[idx][0] + shift
+			}
+			return pos + shift
+		}
+		mapped := make([]WriterRange, 0, len(in.Writers))
+		for _, r := range in.Writers {
+			r.Start = translate(r.Start)
+			r.End = translate(r.End)
+			if r.End > r.Start {
+				mapped = append(mapped, r)
+			}
+		}
+		in.Writers = mapped
 	}
 	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
 }

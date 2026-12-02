@@ -106,11 +106,6 @@ INSERT INTO doc_revisions (
 )
 RETURNING *;
 
--- name: ListDocRevisions :many
-SELECT * FROM doc_revisions
-WHERE workspace_id = @workspace_id AND doc_id = @doc_id
-ORDER BY revision DESC;
-
 -- name: ListDocHistoryGroups :many
 SELECT r.* FROM doc_revisions r
 WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id
@@ -184,8 +179,28 @@ UPDATE doc_revisions SET contributors = @contributors, block_authors = @block_au
     source = @source, group_revision = @group_revision, group_started_at = @group_started_at
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision;
 
--- name: DocsNeedingHistoryBackfill :many
-SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id;
+-- name: CountPendingHistoryDocs :one
+SELECT count(DISTINCT (workspace_id, doc_id)) FROM doc_revisions WHERE block_authors IS NULL;
+
+-- name: NextPendingHistoryDoc :one
+SELECT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id, revision LIMIT 1;
+
+-- name: DocHistoryPending :one
+SELECT EXISTS (SELECT FROM doc_revisions WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND block_authors IS NULL);
+
+-- name: DocHistoryBatch :many
+SELECT r.* FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id
+ AND r.revision >= (SELECT min(p.revision) FROM doc_revisions p WHERE p.workspace_id = @workspace_id AND p.doc_id = @doc_id AND p.block_authors IS NULL)
+ORDER BY r.revision LIMIT 128;
+
+-- name: PreviousRetainedRevision :one
+SELECT * FROM doc_revisions WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision < @revision
+ORDER BY revision DESC LIMIT 1;
+
+-- name: WriteDocHistoryBatch :exec
+UPDATE doc_revisions r SET block_authors = batch.authors, group_revision = r.revision, group_started_at = NULL
+FROM jsonb_to_recordset(@metadata::jsonb) batch(revision integer, authors jsonb)
+WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id AND r.revision = batch.revision AND r.block_authors IS NULL;
 
 -- name: PruneDocIntermediateRevisions :exec
 DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_revision > 0 AND r.revision > r.group_revision

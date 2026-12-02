@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
 	"baton/server/internal/storage"
@@ -372,5 +373,152 @@ func TestAttachmentMaintenanceFindsWorkWithoutWorkspaceRow(t *testing.T) {
 	rows, err := q.ListAttachmentFileDeletions(t.Context(), db.ListAttachmentFileDeletionsParams{WorkspaceID: wsID, BatchSize: 10})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("queued files after drain: %v, %v", rows, err)
+	}
+}
+
+func TestDownloadableAttachmentRequiresReadableDocument(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	files, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachments := service.NewAttachmentService(f.pool, f.q, files, statusClock, slog.Default())
+	a, err := attachments.Upload(ctx, f.ws, f.actor, "diagram.txt", strings.NewReader("diagram"), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	body := "![Diagram](/api/attachments/" + a.ID.String() + ")"
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Private", ProjectID: &project.ID, Content: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("plain text")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := createWorkspaceUser(t, f.q, "attachment-reader@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+	check := func(user uuid.UUID, allowed bool) {
+		t.Helper()
+		_, err := f.q.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{ID: a.ID, UserID: user})
+		if allowed && err != nil || !allowed && !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("download eligibility: expected allowed=%v, err=%v", allowed, err)
+		}
+	}
+	check(reader, false)
+	check(f.owner, true)
+	outsider := service.Actor{Type: service.ActorMember, ID: reader}
+	readerCtx := service.WithViewer(service.WithMemberActor(t.Context(), reader), reader, service.RoleMember)
+	if copy, err := docs.Create(readerCtx, f.ws, outsider, service.CreateDocInput{Title: "Copy", Content: body}); err != nil || copy.Content != body {
+		t.Fatal("cannot save literal attachment reference", copy, err)
+	}
+	check(reader, false)
+	issue := f.createRunIssue(t, "backlog")
+	deliverables := service.NewIssueDeliverableService(f.pool, f.q, files, statusClock)
+	input := service.UpsertIssueDeliverableInput{Title: "Diagram", AttachmentID: &a.ID}
+	if _, err := deliverables.Upsert(readerCtx, f.ws, issue.Identifier, outsider, input); err == nil {
+		t.Fatal("unreadable attachment accepted as deliverable")
+	}
+	delivery, err := deliverables.Upsert(ctx, f.ws, issue.Identifier, f.actor, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reader, true)
+	if _, err := f.pool.Exec(ctx, "update issues set project_id=$1 where workspace_id=$2 and id=$3", project.ID, f.ws, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(reader, false)
+	if _, err := deliverables.OpenDownload(readerCtx, &f.ws, reader, delivery.ID, nil); !errors.Is(err, service.ErrIssueDeliverableNotFound) {
+		t.Fatal("private deliverable attachment download eligibility", err)
+	}
+	recipients, err := f.issues.ConnectedReaders(ctx, f.ws, issue.ID, []uuid.UUID{reader, f.owner})
+	if err != nil || len(recipients) != 1 || recipients[0] != f.owner {
+		t.Fatal("unexpected private issue event recipients", recipients, err)
+	}
+	if _, err = docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Public", Content: body}); err != nil {
+		t.Fatal(err)
+	}
+	check(reader, true)
+}
+
+func TestDocumentAttachmentLifetime(t *testing.T) {
+	for _, path := range []string{"explicit", "cleanup", "last reference"} {
+		t.Run(path, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx := service.WithMemberActor(t.Context(), f.owner)
+			files, err := storage.NewLocal(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			attachments := service.NewAttachmentService(f.pool, f.q, files, statusClock, slog.Default())
+			a, err := attachments.Upload(ctx, f.ws, f.actor, "image", strings.NewReader("image"), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+			body := "![diagram](/api/attachments/" + a.ID.String() + ")"
+			d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Diagram", Content: body, ProjectID: &project.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new("plain")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch path {
+			case "explicit":
+				if err := attachments.Delete(ctx, f.ws, a.ID, f.actor, "owner"); !errors.Is(err, service.ErrAttachmentForbidden) {
+					t.Errorf("history attachment delete returned %v", err)
+				}
+			case "cleanup":
+				issue := f.createRunIssue(t, "backlog")
+				if _, err = f.pool.Exec(ctx, "update attachments set issue_id=$1,bound_at=now() where id=$2", issue.ID, a.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err = pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error { return attachments.OnIssueDeleted(ctx, tx, f.ws, issue.ID) }); err != nil {
+					t.Fatal(err)
+				}
+				row, err := f.q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: f.ws, ID: a.ID})
+				if err != nil || row.IssueID.Valid {
+					t.Fatalf("retained attachment after task cleanup: err=%v issue bound=%t", err, row.IssueID.Valid)
+				}
+			case "last reference":
+				reader := createWorkspaceUser(t, f.q, "reader@example.test")
+				testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+				if err = docs.Delete(ctx, f.ws, d.ID, f.actor); err != nil {
+					t.Fatal(err)
+				}
+				_, file, err := attachments.OpenDownload(ctx, reader, a.ID)
+				if file != nil {
+					file.Close()
+				}
+				if !errors.Is(err, service.ErrAttachmentNotFound) {
+					t.Errorf("last reference removal widened access: %v", err)
+				}
+				return
+			}
+			if err = attachments.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{TargetRevision: 1, ExpectedRevision: d.Revision})
+			if err != nil || restored.Content != body {
+				t.Fatal(restored, err)
+			}
+			_, file, err := attachments.OpenDownload(ctx, f.owner, a.ID)
+			if err != nil {
+				t.Fatal("restored image", err)
+			}
+			defer file.Close()
+		})
 	}
 }

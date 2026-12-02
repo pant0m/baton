@@ -1,0 +1,44 @@
+[
+  {
+    "name": "empty",
+    "unit": "",
+    "repeat": 1,
+    "valid": true
+  },
+  {
+    "name": "unicode",
+    "unit": "8J+Zgg==",
+    "repeat": 1,
+    "valid": true
+  },
+  {
+    "name": "limit",
+    "unit": "8J+Zgg==",
+    "repeat": 524288,
+    "valid": true
+  },
+  {
+    "name": "oversize",
+    "unit": "eA==",
+    "repeat": 2097153,
+    "valid": false
+  },
+  {
+    "name": "nul",
+    "unit": "YQBi",
+    "repeat": 1,
+    "valid": false
+  },
+  {
+    "name": "invalid UTF-8",
+    "unit": "wyg=",
+    "repeat": 1,
+    "valid": false
+  },
+  {
+    "name": "surrogate",
+    "unit": "7aCA",
+    "repeat": 1,
+    "valid": false
+  }
+]

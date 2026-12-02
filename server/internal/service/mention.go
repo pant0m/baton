@@ -1,16 +1,12 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 
 	"github.com/google/uuid"
-
-	db "baton/server/pkg/db/generated"
 )
 
 type Mention struct {
@@ -48,32 +44,58 @@ func ParseMentions(body string) []Mention {
 // NeutralDocMentions removes stored titles from real document references. The
 // UI resolves the stable reference with the current reader's credentials.
 func NeutralDocMentions(body string) string {
+	s, _ := neutralDocContent(body)
+	return s
+}
+
+func neutralDocContent(body string) (string, bool) {
 	if !strings.Contains(body, "](mention://doc/") {
-		return body
+		return body, false
 	}
-	var out strings.Builder
-	from := 0
-	scanMentions(body, func(start, end int) {
-		if body[start:end] == "doc" {
-			return
+	replace := func(compact bool) string {
+		var out strings.Builder
+		from := 0
+		scanMentions(body, func(start, end int) {
+			label := "doc"
+			if compact {
+				label = label[:min(len(label), end-start)]
+			}
+			if body[start:end] == label {
+				return
+			}
+			out.WriteString(body[from:start])
+			out.WriteString(label)
+			from = end
+		})
+		if from == 0 {
+			return body
 		}
-		out.WriteString(body[from:start])
-		out.WriteString("doc")
-		from = end
-	})
-	if from == 0 {
-		return body
+		out.WriteString(body[from:])
+		return out.String()
 	}
-	out.WriteString(body[from:])
-	return out.String()
+	result := replace(false)
+	if len(body) <= maxDocContentSize && len(result) > maxDocContentSize {
+		return replace(true), true
+	}
+	return result, false
 }
 
 func scanMentions(body string, docLabel func(int, int)) []Mention {
 	mentions := make([]Mention, 0)
+	seen := make(map[Mention]bool)
+	walkMentions(body, docLabel, func(m Mention, _ string) {
+		if !seen[m] {
+			mentions = append(mentions, m)
+			seen[m] = true
+		}
+	})
+	return mentions
+}
+
+func walkMentions(body string, docLabel func(int, int), visit func(Mention, string)) {
 	if !strings.Contains(body, "mention://") {
-		return mentions
+		return
 	}
-	seen := make(map[Mention]struct{})
 	var fence, fenceDepth int
 	var marker byte
 	commentDepth := -1
@@ -122,14 +144,14 @@ func scanMentions(body string, docLabel func(int, int)) []Mention {
 			}
 			paragraph = next
 		case indent <= 3 && strings.HasPrefix(block, "<!--"), listComment:
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen, paragraph, docLabel)
+			scanMentionParagraph(body[paragraph:start], paragraph, docLabel, visit)
 			if !strings.Contains(block, "-->") {
 				commentDepth, commentIndent = depth, itemIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			block == "":
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen, paragraph, docLabel)
+			scanMentionParagraph(body[paragraph:start], paragraph, docLabel, visit)
 			fence, fenceDepth, marker = run, lineFenceDepth, char
 			paragraph = next
 		default:
@@ -139,7 +161,7 @@ func scanMentions(body string, docLabel func(int, int)) []Mention {
 		}
 		start = next
 	}
-	return scanMentionParagraph(body[paragraph:], mentions, seen, paragraph, docLabel)
+	scanMentionParagraph(body[paragraph:], paragraph, docLabel, visit)
 }
 
 func mentionLineEnd(body string, start int) (int, int) {
@@ -265,7 +287,7 @@ func mentionFence(line string) (marker byte, run int, tail string) {
 	return marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}, offset int, docLabel func(int, int)) []Mention {
+func scanMentionParagraph(body string, offset int, docLabel func(int, int), visit func(Mention, string)) {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -325,7 +347,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		case '[':
 			if !escaped {
 				label = !imageOpener
-				labelStart = i + 1
+				labelStart = i
 			}
 		case '\r', '\n':
 			label = false
@@ -335,13 +357,11 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 			}
 			if label {
 				if mention, ok := inlineMention(body[i+1:]); ok {
+					end := i + 1 + len("(mention://") + len(mention.Type) + 1 + 36 + 1
 					if mention.Type == "doc" && docLabel != nil {
-						docLabel(offset+labelStart, offset+i)
+						docLabel(offset+labelStart+1, offset+i)
 					}
-					if _, found := seen[mention]; !found {
-						seen[mention] = struct{}{}
-						mentions = append(mentions, mention)
-					}
+					visit(mention, body[labelStart:end])
 				}
 			}
 			label = false
@@ -349,7 +369,6 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		imageOpener = !escaped && body[i] == '!'
 		escaped = !escaped && body[i] == '\\'
 	}
-	return mentions
 }
 
 func inlineMention(suffix string) (Mention, bool) {
@@ -391,112 +410,4 @@ func parseCommentMentions(body string) ([]Mention, []byte, error) {
 		return nil, nil, fmt.Errorf("encode comment mentions: %w", err)
 	}
 	return mentions, payload, nil
-}
-
-func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention) error {
-	return validateMentionTargets(ctx, q, wsID, mentions, stored, true)
-}
-
-func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention, checkRouting bool) error {
-	if err := validateDocMentions(ctx, q, wsID, mentions); err != nil {
-		return err
-	}
-	existing := make(map[Mention]struct{}, len(stored))
-	for _, mention := range stored {
-		existing[mention] = struct{}{}
-	}
-	var members, issues, projects, workflows, squads, agents []uuid.UUID
-	for _, mention := range mentions {
-		if _, ok := existing[mention]; ok {
-			continue
-		}
-		switch mention.Type {
-		case ActorMember:
-			members = append(members, mention.ID)
-		case "issue":
-			issues = append(issues, mention.ID)
-		case "project":
-			projects = append(projects, mention.ID)
-		case "workflow":
-			workflows = append(workflows, mention.ID)
-		case ActorAgent:
-			agents = append(agents, mention.ID)
-		case ActorSquad:
-			squads = append(squads, mention.ID)
-		}
-	}
-	invalid := ErrValidation{Field: "body", Message: "mentions must refer to valid targets in this workspace"}
-	if len(members) > 0 {
-		exists, err := q.AllCommentMentionMembersExist(ctx, db.AllCommentMentionMembersExistParams{WorkspaceID: wsID, Ids: members})
-		if err != nil {
-			return fmt.Errorf("validate comment member mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(issues) > 0 {
-		exists, err := q.AllCommentMentionIssuesExist(ctx, db.AllCommentMentionIssuesExistParams{WorkspaceID: wsID, Ids: issues})
-		if err != nil {
-			return fmt.Errorf("validate comment issue mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(projects) > 0 {
-		exists, err := q.AllCommentMentionProjectsExist(ctx, db.AllCommentMentionProjectsExistParams{WorkspaceID: wsID, Ids: projects})
-		if err != nil {
-			return fmt.Errorf("validate comment project mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(workflows) > 0 {
-		exists, err := q.AllCommentMentionWorkflowsExist(ctx, db.AllCommentMentionWorkflowsExistParams{WorkspaceID: wsID, Ids: workflows})
-		if err != nil {
-			return fmt.Errorf("validate comment workflow mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if checkRouting && len(squads)+len(agents) > 0 {
-		locked, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: squads})
-		if err != nil {
-			return err
-		}
-		if len(locked) != len(squads) {
-			return invalid
-		}
-		for _, squad := range locked {
-			agents = append(agents, squad.LeaderAgentID)
-		}
-		active, err := lockCollaborationAgents(ctx, q, wsID, agents, false)
-		if err != nil {
-			return err
-		}
-		for _, id := range agents {
-			if active[id].ID == uuid.Nil {
-				return invalid
-			}
-		}
-	}
-	return nil
-}
-
-func validateDocMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, mentions []Mention) error {
-	for _, m := range mentions {
-		if m.Type != "doc" {
-			continue
-		}
-		if _, err := visibleDoc(ctx, q, ws, m.ID, false); err != nil {
-			if errors.Is(err, ErrDocNotFound) {
-				return ErrValidation{Field: "body", Message: "document mention must refer to a visible workspace document"}
-			}
-			return err
-		}
-	}
-	return nil
 }

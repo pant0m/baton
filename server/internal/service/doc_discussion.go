@@ -65,18 +65,30 @@ type discussionTurn struct {
 	run     db.Run
 }
 
+func discussionQuote(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n", "\u0085", "\n", "\v", "\n", "\f", "\n").Replace(NeutralDocMentions(text))
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		runes := []rune(line)
+		if len(runes) > 2048 {
+			lines[i] = string(runes[:2048]) + "… [line truncated at 2048 characters; read the full text with baton doc comment list]"
+		}
+	}
+	return "> " + strings.Join(lines, "\n> ")
+}
+
 func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root, comment db.DocComment, ids []uuid.UUID, now time.Time) ([]discussionTurn, []uuid.UUID, error) {
 	author, err := runAuthorName(ctx, q, doc.WorkspaceID, comment.AuthorType, comment.AuthorID)
 	if err != nil {
 		return nil, nil, err
 	}
-	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nQuoted passage (may have changed): %s\nNew comment from %s: %s\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.", doc.Title, doc.ID, doc.Revision, NeutralDocMentions(root.AnchorQuote), author, NeutralDocMentions(comment.Body), doc.ID, doc.ID, root.ID)
+	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.\n\nQuoted passage (may have changed):\n%s\n\n[%q (member) | new comment]\n%s", doc.Title, doc.ID, doc.Revision, doc.ID, doc.ID, root.ID, discussionQuote(root.AnchorQuote), author, discussionQuote(comment.Body))
 	var turns []discussionTurn
 	var unavailable []uuid.UUID
 	for _, id := range ids {
 		ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: doc.WorkspaceID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, ErrValidation{Field: "body", Message: "agent must belong to this workspace"}
+			continue
 		}
 		if err != nil {
 			return nil, nil, err
@@ -128,7 +140,7 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 }
 
 func notifyDocThread(ctx context.Context, q *db.Queries, c db.DocComment) ([]db.InboxItem, error) {
-	return q.NotifyDocThread(ctx, db.NotifyDocThreadParams{WorkspaceID: c.WorkspaceID, DocID: c.DocID, CommentID: c.ID, RootID: threadRoot(c), Mentions: memberMentions(ParseMentions(c.Body))})
+	return q.NotifyDocThread(ctx, db.NotifyDocThreadParams{WorkspaceID: c.WorkspaceID, DocID: c.DocID, CommentID: c.ID, RootID: threadRoot(c), Mentions: memberMentions(discussionMentions(c.Body))})
 }
 
 func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run db.Run, text, outcome string, now time.Time) (db.DocComment, []db.InboxItem, error) {

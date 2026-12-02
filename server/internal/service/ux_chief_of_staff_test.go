@@ -155,7 +155,7 @@ func TestSixKindMentionsParsingAndValidation(t *testing.T) {
 		t.Fatalf("Create comment with 6-kind mentions failed: %v", err)
 	}
 
-	// Cross-workspace or missing project/workflow mention fails validation
+	// An unavailable target does not prevent a comment from being saved.
 	wsSvc := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	otherWSRow, err := wsSvc.Create(ctx, f.owner, service.CreateWorkspaceInput{Name: "Other", Slug: "other-mentions"})
 	if err != nil {
@@ -176,10 +176,9 @@ func TestSixKindMentionsParsingAndValidation(t *testing.T) {
 		fmt.Sprintf("[CrossWF](mention://workflow/%s)", otherWF),
 		fmt.Sprintf("[MissingWF](mention://workflow/%s)", uuid.New()),
 	} {
-		_, err := f.comments.Create(ctx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{Body: badBody})
-		var vErr service.ErrValidation
-		if !errors.As(err, &vErr) {
-			t.Errorf("comment %q err = %v, want ErrValidation", badBody, err)
+		saved, err := f.comments.Create(ctx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{Body: badBody})
+		if err != nil || saved.Body != badBody {
+			t.Errorf("save unavailable target %q: %v", badBody, err)
 		}
 	}
 }

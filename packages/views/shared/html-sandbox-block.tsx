@@ -28,19 +28,9 @@ function stripUnsafeHeadDirectives(rawHtml: string): string {
 export function buildSandboxedHtmlDoc(rawHtml: string): string {
   const cleaned = stripUnsafeHeadDirectives(rawHtml);
 
-  if (/<head\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.test(cleaned)) {
-    return cleaned.replace(
-      /<head\b(?:[^>"']|"[^"]*"|'[^']*')*>/i,
-      headTag => `${headTag}\n${SANDBOX_CSP_META}\n<meta charset="utf-8">`,
-    );
-  }
-
-  if (/<html\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.test(cleaned)) {
-    return cleaned.replace(
-      /<html\b(?:[^>"']|"[^"]*"|'[^']*')*>/i,
-      htmlTag => `${htmlTag}\n<head>\n${SANDBOX_CSP_META}\n<meta charset="utf-8">\n</head>`,
-    );
-  }
+  // The HTML parser merges subsequent html/body attributes and consumes head
+  // content normally. Only fragment presentation depends on the source.
+  const fullDocument = /<(?:html|head)\b/i.test(cleaned);
 
   return [
     "<!DOCTYPE html>",
@@ -48,10 +38,12 @@ export function buildSandboxedHtmlDoc(rawHtml: string): string {
     "<head>",
     SANDBOX_CSP_META,
     '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    "<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#111827;background:#ffffff}</style>",
-    "</head>",
-    "<body>",
+    ...(fullDocument ? [] : [
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      "<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#111827;background:#ffffff}</style>",
+      "</head>",
+      "<body>",
+    ]),
     cleaned,
     "</body>",
     "</html>",
