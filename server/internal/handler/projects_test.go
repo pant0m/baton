@@ -734,7 +734,7 @@ func TestPrivateProjectDeleteRequiresVisibilityAcknowledgement(t *testing.T) {
 			Code    string
 			Details struct{ Tasks, Docs int }
 		}
-		if err := json.Unmarshal(fields["error"], &conflict); err != nil || conflict.Code != "project_visibility_ack_required" || conflict.Details.Tasks != 1 || conflict.Details.Docs != 1 {
+		if err := json.Unmarshal(fields["error"], &conflict); err != nil || !strings.Contains(body,"Update the app") || conflict.Code != "project_visibility_ack_required" || conflict.Details.Tasks != 1 || conflict.Details.Docs != 1 {
 			t.Fatal(body, err)
 		}
 	}

@@ -256,6 +256,10 @@ func (p realtimePublisher) publishWire(event service.Event) {
 		return
 	}
 	wire := realtime.Event{Type: event.Type, WorkspaceID: event.WorkspaceID, Payload: payload, UserID: event.UserID}
+	// Released clients refetch the list on a document change with no ID.
+	if event.Type == service.EventDocAccessChanged {
+		wire.Type = service.EventDocChanged
+	}
 	if event.Actor.Type != "" {
 		wire.Actor = &realtime.Actor{Type: event.Actor.Type, ID: event.Actor.ID}
 	}

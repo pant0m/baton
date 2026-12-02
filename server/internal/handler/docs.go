@@ -87,7 +87,12 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		if code == "doc_edit_failed" {
 			message = "Read the document again and quote more context before retrying."
 		}
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": code, "message": message, "reason": revConflict.Reason}, "reason": revConflict.Reason, "current_doc": revConflict.CurrentDoc})
+		fields := map[string]string{"code": code, "message": message, "reason": revConflict.Reason}
+		if code == "doc_merge_conflict" {
+			fields["kind"] = code
+			fields["code"] = "revision_conflict"
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": fields, "reason": revConflict.Reason, "current_doc": revConflict.CurrentDoc})
 		return
 	}
 	if writeCollaborationError(w, err) {

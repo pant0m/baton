@@ -122,6 +122,7 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 	var conflictPayload struct {
 		Error struct {
 			Code    string `json:"code"`
+			Kind    string `json:"kind"`
 			Message string `json:"message"`
 		} `json:"error"`
 		CurrentDoc struct {
@@ -133,7 +134,7 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 	if err := json.Unmarshal([]byte(conflictBody), &conflictPayload); err != nil {
 		t.Fatalf("decode 409 revision_conflict: %v (%s)", err, conflictBody)
 	}
-	if conflictPayload.Error.Code != "doc_merge_conflict" || conflictPayload.CurrentDoc.ID != parentID || conflictPayload.CurrentDoc.Revision != 2 {
+	if conflictPayload.Error.Code != "revision_conflict" || conflictPayload.Error.Kind != "doc_merge_conflict" || conflictPayload.CurrentDoc.ID != parentID || conflictPayload.CurrentDoc.Revision != 2 {
 		t.Fatalf("unexpected 409 conflict payload: %+v", conflictPayload)
 	}
 
@@ -422,4 +423,17 @@ func TestV100Phase2DeliverablesHTTPDownloadVersionsAndReviewFreeze(t *testing.T)
 
 	delFrozenResp, delFrozenBody := collaborationRequest(t, f.projectFixture, "DELETE", "/api/issues/"+issueIdent+"/deliverables/"+delivID, "")
 	assertStatusError(t, delFrozenResp, delFrozenBody, 409, "deliverable_frozen", "")
+}
+
+func TestReleasedClientRefetchesAfterDocumentAccessLoss(t *testing.T) {
+	f := newProjectFixture(t)
+	project, _ := f.create(t, `{"name":"Private","visibility":"private"}`)
+	d := collaborationFields(t, f, "POST", "/api/docs", `{"title":"Shared"}`, 201)
+	reader, _ := f.member(t, f.ws, "released@example.test", "member")
+	socket := openRealtime(t, reader)
+	collaborationFields(t, f, "PATCH", "/api/docs/"+fieldID(t, d["id"]), fmt.Sprintf(`{"expected_revision":1,"project_id":%q}`, project[1:]), 200)
+	events := expectRealtime(t, socket, f.ws, service.EventDocChanged)
+	if string(events[0].Payload) != "{}" {
+		t.Fatalf("access event exposed payload %s", events[0].Payload)
+	}
 }
