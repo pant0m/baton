@@ -214,6 +214,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 
 	if sq := bundle.Squad; sq != nil {
 		writeSquadSection(&prompt, sq, bundle.Run.TriggerKind)
+		if worktree != nil && worktree.integration && sq.Role == "leader" && bundle.TaskRelationships != nil && (!bundle.TaskRelationships.SquadAssigned || bundle.TaskRelationships.Responsible) {
+			prompt.WriteString(protocol.TaskIntegrationLeaderBrief)
+		}
 	}
 
 	if len(bundle.JoinedChildren) > 0 {
@@ -334,9 +337,17 @@ func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
 			listed++
 		}
 		if listed < len(wt.replayConflicts) {
-			fmt.Fprintf(prompt, "- ...and %d more (run `git status` to inspect all)\n", len(wt.replayConflicts)-listed)
+			if wt.integration && wt.container {
+				fmt.Fprintf(prompt, "- ...and %d more\n", len(wt.replayConflicts)-listed)
+			} else {
+				fmt.Fprintf(prompt, "- ...and %d more (run `git status` to inspect all)\n", len(wt.replayConflicts)-listed)
+			}
 		}
-		prompt.WriteString("Resolve every unmerged file first (`git status` / `git add`), then finish the task. If any file remains unmerged when the run ends, the branch will not be delivered.\n")
+		if wt.integration && wt.container {
+			prompt.WriteString("Edit the conflicted files and remove conflict markers before finishing.\n")
+		} else {
+			prompt.WriteString("Resolve every unmerged file first (`git status` / `git add`), then finish the task. If any file remains unmerged when the run ends, the branch will not be delivered.\n")
+		}
 	}
 	if wt.branch != "" && wt.baseCommit != "" {
 		prompt.WriteString("\n## Task Branch & Delivery Rules\n")
@@ -344,6 +355,27 @@ func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
 			fmt.Fprintf(prompt, "You are working in an isolated git worktree on the task branch `%s`, starting from commit `%s`. Every run on this issue uses this branch, so commits made earlier by you or by your teammates are already in this worktree.\n", wt.branch, wt.baseCommit)
 		} else {
 			fmt.Fprintf(prompt, "You are working in an isolated git worktree on branch `%s` starting from commit `%s`.\n", wt.branch, wt.baseCommit)
+		}
+		if wt.integration {
+			prompt.WriteString("Baton integrates eligible finished sub-issues and prerequisites at run start. Do not repeat these merges.\n")
+			for _, s := range wt.sources {
+				fmt.Fprintf(prompt, "- %s %s: %s", s.kind, s.issue.Identifier, s.status)
+				if s.branch != "" {
+					fmt.Fprintf(prompt, " (%s)", s.branch)
+				}
+				if s.status == "pending" && !wt.container {
+					fmt.Fprintf(prompt, "; after resolving the current conflict you may run `git merge --no-ff %s` for this verified revision", s.tip)
+				}
+				prompt.WriteByte('\n')
+			}
+			for _, path := range wt.mergeConflicts {
+				fmt.Fprintf(prompt, "- Conflicted file: %q\n", path)
+			}
+			if wt.container {
+				prompt.WriteString("Do not run Git commands in this container. Edit the files, remove conflict markers and clean up temporary files. Baton stages resolved files and completes the merge. Pending sources remain for the next eligible run.\n")
+				return
+			}
+			prompt.WriteString("Resolve conflicts in the files. You may stage and commit the resolution, then merge only the pending revisions listed above.\n")
 		}
 		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.baseCommit, wt.baseCommit)
 		if wt.commitsAllLeftovers() {

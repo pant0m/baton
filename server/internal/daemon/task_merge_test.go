@@ -1,0 +1,191 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
+)
+
+func newRelated(key string) protocol.RelatedIssue {
+	return protocol.RelatedIssue{ID: uuid.New(), Identifier: key}
+}
+func (f *taskRepoFixture) source(t *testing.T, key, path, content string) protocol.RelatedIssue {
+	t.Helper()
+	i := newRelated(key)
+	f.selectIssue(i, &protocol.TaskRelationships{})
+	w, release := f.prepare(t)
+	defer release()
+	writeTestFile(t, filepath.Join(w.workDir, path), content)
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return i
+}
+func mergePrompt(w *localWorktreeSession) string {
+	var b strings.Builder
+	writeWorktreeSections(&b, w)
+	return b.String()
+}
+
+func TestFinishedSourceWaitsForDelivery(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		t.Run(map[bool]string{true: "timeout", false: "released"}[timeout], func(t *testing.T) {
+			f := newTaskRepo(t)
+			child := newRelated("BAT-8")
+			f.selectIssue(child, nil)
+			w, release := f.prepare(t)
+			defer release()
+			parent := newRelated("BAT-7")
+			f.selectIssue(parent, &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+			f.b.Run.ID = uuid.New()
+			if timeout {
+				f.cfg.sourceWaitTimeout = 80 * time.Millisecond
+			}
+			waiting := make(chan struct{}, 1)
+			ctx := withDirectoryWait(t.Context(), f.b.Run.ID, func(active bool, _ uuid.UUID) {
+				if active {
+					select {
+					case waiting <- struct{}{}:
+					default:
+					}
+				}
+			})
+			type result struct {
+				w       *workspace
+				release func()
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() { p, r, e := prepareWorkspace(ctx, f.cfg, &f.locks, f.b); done <- result{p, r, e} }()
+			select {
+			case <-waiting:
+			case <-done:
+				t.Fatal("parent started before child delivery")
+			case <-time.After(3 * time.Second):
+				t.Fatal("no source wait")
+			}
+			if !timeout {
+				writeTestFile(t, filepath.Join(w.workDir, "last"), "late")
+				if _, err := w.finalize(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				release()
+			}
+			p := <-done
+			if p.err != nil {
+				t.Fatal(p.err)
+			}
+			defer p.release()
+			if timeout {
+				if got := mergePrompt(p.w.localWorktree); !strings.Contains(got, "BAT-8") || !strings.Contains(got, "still finishing") {
+					t.Fatalf("prompt: %s", got)
+				}
+			} else if got := f.git(t, p.w.Name(), "show", "HEAD:last"); got != "late" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestTaskMergeConflictSequenceAndFallback(t *testing.T) {
+	for _, resolve := range []bool{false, true} {
+		t.Run(map[bool]string{true: "edited", false: "markers"}[resolve], func(t *testing.T) {
+			f := newTaskRepo(t)
+			first := f.source(t, "BAT-1", "first", "first")
+			second := f.source(t, "BAT-2", "initial", "second\n")
+			third := f.source(t, "BAT-3", "third", "third")
+			parent := f.source(t, "BAT-7", "initial", "parent\n")
+			f.selectIssue(parent, &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{first, second, third}})
+			f.b.Project.Resources[0].Mode = "docker_worktree"
+			w, release := f.prepare(t)
+			defer release()
+			if f.git(t, w.workDir, "rev-parse", "HEAD^2") != f.git(t, f.repo, "rev-parse", "baton/bat-1") || f.git(t, w.workDir, "rev-parse", "MERGE_HEAD") != f.git(t, f.repo, "rev-parse", "baton/bat-2") {
+				t.Fatal("unexpected merge order")
+			}
+			prompt := mergePrompt(w)
+			for _, word := range []string{"BAT-1", "BAT-2", "initial", "BAT-3", "Do not run Git"} {
+				if !strings.Contains(prompt, word) {
+					t.Fatal(prompt)
+				}
+			}
+			if strings.Contains(prompt, "git merge") {
+				t.Fatal(prompt)
+			}
+			data, err := os.ReadFile(filepath.Join(w.workDir, "initial"))
+			if err != nil || !strings.Contains(string(data), "<<<<<<<") {
+				t.Fatalf("conflict: %s %v", data, err)
+			}
+			if resolve {
+				writeTestFile(t, filepath.Join(w.workDir, "initial"), "resolved\n")
+				writeTestFile(t, filepath.Join(w.workDir, "extra"), "agent work")
+			}
+			out, err := w.finalize(t.Context())
+			if resolve {
+				if err != nil || !slices.Equal(out.UnmergedSources, []string{"BAT-3"}) {
+					t.Fatalf("outcome: %+v, %v", out, err)
+				}
+				f.git(t, f.repo, "merge-base", "--is-ancestor", "baton/bat-2", w.branch)
+				f.git(t, f.repo, "show", w.branch+":extra")
+			} else if err == nil || out.FailureCode != "worktree_unresolved_conflict" || out.PreservedPath != w.worktreePath {
+				t.Fatalf("outcome: %+v, %v", out, err)
+			}
+		})
+	}
+}
+
+func TestTaskMergeSquadPrerequisitesAndIdempotence(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-1", "child", "child")
+	prereq := f.source(t, "BAT-2", "prereq", "prereq")
+	parent := newRelated("BAT-7")
+	r := &protocol.TaskRelationships{SquadAssigned: true, FinishedChildren: []protocol.RelatedIssue{child}, FinishedPrerequisites: []protocol.RelatedIssue{prereq}}
+	f.selectIssue(parent, r)
+	w, release := f.prepare(t)
+	if _, err := os.Stat(filepath.Join(w.workDir, "child")); !os.IsNotExist(err) {
+		t.Fatalf("nonleader got child: %v", err)
+	}
+	f.git(t, w.workDir, "show", "HEAD:prereq")
+	writeTestFile(t, filepath.Join(w.workDir, "member"), "member")
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	r.Responsible = true
+	w, release = f.prepare(t)
+	f.git(t, w.workDir, "show", "HEAD:child")
+	f.git(t, w.workDir, "show", "HEAD:member")
+	tip := f.git(t, w.workDir, "rev-parse", "HEAD")
+	if tip == w.baseCommit {
+		t.Fatal("diff starts after merge")
+	}
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	w, release = f.prepare(t)
+	defer release()
+	if got := f.git(t, w.workDir, "rev-parse", "HEAD"); got != tip {
+		t.Fatalf("repeated merge: %s", got)
+	}
+}
+
+func TestTaskMergeMissingSource(t *testing.T) {
+	f := newTaskRepo(t)
+	f.b.TaskRelationships = &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{newRelated("BAT-99")}}
+	w, release := f.prepare(t)
+	defer release()
+	if got := mergePrompt(w); !strings.Contains(got, "BAT-99") || !strings.Contains(got, "missing") {
+		t.Fatal(got)
+	}
+	out, err := w.finalize(t.Context())
+	if err != nil || !slices.Equal(out.UnmergedSources, []string{"BAT-99"}) {
+		t.Fatalf("%+v %v", out, err)
+	}
+}

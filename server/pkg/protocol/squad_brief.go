@@ -6,6 +6,9 @@ import (
 	"unicode"
 )
 
+// TaskIntegrationLeaderBrief applies to writable local task worktrees with issue relationships.
+const TaskIntegrationLeaderBrief = "Baton merges finished sub-issues for you at the start of your run. Review the integrated work and any exceptions in Task Branch & Delivery Rules. Do not organize separate integration branches or repeat completed merges.\n"
+
 // FormatSquadBrief renders the exact Markdown squad collaboration section injected
 // into an agent's run prompt. Both daemon prompt building and the server's
 // "What members receive" preview endpoint call this function so previews are

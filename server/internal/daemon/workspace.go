@@ -21,6 +21,7 @@ import (
 )
 
 type WorkspaceConfig struct {
+	sourceWaitTimeout              time.Duration
 	DataDir, BrowseRoot, MachineID string
 	AllowFileGitURLs               bool
 }
@@ -286,6 +287,7 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		strategy := "local_worktree"
 		if res.Mode == "docker_worktree" {
 			strategy = "docker_worktree"
+			session.container = true
 		}
 		resCopy := res
 		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, resource: &resCopy, strategy: strategy}

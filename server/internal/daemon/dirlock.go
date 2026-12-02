@@ -99,6 +99,10 @@ func (l *DirLocks) TryAcquireWorktree(path string) (func(), bool) {
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
 
+	return l.tryAcquireKeys(keys)
+}
+
+func (l *DirLocks) tryAcquireKeys(keys []string) (func(), bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.queues == nil {
@@ -222,5 +226,8 @@ func (l *DirLocks) acquire(ctx context.Context, key string) (func(), error) {
 		}
 	}
 	release()
+	if reported != nil {
+		wait.report(false, uuid.Nil)
+	}
 	return nil, ctx.Err()
 }

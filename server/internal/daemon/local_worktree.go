@@ -84,6 +84,12 @@ func (p localBranchPlan) altName(runID string) string {
 // localWorktreeSession manages a single isolated git worktree created for a
 // local_directory project resource configured with mode="worktree".
 type localWorktreeSession struct {
+	integration       bool
+	container         bool
+	sources           []taskSource
+	markerless        map[string]conflictFile
+	mergeConflicts    []string
+	agentStart        string
 	parentStarted     bool
 	readOnly          bool
 	releaseTaskLock   func()
@@ -112,11 +118,12 @@ type localWorktreeSession struct {
 }
 
 type localWorktreeOutcome struct {
-	Branch        string
-	AutoCommitted bool
-	LeftoverRef   string
-	PreservedPath string
-	FailureCode   string
+	UnmergedSources []string
+	Branch          string
+	AutoCommitted   bool
+	LeftoverRef     string
+	PreservedPath   string
+	FailureCode     string
 }
 
 type deliveryRepairPlan struct {
@@ -223,6 +230,7 @@ func prepareLocalWorktreeSession(
 	}
 	taskModel := bundle != nil && bundle.BranchModel == protocol.BranchModelTask
 	readOnly := taskModel && bundle.Run.TriggerKind == "squad_parallel"
+	var sources []taskSource
 	var releaseTaskLock func()
 	if taskModel {
 		commonDir, err := runGitSource("rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -234,6 +242,10 @@ func prepareLocalWorktreeSession(
 			return nil, err
 		}
 		if !readOnly {
+			sources, err = snapshotTaskSources(ctx, cfg, locks, gitRoot, commonKey, bundle)
+			if err != nil {
+				return nil, err
+			}
 			releaseTaskLock, err = locks.acquire(ctx, taskLockKey(commonKey, bundle.Run.IssueID.String()))
 			if err != nil {
 				return nil, err
@@ -395,6 +407,12 @@ func prepareLocalWorktreeSession(
 		return nil, &PreparationError{"invalid_path", "configured subdirectory does not exist in prepared worktree"}
 	}
 
+	wt.integration = taskModel && bundle.TaskRelationships != nil
+	wt.sources = sources
+	if err := wt.mergeTaskSources(ctx); err != nil {
+		cleanupEnvOnErr = false
+		return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("integrate task sources: %v (worktree preserved at %s)", err, wt.worktreePath)}
+	}
 	wt.releaseTaskLock = releaseTaskLock
 	releaseTaskLock = nil
 	cleanupEnvOnErr = false
@@ -411,7 +429,7 @@ func (w *localWorktreeSession) discard(ctx context.Context) {
 	}
 	defer unlock()
 	_ = removeLocalWorktreeDir(ctx, w.cfg, w.gitRoot, w.worktreePath)
-	if w.createdBranch {
+	if w.createdBranch && len(w.sources) == 0 {
 		dropBranchAndRefs(ctx, w.cfg, w.gitRoot, w.branch)
 	}
 	_ = os.RemoveAll(w.runEnvDir)
@@ -441,6 +459,16 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 		return outcome, fmt.Errorf("refusing to deliver branch %s: %w (worktree preserved at %s)", w.branch, w.aborted, w.worktreePath)
 	}
 
+	if w.integration {
+		err := w.finishTaskMerge(ctx)
+		outcome.UnmergedSources = w.outstandingSources(ctx)
+		if err != nil {
+			outcome.Branch = ""
+			outcome.PreservedPath = w.worktreePath
+			outcome.FailureCode = "worktree_unresolved_conflict"
+			return outcome, fmt.Errorf("finish merge: %w (worktree preserved at %s)", err, w.worktreePath)
+		}
+	}
 	unmerged, unmergedErr := listUnmergedPaths(ctx, w.cfg, w.worktreePath)
 	if unmergedErr != nil || len(unmerged) > 0 {
 		outcome.Branch = ""
@@ -570,7 +598,7 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 	if w != nil && w.readOnly {
 		return nil
 	}
-	if w == nil || w.aborted != nil || !w.tracksState || w.baseCommit == "" {
+	if w == nil || w.aborted != nil || !w.tracksState || w.deliveryBase() == "" {
 		return nil
 	}
 	if unmerged, err := listUnmergedPaths(ctx, w.cfg, w.worktreePath); err != nil || len(unmerged) > 0 {
@@ -584,13 +612,13 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 	if err != nil {
 		dirty = true
 	}
-	if !dirty && tip == w.baseCommit {
+	if !dirty && tip == w.deliveryBase() {
 		return nil
 	}
 	// Do not offer repair if the agent reset backwards onto an ancestor of baseCommit;
 	// doing so could turn a discarded baseline into a revert of the user's edits.
-	if tip != w.baseCommit {
-		if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", tip, w.baseCommit); err == nil {
+	if tip != w.deliveryBase() {
+		if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", tip, w.deliveryBase()); err == nil {
 			return nil
 		}
 	}
@@ -601,7 +629,7 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 		}
 		return &deliveryRepairPlan{
 			Branch:     w.branch,
-			BaseCommit: w.baseCommit,
+			BaseCommit: w.deliveryBase(),
 			Tip:        tip,
 			Reason:     fmt.Sprintf("uncommitted changes exist while HEAD is not attached to branch %s", w.branch),
 		}
@@ -612,7 +640,7 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 		}
 		plan := &deliveryRepairPlan{
 			Branch:        w.branch,
-			BaseCommit:    w.baseCommit,
+			BaseCommit:    w.deliveryBase(),
 			Tip:           tip,
 			Reason:        verifyErr.Error(),
 			CommittedOnly: committedOnly,
@@ -630,10 +658,10 @@ func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepai
 }
 
 func (w *localWorktreeSession) agentCommitted(ctx context.Context, head string) bool {
-	if w.commitsAllLeftovers() || w.baseCommit == "" || head == "" || head == w.baseCommit {
+	if w.commitsAllLeftovers() || w.deliveryBase() == "" || head == "" || head == w.deliveryBase() {
 		return false
 	}
-	_, err := localGit(w.cfg).Combined(ctx, w.worktreePath, "merge-base", "--is-ancestor", head, w.baseCommit)
+	_, err := localGit(w.cfg).Combined(ctx, w.worktreePath, "merge-base", "--is-ancestor", head, w.deliveryBase())
 	var exitErr *exec.ExitError
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1
 }
@@ -652,17 +680,17 @@ func (w *localWorktreeSession) verifyDeliveryPoint(ctx context.Context, tip stri
 	if branchTip != tip {
 		return fmt.Errorf("worktree HEAD is %s while branch %s points at %s", shortSHA(tip), w.branch, shortSHA(branchTip))
 	}
-	if w.baseCommit == "" {
+	if w.deliveryBase() == "" {
 		return fmt.Errorf("branch %s has no baseline commit", w.branch)
 	}
-	if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", w.baseCommit, tip); err != nil {
-		return fmt.Errorf("delivered commit %s no longer contains starting commit %s", shortSHA(tip), shortSHA(w.baseCommit))
+	if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", w.deliveryBase(), tip); err != nil {
+		return fmt.Errorf("delivered commit %s no longer contains starting commit %s", shortSHA(tip), shortSHA(w.deliveryBase()))
 	}
 	return nil
 }
 
 func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip string, committedOnly bool) bool {
-	mergeBase, err := localGit(w.cfg).Output(ctx, w.gitRoot, "merge-base", tip, w.baseCommit)
+	mergeBase, err := localGit(w.cfg).Output(ctx, w.gitRoot, "merge-base", tip, w.deliveryBase())
 	if err != nil || mergeBase == "" {
 		return true
 	}
@@ -674,7 +702,7 @@ func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip st
 		}
 		candidateTree = staged
 	}
-	rawDiff, err := localGit(w.cfg).Raw(ctx, w.gitRoot, "diff", "--name-only", "-z", mergeBase, w.baseCommit)
+	rawDiff, err := localGit(w.cfg).Raw(ctx, w.gitRoot, "diff", "--name-only", "-z", mergeBase, w.deliveryBase())
 	if err != nil {
 		return true
 	}
@@ -692,7 +720,7 @@ func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip st
 		if relPath == "" {
 			continue
 		}
-		baseMode := gitTreeEntryMode(ctx, w.cfg, w.gitRoot, w.baseCommit, relPath)
+		baseMode := gitTreeEntryMode(ctx, w.cfg, w.gitRoot, w.deliveryBase(), relPath)
 		candMode := gitTreeEntryMode(ctx, w.cfg, w.gitRoot, candidateTree, relPath)
 		if baseMode == "" || candMode != baseMode {
 			return true
@@ -700,7 +728,7 @@ func (w *localWorktreeSession) repairWouldRevertBase(ctx context.Context, tip st
 		if baseMode != "100644" && baseMode != "100755" {
 			return true
 		}
-		baseBlob, ok := gitReadBlob(ctx, w.cfg, w.gitRoot, w.baseCommit, relPath)
+		baseBlob, ok := gitReadBlob(ctx, w.cfg, w.gitRoot, w.deliveryBase(), relPath)
 		if !ok {
 			return true
 		}
