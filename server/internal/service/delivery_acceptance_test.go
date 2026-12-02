@@ -28,8 +28,12 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	agent := service.Actor{Type: "agent", ID: f.agent}
 	reviewer := createWorkspaceUser(t, f.q, "delivery-owner@example.test")
 	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, "member")
+	creator := createWorkspaceUser(t, f.q, "delivery-creator@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, creator, "member")
 	owner := pgconv.UUID(reviewer)
-	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{OwnerID: &owner, Title: new("Delivery"), Assignee: &agent, SetAssignee: true})
+	issue, err := f.issues.Create(service.WithMemberActor(ctx, creator), f.ws, service.Actor{Type: "member", ID: creator}, service.IssueInput{
+		OwnerID: &owner, Title: new("Delivery"), Assignee: &agent, SetAssignee: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +87,7 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if err := ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
 		t.Fatal(err)
 	}
-	queue, err := f.issues.MyReviews(ctx, f.ws, f.owner)
+	queue, err := f.issues.MyReviews(service.WithMemberActor(ctx, creator), f.ws, creator)
 	if err != nil || len(queue) != 1 || queue[0].ID != rounds[0].ID {
 		t.Fatalf("replacement queue = %v, %v", queue, err)
 	}
