@@ -38,6 +38,13 @@ const directory = process.env.BATON_COLLAB_STATE_DIR || ".baton-collab";
 const maxMarkdownBytes = 2 << 20;
 const maxStateBytes = 8 << 20;
 const maxCheckpointBytes = 32 << 20;
+function checkRejectedHead(log: Journal, snapshot: Snapshot) {
+  if (
+    log.limitHead?.epoch === snapshot.epoch &&
+    log.limitHead.revision === snapshot.revision
+  )
+    reject("document_limit", 4429);
+}
 function readJournal(path: string): Journal {
   if (statSync(path).size > maxCheckpointBytes) reject("document_limit", 4429);
   return JSON.parse(readFileSync(path, "utf8"));
@@ -155,6 +162,21 @@ export class Live {
     await this.sequence;
     for (const release of this.savedAdmissions) release();
     this.savedAdmissions.clear();
+    const recoverJournal = (
+      log: Journal,
+      path: string,
+      base: string,
+      current: string,
+      draft: string,
+    ) => {
+      const content = recover(base, current, draft);
+      if (Buffer.byteLength(content) > maxMarkdownBytes) {
+        log.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
+        this.writeCheckpoint(JSON.stringify(log), path);
+        reject("document_limit", 4429);
+      }
+      return content;
+    };
     if (existsSync(this.path))
       pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
   }
@@ -186,11 +208,7 @@ export class Live {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (existsSync(this.path)) {
       const log = readJournal(this.path);
-      if (
-        log.limitHead?.epoch === snapshot.epoch &&
-        log.limitHead.revision === snapshot.revision
-      )
-        reject("document_limit", 4429);
+      checkRejectedHead(log, snapshot);
       let base = log.base;
       if (snapshot.state) {
         // If an acknowledgement was lost, the database may already include
@@ -208,13 +226,10 @@ export class Live {
         this.version = Math.max(this.version, order);
         if (node) this.writers.set(node, { actor, order });
       }
-      const recovered = recover(base, snapshot.content, markdown(doc));
-      if (Buffer.byteLength(recovered) > maxMarkdownBytes) {
-        log.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
-        this.writeCheckpoint(JSON.stringify(log));
-        reject("document_limit", 4429);
-      }
-      patch(doc, recovered);
+      patch(
+        doc,
+        recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
+      );
       this.needsSnapshot = true;
     } else if (snapshot.state) {
       Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
@@ -235,12 +250,19 @@ export class Live {
       const oldPath = join(directory, file);
       if (oldPath === this.path) continue;
       const log = readJournal(oldPath);
+      checkRejectedHead(log, snapshot);
       const old = new Y.Doc();
       Y.applyUpdate(old, Buffer.from(log.state, "base64"));
       const draft = markdown(old);
       const oldBlocks = parts(old);
       old.destroy();
-      const merged = recover(log.base, markdown(doc), draft);
+      const merged = recoverJournal(
+        log,
+        oldPath,
+        log.base,
+        markdown(doc),
+        draft,
+      );
       patch(doc, merged);
       const blocks = parts(doc);
       const aligned = new Map(
@@ -387,13 +409,13 @@ export class Live {
   private checkpoint() {
     this.writeCheckpoint(JSON.stringify(this.image()));
   }
-  private writeCheckpoint(serialized: string) {
+  private writeCheckpoint(serialized: string, path = this.path) {
     if (Buffer.byteLength(serialized) > maxCheckpointBytes)
       reject("document_limit", 4429);
-    writeFileSync(this.path + ".new", serialized, {
+    writeFileSync(path + ".new", serialized, {
       mode: 0o600,
     });
-    renameSync(this.path + ".new", this.path);
+    renameSync(path + ".new", path);
   }
   private async reconcile() {
     const head: { epoch: string; revision: number } = await (
