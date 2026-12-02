@@ -20,6 +20,14 @@ type CollabSnapshot struct {
 }
 
 func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (CollabSnapshot, error) {
+	return s.collabSnapshot(ctx, ws, id, false)
+}
+
+func (s *DocService) CollabRecoverSnapshot(ctx context.Context, ws, id uuid.UUID) (CollabSnapshot, error) {
+	return s.collabSnapshot(ctx, ws, id, true)
+}
+
+func (s *DocService) collabSnapshot(ctx context.Context, ws, id uuid.UUID, allowArchived bool) (CollabSnapshot, error) {
 	var snapshot CollabSnapshot
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -27,7 +35,7 @@ func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (Coll
 		if err != nil {
 			return err
 		}
-		if d.ArchivedAt.Valid {
+		if d.ArchivedAt.Valid && !allowArchived {
 			return ErrDocNotFound
 		}
 		if err = q.InitDocCollab(ctx, db.InitDocCollabParams{WorkspaceID: ws, DocID: id}); err != nil {

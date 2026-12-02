@@ -1198,6 +1198,57 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     drop(a);
     expect((await apiCall("GET", "/api/docs/" + id)).revision).toBe(1);
   });
+  test("archiving preserves acknowledged live edits and refuses new connections while archived", async () => {
+    const id = await create("hello"),
+      preTicket = await ticket(id),
+      a = await connect(id);
+    let closeReason = "";
+    a.on("close", ({ event }: onCloseParameters) => {
+      closeReason = event.reason;
+    });
+    text(a, 0).insert(0, "acknowledged ");
+    await eventually(() => a.unsyncedChanges === 0);
+
+    await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: 1,
+      archived: true,
+    });
+    await eventually(() => closeReason === "rejected");
+    drop(a);
+
+    expect((await ticket(id)).enabled).toBe(false);
+    let preRefused = "";
+    const attempt = new HocuspocusProvider({
+      url: api!.replace("http", "ws") + "/api/collab",
+      name: id + "/" + preTicket.epoch,
+      token: preTicket.ticket,
+      onAuthenticationFailed: ({ reason }) => {
+        preRefused = reason;
+      },
+      onClose: ({ event }) => {
+        preRefused ||= event.reason;
+      },
+    });
+    clients.add(attempt);
+    await eventually(() => Boolean(preRefused));
+    expect(preRefused).toBe("rejected");
+    expect(attempt.synced).toBe(false);
+    drop(attempt);
+
+    // Give unload a moment, then unarchive and check whether acknowledged text survived.
+    await delay(300);
+    const archivedDoc = await apiCall("GET", "/api/docs/" + id);
+    const unarchived = await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: archivedDoc.revision,
+      archived: false,
+    });
+    expect(unarchived.content).toBe("acknowledged hello");
+    expect(
+      await apiCall("GET", "/api/docs/" + id + "/recovered-drafts"),
+    ).toEqual([]);
+    const reopened = await connect(id);
+    expect(markdown(reopened.document)).toBe("acknowledged hello");
+  });
   test("removed member loses presence and access", async () => {
     const id = await create(),
       owner = await connect(id);

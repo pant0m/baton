@@ -262,7 +262,11 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "load", "recover":
-		s, err := h.docs.CollabSnapshot(ctx, ws, id)
+		load := h.docs.CollabSnapshot
+		if action == "recover" {
+			load = h.docs.CollabRecoverSnapshot
+		}
+		s, err := load(ctx, ws, id)
 		if err != nil {
 			h.writeDocError(w, "load collaborative document", err)
 			return
@@ -274,7 +278,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 			h.writeDocError(w, "check collaborative document", err)
 			return
 		}
-		if head.Archived {
+		if action == "check" && head.Archived {
 			h.writeDocError(w, "check live archive", service.ErrDocNotFound)
 			return
 		}
