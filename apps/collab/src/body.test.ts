@@ -31,3 +31,19 @@ test("an interior block keeps its CRDT identity across two disjoint insertions",
   expect(doc.getXmlFragment("body").get(2)).toBe(b);
   expect(doc.getXmlFragment("body").get(3)).toBe(c);
 });
+test("keeps both disputed spans in writer order when repeated blocks make alignment ambiguous", () => {
+  expect(
+    recover(
+      "todo\n\nother\n\ntodo\n\ntodo",
+      "Remote\n\nother\n\ntodo\n\ntodo",
+      "Local\n\nother\n\nOther edit\n\ntodo",
+    ),
+  ).toBe("Remote\n\nother\n\ntodo\n\nLocal\n\nother\n\nOther edit\n\ntodo");
+});
+test("shares unchanged context in a near-limit repeated document on conflict", () => {
+  const prefix = "context\n\n".repeat(120000);
+  expect(
+    recover(prefix + "old", prefix + "direct", prefix + "live") ===
+      prefix + "direct\n\nlive",
+  ).toBe(true);
+});

@@ -141,6 +141,24 @@
       "INTRO\n| H |\n| --- |\n| a |",
       "intro\n| H |\n| --- |\n| b |",
       "INTRO\n| H |\n| --- |\n| b |"
+    ],
+    [
+      "todo\n\nother\n\ntodo\n\ntodo",
+      "Remote\n\nother\n\ntodo\n\ntodo",
+      "Local\n\nother\n\nOther edit\n\ntodo",
+      null
+    ],
+    [
+      "Pending\n\nPending\n\nPending",
+      "A\n\nPending\n\nPending",
+      "Pending\n\nB\n\nPending",
+      "A\n\nB\n\nPending"
+    ],
+    [
+      "x\n\nx\n\ny",
+      "x\n\ny",
+      "X\n\nx\n\ny",
+      null
     ]
   ]
 }
