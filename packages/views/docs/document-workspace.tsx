@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  adoptDocDetail,
   getDocAncestors,
   parseDocRevisionConflict,
   paths,
@@ -50,6 +52,7 @@ export default function DocumentWorkspace({
 }) {
   const api = useApi();
   const ws = useWorkspace();
+  const cache = useQueryClient();
   const desktop = useDesktopState(useDesktopBridge());
   const shareOrigin = desktop?.serverUrl || globalThis.location?.origin || "";
   const user = useAuth().me.user;
@@ -66,16 +69,19 @@ export default function DocumentWorkspace({
         async (base, draft) => {
           if (!draft.title.trim()) throw new Error(t("docTitleRequired"));
           try {
-            return await update.mutateAsync({
-              id: doc.id,
-              input: {
+            const saved = await api.updateDoc(
+              doc.id,
+              {
                 expectedRevision: base.revision,
                 ...(draft.title !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
                 content: draft.content,
               },
-            });
+              { workspaceId: ws.id },
+            );
+            adoptDocDetail(cache, ws.id, saved);
+            return saved;
           } catch (err) {
             const conflict = parseDocRevisionConflict(err);
             if (conflict)
@@ -293,7 +299,7 @@ export default function DocumentWorkspace({
               </Button>
             </Callout>
           )}
-          {update.isError && session.status === "saved" && (
+          {update.isError && update.variables?.input.archived !== undefined && (
             <Callout role="alert" tone="warning">
               {errorMessage(update.error)}
             </Callout>
@@ -345,7 +351,24 @@ export default function DocumentWorkspace({
           )}
         </article>
         {panel && (
-          <div className={tab === "outline" ? "hidden xl:block" : "min-w-0"}>
+          <div
+            className={
+              tab === "outline"
+                ? "hidden xl:block"
+                : "fixed inset-y-0 right-0 z-30 w-72 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:static xl:w-auto xl:border-0 xl:p-0 xl:shadow-none"
+            }
+          >
+            {tab !== "outline" && (
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setTab("outline")}
+                >
+                  {t("close")}
+                </Button>
+              </div>
+            )}
             <DocInspectorPane
               doc={updated}
               activeContent={info.text}

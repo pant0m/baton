@@ -90,8 +90,10 @@ test("rich previews, workspace chips, image paste and drop survive save and relo
     page,
     "```mermaid\ngraph TD\nA-->B\n```\n\n```html\n<html><body><h1>Preview</h1></body></html>\n```\n\nLast",
   );
-  await expect(body.locator("iframe[sandbox]")).toBeVisible();
-  await expect(body.locator("svg").first()).toBeVisible();
+  await expect(body.locator('iframe[sandbox="allow-scripts"]')).toBeVisible();
+  await expect(
+    body.locator('[data-rich-media="mermaid"] svg[role="img"]'),
+  ).toBeVisible();
   await body.getByText("Last", { exact: true }).click();
   await page.keyboard.press("End");
   const issueResponse = await write(page, "POST", "/api/issues", ws.id, {
@@ -150,13 +152,47 @@ test("rich previews, workspace chips, image paste and drop survive save and relo
     );
   }
   await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+  await body.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("/");
+  const chooser = page.waitForEvent("filechooser");
+  await page
+    .getByRole("option", { name: t("docBlockImage"), exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "third.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(body.locator('img[src*="/api/attachments/"]')).toHaveCount(3);
+  await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
   await page.reload();
-  await expect(body.locator('img[src*="/api/attachments/"]')).toHaveCount(2);
+  await expect(body.locator('img[src*="/api/attachments/"]')).toHaveCount(3);
   const detail = await page.request.get("/api/docs/" + doc.id, {
     headers: { "X-Workspace-ID": ws.id },
   });
-  expect((await detail.json()).content).toContain(
-    "mention://issue/" + issue.id,
+  const saved = (await detail.json()) as { content: string; revision: number };
+  expect(saved.content).toContain("mention://issue/" + issue.id);
+  const uploaded = new URL(
+    (await body
+      .locator('img[src*="/api/attachments/"]')
+      .first()
+      .getAttribute("src"))!,
+    page.url(),
+  ).pathname;
+  await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
+    expected_revision: saved.revision,
+    content: saved.content + "\n\n[Original](" + uploaded + ")",
+  });
+  await expect(body.getByRole("link", { name: "Original" })).toHaveAttribute(
+    "href",
+    uploaded + "?download=1",
   );
 });
 

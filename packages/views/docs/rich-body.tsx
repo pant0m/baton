@@ -226,13 +226,6 @@ export function RichBody(props: Props) {
           "aria-label": t("docContentLabel"),
           class: "min-h-64 outline-none",
         },
-        handleClick: (_view, _pos, event) => {
-          const thread = (event.target as Element)
-            .closest("[data-thread]")
-            ?.getAttribute("data-thread");
-          if (thread) latest.current.onThread(thread);
-          return false;
-        },
         handlePaste: (view, event) => {
           const files = Array.from(event.clipboardData?.files ?? []).filter(
             (f) => f.type.startsWith("image/"),
@@ -330,18 +323,6 @@ export function RichBody(props: Props) {
             return false;
           },
         },
-        markViews: {
-          link: (mark) => {
-            const a = document.createElement("a");
-            const href = String(mark.attrs.href);
-            if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href))
-              a.href = (api.baseUrl ?? "") + href.split("?")[0] + "?download=1";
-            else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
-            return { dom: a, contentDOM: a };
-          },
-        },
       },
       onTransaction: ({ transaction }) => {
         if (transaction.docChanged)
@@ -358,6 +339,18 @@ export function RichBody(props: Props) {
     });
     editor.current = ed;
     ed.view.setProps({
+      markViews: {
+        link: (mark) => {
+          const a = document.createElement("a");
+          const href = String(mark.attrs.href);
+          if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href))
+            a.href = (api.baseUrl ?? "") + href.split("?")[0] + "?download=1";
+          else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          return { dom: a, contentDOM: a };
+        },
+      },
       nodeViews: {
         ...ed.view.props.nodeViews,
         mention: (node) => {
@@ -482,6 +475,12 @@ export function RichBody(props: Props) {
     <div className="relative min-w-0">
       <div
         ref={host}
+        onClick={(event) => {
+          const thread = (event.target as Element)
+            .closest("[data-thread]")
+            ?.getAttribute("data-thread");
+          if (thread) props.onThread(thread);
+        }}
         className="wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />

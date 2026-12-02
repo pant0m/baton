@@ -195,12 +195,17 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     );
     await createDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
     await expect(createDialog).toBeHidden();
-    await expect(page.getByLabel(t("docTitleLabel"))).toHaveValue("Baton 1.0 系统架构白皮书");
+    await expect(page.getByLabel(t("docTitleLabel"), {exact:true})).toHaveValue("Baton 1.0 系统架构白皮书");
 
     // Verify right-hand Outline TOC rendered headings!
     const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
     await expect(inspector.getByRole("button", { name: /核心架构总览/u })).toBeVisible();
     await expect(inspector.getByRole("button", { name: /安全与隔离设计/u })).toBeVisible();
+
+    await page.setViewportSize({width:1050,height:940});
+    await expect(inspector).toBeHidden();
+    await page.setViewportSize({width:1440,height:940});
+    await expect(inspector).toBeVisible();
 
     // Edit doc to revision v2 AND verify optimistic-lock conflict banner when concurrent edit happens!
     const editor = page.getByLabel(t("docContentLabel"));
@@ -232,7 +237,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await subDialog.getByLabel(t("docContentLabel")).fill("# ACP 协议握手\n\n支持 stdio JSON-RPC 2.0 双向帧通信。");
     await subDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
     await expect(subDialog).toBeHidden();
-    await expect(page.getByLabel(t("docTitleLabel"))).toHaveValue("ACP 协议规范细则");
+    await expect(page.getByLabel(t("docTitleLabel"), {exact:true})).toHaveValue("ACP 协议规范细则");
     // Default placeholder icon string ("doc") must NOT leak into tree/header text!
     await expect(page.getByText(/^doc\s+ACP/u)).toHaveCount(0);
 
