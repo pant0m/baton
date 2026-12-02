@@ -112,7 +112,8 @@ test("a local git directory in worktree mode delivers the run's work on a task b
         return run?.status;
       }, { timeout: 30_000 }).toBe("completed");
       const branch = run?.branch_name ?? "";
-      expect(branch).toBe(`baton/worktree-builder/${issue.identifier.toLowerCase()}`);
+      // One branch per issue, shared by every agent that works on it.
+      expect(branch).toBe(`baton/${issue.identifier.toLowerCase()}`);
 
       await page.goto(`/${owner.slug}/runs/${run!.id}`);
       await expect(page.getByText(t("runCompleted"), { exact: true }).first()).toBeVisible();
