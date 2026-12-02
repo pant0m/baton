@@ -1,3 +1,7 @@
+-- name: CountProjectContents :one
+SELECT (SELECT count(*) FROM issues i WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id::uuid) AS tasks,
+       (SELECT count(*) FROM docs d WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id::uuid) AS docs;
+
 -- name: ListProjects :many
 SELECT p.id, p.workspace_id, p.name, p.icon, p.status, p.priority, p.visibility, p.lead_type, p.lead_id,
     p.start_date, p.target_date, p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,

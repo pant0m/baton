@@ -44,9 +44,36 @@ type Mention struct {
 // list can contain a mention that does not render as a link, and in these
 // cases it can also miss a mention that does.
 func ParseMentions(body string) []Mention {
+	return scanMentions(body, nil)
+}
+
+// NeutralDocMentions removes stored titles from real document references. The
+// UI resolves the stable reference with the current reader's credentials.
+func NeutralDocMentions(body string) string {
+	if !strings.Contains(body, "](mention://doc/") {
+		return body
+	}
+	var out strings.Builder
+	from := 0
+	scanMentions(body, func(start, end int) {
+		if body[start:end] == "doc" {
+			return
+		}
+		out.WriteString(body[from:start])
+		out.WriteString("doc")
+		from = end
+	})
+	if from == 0 {
+		return body
+	}
+	out.WriteString(body[from:])
+	return out.String()
+}
+
+func scanMentions(body string, docLabel func(int, int)) []Mention {
 	mentions := make([]Mention, 0)
 	seen := make(map[Mention]bool)
-	walkMentions(body, func(m Mention, _ string) {
+	walkMentions(body, docLabel, func(m Mention, _ string) {
 		if !seen[m] {
 			mentions = append(mentions, m)
 			seen[m] = true
@@ -55,7 +82,7 @@ func ParseMentions(body string) []Mention {
 	return mentions
 }
 
-func walkMentions(body string, visit func(Mention, string)) {
+func walkMentions(body string, docLabel func(int, int), visit func(Mention, string)) {
 	if !strings.Contains(body, "mention://") {
 		return
 	}
@@ -107,14 +134,14 @@ func walkMentions(body string, visit func(Mention, string)) {
 			}
 			paragraph = next
 		case indent <= 3 && strings.HasPrefix(block, "<!--"), listComment:
-			scanMentionParagraph(body[paragraph:start], visit)
+			scanMentionParagraph(body[paragraph:start], paragraph, docLabel, visit)
 			if !strings.Contains(block, "-->") {
 				commentDepth, commentIndent = depth, itemIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			block == "":
-			scanMentionParagraph(body[paragraph:start], visit)
+			scanMentionParagraph(body[paragraph:start], paragraph, docLabel, visit)
 			fence, fenceDepth, marker = run, lineFenceDepth, char
 			paragraph = next
 		default:
@@ -124,7 +151,7 @@ func walkMentions(body string, visit func(Mention, string)) {
 		}
 		start = next
 	}
-	scanMentionParagraph(body[paragraph:], visit)
+	scanMentionParagraph(body[paragraph:], paragraph, docLabel, visit)
 }
 
 func mentionLineEnd(body string, start int) (int, int) {
@@ -250,7 +277,7 @@ func mentionFence(line string) (marker byte, run int, tail string) {
 	return marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, visit func(Mention, string)) {
+func scanMentionParagraph(body string, offset int, docLabel func(int, int), visit func(Mention, string)) {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -321,6 +348,9 @@ func scanMentionParagraph(body string, visit func(Mention, string)) {
 			if label {
 				if mention, ok := inlineMention(body[i+1:]); ok {
 					end := i + 1 + len("(mention://") + len(mention.Type) + 1 + 36 + 1
+					if mention.Type == "doc" && docLabel != nil {
+						docLabel(offset+labelStart+1, offset+i)
+					}
 					visit(mention, body[labelStart:end])
 				}
 			}
@@ -487,10 +517,10 @@ func addedBodyMentions(stored, body string) []Mention {
 		return nil
 	}
 	counts := map[string]int{}
-	walkMentions(stored, func(_ Mention, raw string) { counts[raw]++ })
+	walkMentions(stored, nil, func(_ Mention, raw string) { counts[raw]++ })
 	var added []Mention
 	seen := map[Mention]bool{}
-	walkMentions(body, func(m Mention, raw string) {
+	walkMentions(body, nil, func(m Mention, raw string) {
 		if counts[raw] > 0 {
 			counts[raw]--
 			return

@@ -123,8 +123,9 @@ export function workItemEndpoints({ request }: RequestContext) {
     updateProject(id, input) {
       return request(() => projectPath(id), { method: "PATCH", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
     },
-    deleteProject(id) {
-      return request(() => projectPath(id), { method: "DELETE" });
+    deleteProject(id, acknowledgement) {
+      const query = acknowledgement ? `?acknowledge_public_tasks=${acknowledgement.tasks}&acknowledge_public_docs=${acknowledgement.docs}` : "";
+      return request(() => projectPath(id) + query, { method: "DELETE" });
     },
     previewProjectWorkflow(id, workflowId, scope = {}) {
       return request(() => `${projectPath(id)}/workflow-preview?workflow_id=${encodeURIComponent(workflowId ?? "")}`,

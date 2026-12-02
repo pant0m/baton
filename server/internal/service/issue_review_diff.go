@@ -156,7 +156,7 @@ func toReviewLineCommentView(row db.ReviewLineComment, authorName string) Review
 		LineNumber:    row.LineNumber,
 		EndLineNumber: endLine,
 		CodeSnippet:   row.CodeSnippet,
-		Body:          row.Body,
+		Body:          NeutralDocMentions(row.Body),
 		AuthorType:    row.AuthorType,
 		AuthorID:      row.AuthorID,
 		AuthorName:    authorName,
@@ -190,7 +190,7 @@ func (s *IssueService) CreateReviewLineComment(ctx context.Context, wsID uuid.UU
 	if !utf8.ValidString(in.CodeSnippet) || strings.ContainsRune(in.CodeSnippet, 0) || utf8.RuneCountInString(in.CodeSnippet) > 2000 {
 		return ReviewLineCommentView{}, ErrValidation{Field: "code_snippet", Message: "code_snippet must be valid UTF-8 of at most 2000 characters without NUL"}
 	}
-	body := strings.TrimSpace(in.Body)
+	body := NeutralDocMentions(strings.TrimSpace(in.Body))
 	if body == "" || !utf8.ValidString(body) || strings.ContainsRune(body, 0) || utf8.RuneCountInString(body) > 4000 {
 		return ReviewLineCommentView{}, ErrValidation{Field: "body", Message: "body must be 1 to 4000 characters without NUL"}
 	}

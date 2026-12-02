@@ -1,4 +1,6 @@
-ALTER TABLE chats ADD COLUMN doc_id uuid, ADD COLUMN doc_thread_id uuid;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
+
 WITH RECURSIVE threads AS (
  SELECT workspace_id,doc_id,id,id AS root FROM doc_comments WHERE parent_id IS NULL
  UNION ALL SELECT c.workspace_id,c.doc_id,c.id,t.root FROM doc_comments c JOIN threads t

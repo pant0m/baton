@@ -322,7 +322,7 @@ type resolvedDeliverableSource struct {
 	size         int64
 }
 
-func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID, attachmentID, docID *uuid.UUID, rawURL string) (resolvedDeliverableSource, error) {
+func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID, userID uuid.UUID, attachmentID, docID *uuid.UUID, rawURL string) (resolvedDeliverableSource, error) {
 	extURL, err := validateDeliverableExternalURL(rawURL)
 	if err != nil {
 		return resolvedDeliverableSource{}, err
@@ -349,8 +349,8 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID
 		if *attachmentID == uuid.Nil {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}
 		}
-		att, err := q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: wsID, ID: *attachmentID})
-		if errors.Is(err, pgx.ErrNoRows) || att.Size <= 0 {
+		att, err := readableAttachment(ctx, q, userID, *attachmentID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && att.WorkspaceID != wsID {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}
 		}
 		if err != nil {
@@ -491,7 +491,7 @@ func (s *IssueDeliverableService) Upsert(ctx context.Context, wsID uuid.UUID, is
 			return issueLookupError("lock issue for deliverable upsert", err)
 		}
 
-		src, err := resolveDeliverableSource(ctx, q, wsID, in.AttachmentID, in.DocID, in.ExternalURL)
+		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
 		if err != nil {
 			return err
 		}
@@ -650,7 +650,7 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 			return fmt.Errorf("load deliverable for version upload: %w", err)
 		}
 
-		src, err := resolveDeliverableSource(ctx, q, wsID, in.AttachmentID, in.DocID, in.ExternalURL)
+		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
 		if err != nil {
 			return err
 		}
@@ -823,11 +823,8 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 
 	switch {
 	case ver.AttachmentID.Valid:
-		att, err := s.queries.GetAttachment(ctx, db.GetAttachmentParams{
-			WorkspaceID: deliverable.WorkspaceID,
-			ID:          ver.AttachmentID.Bytes,
-		})
-		if errors.Is(err, pgx.ErrNoRows) || att.Size <= 0 {
+		att, err := readableAttachment(ctx, s.queries, userID, ver.AttachmentID.Bytes)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && att.WorkspaceID != deliverable.WorkspaceID {
 			return DeliverableDownload{}, ErrIssueDeliverableNotFound
 		}
 		if err != nil {
@@ -892,7 +889,7 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 			Filename:        filename,
 			ContentType:     "text/markdown; charset=utf-8",
 			CreatedAt:       ver.CreatedAt,
-			MarkdownContent: []byte(revRow.Content),
+			MarkdownContent: []byte(NeutralDocMentions(revRow.Content)),
 		}, nil
 
 	case ver.ExternalUrl != "":

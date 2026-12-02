@@ -169,7 +169,7 @@ func toRunInputResponse(row db.RunInput) runInputResponse {
 	return runInputResponse{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RunID: row.RunID, Kind: row.Kind,
 		SourceCommentID: pgconv.PtrUUID(row.SourceCommentID), SourceChatMessageID: pgconv.PtrUUID(row.SourceChatMessageID),
-		AuthorType: row.AuthorType, AuthorID: row.AuthorID, Body: row.Body, Status: row.Status, FailureReason: row.FailureReason,
+		AuthorType: row.AuthorType, AuthorID: row.AuthorID, Body: service.NeutralDocMentions(row.Body), Status: row.Status, FailureReason: row.FailureReason,
 		FallbackRunID: pgconv.PtrUUID(row.FallbackRunID), DeliveredAt: pgconv.PtrTimestamptz(row.DeliveredAt),
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}

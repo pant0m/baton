@@ -720,3 +720,26 @@ func TestProjectLeadChangeAuthorization(t *testing.T) {
 	}
 	member.create(t, `{"name":"Self-led","lead":`+replacement+`}`)
 }
+
+func TestPrivateProjectDeleteRequiresVisibilityAcknowledgement(t *testing.T) {
+	f := newProjectFixture(t)
+	path, _ := f.create(t, `{"name":"Private","visibility":"private"}`)
+	for _, endpoint := range []string{"docs", "issues"} {
+		collaborationFields(t, f, "POST", "/api/"+endpoint, fmt.Sprintf(`{"title":"Retained","project_id":%q}`, path[1:]), 201)
+	}
+	for _, query := range []string{"", "?acknowledge_public_tasks=0&acknowledge_public_docs=1"} {
+		resp, body := f.request(t, "DELETE", path+query, "")
+		fields := projectFields(t, resp, body, 409)
+		var conflict struct {
+			Code    string
+			Details struct{ Tasks, Docs int }
+		}
+		if err := json.Unmarshal(fields["error"], &conflict); err != nil || conflict.Code != "project_visibility_ack_required" || conflict.Details.Tasks != 1 || conflict.Details.Docs != 1 {
+			t.Fatal(body, err)
+		}
+	}
+	resp, body := f.request(t, "DELETE", path+"?acknowledge_public_tasks=1&acknowledge_public_docs=1", "")
+	if resp.StatusCode != 204 {
+		t.Fatal(resp.StatusCode, body)
+	}
+}

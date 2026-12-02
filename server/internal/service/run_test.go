@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
+	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -643,5 +644,31 @@ func TestClaimFiltersParentAndUsesAssignedSquadLeader(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRemoveMemberEndsDelegatedRun(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	member := createWorkspaceUser(t, f.q, "trigger@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, service.RoleMember)
+	issue := f.createRunIssue(t, "todo")
+	run := f.seedRun(t, issue.ID)
+	if _, err := f.pool.Exec(ctx, "UPDATE runs SET triggered_by_id=$1 WHERE id=$2", member, run); err != nil {
+		t.Fatal(err)
+	}
+	bundle := f.claimCollaborationRun(t)
+	if err := service.NewWorkspaceService(f.pool, f.q, statusClock).RemoveMember(ctx, f.ws, f.owner, member); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: f.ws, ID: run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "cancelled" || row.FailureMessage != "trigger_member_removed" {
+		t.Errorf("after member removal: status=%s reason=%q", row.Status, row.FailureMessage)
+	}
+	if _, err = f.runs.AuthenticateRunToken(ctx, bundle.RunToken); !errors.Is(err, service.ErrInvalidRunToken) {
+		t.Error("removed member still resolves as a run principal")
 	}
 }

@@ -115,6 +115,7 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 type realtimePublisher struct {
 	hub      *realtime.Hub
 	webhooks *service.WebhookService
+	docs     *service.DocService
 	issues   *service.IssueService
 	logger   *slog.Logger
 }
@@ -140,6 +141,34 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
 		}
 	}()
+	if event.Type == service.EventDocChanged || event.Type == service.EventDocCommentChanged {
+		var docID uuid.UUID
+		switch value := event.Value.(type) {
+		case uuid.UUID:
+			docID = value
+		case service.DocCommentChanged:
+			docID = value.DocID
+		default:
+			p.logger.Error("invalid document event", "type", event.Type)
+			return
+		}
+		connected := p.hub.ConnectedUserIDs(event.WorkspaceID)
+		if len(connected) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		readers, err := p.docs.ConnectedReaders(ctx, event.WorkspaceID, docID, connected)
+		if err != nil {
+			p.logger.Error("resolve realtime document readers", "error", err)
+			return
+		}
+		for _, reader := range readers {
+			event.UserID = &reader
+			p.publishWire(event)
+		}
+		return
+	}
 	if event.UserID == nil && (event.Type == service.EventIssueCreated || event.Type == service.EventIssueUpdated ||
 		event.Type == service.EventCommentCreated || event.Type == service.EventCommentUpdated) {
 		// Validate payload shape and JSON encoding once up front, even when no WebSocket clients are connected.
@@ -173,6 +202,18 @@ func (p realtimePublisher) Publish(event service.Event) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		var issueID uuid.UUID
+		switch value := event.Value.(type) {
+		case service.Issue:
+			issueID = value.ID
+		case service.Comment:
+			issueID = value.IssueID
+		}
+		recipients, err = p.issues.ConnectedReaders(ctx, event.WorkspaceID, issueID, recipients)
+		if err != nil {
+			p.logger.Error("resolve realtime issue readers", "error", err)
+			return
+		}
 		for _, recipientID := range recipients {
 			userEvent := event
 			switch val := event.Value.(type) {
@@ -205,6 +246,10 @@ func (p realtimePublisher) Publish(event service.Event) {
 		}
 		return
 	}
+	p.publishWire(event)
+}
+
+func (p realtimePublisher) publishWire(event service.Event) {
 	payload, err := realtimePayload(event)
 	if err != nil {
 		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
@@ -229,6 +274,9 @@ func (p realtimePublisher) Publish(event service.Event) {
 // panics on a mismatched Value: every assertion is checked and reported as an
 // error, so Publish logs and drops the event instead of recovering.
 func realtimePayload(event service.Event) (any, error) {
+	if (event.Type == service.EventDocChanged || event.Type == service.EventDocDeleted || event.Type == service.EventDocCommentChanged) && event.UserID == nil {
+		return nil, fmt.Errorf("document event %q missing reader", event.Type)
+	}
 	chatScoped, err := isChatRealtimeEvent(event)
 	if err != nil {
 		return nil, err
@@ -298,7 +346,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })
 	case service.EventIssuePositionsChanged:
 		return mapRealtimeValue(event, func(key string) map[string]string { return map[string]string{"status_key": key} })
-	case service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged:
+	case service.EventDocAccessChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged:
 		// These only tell clients to refetch; any Value is ignored.
 		return struct{}{}, nil
 	default:

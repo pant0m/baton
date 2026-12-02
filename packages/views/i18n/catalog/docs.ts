@@ -76,7 +76,7 @@ export const docMessages = {
   docCommentAgentUnavailable: "评论已保存。有智能体当前无法运行。",
   docSourceChat: "来自对话",
   docSourceDiscussion: "来自讨论",
-  docSourceIssue: "来自任务",
+  docSourceIssue: "来自任务运行",
   docGroupRange: "版本 {first}–{last}",
   docInboxMention: "文档中提到了你",
   docCommentBodyLabel: "批注内容",

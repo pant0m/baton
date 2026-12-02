@@ -138,6 +138,44 @@ func (q *Queries) ClearIssueSquadAssignee(ctx context.Context, arg ClearIssueSqu
 	return i, err
 }
 
+const connectedIssueReaders = `-- name: ConnectedIssueReaders :many
+SELECT m.user_id FROM members m
+JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = $1
+LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+WHERE m.workspace_id = $2 AND m.user_id = ANY($3::uuid[])
+  AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+    OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+    OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
+        AND pm.project_id = i.project_id AND pm.user_id = m.user_id))
+`
+
+type ConnectedIssueReadersParams struct {
+	IssueID     uuid.UUID   `json:"issue_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+func (q *Queries) ConnectedIssueReaders(ctx context.Context, arg ConnectedIssueReadersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, connectedIssueReaders, arg.IssueID, arg.WorkspaceID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countIssueChildren = `-- name: CountIssueChildren :one
 SELECT count(*) AS total, count(*) FILTER (WHERE s.category IN ('done', 'closed')) AS done
 FROM issues i

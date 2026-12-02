@@ -126,6 +126,10 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 
 // PersonalizeIssueForUser computes viewer-specific Subscribed and Unread flags for a single
 // recipient user so per-user WebSocket snapshots match GET /api/issues/{issue} byte-for-byte.
+func (s *IssueService) ConnectedReaders(ctx context.Context, ws, issue uuid.UUID, users []uuid.UUID) ([]uuid.UUID, error) {
+	return s.queries.ConnectedIssueReaders(ctx, db.ConnectedIssueReadersParams{WorkspaceID: ws, IssueID: issue, UserIds: users})
+}
+
 func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID uuid.UUID, row Issue) Issue {
 	out := row
 	if userID == uuid.Nil {

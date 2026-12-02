@@ -55,8 +55,9 @@ export function escapeMentionLabel(name: string): string {
 }
 
 export function formatMentionMarkdown(option: Pick<UnifiedMentionOption, "type" | "id" | "name" | "insertLabel">): string {
+  if (option.type === "doc") return `[doc](mention://doc/${option.id}) `;
   const label = escapeMentionLabel(option.insertLabel ?? option.name);
-  return `[${option.type === "doc" ? "" : "@"}${label}](mention://${option.type}/${option.id}) `;
+  return `[@${label}](mention://${option.type}/${option.id}) `;
 }
 
 export function detectComposerTrigger(

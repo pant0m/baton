@@ -88,6 +88,7 @@ export function runFailureKind(kind: string) {
 
 export function runFailureMessage(message: string) {
   switch (message) {
+    case "trigger_member_removed": return t("runTriggerMemberRemoved");
     case "run failed (transient error)": return t("runFailedTransient");
     case "run failed (permanent error)": return t("runFailedPermanent");
     case "run failed (runtime heartbeat expired)": return t("runFailedHeartbeat");

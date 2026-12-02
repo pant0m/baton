@@ -477,3 +477,8 @@ LEFT JOIN run_usage u ON u.workspace_id = r.workspace_id AND u.run_id = r.id
 WHERE r.workspace_id = @workspace_id AND r.id = ANY(@ids::uuid[])
 GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
 ORDER BY r.created_at ASC, r.id ASC;
+
+-- name: LockUnfinishedMemberRuns :many
+SELECT * FROM runs WHERE workspace_id = @workspace_id AND triggered_by_type='member'
+ AND triggered_by_id = @triggered_by_id AND status IN ('queued','claimed','running')
+ORDER BY id FOR UPDATE;

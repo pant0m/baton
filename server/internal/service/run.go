@@ -271,7 +271,7 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 			return fmt.Errorf("read pending steering inputs: %w", err)
 		}
 		for _, input := range pending {
-			out.PendingInputs = append(out.PendingInputs, protocol.PendingRunInput{ID: input.ID, Text: input.Body})
+			out.PendingInputs = append(out.PendingInputs, protocol.PendingRunInput{ID: input.ID, Text: NeutralDocMentions(input.Body)})
 		}
 		return nil
 	})

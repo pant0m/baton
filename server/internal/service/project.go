@@ -409,7 +409,16 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 	return project, nil
 }
 
-func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string) error {
+type ProjectContents struct {
+	Tasks int64 `json:"tasks"`
+	Docs  int64 `json:"docs"`
+}
+
+func (c ProjectContents) Error() string {
+	return fmt.Sprintf("Deleting this project will make %d tasks and %d documents visible to everyone in the workspace.", c.Tasks, c.Docs)
+}
+
+func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string, acknowledgement *ProjectContents) error {
 	ctx = WithMemberActor(ctx, actor)
 	var detachedIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -424,6 +433,16 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		}
 		if (row.CreatorType != ActorMember || row.CreatorID != actor) && !CanAdministerWorkspace(role) {
 			return ErrProjectDeleteForbidden
+		}
+		if row.Visibility == ProjectVisibilityPrivate {
+			counts, err := q.CountProjectContents(ctx, db.CountProjectContentsParams{WorkspaceID: wsID, ProjectID: id})
+			if err != nil {
+				return fmt.Errorf("count retained project contents: %w", err)
+			}
+			contents := ProjectContents{Tasks: counts.Tasks, Docs: counts.Docs}
+			if contents != (ProjectContents{}) && (acknowledgement == nil || *acknowledgement != contents) {
+				return contents
+			}
 		}
 		if row.WorkflowID.Valid {
 			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id), "")

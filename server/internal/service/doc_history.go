@@ -145,7 +145,7 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 	return authors, nil
 }
 
-func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, prev db.DocRevision, authors []BlockAuthor) error {
+func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, previous *db.DocRevision, authors []BlockAuthor) error {
 	var err error
 	blocks := docmerge.Blocks(r.Content)
 	if len(blocks) != len(authors) {
@@ -162,21 +162,30 @@ func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, 
 		return err
 	}
 	r.GroupRevision = r.Revision
-	r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
-	var prior, current []Actor
-	if prev.Contributors != nil {
-		if err := json.Unmarshal(prev.Contributors, &prior); err != nil {
-			return err
+	// A null start keeps pre-upgrade revisions out of subsequent save groups.
+	if previous != nil {
+		prev := *previous
+		r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
+		var prior, current []Actor
+		if prev.Contributors != nil {
+			if err := json.Unmarshal(prev.Contributors, &prior); err != nil {
+				return err
+			}
 		}
-	}
-	if r.Contributors != nil {
-		if err := json.Unmarshal(r.Contributors, &current); err != nil {
-			return err
+		if r.Contributors != nil {
+			if err := json.Unmarshal(r.Contributors, &current); err != nil {
+				return err
+			}
 		}
-	}
-	if len(prior) <= 1 && len(current) <= 1 && r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID && r.Summary == "" && prev.Summary == "" && !prev.RunID.Valid && !r.RunID.Valid && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
-		r.GroupRevision = prev.GroupRevision
-		r.GroupStartedAt = prev.GroupStartedAt
+		writer := Actor{Type: r.AuthorType, ID: r.AuthorID}
+		sameWriter := r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID &&
+			(len(prior) == 0 || len(prior) == 1 && prior[0] == writer) &&
+			(len(current) == 0 || len(current) == 1 && current[0] == writer)
+		standalone := r.Summary != "" || prev.Summary != "" || r.RunID.Valid || prev.RunID.Valid || r.Source != nil || prev.Source != nil
+		if sameWriter && !standalone && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
+			r.GroupRevision = prev.GroupRevision
+			r.GroupStartedAt = prev.GroupStartedAt
+		}
 	}
 	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, Contributors: r.Contributors, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
 }
@@ -278,7 +287,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 			}
 		}
 	}
-	if err = setRevisionMetadata(ctx, q, &r, prev, authors); err != nil {
+	if err = setRevisionMetadata(ctx, q, &r, &prev, authors); err != nil {
 		return DocDetail{}, err
 	}
 	if err = q.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: d.WorkspaceID, DocID: pgconv.UUID(d.ID), Cutoff: r.CreatedAt.Add(-24 * time.Hour)}); err != nil {
@@ -331,7 +340,7 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 							}
 						}
 					}
-					if err = setRevisionMetadata(ctx, qt, &r, prev, authors); err != nil {
+					if err = setRevisionMetadata(ctx, qt, &r, nil, authors); err != nil {
 						return err
 					}
 				}
@@ -347,8 +356,13 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-// A public document can be edited from a discussion on a private one.
-func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[uuid.UUID]bool) (DocRevision, error) {
+// A revision can refer to a task or discussion with a narrower audience.
+type revisionSourceKey struct {
+	kind string
+	id   uuid.UUID
+}
+
+func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[revisionSourceKey]bool) (DocRevision, error) {
 	out := toDocRevision(r)
 	if r.BlockAuthors != nil {
 		authors, err := revisionAuthors(r)
@@ -368,20 +382,40 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 	if err := json.Unmarshal(r.Source, &source); err != nil {
 		return DocRevision{}, err
 	}
-	if source.Kind != "discussion" {
+	if source.Kind != "discussion" && source.Kind != "issue" {
 		return out, nil
 	}
-	allowed, known := readable[source.ID]
-	if !known {
-		_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	key := revisionSourceKey{source.Kind, source.ID}
+	allowed, known := readable[key]
+	if !known && user != uuid.Nil {
+		var err error
+		switch source.Kind {
+		case "issue":
+			if _, ok := ViewerFromContext(ctx); !ok {
+				role := RoleMember
+				if run, ok := RunPrincipalFrom(ctx); ok {
+					role = run.TriggerUserRole
+				}
+				ctx = WithViewer(ctx, user, role)
+			}
+			_, err = LoadIssue(ctx, q, db.Workspace{ID: r.WorkspaceID}, source.ID.String())
+		case "discussion":
+			_, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrIssueNotFound) {
 			return DocRevision{}, err
 		}
 		allowed = err == nil
-		readable[source.ID] = allowed
+		readable[key] = allowed
 	}
 	if !allowed {
-		out.Source = json.RawMessage(`{"kind":"discussion"}`)
+		var err error
+		out.Source, err = json.Marshal(struct {
+			Kind string `json:"kind"`
+		}{source.Kind})
+		if err != nil {
+			return DocRevision{}, err
+		}
 		out.RunID = nil
 	}
 	return out, nil
@@ -396,6 +430,6 @@ func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision in
 		if err != nil {
 			return DocRevision{}, err
 		}
-		return visibleRevision(ctx, q, r, make(map[uuid.UUID]bool))
+		return visibleRevision(ctx, q, r, make(map[revisionSourceKey]bool))
 	})
 }

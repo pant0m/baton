@@ -212,7 +212,7 @@ func New(deps Deps) *Handler {
 	}
 	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
 	h.runs.MCP = h.mcp
-	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, issues: h.issues, logger: deps.Logger}
+	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, logger: deps.Logger}
 	h.weixin.SetPublisher(publisher)
 	h.weixin.SetEventLogger(deps.Logger)
 	h.imChannels.SetPublisher(publisher)
@@ -283,6 +283,7 @@ func New(deps Deps) *Handler {
 	h.inbox.SetEventLogger(deps.Logger)
 	h.vcsPRs.SetPublisher(publisher)
 	h.vcsPRs.SetEventLogger(deps.Logger)
+	h.workspaces.Runs = h.runs
 	h.workspaces.OnMemberRemoved = func(wsID, userID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)

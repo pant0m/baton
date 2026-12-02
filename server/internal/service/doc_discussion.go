@@ -42,26 +42,15 @@ func discussionAgents(ctx context.Context, q *db.Queries, doc db.Doc, c db.DocCo
 			ids = append(ids, m.ID)
 		}
 	}
-	if len(ids) == 0 && len(memberMentions(mentions)) == 0 {
-		if len(mentions) == 0 {
-			agent, err := resolveDocMentionAgent(ctx, q, doc.WorkspaceID, c.Body)
-			if err != nil {
+	if len(ids) == 0 && len(memberMentions(mentions)) == 0 && parent != nil {
+		if parent.AuthorType == ActorAgent {
+			ids = append(ids, parent.AuthorID)
+		} else {
+			id, err := q.LatestDocThreadAgent(ctx, db.LatestDocThreadAgentParams{WorkspaceID: doc.WorkspaceID, RootID: threadRoot(c)})
+			if err == nil {
+				ids = append(ids, id)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return nil, err
-			}
-			if agent != nil {
-				ids = append(ids, agent.ID)
-			}
-		}
-		if len(ids) == 0 && parent != nil {
-			if parent.AuthorType == ActorAgent {
-				ids = append(ids, parent.AuthorID)
-			} else {
-				id, err := q.LatestDocThreadAgent(ctx, db.LatestDocThreadAgentParams{WorkspaceID: doc.WorkspaceID, RootID: threadRoot(c)})
-				if err == nil {
-					ids = append(ids, id)
-				} else if !errors.Is(err, pgx.ErrNoRows) {
-					return nil, err
-				}
 			}
 		}
 	}
@@ -76,12 +65,18 @@ type discussionTurn struct {
 	run     db.Run
 }
 
+func discussionQuote(text string) string {
+	text = strings.ReplaceAll(NeutralDocMentions(text), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
+}
+
 func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root, comment db.DocComment, ids []uuid.UUID, now time.Time) ([]discussionTurn, []uuid.UUID, error) {
 	author, err := runAuthorName(ctx, q, doc.WorkspaceID, comment.AuthorType, comment.AuthorID)
 	if err != nil {
 		return nil, nil, err
 	}
-	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nQuoted passage (may have changed): %s\nNew comment from %s: %s\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.", doc.Title, doc.ID, doc.Revision, root.AnchorQuote, author, comment.Body, doc.ID, doc.ID, root.ID)
+	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.\n\nQuoted passage (may have changed):\n%s\n\n[%q (member) | new comment]\n%s", doc.Title, doc.ID, doc.Revision, doc.ID, doc.ID, root.ID, discussionQuote(root.AnchorQuote), author, discussionQuote(comment.Body))
 	var turns []discussionTurn
 	var unavailable []uuid.UUID
 	for _, id := range ids {
@@ -154,7 +149,7 @@ func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run d
 		notice = "empty"
 		text = "Agent run completed without a final reply."
 	}
-	c, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{WorkspaceID: chat.WorkspaceID, DocID: chat.DocID.Bytes, ParentID: chat.DocThreadID, Body: text, AuthorType: ActorAgent, AuthorID: run.AgentID, ChatID: pgconv.UUID(chat.ID), RunID: pgconv.UUID(run.ID), ReplyNotice: notice, Now: now})
+	c, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{WorkspaceID: chat.WorkspaceID, DocID: chat.DocID.Bytes, ParentID: chat.DocThreadID, Body: NeutralDocMentions(text), AuthorType: ActorAgent, AuthorID: run.AgentID, ChatID: pgconv.UUID(chat.ID), RunID: pgconv.UUID(run.ID), ReplyNotice: notice, Now: now})
 	if err != nil {
 		return c, nil, err
 	}

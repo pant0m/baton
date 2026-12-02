@@ -147,8 +147,18 @@ func sanitiseFilename(name string) string {
 	return name
 }
 
+func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID) (db.Attachment, error) {
+	params := db.GetDownloadableAttachmentParams{UserID: userID, ID: id}
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		params.UserID = run.TriggerUserID
+		params.RunWorkspaceID = pgconv.UUID(run.WorkspaceID)
+		params.RunIssueID = pgconv.UUID(run.IssueID)
+	}
+	return q.GetDownloadableAttachment(ctx, params)
+}
+
 func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UUID) (db.Attachment, io.ReadSeekCloser, error) {
-	row, err := s.queries.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{UserID: userID, ID: id})
+	row, err := readableAttachment(ctx, s.queries, userID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.Attachment{}, nil, ErrAttachmentNotFound
 	}

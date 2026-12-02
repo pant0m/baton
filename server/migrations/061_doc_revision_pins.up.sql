@@ -1,4 +1,5 @@
-ALTER TABLE doc_revisions ADD COLUMN deliverable_pinned boolean NOT NULL DEFAULT false;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
 
 UPDATE doc_revisions r SET deliverable_pinned = true
 FROM (

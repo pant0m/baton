@@ -110,6 +110,16 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 	var items []SearchResultItem
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		qtx := s.queries.WithTx(tx)
+		// The text index can still match a title embedded by an older client.
+		// Recheck just those candidates against the reference the reader receives.
+		visibleMatch := func(body *string, other string) (bool, error) {
+			clean := NeutralDocMentions(*body)
+			if clean == *body {
+				return true, nil
+			}
+			*body = clean
+			return qtx.SearchMatchesVisibleText(ctx, db.SearchMatchesVisibleTextParams{Body: other + " " + clean, Query: q, EscapedQuery: escaped})
+		}
 		ws, err := issueWorkspace(ctx, qtx, wsID)
 		if err != nil {
 			return err
@@ -141,6 +151,13 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			}
 			for _, r := range rows {
 				ident := FormatIssueIdentifier(ws.IssuePrefix, r.Number)
+				ok, err := visibleMatch(&r.Description, ident+" "+r.Title)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					continue
+				}
 				snippet, ranges := selectBestSnippet(terms, r.Description, r.Title, ident+" "+r.Title)
 				rank := 2
 				if strings.EqualFold(ident, q) {
@@ -177,6 +194,13 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			}
 			for _, r := range rows {
 				ident := FormatIssueIdentifier(ws.IssuePrefix, r.IssueNumber)
+				ok, err := visibleMatch(&r.Body, "")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					continue
+				}
 				snippet, ranges := buildSearchSnippet(r.Body, terms)
 				items = append(items, SearchResultItem{
 					Kind:            "comment",
@@ -211,6 +235,13 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			}
 			for _, r := range rows {
 				docID := r.ID
+				ok, err := visibleMatch(&r.Content, r.Title)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					continue
+				}
 				snippet, ranges := selectBestSnippet(terms, r.Content, r.Title)
 				rank := 2
 				if hasRuneMatch(r.Title, terms) {
@@ -245,8 +276,15 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			}
 			for _, r := range msgRows {
 				chatID := r.ChatID
-				seenChatMessages[chatID] = true
+				ok, err := visibleMatch(&r.Body, "")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					continue
+				}
 				snippet, ranges := buildSearchSnippet(r.Body, terms)
+				seenChatMessages[chatID] = true
 				subtitle := "Private chat"
 				if r.Visibility == ChatVisibilityWorkspace || r.Visibility == "shared" {
 					subtitle = "Shared chat"
@@ -435,6 +473,7 @@ func selectBestSnippet(terms [][]rune, candidates ...string) (string, [][2]int) 
 }
 
 func buildSearchSnippet(raw string, terms [][]rune) (string, [][2]int) {
+	raw = NeutralDocMentions(raw)
 	norm := collapsePlainText(raw)
 	if norm == "" {
 		return "", [][2]int{}

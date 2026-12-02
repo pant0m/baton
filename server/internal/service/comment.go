@@ -462,7 +462,7 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 }
 
 func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request db.CreateCommentParams, attachments []uuid.UUID) (CreateCommentResult, error) {
-	if prior.Body != request.Body || prior.ReplyToID != request.ReplyToID || prior.SourceRunID.Valid && prior.SourceRunID != request.SourceRunID {
+	if NeutralDocMentions(prior.Body) != request.Body || prior.ReplyToID != request.ReplyToID || prior.SourceRunID.Valid && prior.SourceRunID != request.SourceRunID {
 		return CreateCommentResult{}, ErrClientOpConflict
 	}
 	comment, err := commentWithMentions(prior)
@@ -556,7 +556,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 			return ErrCommentDeleted
 		}
 		if row.Revision != *in.Revision {
-			return ErrStaleCommentRevision{Body: row.Body, Revision: row.Revision}
+			return ErrStaleCommentRevision{Body: NeutralDocMentions(row.Body), Revision: row.Revision}
 		}
 		current, err := commentWithMentions(row)
 		if err != nil {
@@ -782,7 +782,7 @@ func validateCommentBody(body string) (string, error) {
 	if strings.TrimSpace(body) == "" || utf8.RuneCountInString(body) > 100_000 {
 		return "", ErrValidation{Field: "body", Message: "body must contain text and be at most 100000 characters"}
 	}
-	return body, nil
+	return NeutralDocMentions(body), nil
 }
 
 func (s *IssueService) deleteComments(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {
