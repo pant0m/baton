@@ -57,6 +57,8 @@ func (o *processOwner) wait(ctx context.Context) (processErr, ctxErr error) {
 	return errors.Join(waitErr, o.cmd.Wait()), ctxErr
 }
 
+// A warm turn only reaps proven launch members now parented by PID 1.
+// A still-parented command may be a CLI helper, so leave it until session close.
 func (o *processOwner) endTurn() {
 	o.mu.Lock()
 	defer o.mu.Unlock()

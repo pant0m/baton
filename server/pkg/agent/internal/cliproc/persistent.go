@@ -183,7 +183,7 @@ func (p *PersistentProcess) Alive() bool {
 
 // SetTurnHandlers attaches or detaches (when nil) the active turn's stdout line
 // handler and broken-stdin callback. Once SetTurnHandlers(nil, nil) returns, no
-// line callback is executing and any owned background commands from that turn have exited.
+// line callback is executing and warm-turn orphan cleanup has finished.
 func (p *PersistentProcess) SetTurnHandlers(onLine func([]byte), onBroken func()) {
 	p.handlerMu.Lock()
 	p.onLine = onLine

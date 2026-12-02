@@ -106,10 +106,18 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		}
 		owned = append(owned, t)
 	}
+	found := false
 	for i := 0; i < len(owned); i++ {
 		t := owned[i]
 		known[t.id.uniqueID] = true
 		owned = append(owned, children[t.id.uniqueID]...)
+		if keepLeader {
+			proc, err := unix.SysctlKinfoProc("kern.proc.pid", t.pid)
+			if err != nil || proc.Eproc.Ppid != 1 {
+				continue
+			}
+		}
+		found = true
 		if sig == 0 {
 			return true
 		}
@@ -117,5 +125,5 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		// libproc's proc_signal_with_audittoken rejects recycled PIDs.
 		_, _, _ = syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoSignalAuditToken, 0, uintptr(sig), 0, uintptr(unsafe.Pointer(&token)), unsafe.Sizeof(token))
 	}
-	return len(owned) > 0
+	return found
 }

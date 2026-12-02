@@ -118,6 +118,12 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 			delete(known, pid)
 			continue
 		}
+		if keepLeader {
+			r, live := relation(pid)
+			if !live || r.parent != 1 {
+				continue
+			}
+		}
 		found = true
 		if sig != 0 {
 			_ = unix.PidfdSendSignal(fd, sig, nil, 0)

@@ -244,3 +244,69 @@ func TestCompletedAgentKeepsVerdictDuringDetachedCleanup(t *testing.T) {
 	}
 	assertPortReleased(t, dir)
 }
+
+func TestPersistentTurnKeepsStdioHelpers(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node required")
+	}
+	dir := t.TempDir()
+	helper := `const fs = require('node:fs');
+process.on('SIGTERM', () => {
+  fs.writeFileSync(process.argv[1] + '.terminated', 'yes');
+  process.exit(0);
+});
+setTimeout(() => process.exit(1), 30000);
+process.stdin.pipe(process.stdout);`
+	cli := `const {spawn} = require('node:child_process');
+const readline = require('node:readline');
+function start(name) {
+  const child = spawn(process.execPath, ['-e', process.argv[1], name], {
+    detached: name === 'startup', stdio: ['pipe', 'pipe', 'inherit']
+  });
+  return {child, replies: readline.createInterface({input: child.stdout})[Symbol.asyncIterator]()};
+}
+async function ping(helper, turn) {
+  if (helper.child.stdin.destroyed) return 'closed';
+  helper.child.stdin.write(turn + '\n');
+  const reply = await helper.replies.next();
+  return reply.done ? 'closed' : reply.value;
+}
+const startup = start('startup');
+let lazy;
+(async () => {
+  for await (const turn of readline.createInterface({input: process.stdin})) {
+    lazy ??= start('lazy');
+    console.log('startup=' + await ping(startup, turn) + ' lazy=' + await ping(lazy, turn));
+  }
+})();`
+	p, err := StartPersistent(PersistentSpec{Binary: "node", Args: []string{"-e", cli, helper}, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	for turn := 1; turn <= 3; turn++ {
+		reply := make(chan string, 1)
+		p.SetTurnHandlers(func(line []byte) { reply <- string(line) }, nil)
+		if _, err := p.Stdin().WriteJSON(t.Context(), turn); err != nil {
+			t.Fatal(err)
+		}
+		want := "startup=" + strconv.Itoa(turn) + " lazy=" + strconv.Itoa(turn)
+		select {
+		case got := <-reply:
+			if got != want {
+				t.Fatalf("turn %d: got %q, want %q", turn, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("turn %d: helper exchange timed out: %s", turn, p.Stderr(nil))
+		}
+		p.SetTurnHandlers(nil, nil)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"startup", "lazy"} {
+		if _, err := os.Stat(filepath.Join(dir, name+".terminated")); err != nil {
+			t.Errorf("helper %s did not receive TERM on close: %v", name, err)
+		}
+	}
+}

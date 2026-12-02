@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestDetachedChildWithEmptyEnvAndLiveParent(t *testing.T) {
+func TestCloseReapsDetachedChildWithEmptyEnvAndLiveParent(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node required")
 	}
@@ -36,7 +36,13 @@ setInterval(()=>{},1000);`
 		time.Sleep(10 * time.Millisecond)
 	}
 	p.SetTurnHandlers(nil, nil)
+	if _, err := os.Stat(filepath.Join(dir, "terminated")); !os.IsNotExist(err) {
+		t.Fatal("turn cleanup signalled a still-parented child")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "terminated")); err != nil {
-		t.Fatal("live CLI's detached shell survived turn completion")
+		t.Fatal("detached shell survived session close")
 	}
 }
