@@ -25,6 +25,7 @@ export type Snapshot = {
 };
 type Change = { actor: Actor; order: number };
 type Journal = {
+  limitHead?: { epoch: string; revision: number };
   base: string;
   revision: number;
   state: string;
@@ -165,6 +166,7 @@ export class Live {
   private retrySave = false;
   private needsSnapshot: boolean;
   private version = 0;
+  private limitHead?: { epoch: string; revision: number };
 
   constructor(
     readonly doc: Y.Doc,
@@ -184,6 +186,11 @@ export class Live {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (existsSync(this.path)) {
       const log = readJournal(this.path);
+      if (
+        log.limitHead?.epoch === snapshot.epoch &&
+        log.limitHead.revision === snapshot.revision
+      )
+        reject("document_limit", 4429);
       let base = log.base;
       if (snapshot.state) {
         // If an acknowledgement was lost, the database may already include
@@ -201,7 +208,13 @@ export class Live {
         this.version = Math.max(this.version, order);
         if (node) this.writers.set(node, { actor, order });
       }
-      patch(doc, recover(base, snapshot.content, markdown(doc)));
+      const recovered = recover(base, snapshot.content, markdown(doc));
+      if (Buffer.byteLength(recovered) > maxMarkdownBytes) {
+        log.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
+        this.writeCheckpoint(JSON.stringify(log));
+        reject("document_limit", 4429);
+      }
+      patch(doc, recovered);
       this.needsSnapshot = true;
     } else if (snapshot.state) {
       Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
@@ -252,6 +265,7 @@ export class Live {
     this.fragment.observeDeep((events, tr) => {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
+      this.limitHead = undefined;
       const t: Ticket = tr.origin.connection.context.ticket;
       const change = {
         actor: { id: t.id, type: t.type },
@@ -360,6 +374,7 @@ export class Live {
       }
     });
     return {
+      limitHead: this.limitHead,
       base: this.base,
       revision: this.revision,
       ticket: this.ticket,
@@ -370,7 +385,9 @@ export class Live {
     };
   }
   private checkpoint() {
-    const serialized = JSON.stringify(this.image());
+    this.writeCheckpoint(JSON.stringify(this.image()));
+  }
+  private writeCheckpoint(serialized: string) {
     if (Buffer.byteLength(serialized) > maxCheckpointBytes)
       reject("document_limit", 4429);
     writeFileSync(this.path + ".new", serialized, {
@@ -383,6 +400,9 @@ export class Live {
       await internal({ ...this.ticket, id: this.viewer }, "check")
     ).json();
     if (head.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
+    if (this.limitHead?.revision === head.revision)
+      reject("document_limit", 4429);
+    this.limitHead = undefined;
     if (head.revision === this.revision) return;
     const snapshot: Snapshot = await (
       await internal({ ...this.ticket, id: this.viewer }, "load")
@@ -396,9 +416,20 @@ export class Live {
     try {
       const vector = Y.encodeStateVector(this.doc);
       Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
+      if (Buffer.byteLength(content) > maxMarkdownBytes)
+        reject("document_limit", 4429);
       patch(candidate, content);
       this.checkSize(candidate, snapshot.content, this.ticket);
       Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
+    } catch (error) {
+      if (error instanceof Error && error.message === "document_limit") {
+        this.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
+        this.checkpoint();
+        for (const release of this.savedAdmissions) release();
+        this.savedAdmissions.clear();
+        this.notify?.("document_limit", 4429);
+      }
+      throw error;
     } finally {
       candidate.destroy();
     }
@@ -410,6 +441,7 @@ export class Live {
   private async persist(refresh: boolean): Promise<void> {
     if (this.retired) return;
     if (refresh) await this.reconcile();
+    if (this.limitHead) reject("document_limit", 4429);
     while (this.contributors.size || this.needsSnapshot) {
       const admissions = [...this.savedAdmissions];
       this.admission = undefined;
@@ -487,7 +519,7 @@ export class Live {
     this.sequence = run.catch((error: unknown) => {
       if (error instanceof Error && error.message === "invalid_reference")
         this.notify?.("invalid_reference", 4400);
-      this.retrySave = true;
+      this.retrySave = !this.limitHead;
     });
     return run;
   }

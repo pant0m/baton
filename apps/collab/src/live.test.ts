@@ -109,3 +109,64 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("oversize reconciliation retains the draft and skips the same rejected head after restart", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-limit-")),
+    doc = new Y.Doc(),
+    restarted = new Y.Doc();
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.resetModules();
+    const { Live } = await import("./live");
+    const ticket: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      id: crypto.randomUUID(),
+      type: "member",
+      name: "A",
+      avatar: "",
+      exp: 100,
+    };
+    const snapshot = {
+      revision: 1,
+      state_revision: 1,
+      state: null,
+      epoch: ticket.epoch,
+      content: "base",
+    };
+    const notify = vi.fn(),
+      live = new Live(doc, ticket, snapshot, notify);
+    const node = (doc.getXmlFragment("body").get(0) as Y.XmlElement).get(
+      0,
+    ) as Y.XmlText;
+    doc.transact(() => node.insert(0, "a".repeat(1100000)), {
+      source: "connection",
+      connection: { context: { ticket } },
+    });
+    const draft = markdown(doc),
+      head = { ...snapshot, revision: 2, content: "b".repeat(1100000) };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(head))
+      .mockResolvedValueOnce(Response.json(head));
+    vi.stubGlobal("fetch", fetch);
+    await expect(live.checkRemote()).rejects.toThrow("document_limit");
+    expect(notify).toHaveBeenCalledWith("document_limit", 4429);
+    expect(markdown(doc)).toBe(draft);
+    await expect(live.flush()).rejects.toThrow("document_limit");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(() => new Live(restarted, ticket, head)).toThrow("document_limit");
+    const [file] = readdirSync(directory);
+    const journal = JSON.parse(readFileSync(join(directory, file!), "utf8"));
+    Y.applyUpdate(restarted, Buffer.from(journal.state, "base64"));
+    expect(markdown(restarted)).toBe(draft);
+  } finally {
+    doc.destroy();
+    restarted.destroy();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
