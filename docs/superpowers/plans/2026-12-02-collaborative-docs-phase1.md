@@ -21,32 +21,50 @@ Check private visibility before returning conflict payloads, authentic run ident
 ### Task 1 — Document visibility
 **Files:** server/internal/service/{doc,actor,project,doc_visibility_test}.go and server/internal/handler/docs.go.
 **Interface:** visible document read/lock and project placement checks, member-only deletion.
-- [ ] Test private reads, writes, comments, history, hidden destinations and agent archive/delete first. Run red, implement, verify and commit.
+- [x] Test private reads, writes, comments, history, hidden destinations and agent archive/delete first. Run red, implement, verify and commit.
 
 ### Task 2 — Markdown blocks and merge
 **Files:** server/internal/docmerge/{blocks,merge,merge_test}.go and testdata/cases.json under that package.
 **Interface:** split into losslessly joinable strings, merge base/current/submission or refuse overlap.
-- [ ] Write language-neutral fixtures for blocks, inserts, edits, deletes and conflicts. Run red, implement, verify and commit.
+- [x] Write language-neutral fixtures for blocks, inserts, edits, deletes and conflicts. Run red, implement, verify and commit.
 
 ### Task 3 — Writes and revision metadata
 **Files:** server/internal/service/{doc,doc_history,doc_history_test}.go, server/internal/handler/docs.go, server/pkg/db/queries/docs.sql, server/migrations/058_doc_history.{up,down}.sql and sqlc outputs.
 **Interface:** POST edit, GET individual revision, grouped history, block_authors, source run ID; same PATCH for member and agent merge.
-- [ ] Test quote cardinality, atomic conflict, grouping, pruning, pinned revisions, moved blocks, restoration and history backfill. Run red, implement, verify and commit.
+- [x] Test quote cardinality, atomic conflict, grouping, pruning, pinned revisions, moved blocks, restoration and history backfill. Run red, implement, verify and commit.
 
 ### Task 4 — Document references
 **Files:** server/internal/service/{mention,run_claim,chat,doc_mention_test}.go, server/internal/daemon/prompt.go, packages/views/shared/{markdown,mention-highlight,unified-composer-popover}.tsx and corresponding core schemas/catalog.
 **Interface:** mention://doc/UUID, current visibility-filtered metadata, run context with read command.
-- [ ] Test validation, redaction, context, menus and same-workspace pasted links. Run red, implement, verify and commit.
+- [x] Test validation, redaction, context, menus and same-workspace pasted links. Run red, implement, verify and commit.
 
 ### Task 5 — Discussion delivery
 **Files:** server/internal/service/{doc,chat,run_finish,search,inbox,doc_discussion_test}.go, server/pkg/db/queries/{docs,chats,search}.sql, server/migrations/059_doc_discussions.{up,down}.sql and sqlc outputs.
 **Interface:** thread root × agent carrier, one queued run per request, terminal reply, participant notification with mention priority.
-- [ ] Test routing, legacy agent ID, privacy, queueing, failures, root operations and deduplication first. Implement, verify and commit.
+- [x] Test routing, legacy agent ID, privacy, queueing, failures, root operations and deduplication first. Implement, verify and commit.
 
 ### Task 6 — Agent and member clients
 **Files:** server/internal/cli/{doc,doc_test,mcp}.go, packages/core/docs/{schema,queries,mutations}.ts, packages/views/docs/{doc-inspector-pane,doc-dialogs,docs-page,docs.test}.tsx, packages/views/i18n/catalog and docs/architecture/design.md.
 **Interface:** CLI and MCP edit/history/search/comment, threaded discussion composer, grouped history with source links, preserved edit form and draft on conflict.
-- [ ] Test client requests, version mismatch guidance and page flows first. Implement, verify and commit.
+- [x] Test client requests, version mismatch guidance and page flows first. Implement, verify and commit.
 
 ### Task 7 — Full verification
-- [ ] Check 28119/23039, run one make check against isolated PostgreSQL 17, fix failures, record results and remove test container.
+- [x] Check 28119/23039, run one make check against isolated PostgreSQL 17, fix failures, record results and remove test container.
+
+## Verification record
+
+The full `make check` passed on implementation commit `97e8b88` with PostgreSQL 17 on port 63317 and one Playwright worker. The database container was removed after verification.
+
+| Check | Result |
+| --- | --- |
+| Go with the race detector | 37 packages passed, 17 packages contained no tests |
+| Type checking and lint | 5 workspace tasks passed in each stage, E2E TypeScript and lint passed |
+| Frontend and tooling tests | Core 1,180, views 899, web 6, desktop 21, lint rules 196, fake CLIs 7. All 2,309 passed |
+| Production build | 2 tasks passed |
+| Playwright | 88 of 88 passed in 4.1 minutes |
+
+`TestMarkdownFixtures` reads 10 lossless split cases and 8 three-way merge cases from the shared JSON fixture. The targeted Go acceptance run passed 20 named tests. The additional permanent-pin regression `TestDeliverablePinSurvivesDeletionOfTheDeliverable` passed with the race detector.
+
+Two checks used temporary copies of the parent commit. Its daemon decoded a discussion claim produced by the new server and delivered the command and upgrade instructions in its prompt. Its migrator created a schema-057 database containing historical member and agent revisions and a deliverable reference. Upgrading the database through migration 061 reconstructed the authors and permanent pin. A second upgrade preserved the results.
+
+The first gate exposed an unused SQL query, the old MCP tool count and two obsolete document visibility assertions. A later gate found a full-string assertion for the previous daemon permissions prompt. All four behaviors were corrected or updated and passed the final gate. A separate daemon package run timed out once in `TestDaemonRunLifecycle/usage_rejected`. This test passed three subsequent targeted repetitions and the full gate.
