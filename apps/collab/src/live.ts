@@ -162,21 +162,6 @@ export class Live {
     await this.sequence;
     for (const release of this.savedAdmissions) release();
     this.savedAdmissions.clear();
-    const recoverJournal = (
-      log: Journal,
-      path: string,
-      base: string,
-      current: string,
-      draft: string,
-    ) => {
-      const content = recover(base, current, draft);
-      if (Buffer.byteLength(content) > maxMarkdownBytes) {
-        log.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
-        this.writeCheckpoint(JSON.stringify(log), path);
-        reject("document_limit", 4429);
-      }
-      return content;
-    };
     if (existsSync(this.path))
       pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
   }
@@ -206,6 +191,21 @@ export class Live {
     this.base = snapshot.content;
     this.needsSnapshot = snapshot.state_revision !== snapshot.revision;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const recoverJournal = (
+      log: Journal,
+      path: string,
+      base: string,
+      current: string,
+      draft: string,
+    ) => {
+      const content = recover(base, current, draft);
+      if (Buffer.byteLength(content) > maxMarkdownBytes) {
+        log.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
+        this.writeCheckpoint(JSON.stringify(log), path);
+        reject("document_limit", 4429);
+      }
+      return content;
+    };
     if (existsSync(this.path)) {
       const log = readJournal(this.path);
       checkRejectedHead(log, snapshot);
