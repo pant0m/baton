@@ -995,6 +995,29 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       expect((await closed).code).toBe(1009);
     }
   });
+  test("only bounded relative cursor positions reach other providers", async () => {
+    const id = await create(),
+      a = await connect(id),
+      b = await connect(id, other);
+    const pos = Y.createRelativePositionFromTypeIndex(text(b, 0), 0);
+    b.setAwarenessField("cursor", {
+      anchor: pos,
+      head: pos,
+      extra: "x".repeat(3 * 1024),
+    });
+    const state = () => a.awareness?.getStates().get(b.document.clientID);
+    await eventually(() => !!state()?.cursor?.anchor);
+    expect(state()?.cursor.extra).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(state()))).toBeLessThanOrEqual(
+      2048,
+    );
+    expect(
+      Y.createAbsolutePositionFromRelativePosition(
+        state()!.cursor.anchor,
+        a.document,
+      )?.index,
+    ).toBe(0);
+  });
   test("presence identity comes from the ticket", async () => {
     const id = await create(),
       a = await connect(id),

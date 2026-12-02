@@ -11,7 +11,7 @@ import {
   retryPending,
   type Snapshot,
 } from "./live";
-import { showAgent } from "./presence";
+import { cursorState, showAgent } from "./presence";
 import { reject, verify, type Ticket } from "./ticket";
 
 const secret = process.env.BATON_COLLAB_SECRET;
@@ -178,10 +178,13 @@ const engine = new Hocuspocus<Session>({
         states.delete(id);
         continue;
       }
-      states.set(id, {
-        cursor: value.cursor ?? null,
+      const state = {
+        cursor: cursorState(value.cursor),
         user: { id: t.id, type: t.type, name: t.name, avatar: t.avatar },
-      });
+      };
+      if (Buffer.byteLength(JSON.stringify(state)) <= 2048)
+        states.set(id, state);
+      else states.delete(id);
     }
     for (const id of removedClients)
       if (id !== slot.clientId) removedClients.delete(id);
