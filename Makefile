@@ -87,3 +87,7 @@ web-dev:
 
 up down status:
 	BATON_DEV_GO="$(GO)" node scripts/dev-stack.mjs $@
+
+.PHONY: collab-dev
+collab-dev:
+	pnpm --filter @baton/collab dev

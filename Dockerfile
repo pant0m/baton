@@ -78,7 +78,7 @@ CMD ["baton-server"]
 # -----------------------------------------------------------------------------
 # Stage 3: Build Next.js Web workspace (@baton/web)
 # -----------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS web-builder
+FROM node:22-bookworm-slim AS workspace-builder
 
 ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
@@ -91,6 +91,7 @@ WORKDIR /app
 
 # Copy workspace manifests first for deterministic dependency layer caching.
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY apps/collab/package.json ./apps/collab/package.json
 COPY apps/web/package.json ./apps/web/package.json
 COPY apps/desktop/package.json ./apps/desktop/package.json
 COPY packages/editor/package.json ./packages/editor/package.json
@@ -101,6 +102,18 @@ COPY packages/views/package.json ./packages/views/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY packages ./packages
+FROM workspace-builder AS collab-builder
+COPY apps/collab ./apps/collab
+RUN pnpm --filter @baton/collab build
+
+FROM node:22-bookworm-slim AS collab
+WORKDIR /app
+RUN mkdir /app/state && chown node:node /app/state
+COPY --from=collab-builder /app/apps/collab/dist/collab.cjs /app/collab.cjs
+USER node
+CMD ["node", "/app/collab.cjs"]
+
+FROM workspace-builder AS web-builder
 COPY apps/web ./apps/web
 
 ARG BATON_API_URL=http://server:8080

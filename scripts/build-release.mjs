@@ -70,6 +70,10 @@ mkdirSync(cliDistDir, { recursive: true });
 const baseEnv = resolveGoEnv();
 const checksumEntries = [];
 const cliChecksumEntries = [];
+execFileSync("pnpm", ["--filter", "@baton/collab", "build"], { cwd: rootDir, stdio: "inherit" });
+const collabAsset = join(releaseDir, "baton-collab.cjs");
+copyFileSync(join(rootDir, "apps/collab/dist/collab.cjs"), collabAsset);
+checksumEntries.push(`${sha256File(collabAsset)}  baton-collab.cjs`);
 
 for (const { goos, goarch } of targets) {
   const ext = goos === "windows" ? ".exe" : "";
