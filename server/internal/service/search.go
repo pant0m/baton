@@ -194,6 +194,10 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 		}
 
 		if category == "" || category == "doc" {
+			filterViewer, effectiveViewerID := docViewer(ctx)
+			if !filterViewer && viewerUserID != uuid.Nil {
+				filterViewer, effectiveViewerID = true, viewerUserID
+			}
 			rows, err := qtx.SearchWorkspaceDocs(ctx, db.SearchWorkspaceDocsParams{
 				WorkspaceID:  wsID,
 				FilterViewer: filterViewer,

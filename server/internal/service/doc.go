@@ -31,9 +31,9 @@ const (
 )
 
 var (
-	ErrDocNotFound        = errors.New("document not found")
-	ErrDocInUse           = errors.New("document is referenced by an issue deliverable")
-	ErrDocCommentNotFound = errors.New("document comment not found")
+	ErrDocNotFound         = errors.New("document not found")
+	ErrDocInUse            = errors.New("document is referenced by an issue deliverable")
+	ErrDocCommentNotFound  = errors.New("document comment not found")
 	ErrDocCommentForbidden = errors.New("only the comment author or a workspace admin can modify this comment")
 )
 
@@ -376,8 +376,60 @@ func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uui
 	return nil
 }
 
+func docViewer(ctx context.Context) (bool, uuid.UUID) {
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		return true, run.TriggerUserID
+	}
+	if viewer, ok := ViewerFromContext(ctx); ok {
+		return true, viewer.UserID
+	}
+	if actor, err := ActorFromContext(ctx); err == nil {
+		return true, actor.ID
+	}
+	return false, uuid.Nil
+}
+
+func visibleDocProject(ctx context.Context, q *db.Queries, ws uuid.UUID, project pgtype.UUID) error {
+	filter, user := docViewer(ctx)
+	if !filter || !project.Valid {
+		return nil
+	}
+	row, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: project.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrDocNotFound
+	}
+	if err != nil {
+		return err
+	}
+	ok, err := isProjectVisibleToUser(ctx, q, row, user)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrDocNotFound
+	}
+	return nil
+}
+
+func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool) (db.Doc, error) {
+	var row db.Doc
+	var err error
+	if lock {
+		row, err = q.LockDocForWrite(ctx, db.LockDocForWriteParams{WorkspaceID: ws, ID: id})
+	} else {
+		row, err = q.GetDoc(ctx, db.GetDocParams{WorkspaceID: ws, ID: id})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, ErrDocNotFound
+	}
+	if err != nil {
+		return row, err
+	}
+	return row, visibleDocProject(ctx, q, ws, row.ProjectID)
+}
+
 func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput) ([]DocSummary, error) {
-	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	filterViewer, viewerUserID := docViewer(ctx)
 	params := db.ListDocsParams{
 		WorkspaceID:     wsID,
 		IncludeArchived: in.IncludeArchived,
@@ -416,7 +468,7 @@ func (s *DocService) Get(ctx context.Context, wsID, id uuid.UUID) (DocDetail, er
 	if err != nil {
 		return DocDetail{}, fmt.Errorf("get doc: %w", err)
 	}
-	if err := ensureOptionalProjectIDVisible(ctx, s.queries, wsID, row.ProjectID, ErrDocNotFound); err != nil {
+	if err := visibleDocProject(ctx, s.queries, wsID, row.ProjectID); err != nil {
 		return DocDetail{}, err
 	}
 	return toDocDetail(row), nil
@@ -452,6 +504,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			if *in.ProjectID == uuid.Nil {
 				return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
 			}
+			if err := visibleDocProject(ctx, q, wsID, pgconv.UUID(*in.ProjectID)); err != nil {
+				return err
+			}
 			if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: *in.ProjectID}); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
@@ -463,6 +518,11 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			parents, err := q.ListWorkspaceDocParents(ctx, wsID)
 			if err != nil {
 				return fmt.Errorf("list doc hierarchy: %w", err)
+			}
+			if in.ParentID != nil {
+				if _, err := visibleDoc(ctx, q, wsID, *in.ParentID, false); err != nil {
+					return err
+				}
 			}
 			if err := validateDocTreePlacement(parents, uuid.Nil, in.ParentID); err != nil {
 				return err
@@ -562,6 +622,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			if *in.ProjectID == uuid.Nil {
 				return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
 			}
+			if err := visibleDocProject(ctx, q, wsID, pgconv.UUID(*in.ProjectID)); err != nil {
+				return err
+			}
 			if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: *in.ProjectID}); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
@@ -570,7 +633,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			}
 		}
 
-		current, err := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: id})
+		current, err := visibleDoc(ctx, q, wsID, id, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDocNotFound
 		}
@@ -623,7 +686,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			ExpectedRevision: in.ExpectedRevision,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			latest, latestErr := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: id})
+			latest, latestErr := visibleDoc(ctx, q, wsID, id, true)
 			if errors.Is(latestErr, pgx.ErrNoRows) {
 				return ErrDocNotFound
 			}
@@ -678,7 +741,7 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			}
 			return fmt.Errorf("lock workspace for doc move: %w", err)
 		}
-		if _, err := q.LockDocForWrite(ctx, db.LockDocForWriteParams{WorkspaceID: wsID, ID: id}); err != nil {
+		if _, err := visibleDoc(ctx, q, wsID, id, true); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrDocNotFound
 			}
@@ -687,6 +750,11 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 		parents, err := q.ListWorkspaceDocParents(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("list doc hierarchy: %w", err)
+		}
+		if in.ParentID != nil {
+			if _, err := visibleDoc(ctx, q, wsID, *in.ParentID, false); err != nil {
+				return err
+			}
 		}
 		if err := validateDocTreePlacement(parents, id, in.ParentID); err != nil {
 			return err
@@ -730,6 +798,9 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return err
 	}
+	if actor.Type == ActorAgent {
+		return ErrRunForbidden
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
@@ -738,7 +809,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			}
 			return fmt.Errorf("lock workspace for doc delete: %w", err)
 		}
-		doc, err := q.LockDocForWrite(ctx, db.LockDocForWriteParams{WorkspaceID: wsID, ID: id})
+		doc, err := visibleDoc(ctx, q, wsID, id, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDocNotFound
 		}
@@ -791,7 +862,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 }
 
 func (s *DocService) ListRevisions(ctx context.Context, wsID, docID uuid.UUID) ([]DocRevision, error) {
-	if _, err := s.queries.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: docID}); err != nil {
+	if _, err := visibleDoc(ctx, s.queries, wsID, docID, false); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrDocNotFound
 		}
@@ -825,7 +896,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 	var out DocDetail
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		current, err := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: docID})
+		current, err := visibleDoc(ctx, q, wsID, docID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDocNotFound
 		}
@@ -862,7 +933,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 			ExpectedRevision: in.ExpectedRevision,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			latest, latestErr := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: docID})
+			latest, latestErr := visibleDoc(ctx, q, wsID, docID, true)
 			if errors.Is(latestErr, pgx.ErrNoRows) {
 				return ErrDocNotFound
 			}
@@ -898,7 +969,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 }
 
 func (s *DocService) ListComments(ctx context.Context, wsID, docID uuid.UUID) ([]DocComment, error) {
-	if _, err := s.queries.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: docID}); err != nil {
+	if _, err := visibleDoc(ctx, s.queries, wsID, docID, false); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrDocNotFound
 		}
@@ -1051,7 +1122,7 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 	)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		doc, err := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: docID})
+		doc, err := visibleDoc(ctx, q, wsID, docID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDocNotFound
 		}
@@ -1202,6 +1273,9 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 	var out DocComment
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := visibleDoc(ctx, q, wsID, docID, true); err != nil {
+			return err
+		}
 		existing, err := q.GetDocComment(ctx, db.GetDocCommentParams{
 			WorkspaceID: wsID,
 			DocID:       docID,
@@ -1263,6 +1337,9 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := visibleDoc(ctx, q, wsID, docID, true); err != nil {
+			return err
+		}
 		existing, err := q.GetDocComment(ctx, db.GetDocCommentParams{
 			WorkspaceID: wsID,
 			DocID:       docID,
