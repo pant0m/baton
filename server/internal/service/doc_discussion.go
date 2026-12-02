@@ -66,9 +66,15 @@ type discussionTurn struct {
 }
 
 func discussionQuote(text string) string {
-	text = strings.ReplaceAll(NeutralDocMentions(text), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
-	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n", "\u0085", "\n", "\v", "\n", "\f", "\n").Replace(NeutralDocMentions(text))
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		runes := []rune(line)
+		if len(runes) > 2048 {
+			lines[i] = string(runes[:2048]) + "… [line truncated at 2048 characters; read the full text with baton doc comment list]"
+		}
+	}
+	return "> " + strings.Join(lines, "\n> ")
 }
 
 func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root, comment db.DocComment, ids []uuid.UUID, now time.Time) ([]discussionTurn, []uuid.UUID, error) {
@@ -134,7 +140,7 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 }
 
 func notifyDocThread(ctx context.Context, q *db.Queries, c db.DocComment) ([]db.InboxItem, error) {
-	return q.NotifyDocThread(ctx, db.NotifyDocThreadParams{WorkspaceID: c.WorkspaceID, DocID: c.DocID, CommentID: c.ID, RootID: threadRoot(c), Mentions: memberMentions(ParseMentions(c.Body))})
+	return q.NotifyDocThread(ctx, db.NotifyDocThreadParams{WorkspaceID: c.WorkspaceID, DocID: c.DocID, CommentID: c.ID, RootID: threadRoot(c), Mentions: memberMentions(discussionMentions(c.Body))})
 }
 
 func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run db.Run, text, outcome string, now time.Time) (db.DocComment, []db.InboxItem, error) {

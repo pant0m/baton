@@ -1175,7 +1175,7 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		if err != nil {
 			return fmt.Errorf("load doc for comment: %w", err)
 		}
-		mentions := ParseMentions(body)
+		mentions := discussionMentions(body)
 		if err := validateMentionTargets(ctx, q, wsID, mentions, nil, false); err != nil {
 			return err
 		}
@@ -1314,7 +1314,7 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 			}
 		}
 		if validatedBody != nil {
-			if err := validateMentionTargets(ctx, q, wsID, ParseMentions(*validatedBody), nil, false); err != nil {
+			if err := validateMentionTargets(ctx, q, wsID, discussionMentions(*validatedBody), nil, false); err != nil {
 				return err
 			}
 		}
