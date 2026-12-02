@@ -362,3 +362,82 @@ func TestBatonShipAddCoAuthoredByTrailerAndIdempotency(t *testing.T) {
 		})
 	}
 }
+
+func runTaskShipTest(t *testing.T, model, base string, review, secret, removed bool) (runExecutionOutcome, bool) {
+	t.Helper()
+	f := newTaskRepo(t)
+	f.b.BranchModel = model
+	f.cfg.AllowFileGitURLs = true
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	f.git(t, f.repo, "init", "--bare", remote)
+	f.git(t, f.repo, "remote", "add", "origin", remote)
+	f.git(t, f.repo, "push", "origin", "main")
+	res := &f.b.Project.Resources[0]
+	res.BaseBranch = base
+	w, release := f.prepare(t)
+	if secret {
+		writeTestFile(t, filepath.Join(w.workDir, "key.txt"), "ghp_"+strings.Repeat("A", 30))
+		if removed {
+			f.git(t, w.workDir, "add", "key.txt")
+			f.git(t, w.workDir, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "add key")
+			f.git(t, w.workDir, "rm", "key.txt")
+			f.git(t, w.workDir, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "remove key")
+		}
+	} else {
+		writeTestFile(t, filepath.Join(w.workDir, "first"), "first")
+	}
+	first, err := w.finalize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if review {
+		f.b.Run.TriggerKind = "squad_parallel"
+	}
+	res.AutoPR = true
+	w, release = f.prepare(t)
+	defer release()
+	writeTestFile(t, filepath.Join(w.workDir, "second"), "clean")
+	out, err := w.finalize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}, BranchName: out.Branch}
+	shipCompletedRun(t.Context(), &f.locks, &workspace{localWorktree: w, resource: res}, f.b, &result, ShipOptions{AllowFileGitURLs: true})
+	_, err = localGit(f.cfg).Output(t.Context(), remote, "rev-parse", "--verify", "refs/heads/"+first.Branch)
+	return result, err == nil
+}
+
+func TestShipScansEarlierRunsOnTaskBranch(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		out, pushed := runTaskShipTest(t, "task", "main", false, true, removed)
+		if out.Outcome != "failed" || out.FailureCode != FailureCodeShipSecretDetected || pushed {
+			t.Fatalf("removed=%v outcome=%+v pushed=%v", removed, out, pushed)
+		}
+	}
+}
+func TestShipSkipsPushWhenScanBaseUnresolvable(t *testing.T) {
+	out, pushed := runTaskShipTest(t, "task", "", false, false, false)
+	if pushed || out.Outcome != "completed" {
+		t.Fatalf("%+v pushed=%v", out, pushed)
+	}
+}
+func TestShipSkippedForReadOnlyRun(t *testing.T) {
+	out, pushed := runTaskShipTest(t, "task", "main", true, false, false)
+	if pushed || out.Outcome != "completed" {
+		t.Fatalf("%+v pushed=%v", out, pushed)
+	}
+}
+func TestShipLegacyScanRangeUnchanged(t *testing.T) {
+	out, pushed := runTaskShipTest(t, "", "main", false, true, false)
+	if !pushed || out.Outcome != "completed" {
+		t.Fatalf("%+v pushed=%v", out, pushed)
+	}
+}
+
+func TestShipPushesCleanTaskHistory(t *testing.T) {
+	out, pushed := runTaskShipTest(t, "task", "main", false, false, false)
+	if !pushed || out.Outcome != "completed" {
+		t.Fatalf("%+v pushed=%v", out, pushed)
+	}
+}

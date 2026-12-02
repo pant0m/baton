@@ -243,6 +243,58 @@ func scanGitDiffForSecrets(ctx context.Context, runner gitRunner, repoDir, baseC
 	return ScanDiffForSecrets(diff), nil
 }
 
+func shipScanBase(ctx context.Context, runner gitRunner, repoDir, branch string, res protocol.ProjectResourceSnapshot) (string, error) {
+	refs := []string{"refs/remotes/origin/HEAD"}
+	if res.BaseBranch != "" {
+		refs = append([]string{"refs/remotes/origin/" + res.BaseBranch, "refs/heads/" + res.BaseBranch}, refs...)
+	}
+	for _, ref := range refs {
+		base, err := runner.Output(ctx, repoDir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err == nil {
+			return runner.Output(ctx, repoDir, "merge-base", branch, base)
+		}
+	}
+	return "", errors.New("could not resolve the target branch for secret scanning")
+}
+
+func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string, res protocol.ProjectResourceSnapshot) ([]string, error) {
+	base, err := shipScanBase(ctx, runner, repoDir, tip, res)
+	if err != nil {
+		return nil, err
+	}
+	revisions := tip
+	// A local base or stale tracking ref may itself contain unpublished commits.
+	// Exclude it only when the remote confirms it is already reachable there.
+	target := "HEAD"
+	if res.BaseBranch != "" {
+		target = "refs/heads/" + res.BaseBranch
+	}
+	if advertised, err := runner.Output(ctx, repoDir, "ls-remote", "origin", target); err == nil {
+		fields := strings.Fields(advertised)
+		if len(fields) == 2 && rawCommitSHAPattern.MatchString(fields[0]) {
+			if _, err := runner.Output(ctx, repoDir, "merge-base", "--is-ancestor", base, fields[0]); err == nil {
+				revisions = base + ".." + tip
+			}
+		}
+	}
+	commits, err := runner.Output(ctx, repoDir, "rev-list", revisions)
+	if err != nil {
+		return nil, err
+	}
+	for commit := range strings.FieldsSeq(commits) {
+		diff, err := runner.Output(ctx, repoDir, "show", "--format=", "--root", "--diff-merges=first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text", "--unified=0", "--output-indicator-new=>", commit)
+		if err != nil {
+			return nil, err
+		}
+		// Preserve file headers while distinguishing added lines beginning with "++".
+		diff = strings.ReplaceAll(diff, "\n>", "\n+ ")
+		if findings := ScanDiffForSecrets(diff); len(findings) > 0 {
+			return findings, nil
+		}
+	}
+	return nil, nil
+}
+
 type remoteRepoInfo struct {
 	Provider string // "github" or "gitlab"
 	APIBase  string
@@ -400,6 +452,9 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	var repoDir, baseCommit, branch string
 	var lockKey string
 	if work.localWorktree != nil {
+		if work.localWorktree.readOnly {
+			return
+		}
 		repoDir = work.localWorktree.gitRoot
 		baseCommit = work.localWorktree.baseCommit
 		branch = out.BranchName
@@ -447,7 +502,17 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	}
 
 	// Step 1: Secret scan on added diff lines before any network push.
-	findings, diffErr := scanGitDiffForSecrets(shipCtx, runner, repoDir, baseCommit, branch)
+	pushSource := "refs/heads/" + branch
+	var findings []string
+	var diffErr error
+	if work.localWorktree != nil && work.localWorktree.taskModel {
+		pushSource, diffErr = runner.Output(shipCtx, repoDir, "rev-parse", "--verify", pushSource+"^{commit}")
+		if diffErr == nil {
+			findings, diffErr = scanTaskHistory(shipCtx, runner, repoDir, pushSource, *res)
+		}
+	} else {
+		findings, diffErr = scanGitDiffForSecrets(shipCtx, runner, repoDir, baseCommit, branch)
+	}
 	if diffErr != nil {
 		logWarn(fmt.Errorf("baton ship diff scan on %s failed: %w", branch, diffErr))
 		return
@@ -469,7 +534,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	}
 	info := parseRemoteRepoInfo(remoteURL, bundle)
 
-	pushArgs := []string{"push", "--force-with-lease", "origin", "refs/heads/" + branch + ":refs/heads/" + branch}
+	pushArgs := []string{"push", "--force-with-lease", "origin", pushSource + ":refs/heads/" + branch}
 	if info.Token != "" && (strings.HasPrefix(remoteURL, "https://") || strings.HasPrefix(remoteURL, "http://")) && !urlCredentials.MatchString(remoteURL) {
 		user := "x-access-token"
 		if info.Provider == "gitlab" {
