@@ -1842,7 +1842,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			}
 			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
 				return d.client.PutSession(ctx, runID, protocol.SessionUpdateRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: !resumed || id == options.SessionID,
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: true,
 				})
 			})
 			if update.err == nil {
