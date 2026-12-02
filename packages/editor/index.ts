@@ -427,10 +427,46 @@ export function encodeBlock(node: PMNode): string {
   serialized.set(node, result);
   return result;
 }
+function separateList(raw: string, previousMarker: string): string {
+  // A blank line alone does not separate two CommonMark lists. Switch only
+  // the outer items' markers, leaving nested items and code untouched.
+  const list = markdown.parse(raw).children[0];
+  if (list?.type !== "list") return raw;
+  const replacement =
+    previousMarker === "."
+      ? ")"
+      : previousMarker === ")"
+        ? "."
+        : previousMarker === "*"
+          ? "-"
+          : "*";
+  let result = raw;
+  for (const item of [...list.children].reverse()) {
+    const start = item.position?.start.offset ?? 0;
+    const digits = list.ordered
+      ? (raw.slice(start).match(/^\d+/)?.[0]?.length ?? 0)
+      : 0;
+    const marker = start + digits;
+    result = result.slice(0, marker) + replacement + result.slice(marker + 1);
+  }
+  return result;
+}
 export function encode(doc: PMNode): string {
+  let lastMarker = "";
   return doc.content.content
     .map((node, i) => {
-      const raw = encodeBlock(node);
+      let raw = encodeBlock(node);
+      const isList = ["orderedList", "bulletList", "taskList"].includes(
+        node.type.name,
+      );
+      const marker = (value: string) =>
+        value
+          .match(/^\s*(?:\d+([.)])|([-+*]))/)
+          ?.slice(1)
+          .find(Boolean) ?? "";
+      if (isList && lastMarker && marker(raw) === lastMarker)
+        raw = separateList(raw, lastMarker);
+      lastMarker = isList ? marker(raw) : "";
       const next = doc.maybeChild(i + 1);
       if (!next || /\n[ \t]*\r?\n$/.test(raw)) return raw;
       if (!raw.endsWith("\n")) return raw + "\n\n";

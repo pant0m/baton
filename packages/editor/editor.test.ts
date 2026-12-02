@@ -42,6 +42,19 @@ it("keeps nested rich content and untouched source when another paragraph change
     "\n\n![img](attachment://id)\n\n---\n\ntext <i>raw</i>\n\n```mermaid\ngraph TD\n```\n\nend";
   const doc = decode(source);
   expect(encode(doc)).toBe(source);
+  // Exercise regeneration without letting cached source hide a lossy codec.
+  const structural = (value: typeof doc) =>
+    schema.node(
+      "doc",
+      null,
+      value.content.content.map((n) =>
+        n.type.create({ ...n.attrs, source: null }, n.content, n.marks),
+      ),
+    );
+  const rebuilt = structural(doc);
+  expect(structural(decode(encode(rebuilt))).toJSON()).toEqual(
+    rebuilt.toJSON(),
+  );
   const types = new Set<string>();
   doc.descendants((n) => {
     types.add(n.type.name);
