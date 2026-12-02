@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -403,38 +405,81 @@ func docViewer(ctx context.Context) (bool, uuid.UUID) {
 	return false, uuid.Nil
 }
 
-// Grant download access only for references the writer can share. A literal
-// URL alone never grants permission. A mixed batch requires every contributor
-// to be able to share the attachment.
-func grantDocAttachments(ctx context.Context, q *db.Queries, ws, doc, user uuid.UUID, content string, live *LiveSave) error {
+var docAttachmentRefPattern = regexp.MustCompile(`/api/attachments/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
+
+// Grant download access only when the writer introducing a new reference can
+// read the attachment at save time.
+func grantDocAttachments(ctx context.Context, q *db.Queries, ws, doc, user uuid.UUID, previous, content string, live *LiveSave) error {
 	if !strings.Contains(content, "/api/attachments/") {
 		return nil
 	}
-	ids, err := q.ListDocumentAttachmentReferences(ctx, db.ListDocumentAttachmentReferencesParams{WorkspaceID: ws, Content: content})
+	existing := make(map[uuid.UUID]bool)
+	if strings.Contains(previous, "/api/attachments/") {
+		for _, m := range docAttachmentRefPattern.FindAllStringSubmatch(previous, -1) {
+			if id, err := uuid.Parse(m[1]); err == nil {
+				existing[id] = true
+			}
+		}
+	}
+	writersByID := make(map[uuid.UUID][]uuid.UUID)
+	var refs []string
+	cursor := 0
+	for _, loc := range docAttachmentRefPattern.FindAllStringSubmatchIndex(content, -1) {
+		id, err := uuid.Parse(content[loc[2]:loc[3]])
+		if err != nil || existing[id] {
+			continue
+		}
+		writer := user
+		if live != nil {
+			for cursor < len(live.Writers) && live.Writers[cursor].End <= loc[0] {
+				cursor++
+			}
+			if cursor >= len(live.Writers) || live.Writers[cursor].Start > loc[0] || live.Writers[cursor].End < loc[1] {
+				continue
+			}
+			if live.Writers[cursor].Actor.Type != ActorMember || live.Writers[cursor].Actor.ID == uuid.Nil {
+				continue
+			}
+			writer = live.Writers[cursor].Actor.ID
+		}
+		if _, seen := writersByID[id]; !seen {
+			refs = append(refs, "/api/attachments/"+id.String())
+		}
+		if !slices.Contains(writersByID[id], writer) {
+			writersByID[id] = append(writersByID[id], writer)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	ids, err := q.ListDocumentAttachmentReferences(ctx, db.ListDocumentAttachmentReferencesParams{
+		WorkspaceID: ws,
+		Content:     strings.Join(refs, " "),
+	})
 	if err != nil {
 		return err
 	}
-	users := []uuid.UUID{user}
-	if live != nil {
-		users = nil
-		for _, a := range live.Contributors {
-			users = append(users, a.ID)
-		}
-	}
 	var allowed []uuid.UUID
 	for _, id := range ids {
-		for i, u := range users {
-			_, err := readableAttachment(ctx, q, u, id)
+		for _, u := range writersByID[id] {
+			var err error
+			if live != nil {
+				_, err = q.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{UserID: u, ID: id})
+			} else {
+				_, err = readableAttachment(ctx, q, u, id)
+			}
 			if errors.Is(err, pgx.ErrNoRows) {
-				break
+				continue
 			}
 			if err != nil {
 				return err
 			}
-			if i == len(users)-1 {
-				allowed = append(allowed, id)
-			}
+			allowed = append(allowed, id)
+			break
 		}
+	}
+	if len(allowed) == 0 {
+		return nil
 	}
 	return q.GrantDocumentAttachments(ctx, db.GrantDocumentAttachmentsParams{WorkspaceID: ws, DocID: doc, Ids: allowed})
 }
@@ -629,7 +674,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		if err != nil {
 			return fmt.Errorf("create doc: %w", err)
 		}
-		if err := grantDocAttachments(ctx, q, wsID, created.ID, actor.ID, content, nil); err != nil {
+		if err := grantDocAttachments(ctx, q, wsID, created.ID, actor.ID, "", content, nil); err != nil {
 			return err
 		}
 		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
@@ -784,22 +829,20 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			}
 			newContent = &merged
 		}
-		if newContent != nil {
-			if err := grantDocAttachments(ctx, q, wsID, id, actor.ID, *newContent, in.live); err != nil {
-				return err
-			}
-			if _, err := validateDocContent(*newContent); err != nil {
-				return err
-			}
-		}
-
 		title := current.Title
 		if newTitle != nil {
 			title = *newTitle
 		}
 		content := current.Content
 		if newContent != nil {
-			content = NeutralDocMentions(*newContent)
+			validated, err := validateDocContent(*newContent)
+			if err != nil {
+				return err
+			}
+			content = validated
+			if err := grantDocAttachments(ctx, q, wsID, id, actor.ID, current.Content, content, in.live); err != nil {
+				return err
+			}
 		}
 		icon := current.Icon
 		if newIcon != nil {

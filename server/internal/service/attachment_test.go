@@ -522,3 +522,208 @@ func TestDocumentAttachmentLifetime(t *testing.T) {
 		})
 	}
 }
+
+func TestPlantedAndLiveDocumentAttachmentGrants(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	files, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachments := service.NewAttachmentService(f.pool, f.q, files, statusClock, slog.Default())
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+
+	privProj, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{
+		Name: new("Private"), Visibility: new("private"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makePrivateAttachment := func(name string) uuid.UUID {
+		t.Helper()
+		att, err := attachments.Upload(ctx, f.ws, f.actor, name, strings.NewReader("secret-"+name), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := "![secret](/api/attachments/" + att.ID.String() + ")"
+		if _, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{
+			Title: "Vault " + name, ProjectID: &privProj.ID, Content: ref,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return att.ID
+	}
+
+	attackerID := createWorkspaceUser(t, f.q, "att-plant-attacker@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, attackerID, service.RoleMember)
+	attacker := service.Actor{Type: service.ActorMember, ID: attackerID}
+	attackerCtx := service.WithViewer(service.WithMemberActor(t.Context(), attackerID), attackerID, service.RoleMember)
+
+	canDownload := func(user, attID uuid.UUID) bool {
+		t.Helper()
+		_, err := f.q.GetDownloadableAttachment(ctx, db.GetDownloadableAttachmentParams{ID: attID, UserID: user})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+
+	// 1. Planted reference followed by solo save, doc edit, three-way merge, and live save by owner.
+	for _, mode := range []string{"solo", "edit", "merge", "live"} {
+		t.Run("planted_"+mode, func(t *testing.T) {
+			attID := makePrivateAttachment("planted-" + mode)
+			planted := "<!-- /api/attachments/" + attID.String() + " -->"
+			pub, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{
+				Title: "Public " + mode, Content: "first\n\nsecond",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			baseRev := pub.Revision
+			withPlant := planted + "\n\nfirst\n\nsecond"
+			pub, err = docs.Update(attackerCtx, f.ws, pub.ID, attacker, service.UpdateDocInput{
+				ExpectedRevision: pub.Revision, Content: &withPlant,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if canDownload(attackerID, attID) {
+				t.Fatal("attacker planting reference granted download")
+			}
+
+			switch mode {
+			case "solo":
+				next := planted + "\n\nfirst\n\nsecond fixed"
+				_, err = docs.Update(ctx, f.ws, pub.ID, f.actor, service.UpdateDocInput{
+					ExpectedRevision: pub.Revision, Content: &next,
+				})
+			case "edit":
+				_, err = docs.Edit(ctx, f.ws, pub.ID, f.actor, service.EditDocInput{
+					Old: "second", New: "second fixed",
+				})
+			case "merge":
+				// Owner started from baseRev before attacker planted the reference.
+				next := "first\n\nsecond fixed"
+				_, err = docs.Update(ctx, f.ws, pub.ID, f.actor, service.UpdateDocInput{
+					ExpectedRevision: baseRev, Content: &next,
+				})
+			case "live":
+				snap, sErr := docs.CollabSnapshot(ctx, f.ws, pub.ID)
+				if sErr != nil {
+					t.Fatal(sErr)
+				}
+				prefix := planted + "\n\nfirst\n\n"
+				next := prefix + "second fixed"
+				_, err = docs.SaveLive(ctx, f.ws, pub.ID, f.actor, service.LiveSave{
+					Epoch:        snap.Epoch,
+					Revision:     snap.Revision,
+					Content:      next,
+					State:        []byte{1},
+					Contributors: []service.Actor{f.actor},
+					Writers:      []service.WriterRange{{Start: len(prefix), End: len(next), Actor: f.actor}},
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if canDownload(attackerID, attID) {
+				t.Errorf("%s edit by owner turned planted reference into a download grant", mode)
+			}
+		})
+	}
+
+	// 2. Live mixed batch: attacker writes private ref in their range, owner edits elsewhere -> no grant.
+	t.Run("live_mixed_attacker_range", func(t *testing.T) {
+		attID := makePrivateAttachment("live-attacker")
+		pub, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Live Mixed", Content: "init"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := docs.CollabSnapshot(ctx, f.ws, pub.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block0 := "<!-- /api/attachments/" + attID.String() + " -->\n\n"
+		block1 := "owner paragraph"
+		content := block0 + block1
+		if _, err := docs.SaveLive(ctx, f.ws, pub.ID, f.actor, service.LiveSave{
+			Epoch:        snap.Epoch,
+			Revision:     snap.Revision,
+			Content:      content,
+			State:        []byte{1},
+			Contributors: []service.Actor{attacker, f.actor},
+			Writers: []service.WriterRange{
+				{Start: 0, End: len(block0), Actor: attacker},
+				{Start: len(block0), End: len(content), Actor: f.actor},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if canDownload(attackerID, attID) {
+			t.Errorf("live save granted attachment introduced in attacker's writer range")
+		}
+	})
+
+	// 3. Live save: unattributed new attachment -> no grant even if owner is sole contributor.
+	t.Run("live_unattributed", func(t *testing.T) {
+		attID := makePrivateAttachment("live-unattributed")
+		pub, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Live Unattributed", Content: "init"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := docs.CollabSnapshot(ctx, f.ws, pub.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block0 := "![x](/api/attachments/" + attID.String() + ")\n\n"
+		block1 := "attributed text"
+		content := block0 + block1
+		if _, err := docs.SaveLive(ctx, f.ws, pub.ID, f.actor, service.LiveSave{
+			Epoch:        snap.Epoch,
+			Revision:     snap.Revision,
+			Content:      content,
+			State:        []byte{1},
+			Contributors: []service.Actor{f.actor},
+			Writers:      []service.WriterRange{{Start: len(block0), End: len(content), Actor: f.actor}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if canDownload(attackerID, attID) {
+			t.Errorf("live save granted unattributed attachment")
+		}
+	})
+
+	// 4. Live mixed batch: owner legitimately pastes private image while co-editor lacks access -> granted!
+	t.Run("live_mixed_owner_paste", func(t *testing.T) {
+		attID := makePrivateAttachment("live-owner-paste")
+		pub, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Live Owner Paste", Content: "init"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := docs.CollabSnapshot(ctx, f.ws, pub.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block0 := "![pasted](/api/attachments/" + attID.String() + ")\n\n"
+		block1 := "co-editor note"
+		content := block0 + block1
+		if _, err := docs.SaveLive(ctx, f.ws, pub.ID, attacker, service.LiveSave{
+			Epoch:        snap.Epoch,
+			Revision:     snap.Revision,
+			Content:      content,
+			State:        []byte{1},
+			Contributors: []service.Actor{f.actor, attacker},
+			Writers: []service.WriterRange{
+				{Start: 0, End: len(block0), Actor: f.actor},
+				{Start: len(block0), End: len(content), Actor: attacker},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !canDownload(attackerID, attID) {
+			t.Errorf("legitimately pasted attachment by owner got no grant when co-editor lacked access")
+		}
+	})
+}
