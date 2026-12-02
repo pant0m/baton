@@ -6,14 +6,14 @@ import (
 	"unicode"
 )
 
-// TaskIntegrationLeaderBrief applies to writable local task worktrees with issue relationships.
-const TaskIntegrationLeaderBrief = "Baton merges finished sub-issues for you at the start of your run. Review the integrated work and any exceptions in Task Branch & Delivery Rules. Do not organize separate integration branches or repeat completed merges.\n"
-
-// FormatSquadBrief renders the exact Markdown squad collaboration section injected
-// into an agent's run prompt. Both daemon prompt building and the server's
-// "What members receive" preview endpoint call this function so previews are
-// guaranteed to match runtime behavior.
+// FormatSquadBrief previews the collaboration rules, including the conditional
+// instructions for a leader running in an integration-enabled worktree.
 func FormatSquadBrief(sq *SquadBriefingSnapshot, triggerKind string) string {
+	return FormatSquadRunBrief(sq, triggerKind, true)
+}
+
+// FormatSquadRunBrief includes local delivery instructions only for an eligible run.
+func FormatSquadRunBrief(sq *SquadBriefingSnapshot, triggerKind string, integratesChildren bool) string {
 	if sq == nil {
 		return ""
 	}
@@ -27,6 +27,9 @@ func FormatSquadBrief(sq *SquadBriefingSnapshot, triggerKind string) string {
 
 	switch sq.Role {
 	case "leader":
+		if integratesChildren {
+			prompt.WriteString("In local worktrees with automatic source integration, Baton merges finished sub-issues for you at the start of your run. Review the integrated work and any exceptions in Task Branch & Delivery Rules. Do not organize separate integration branches or repeat completed merges.\n")
+		}
 		switch sq.Mode {
 		case "direct_handoff":
 			prompt.WriteString("Rules (direct_handoff): You are the squad leader. Dispatch tasks to active squad members by @-mentioning their exact mention token in a comment. Members may hand off directly to other squad members (subject to caps: 3 back-and-forth rounds per pair and 20 direct handoffs per 24 hours on this issue) and will escalate back to you if blocked or when caps are reached.\n")

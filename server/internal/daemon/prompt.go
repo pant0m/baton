@@ -213,10 +213,10 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	}
 
 	if sq := bundle.Squad; sq != nil {
-		writeSquadSection(&prompt, sq, bundle.Run.TriggerKind)
-		if worktree != nil && worktree.integration && sq.Role == "leader" && bundle.TaskRelationships != nil && (!bundle.TaskRelationships.SquadAssigned || bundle.TaskRelationships.Responsible) {
-			prompt.WriteString(protocol.TaskIntegrationLeaderBrief)
-		}
+		rel := bundle.TaskRelationships
+		integratesChildren := worktree != nil && worktree.integration && rel != nil && (!rel.SquadAssigned || rel.Responsible)
+		prompt.WriteByte('\n')
+		prompt.WriteString(protocol.FormatSquadRunBrief(sq, bundle.Run.TriggerKind, integratesChildren))
 	}
 
 	if len(bundle.JoinedChildren) > 0 {
@@ -405,11 +405,6 @@ func buildWorktreeRepairPrompt(plan *deliveryRepairPlan) string {
 	}
 	b.WriteString("```\n\nDo only this repair — do not post comments or change issue status. Reply briefly once done.\n")
 	return b.String()
-}
-
-func writeSquadSection(prompt *strings.Builder, sq *protocol.SquadBriefingSnapshot, triggerKind string) {
-	prompt.WriteByte('\n')
-	prompt.WriteString(protocol.FormatSquadBrief(sq, triggerKind))
 }
 
 func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {

@@ -130,3 +130,13 @@ func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
 		})
 	}
 }
+func TestSquadBriefPreviewsLocalSourceIntegrationForLeader(t *testing.T) {
+	leader := &SquadBriefingSnapshot{Role: "leader", Mode: "leader_dispatch"}
+	if got := FormatSquadBrief(leader, "children_completed"); !strings.Contains(got, "Baton merges finished sub-issues for you") {
+		t.Fatal(got)
+	}
+	leader.Role = "member"
+	if got := FormatSquadBrief(leader, "mention"); strings.Contains(got, "merges finished sub-issues for you") {
+		t.Fatal(got)
+	}
+}
