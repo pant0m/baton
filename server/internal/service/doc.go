@@ -764,17 +764,20 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				return err
 			}
 			added := addedBodyMentions(current.Content, *newContent)
-			if err := validateBodyMentions(ctx, q, wsID, added); err != nil {
-				return err
-			}
-			// Multiple editors may have contributed to the same changed block.
-			if in.live != nil && len(added) > 0 {
-				_, viewer := docViewer(ctx)
+			if in.live == nil {
+				if err := validateBodyMentions(ctx, q, wsID, added); err != nil {
+					return err
+				}
+			} else if len(added) > 0 {
 				for _, writer := range in.live.Contributors {
-					if writer.ID == viewer {
-						continue
+					member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: writer.ID})
+					if errors.Is(err, pgx.ErrNoRows) {
+						return ErrDocNotFound
 					}
-					if err := validateBodyMentions(WithViewer(ctx, writer.ID, RoleMember), q, wsID, added); err != nil {
+					if err != nil {
+						return err
+					}
+					if err := validateBodyMentions(WithViewer(ctx, writer.ID, member.Role), q, wsID, added); err != nil {
 						return err
 					}
 				}

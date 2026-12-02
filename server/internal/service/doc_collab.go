@@ -70,9 +70,7 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 				return DocDetail{}, ErrValidation{Field: "contributors", Message: "invalid contributor"}
 			}
 		}
-		if actor != in.Contributors[len(in.Contributors)-1] {
-			return DocDetail{}, ErrValidation{Field: "contributors", Message: "save identity must match the last writer"}
-		}
+		actor = in.Contributors[len(in.Contributors)-1]
 	}
 	end := 0
 	for _, r := range in.Writers {

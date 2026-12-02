@@ -140,3 +140,47 @@ func TestPreserveLegacyBodyReferencesOfEveryKind(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveReferencesUseContributorVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
+	ctx := service.WithMemberActor(t.Context(), owner.ID)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private reference scope"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Reference target", ProjectID: &project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Public source", Content: "first\n\nsecond"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := docs.CollabSnapshot(ctx, f.ws, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := service.Actor{Type: service.ActorMember, ID: createWorkspaceUser(t, f.q, "review-live@example.test")}
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member.ID, service.RoleMember)
+	viewer, err := docs.CollabViewer(t.Context(), f.ws, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "first\n\nsecond\n\n[reference](mention://doc/" + target.ID.String() + ")"
+	save := service.LiveSave{Revision: snap.Revision, Epoch: snap.Epoch, Content: body, State: []byte{1}, Contributors: []service.Actor{owner}, Writers: []service.WriterRange{{Start: len("first\n\nsecond\n\n"), End: len(body), Actor: owner}}}
+	second := save
+	second.Contributors = []service.Actor{member, owner}
+	_, err = docs.SaveLive(ctx, f.ws, source.ID, owner, second)
+	if !errors.As(err, new(service.ErrValidation)) {
+		t.Fatal("want rejected when second contributor is unable to read target:", err)
+	}
+	t.Log("unrelated edit by limited contributor", err)
+	out, err := docs.SaveLive(viewer, f.ws, source.ID, member, save)
+	if err != nil || out.Content != service.NeutralDocMentions(body) {
+		t.Fatal(out, err)
+	}
+	t.Log("same writer via own viewer saved at revision", out.Revision)
+}

@@ -124,6 +124,11 @@ export async function internal(
     },
   );
   if (response.status === 403 || response.status === 404) reject("rejected");
+  if (action === "save" && response.status === 400) {
+    const { error } = await response.json();
+    if (error?.code === "validation" && error?.field === "body")
+      reject("invalid_reference", 4400);
+  }
   if (!response.ok && response.status !== 409)
     throw new Error("internal " + action + " failed: " + response.status);
   return response;
@@ -165,6 +170,7 @@ export class Live {
     readonly doc: Y.Doc,
     private ticket: Ticket,
     snapshot: Snapshot,
+    private readonly notify?: (reason: string, code: number) => void,
   ) {
     this.viewer = ticket.id;
     this.fragment = doc.getXmlFragment("body");
@@ -219,12 +225,17 @@ export class Live {
       const old = new Y.Doc();
       Y.applyUpdate(old, Buffer.from(log.state, "base64"));
       const draft = markdown(old);
-      const oldBlocks=parts(old);
+      const oldBlocks = parts(old);
       old.destroy();
       const merged = recover(log.base, markdown(doc), draft);
       patch(doc, merged);
-      const blocks=parts(doc);
-      const aligned=new Map(anchors(oldBlocks,blocks,blocks).map(([previous,next])=>[previous,next]));
+      const blocks = parts(doc);
+      const aligned = new Map(
+        anchors(oldBlocks, blocks, blocks).map(([previous, next]) => [
+          previous,
+          next,
+        ]),
+      );
       for (const actor of log.contributors)
         this.contributors.set(actor.id, { actor, order: 0 });
       for (const [key, actor] of Object.entries(log.writers)) {
@@ -415,15 +426,19 @@ export class Live {
           order: image.order?.[Number(key)] ?? 0,
         }))
         .filter((range) => range.start < range.end);
-      const writer = image.contributors.at(-1)?.id ?? this.viewer;
-      const response = await internal({ ...this.ticket, id: writer }, "save", {
-        epoch: this.ticket.epoch,
-        revision: this.revision,
-        content,
-        state: image.state,
-        contributors: image.contributors,
-        writers: storedWriters,
-      });
+
+      const response = await internal(
+        { ...this.ticket, id: this.viewer },
+        "save",
+        {
+          epoch: this.ticket.epoch,
+          revision: this.revision,
+          content,
+          state: image.state,
+          contributors: image.contributors,
+          writers: storedWriters,
+        },
+      );
       if (response.status === 409) {
         const result = await response.json();
         if (result.error?.code === "stale_epoch") reject("stale_epoch", 4409);
@@ -469,7 +484,9 @@ export class Live {
   }
   private enqueue(work: () => Promise<void>) {
     const run = this.sequence.then(work);
-    this.sequence = run.catch(() => {
+    this.sequence = run.catch((error: unknown) => {
+      if (error instanceof Error && error.message === "invalid_reference")
+        this.notify?.("invalid_reference", 4400);
       this.retrySave = true;
     });
     return run;

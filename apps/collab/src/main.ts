@@ -183,7 +183,15 @@ const engine = new Hocuspocus<Session>({
   },
   async onLoadDocument({ documentName, document, context }) {
     try {
-      const live = new Live(document, context.ticket, context.snapshot!);
+      const live = new Live(
+        document,
+        context.ticket,
+        context.snapshot!,
+        (reason, code) => {
+          for (const connection of document.getConnections())
+            connection.close({ reason, code });
+        },
+      );
       await live.flush();
       lives.set(documentName, live);
     } catch (error) {
