@@ -667,19 +667,18 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 			leader := agents[squad.LeaderAgentID]
-			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID && leader.ID == rootSquad.LeaderAgentID {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, leader, now)
+				if err != nil || parentEscalation.ID != uuid.Nil {
+					return err
+				}
+			} else if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
 					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return err
 				}
 				if err == nil {
-					if leader.ID == rootSquad.LeaderAgentID {
-						category, e := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: root.StatusKey})
-						if e != nil || (category != "closed" && category != "done") {
-							return e
-						}
-					}
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
 						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
@@ -730,7 +729,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if root.CreatorType == ActorMember {
 				rootCreator = root.CreatorID
 			}
-			parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			if parentEscalation.ID == uuid.Nil {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			}
 			if err != nil {
 				return err
 			}
@@ -998,7 +999,12 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 				return err
 			}
 			leader := agents[squad.LeaderAgentID]
-			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID && leader.ID == rootSquad.LeaderAgentID {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, leader, now)
+				if err != nil || parentEscalation.ID != uuid.Nil {
+					return err
+				}
+			} else if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
 					WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
 					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now,
@@ -1007,12 +1013,6 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 					return err
 				}
 				if err == nil {
-					if leader.ID == rootSquad.LeaderAgentID {
-						category, e := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: root.StatusKey})
-						if e != nil || (category != "closed" && category != "done") {
-							return e
-						}
-					}
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{
 						WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation",
@@ -1065,7 +1065,9 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if root.CreatorType == ActorMember {
 				rootCreator = root.CreatorID
 			}
-			parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			if parentEscalation.ID == uuid.Nil {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			}
 			if err != nil {
 				return err
 			}
@@ -1383,7 +1385,7 @@ func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issu
 	if err != nil || category == "closed" || category == "done" {
 		return db.Run{}, err
 	}
-	alreadyWoken, err := q.HasChildFailureTakeover(ctx, db.HasChildFailureTakeoverParams{WorkspaceID: root.WorkspaceID, RootID: pgconv.UUID(root.ID), ChildID: pgconv.UUID(child.ID), AgentID: leader.ID})
+	alreadyWoken, err := q.HasChildFailureTakeover(ctx, db.HasChildFailureTakeoverParams{WorkspaceID: root.WorkspaceID, RootID: pgconv.UUID(root.ID), ChildID: pgconv.UUID(child.ID)})
 	if alreadyWoken || err != nil {
 		return db.Run{}, err
 	}

@@ -270,6 +270,7 @@ func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, 
 
 func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadInput) (SquadResponse, error) {
 	var result SquadResponse
+	var transferred []db.Run
 	var cancelled []archivedRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -315,7 +316,13 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 			}
 			var ids []uuid.UUID
 			for _, run := range queued {
-				if slices.Contains(affected, run.AgentID) {
+				if run.AgentID != row.LeaderAgentID && childTakeover(run) {
+					saved, err := q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: wsID, ID: run.ID, AgentID: row.LeaderAgentID, UpdatedAt: now})
+					if err != nil {
+						return err
+					}
+					transferred = append(transferred, saved)
+				} else if slices.Contains(affected, run.AgentID) {
 					ids = append(ids, run.ID)
 				}
 			}
@@ -333,6 +340,11 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 	actor, _ := ActorFromContext(ctx)
 	s.publish(wsID, actor, EventSquadChanged, id)
 	s.publishSquadCancellations(actor, cancelled)
+	if s.Runs != nil {
+		for _, r := range transferred {
+			s.Runs.publishQueued(actor, r)
+		}
+	}
 	return result, nil
 }
 

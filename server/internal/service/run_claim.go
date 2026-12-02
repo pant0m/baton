@@ -376,6 +376,8 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			} else {
 				reason = "squad_archived"
 			}
+		case childTakeover(row) && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
+		// Requeue and retarget the undelivered claim below.
 		case !active[row.AgentID]:
 			reason = "agent_archived"
 		case row.SquadID.Valid:
@@ -418,6 +420,12 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		})
 		if err != nil {
 			return fmt.Errorf("requeue undelivered run: %w", err)
+		}
+		if childTakeover(row) && squadID.Valid && row.AgentID != squad.LeaderAgentID {
+			saved, err = q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID, AgentID: squad.LeaderAgentID, UpdatedAt: now})
+			if err != nil {
+				return err
+			}
 		}
 		return revokeRunTokensTx(ctx, q, claim.WorkspaceID, claim.ID, now)
 	})
@@ -948,7 +956,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if err != nil {
 		return nil, err
 	}
-	if !squadHasAgent(squad, members, run.AgentID) {
+	if (childTakeover(run) && run.AgentID != squad.LeaderAgentID) || !squadHasAgent(squad, members, run.AgentID) {
 		return nil, errClaimSquadChanged
 	}
 	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
@@ -982,6 +990,14 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	}
 	out.Squad = brief
 	return bundledCommentIDs, nil
+}
+
+func childTakeover(run db.Run) bool {
+	if run.TriggerKind != "squad_escalation" && run.TriggerKind != "retry" && run.TriggerKind != "failover" {
+		return false
+	}
+	var failure protocol.ChildFailure
+	return json.Unmarshal(run.TriggerContext, &failure) == nil && failure.RunID != uuid.Nil && failure.Identifier != ""
 }
 
 func loadIssuePeerContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {

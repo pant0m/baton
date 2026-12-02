@@ -1101,8 +1101,8 @@ SELECT EXISTS (
     SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
         AND failed.id::text = wake.trigger_context->>'run_id'
     WHERE wake.workspace_id = $1 AND wake.issue_id = $2
-        AND wake.agent_id = $3 AND wake.trigger_kind = 'squad_escalation'
-        AND failed.issue_id = $4 AND NOT EXISTS (
+        AND wake.status <> 'cancelled' AND wake.trigger_kind IN ('squad_escalation','retry','failover')
+        AND failed.issue_id = $3 AND NOT EXISTS (
             SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
                 AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
                 AND recovery.finished_at > failed.finished_at
@@ -1113,17 +1113,11 @@ SELECT EXISTS (
 type HasChildFailureTakeoverParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	RootID      pgtype.UUID `json:"root_id"`
-	AgentID     uuid.UUID   `json:"agent_id"`
 	ChildID     pgtype.UUID `json:"child_id"`
 }
 
 func (q *Queries) HasChildFailureTakeover(ctx context.Context, arg HasChildFailureTakeoverParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasChildFailureTakeover,
-		arg.WorkspaceID,
-		arg.RootID,
-		arg.AgentID,
-		arg.ChildID,
-	)
+	row := q.db.QueryRow(ctx, hasChildFailureTakeover, arg.WorkspaceID, arg.RootID, arg.ChildID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -2800,6 +2794,81 @@ func (q *Queries) RequeueUndeliveredRun(ctx context.Context, arg RequeueUndelive
 		arg.SquadID,
 		arg.IsGuest,
 		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.TriggerKind,
+		&i.TriggeredByType,
+		&i.TriggeredByID,
+		&i.Status,
+		&i.Attempt,
+		&i.RetryOfRunID,
+		&i.Generation,
+		&i.FailureKind,
+		&i.FailureMessage,
+		&i.SessionID,
+		&i.ClaimedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AckedSeq,
+		&i.ChatID,
+		&i.ChatTurnSeq,
+		&i.SquadID,
+		&i.IsGuest,
+		&i.WorkflowStep,
+		&i.TriggerContext,
+		&i.RunMode,
+		&i.Steerable,
+		&i.BranchName,
+		&i.LeftoverRef,
+		&i.ContextReceipt,
+		&i.FirstDeliveryAt,
+		&i.DeliveryTrackingEnabled,
+		&i.DirectoryWaitBlockerID,
+		&i.PrUrl,
+		&i.VerificationResults,
+		&i.RouteIndex,
+		&i.RoutedFromRunID,
+		&i.RouteReason,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
+		&i.ContextSeq,
+		&i.ContinuationSummary,
+		&i.ContinuationFreshSession,
+		&i.ContinuationHop,
+	)
+	return i, err
+}
+
+const retargetQueuedTakeover = `-- name: RetargetQueuedTakeover :one
+UPDATE runs SET agent_id = $1, runtime_id = (SELECT a.runtime_id FROM agents a
+    WHERE a.workspace_id = $2 AND a.id = $1), route_index = 0,
+    effective_model = '', effective_thinking_level = '', updated_at = $3
+WHERE runs.workspace_id = $2 AND runs.id = $4 AND runs.status = 'queued'
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop
+`
+
+type RetargetQueuedTakeoverParams struct {
+	AgentID     uuid.UUID `json:"agent_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) RetargetQueuedTakeover(ctx context.Context, arg RetargetQueuedTakeoverParams) (Run, error) {
+	row := q.db.QueryRow(ctx, retargetQueuedTakeover,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.UpdatedAt,
 		arg.ID,
 	)
 	var i Run

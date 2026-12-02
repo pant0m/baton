@@ -556,10 +556,17 @@ SELECT EXISTS (
     SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
         AND failed.id::text = wake.trigger_context->>'run_id'
     WHERE wake.workspace_id = @workspace_id AND wake.issue_id = @root_id
-        AND wake.agent_id = @agent_id AND wake.trigger_kind = 'squad_escalation'
+        AND wake.status <> 'cancelled' AND wake.trigger_kind IN ('squad_escalation','retry','failover')
         AND failed.issue_id = @child_id AND NOT EXISTS (
             SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
                 AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
                 AND recovery.finished_at > failed.finished_at
         )
 );
+
+-- name: RetargetQueuedTakeover :one
+UPDATE runs SET agent_id = @agent_id, runtime_id = (SELECT a.runtime_id FROM agents a
+    WHERE a.workspace_id = @workspace_id AND a.id = @agent_id), route_index = 0,
+    effective_model = '', effective_thinking_level = '', updated_at = @updated_at
+WHERE runs.workspace_id = @workspace_id AND runs.id = @id AND runs.status = 'queued'
+RETURNING *;

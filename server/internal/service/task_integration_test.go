@@ -275,8 +275,12 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id=$1 AND agent_id=$2 AND trigger_kind='squad_escalation'", f.ws, leader.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("leader received %d takeovers: %v", count, err)
 	}
+	replacement := f.createBoundAgent(t, "Replacement")
+	if _, err := f.squads.Update(ctx, f.ws, sq.ID, service.SquadInput{LeaderAgentID: &replacement.ID, Members: &[]service.SquadMemberInput{{MemberType: "agent", MemberID: replacement.ID}, {MemberType: "agent", MemberID: leader.ID}, {MemberType: "agent", MemberID: qa.ID}}}); err != nil {
+		t.Fatal(err)
+	}
 	wake := f.claimByRunID(t, uuid.Nil)
-	if wake.Run.AgentID != leader.ID || wake.Run.IssueID != root.ID || wake.Run.TriggerKind != "squad_escalation" || wake.ChildFailure == nil || wake.ChildFailure.RunID != run.ID || wake.ChildFailure.Identifier != child.Identifier {
+	if wake.Run.AgentID != replacement.ID || wake.Run.IssueID != root.ID || wake.Run.TriggerKind != "squad_escalation" || wake.ChildFailure == nil || wake.ChildFailure.RunID != run.ID || wake.ChildFailure.Identifier != child.Identifier {
 		t.Fatalf("wrong escalation: %+v", wake.Run)
 	}
 	redispatch, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), SquadID: pgconv.UUID(sq.ID), IsGuest: true, AgentID: qa.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "assign", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
@@ -292,6 +296,10 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 	}
 	if next, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil || next != nil {
 		t.Fatal("re-dispatch failure woke leader again", err)
+	}
+	row, err := f.q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: f.ws, ID: child.ID})
+	if err != nil || row.StatusKey != "todo" {
+		t.Fatalf("child without a takeover: %s, %v", row.StatusKey, err)
 	}
 
 }
