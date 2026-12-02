@@ -115,3 +115,32 @@ func TestSaveLiveChecksEveryContributor(t *testing.T) {
 		t.Fatalf("partial save: %+v, %v", after, err)
 	}
 }
+
+func TestLiveWriterRangesUseUTF8Coordinates(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Bytes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "a😀b", State: []byte{1}, Contributors: []service.Actor{f.actor}}
+	for _, bounds := range [][][2]int{{{-1, 1}}, {{0, 7}}, {{1, 2}}, {{2, 5}}, {{2, 2}}, {{1, 5}, {0, 1}}, {{0, 5}, {1, 6}}} {
+		in.Writers = nil
+		for _, span := range bounds {
+			in.Writers = append(in.Writers, service.WriterRange{Start: span[0], End: span[1], Actor: f.actor})
+		}
+		if _, err = docs.SaveLive(ctx, f.ws, d.ID, f.actor, in); !errors.As(err, new(service.ErrValidation)) {
+			t.Fatalf("%v: %v", bounds, err)
+		}
+	}
+	in.Writers = []service.WriterRange{{Start: 1, End: 5, Actor: f.actor}}
+	d, err = docs.SaveLive(ctx, f.ws, d.ID, f.actor, in)
+	if err != nil || len(d.BlockAuthors) != 3 || d.BlockAuthors[1].Start != 1 || d.BlockAuthors[1].End != 5 {
+		t.Fatal(d.BlockAuthors, err)
+	}
+}

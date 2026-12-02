@@ -67,13 +67,19 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       exp: 100,
     };
     const other = { ...ticket, id: crypto.randomUUID(), name: "B" };
-    const live = new Live(doc, ticket, {
-      revision: 1,
-      epoch: ticket.epoch,
-      content: "one\n\ntwo",
-      state: null,
-      state_revision: 0,
-    });
+    const notify = vi.fn();
+    const live = new Live(
+      doc,
+      ticket,
+      {
+        revision: 1,
+        epoch: ticket.epoch,
+        content: "one\n\ntwo",
+        state: null,
+        state_revision: 0,
+      },
+      notify,
+    );
     for (const [index, author] of [ticket, other].entries()) {
       const block = doc.getXmlFragment("body").get(index) as Y.XmlElement;
       doc.transact(
@@ -84,17 +90,31 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
         },
       );
     }
+    const reader = crypto.randomUUID();
+    live.useViewer(reader);
     const [file] = readdirSync(directory);
     const checkpoint = () => readFileSync(join(directory, file!), "utf8");
     const before = checkpoint();
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { code: "validation", field: "body" } },
+          { status: 400 },
+        ),
+      )
       .mockResolvedValueOnce(Response.json({ revision: 2 }));
     vi.stubGlobal("fetch", fetch);
     await expect(live.flush()).rejects.toThrow("rejected");
     expect(checkpoint()).toBe(before);
+    await expect(live.flush()).rejects.toThrow("invalid_reference");
+    expect(notify).toHaveBeenCalledWith("invalid_reference", 4400);
+    expect(checkpoint()).toBe(before);
     await live.flush();
+    expect(fetch.mock.calls[2]?.[1]?.headers).toMatchObject({
+      "X-Member-ID": reader,
+    });
     expect(fetch.mock.calls[1]?.[1]?.body).toBe(fetch.mock.calls[0]?.[1]?.body);
     const save = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
     expect(save.content).toBe("A one\n\nB two");
