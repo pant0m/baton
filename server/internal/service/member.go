@@ -59,6 +59,11 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 		if err != nil {
 			return fmt.Errorf("clear removed member's issue owners: %w", err)
 		}
+		reassigned, err := q.ReplaceDepartedReviewers(ctx, db.ReplaceDepartedReviewersParams{WorkspaceID: wsID, Departed: userID, UpdatedAt: now})
+		if err != nil {
+			return fmt.Errorf("reassign departed reviewer: %w", err)
+		}
+		issues = append(issues, reassigned...)
 		types, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
 			WorkspaceID: wsID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
 		})

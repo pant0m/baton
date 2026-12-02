@@ -77,10 +77,13 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				if !allowed {
 					return ErrReviewForbidden
 				}
-			} else if actor.ID != r.ReviewerID {
-				return ErrReviewForbidden
+			} else if err := authorizeReviewSigner(ctx, q, actor, r); err != nil {
+				return err
 			}
 			if r.State != "pending" {
+				if r.Automatic {
+					return ErrReviewConflict
+				}
 				history, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
 				if err != nil {
 					return err

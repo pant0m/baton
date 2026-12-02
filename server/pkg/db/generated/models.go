@@ -563,6 +563,10 @@ type IssueReview struct {
 	DecidedAt          pgtype.Timestamptz `json:"decided_at"`
 	InvalidatedAt      pgtype.Timestamptz `json:"invalidated_at"`
 	FrozenDeliverables []byte             `json:"frozen_deliverables"`
+	Automatic          bool               `json:"automatic"`
+	ProcessingID       pgtype.UUID        `json:"processing_id"`
+	ProcessingUntil    pgtype.Timestamptz `json:"processing_until"`
+	WaitingForMerge    bool               `json:"waiting_for_merge"`
 }
 
 type IssueStatus struct {

@@ -235,6 +235,25 @@ func canCancelReview(ctx context.Context, q *db.Queries, wsID uuid.UUID, actor A
 	return CanAdministerWorkspace(member.Role), nil
 }
 
+func authorizeReviewSigner(ctx context.Context, q *db.Queries, actor Actor, round db.IssueReview) error {
+	if actor.Type != ActorMember {
+		return ErrReviewForbidden
+	}
+	if actor.ID == round.ReviewerID {
+		return nil
+	}
+	if round.Automatic {
+		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: round.WorkspaceID, UserID: actor.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if CanAdministerWorkspace(member.Role) {
+			return nil
+		}
+	}
+	return ErrReviewForbidden
+}
+
 func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref string, decision ReviewDecision) (IssueMoveResult, error) {
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
@@ -259,8 +278,8 @@ func (s *IssueService) DecideReview(ctx context.Context, ws uuid.UUID, ref strin
 		if !allowed {
 			return IssueMoveResult{}, ErrReviewForbidden
 		}
-	} else if actor.ID != round.ReviewerID {
-		return IssueMoveResult{}, ErrReviewForbidden
+	} else if err := authorizeReviewSigner(ctx, s.queries, actor, round); err != nil {
+		return IssueMoveResult{}, err
 	}
 	var target string
 	switch decision.State {
@@ -300,8 +319,8 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 		if !allowed {
 			return r, ErrReviewForbidden
 		}
-	} else if r.ReviewerID != actor.ID {
-		return r, ErrReviewForbidden
+	} else if err := authorizeReviewSigner(ctx, q, actor, r); err != nil {
+		return r, err
 	}
 	if r.ID != decision.ID || r.State != "pending" {
 		return r, ErrReviewConflict
@@ -378,7 +397,7 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	return r, reviewActivity(ctx, q, actor, r, decision.State, now)
 }
 
-func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, step Step, workflowID uuid.UUID, delivery ReviewDelivery, latest *db.IssueReview, forwardApproval bool, now time.Time) error {
+func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, step Step, workflowID uuid.UUID, delivery ReviewDelivery, latest *db.IssueReview, forwardApproval, automatic bool, now time.Time) error {
 	if step.Handler.ID == nil || step.EffectiveNextStatusKey == nil {
 		return ErrReviewRequired
 	}
@@ -392,7 +411,7 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	if err != nil {
 		return err
 	}
-	p := db.CreateIssueReviewParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, WorkflowID: workflowID, StatusKey: step.StatusKey,
+	p := db.CreateIssueReviewParams{Automatic: automatic, WorkspaceID: after.WorkspaceID, IssueID: after.ID, WorkflowID: workflowID, StatusKey: step.StatusKey,
 		ReviewerID: *step.Handler.ID, StepCriteria: step.Instructions, IssueCriteria: after.AcceptanceCriteria,
 		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: actor.Type, ReturnToID: actor.ID,
 		Delivery: summary, NextStatusKey: *step.EffectiveNextStatusKey, BackStatusKey: pgconv.TextPtr(step.BackStatusKey), SubmittedAt: now}
@@ -422,6 +441,9 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 		p.SourceCommentID, p.CommentRevision, p.SourceRunID = pgconv.UUID(c.ID), pgconv.Int4(c.Revision), c.SourceRunID
 	} else if summary == "" {
 		return ErrValidation{Field: "review_delivery", Message: "choose a delivery comment or provide a summary"}
+	}
+	if automatic && latest != nil && latest.State == "returned" && latest.SourceRunID == p.SourceRunID {
+		return ErrValidation{Field: "review_delivery", Message: "start a new run before delivering returned work"}
 	}
 	if latest != nil && latest.State == "returned" && latest.WorkflowID == workflowID && latest.StatusKey == step.StatusKey &&
 		latest.Delivery == p.Delivery && latest.SourceCommentID == p.SourceCommentID && latest.CommentRevision == p.CommentRevision &&
@@ -581,14 +603,14 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		if automatic != nil {
 			fallback = automatic
 		}
-		return fallback, submitReview(ctx, q, actor, before, after, target, workflowID, delivery, latest, decision != nil && decision.State == "approved", s.now())
+		return fallback, submitReview(ctx, q, actor, before, after, target, workflowID, delivery, latest, decision != nil && decision.State == "approved", automatic != nil, s.now())
 	}
 	return fallback, nil
 }
 
 // Project switches and workflow edits can move many issues without calling Move. Check those placements before applying the remap.
 func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, scope workflowIssueScope, oldSteps, newSteps []Step, oldWorkflow, newWorkflow uuid.UUID, remap map[string]string) ([]uuid.UUID, error) {
-	if len(scope.issueIDs) == 0 && ((len(scope.projectIDs) == 0 && !scope.workflowID.Valid) || !slices.ContainsFunc(oldSteps, func(s Step) bool { return s.RequiresReview }) && !slices.ContainsFunc(newSteps, func(s Step) bool { return s.RequiresReview })) {
+	if len(scope.issueIDs) == 0 && len(scope.projectIDs) == 0 && !scope.workflowID.Valid {
 		return nil, nil
 	}
 	rows, err := q.ListOpenWorkflowReviewPlacements(ctx, db.ListOpenWorkflowReviewPlacementsParams{
@@ -644,7 +666,11 @@ func planReviewMigration(ctx context.Context, q *db.Queries, ws uuid.UUID, scope
 		if len(rounds) > 0 && rounds[0].State == "pending" {
 			r := rounds[0]
 			next, ok := findIssueStep(newSteps, r.NextStatusKey)
-			if oldWorkflow != newWorkflow || !target.RequiresReview || key != r.StatusKey || !ok || next.Position <= target.Position {
+			gateRetained := target.RequiresReview
+			if r.Automatic {
+				gateRetained = target.StatusKey == "in_review" && !target.RequiresReview && target.Handler.Type == "none"
+			}
+			if oldWorkflow != newWorkflow || !gateRetained || key != r.StatusKey || !ok || next.Position <= target.Position {
 				invalid = true
 			}
 			if r.BackStatusKey.Valid {

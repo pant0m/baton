@@ -18,11 +18,11 @@ ORDER BY round_no DESC LIMIT 1;
 -- name: CreateIssueReview :one
 INSERT INTO issue_reviews (workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id,
     submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria,
-    delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at)
+    delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, automatic)
 VALUES (@workspace_id, @issue_id, @workflow_id, @status_key,
     (SELECT COALESCE(max(r.round_no), 0) + 1 FROM issue_reviews r WHERE r.workspace_id = @workspace_id AND r.issue_id = @issue_id),
     @reviewer_id, @submitted_by_type, @submitted_by_id, @return_to_type, @return_to_id, @step_criteria, @issue_criteria,
-    @delivery, @source_comment_id, @comment_revision, @source_run_id, @next_status_key, @back_status_key, @submitted_at)
+    @delivery, @source_comment_id, @comment_revision, @source_run_id, @next_status_key, @back_status_key, @submitted_at, @automatic)
 RETURNING *;
 
 -- name: DecideIssueReview :one
@@ -72,3 +72,19 @@ ORDER BY issue_id, round_no DESC;
 -- name: ReassignIssueReview :execrows
 UPDATE issue_reviews SET reviewer_id = @reviewer_id
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'pending';
+
+-- name: ReplaceDepartedReviewers :many
+WITH replacements AS (
+    SELECT r.id, r.issue_id,
+           COALESCE(o.user_id, c.user_id, (SELECT m.user_id FROM members m
+               WHERE m.workspace_id = @workspace_id AND m.role = 'owner' ORDER BY m.created_at, m.user_id LIMIT 1)) AS replacement
+    FROM issue_reviews r JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
+    LEFT JOIN members o ON o.workspace_id = i.workspace_id AND o.user_id = i.owner_id
+    LEFT JOIN members c ON c.workspace_id = i.workspace_id AND i.creator_type = 'member' AND c.user_id = i.creator_id
+    WHERE r.workspace_id = @workspace_id AND r.automatic AND r.state = 'pending' AND r.reviewer_id = @departed
+), reassigned AS (
+    UPDATE issue_reviews r SET reviewer_id = x.replacement, processing_id = NULL, processing_until = NULL
+    FROM replacements x WHERE r.workspace_id = @workspace_id AND r.id = x.id RETURNING r.issue_id, r.reviewer_id
+)
+UPDATE issues i SET assignee_type = 'member', assignee_id = r.reviewer_id, updated_at = @updated_at
+FROM reassigned r WHERE i.workspace_id = @workspace_id AND i.id = r.issue_id RETURNING i.id;
