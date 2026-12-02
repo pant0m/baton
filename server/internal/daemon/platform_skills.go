@@ -18,7 +18,7 @@ func chiefOfStaffPlatformSkill() protocol.SkillBundle {
 	return protocol.SkillBundle{
 		ID:          chiefOfStaffSkillID,
 		Name:        "baton-chief-of-staff",
-		Description: "Built-in Baton workflow for the Chief of Staff (领航狐) to inspect runtimes, scaffold projects/agents/squads, and verify setups safely.",
+		Description: "Built-in Baton workflow for the Chief of Staff to inspect runtimes, scaffold projects/agents/squads, and verify setups safely.",
 		Content:     chiefOfStaffSkillContent,
 	}
 }

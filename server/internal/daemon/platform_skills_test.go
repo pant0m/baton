@@ -15,8 +15,11 @@ func TestChiefOfStaffPlatformSkillContentAndFrontmatter(t *testing.T) {
 	if skill.ID != chiefOfStaffSkillID || skill.Name != "baton-chief-of-staff" {
 		t.Fatalf("unexpected platform skill metadata: %+v", skill)
 	}
+	if strings.Contains(skill.Content, "领航狐") || strings.Contains(skill.Description, "领航狐") {
+		t.Fatal("platform skill contains a fixed agent name")
+	}
 	for _, want := range []string{
-		`领航狐`,
+		`Chief of Staff`,
 		`"$BATON_CLI" runtime list --output json`,
 		`"$BATON_CLI" project create`,
 		`"$BATON_CLI" project resource add`,

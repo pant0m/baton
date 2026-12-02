@@ -126,3 +126,21 @@ func TestChatAutoModeScopeAndMissingSnapshot(t *testing.T) {
 		t.Fatalf("missing chat snapshot produced prompt: %s", got)
 	}
 }
+
+func TestChiefChatInstructionsUseAgentName(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true, Name: "接力官"}}
+	for _, tc := range []struct{ name, want string }{
+		{"接力官", "You are the workspace Chief of Staff, named 接力官."},
+		{"", "You are the workspace Chief of Staff."},
+	} {
+		bundle.Agent.Name = tc.name
+		if got := buildRunInstructions(bundle, "chat"); !strings.Contains(got, tc.want) || strings.Contains(got, "领航狐") {
+			t.Errorf("name %q: got %q", tc.name, got)
+		}
+	}
+	bundle.Agent = protocol.AgentExecutionConfig{Instructions: "build things"}
+	const ordinary = "build things\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+	if got := buildRunInstructions(bundle, "chat"); got != ordinary {
+		t.Fatalf("ordinary chat instructions = %q", got)
+	}
+}
