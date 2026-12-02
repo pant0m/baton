@@ -247,13 +247,6 @@ UPDATE issues i SET status_key = @status_key, position = (@positions::double pre
 FROM unnest(@issue_ids::uuid[]) WITH ORDINALITY AS moved(id, slot)
 WHERE i.workspace_id = @workspace_id AND i.id = moved.id;
 
--- name: ListIssueChildrenWithStatusCategory :many
-SELECT i.id, i.number, i.title, i.status_key, s.category
-FROM issues i
-JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id
-ORDER BY i.number, i.id;
-
 -- name: ListIssueEventRows :many
 SELECT sqlc.embed(i), counts.total, counts.done
 FROM issues i

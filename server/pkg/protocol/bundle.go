@@ -8,7 +8,8 @@ import (
 )
 
 type RuntimeCapabilities struct {
-	LocalWorktree bool `json:"local_worktree,omitempty"`
+	ProvisionalSynthesis bool `json:"provisional_synthesis,omitempty"`
+	LocalWorktree        bool `json:"local_worktree,omitempty"`
 	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
 	MidRunInput   bool `json:"mid_run_input,omitempty"`
 	DockerSandbox bool `json:"docker_sandbox,omitempty"`
@@ -82,6 +83,8 @@ type TaskRelationships struct {
 }
 
 type RunExecutionBundle struct {
+	SynthesisSequence      int64                  `json:"-"`
+	ChildDeliveries        []string               `json:"-"`
 	TaskRelationships      *TaskRelationships     `json:"task_relationships,omitempty"`
 	BranchModel            string                 `json:"branch_model,omitempty"`
 	Run                    RunDescriptor          `json:"run"`

@@ -138,37 +138,6 @@ UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
         ELSE 0
     END
 WHERE runs.workspace_id = $1 AND runs.id = $2
-        AND (NOT (runs.trigger_kind = 'children_completed' OR
-            (runs.trigger_kind IN ('retry', 'failover') AND runs.trigger_context ? 'joined_children'))
-            OR (EXISTS (
-                SELECT 1 FROM issues parent
-                JOIN issue_statuses st ON st.workspace_id = parent.workspace_id AND st.key = parent.status_key
-                WHERE parent.workspace_id = runs.workspace_id AND parent.id = runs.issue_id
-                    AND st.category NOT IN ('done', 'closed') AND (
-                        (parent.assignee_type = 'agent' AND parent.assignee_id = runs.agent_id) OR
-                        (parent.assignee_type = 'squad' AND parent.assignee_id = runs.squad_id AND EXISTS (
-                            SELECT 1 FROM squads squad WHERE squad.workspace_id = parent.workspace_id
-                                AND squad.id = parent.assignee_id AND squad.leader_agent_id = runs.agent_id
-                                AND squad.archived_at IS NULL
-                        ))
-                    )
-            ) AND EXISTS (
-                SELECT 1 FROM issues c JOIN issue_statuses st ON st.workspace_id = c.workspace_id AND st.key = c.status_key
-                WHERE c.workspace_id = runs.workspace_id AND c.parent_id = runs.issue_id
-                HAVING bool_and(st.category IN ('done', 'closed')) AND bool_or(st.category = 'done')
-            ) AND NOT EXISTS (
-                SELECT 1 FROM issues child JOIN runs pending
-                    ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
-                WHERE child.workspace_id = runs.workspace_id AND child.parent_id = runs.issue_id
-                    AND (pending.status IN ('claimed', 'running') OR (pending.status = 'queued' AND (
-                        runs.created_at > ($5::timestamptz - interval '2 minutes') OR EXISTS (
-                            SELECT 1 FROM agents worker JOIN runtimes rt ON rt.workspace_id = worker.workspace_id
-                                AND rt.id = CASE WHEN pending.route_index > 0 THEN pending.runtime_id ELSE worker.runtime_id END
-                            WHERE worker.workspace_id = child.workspace_id AND worker.id = pending.agent_id
-                                AND worker.archived_at IS NULL AND rt.last_heartbeat_at >= ($5::timestamptz - interval '1 minute')
-                        )
-                    )))
-            )))
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop
 `
 
@@ -1246,41 +1215,10 @@ WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
-        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= $3::timestamptz OR NOT EXISTS (
+        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= $4::timestamptz OR NOT EXISTS (
             SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
-                AND prior.id = r.retry_of_run_id AND prior.failure_message = $4::text
+                AND prior.id = r.retry_of_run_id AND prior.failure_message = $5::text
         ))
-        AND (NOT (r.trigger_kind = 'children_completed' OR
-            (r.trigger_kind IN ('retry', 'failover') AND r.trigger_context ? 'joined_children'))
-            OR (EXISTS (
-                SELECT 1 FROM issues parent
-                JOIN issue_statuses st ON st.workspace_id = parent.workspace_id AND st.key = parent.status_key
-                WHERE parent.workspace_id = r.workspace_id AND parent.id = r.issue_id
-                    AND st.category NOT IN ('done', 'closed') AND (
-                        (parent.assignee_type = 'agent' AND parent.assignee_id = r.agent_id) OR
-                        (parent.assignee_type = 'squad' AND parent.assignee_id = r.squad_id AND EXISTS (
-                            SELECT 1 FROM squads squad WHERE squad.workspace_id = parent.workspace_id
-                                AND squad.id = parent.assignee_id AND squad.leader_agent_id = r.agent_id
-                                AND squad.archived_at IS NULL
-                        ))
-                    )
-            ) AND EXISTS (
-                SELECT 1 FROM issues c JOIN issue_statuses st ON st.workspace_id = c.workspace_id AND st.key = c.status_key
-                WHERE c.workspace_id = r.workspace_id AND c.parent_id = r.issue_id
-                HAVING bool_and(st.category IN ('done', 'closed')) AND bool_or(st.category = 'done')
-            ) AND NOT EXISTS (
-                SELECT 1 FROM issues child JOIN runs pending
-                    ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
-                WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
-                    AND (pending.status IN ('claimed', 'running') OR (pending.status = 'queued' AND (
-                        r.created_at > $5::timestamptz OR EXISTS (
-                            SELECT 1 FROM agents worker JOIN runtimes rt ON rt.workspace_id = worker.workspace_id
-                                AND rt.id = CASE WHEN pending.route_index > 0 THEN pending.runtime_id ELSE worker.runtime_id END
-                            WHERE worker.workspace_id = child.workspace_id AND worker.id = pending.agent_id
-                                AND worker.archived_at IS NULL AND rt.last_heartbeat_at >= $6::timestamptz
-                        )
-                    )))
-            )))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
@@ -1315,16 +1253,15 @@ WITH eligible AS NOT MATERIALIZED (
                 AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
         )
 )
-SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20
+SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20 OFFSET $3::int
 `
 
 type ListClaimCandidatesParams struct {
 	WorkspaceID      uuid.UUID   `json:"workspace_id"`
 	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	PageOffset       int32       `json:"page_offset"`
 	RetryCutoff      time.Time   `json:"retry_cutoff"`
 	RateLimitMessage string      `json:"rate_limit_message"`
-	JoinCutoff       time.Time   `json:"join_cutoff"`
-	OnlineSince      time.Time   `json:"online_since"`
 }
 
 type ListClaimCandidatesRow struct {
@@ -1336,10 +1273,9 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 	rows, err := q.db.Query(ctx, listClaimCandidates,
 		arg.WorkspaceID,
 		arg.RuntimeID,
+		arg.PageOffset,
 		arg.RetryCutoff,
 		arg.RateLimitMessage,
-		arg.JoinCutoff,
-		arg.OnlineSince,
 	)
 	if err != nil {
 		return nil, err
@@ -1468,45 +1404,6 @@ func (q *Queries) ListOrphanRunCandidates(ctx context.Context, arg ListOrphanRun
 	for rows.Next() {
 		var i ListOrphanRunCandidatesRow
 		if err := rows.Scan(&i.ID, &i.Generation); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOutstandingChildRuns = `-- name: ListOutstandingChildRuns :many
-SELECT pending.id, child.id AS child_id, pending.status
-FROM issues child JOIN runs pending ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
-WHERE child.workspace_id = $1 AND child.parent_id = $2
-    AND pending.status IN ('queued', 'claimed', 'running')
-ORDER BY child.id, pending.created_at, pending.id
-`
-
-type ListOutstandingChildRunsParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ParentID    pgtype.UUID `json:"parent_id"`
-}
-
-type ListOutstandingChildRunsRow struct {
-	ID      uuid.UUID `json:"id"`
-	ChildID uuid.UUID `json:"child_id"`
-	Status  string    `json:"status"`
-}
-
-func (q *Queries) ListOutstandingChildRuns(ctx context.Context, arg ListOutstandingChildRunsParams) ([]ListOutstandingChildRunsRow, error) {
-	rows, err := q.db.Query(ctx, listOutstandingChildRuns, arg.WorkspaceID, arg.ParentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListOutstandingChildRunsRow{}
-	for rows.Next() {
-		var i ListOutstandingChildRunsRow
-		if err := rows.Scan(&i.ID, &i.ChildID, &i.Status); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1826,6 +1723,148 @@ func (q *Queries) ListSupersededRunCandidates(ctx context.Context, arg ListSuper
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSynthesisChildren = `-- name: ListSynthesisChildren :many
+WITH parent AS (
+    SELECT i.workspace_id, i.id, a.id AS agent_id, a.runtime_id, sq.id AS squad_id, w.issue_prefix,
+        COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
+        COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
+    FROM issues i JOIN workspaces w ON w.id=i.workspace_id
+    JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+    LEFT JOIN squads sq ON sq.workspace_id=i.workspace_id AND i.assignee_type='squad' AND sq.id=i.assignee_id AND sq.archived_at IS NULL
+    JOIN agents a ON a.workspace_id=i.workspace_id AND a.archived_at IS NULL
+        AND a.id=CASE WHEN i.assignee_type='agent' THEN i.assignee_id ELSE sq.leader_agent_id END
+    LEFT JOIN LATERAL (
+        SELECT r.context_receipt FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id
+            AND r.status='completed' AND r.context_receipt ? 'synthesis_sequence'
+        ORDER BY (r.context_receipt->>'synthesis_sequence')::bigint DESC LIMIT 1
+    ) last_synthesis ON true
+    WHERE i.workspace_id = $2 AND i.id = $3 AND st.category NOT IN ('closed','done')
+)
+SELECT c.id,c.number,c.title,c.status_key,st.category,p.agent_id,p.runtime_id,p.squad_id,p.issue_prefix,p.sequence::bigint AS sequence,
+    delivery.ids::text[] AS deliveries,
+    bool_or(NOT p.consumed @> to_jsonb(delivery.ids)) OVER ()::boolean AS owed,
+    bool_and(st.category IN ('closed','done')) OVER ()::boolean AS finished,
+    COALESCE(pending.ids,ARRAY[]::uuid[])::uuid[] AS outstanding,
+    COALESCE(pending.can_start,false)::boolean AS hold
+FROM parent p JOIN issues c ON c.workspace_id=p.workspace_id AND c.parent_id=p.id
+JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
+CROSS JOIN LATERAL (
+    SELECT ARRAY(SELECT r.id::text FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'
+        UNION ALL SELECT c.id::text || '/' || COALESCE((SELECT max(act.id) FROM issue_activities act
+            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category='done') AS ids
+) delivery
+LEFT JOIN LATERAL (
+    SELECT array_agg(r.id ORDER BY r.created_at,r.id) AS ids,
+        bool_or(r.status IN ('claimed','running') OR rt.last_heartbeat_at >= $1) AS can_start
+    FROM runs r
+    LEFT JOIN agents worker ON worker.workspace_id=r.workspace_id AND worker.id=r.agent_id
+    LEFT JOIN runtimes rt ON rt.workspace_id=r.workspace_id AND rt.id=CASE WHEN r.route_index>0 THEN r.runtime_id ELSE worker.runtime_id END
+    WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND (r.status IN ('claimed','running') OR (
+        r.status='queued' AND worker.id IS NOT NULL AND worker.archived_at IS NULL
+        AND r.trigger_kind <> 'children_completed' AND NOT r.trigger_context ? 'joined_children'
+        AND (r.trigger_kind <> 'peer_ask' OR EXISTS (SELECT 1 FROM peer_asks ask WHERE ask.workspace_id=r.workspace_id AND ask.target_run_id=r.id AND ask.status='pending'))
+        AND (r.squad_id IS NULL OR EXISTS (
+            SELECT 1 FROM squads team JOIN agents leader ON leader.workspace_id=team.workspace_id AND leader.id=team.leader_agent_id AND leader.archived_at IS NULL
+            WHERE team.workspace_id=r.workspace_id AND team.id=r.squad_id AND team.archived_at IS NULL AND (team.leader_agent_id=r.agent_id OR (
+                NOT (r.trigger_kind IN ('squad_escalation','retry','failover') AND COALESCE(r.trigger_context->>'identifier','') <> ''
+                    AND COALESCE(r.trigger_context->>'run_id','') NOT IN ('','00000000-0000-0000-0000-000000000000'))
+                AND EXISTS (SELECT 1 FROM squad_members member WHERE member.workspace_id=r.workspace_id
+                    AND member.squad_id=team.id AND member.member_type='agent' AND member.member_id=r.agent_id)))))
+    ))
+) pending ON true
+ORDER BY c.number,c.id
+`
+
+type ListSynthesisChildrenParams struct {
+	OnlineSince time.Time `json:"online_since"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ParentID    uuid.UUID `json:"parent_id"`
+}
+
+type ListSynthesisChildrenRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Number      int32       `json:"number"`
+	Title       string      `json:"title"`
+	StatusKey   string      `json:"status_key"`
+	Category    string      `json:"category"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+	IssuePrefix string      `json:"issue_prefix"`
+	Sequence    int64       `json:"sequence"`
+	Deliveries  []string    `json:"deliveries"`
+	Owed        bool        `json:"owed"`
+	Finished    bool        `json:"finished"`
+	Outstanding []uuid.UUID `json:"outstanding"`
+	Hold        bool        `json:"hold"`
+}
+
+func (q *Queries) ListSynthesisChildren(ctx context.Context, arg ListSynthesisChildrenParams) ([]ListSynthesisChildrenRow, error) {
+	rows, err := q.db.Query(ctx, listSynthesisChildren, arg.OnlineSince, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSynthesisChildrenRow{}
+	for rows.Next() {
+		var i ListSynthesisChildrenRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.StatusKey,
+			&i.Category,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.SquadID,
+			&i.IssuePrefix,
+			&i.Sequence,
+			&i.Deliveries,
+			&i.Owed,
+			&i.Finished,
+			&i.Outstanding,
+			&i.Hold,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSynthesisParents = `-- name: ListSynthesisParents :many
+SELECT i.id FROM issues i WHERE i.workspace_id = $1 AND ($2::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = $2))
+    AND EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id)
+`
+
+type ListSynthesisParentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ListSynthesisParents(ctx context.Context, arg ListSynthesisParentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSynthesisParents, arg.WorkspaceID, arg.SquadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

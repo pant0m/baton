@@ -1,11 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -15,150 +16,115 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
-func (s *RunService) checkJoinedParentWakeup(ctx context.Context, wsID uuid.UUID, actor Actor, child Issue) {
-	if s == nil || !child.ParentID.Valid {
-		return
-	}
-	category, err := s.queries.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{
-		WorkspaceID: wsID,
-		Key:         child.StatusKey,
-	})
-	if err != nil {
-		s.logParentWakeupError(ctx, wsID, child.ParentID.Bytes, err)
-		return
-	}
-	if category != "done" && category != "closed" {
-		return
-	}
-	if err := s.enqueueJoinedParentWakeup(ctx, wsID, child.ParentID.Bytes, actor); err != nil {
-		s.logParentWakeupError(ctx, wsID, child.ParentID.Bytes, err)
+func (s *RunService) checkJoinedParentWakeup(ctx context.Context, ws uuid.UUID, actor Actor, issue Issue) {
+	s.reconcileParent(ctx, ws, issue.ID, actor)
+	if issue.ParentID.Valid {
+		s.reconcileParent(ctx, ws, issue.ParentID.Bytes, actor)
 	}
 }
 
-func (s *RunService) enqueueJoinedParentWakeup(ctx context.Context, wsID, parentID uuid.UUID, actor Actor) error {
+func loadSynthesis(ctx context.Context, q *db.Queries, run db.Run, now time.Time, provisional bool) ([]db.ListSynthesisChildrenRow, error) {
+	children, err := q.ListSynthesisChildren(ctx, db.ListSynthesisChildrenParams{WorkspaceID: run.WorkspaceID, ParentID: run.IssueID.Bytes, OnlineSince: now.Add(-runtimeOnlineWindow)})
+	if err != nil {
+		return nil, err
+	}
+	if len(children) == 0 || run.AgentID != children[0].AgentID || run.SquadID != children[0].SquadID {
+		return nil, errSynthesisObsolete
+	}
+	if children[0].Finished && !children[0].Owed {
+		return nil, errSynthesisObsolete
+	}
+	if !children[0].Finished {
+		return nil, errSynthesisHeld
+	}
+	for _, child := range children {
+		if child.Hold || (len(child.Outstanding) > 0 && (!provisional || now.Sub(run.CreatedAt) < 2*time.Minute)) {
+			return nil, errSynthesisHeld
+		}
+	}
+	return children, nil
+}
+
+func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID, actor Actor) {
+	if s == nil || parentID == uuid.Nil {
+		return
+	}
 	var queued db.Run
+	var ended []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
 			return err
 		}
-		parent, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: parentID})
+		parent, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: parentID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("lock parent issue: %w", err)
+			return err
 		}
-		parentCat, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{
-			WorkspaceID: wsID,
-			Key:         parent.StatusKey,
-		})
-		if err != nil {
-			return fmt.Errorf("read parent status category: %w", err)
-		}
-		if parentCat == "done" || parentCat == "closed" {
-			return nil
-		}
-		if !parent.AssigneeID.Valid || (parent.AssigneeType.String != ActorAgent && parent.AssigneeType.String != ActorSquad) {
-			return nil
-		}
-		children, err := q.ListIssueChildrenWithStatusCategory(ctx, db.ListIssueChildrenWithStatusCategoryParams{
-			WorkspaceID: wsID,
-			ParentID:    pgconv.UUID(parent.ID),
-		})
-		if err != nil {
-			return fmt.Errorf("list parent children: %w", err)
-		}
-		if len(children) == 0 {
-			return nil
-		}
-		hasDone := false
-		for _, c := range children {
-			if c.Category == "done" {
-				hasDone = true
-			} else if c.Category != "closed" {
-				return nil
+		if parent.AssigneeType.String == ActorSquad && parent.AssigneeID.Valid {
+			if _, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: []uuid.UUID{parent.AssigneeID.Bytes}}); err != nil {
+				return err
 			}
 		}
-		if !hasDone {
-			return nil
+		children, err := q.ListSynthesisChildren(ctx, db.ListSynthesisChildrenParams{WorkspaceID: ws, ParentID: parentID, OnlineSince: s.now().Add(-runtimeOnlineWindow)})
+		if err != nil {
+			return err
 		}
-
-		// Lock target squad/agent before locking runs to preserve canonical lock order.
-		var targetAgentID uuid.UUID
-		var squadID pgtype.UUID
-		switch parent.AssigneeType.String {
-		case ActorAgent:
-			targetAgentID = parent.AssigneeID.Bytes
-		case ActorSquad:
-			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{
-				WorkspaceID: wsID,
-				Ids:         []uuid.UUID{parent.AssigneeID.Bytes},
-			})
+		var target db.Agent
+		var squad pgtype.UUID
+		if len(children) > 0 {
+			squad = children[0].SquadID
+			agents, err := lockCollaborationAgents(ctx, q, ws, []uuid.UUID{children[0].AgentID}, false)
 			if err != nil {
-				return fmt.Errorf("lock parent squad: %w", err)
+				return err
 			}
-			if len(squads) == 0 {
-				return nil
-			}
-			squadID = parent.AssigneeID
-			targetAgentID = squads[0].LeaderAgentID
+			target = agents[children[0].AgentID]
 		}
-		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: targetAgentID})
-		if errors.Is(err, pgx.ErrNoRows) || agent.ArchivedAt.Valid {
-			return nil
-		}
+		runs, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{WorkspaceID: ws, IssueID: pgconv.UUID(parentID)})
 		if err != nil {
-			return fmt.Errorf("lock parent target agent: %w", err)
+			return err
 		}
-
-		unfinished, err := q.LockUnfinishedIssueRuns(ctx, db.LockUnfinishedIssueRunsParams{
-			WorkspaceID: wsID,
-			IssueID:     pgconv.UUID(parent.ID),
-		})
-		if err != nil {
-			return fmt.Errorf("lock unfinished parent runs: %w", err)
+		present := false
+		for _, r := range runs {
+			if !isJoinedRun(r.TriggerKind, r.TriggerContext) {
+				continue
+			}
+			if r.Status != "queued" || (target.ID == r.AgentID && squad == r.SquadID && (!children[0].Finished || children[0].Owed)) {
+				present = true
+				continue
+			}
+			saved, err := terminateRunTx(ctx, q, r, "cancelled", "", "synthesis responsibility ended", r.SessionID, "", "", "", s.now())
+			if err != nil {
+				return err
+			}
+			ended = append(ended, saved)
 		}
-		for _, r := range unfinished {
-			if isJoinedRun(r.TriggerKind, r.TriggerContext) {
-				return nil
+		if !present && target.ID != uuid.Nil && children[0].Finished && children[0].Owed {
+			if actor.ID == uuid.Nil {
+				actor = Actor{Type: parent.CreatorType, ID: parent.CreatorID}
+			}
+			queued, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(parentID), AgentID: target.ID, SquadID: squad, RuntimeID: target.RuntimeID, TriggerKind: "children_completed", TriggerContext: []byte(`{"joined_children":[]}`), TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, CreatedAt: s.now()})
+			if err != nil {
+				return err
 			}
 		}
-
-		if actor.ID == uuid.Nil {
-			actor = Actor{Type: parent.CreatorType, ID: parent.CreatorID}
+		for _, r := range ended {
+			if _, err := terminalizeRunInputs(ctx, q, r, "failed", "synthesis_responsibility_ended", s.now()); err != nil {
+				return err
+			}
 		}
-		queued, err = enqueueRun(ctx, q, db.EnqueueRunParams{
-			WorkspaceID:     wsID,
-			IssueID:         pgconv.UUID(parent.ID),
-			AgentID:         agent.ID,
-			SquadID:         squadID,
-			RuntimeID:       agent.RuntimeID,
-			TriggerKind:     "children_completed",
-			TriggerContext:  []byte(`{"joined_children":[]}`),
-			TriggeredByType: actor.Type,
-			TriggeredByID:   actor.ID,
-			RunMode:         "rpc",
-			Attempt:         1,
-			CreatedAt:       s.now(),
-		})
-		return err
+		return nil
 	})
 	if err != nil {
-		return err
+		cmp.Or(s.logger, slog.Default()).WarnContext(ctx, "reconcile parent synthesis", "workspace_id", ws, "parent_id", parentID, "error", err)
+		return
 	}
-	if queued.ID != uuid.Nil {
-		s.publishQueued(actor, queued)
+	for _, r := range ended {
+		s.publishCancelled(actor, r)
 	}
-	return nil
-}
-
-func (s *RunService) logParentWakeupError(ctx context.Context, wsID, parentID uuid.UUID, err error) {
-	logger := s.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	logger.WarnContext(ctx, "check joined parent wakeup", "workspace_id", wsID, "parent_id", parentID, "error", err)
+	s.publishQueued(actor, queued)
 }
 
 func isJoinedRun(kind string, payload []byte) bool {

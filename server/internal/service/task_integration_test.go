@@ -15,6 +15,7 @@ import (
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Exercise the boundary between an authenticated status change, the wakeup
@@ -334,6 +335,12 @@ func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, "UPDATE runs SET created_at=created_at-interval '3 minutes' WHERE workspace_id=$1 AND issue_id=$2", f.ws, parent.ID); err != nil {
 		t.Fatal(err)
 	}
+	if b, err := f.runs.Claim(ctx, f.ws, f.owner, req); err != nil || b != nil {
+		t.Fatal("older daemon received provisional synthesis", err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE runtimes SET capabilities=capabilities || '{"provisional_synthesis":true}' WHERE workspace_id=$1 AND id=$2`, f.ws, f.runtime.ID); err != nil {
+		t.Fatal(err)
+	}
 	b, err := f.runs.Claim(ctx, f.ws, f.owner, req)
 	if err != nil || b == nil {
 		t.Fatalf("parent blocked after grace period: %v", err)
@@ -342,6 +349,28 @@ func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
 	if err != nil || !strings.Contains(string(encoded), pending.ID.String()) {
 		t.Fatal("outstanding run missing from synthesis")
 	}
+	finish := protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "completed"}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, finish); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE agents SET runtime_id=$3 WHERE workspace_id=$1 AND id=$2", f.ws, worker.ID, f.runtime.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.claimByRunID(t, pending.ID)
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, pending.ID, finish); err != nil {
+		t.Fatal(err)
+	}
+	next := f.claimByRunID(t, uuid.Nil)
+	if next.Run.IssueID != parent.ID || len(next.JoinedChildren) != 1 || len(next.JoinedChildren[0].OutstandingRuns) != 0 {
+		t.Fatal("late delivery did not cause final synthesis")
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, next.Run.ID, finish); err != nil {
+		t.Fatal(err)
+	}
+	if extra, err := f.runs.Claim(ctx, f.ws, f.owner, req); err != nil || extra != nil {
+		t.Fatalf("consumed delivery was synthesized again: %+v err=%v", extra, err)
+	}
+
 }
 
 func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
@@ -376,5 +405,137 @@ func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
 	b := f.claimByRunID(t, uuid.Nil)
 	if b.Run.TriggerKind != "retry" || len(b.JoinedChildren) != 1 || b.JoinedChildren[0].Title != "Updated child" {
 		t.Fatal("stale joined snapshot", b.JoinedChildren)
+	}
+}
+
+func TestQueuedSynthesisFollowsResponsibleAgent(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	old := f.createBoundAgent(t, "old")
+	newAgent := f.createBoundAgent(t, "new")
+	p, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: old.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(p.ID)), StatusKey: new("backlog")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, c.Identifier, service.IssueInput{StatusKey: new("done")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, p.Identifier, service.IssueInput{SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: newAgent.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	var queued, cancelled int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE status='queued' AND agent_id=$3),count(*) FILTER (WHERE status='cancelled' AND agent_id=$4) FROM runs WHERE workspace_id=$1 AND issue_id=$2 AND trigger_kind='children_completed'", f.ws, p.ID, newAgent.ID, old.ID).Scan(&queued, &cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 || cancelled != 1 {
+		t.Fatalf("replacement queued=%d obsolete ended=%d", queued, cancelled)
+	}
+	// Reopen the child after the claim transaction commits and before packet assembly.
+	f.runs.SetPublisher(runClaimObserver(func(event service.Event) {
+		if change, ok := event.Value.(service.RunChanged); ok && change.Status == "claimed" {
+			if _, err := f.issues.Update(ctx, f.ws, c.Identifier, service.IssueInput{StatusKey: new("backlog")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	if packet, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil || packet != nil {
+		t.Fatalf("reopened child received packet=%v err=%v", packet != nil, err)
+	}
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id=$1 AND issue_id=$2 AND agent_id=$3 AND status='queued' AND trigger_kind='children_completed'", f.ws, p.ID, newAgent.ID).Scan(&queued); err != nil || queued != 1 {
+		t.Fatal("undelivered claim was not compensated", err)
+	}
+
+}
+
+func TestReparentReconcilesBothSynthesisQueues(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	leader := f.createBoundAgent(t, "leader")
+	create := func(title string, parent *pgtype.UUID) service.Issue {
+		t.Helper()
+		i, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: &title, StatusKey: new("backlog"), ParentID: parent, SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	root := create("Root", nil)
+	middle := create("Middle", new(pgconv.UUID(root.ID)))
+	other := create("Other", nil)
+	leaf := create("Leaf", new(pgconv.UUID(middle.ID)))
+	update := func(i service.Issue, in service.IssueInput) {
+		t.Helper()
+		if _, err := f.issues.Update(ctx, f.ws, i.Identifier, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(i service.Issue, status string) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id=$1 AND issue_id=$2 AND trigger_kind='children_completed' AND status=$3", f.ws, i.ID, status).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	update(leaf, service.IssueInput{StatusKey: new("done")})
+	update(leaf, service.IssueInput{ParentID: new(pgconv.UUID(other.ID))})
+	if count(middle, "queued") != 0 || count(other, "queued") != 1 {
+		t.Fatal("move did not reconcile both parents")
+	}
+	update(leaf, service.IssueInput{ParentID: new(pgconv.UUID(middle.ID))})
+	update(middle, service.IssueInput{StatusKey: new("done")})
+	if count(middle, "queued") != 0 || count(root, "queued") != 1 {
+		t.Fatal("finished intermediate task stranded an upstream synthesis")
+	}
+	if b := f.claimByRunID(t, uuid.Nil); b.Run.IssueID != root.ID {
+		t.Fatal("wrong parent received synthesis")
+	}
+}
+func TestLostSquadEligibilityDoesNotHoldSynthesis(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	owner := f.createBoundAgent(t, "Parent owner")
+	leader := f.createBoundAgent(t, "Team lead")
+	member := f.createBoundAgent(t, "Team member")
+	squad, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{Name: new("Team"), LeaderAgentID: &leader.ID, Members: &[]service.SquadMemberInput{{MemberType: "agent", MemberID: member.ID}, {MemberType: "agent", MemberID: leader.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: owner.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), AgentID: member.ID, SquadID: pgconv.UUID(squad.ID), TriggerKind: "mention", TriggerContext: []byte(`{"run_id":"source"}`), TriggeredByType: "agent", TriggeredByID: owner.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := db.ListSynthesisChildrenParams{WorkspaceID: f.ws, ParentID: parent.ID, OnlineSince: statusClock()}
+	children, err := f.q.ListSynthesisChildren(ctx, query)
+	if err != nil || len(children) != 1 {
+		t.Fatal(children, err)
+	}
+	if len(children[0].Outstanding) != 1 || children[0].Outstanding[0] != run.ID {
+		t.Error("eligible member run with source run ID was omitted")
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE runs SET trigger_context='{}' WHERE workspace_id=$1 AND id=$2", f.ws, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE agents SET archived_at=now() WHERE workspace_id=$1 AND id=$2", f.ws, leader.ID); err != nil {
+		t.Fatal(err)
+	}
+	children, err = f.q.ListSynthesisChildren(ctx, query)
+	if err != nil || len(children) != 1 {
+		t.Fatal(children, err)
+	}
+	if len(children[0].Outstanding) != 0 {
+		t.Error("queued run with an archived squad leader held the parent")
 	}
 }

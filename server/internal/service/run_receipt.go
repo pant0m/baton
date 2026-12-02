@@ -29,7 +29,7 @@ var errClaimReceiptLost = errors.New("claim ended before its context receipt was
 // environment value, argument string, MCP endpoint, or project resource location.
 func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time.Time) protocol.RunContextReceipt {
 	out := protocol.RunContextReceipt{
-		RecordedAt: recordedAt,
+		RecordedAt: recordedAt, ChildDeliveries: bundle.ChildDeliveries, SynthesisSequence: bundle.SynthesisSequence,
 		Execution: protocol.RunContextExecution{
 			RunMode:          bundle.Run.RunMode,
 			Model:            bundle.Agent.Model,

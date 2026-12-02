@@ -21,6 +21,8 @@ import (
 )
 
 var (
+	errSynthesisObsolete             = errors.New("synthesis responsibility ended")
+	errSynthesisHeld                 = errors.New("synthesis not currently owed or still waiting")
 	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
 	errRuntimeFull                   = errors.New("runtime at capacity")
 	errClaimEnded                    = errors.New("claim ended before bundle assembly")
@@ -36,99 +38,110 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), OnlineSince: s.now().Add(-runtimeOnlineWindow), JoinCutoff: s.now().Add(-2 * time.Minute), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
-	if err != nil {
-		return nil, fmt.Errorf("list run claim candidates: %w", err)
-	}
 	actor := Actor{Type: ActorMember, ID: ownerUserID}
-	for _, candidate := range candidates {
-		var claim db.Run
-		var raw string
-		var audience *uuid.UUID
-		var inputs []db.BundleRunInputsRow
-		var expires time.Time
-		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			q := s.queries.WithTx(tx)
-			var err error
-			claim, err = claimRunCandidate(ctx, q, wsID, ownerUserID, req, candidate, s.now)
-			if err != nil {
-				return err
-			}
-			audience, err = runAudience(ctx, q, claim)
-			if err != nil {
-				return err
-			}
-			inputs, err = q.BundleRunInputs(ctx, qBundleParams(claim))
-			if err != nil {
-				return fmt.Errorf("bundle claim inputs: %w", err)
-			}
-			peerInputs, err := deliverPendingPeerRunInputsTx(ctx, q, claim)
-			if err != nil {
-				return err
-			}
-			inputs = append(inputs, peerInputs...)
-			raw, expires, err = mintRunTokenTx(ctx, q, claim, claim.ClaimedAt.Time, s.TokenTTL)
-			return err
-		})
-		switch {
-		case errors.Is(err, errSkipRunCandidate):
-			continue
-		case errors.Is(err, errRuntimeFull):
-			return nil, nil
-		case err != nil:
-			return nil, err
-		}
-
-		s.publishRun(actor, claim, audience)
-		for _, input := range inputs {
-			if input.BundledAt.Time.Equal(claim.ClaimedAt.Time) {
-				s.publishRunInput(actor, claim, db.RunInput(input), audience)
-			}
-		}
-		bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID)
-		if errors.Is(err, errClaimEnded) {
-			return nil, nil
-		}
-		if err == nil {
-			bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
-			err = s.checkClaimBundleSize(bundle)
-		}
-		if err == nil && claim.IssueID.Valid {
-			err = s.recordRunContextReceipt(ctx, claim, bundle)
-			if errors.Is(err, errClaimReceiptLost) {
-				return nil, nil
-			}
-		}
+	for offset := int32(0); ; offset += 20 {
+		candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited, PageOffset: offset})
 		if err != nil {
-			// An undelivered claim needs compensation even if the request disconnected.
-			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if errors.Is(err, errClaimWorktreeUnsupported) {
-				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
-					return nil, failErr
+			return nil, fmt.Errorf("list run claim candidates: %w", err)
+		}
+		for _, candidate := range candidates {
+			var claim db.Run
+			var raw string
+			var audience *uuid.UUID
+			var inputs []db.BundleRunInputsRow
+			var expires time.Time
+			err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+				q := s.queries.WithTx(tx)
+				var err error
+				claim, err = claimRunCandidate(ctx, q, wsID, ownerUserID, req, candidate, s.now)
+				if err != nil {
+					return err
 				}
-				continue
-			}
-			if errors.Is(err, errClaimDockerSandboxUnsupported) {
-				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
-					return nil, failErr
+				audience, err = runAudience(ctx, q, claim)
+				if err != nil {
+					return err
 				}
+				inputs, err = q.BundleRunInputs(ctx, qBundleParams(claim))
+				if err != nil {
+					return fmt.Errorf("bundle claim inputs: %w", err)
+				}
+				peerInputs, err := deliverPendingPeerRunInputsTx(ctx, q, claim)
+				if err != nil {
+					return err
+				}
+				inputs = append(inputs, peerInputs...)
+				raw, expires, err = mintRunTokenTx(ctx, q, claim, claim.ClaimedAt.Time, s.TokenTTL)
+				return err
+			})
+			switch {
+			case errors.Is(err, errSynthesisObsolete):
+				s.reconcileParent(ctx, wsID, claim.IssueID.Bytes, actor)
 				continue
-			}
-			invalidSquad := errors.Is(err, errClaimSquadChanged)
-			peerAskClosed := errors.Is(err, errClaimPeerAskClosed)
-			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
-			if peerAskClosed && requeueErr == nil {
+			case errors.Is(err, errSkipRunCandidate), errors.Is(err, errSynthesisHeld):
 				continue
+			case errors.Is(err, errRuntimeFull):
+				return nil, nil
+			case err != nil:
+				return nil, err
 			}
-			if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
+
+			s.publishRun(actor, claim, audience)
+			for _, input := range inputs {
+				if input.BundledAt.Time.Equal(claim.ClaimedAt.Time) {
+					s.publishRunInput(actor, claim, db.RunInput(input), audience)
+				}
+			}
+			bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID)
+			if errors.Is(err, errClaimEnded) {
 				return nil, nil
 			}
-			return nil, errors.Join(err, requeueErr)
+			if err == nil {
+				bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
+				err = s.checkClaimBundleSize(bundle)
+			}
+			if err == nil && claim.IssueID.Valid {
+				err = s.recordRunContextReceipt(ctx, claim, bundle)
+				if errors.Is(err, errClaimReceiptLost) {
+					return nil, nil
+				}
+			}
+			if err != nil {
+				// An undelivered claim needs compensation even if the request disconnected.
+				recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if errors.Is(err, errClaimWorktreeUnsupported) {
+					if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
+						return nil, failErr
+					}
+					continue
+				}
+				if errors.Is(err, errClaimDockerSandboxUnsupported) {
+					if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
+						return nil, failErr
+					}
+					continue
+				}
+				invalidSquad := errors.Is(err, errClaimSquadChanged)
+				peerAskClosed := errors.Is(err, errClaimPeerAskClosed)
+				requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
+				if requeueErr == nil && (errors.Is(err, errSynthesisObsolete) || errors.Is(err, errSynthesisHeld)) {
+					s.reconcileParent(recovery, wsID, claim.IssueID.Bytes, actor)
+					continue
+				}
+				if peerAskClosed && requeueErr == nil {
+					continue
+				}
+				if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
+					return nil, nil
+				}
+				return nil, errors.Join(err, requeueErr)
+			}
+			return bundle, nil
 		}
-		return bundle, nil
+		if len(candidates) < 20 {
+			return nil, nil
+		}
 	}
-	return nil, nil
 }
 
 func (s *RunService) checkClaimBundleSize(bundle *protocol.RunExecutionBundle) error {
@@ -222,6 +235,11 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	}
 	if live {
 		return db.Run{}, errSkipRunCandidate
+	}
+	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
+		if _, err := loadSynthesis(ctx, q, run, now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis); err != nil {
+			return run, err
+		}
 	}
 	run, err = q.ClaimRun(ctx, db.ClaimRunParams{
 		WorkspaceID: wsID, ID: run.ID, RuntimeID: runtimeID,
@@ -644,6 +662,17 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if row.ChatID.Valid {
 			return loadChatExecution(ctx, q, row, out)
 		}
+		if isJoinedRun(row.TriggerKind, row.TriggerContext) {
+			children, err := loadSynthesis(ctx, q, row, s.now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis)
+			if err != nil {
+				return err
+			}
+			out.SynthesisSequence = children[0].Sequence
+			for _, c := range children {
+				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: c.Outstanding})
+				out.ChildDeliveries = append(out.ChildDeliveries, c.Deliveries...)
+			}
+		}
 		bundledCommentIDs, err := loadIssueRunContext(ctx, q, row, out)
 		if err != nil {
 			return err
@@ -836,35 +865,6 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		}
 		if failure.RunID != uuid.Nil && failure.Identifier != "" {
 			out.ChildFailure = &failure
-		}
-	}
-	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
-		children, err := q.ListIssueChildrenWithStatusCategory(ctx, db.ListIssueChildrenWithStatusCategoryParams{WorkspaceID: ws, ParentID: run.IssueID})
-		if err != nil {
-			return nil, err
-		}
-		workspace, err := issueWorkspace(ctx, q, ws)
-		if err != nil {
-			return nil, err
-		}
-		pending, err := q.ListOutstandingChildRuns(ctx, db.ListOutstandingChildRunsParams{WorkspaceID: ws, ParentID: run.IssueID})
-		if err != nil {
-			return nil, err
-		}
-		byChild := make(map[uuid.UUID][]uuid.UUID)
-		for _, r := range pending {
-			byChild[r.ChildID] = append(byChild[r.ChildID], r.ID)
-		}
-		hasDone := false
-		for _, c := range children {
-			if c.Category != "closed" && c.Category != "done" {
-				break
-			}
-			hasDone = hasDone || c.Category == "done"
-			out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: byChild[c.ID]})
-		}
-		if !hasDone || len(out.JoinedChildren) != len(children) {
-			out.JoinedChildren = nil
 		}
 	}
 	if run.TriggerKind == "checkpoint_continue" {

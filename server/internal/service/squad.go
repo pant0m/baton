@@ -322,7 +322,7 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 						return err
 					}
 					transferred = append(transferred, saved)
-				} else if slices.Contains(affected, run.AgentID) {
+				} else if slices.Contains(affected, run.AgentID) && !isJoinedRun(run.TriggerKind, run.TriggerContext) {
 					ids = append(ids, run.ID)
 				}
 			}
@@ -343,6 +343,15 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 	if s.Runs != nil {
 		for _, r := range transferred {
 			s.Runs.publishQueued(actor, r)
+		}
+	}
+	if s.Runs != nil && in.LeaderAgentID != nil {
+		ids, err := s.queries.ListSynthesisParents(ctx, db.ListSynthesisParentsParams{WorkspaceID: wsID, SquadID: pgconv.UUID(id)})
+		if err != nil {
+			return result, err
+		}
+		for _, parent := range ids {
+			s.Runs.reconcileParent(ctx, wsID, parent, actor)
 		}
 	}
 	return result, nil
@@ -408,7 +417,7 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 
 		var cancelIDs []uuid.UUID
 		for _, run := range queued {
-			if !active || run.AgentID != leader.ID {
+			if !active || run.AgentID != leader.ID || isJoinedRun(run.TriggerKind, run.TriggerContext) {
 				cancelIDs = append(cancelIDs, run.ID)
 			}
 		}
@@ -440,6 +449,9 @@ func (s *SquadService) Archive(ctx context.Context, wsID, id uuid.UUID) (SquadAr
 	})
 	if err != nil {
 		return SquadArchiveResult{}, err
+	}
+	for _, parent := range issueIDs {
+		s.Runs.reconcileParent(ctx, wsID, parent, actor)
 	}
 	s.publish(wsID, actor, EventSquadChanged, id)
 	for _, id := range issueTypes {

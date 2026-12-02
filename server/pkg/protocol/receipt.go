@@ -10,14 +10,16 @@ import (
 // It never carries run tokens, environment or header values, CLI argument strings, MCP
 // commands/URLs, or project resource locations.
 type RunContextReceipt struct {
-	RecordedAt         time.Time               `json:"recorded_at"`
-	Execution          RunContextExecution     `json:"execution"`
-	Issue              *RunContextIssue        `json:"issue"`
-	Project            *RunContextProject      `json:"project"`
-	WorkflowStep       *RunContextWorkflowStep `json:"workflow_step"`
-	Squad              *RunContextSquad        `json:"squad"`
-	Skills             []RunContextSkill       `json:"skills"`
-	MCPServers         []RunContextMCPServer   `json:"mcp_servers"`
+	SynthesisSequence  int64                     `json:"synthesis_sequence,omitempty"`
+	ChildDeliveries    []string                  `json:"child_deliveries,omitempty"`
+	RecordedAt         time.Time                 `json:"recorded_at"`
+	Execution          RunContextExecution       `json:"execution"`
+	Issue              *RunContextIssue          `json:"issue"`
+	Project            *RunContextProject        `json:"project"`
+	WorkflowStep       *RunContextWorkflowStep   `json:"workflow_step"`
+	Squad              *RunContextSquad          `json:"squad"`
+	Skills             []RunContextSkill         `json:"skills"`
+	MCPServers         []RunContextMCPServer     `json:"mcp_servers"`
 	BundledInputsCount int                       `json:"bundled_inputs_count"`
 	InputsTruncated    bool                      `json:"inputs_truncated"`
 	DaemonAck          *RunContextDaemonAck      `json:"daemon_ack"`

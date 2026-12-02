@@ -710,53 +710,6 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 	return items, nil
 }
 
-const listIssueChildrenWithStatusCategory = `-- name: ListIssueChildrenWithStatusCategory :many
-SELECT i.id, i.number, i.title, i.status_key, s.category
-FROM issues i
-JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = $1 AND i.parent_id = $2
-ORDER BY i.number, i.id
-`
-
-type ListIssueChildrenWithStatusCategoryParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ParentID    pgtype.UUID `json:"parent_id"`
-}
-
-type ListIssueChildrenWithStatusCategoryRow struct {
-	ID        uuid.UUID `json:"id"`
-	Number    int32     `json:"number"`
-	Title     string    `json:"title"`
-	StatusKey string    `json:"status_key"`
-	Category  string    `json:"category"`
-}
-
-func (q *Queries) ListIssueChildrenWithStatusCategory(ctx context.Context, arg ListIssueChildrenWithStatusCategoryParams) ([]ListIssueChildrenWithStatusCategoryRow, error) {
-	rows, err := q.db.Query(ctx, listIssueChildrenWithStatusCategory, arg.WorkspaceID, arg.ParentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListIssueChildrenWithStatusCategoryRow{}
-	for rows.Next() {
-		var i ListIssueChildrenWithStatusCategoryRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Number,
-			&i.Title,
-			&i.StatusKey,
-			&i.Category,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listIssueEventRows = `-- name: ListIssueEventRows :many
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, counts.total, counts.done
 FROM issues i

@@ -293,6 +293,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			initialFallbackRoutes = decodeFallbackRoutes(a.FallbackRoutes)
 		}
 	}
+	var finishedIssue db.Issue
 	var finished, retry, escalated, failoverRun, continuationRun db.Run
 	var parentEscalation db.Run
 	var rootCreator uuid.UUID
@@ -331,6 +332,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 		}
+		finishedIssue = issue
 		var runtime db.Runtime
 		lockedRuntimes := make(map[uuid.UUID]db.Runtime)
 		var runtimeIDs []uuid.UUID
@@ -751,6 +753,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	})
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
+	}
+	if finished.Status == "completed" {
+		s.reconcileParent(ctx, wsID, finishedIssue.ParentID.Bytes, actor)
+		if isJoinedRun(finished.TriggerKind, finished.TriggerContext) {
+			s.reconcileParent(ctx, wsID, finishedIssue.ID, actor)
+		}
 	}
 	if recordedPendingSources && moved == nil {
 		s.publish(wsID, actor, EventActivityCreated, uuid.UUID(initial.IssueID.Bytes))
