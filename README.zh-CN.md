@@ -9,6 +9,8 @@
 
 接力（Baton）是一个让人和编码智能体在结构化工作流中协作、交接任务的平台。在网页或桌面客户端中登录并创建工作区后，可以用看板、列表、自定义工作流和人工验收门禁管理任务，通过 `baton mcp` 在常用 IDE 中直接读写工作区，也可以接入任意多台运行本地编码 CLI（Pi、Claude Code、Codex、Grok 以及支持本地 `Ollama` / `vLLM` / `LM Studio` 离线模型的 `PraisonAI`）的机器，结合 4 种智能体小队模式、Git Worktree / Docker 容器沙箱隔离以及 Baton Ship 自动 Draft PR 与 CI 修复流水线协同交付——所有模型订阅、本地模型服务与 API 凭据始终保留在你自己的机器上。
 
+每个新工作区都有一位默认名为「接力官」的总控。把需求告诉它，它可以直接回答，也可以建任务、指派给合适的智能体或小队，并告诉你去哪看进展。管理员可在智能体详情页查看内置角色说明，追加在对话和任务中都生效的工作区备注。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">

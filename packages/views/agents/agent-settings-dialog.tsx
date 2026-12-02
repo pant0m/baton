@@ -757,7 +757,7 @@ function GeneralSettingsSection({
           </Select>
         )}
       </Field>
-      <Field label={t("agentInstructions")}>
+      <Field label={t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}>
         {control => (
           <Textarea
             {...control}

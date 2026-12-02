@@ -59,6 +59,7 @@ test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, an
   await expect(drawer.getByText(chief!.name).first()).toBeVisible();
   await drawer.getByRole("button", { name: t("quickChatChiefStart"), exact: true }).click();
 
+  await expect(drawer.getByText(t("chatChiefOpening", { name: chief!.name }), { exact: true })).toBeVisible();
   await expect(drawer.getByText(t("chatChiefStarterImportTitle"), { exact: true })).toBeVisible();
   const composer = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await composer.fill("@");

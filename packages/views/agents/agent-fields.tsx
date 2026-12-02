@@ -168,7 +168,7 @@ export function AgentIdentityFields({
     <Field label={t("agentDescription")}>
       {control => <Textarea {...control} value={values.description} onChange={event => change({ description: event.target.value })} />}
     </Field>
-    <Field label={t("agentInstructions")}>
+    <Field label={t(isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}>
       {control => <Textarea {...control} rows={5} value={values.instructions}
         onChange={event => change({ instructions: event.target.value })} />}
     </Field>

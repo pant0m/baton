@@ -129,7 +129,7 @@ test("compact setup banner, AI setup prompt, collapsible columns, and empty-stat
 
   // 3. Projects empty state includes the Chief shortcut that opens Quick Chat prefilled for Chief of Staff.
   await page.goto(`/${owner.slug}/projects`);
-  await page.getByRole("button", { name: t("emptyAskChiefCreate"), exact: true }).click();
+  await page.getByRole("button", { name: t("emptyAskChiefCreate", { name: t("chiefDefaultName") }), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle"), exact: true });
   await expect(drawer).toBeVisible();
   const composer = drawer.getByLabel(t("chatComposerLabel"), { exact: true });

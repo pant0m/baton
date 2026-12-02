@@ -1834,3 +1834,26 @@ test("AgentSettingsDialog rejects failover hops whose blank model resolves to th
   expect(dialog.getByRole("alert").textContent).toBe(t("agentFailoverValidationDupHop", { index: 2 }));
   expect(writes).toHaveLength(0);
 });
+
+test("a chief has a collapsible read-only built-in role and editable workspace notes", async () => {
+  const builtIn = "你是「总管」。\n<strong>按字面显示</strong>";
+  mountAgents(<AgentDetailPage id={agent.id} />, path => path === agentPath
+    ? Response.json({ ...agent, is_chief_of_staff: true, builtin_instructions: builtIn }) : undefined);
+  const summary = await screen.findByText("内置角色说明");
+  const section = summary.closest("details")!;
+  fireEvent.click(summary);
+  expect(section.open).toBe(true);
+  expect(within(section).getByText("随产品提供，不可修改。你可以在下面的「工作区备注」里追加本工作区的要求。")).toBeTruthy();
+  expect(section.querySelector("pre")?.textContent).toBe(builtIn);
+  expect(section.querySelector("button, input, textarea, [contenteditable=true]")).toBeNull();
+  const notes = screen.getByRole("heading", { name: "工作区备注" }).closest("section")!;
+  expect(within(notes).getByText(/Review the change/u)).toBeTruthy();
+  fireEvent.click(within(notes).getByRole("button", { name: t("agentInstructionsEdit") }));
+  expect(screen.getByLabelText("工作区备注")).toHaveProperty("value", agent.instructions);
+});
+
+test("an ordinary agent shows instructions without a built-in role section", async () => {
+  mountAgents(<AgentDetailPage id={agent.id} />);
+  expect(await screen.findByRole("heading", { name: "指令" })).toBeTruthy();
+  expect(screen.queryByText("内置角色说明")).toBeNull();
+});

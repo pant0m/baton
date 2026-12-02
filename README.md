@@ -9,6 +9,8 @@ English | [简体中文](README.zh-CN.md)
 
 **Baton (接力)** is a workflow-driven human and multi-agent collaboration platform. Humans, local CLI coding agents (`Pi`, `Claude Code`, `Codex`, `Grok`, and `PraisonAI` with local `Ollama` / `vLLM` / `LM Studio`), and coordinated 4-mode agent squads hand off issues across customizable Kanban stages, blocker graphs, human review gates, isolated Git worktrees or Docker container sandboxes, and automated Draft PR + CI fix pipelines — while keeping your model subscriptions, local LLMs, and API credentials strictly on your own machines.
 
+Each new workspace includes a Chief of Staff named 接力官. Tell it what you need in chat. It can answer directly or create a task, assign it to an agent or squad, and tell you where to follow progress. Its agent page shows the built-in role and lets workspace admins add notes for both chats and tasks.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">

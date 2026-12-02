@@ -232,9 +232,16 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
             <AgentIMChannelsSection compact agentId={agent.id} agentName={agent.name} canManage={canManage}
               channels={messagingChannels.data?.channels ?? []} />
           </div>
+          {agent.isChiefOfStaff && agent.builtinInstructions && (
+            <details className="max-w-prose">
+              <summary className="cursor-pointer text-heading font-semibold">{t("agentBuiltinRoleTitle")}</summary>
+              <p className="my-2 text-caption text-muted">{t("agentBuiltinRoleHint")}</p>
+              <pre className="font-sans text-control whitespace-pre-wrap wrap-anywhere">{agent.builtinInstructions}</pre>
+            </details>
+          )}
           <section className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-heading font-semibold">{t("agentInstructions")}</h2>
+              <h2 className="text-heading font-semibold">{t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}</h2>
               {canManage && (
                 <Button variant="ghost" size="sm" onClick={() => setDialog("edit")}>
                   {t("agentInstructionsEdit")}
