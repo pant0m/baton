@@ -24,7 +24,7 @@
     "dist:mac": "pnpm build && electron-builder --mac dmg zip --arm64 --x64 --publish never",
     "dist:win": "pnpm build && electron-builder --win nsis zip --x64 --arm64 --publish never",
     "dist:linux": "pnpm build && electron-builder --linux AppImage tar.gz --x64 --arm64 --publish never",
-    "test": "node --experimental-strip-types --test electron/*.test.ts",
+    "test": "node --experimental-strip-types --test electron/*.test.ts src/*.test.ts",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },

@@ -1,0 +1,66 @@
+/**
+ * A page inside a workspace, resolved from the path segments after the workspace slug.
+ * "home" is the workspace root; "unknown" is a path no page claims.
+ */
+export type WorkspaceRoute =
+  | { page: "home" | "unknown" }
+  | { page: "issues" | "inbox" | "myIssues" | "reviews" | "projects" | "agents" | "squads" | "skills" }
+  | { page: "runtimes" | "members" | "usage" | "dashboard" | "runCompare" | "settings" }
+  | { page: "issue"; issue: string }
+  | { page: "project" | "agent" | "squad" | "skill" | "run"; id: string }
+  | { page: "chats"; id?: string }
+  | { page: "docs"; docId?: string };
+
+export function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+const listPages = {
+  inbox: "inbox",
+  "my-issues": "myIssues",
+  reviews: "reviews",
+  runtimes: "runtimes",
+  members: "members",
+  usage: "usage",
+  dashboard: "dashboard",
+} as const;
+
+const listAndDetailPages = {
+  projects: ["projects", "project"],
+  agents: ["agents", "agent"],
+  squads: ["squads", "squad"],
+  skills: ["skills", "skill"],
+} as const;
+
+function own<T extends object>(table: T, key: string): key is Extract<keyof T, string> {
+  return Object.hasOwn(table, key);
+}
+
+/** Resolves the path segments after the workspace slug to the page the desktop app shows for them. */
+export function workspaceRouteOf(rest: readonly string[]): WorkspaceRoute {
+  const [section, param, extra] = rest;
+  const unknown: WorkspaceRoute = { page: "unknown" };
+
+  if (section === undefined) return { page: "home" };
+  if (section === "settings") return { page: "settings" };
+  if (extra !== undefined) return unknown;
+
+  if (own(listPages, section)) return param === undefined ? { page: listPages[section] } : unknown;
+  if (own(listAndDetailPages, section)) {
+    const [list, detail] = listAndDetailPages[section];
+    return param === undefined ? { page: list } : { page: detail, id: decodeSegment(param) };
+  }
+
+  if (section === "issues") return param === undefined ? { page: "issues" } : { page: "issue", issue: decodeSegment(param) };
+  if (section === "chats") return param === undefined ? { page: "chats" } : { page: "chats", id: decodeSegment(param) };
+  if (section === "docs") return param === undefined ? { page: "docs" } : { page: "docs", docId: decodeSegment(param) };
+  if (section === "runs" && param !== undefined) {
+    return param === "compare" ? { page: "runCompare" } : { page: "run", id: decodeSegment(param) };
+  }
+
+  return unknown;
+}

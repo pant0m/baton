@@ -8,6 +8,8 @@ import {
   ChatsPage,
   ChatsWorkbench,
   CliAuthPage,
+  DashboardPage,
+  DocsPage,
   InboxPage,
   InviteAcceptPage,
   IssueBoard,
@@ -34,14 +36,7 @@ import {
 } from "@baton/views";
 import { useEffect, type ReactNode } from "react";
 import { DesktopRealtime } from "./realtime";
-
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
+import { decodeSegment, workspaceRouteOf } from "./routes";
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   const { replace } = useNavigation();
@@ -52,91 +47,67 @@ function WorkspaceHomeRedirect({ slug }: { slug: string }) {
 }
 
 function renderWorkspaceRoute(slug: string, rest: readonly string[], search: string): ReactNode {
-  const [section, param, extra] = rest;
-
-  if (section === undefined) {
-    return <WorkspaceHomeRedirect slug={slug} />;
-  }
-
-  if (section === "issues") {
-    if (param === undefined) return <IssuesPage />;
-    if (extra === undefined) return <IssuePage issue={decodeSegment(param)} />;
-  }
-
-  if (section === "inbox" && param === undefined) {
-    return <InboxPage />;
-  }
-
-  if (section === "my-issues" && param === undefined) {
-    return <MyIssuesPage />;
-  }
-
-  if (section === "reviews" && param === undefined) {
-    return <MyReviewsPage />;
-  }
-
-  if (section === "projects") {
-    if (param === undefined) return <ProjectsPage />;
-    if (extra === undefined) {
-      const projectId = decodeSegment(param);
-      return <ProjectPage id={projectId} board={<IssueBoard projectId={projectId} />} />;
+  const route = workspaceRouteOf(rest);
+  switch (route.page) {
+    case "home":
+    case "unknown":
+      return <WorkspaceHomeRedirect slug={slug} />;
+    case "issues":
+      return <IssuesPage />;
+    case "issue":
+      return <IssuePage issue={route.issue} />;
+    case "inbox":
+      return <InboxPage />;
+    case "myIssues":
+      return <MyIssuesPage />;
+    case "reviews":
+      return <MyReviewsPage />;
+    case "projects":
+      return <ProjectsPage />;
+    case "project":
+      return <ProjectPage id={route.id} board={<IssueBoard projectId={route.id} />} />;
+    case "docs":
+      return <DocsPage selectedDocId={route.docId} />;
+    case "chats":
+      return (
+        <ChatsWorkbench>
+          {route.id === undefined ? <ChatsPage /> : <ChatDetailPage id={route.id} />}
+        </ChatsWorkbench>
+      );
+    case "agents":
+      return <AgentsPage />;
+    case "agent":
+      return <AgentDetailPage id={route.id} />;
+    case "squads":
+      return <SquadsPage />;
+    case "squad":
+      return <SquadDetailPage id={route.id} />;
+    case "skills":
+      return <SkillsPage />;
+    case "skill":
+      return <SkillDetailPage id={route.id} />;
+    case "runtimes":
+      return <RuntimesPage />;
+    case "members":
+      return <TeamMembersPage />;
+    case "usage":
+      return <TeamUsagePage />;
+    case "dashboard":
+      return <DashboardPage />;
+    case "runCompare": {
+      const query = new URLSearchParams(search);
+      return (
+        <RunComparePage
+          leftRunId={query.get("left") ?? undefined}
+          rightRunId={query.get("right") ?? undefined}
+        />
+      );
     }
+    case "run":
+      return <RunDetailPage slug={slug} id={route.id} />;
+    case "settings":
+      return null;
   }
-
-  if (section === "chats" && extra === undefined) {
-    return (
-      <ChatsWorkbench>
-        {param === undefined ? <ChatsPage /> : <ChatDetailPage id={decodeSegment(param)} />}
-      </ChatsWorkbench>
-    );
-  }
-
-  if (section === "agents") {
-    if (param === undefined) return <AgentsPage />;
-    if (extra === undefined) return <AgentDetailPage id={decodeSegment(param)} />;
-  }
-
-  if (section === "squads") {
-    if (param === undefined) return <SquadsPage />;
-    if (extra === undefined) return <SquadDetailPage id={decodeSegment(param)} />;
-  }
-
-  if (section === "skills") {
-    if (param === undefined) return <SkillsPage />;
-    if (extra === undefined) return <SkillDetailPage id={decodeSegment(param)} />;
-  }
-
-  if (section === "runtimes" && param === undefined) {
-    return <RuntimesPage />;
-  }
-
-  if (section === "members" && param === undefined) {
-    return <TeamMembersPage />;
-  }
-
-  if (section === "usage" && param === undefined) {
-    return <TeamUsagePage />;
-  }
-
-  if (section === "runs" && param === "compare" && extra === undefined) {
-    const query = new URLSearchParams(search);
-    return (
-      <RunComparePage
-        leftRunId={query.get("left") ?? undefined}
-        rightRunId={query.get("right") ?? undefined}
-      />
-    );
-  }
-
-  if (section === "runs" && param !== undefined && extra === undefined) {
-    return <RunDetailPage slug={slug} id={decodeSegment(param)} />;
-  }
-
-  if (section === "settings") {
-    return null;
-  }
-
-  return <WorkspaceHomeRedirect slug={slug} />;
 }
 
 export function DesktopRouter() {
