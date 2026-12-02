@@ -392,7 +392,7 @@ pnpm test:e2e       # Run Playwright E2E suite standalone
 
 For local development, put `BATON_COLLAB_URL=http://127.0.0.1:8081`, a shared `BATON_COLLAB_SECRET`, and `BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:8082` in the root `.env`. Start Go with these settings and run `make collab-dev` in a second terminal.
 
-For a production upgrade, back up PostgreSQL and the collaboration state volume, apply the database migrations, and deploy one replica of the sidecar. Compose reads the service address and private Go listener settings from `deploy/.env.prod`. Set the shared secret there and run:
+For a production upgrade, back up PostgreSQL and the collaboration state volume, apply the database migrations, and deploy one replica of the sidecar. Compose reads the service address and private Go listener settings from `deploy/.env.prod`. Generate the shared secret with `openssl rand -hex 32` and set `BATON_COLLAB_SECRET` there. Go keeps documents in solo mode when the secret is shorter than 32 bytes. Then run:
 
 ```sh
 docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --profile collab up -d --build

@@ -18,7 +18,13 @@ import { showAgent } from "./presence";
 import { reject, verify, type Ticket } from "./ticket";
 
 const secret = process.env.BATON_COLLAB_SECRET;
-if (!secret || !process.env.BATON_COLLAB_INTERNAL_URL) process.exit(0);
+if (!process.env.BATON_COLLAB_INTERNAL_URL) process.exit(0);
+if (!secret || Buffer.byteLength(secret) < 32) {
+  console.error(
+    "Live editing disabled: set BATON_COLLAB_SECRET to at least 32 bytes (openssl rand -hex 32)",
+  );
+  process.exit(0);
+}
 const visitorMax = Number(process.env.BATON_COLLAB_MAX_CONNECTIONS || 8);
 const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
 if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))

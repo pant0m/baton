@@ -42,7 +42,7 @@ Check transaction races, unsaved typing during I/O, overlapping recovery edits, 
 
 | Process | Setting | Value or default |
 | --- | --- | --- |
-| Go | BATON_COLLAB_URL, BATON_COLLAB_SECRET | Both required to enable live collaboration. URL is the private HTTP(S) origin of Node. |
+| Go | BATON_COLLAB_URL, BATON_COLLAB_SECRET | Both required to enable live collaboration. Generate the shared secret (at least 32 bytes) with `openssl rand -hex 32`. URL is the private HTTP(S) origin of Node. |
 | Go | BATON_COLLAB_INTERNAL_ADDR | 127.0.0.1:8082 locally. Production Compose example uses 0.0.0.0:8082 inside its private network. |
 | Node | BATON_COLLAB_INTERNAL_URL, BATON_COLLAB_SECRET | Required private Go origin and identical shared secret. |
 | Node | BATON_COLLAB_HOST, BATON_COLLAB_PORT | 127.0.0.1 and 8081 locally. Compose listens inside its network and publishes no port. |

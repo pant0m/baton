@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"baton/server/internal/config"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	"github.com/go-chi/chi/v5"
@@ -87,7 +88,7 @@ func (h *Handler) CollabInternal() http.Handler {
 	router := chi.NewRouter()
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if secret := h.deps.Config.CollabSecret; secret == "" || !hmac.Equal([]byte(r.Header.Get("X-Collab-Secret")), []byte(secret)) {
+			if secret := h.deps.Config.CollabSecret; len(secret) < config.MinCollabSecretBytes || !hmac.Equal([]byte(r.Header.Get("X-Collab-Secret")), []byte(secret)) {
 				http.Error(w, "rejected", 403)
 				return
 			}

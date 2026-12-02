@@ -16,14 +16,14 @@ import (
 func TestCollabControlRefusalAndFallback(t *testing.T) {
 	code := 400
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Collab-Secret") != "secret" {
+		if r.Header.Get("X-Collab-Secret") != "test-only-secret-at-least-32-bytes" {
 			t.Error("missing control credential")
 		}
 		w.Header().Set("X-Baton-Collab", "1")
 		w.WriteHeader(code)
 	}))
 	defer upstream.Close()
-	h := &Handler{deps: Deps{Config: config.Config{CollabURL: upstream.URL, CollabSecret: "secret"}, Now: time.Now}}
+	h := &Handler{deps: Deps{Config: config.Config{CollabURL: upstream.URL, CollabSecret: "test-only-secret-at-least-32-bytes"}, Now: time.Now}}
 	if err := h.collabControl(t.Context(), "flush", uuid.New(), uuid.New(), uuid.New(), service.Actor{}); err == nil {
 		t.Fatal("accepted refusal")
 	}
@@ -44,7 +44,7 @@ func TestCollabProxyForwardsOnlyWebSocketHandshake(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	h := &Handler{deps: Deps{Config: config.Config{CollabURL: upstream.URL, CollabSecret: "secret"}}}
+	h := &Handler{deps: Deps{Config: config.Config{CollabURL: upstream.URL, CollabSecret: "test-only-secret-at-least-32-bytes"}}}
 	proxy := httptest.NewServer(http.HandlerFunc(h.collabSocket))
 	defer proxy.Close()
 	header := http.Header{"Cookie": {"session=example"}, "Authorization": {"Bearer example"}, "X-Collab-Secret": {"example"}}
@@ -60,13 +60,13 @@ func TestCollabProxyForwardsOnlyWebSocketHandshake(t *testing.T) {
 }
 
 func TestCollabCommittedWriteIsNotRepeatedAfterUpstreamFailure(t *testing.T) {
-	h := &Handler{deps: Deps{Config: config.Config{CollabSecret: "secret"}}}
+	h := &Handler{deps: Deps{Config: config.Config{CollabSecret: "test-only-secret-at-least-32-bytes"}}}
 	private := httptest.NewServer(h.CollabInternal())
 	defer private.Close()
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/internal/apply/")
 		req, _ := http.NewRequest("POST", private.URL+"/internal/commits/"+key, nil)
-		req.Header.Set("X-Collab-Secret", "secret")
+		req.Header.Set("X-Collab-Secret", "test-only-secret-at-least-32-bytes")
 		reply, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Error(err)

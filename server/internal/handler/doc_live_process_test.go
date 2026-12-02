@@ -68,7 +68,7 @@ func TestLiveDocumentProcesses(t *testing.T) {
 	}))
 	defer reset.Close()
 	public, internal, collab := collabPort(t), collabPort(t), collabPort(t)
-	shared := []string{"BATON_COLLAB_SECRET=test-only-secret", "BATON_COLLAB_URL=http://127.0.0.1:" + collab, "BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:" + internal, "BATON_COLLAB_INTERNAL_ADDR=127.0.0.1:" + internal, "BATON_COLLAB_PORT=" + collab, "BATON_COLLAB_STATE_DIR=" + t.TempDir()}
+	shared := []string{"BATON_COLLAB_SECRET=test-only-secret-at-least-32-bytes", "BATON_COLLAB_URL=http://127.0.0.1:" + collab, "BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:" + internal, "BATON_COLLAB_INTERNAL_ADDR=127.0.0.1:" + internal, "BATON_COLLAB_PORT=" + collab, "BATON_COLLAB_STATE_DIR=" + t.TempDir()}
 	upstream, _ := url.Parse("http://127.0.0.1:" + collab)
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

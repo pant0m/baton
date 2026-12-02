@@ -155,6 +155,31 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   afterAll(async () => {
     await stop("SIGTERM");
   });
+  test("sidecar refuses a short shared secret at startup", async () => {
+    const child = spawn(process.execPath, ["dist/collab.cjs"], {
+      env: {
+        ...process.env,
+        BATON_COLLAB_PORT: "0",
+        BATON_COLLAB_SECRET: "a".repeat(31),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let message = "";
+    child.stderr.on("data", (bytes) => {
+      message += bytes;
+    });
+    try {
+      await eventually(() => child.exitCode !== null);
+      expect(message).toContain("BATON_COLLAB_SECRET");
+      expect(message).toContain("32");
+    } finally {
+      if (child.exitCode === null) {
+        const done = once(child, "exit");
+        child.kill();
+        await done;
+      }
+    }
+  });
   test("table followed by a noninitial ordered list saves its live writer", async () => {
     const id = await create("a\n| --- |\n2. item"),
       writer = await connect(id, other);
