@@ -32,7 +32,7 @@ func toReviewResponse(row db.IssueReview) reviewResponse {
 
 func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, err := h.issues.Reviews(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	rows, err := h.issues.ReviewHistory(r.Context(), ws.ID, chi.URLParam(r, "issue"), r.URL.Query().Get("latest") == "1", r.URL.Query().Get("format") == "lean")
 	if err != nil {
 		h.writeIssueError(w, "read review history", err)
 		return
@@ -123,7 +123,7 @@ func (h *Handler) getIssueReviewDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	resp, err := h.issues.GetReviewDiff(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID)
+	resp, err := h.issues.ReviewDiff(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID, r.URL.Query().Get("comments_only") == "1")
 	if err != nil {
 		h.writeIssueError(w, "read review diff", err)
 		return

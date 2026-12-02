@@ -5,6 +5,8 @@ export const issueMessages = {
   deliveryProcessing: "正在通过验收",
   deliveryCopyMerge: "复制合并命令",
   deliveryMergeLocation: "在 {machine} 的 {directory} 中切换到 {target} 后执行",
+  deliveryMergeDirectory: "在 {directory} 中切换到 {target} 后执行",
+  deliveryMergeLocationMissingMachine: "所在机器已不存在；在 {directory} 中切换到 {target} 后执行",
   deliveryWaitingMerge: "已通过，等待 PR 合并",
   deliveryPREffect: "通过后会将草稿 PR 标为可评审，全部关联 PR 合并后任务完成。",
   deliveryAdvanceEffect: "通过后任务进入下一步。",

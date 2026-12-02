@@ -105,12 +105,14 @@ func (q *Queries) CreateIssueReview(ctx context.Context, arg CreateIssueReviewPa
 }
 
 const decideIssueReview = `-- name: DecideIssueReview :one
-UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, state = $1, decision_by = $2, decision_reason = $3, decided_at = $4, frozen_deliverables = $5
-WHERE workspace_id = $6 AND issue_id = $7 AND id = $8 AND state = 'pending'
+UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, return_to_type = $1, return_to_id = $2, state = $3, decision_by = $4, decision_reason = $5, decided_at = $6, frozen_deliverables = $7
+WHERE workspace_id = $8 AND issue_id = $9 AND id = $10 AND state = 'pending'
 RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge
 `
 
 type DecideIssueReviewParams struct {
+	ReturnToType       string             `json:"return_to_type"`
+	ReturnToID         uuid.UUID          `json:"return_to_id"`
 	State              string             `json:"state"`
 	DecisionBy         pgtype.UUID        `json:"decision_by"`
 	DecisionReason     string             `json:"decision_reason"`
@@ -123,6 +125,8 @@ type DecideIssueReviewParams struct {
 
 func (q *Queries) DecideIssueReview(ctx context.Context, arg DecideIssueReviewParams) (IssueReview, error) {
 	row := q.db.QueryRow(ctx, decideIssueReview,
+		arg.ReturnToType,
+		arg.ReturnToID,
 		arg.State,
 		arg.DecisionBy,
 		arg.DecisionReason,
@@ -269,7 +273,7 @@ func (q *Queries) InvalidateReviewRounds(ctx context.Context, arg InvalidateRevi
 }
 
 const latestReviewState = `-- name: LatestReviewState :one
-SELECT state, decision_reason FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2
+SELECT id, state, decision_reason FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY round_no DESC LIMIT 1
 `
 
@@ -279,14 +283,15 @@ type LatestReviewStateParams struct {
 }
 
 type LatestReviewStateRow struct {
-	State          string `json:"state"`
-	DecisionReason string `json:"decision_reason"`
+	ID             uuid.UUID `json:"id"`
+	State          string    `json:"state"`
+	DecisionReason string    `json:"decision_reason"`
 }
 
 func (q *Queries) LatestReviewState(ctx context.Context, arg LatestReviewStateParams) (LatestReviewStateRow, error) {
 	row := q.db.QueryRow(ctx, latestReviewState, arg.WorkspaceID, arg.IssueID)
 	var i LatestReviewStateRow
-	err := row.Scan(&i.State, &i.DecisionReason)
+	err := row.Scan(&i.ID, &i.State, &i.DecisionReason)
 	return i, err
 }
 
@@ -391,6 +396,66 @@ func (q *Queries) ListIssueReviews(ctx context.Context, arg ListIssueReviewsPara
 	return items, nil
 }
 
+const listLatestIssueReview = `-- name: ListLatestIssueReview :many
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 ORDER BY round_no DESC LIMIT 1
+`
+
+type ListLatestIssueReviewParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListLatestIssueReview(ctx context.Context, arg ListLatestIssueReviewParams) ([]IssueReview, error) {
+	rows, err := q.db.Query(ctx, listLatestIssueReview, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueReview{}
+	for rows.Next() {
+		var i IssueReview
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.WorkflowID,
+			&i.StatusKey,
+			&i.RoundNo,
+			&i.ReviewerID,
+			&i.SubmittedByType,
+			&i.SubmittedByID,
+			&i.ReturnToType,
+			&i.ReturnToID,
+			&i.StepCriteria,
+			&i.IssueCriteria,
+			&i.Delivery,
+			&i.SourceCommentID,
+			&i.CommentRevision,
+			&i.SourceRunID,
+			&i.NextStatusKey,
+			&i.BackStatusKey,
+			&i.SubmittedAt,
+			&i.State,
+			&i.DecisionBy,
+			&i.DecisionReason,
+			&i.DecidedAt,
+			&i.InvalidatedAt,
+			&i.FrozenDeliverables,
+			&i.Automatic,
+			&i.ProcessingID,
+			&i.ProcessingUntil,
+			&i.WaitingForMerge,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMyPendingReviews = `-- name: ListMyPendingReviews :many
 SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
     COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,
@@ -400,6 +465,7 @@ LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_
     WHERE workspace_id = r.workspace_id AND run_id = r.source_run_id AND (r.automatic OR NOT cumulative)
     ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
+JOIN member_visible_issues v ON v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = r.reviewer_id
 JOIN workspaces w ON w.id = r.workspace_id
 WHERE r.workspace_id = $1 AND r.reviewer_id = $2 AND r.state = 'pending'
 ORDER BY r.submitted_at, r.id
@@ -515,6 +581,52 @@ func (q *Queries) ListOpenWorkflowReviewPlacements(ctx context.Context, arg List
 	return items, nil
 }
 
+const listReturnedReviewsForAgent = `-- name: ListReturnedReviewsForAgent :many
+SELECT id, round_no, decision_reason FROM issue_reviews
+WHERE workspace_id = $1 AND issue_id = $2 AND state = 'returned'
+    AND ((return_to_type = 'agent' AND return_to_id = $3)
+        OR (return_to_type = 'squad' AND return_to_id = $4::uuid))
+ORDER BY round_no
+`
+
+type ListReturnedReviewsForAgentParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+type ListReturnedReviewsForAgentRow struct {
+	ID             uuid.UUID `json:"id"`
+	RoundNo        int32     `json:"round_no"`
+	DecisionReason string    `json:"decision_reason"`
+}
+
+func (q *Queries) ListReturnedReviewsForAgent(ctx context.Context, arg ListReturnedReviewsForAgentParams) ([]ListReturnedReviewsForAgentRow, error) {
+	rows, err := q.db.Query(ctx, listReturnedReviewsForAgent,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AgentID,
+		arg.SquadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReturnedReviewsForAgentRow{}
+	for rows.Next() {
+		var i ListReturnedReviewsForAgentRow
+		if err := rows.Scan(&i.ID, &i.RoundNo, &i.DecisionReason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowReviewRounds = `-- name: ListWorkflowReviewRounds :many
 SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge FROM issue_reviews
 WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])
@@ -599,6 +711,24 @@ func (q *Queries) MarkRunDelivery(ctx context.Context, arg MarkRunDeliveryParams
 	return err
 }
 
+const memberCanOpenIssue = `-- name: MemberCanOpenIssue :one
+SELECT EXISTS (SELECT 1 FROM member_visible_issues
+    WHERE workspace_id = $1 AND issue_id = $2 AND user_id = $3)
+`
+
+type MemberCanOpenIssueParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) MemberCanOpenIssue(ctx context.Context, arg MemberCanOpenIssueParams) (bool, error) {
+	row := q.db.QueryRow(ctx, memberCanOpenIssue, arg.WorkspaceID, arg.IssueID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const reassignIssueReview = `-- name: ReassignIssueReview :execrows
 UPDATE issue_reviews SET reviewer_id = $1
 WHERE workspace_id = $2 AND issue_id = $3 AND id = $4 AND state = 'pending'
@@ -630,8 +760,8 @@ WITH replacements AS (
            COALESCE(o.user_id, c.user_id, (SELECT m.user_id FROM members m
                WHERE m.workspace_id = $2 AND m.role = 'owner' ORDER BY m.created_at, m.user_id LIMIT 1)) AS replacement
     FROM issue_reviews r JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
-    LEFT JOIN members o ON o.workspace_id = i.workspace_id AND o.user_id = i.owner_id
-    LEFT JOIN members c ON c.workspace_id = i.workspace_id AND i.creator_type = 'member' AND c.user_id = i.creator_id
+    LEFT JOIN member_visible_issues o ON o.workspace_id = i.workspace_id AND o.issue_id = i.id AND o.user_id = i.owner_id
+    LEFT JOIN member_visible_issues c ON c.workspace_id = i.workspace_id AND c.issue_id = i.id AND i.creator_type = 'member' AND c.user_id = i.creator_id
     WHERE r.workspace_id = $2 AND r.automatic AND r.state = 'pending' AND r.reviewer_id = $3
 ), reassigned AS (
     UPDATE issue_reviews r SET reviewer_id = x.replacement, processing_id = NULL, processing_until = NULL

@@ -2,7 +2,6 @@ import {
   chatQueryOptions,
   DEFAULT_NOTIFICATION_PREFERENCES,
   issueQueryOptions,
-  issueReviewsQuery,
   notificationKeys,
   notificationPreferencesQueryOptions,
   paths,
@@ -164,10 +163,7 @@ function createRuntimeAdapter(
       return cached.assignee?.type === "member" ? cached.assignee.id : null;
     },
     fetchLatestReview: async (issueId) => {
-      const reviewList = await ctx.queryClient.fetchQuery({
-        ...issueReviewsQuery(ctx.api, ctx.workspaceId, issueId),
-        staleTime: 0,
-      });
+      const reviewList = await ctx.api.listIssueReviews(issueId, { workspaceId: ctx.workspaceId, latestOnly: true });
       return reviewList.reviews[0] ?? null;
     },
     notify: (payload) => bridge.notify(payload),

@@ -26,3 +26,8 @@ WHERE workspace_id = $1 AND issue_id = $2 AND review_id = $3 AND id = $4;
 -- name: DeleteIssueReviewLineComments :exec
 DELETE FROM review_line_comments
 WHERE workspace_id = $1 AND issue_id = $2;
+
+-- name: ListReviewLineCommentsForRounds :many
+SELECT * FROM review_line_comments
+WHERE workspace_id = @workspace_id AND review_id = ANY(@ids::uuid[])
+ORDER BY review_id, file_path, line_number, created_at, id;

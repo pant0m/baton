@@ -37,10 +37,13 @@ type RunContextExecution struct {
 }
 
 type RunContextIssue struct {
-	Identifier string `json:"identifier"`
-	Title      string `json:"title"`
-	StatusKey  string `json:"status_key"`
-	Priority   string `json:"priority"`
+	ReviewRoundIDs []string `json:"review_round_ids,omitempty"`
+	ReviewRoundID  string   `json:"review_round_id,omitempty"`
+	SpecSHA        string   `json:"spec_sha,omitempty"`
+	Identifier     string   `json:"identifier"`
+	Title          string   `json:"title"`
+	StatusKey      string   `json:"status_key"`
+	Priority       string   `json:"priority"`
 }
 
 type RunContextProject struct {

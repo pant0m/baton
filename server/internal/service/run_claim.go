@@ -530,13 +530,6 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			} else if gate, ok := findIssueStep(steps, "in_review"); ok && !gate.RequiresReview && gate.Handler.Type == "none" {
 				out.Issue.DeliveryStatus = "done"
 			}
-			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read delivery feedback: %w", err)
-			}
-			if round.State == "returned" {
-				out.Issue.ReviewFeedback = round.DecisionReason
-			}
 			if out.Issue.ProjectID != nil {
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
 				if err != nil {
@@ -681,11 +674,15 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read agent issue session: %w", err)
 		}
+		previousSHA, covered, _ := strings.Cut(session.SyncedDescriptionSha, ":")
+		if err := loadReturnedReviewFeedback(ctx, q, row, covered, &out.Issue); err != nil {
+			return fmt.Errorf("read delivery feedback: %w", err)
+		}
 		if err == nil && session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
-				out.Issue.DescriptionChanged = session.SyncedDescriptionSha != issueSpecSHA256(out.Issue.Description, out.Issue.AcceptanceCriteria, out.Issue.ReviewFeedback)
+				out.Issue.DescriptionChanged = previousSHA != claimedIssueSpecSHA(out.Issue) || out.Issue.ReviewRoundID != uuid.Nil && !out.Issue.ReviewFeedbackSynced
 				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
 					out.Issue.PreviousStatusKey = session.SyncedStatusKey
 				}

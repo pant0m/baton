@@ -47,6 +47,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var beforeStatus string
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
+	var submittedReview *db.IssueReview
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -216,7 +217,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			row.StatusKey = target
 			var fallback *Actor
 			if statusChanged {
-				fallback, err = s.transitionReview(ctx, q, actor, previous, row, in.Delivery, in.decision)
+				fallback, submittedReview, err = s.transitionReview(ctx, q, actor, previous, row, in.Delivery, in.decision)
 				if err != nil {
 					return err
 				}
@@ -291,17 +292,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			actorID := actor.ID
 			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
 				alreadyNotified = append(alreadyNotified, *reviewReviewerID)
-				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: wsID,
-					UserID:      *reviewReviewerID,
-					IssueID:     &issueID,
-					Kind:        "review_requested",
-					Title:       fmt.Sprintf("Review requested on %s: %s", result.Issue.Identifier, result.Issue.Title),
-					Body:        in.Delivery.Summary,
-					ActorType:   actor.Type,
-					ActorID:     &actorID,
-					Details:     map[string]any{"status_key": result.Issue.StatusKey},
-				})
+				s.notifyReviewRequestedInbox(ctx, wsID, *reviewReviewerID, result.Issue, actor, in.Delivery.Summary, submittedReview)
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
 				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{

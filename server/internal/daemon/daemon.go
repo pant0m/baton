@@ -1322,6 +1322,7 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		FailureCode:     result.FailureCode,
 		FailureMessage:  result.FailureMessage,
 		SessionID:       result.SessionID,
+		PromptAccepted:  result.PromptAccepted,
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
@@ -1410,6 +1411,7 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 }
 
 type runExecutionOutcome struct {
+	PromptAccepted  bool
 	UnmergedSources []string
 	agent.Result
 	FailureCode  string
@@ -1840,7 +1842,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			}
 			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
 				return d.client.PutSession(ctx, runID, protocol.SessionUpdateRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id,
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: !resumed || id == options.SessionID,
 				})
 			})
 			if update.err == nil {
@@ -1932,6 +1934,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	outcome.SessionID = ""
 	if validSessionID(update.id) {
 		outcome.SessionID = update.id
+		outcome.PromptAccepted = (!resumed || update.id == options.SessionID) && guardrails.promptAccepted
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
 	if outcome.Outcome == "failed" && outcome.FailureCode == "" {

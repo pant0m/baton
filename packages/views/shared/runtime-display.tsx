@@ -23,6 +23,20 @@ export function runtimeOptionLabel(runtime: Pick<Runtime, "machineName" | "cliKi
   return `${runtime.machineName} · ${cliKindLabel(runtime.cliKind)}`;
 }
 
+export function sortMachineRuntimes(items: readonly Runtime[]): Runtime[] {
+  return [...items].sort((a, b) => {
+    if (a.online !== b.online) return a.online ? -1 : 1;
+    return cliKindLabel(a.cliKind).localeCompare(cliKindLabel(b.cliKind));
+  });
+}
+
+export function resolveMachineName(runtimes: readonly Runtime[], machineId: string | undefined): string | undefined {
+  if (!machineId) return undefined;
+  const matching = sortMachineRuntimes(runtimes.filter((runtime) => runtime.machineId === machineId));
+  const name = matching.find((runtime) => runtime.machineName.trim().length > 0)?.machineName.trim();
+  return name || undefined;
+}
+
 export function RuntimeStatus({ online }: { online: boolean }) {
   return (
     <Badge tone={online ? "success" : "neutral"}>

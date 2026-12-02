@@ -1,6 +1,9 @@
 -- name: ListIssueReviews :many
 SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id ORDER BY round_no DESC;
 
+-- name: ListLatestIssueReview :many
+SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id ORDER BY round_no DESC LIMIT 1;
+
 -- name: GetIssueReview :one
 SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
 
@@ -13,12 +16,13 @@ LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_
     WHERE workspace_id = r.workspace_id AND run_id = r.source_run_id AND (r.automatic OR NOT cumulative)
     ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
+JOIN member_visible_issues v ON v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = r.reviewer_id
 JOIN workspaces w ON w.id = r.workspace_id
 WHERE r.workspace_id = @workspace_id AND r.reviewer_id = @reviewer_id AND r.state = 'pending'
 ORDER BY r.submitted_at, r.id;
 
 -- name: LatestReviewState :one
-SELECT state, decision_reason FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+SELECT id, state, decision_reason FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id
 ORDER BY round_no DESC LIMIT 1;
 
 -- name: CreateIssueReview :one
@@ -32,7 +36,7 @@ VALUES (@workspace_id, @issue_id, @workflow_id, @status_key,
 RETURNING *;
 
 -- name: DecideIssueReview :one
-UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at, frozen_deliverables = @frozen_deliverables
+UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, return_to_type = @return_to_type, return_to_id = @return_to_id, state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at, frozen_deliverables = @frozen_deliverables
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'pending'
 RETURNING *;
 
@@ -85,8 +89,8 @@ WITH replacements AS (
            COALESCE(o.user_id, c.user_id, (SELECT m.user_id FROM members m
                WHERE m.workspace_id = @workspace_id AND m.role = 'owner' ORDER BY m.created_at, m.user_id LIMIT 1)) AS replacement
     FROM issue_reviews r JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
-    LEFT JOIN members o ON o.workspace_id = i.workspace_id AND o.user_id = i.owner_id
-    LEFT JOIN members c ON c.workspace_id = i.workspace_id AND i.creator_type = 'member' AND c.user_id = i.creator_id
+    LEFT JOIN member_visible_issues o ON o.workspace_id = i.workspace_id AND o.issue_id = i.id AND o.user_id = i.owner_id
+    LEFT JOIN member_visible_issues c ON c.workspace_id = i.workspace_id AND c.issue_id = i.id AND i.creator_type = 'member' AND c.user_id = i.creator_id
     WHERE r.workspace_id = @workspace_id AND r.automatic AND r.state = 'pending' AND r.reviewer_id = @departed
 ), reassigned AS (
     UPDATE issue_reviews r SET reviewer_id = x.replacement, processing_id = NULL, processing_until = NULL
@@ -99,3 +103,14 @@ FROM reassigned r WHERE i.workspace_id = @workspace_id AND i.id = r.issue_id RET
 UPDATE issue_reviews SET processing_id = sqlc.narg(processing_id), processing_until = sqlc.narg(processing_until),
     waiting_for_merge = @waiting_for_merge
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
+
+-- name: MemberCanOpenIssue :one
+SELECT EXISTS (SELECT 1 FROM member_visible_issues
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND user_id = @user_id);
+
+-- name: ListReturnedReviewsForAgent :many
+SELECT id, round_no, decision_reason FROM issue_reviews
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND state = 'returned'
+    AND ((return_to_type = 'agent' AND return_to_id = @agent_id)
+        OR (return_to_type = 'squad' AND return_to_id = sqlc.narg(squad_id)::uuid))
+ORDER BY round_no;

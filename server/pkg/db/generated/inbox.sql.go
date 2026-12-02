@@ -41,7 +41,7 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 
 const countUnreadInboxItems = `-- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items
+FROM visible_inbox_items
 WHERE workspace_id = $1
     AND user_id = $2
     AND read_at IS NULL
@@ -65,9 +65,17 @@ func (q *Queries) CountUnreadInboxItems(ctx context.Context, arg CountUnreadInbo
 const createInboxItem = `-- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
+SELECT $1, $2, $3::uuid, $4, $5, $6, $7, $8::uuid, $9, $10
+WHERE ($3::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_visible_issues v
+    WHERE v.workspace_id = $1 AND v.issue_id = $3 AND v.user_id = $2
+))
+AND ($4::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issue_reviews r
+    WHERE r.workspace_id = $1 AND r.issue_id = $3
+        AND r.reviewer_id = $2 AND r.id::text = $9::jsonb->>'review_id'
+))
 RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
 `
 
@@ -132,6 +140,35 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 	return err
 }
 
+const deletePassiveDeliveryNotices = `-- name: DeletePassiveDeliveryNotices :exec
+DELETE FROM inbox_items i
+WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
+    AND i.read_at IS NULL AND i.archived_at IS NULL AND i.snoozed_until IS NULL AND i.returned_at IS NULL
+    AND NOT (i.details ? 'marked_unread')
+    AND ((i.kind = 'comment_mention' AND i.details->>'passive' = 'true'
+          AND i.details->>'comment_id' = $4::uuid::text)
+         OR (i.kind = 'run_completed' AND i.details->>'run_id' = $5::uuid::text))
+`
+
+type DeletePassiveDeliveryNoticesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
+}
+
+func (q *Queries) DeletePassiveDeliveryNotices(ctx context.Context, arg DeletePassiveDeliveryNoticesParams) error {
+	_, err := q.db.Exec(ctx, deletePassiveDeliveryNotices,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.SourceRunID,
+	)
+	return err
+}
+
 const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one
 SELECT
     i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
@@ -148,7 +185,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -212,6 +249,37 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 	return i, err
 }
 
+const hasMatchingReviewRequest = `-- name: HasMatchingReviewRequest :one
+SELECT EXISTS (
+    SELECT 1 FROM inbox_items i JOIN issue_reviews r
+        ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
+    WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
+        AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
+        AND (r.source_comment_id = $4::uuid OR r.source_run_id = $5::uuid)
+)
+`
+
+type HasMatchingReviewRequestParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
+}
+
+func (q *Queries) HasMatchingReviewRequest(ctx context.Context, arg HasMatchingReviewRequestParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasMatchingReviewRequest,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.SourceRunID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
 SELECT
     i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
@@ -228,7 +296,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -323,7 +391,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -425,7 +493,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -514,7 +582,8 @@ func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInbo
 const markAllInboxItemsRead = `-- name: MarkAllInboxItemsRead :execrows
 UPDATE inbox_items
 SET read_at = $1
-WHERE workspace_id = $2
+WHERE id IN (SELECT v.id FROM visible_inbox_items v WHERE v.workspace_id = $2 AND v.user_id = $3)
+    AND workspace_id = $2
     AND user_id = $3
     AND read_at IS NULL
     AND archived_at IS NULL
@@ -563,7 +632,9 @@ func (q *Queries) MarkInboxItemRead(ctx context.Context, arg MarkInboxItemReadPa
 
 const markInboxItemUnread = `-- name: MarkInboxItemUnread :execrows
 UPDATE inbox_items
-SET read_at = NULL
+SET read_at = NULL,
+    details = CASE WHEN kind = 'run_completed' OR details->>'passive' = 'true'
+                   THEN details || '{"marked_unread": true}'::jsonb ELSE details END
 WHERE workspace_id = $1 AND user_id = $2 AND id = $3
 `
 

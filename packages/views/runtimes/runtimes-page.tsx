@@ -20,7 +20,7 @@ import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
 import { CLILogo } from "../shared/cli-logo";
-import { cliKindTone, RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
+import { cliKindTone, RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, sortMachineRuntimes, useRuntimes } from "../shared/runtime-display";
 import { TeamShell } from "../shared/team-shell";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ActivityHeatmap } from "./activity-heatmap";
@@ -66,10 +66,7 @@ export function groupRuntimesByMachine(runtimes: readonly Runtime[]): MachineGro
   }
 
   const groups: MachineGroup[] = order.map(key => {
-    const items = [...(buckets.get(key) ?? [])].sort((a, b) => {
-      if (a.online !== b.online) return a.online ? -1 : 1;
-      return cliKindLabel(a.cliKind).localeCompare(cliKindLabel(b.cliKind));
-    });
+    const items = sortMachineRuntimes(buckets.get(key) ?? []);
     const first = items[0]!;
     let latestHeartbeatAt = first.lastHeartbeatAt;
     for (const item of items) {

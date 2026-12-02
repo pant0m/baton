@@ -25,6 +25,10 @@ const (
 
 var errClaimReceiptLost = errors.New("claim ended before its context receipt was recorded")
 
+func claimedIssueSpecSHA(issue protocol.IssueSnapshot) string {
+	return issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, issue.ReviewFeedback)
+}
+
 // buildRunContextReceipt summarizes a claim bundle without copying any credential,
 // environment value, argument string, MCP endpoint, or project resource location.
 func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time.Time) protocol.RunContextReceipt {
@@ -45,7 +49,11 @@ func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time
 	if bundle.Issue.ID != uuid.Nil {
 		out.Issue = &protocol.RunContextIssue{
 			Identifier: bundle.Issue.Identifier, Title: bundle.Issue.Title,
-			StatusKey: bundle.Issue.StatusKey, Priority: bundle.Issue.Priority,
+			StatusKey: bundle.Issue.StatusKey, Priority: bundle.Issue.Priority, SpecSHA: claimedIssueSpecSHA(bundle.Issue),
+		}
+		if bundle.Issue.ReviewRoundID != uuid.Nil {
+			out.Issue.ReviewRoundIDs = bundle.Issue.ReviewRoundIDs
+			out.Issue.ReviewRoundID = bundle.Issue.ReviewRoundID.String()
 		}
 	}
 	if bundle.Project != nil {

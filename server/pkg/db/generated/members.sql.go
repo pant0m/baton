@@ -55,6 +55,18 @@ func (q *Queries) DeleteMember(ctx context.Context, arg DeleteMemberParams) (int
 	return result.RowsAffected(), nil
 }
 
+const getDeliveryFallbackOwner = `-- name: GetDeliveryFallbackOwner :one
+SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
+ORDER BY created_at, user_id LIMIT 1
+`
+
+func (q *Queries) GetDeliveryFallbackOwner(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getDeliveryFallbackOwner, workspaceID)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
 const getMember = `-- name: GetMember :one
 SELECT id, workspace_id, user_id, role, created_at FROM members
 WHERE workspace_id = $1

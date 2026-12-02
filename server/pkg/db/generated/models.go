@@ -692,6 +692,12 @@ type Member struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type MemberVisibleIssue struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
 type OauthIdentity struct {
 	Provider  string    `json:"provider"`
 	Subject   string    `json:"subject"`
@@ -1130,6 +1136,24 @@ type VerificationCode struct {
 	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
 	InvalidatedAt pgtype.Timestamptz `json:"invalidated_at"`
 	CreatedAt     time.Time          `json:"created_at"`
+}
+
+type VisibleInboxItem struct {
+	ID           uuid.UUID          `json:"id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	UserID       uuid.UUID          `json:"user_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	Kind         string             `json:"kind"`
+	Title        string             `json:"title"`
+	Body         string             `json:"body"`
+	ActorType    string             `json:"actor_type"`
+	ActorID      pgtype.UUID        `json:"actor_id"`
+	Details      []byte             `json:"details"`
+	ReadAt       pgtype.Timestamptz `json:"read_at"`
+	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
+	SnoozedUntil pgtype.Timestamptz `json:"snoozed_until"`
+	ReturnedAt   pgtype.Timestamptz `json:"returned_at"`
+	CreatedAt    time.Time          `json:"created_at"`
 }
 
 type Wakeup struct {

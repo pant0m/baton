@@ -292,25 +292,29 @@ type PeerExecutionContext struct {
 }
 
 type IssueSnapshot struct {
-	DeliveryStatus      string                `json:"delivery_status,omitempty"`
-	DirectAssignee      bool                  `json:"direct_assignee,omitempty"`
-	AcceptanceCriteria  string                `json:"acceptance_criteria,omitempty"`
-	ReviewFeedback      string                `json:"review_feedback,omitempty"`
-	ID                  uuid.UUID             `json:"id"`
-	Identifier          string                `json:"identifier"`
-	Title               string                `json:"title"`
-	Description         string                `json:"description"`
-	StatusKey           string                `json:"status_key"`
-	Priority            string                `json:"priority"`
-	ProjectID           *uuid.UUID            `json:"project_id"`
-	ParentID            *uuid.UUID            `json:"parent_id"`
-	SessionSynced       bool                  `json:"session_synced,omitempty"`
-	DescriptionChanged  bool                  `json:"description_changed,omitempty"`
-	PreviousStatusKey   string                `json:"previous_status_key,omitempty"`
-	DeltaComments       []IssueDeltaComment   `json:"delta_comments,omitempty"`
-	PeerContext         *PeerExecutionContext `json:"peer_context,omitempty"`
-	ContinuationSummary string                `json:"continuation_summary,omitempty"`
-	ContinuationHop     int                   `json:"continuation_hop,omitempty"`
+	DeliveryStatus       string                `json:"delivery_status,omitempty"`
+	DirectAssignee       bool                  `json:"direct_assignee,omitempty"`
+	AcceptanceCriteria   string                `json:"acceptance_criteria,omitempty"`
+	ReviewFeedbackSynced bool                  `json:"review_feedback_synced,omitempty"`
+	ReviewRoundIDs       []string              `json:"-"`
+	ReviewFeedbackDelta  string                `json:"review_feedback_delta,omitempty"`
+	ReviewRoundID        uuid.UUID             `json:"-"`
+	ReviewFeedback       string                `json:"review_feedback,omitempty"`
+	ID                   uuid.UUID             `json:"id"`
+	Identifier           string                `json:"identifier"`
+	Title                string                `json:"title"`
+	Description          string                `json:"description"`
+	StatusKey            string                `json:"status_key"`
+	Priority             string                `json:"priority"`
+	ProjectID            *uuid.UUID            `json:"project_id"`
+	ParentID             *uuid.UUID            `json:"parent_id"`
+	SessionSynced        bool                  `json:"session_synced,omitempty"`
+	DescriptionChanged   bool                  `json:"description_changed,omitempty"`
+	PreviousStatusKey    string                `json:"previous_status_key,omitempty"`
+	DeltaComments        []IssueDeltaComment   `json:"delta_comments,omitempty"`
+	PeerContext          *PeerExecutionContext `json:"peer_context,omitempty"`
+	ContinuationSummary  string                `json:"continuation_summary,omitempty"`
+	ContinuationHop      int                   `json:"continuation_hop,omitempty"`
 }
 
 type ProjectSnapshot struct {
@@ -422,6 +426,7 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
+	PromptAccepted  bool                      `json:"prompt_accepted,omitempty"`
 	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
 	RuntimeID       uuid.UUID                 `json:"runtime_id"`
 	Generation      int64                     `json:"generation"`
@@ -480,6 +485,7 @@ type UsageReportRequest struct {
 }
 
 type SessionUpdateRequest struct {
+	MainTurn   bool      `json:"main_turn,omitempty"`
 	RuntimeID  uuid.UUID `json:"runtime_id"`
 	Generation int64     `json:"generation"`
 	SessionID  string    `json:"session_id"`

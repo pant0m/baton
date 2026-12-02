@@ -18,6 +18,7 @@ import {
   type Member,
   type ReviewDecisionInput,
   type ReviewDeliveryInput,
+  type ReviewLineComment,
   type Run,
   type Squad,
   type Status,
@@ -38,7 +39,7 @@ import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
-import { ReviewDiffPanel } from "./review-diff-panel";
+import { LocalMergeCommand, ReviewDiffPanel } from "./review-diff-panel";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 import { findById } from "../shared/actor-directory";
 
@@ -56,6 +57,35 @@ const stateLabels = {
   unknown: "reviewUnknown",
 } as const;
 
+function RoundLineComments({ comments }: { comments: readonly ReviewLineComment[] }) {
+  return (
+    <ul className="grid gap-1.5">
+      {comments.map((comment) => {
+        const lineLabel =
+          comment.endLineNumber && comment.endLineNumber > comment.lineNumber
+            ? `${comment.lineNumber}–${comment.endLineNumber}`
+            : comment.lineNumber;
+        return (
+          <li
+            key={comment.id}
+            className="grid gap-1 rounded-control border border-divider/80 bg-surface px-2.5 py-1.5 text-caption text-ink"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono font-medium">
+                {t("reviewDiffCommentAnchor", { file: comment.filePath, line: lineLabel })}
+              </span>
+              <Badge tone="neutral">
+                {t(comment.lineSide === "old" ? "reviewDiffCommentSideOld" : "reviewDiffCommentSideNew")}
+              </Badge>
+            </div>
+            <p className="whitespace-pre-wrap wrap-anywhere">{comment.body}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function RoundDetails({
   round,
   members,
@@ -63,6 +93,8 @@ function RoundDetails({
   squads,
   prUrl,
   apiBase,
+  expanded = false,
+  showPatch = false,
 }: {
   round: Round;
   members: readonly Member[];
@@ -70,8 +102,17 @@ function RoundDetails({
   squads?: readonly Squad[];
   prUrl?: string;
   apiBase: string;
+  expanded?: boolean;
+  showPatch?: boolean;
 }) {
-  const { slug } = useWorkspace();
+  const { slug, id: workspaceId } = useWorkspace();
+  const api = useApi();
+  const diff = useQuery({
+    ...reviewDiffQueryOptions(api, workspaceId, round.issueId, round.id, !showPatch),
+    enabled: expanded,
+    retry: false,
+  });
+  const comments = expanded ? diff.data?.lineComments ?? round.lineComments : [];
   const submitter =
     round.submittedBy.type === "member"
       ? memberName(round.submittedBy.id, members)
@@ -103,6 +144,12 @@ function RoundDetails({
             <Markdown source={text} slug={slug} members={members} agents={agents} squads={squads} />
           </div>
         ))}
+      {comments.length > 0 && (
+        <div className="grid gap-1">
+          <p className="text-caption font-medium text-muted">{t("reviewDiffCommentLabel")}</p>
+          <RoundLineComments comments={comments} />
+        </div>
+      )}
       {frozenDeliverables.length > 0 && (
         <div className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/40 p-2.5">
           <p className="text-caption font-medium text-muted">{t("reviewFrozenDeliverables")}</p>
@@ -348,17 +395,18 @@ export function IssueReviewPanel({
   const rounds = history.data?.reviews ?? [];
   const pending = rounds.find((r) => r.state === "pending");
   const linked = useQuery({...issuePullRequestsQueryOptions(api,ws.id,issue.id),enabled:rounds.some(r => r.automatic)});
-  const resourceProject = useQuery({...projectResourcesQueryOptions(api,ws.id,issue.projectId ?? ""),enabled:Boolean(pending?.automatic && issue.projectId)});
+  const resourceProject = useQuery({...projectResourcesQueryOptions(api,ws.id,issue.projectId ?? ""),enabled:Boolean(rounds.some(r => r.automatic) && issue.projectId)});
   const linkedPRs = linked.data?.pullRequests ?? [];
   const usesPR = linkedPRs.some(pr => pr.linkSource === "ship") || (linkedPRs.length>0 && resourceProject.data?.resources.some(r => "autoPr" in r.ref && r.ref.autoPr));
-  const pendingDiff = useQuery({
-    ...reviewDiffQueryOptions(api, ws.id, issue.id, pending?.id ?? ""),
-    enabled: Boolean(pending),
+  const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
+  const previous = pending && rounds[1]?.state === "returned" ? rounds[1] : undefined;
+  const previousDiff = useQuery({
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, previous?.id ?? "", true),
+    enabled: Boolean(previous),
     retry: false,
   });
-  const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
-  const pendingLineCommentCount = pending ? (pendingDiff.data?.lineComments.length ?? 0) : 0;
-  const latestHistoricalId = !pending ? rounds[0]?.id : undefined;
+  const previousComments = previousDiff.data?.lineComments ?? previous?.lineComments ?? [];
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const squads = useQuery({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
     enabled: rounds.some((round) => round.squadId),
@@ -377,8 +425,30 @@ export function IssueReviewPanel({
     return runById.get(round.runId)?.prUrl ?? cache.getQueryData<Run>(workKeys.run(ws.id, round.runId))?.prUrl;
   };
   const category = statuses.find((status) => status.key === issue.statusKey)?.category;
+  const cancelled = category === "closed" || issue.statusKey === "cancelled";
   const closed =
-    category === "done" || category === "closed" || issue.statusKey === "done" || issue.statusKey === "cancelled";
+    category === "done" || cancelled || issue.statusKey === "done";
+  const latestRound = rounds[0];
+  const approvedMergeRound =
+    history.isSuccess &&
+    !pending &&
+    !cancelled &&
+    latestRound?.state === "approved" &&
+    issue.statusKey === latestRound.nextStatusKey &&
+    !latestRound.invalidatedAt &&
+    !usesPR &&
+    !latestRound.waitingForMerge &&
+    !roundPrUrl(latestRound)
+      ? latestRound
+      : undefined;
+  const showHistoryPatch = (r: Round) => r.automatic || !pending && rounds[0]?.id === r.id;
+  const activeDiffRound = pending ?? approvedMergeRound;
+  const activeDiff = useQuery({
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, activeDiffRound?.id ?? ""),
+    enabled: Boolean(activeDiffRound),
+    retry: false,
+  });
+  const pendingLineCommentCount = pending ? (activeDiff.data?.lineComments.length ?? 0) : 0;
   const [criteria, setCriteria] = useState<string>();
   const criteriaDirty = criteria !== undefined && criteria !== (issue.acceptanceCriteria ?? "");
   const [delivery, setDelivery] = useState<ReviewDeliveryInput>({});
@@ -455,15 +525,21 @@ export function IssueReviewPanel({
           <ReviewDiffPanel
             issueId={issue.id}
             reviewId={pending.id}
-            showLocalMerge={!usesPR && !roundPrUrl(pending)}
+            showLocalMerge={history.isSuccess && issue.statusKey === pending.statusKey && !usesPR && !roundPrUrl(pending)}
             canComment={Boolean(me.user.id)}
             isPendingReview
             currentUserId={me.user.id}
             canAdmin={canAdmin}
           />
-          {rounds[1]?.state === "returned" && (
+          {previous && (Boolean(previous.reason) || previousComments.length > 0) && (
             <Callout tone="warning">
-              {t("reviewPrior")} · {rounds[1].reason}
+              <div className="grid gap-2">
+                <p className="font-medium">{t("reviewPrior")}</p>
+                {previous.reason && (
+                  <Markdown source={previous.reason} slug={ws.slug} members={members} agents={agents} squads={squads.data?.squads} />
+                )}
+                {previousComments.length > 0 && <RoundLineComments comments={previousComments} />}
+              </div>
             </Callout>
           )}
           <ReviewActions
@@ -517,21 +593,31 @@ export function IssueReviewPanel({
           </Button>
         </fieldset>
       )}
+      {approvedMergeRound && <LocalMergeCommand diff={activeDiff.data?.diff} />}
       {rounds
         .filter((r) => r.state !== "pending")
         .map((r) => (
-          <details key={r.id} className="border-t border-divider pt-2">
+          <details key={r.id} className="border-t border-divider pt-2" onToggle={event => {
+            const open = event.currentTarget.open;
+            setExpanded(current => {
+              if (current.has(r.id) === open) return current;
+              const next = new Set(current);
+              if (open) next.add(r.id);
+              else next.delete(r.id);
+              return next;
+            });
+          }}>
             <summary className="cursor-pointer font-medium">
               {t("reviewVersion", { round: r.round })} · {t(r.waitingForMerge && issue.statusKey===r.statusKey && rounds[0]?.id===r.id ? "deliveryWaitingMerge" : stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
-            {(r.automatic || r.id === latestHistoricalId) && (
+            <RoundDetails round={r} expanded={expanded.has(r.id)} showPatch={showHistoryPatch(r)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
+            {expanded.has(r.id) && showHistoryPatch(r) && (
               <div className="mt-2">
                 <ReviewDiffPanel
                   issueId={issue.id}
                   reviewId={r.id}
-                  showLocalMerge={!r.waitingForMerge && !roundPrUrl(r)}
+                  showLocalMerge={false}
                   canComment={false}
                   isPendingReview={false}
                   currentUserId={me.user.id}

@@ -444,6 +444,19 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
+		saveIssueSession := sessionID != ""
+		if saveIssueSession && issue.ID != uuid.Nil && row.RuntimeID.Valid && sessionID != row.SessionID {
+			existing, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// A finish without a matching main-turn update cannot transfer the
+			// claim receipt from an existing continuation to a different session.
+			if existing.SessionID != "" && existing.SessionID != sessionID {
+				saveIssueSession = false
+				sessionID = row.SessionID
+			}
+		}
 		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, req.PRURL, now)
 		if err != nil {
 			return err
@@ -529,23 +542,22 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}); err != nil {
 				return fmt.Errorf("delete failed issue session: %w", err)
 			}
-		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
+		} else if saveIssueSession && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
-			if req.Outcome == "completed" {
-				var reviewFeedback string
-				if issue.ProjectID.Valid {
-					round, rErr := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-					if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-						return fmt.Errorf("read review feedback for session sync: %w", rErr)
-					}
-					if round.State == "returned" {
-						reviewFeedback = round.DecisionReason
+			if req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "" {
+				var receipt protocol.RunContextReceipt
+				syncedIssueSeq = row.ContextSeq
+				// An older or unreadable receipt leaves the spec unsynced for the next claim.
+				if json.Unmarshal(row.ContextReceipt, &receipt) == nil && receipt.Issue != nil {
+					syncedStatusKey = receipt.Issue.StatusKey
+					syncedDescSHA = receipt.Issue.SpecSHA
+					if len(receipt.Issue.ReviewRoundIDs) > 0 {
+						syncedDescSHA += ":" + strings.Join(receipt.Issue.ReviewRoundIDs, ",")
+					} else if receipt.Issue.ReviewRoundID != "" {
+						syncedDescSHA += ":" + receipt.Issue.ReviewRoundID
 					}
 				}
-				syncedIssueSeq = row.ContextSeq
-				syncedStatusKey = issue.StatusKey
-				syncedDescSHA = issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, reviewFeedback)
 			} else if req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
 					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
@@ -1255,6 +1267,10 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
 		recipients[run.TriggeredByID] = true
 	}
+	var deliveryRunID *uuid.UUID
+	if run.Status == "completed" {
+		deliveryRunID = &run.ID
+	}
 	if len(recipients) == 0 {
 		return
 	}
@@ -1271,14 +1287,15 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	aid := actor.ID
 	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &iid,
-			Kind:        kind,
-			Title:       title,
-			Body:        body,
-			ActorType:   actor.Type,
-			ActorID:     &aid,
+			WorkspaceID:   wsID,
+			UserID:        userID,
+			IssueID:       &iid,
+			Kind:          kind,
+			DeliveryRunID: deliveryRunID,
+			Title:         title,
+			Body:          body,
+			ActorType:     actor.Type,
+			ActorID:       &aid,
 			Details: map[string]any{
 				"run_id":          run.ID,
 				"status":          run.Status,

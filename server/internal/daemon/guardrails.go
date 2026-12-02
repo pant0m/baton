@@ -322,10 +322,12 @@ func isDoomLoopWindow(w []toolCallSignature) bool {
 // RunGuardrails coordinates hard budget cutoffs and doom-loop auto-correction /
 // termination for a single daemon run execution.
 type RunGuardrails struct {
-	budget    *BudgetTracker
-	doomLoop  *DoomLoopDetector
-	session   agent.Session
-	steerable agent.SteerableSession
+	// Only the main turn feeds this observer. Session creation alone does not confirm delivery.
+	promptAccepted bool
+	budget         *BudgetTracker
+	doomLoop       *DoomLoopDetector
+	session        agent.Session
+	steerable      agent.SteerableSession
 
 	mu          sync.Mutex
 	steeredOnce bool
@@ -380,7 +382,14 @@ func (g *RunGuardrails) OnUsage(snapshot protocol.UsageSnapshot) bool {
 // steering correction asynchronously so event draining never blocks. Otherwise,
 // or on a second trip, it cancels the session with FailureCodeRunDoomLoop.
 func (g *RunGuardrails) OnEvent(ctx context.Context, kind string, payload json.RawMessage) (terminated bool) {
-	if g == nil || !g.doomLoop.InspectEvent(kind, payload) {
+	if g == nil {
+		return false
+	}
+	if !g.promptAccepted {
+		event := protocol.NormalizeRunEvent(kind, payload)
+		g.promptAccepted = event.Tool != nil || event.Text != nil && (event.Text.Delta != "" || event.Text.Text != "" || len(event.Text.Texts) > 0 || len(event.Text.Thinkings) > 0)
+	}
+	if !g.doomLoop.InspectEvent(kind, payload) {
 		return false
 	}
 

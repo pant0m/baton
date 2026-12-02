@@ -56,6 +56,60 @@ const frozenDeliverableSnapshotArray = z.preprocess((val) => {
   return val;
 }, z.array(FrozenDeliverableSnapshotSchema).nullish().transform((v) => v ?? []));
 
+export const ReviewLineSideSchema = withUnknown(["new", "old"]);
+export const ReviewLineCommentAuthorTypeSchema = withUnknown(["member", "agent", "squad"]);
+
+export const ReviewLineCommentSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().optional(),
+  issue_id: z.string(),
+  review_id: z.string(),
+  run_id: z.string().nullish().transform((value) => value ?? null),
+  file_path: z.string(),
+  line_side: ReviewLineSideSchema,
+  line_number: z.number().int().positive(),
+  end_line_number: z.number().int().positive().nullish().transform((value) => value ?? null),
+  code_snippet: z.string().nullish().transform((value) => value ?? ""),
+  body: z.string(),
+  author_type: ReviewLineCommentAuthorTypeSchema,
+  author_id: z.string(),
+  author_name: z.string().nullish().transform((value) => value ?? ""),
+  resolved_at: timestamp.nullish().transform((value) => value ?? null),
+  created_at: timestamp,
+}).transform(({
+  workspace_id,
+  issue_id,
+  review_id,
+  run_id,
+  file_path,
+  line_side,
+  line_number,
+  end_line_number,
+  code_snippet,
+  author_type,
+  author_id,
+  author_name,
+  resolved_at,
+  created_at,
+  ...comment
+}) => ({
+  ...comment,
+  ...(workspace_id === undefined ? {} : { workspaceId: workspace_id }),
+  issueId: issue_id,
+  reviewId: review_id,
+  runId: run_id,
+  filePath: file_path,
+  lineSide: line_side,
+  lineNumber: line_number,
+  endLineNumber: end_line_number,
+  codeSnippet: code_snippet,
+  authorType: author_type,
+  authorId: author_id,
+  authorName: author_name,
+  resolvedAt: resolved_at,
+  createdAt: created_at,
+}));
+
 export const IssueReviewSchema = z
   .object({
     id: z.string(),
@@ -83,6 +137,7 @@ export const IssueReviewSchema = z
     back_status_key: z.string().nullable(),
     decision_by: z.string().nullable(),
     decision_reason: z.string(),
+    line_comments: z.array(ReviewLineCommentSchema).nullish().transform((items) => items ?? []),
     frozen_deliverables: frozenDeliverableSnapshotArray,
     submitted_at: timestamp,
     decided_at: timestamp.nullable(),
@@ -112,6 +167,7 @@ export const IssueReviewSchema = z
     backStatusKey: r.back_status_key,
     decidedBy: r.decision_by,
     reason: r.decision_reason,
+    lineComments: r.line_comments,
     frozenDeliverables: r.frozen_deliverables,
     submittedAt: r.submitted_at,
     decidedAt: r.decided_at,
@@ -192,60 +248,6 @@ export const RunDiffSchema = z.object({
   secretRedacted: secret_redacted,
   totalAdditions: total_additions,
   totalDeletions: total_deletions,
-  createdAt: created_at,
-}));
-
-export const ReviewLineSideSchema = withUnknown(["new", "old"]);
-export const ReviewLineCommentAuthorTypeSchema = withUnknown(["member", "agent", "squad"]);
-
-export const ReviewLineCommentSchema = z.object({
-  id: z.string(),
-  workspace_id: z.string().optional(),
-  issue_id: z.string(),
-  review_id: z.string(),
-  run_id: z.string().nullish().transform((value) => value ?? null),
-  file_path: z.string(),
-  line_side: ReviewLineSideSchema,
-  line_number: z.number().int().positive(),
-  end_line_number: z.number().int().positive().nullish().transform((value) => value ?? null),
-  code_snippet: z.string().nullish().transform((value) => value ?? ""),
-  body: z.string(),
-  author_type: ReviewLineCommentAuthorTypeSchema,
-  author_id: z.string(),
-  author_name: z.string().nullish().transform((value) => value ?? ""),
-  resolved_at: timestamp.nullish().transform((value) => value ?? null),
-  created_at: timestamp,
-}).transform(({
-  workspace_id,
-  issue_id,
-  review_id,
-  run_id,
-  file_path,
-  line_side,
-  line_number,
-  end_line_number,
-  code_snippet,
-  author_type,
-  author_id,
-  author_name,
-  resolved_at,
-  created_at,
-  ...comment
-}) => ({
-  ...comment,
-  ...(workspace_id === undefined ? {} : { workspaceId: workspace_id }),
-  issueId: issue_id,
-  reviewId: review_id,
-  runId: run_id,
-  filePath: file_path,
-  lineSide: line_side,
-  lineNumber: line_number,
-  endLineNumber: end_line_number,
-  codeSnippet: code_snippet,
-  authorType: author_type,
-  authorId: author_id,
-  authorName: author_name,
-  resolvedAt: resolved_at,
   createdAt: created_at,
 }));
 

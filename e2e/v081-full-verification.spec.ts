@@ -274,11 +274,31 @@ test("real daemon + server + UI: v0.8.1 universal plugin hooks (Codex & Claude) 
 
     const reviewsRes = await (await page.request.get(`/api/issues/${codexIssue.id}/reviews`, {
       headers: { "X-Workspace-ID": owner.id },
-    })).json() as { reviews: Array<{ state: string; decision_reason: string }> };
+    })).json() as {
+      reviews: Array<{
+        state: string;
+        decision_reason: string;
+        id: string;
+      }>;
+    };
     const returnedRound = reviewsRes.reviews.find(r => r.state === "returned");
     expect(returnedRound).toBeTruthy();
-    expect(returnedRound!.decision_reason).toContain("feature.go");
-    expect(returnedRound!.decision_reason).toContain("请为 Answer() 增加边界条件单元测试。");
+    expect(returnedRound!.decision_reason).toContain("[feature.go:L4]");
+    const lean = await page.request.get(`/api/issues/${codexIssue.id}/reviews?format=lean`, {
+      headers: { "X-Workspace-ID": owner.id },
+    });
+    expect((await lean.json()).reviews.find((r: { id: string }) => r.id === returnedRound!.id).decision_reason).toBe("");
+    const roundDiff = await page.request.get(`/api/issues/${codexIssue.id}/reviews/${returnedRound!.id}/diff`, {
+      headers: { "X-Workspace-ID": owner.id },
+    });
+    expect(roundDiff.ok()).toBeTruthy();
+    expect((await roundDiff.json()).line_comments).toEqual([
+      expect.objectContaining({
+        file_path: "feature.go",
+        line_number: 4,
+        body: "请为 Answer() 增加边界条件单元测试。",
+      }),
+    ]);
 
     // 4. Verify fail-closed secret redaction end-to-end with a secret-containing commit!
     const secretIssue = await apiPost<{ id: string; identifier: string }>(page, owner.id, "/api/issues", {
