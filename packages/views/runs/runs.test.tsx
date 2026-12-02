@@ -898,3 +898,8 @@ test("RunDetailPage links back to chat for chat-scoped runs, links agent name, a
   expect(verificationRegion.getByText(t("runVerificationAttemptValue", { count: 2 }))).toBeTruthy();
   expect(verificationRegion.getByText("error: unused variable [REDACTED]")).toBeTruthy();
 });
+
+test("localizes the task branch checkout failure", () => {
+  expect(runFailureMessage("run failed (the task branch is checked out elsewhere; switch that checkout to another branch and retry)"))
+    .toBe(t("runFailedTaskBranchCheckedOut"));
+});

@@ -166,7 +166,7 @@ sequenceDiagram
   D->>C: 启动 CLI 子进程 (仅通过环境变量注入 BATON_RUN_TOKEN)
   C->>S: 使用 baton CLI 读写关联任务 / 发表署名评论 / 推进状态
   C-->>D: 输出流式事件与 Token 用量 (BudgetTracker & DoomLoopDetector 实时守卫)
-  D->>D: 提交 baton/<agent>/<issue> 分支 · 执行 Baton Ship Diff 密钥扫描
+  D->>D: 提交 baton/<issue> 分支 · 执行 Baton Ship Diff 密钥扫描
   opt 开启 auto_pr 且密钥扫描通过
     D->>G: 推送分支并创建/复用 Draft PR
     G-->>D: 返回 Draft PR URL
@@ -188,10 +188,12 @@ sequenceDiagram
 | **适用条件** | 任意本地目录（含非 Git 目录或空仓库） | 至少包含一次提交的 Git 仓库 | 至少包含一次提交的 Git 仓库且宿主机安装 Docker |
 | **并发行为** | 同一目录串行排队，展示占用中的公开任务编号 | 多智能体/多任务在独立 Git Worktree 中并行执行 | 多智能体/多任务在各自独立 Worktree + 独立容器中并行执行 |
 | **系统隔离边界** | 宿主机守护进程用户权限 | 宿主机守护进程用户权限 + Git 工作树文件隔离 | 一次性非特权 Docker 容器文件系统与进程边界隔离 |
-| **成果交付与残留保护** | 直接留在原目录工作区 | 自动回放未提交改动，完成后提交至 `baton/<agent>/<issue>`，残留脏文件另存至隐藏 Git 引用 | 与 `worktree` 相同：容器退出销毁后由宿主机守护进程完成分支提交与残留保护 |
+| **成果交付与残留保护** | 直接留在原目录工作区 | 同一任务的可写运行排队并回放未提交改动，完成后提交至 `baton/<issue>`，残留脏文件另存至隐藏 Git 引用 | 与 `worktree` 相同：容器退出销毁后由宿主机守护进程完成分支提交与残留保护 |
 
 ### 4.4 Baton Ship 自动 Draft PR 与 CI 自动修复闭环
-1. **高置信度 Diff 密钥泄漏扫描（`daemon/ship.go`）**：在开启 `auto_pr` 的 `worktree` / `docker_worktree` 运行成功后，执行端在推送前扫描 `base..baton/<agent>/<issue>` 新增行中的敏感凭据（`sk-*`、`ghp_*` / `github_pat_*`、`AKIA*`、`xox*`、PEM 私钥、`bat_*` 等，自动排除 `vendor/`、`node_modules/` 与各类锁文件）。一旦发现泄漏，立即阻断推送并以 `ship_secret_detected` 失败退出，仅记录规则类型与文件路径，绝不回传密钥原文。
+同一任务的所有智能体共用小写任务编号命名的分支。并行评审使用分离检出的只读快照。连接未声明分支模型的旧服务端时，执行端沿用 `baton/<agent>/<issue>`。
+
+1. **高置信度 Diff 密钥泄漏扫描（`daemon/ship.go`）**：在开启 `auto_pr` 的 `worktree` / `docker_worktree` 运行成功后，执行端在推送前逐个扫描任务分支待推送提交的新增行，检查敏感凭据（`sk-*`、`ghp_*` / `github_pat_*`、`AKIA*`、`xox*`、PEM 私钥、`bat_*` 等，自动排除 `vendor/`、`node_modules/` 与各类锁文件）。一旦发现泄漏，立即阻断推送并以 `ship_secret_detected` 失败退出，仅记录规则类型与文件路径，绝不回传密钥原文。
 2. **GitHub / GitLab Draft PR 创建**：扫描通过后推送分支，使用执行端或智能体配置的 `GITHUB_TOKEN` / `GH_TOKEN` / `GITLAB_TOKEN` 创建或复用已有 Draft PR / MR，并将 `pr_url` 持久化到运行与任务动态中。
 3. **最多 3 轮 CI 自动修复（`service/issue_ci.go`）**：外部 CI 或命令行通过 `POST /api/issues/{issue}/ci-status`（`baton issue ci-report`）上报 `passed` 或 `failed`。上报 `failed` 时系统写入格式化日志评论并自动入队 `ci_fix` 运行；同一任务累计达到 **3 次** `ci_fix` 后自动停止重派（`limit_reached=true`），防止无限消耗算力。
 

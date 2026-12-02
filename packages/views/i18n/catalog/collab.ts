@@ -59,6 +59,7 @@ export const collabMessages = {
   runFailedWorktreeNoCommits: "运行失败：Git 仓库尚无任何提交，请先完成首次提交或切换为原地修改模式。",
   runFailedWorktreeUntrackedLimit: "运行失败：本地目录未跟踪文件超过回放上限（2000 个文件或 200 MiB），请将构建产物加入 .gitignore 后重试。",
   runFailedWorktreeReplayFailed: "运行失败：无法将本地未提交改动回放到 worktree，为避免在错误代码上执行已中止。",
+  runFailedTaskBranchCheckedOut: "运行失败：任务分支已在其他工作目录中检出。请在该目录切换到其他分支后重试。",
   runFailedWorktreeUnresolvedConflict: "运行失败：worktree 中仍有未解决的合并冲突，改动已保留在磁盘，请先解决冲突或重新运行。",
   runFailedWorktreeDeliveryRefused: "运行失败：未能将本次改动提交或记录到任务分支，原 worktree 已保留在磁盘以免丢失改动。",
   runFailedSingleRunBudget: "运行失败：超出单次运行预算上限（Token 或金额）",
