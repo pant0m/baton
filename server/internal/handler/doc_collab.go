@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"baton/server/internal/middleware"
@@ -89,6 +90,7 @@ func (h *Handler) CollabInternal() http.Handler {
 		})
 	})
 	router.Post("/internal/docs/{id}/{action}", h.collabDocument)
+	router.Post("/internal/commits/{id}", h.commitLiveWrite)
 	return router
 }
 
@@ -207,8 +209,45 @@ func (h *Handler) flushVisible(w http.ResponseWriter, r *http.Request, ws, id uu
 	return true
 }
 
-func (h *Handler) refreshLive(ctx context.Context, ws, id uuid.UUID, actor service.Actor) {
-	if err := h.collabControl(ctx, "refresh", ws, id, actor); err != nil {
-		h.deps.Logger.Warn("live document refresh deferred", "error", err)
+type docWrite func() (service.DocDetail, error)
+
+func (h *Handler) liveWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+	if !h.deps.Config.CollabEnabled() {
+		return write()
 	}
+	if _, err := h.docs.Get(ctx, ws, id); err != nil {
+		return service.DocDetail{}, err
+	}
+	return h.dispatchLiveWrite(ctx, ws, id, actor, write)
+}
+
+func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+	key := uuid.New()
+	once := docWrite(sync.OnceValues(write))
+	h.liveWrites.Store(key, once)
+	defer h.liveWrites.Delete(key)
+	if err := h.collabControl(ctx, "apply/"+key.String(), ws, id, actor); err != nil {
+		return service.DocDetail{}, err
+	}
+	// If the service committed and its response was lost, this returns the
+	// original result. If it never called back, this performs the solo write.
+	return once()
+}
+
+func (h *Handler) commitLiveWrite(w http.ResponseWriter, r *http.Request) {
+	key, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	entry, ok := h.liveWrites.LoadAndDelete(key)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, err := entry.(docWrite)()
+	if err != nil {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -71,6 +71,7 @@ export async function internal(ticket: Ticket, action: string, body?: unknown) {
     ),
     {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         "X-Collab-Secret": process.env.BATON_COLLAB_SECRET!,
@@ -96,9 +97,6 @@ export class Live {
   }
   useViewer(id: string) {
     this.ticket = { ...this.ticket, id };
-  }
-  get dirty() {
-    return this.contributors.size > 0 || this.needsSnapshot;
   }
   private readonly fragment;
   private readonly path;
@@ -230,51 +228,62 @@ export class Live {
     this.needsSnapshot = true;
     this.checkpoint();
   }
-  flush(refresh = false): Promise<void> {
-    const run = this.sequence.then(async () => {
-      if (this.retired) return;
-      if (refresh) await this.reconcile();
-      while (this.contributors.size || this.needsSnapshot) {
-        const content = markdown(this.doc);
-        const changed = this.version;
-        const contributors = new Map(this.contributors),
-          writers = new Map(this.writers);
-        const image = this.image();
-        const indices = blockIndices(this.doc);
-        const storedWriters: Record<number, Actor> = {};
-        for (const [key, actor] of Object.entries(image.writers)) {
-          for (const index of indices[Number(key)] ?? [])
-            storedWriters[index] = actor;
-        }
-        const response = await internal(this.ticket, "save", {
-          epoch: this.ticket.epoch,
-          revision: this.revision,
-          content,
-          state: image.state,
-          contributors: image.contributors,
-          writers: storedWriters,
-        });
-        if (response.status === 409) {
-          const result = await response.json();
-          if (result.error?.code === "stale_epoch") reject("stale_epoch", 4409);
-          await this.reconcile();
-          continue;
-        }
-        this.revision = (await response.json()).revision;
-        this.base = content;
-        this.needsSnapshot = false;
-        for (const [key, v] of contributors)
-          if (this.contributors.get(key) === v) this.contributors.delete(key);
-        for (const [key, v] of writers)
-          if (this.writers.get(key) === v) this.writers.delete(key);
-        if (changed !== this.version) this.checkpoint();
-        else if (existsSync(this.path)) unlinkSync(this.path);
-        for (const path of this.obsoletePaths)
-          if (existsSync(path)) unlinkSync(path);
-        this.obsoletePaths = [];
-        return;
+  private async persist(refresh: boolean): Promise<void> {
+    if (this.retired) return;
+    if (refresh) await this.reconcile();
+    while (this.contributors.size || this.needsSnapshot) {
+      const content = markdown(this.doc);
+      const changed = this.version;
+      const contributors = new Map(this.contributors),
+        writers = new Map(this.writers);
+      const image = this.image();
+      const indices = blockIndices(this.doc);
+      const storedWriters: Record<number, Actor> = {};
+      for (const [key, actor] of Object.entries(image.writers)) {
+        for (const index of indices[Number(key)] ?? [])
+          storedWriters[index] = actor;
       }
+      const response = await internal(this.ticket, "save", {
+        epoch: this.ticket.epoch,
+        revision: this.revision,
+        content,
+        state: image.state,
+        contributors: image.contributors,
+        writers: storedWriters,
+      });
+      if (response.status === 409) {
+        const result = await response.json();
+        if (result.error?.code === "stale_epoch") reject("stale_epoch", 4409);
+        await this.reconcile();
+        continue;
+      }
+      this.revision = (await response.json()).revision;
+      this.base = content;
+      this.needsSnapshot = false;
+      for (const [key, v] of contributors)
+        if (this.contributors.get(key) === v) this.contributors.delete(key);
+      for (const [key, v] of writers)
+        if (this.writers.get(key) === v) this.writers.delete(key);
+      if (changed !== this.version) this.checkpoint();
+      else if (existsSync(this.path)) unlinkSync(this.path);
+      for (const path of this.obsoletePaths)
+        if (existsSync(path)) unlinkSync(path);
+      this.obsoletePaths = [];
+      return;
+    }
+  }
+  flush(refresh = false) {
+    return this.enqueue(() => this.persist(refresh));
+  }
+  apply(viewer: string | null, commit: () => Promise<boolean>) {
+    return this.enqueue(async () => {
+      if (viewer) this.useViewer(viewer);
+      await this.persist(true);
+      if (await commit()) await this.persist(true);
     });
+  }
+  private enqueue(work: () => Promise<void>) {
+    const run = this.sequence.then(work);
     this.sequence = run.catch(() => {});
     return run;
   }

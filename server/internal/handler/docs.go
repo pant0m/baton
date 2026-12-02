@@ -212,24 +212,22 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if !h.flushVisible(w, r, ws.ID, id, actor) {
-		return
-	}
-	updated, err := h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
-		ExpectedRevision: *body.ExpectedRevision,
-		Title:            body.Title,
-		Content:          body.Content,
-		Icon:             body.Icon,
-		SetProject:       body.ProjectID.Set,
-		ProjectID:        body.ProjectID.Value,
-		Summary:          body.Summary,
-		Archived:         body.Archived,
+	updated, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
+			ExpectedRevision: *body.ExpectedRevision,
+			Title:            body.Title,
+			Content:          body.Content,
+			Icon:             body.Icon,
+			SetProject:       body.ProjectID.Set,
+			ProjectID:        body.ProjectID.Value,
+			Summary:          body.Summary,
+			Archived:         body.Archived,
+		})
 	})
 	if err != nil {
 		h.writeDocError(w, "update doc", err)
 		return
 	}
-	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -316,18 +314,16 @@ func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if !h.flushVisible(w, r, ws.ID, id, actor) {
-		return
-	}
-	doc, err := h.docs.Rollback(r.Context(), ws.ID, id, actor, service.RollbackDocInput{
-		TargetRevision:   body.TargetRevision,
-		ExpectedRevision: body.ExpectedRevision,
+	doc, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Rollback(r.Context(), ws.ID, id, actor, service.RollbackDocInput{
+			TargetRevision:   body.TargetRevision,
+			ExpectedRevision: body.ExpectedRevision,
+		})
 	})
 	if err != nil {
 		h.writeDocError(w, "rollback doc", err)
 		return
 	}
-	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -479,15 +475,13 @@ func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if !h.flushVisible(w, r, ws.ID, id, actor) {
-		return
-	}
-	d, err := h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
+	d, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
+	})
 	if err != nil {
 		h.writeDocError(w, "edit doc", err)
 		return
 	}
-	h.refreshLive(r.Context(), ws.ID, id, actor)
 	writeJSON(w, http.StatusOK, d)
 }
 func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {

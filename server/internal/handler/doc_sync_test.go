@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -55,5 +56,36 @@ func TestCollabProxyForwardsOnlyWebSocketHandshake(t *testing.T) {
 	forwarded := <-seen
 	if forwarded.URL.RequestURI() != "/api/collab" || forwarded.Header.Get("Cookie") != "" || forwarded.Header.Get("Authorization") != "" || forwarded.Header.Get("X-Collab-Secret") != "" {
 		t.Fatal("proxy forwarded request metadata beyond the handshake")
+	}
+}
+
+func TestCollabCommittedWriteIsNotRepeatedAfterUpstreamFailure(t *testing.T) {
+	h := &Handler{deps: Deps{Config: config.Config{CollabSecret: "secret"}}}
+	private := httptest.NewServer(h.CollabInternal())
+	defer private.Close()
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/internal/apply/")
+		req, _ := http.NewRequest("POST", private.URL+"/internal/commits/"+key, nil)
+		req.Header.Set("X-Collab-Secret", "secret")
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer reply.Body.Close()
+		if reply.StatusCode != 204 {
+			t.Errorf("callback status %d", reply.StatusCode)
+		}
+		w.WriteHeader(503)
+	}))
+	defer node.Close()
+	h.deps.Config.CollabURL = node.URL
+	var calls atomic.Int32
+	d, err := h.dispatchLiveWrite(t.Context(), uuid.New(), uuid.New(), service.Actor{}, func() (service.DocDetail, error) {
+		calls.Add(1)
+		return service.DocDetail{Content: "written"}, nil
+	})
+	if calls.Load() != 1 || err != nil || d.Content != "written" {
+		t.Fatalf("calls=%d result=%v err=%v", calls.Load(), d, err)
 	}
 }

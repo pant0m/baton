@@ -27,6 +27,7 @@ function clear(slot: Slot) {
   clearTimeout(slot.renew);
   clearTimeout(slot.expiry);
   slots.delete(slot);
+  delete slot.clientId;
 }
 function schedule(slot: Slot, t: Ticket) {
   clearTimeout(slot.renew);
@@ -176,6 +177,23 @@ const poll = setInterval(async () => {
 }, 30000);
 poll.unref();
 
+async function commitWrite(operation: string) {
+  const reply = await fetch(
+    new URL(
+      "/internal/commits/" + operation,
+      process.env.BATON_COLLAB_INTERNAL_URL,
+    ),
+    {
+      method: "POST",
+      redirect: "error",
+      headers: { "X-Collab-Secret": secret! },
+      signal: AbortSignal.timeout(4500),
+    },
+  );
+  if (reply.status === 409) return false;
+  if (reply.status !== 204) throw new Error("document commit unavailable");
+  return true;
+}
 const agentTimers = new WeakMap<Document, NodeJS.Timeout>();
 const server = createServer(async (req, res) => {
   res.setHeader("X-Baton-Collab", "1");
@@ -204,13 +222,17 @@ const server = createServer(async (req, res) => {
         }
     } else if (
       url.pathname === "/internal/flush" ||
-      url.pathname === "/internal/refresh"
+      /^\/internal\/apply\/[0-9a-f-]{36}$/.test(url.pathname)
     ) {
+      const operation = url.pathname.startsWith("/internal/apply/")
+        ? url.pathname.slice("/internal/apply/".length)
+        : null;
+      let handled = false;
       for (const [name, live] of lives)
         if (live.workspace === workspace && live.id === id) {
+          handled = true;
           const viewer = url.searchParams.get("viewer");
-          if (viewer) live.useViewer(viewer);
-          await live.flush(true);
+
           const agent = url.searchParams.get("agent");
           const doc = engine.documents.get(name);
           if (agent && doc) {
@@ -228,7 +250,13 @@ const server = createServer(async (req, res) => {
               setTimeout(() => doc.awareness.setLocalState(null), 3000),
             );
           }
+          if (operation) await live.apply(viewer, () => commitWrite(operation));
+          else {
+            if (viewer) live.useViewer(viewer);
+            await live.flush(true);
+          }
         }
+      if (operation && !handled) await commitWrite(operation);
     } else {
       res.writeHead(404).end();
       return;
@@ -277,8 +305,14 @@ void restorePending().then(() =>
 async function stop() {
   clearInterval(poll);
   server.close();
+  const draining = [...engine.documents.values()].flatMap((doc) =>
+    doc
+      .getConnections()
+      .map((connection) => connection.waitForPendingMessages()),
+  );
   for (const ws of sockets.clients) ws.close(1001, "shutdown");
   try {
+    await Promise.all(draining);
     await Promise.all([...lives.values()].map((live) => live.flush()));
     process.exit(0);
   } catch {

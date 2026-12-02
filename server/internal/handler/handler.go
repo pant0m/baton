@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,6 +54,7 @@ type Deps struct {
 }
 
 type Handler struct {
+	liveWrites        sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	DaemonHub         *daemonws.Hub
 	runSweeper        *service.RunSweeper
 	daemonRPC         *service.DaemonRPCService
