@@ -65,7 +65,7 @@ export default function DocumentWorkspace({
   const comments = useDocComments(api, ws.id, doc.id).data?.comments;
   const [, render] = useReducer((n) => n + 1, 0);
   const key = [ws.id, user.id, doc.id].join("/");
-  const [session] = useState(
+  const [session] = useState<DocumentSession<DocDetail>>(
     () =>
       sessions.get(key) ??
       new DocumentSession(
@@ -80,7 +80,7 @@ export default function DocumentWorkspace({
                 ...(draft.title !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
-                ...(draft.content !== base.content ? { content: draft.content } : {}),
+                ...(session.liveBody ? {} : { content: draft.content }),
               },
               { workspaceId: ws.id },
             );

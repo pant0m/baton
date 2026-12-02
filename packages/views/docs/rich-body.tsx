@@ -466,7 +466,7 @@ export function RichBody(props: Props) {
         connection = connectEditor({
           editor: ed, session, grant, url: url.href, renew,
           publish: presence => latest.current.onPresence(presence),
-          bound: active => { bound.current = active; },
+          bound: active => { session.liveBody = bound.current = active; },
           ended: reason => {
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();

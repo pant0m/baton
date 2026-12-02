@@ -703,7 +703,8 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &replacement
 		} else if current.Revision != in.ExpectedRevision {
 			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
-			if newContent == nil || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
+			titleOnly := newTitle != nil && newIcon == nil && !in.SetProject && in.Archived == nil
+			if newContent == nil && !titleOnly || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
 				return conflict
 			}
 			base, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: in.ExpectedRevision})
@@ -721,11 +722,13 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 					return conflict
 				}
 			}
-			merged, ok := docmerge.Merge(base.Content, current.Content, *newContent)
-			if !ok {
-				return conflict
+			if newContent != nil {
+				merged, ok := docmerge.Merge(base.Content, current.Content, *newContent)
+				if !ok {
+					return conflict
+				}
+				newContent = &merged
 			}
-			newContent = &merged
 		}
 		if newContent != nil {
 			if err := validateDocMentions(ctx, q, wsID, ParseMentions(*newContent)); err != nil {

@@ -86,3 +86,26 @@ func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
 		t.Fatalf("initialized epoch %v %v", head, e)
 	}
 }
+
+func TestTitleUpdateAcrossLiveBodySave(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	actor := service.Actor{Type: service.ActorMember, ID: f.owner}
+	d, err := docs.Create(ctx, f.ws, actor, service.CreateDocInput{Title: "Before", Content: "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("typed")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("After")})
+	if err != nil || renamed.Title != "After" || renamed.Content != "typed" {
+		t.Fatalf("title-only update: %v %v", renamed, err)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("Concurrent")})
+	if !errors.As(err, new(*service.DocRevisionConflictError)) {
+		t.Fatalf("concurrent rename: %v", err)
+	}
+}

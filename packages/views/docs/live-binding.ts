@@ -66,7 +66,8 @@ export function connectEditor(options: {
       const content = encode(editor.state.doc);
       options.bound(false);
       editor.view.updateState(editor.state.reconfigure({ plugins: soloPlugins }));
-      session.recoverBody(disconnectBase ?? session.base, content);
+      if (notify || disconnectBase || provider.unsyncedChanges > 0)
+        session.recoverBody(disconnectBase ?? session.base, content);
     }
     provider.destroy();
     document.destroy();
