@@ -343,6 +343,42 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     });
     await eventually(() => reason === "ticket_expired");
   });
+  test("a renewed ticket keeps the same connection past its initial expiry", async () => {
+    const id = await create(),
+      grant = await ticket(id);
+    let issued = 0;
+    const p = new HocuspocusProvider({
+      url: api!.replace("http", "ws") + "/api/collab",
+      name: id + "/" + grant.epoch,
+      token: async () => {
+        issued++;
+        return issued === 1
+          ? resign(grant.ticket, { exp: Math.floor(Date.now() / 1000) + 2 })
+          : (await ticket(id)).ticket;
+      },
+    });
+    clients.add(p);
+    await eventually(() => p.synced && issued === 2);
+    await delay(2100);
+    expect(p.synced).toBe(true);
+    text(p, 0).insert(0, "renewed ");
+    await eventually(() => p.unsyncedChanges === 0);
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+      markdown(p.document),
+    );
+  });
+  test("the WebSocket transport closes messages over eight MiB", async () => {
+    const ws = new WebSocket(api!.replace("http", "ws") + "/api/collab");
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = reject;
+    });
+    const closed = new Promise<CloseEvent>((resolve) => {
+      ws.onclose = resolve;
+    });
+    ws.send(new Uint8Array((8 << 20) + 1));
+    expect((await closed).code).toBe(1009);
+  });
   test("presence identity comes from the ticket", async () => {
     const id = await create(),
       a = await connect(id),
