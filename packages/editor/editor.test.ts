@@ -234,14 +234,36 @@ it("keeps appended paragraphs outside EOF fences", () => {
     }
 });
 
-it("closes an open HTML comment only when a new seam follows", () => {
-  const source = "<!-- pending",
-    original = decode(source);
-  expect(encode(original)).toBe(source);
+it("closes open HTML blocks that ignore blank lines only when a new seam follows", () => {
+  const cases: Array<[string, string]> = [
+    ["<!-- pending", "-->"],
+    ["<script>\nconst x = 1;", "</script>"],
+    ["<SCRIPT type=\"module\">\nconst x = 1;", "</script>"],
+    ["<pre>\nraw text", "</pre>"],
+    ["<style>\nbody { color: red; }", "</style>"],
+    ["<textarea>\ndraft", "</textarea>"],
+    ["<?xml version=\"1.0\"", "?>"],
+    ["<!DOCTYPE html", ">"],
+    ["<!doctype html", ">"],
+    ["<![CDATA[\nraw <data>", "]]>"],
+  ];
   const added = schema.node("paragraph", null, schema.text("After"));
-  const saved = encode(
-    schema.node("doc", null, [...original.content.content, added]),
-  );
-  expect(saved).toBe("<!-- pending\n-->\n\nAfter");
-  expect(decode(saved).childCount).toBe(2);
+  for (const [source, terminator] of cases) {
+    const original = decode(source);
+    expect(encode(original), source).toBe(source);
+    const saved = encode(
+      schema.node("doc", null, [...original.content.content, added]),
+    );
+    expect(saved, source).toBe(`${source}\n${terminator}\n\nAfter`);
+    const reopened = decode(saved);
+    expect(reopened.childCount, source).toBe(2);
+    expect(reopened.lastChild!.textContent, source).toBe("After");
+
+    const closed = `${source}\n${terminator}`;
+    const closedDoc = decode(closed);
+    const savedClosed = encode(
+      schema.node("doc", null, [...closedDoc.content.content, added]),
+    );
+    expect(savedClosed, closed).toBe(`${closed}\n\nAfter`);
+  }
 });

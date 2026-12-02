@@ -563,6 +563,22 @@ function separateList(raw: string, previousMarker: string): string {
   }
   return result;
 }
+function unclosedHtmlTerminator(raw: string): string | null {
+  const body = raw.replace(/^(?:[ \t]*\r?\n)* {0,3}/, "");
+  const tag = body.match(
+    /^<(script|pre|style|textarea)(?=[\t\r\n >]|$)/i,
+  )?.[1];
+  if (tag) {
+    return /<\/(?:script|pre|style|textarea)>/i.test(body)
+      ? null
+      : `</${tag.toLowerCase()}>`;
+  }
+  if (body.startsWith("<!--")) return body.includes("-->") ? null : "-->";
+  if (body.startsWith("<?")) return body.includes("?>") ? null : "?>";
+  if (body.startsWith("<![CDATA[")) return body.includes("]]>") ? null : "]]>";
+  if (/^<![A-Za-z]/.test(body)) return body.includes(">") ? null : ">";
+  return null;
+}
 export function encodeParts(doc: PMNode): string[] {
   const nodes = doc.content.content;
   const bom = doc.attrs.bom || nodes.some((n) => n.attrs.leadingBom);
@@ -607,12 +623,10 @@ export function encodeParts(doc: PMNode): string[] {
       return spans.length === 2 && spans[0] === x;
     };
     if (separated(a, b)) continue;
-    if (
-      left.type.name === "rawBlock" &&
-      /^\s*<!--/.test(a) &&
-      !a.includes("-->")
-    )
-      a += (a.endsWith("\n") ? "" : "\n") + "-->";
+    if (left.type.name === "rawBlock") {
+      const terminator = unclosedHtmlTerminator(a);
+      if (terminator) a += (a.endsWith("\n") ? "" : "\n") + terminator;
+    }
     if (left.type.name === "codeBlock") {
       const fence = a.match(/^(?:[ \t]*\r?\n)* {0,3}(`{3,}|~{3,})/)?.[1];
       if (
