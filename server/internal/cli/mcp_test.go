@@ -1238,3 +1238,15 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPeerToolDescriptionsNameTheRoutingSyntax(t *testing.T) {
+	required := map[string]string{"baton_add_comment": "[Name](mention://agent/<uuid>)", "baton_peer_ask": "end this turn"}
+	for _, tool := range batonMCPTools() {
+		if phrase, ok := required[tool.Name]; ok && strings.Contains(tool.Description, phrase) {
+			delete(required, tool.Name)
+		}
+	}
+	if len(required) != 0 {
+		t.Fatalf("missing tool instructions: %v", required)
+	}
+}

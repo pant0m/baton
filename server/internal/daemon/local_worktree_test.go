@@ -510,6 +510,9 @@ func TestTaskRunsOnSameIssueQueue(t *testing.T) {
 	done := make(chan error, 1)
 	b := *f.b
 	b.Run.ID = uuid.New()
+	b.Run.TriggerKind = "peer_ask"
+	b.Run.AgentID = uuid.New()
+
 	go func() {
 		work, unlock, err := prepareWorkspace(withDirectoryWait(ctx, b.Run.ID, func(wait bool, _ uuid.UUID) {
 			if wait {

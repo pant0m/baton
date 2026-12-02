@@ -163,8 +163,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
 	}
 	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
-	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
-	prompt.WriteString("For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask / peer reply.\n")
+	fmt.Fprintf(&prompt, "For a signed delivery, use baton_add_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
+	prompt.WriteString("In comments, copy the teammate's Markdown mention link from the roster: [Name](mention://agent/<uuid>). Plain @Name is ordinary text.\n")
+	fmt.Fprintf(&prompt, "For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask %s --to \"@Name\" --body \"<question>\". If you need the reply to proceed, end this turn without closing the issue. Baton queues a continuation when the reply arrives. Waiting or polling inside this run can hold the task worktree that the teammate needs.\n", issue.Identifier)
 	prompt.WriteString("For multi-stage long tasks, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
 	if issue.DeliveryStatus != "" && (issue.DirectAssignee || bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest) {
 		fmt.Fprintf(&prompt, "After posting the delivery comment, move %s to `%s`.\n", issue.Identifier, issue.DeliveryStatus)

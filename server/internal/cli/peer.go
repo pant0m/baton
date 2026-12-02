@@ -263,7 +263,7 @@ func peerAskCommand(deps Deps) *cobra.Command {
 			}
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"Peer question sent (ask %s, status=%s). You may wrap up this turn cleanly; Baton will auto-resume your run when the reply arrives.\n",
+				"Peer question sent (ask %s, status=%s). If you need the answer to proceed, end this turn and leave the issue open. Baton will auto-resume your run when the reply arrives.\n",
 				tableText(ask.ID),
 				tableText(status),
 			)

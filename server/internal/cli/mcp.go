@@ -903,7 +903,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_add_comment",
-			Description: "Post a comment on an issue (supports @agent mentions and mid-run steering).",
+			Description: "Post a comment on an issue. To notify a teammate, copy their [Name](mention://agent/<uuid>) link. Plain @Name is ordinary text. For a question use baton_peer_ask.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "body"},
@@ -1099,7 +1099,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_peer_ask",
-			Description: "Ask a teammate agent a cooperative question on an issue without transferring issue ownership.",
+			Description: "Ask a teammate a question without transferring issue ownership. If blocked on the answer, end this turn and leave the issue open. Baton resumes the asker after the reply.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "target_agent_id", "body"},

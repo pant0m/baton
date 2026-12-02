@@ -916,3 +916,17 @@ func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
+	b := &protocol.RunExecutionBundle{}
+	b.Issue.Identifier = "BAT-7"
+	for _, resumed := range []bool{false, true} {
+		b.Issue.SessionSynced = resumed
+		p := buildIssuePrompt(b, resumed, nil)
+		for _, want := range []string{"[Name](mention://agent/<uuid>)", "peer ask BAT-7 --to", "end this turn", "baton_add_comment"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("prompt missing %q", want)
+			}
+		}
+	}
+}
