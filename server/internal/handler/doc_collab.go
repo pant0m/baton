@@ -73,13 +73,18 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch = key.String()
 	}
+	user, ok := middleware.UserFrom(r.Context())
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
 	if _, err := h.docs.CollabHead(r.Context(), ws.ID, id); err != nil {
 		h.writeDocError(w, "read draft", err)
 		return
 	}
 	if !h.deps.Config.CollabEnabled() {
-		http.NotFound(w, r)
+		writeError(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
 	req, err := h.collabRequest(r.Context(), "draft", url.Values{"workspace": {ws.ID.String()}, "id": {id.String()}, "epoch": {epoch}})
@@ -94,6 +99,10 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
 	if resp.StatusCode != 200 {
 		http.Error(w, "draft unavailable", resp.StatusCode)
 		return
@@ -104,11 +113,6 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The private request may overlap a membership or visibility change.
-	user, ok := middleware.UserFrom(r.Context())
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
 	viewer, err := h.docs.CollabViewer(r.Context(), ws.ID, user.ID)
 	if err == nil {
 		_, err = h.docs.CollabHead(viewer, ws.ID, id)
@@ -120,10 +124,11 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if epoch == "" {
 		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, service.NeutralDocMentions(string(body)))
 	}
-	w.Write(body)
 }
 
 func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
