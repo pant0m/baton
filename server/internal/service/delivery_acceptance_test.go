@@ -140,6 +140,13 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	if err != nil || len(returnedRounds) != 1 || returnedRounds[0].DecisionReason != "Fix tests" {
 		t.Errorf("returned decision_reason = %q (err=%v), want exact human reason without appended markdown", returnedRounds[0].DecisionReason, err)
 	}
+	compat, err := f.issues.ReviewHistory(ctx, f.ws, issue.Identifier, false, false)
+	if err != nil || len(compat) != 1 {
+		t.Fatalf("default history: %v, %v", compat, err)
+	}
+	if !strings.Contains(compat[0].DecisionReason, line.Body) {
+		t.Errorf("default history missing inline feedback: %q", compat[0].DecisionReason)
+	}
 	if early {
 		finish()
 	}
@@ -170,7 +177,7 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	if err != nil || len(latest) != 2 || latest[0].Delivery != latest[1].Delivery || latest[0].SourceRunID == latest[1].SourceRunID {
 		t.Fatal(latest, err)
 	}
-	newest, err := f.issues.ReviewHistory(ctx, f.ws, issue.Identifier, true)
+	newest, err := f.issues.ReviewHistory(ctx, f.ws, issue.Identifier, true, true)
 	if err != nil || len(newest) != 1 || newest[0].ID != latest[0].ID {
 		t.Fatalf("latest history = %v, err=%v", newest, err)
 	}

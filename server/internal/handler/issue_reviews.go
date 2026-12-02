@@ -32,7 +32,7 @@ func toReviewResponse(row db.IssueReview) reviewResponse {
 
 func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, err := h.issues.ReviewHistory(r.Context(), ws.ID, chi.URLParam(r, "issue"), r.URL.Query().Get("latest") == "1")
+	rows, err := h.issues.ReviewHistory(r.Context(), ws.ID, chi.URLParam(r, "issue"), r.URL.Query().Get("latest") == "1", r.URL.Query().Get("format") == "lean")
 	if err != nil {
 		h.writeIssueError(w, "read review history", err)
 		return

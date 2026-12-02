@@ -125,10 +125,10 @@ func (s *IssueService) reviewIssue(ctx context.Context, ws uuid.UUID, ref string
 }
 
 func (s *IssueService) Reviews(ctx context.Context, ws uuid.UUID, ref string) ([]db.IssueReview, error) {
-	return s.ReviewHistory(ctx, ws, ref, false)
+	return s.ReviewHistory(ctx, ws, ref, false, true)
 }
 
-func (s *IssueService) ReviewHistory(ctx context.Context, ws uuid.UUID, ref string, latestOnly bool) ([]db.IssueReview, error) {
+func (s *IssueService) ReviewHistory(ctx context.Context, ws uuid.UUID, ref string, latestOnly, lean bool) ([]db.IssueReview, error) {
 	row, err := s.reviewIssue(ctx, ws, ref)
 	if err != nil {
 		return nil, err
@@ -142,12 +142,24 @@ func (s *IssueService) ReviewHistory(ctx context.Context, ws uuid.UUID, ref stri
 	if err != nil {
 		return nil, err
 	}
+	var ids []uuid.UUID
+	for _, r := range rounds {
+		if r.State == "returned" && (!lean || legacyReviewStart.MatchString(r.DecisionReason)) {
+			ids = append(ids, r.ID)
+		}
+	}
+	comments, err := reviewLineCommentsByRound(ctx, s.queries, ws, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rounds {
-		if r.State == "returned" {
-			rounds[i].DecisionReason, err = readReviewReason(ctx, s.queries, ws, r.ID, r.DecisionReason)
-			if err != nil {
-				return nil, err
-			}
+		if r.State != "returned" {
+			continue
+		}
+		if lean {
+			rounds[i].DecisionReason = normalizeReviewReason(r.DecisionReason, comments[r.ID])
+		} else {
+			rounds[i].DecisionReason = composeReviewFeedback(r.DecisionReason, comments[r.ID])
 		}
 	}
 	return rounds, nil

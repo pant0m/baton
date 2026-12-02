@@ -283,7 +283,11 @@ test("real daemon + server + UI: v0.8.1 universal plugin hooks (Codex & Claude) 
     };
     const returnedRound = reviewsRes.reviews.find(r => r.state === "returned");
     expect(returnedRound).toBeTruthy();
-    expect(returnedRound!.decision_reason).toBe("");
+    expect(returnedRound!.decision_reason).toContain("[feature.go:L4]");
+    const lean = await page.request.get(`/api/issues/${codexIssue.id}/reviews?format=lean`, {
+      headers: { "X-Workspace-ID": owner.id },
+    });
+    expect((await lean.json()).reviews.find((r: { id: string }) => r.id === returnedRound!.id).decision_reason).toBe("");
     const roundDiff = await page.request.get(`/api/issues/${codexIssue.id}/reviews/${returnedRound!.id}/diff`, {
       headers: { "X-Workspace-ID": owner.id },
     });

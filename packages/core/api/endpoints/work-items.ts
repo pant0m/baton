@@ -188,7 +188,7 @@ export function workItemEndpoints({ request }: RequestContext) {
       return request(() => `${issuePath(id)}/subtask-graph`, scope, (data) => SubtaskGraphSchema.parse(data));
     },
     listIssueReviews(id, { latestOnly, ...scope } = {}) {
-      return request(() => `${issuePath(id)}/reviews${latestOnly ? "?latest=1" : ""}`,scope,data=>ReviewListSchema.parse(data));
+      return request(() => `${issuePath(id)}/reviews?format=lean${latestOnly ? "&latest=1" : ""}`,scope,data=>ReviewListSchema.parse(data));
     },
     listMyReviews(scope = {}) {
       return request("/api/reviews/mine",scope,data=>PendingReviewsSchema.parse(data));
