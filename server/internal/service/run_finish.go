@@ -517,7 +517,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
-			if req.Outcome == "completed" {
+			if req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "" {
 				var receipt protocol.RunContextReceipt
 				syncedIssueSeq = row.ContextSeq
 				// An older or unreadable receipt leaves the spec unsynced for the next claim.

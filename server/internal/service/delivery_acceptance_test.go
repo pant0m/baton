@@ -25,12 +25,32 @@ import (
 func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	for _, early := range []bool{false, true} {
 		for _, reuse := range []bool{false, true} {
-			t.Run(fmt.Sprintf("returnBeforeFinish=%t/reuse=%t", early, reuse), func(t *testing.T) { testDeliveryReturn(t, early, reuse) })
+			t.Run(fmt.Sprintf("returnBeforeFinish=%t/reuse=%t", early, reuse), func(t *testing.T) { testDeliveryReturn(t, early, reuse, nil) })
 		}
 	}
 }
 
-func testDeliveryReturn(t *testing.T, early, reuse bool) {
+func TestRetrySavesOnlyConfirmedReviewFeedback(t *testing.T) {
+	for _, accepted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("confirmed=%t", accepted), func(t *testing.T) {
+			testDeliveryReturn(t, false, true, func(f *runFixture, bundle *protocol.RunExecutionBundle) {
+				req := f.finishRequest("failed", "transient")
+				req.SessionID = bundle.Run.SessionID
+				req.PromptAccepted = accepted
+				result, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, bundle.Run.ID, req)
+				if err != nil || result.RetryRunID == nil {
+					t.Fatalf("retry: %+v %v", result, err)
+				}
+				next := f.mustClaim(t, *result.RetryRunID)
+				if next.Run.SessionID != req.SessionID || next.Issue.ReviewFeedbackSynced != accepted {
+					t.Errorf("session=%q, feedback synced=%t, confirmed=%t", next.Run.SessionID, next.Issue.ReviewFeedbackSynced, accepted)
+				}
+			})
+		})
+	}
+}
+
+func testDeliveryReturn(t *testing.T, early, reuse bool, retry func(*runFixture, *protocol.RunExecutionBundle)) {
 	f := newRunFixture(t)
 	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
 	f.runs.Inbox = f.issues.Inbox
@@ -161,6 +181,10 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 		t.Fatal(second.Issue.ReviewFeedback)
 	}
 	f.startSteerable(t, second.Run.ID)
+	if retry != nil {
+		retry(&f, second)
+		return
+	}
 	principal, err = f.runs.AuthenticateRunToken(ctx, second.RunToken)
 	if err != nil {
 		t.Fatal(err)

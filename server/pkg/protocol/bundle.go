@@ -415,6 +415,7 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
+	PromptAccepted  bool                      `json:"prompt_accepted,omitempty"`
 	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
 	RuntimeID       uuid.UUID                 `json:"runtime_id"`
 	Generation      int64                     `json:"generation"`
