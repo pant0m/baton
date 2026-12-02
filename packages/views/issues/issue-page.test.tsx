@@ -1437,3 +1437,12 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   await memberReviewRegion.findByText("All tests must pass");
   expect(memberReviewRegion.queryByRole("button", { name: t("reviewCancel") })).toBeNull();
 });
+test("the timeline names each source still pending at run finish", async () => {
+  mount({ respond: ({ path }) => {
+    if (path === endpoint + "/activities") return Response.json({ activities: [{
+      id: newFileId, issue_id: parent.id, actor, action: "sources_pending",
+      created_at: "2026-11-28T00:00:00Z", details: { run_id: newFileId, identifiers: ["ACM-8", "ACM-9"] },
+    }] });
+  } });
+  expect(await screen.findByText(t("issueActivitySourcesPending", { count: 2, sources: "ACM-8, ACM-9" }))).toBeTruthy();
+});

@@ -592,3 +592,56 @@ func TestClaimFinishedIssueRelationships(t *testing.T) {
 		t.Fatalf("relationships = %+v", r)
 	}
 }
+func TestClaimFiltersParentAndUsesAssignedSquadLeader(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	p, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Project")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Other")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader, err := f.agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Leader"), RuntimeID: new(pgconv.UUID(f.claim.RuntimeID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	squad, err := service.NewSquadService(f.pool, f.q, statusClock).Create(ctx, f.ws, f.owner, service.SquadInput{Name: new("Squad"), LeaderAgentID: &leader.ID, Members: &[]service.SquadMemberInput{{MemberType: "agent", MemberID: f.agent}, {MemberType: "agent", MemberID: leader.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := f.createRunIssue(t, "backlog")
+	child := f.createRunIssue(t, "backlog")
+	if _, err := f.pool.Exec(ctx, "UPDATE issues SET parent_id=$1, project_id=$2, assignee_type='squad', assignee_id=$3 WHERE workspace_id=$4 AND id=$5", parent.ID, p.ID, squad.ID, f.ws, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, kind               string
+		project, assignee, agent uuid.UUID
+		parent, responsible      bool
+	}{
+		{"same-project squad parent", "squad", p.ID, squad.ID, leader.ID, true, true},
+		{"member run", "agent", p.ID, f.agent, f.agent, true, false},
+		{"different projects", "agent", other.ID, f.agent, leader.ID, false, true},
+		{"human parent", "member", p.ID, f.owner, f.agent, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := f.pool.Exec(ctx, "UPDATE issues SET project_id=$1,assignee_type=$2,assignee_id=$3 WHERE workspace_id=$4 AND id=$5", tc.project, tc.kind, tc.assignee, f.ws, parent.ID); err != nil {
+				t.Fatal(err)
+			}
+			id := f.seedRun(t, child.ID)
+			if _, err := f.pool.Exec(ctx, "UPDATE runs SET agent_id=$1,squad_id=$2 WHERE workspace_id=$3 AND id=$4", tc.agent, squad.ID, f.ws, id); err != nil {
+				t.Fatal(err)
+			}
+			r := f.mustClaim(t, id).TaskRelationships
+			if !r.SquadAssigned || r.Responsible != tc.responsible || (r.Parent != nil) != tc.parent || (r.Parent != nil && r.Parent.Identifier != parent.Identifier) {
+				t.Fatalf("relationships: %+v", r)
+			}
+			if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, id, f.finishRequest("completed", "")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
