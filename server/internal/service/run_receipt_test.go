@@ -56,7 +56,7 @@ func TestBuildRunContextReceiptOmitsSecrets(t *testing.T) {
 		RecordedAt: recordedAt,
 		Execution: protocol.RunContextExecution{RunMode: "rpc", Model: "model-x", ThinkingLevel: "high", HasInstructions: true,
 			SessionRequested: true, CustomArgsCount: 1, EnvVarKeys: []string{"A_KEY", "SECRET_API_KEY"}},
-		Issue: &protocol.RunContextIssue{Identifier: "BAT-7", Title: "Title", StatusKey: "todo", Priority: "urgent"},
+		Issue: &protocol.RunContextIssue{SpecSHA: claimedIssueSpecSHA(bundle.Issue), Identifier: "BAT-7", Title: "Title", StatusKey: "todo", Priority: "urgent"},
 		Project: &protocol.RunContextProject{ID: projectID, Name: "Project", Resources: []protocol.RunContextProjectResource{
 			{ID: repoID, Kind: "repository", Label: "Source"}, {ID: localID, Kind: "local_directory", Label: "Local", Mode: "worktree"},
 		}},

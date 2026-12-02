@@ -844,6 +844,14 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 		t.Fatalf("unchanged status with empty delta comments should omit Since Your Last Run:\n%s", changedSpecGot)
 	}
 
+	bundle.Issue.ReviewFeedbackSynced = true
+	if strings.Contains(buildRunPrompt(bundle, true), bundle.Issue.ReviewFeedback) {
+		t.Fatal("an unrelated specification edit repeated the return feedback")
+	}
+	if strings.Count(buildRunPrompt(bundle, false), bundle.Issue.ReviewFeedback) != 1 {
+		t.Fatal("a fresh session must receive the return feedback once")
+	}
+
 	// 3. Cold-start mode (!resumed || !SessionSynced) preserves full UserAboutMe + Description AND still renders Peer Question & Checkpoint!
 	coldGot := buildRunPrompt(bundle, false)
 	for _, want := range []string{

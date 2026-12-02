@@ -471,7 +471,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			} else if gate, ok := findIssueStep(steps, "in_review"); ok && !gate.RequiresReview && gate.Handler.Type == "none" {
 				out.Issue.DeliveryStatus = "done"
 			}
-			out.Issue.ReviewFeedback, err = returnedReviewFeedback(ctx, q, wsID, issue.ID)
+			out.Issue.ReviewFeedback, out.Issue.ReviewRoundID, err = returnedReviewFeedback(ctx, q, wsID, issue.ID)
 			if err != nil {
 				return fmt.Errorf("read delivery feedback: %w", err)
 			}
@@ -612,7 +612,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
-				out.Issue.DescriptionChanged = session.SyncedDescriptionSha != issueSpecSHA256(out.Issue.Description, out.Issue.AcceptanceCriteria, out.Issue.ReviewFeedback)
+				previousSHA, previousRound, _ := strings.Cut(session.SyncedDescriptionSha, ":")
+				out.Issue.ReviewFeedbackSynced = out.Issue.ReviewRoundID != uuid.Nil && out.Issue.ReviewRoundID.String() == previousRound
+				out.Issue.DescriptionChanged = previousSHA != claimedIssueSpecSHA(out.Issue) || out.Issue.ReviewRoundID != uuid.Nil && !out.Issue.ReviewFeedbackSynced
 				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
 					out.Issue.PreviousStatusKey = session.SyncedStatusKey
 				}

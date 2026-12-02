@@ -362,22 +362,22 @@ func composeReviewFeedback(reason string, comments []db.ReviewLineComment) strin
 	return reason + "\n\n" + section
 }
 
-func returnedReviewFeedback(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) (string, error) {
+func returnedReviewFeedback(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) (string, uuid.UUID, error) {
 	round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issueID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", uuid.Nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
 	if round.State != "returned" {
-		return "", nil
+		return "", uuid.Nil, nil
 	}
 	comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	return composeReviewFeedback(round.DecisionReason, comments), nil
+	return composeReviewFeedback(round.DecisionReason, comments), round.ID, nil
 }
 
 func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {

@@ -22,6 +22,14 @@ import (
 )
 
 func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		for _, reuse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("returnBeforeFinish=%t/reuse=%t", early, reuse), func(t *testing.T) { testDeliveryReturn(t, early, reuse) })
+		}
+	}
+}
+
+func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	f := newRunFixture(t)
 	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -80,8 +88,17 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, bundle.Run.ID, f.finishRequest("completed", "")); err != nil {
-		t.Fatal(err)
+	finish := func() {
+		req := f.finishRequest("completed", "")
+		if reuse {
+			req.SessionID = "delivery-session"
+		}
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, bundle.Run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !early {
+		finish()
 	}
 	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	if err := ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
@@ -99,7 +116,13 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if err != nil || len(returnedRounds) != 1 || returnedRounds[0].DecisionReason != "Fix tests" {
 		t.Fatalf("returned decision_reason = %q (err=%v), want exact human reason without appended markdown", returnedRounds[0].DecisionReason, err)
 	}
+	if early {
+		finish()
+	}
 	second := f.claimCollaborationRun(t)
+	if second.Issue.SessionSynced != reuse || reuse && !second.Issue.DescriptionChanged {
+		t.Fatalf("session_synced=%v description_changed=%v", second.Issue.SessionSynced, second.Issue.DescriptionChanged)
+	}
 	if !strings.Contains(second.Issue.ReviewFeedback, line.Body) || !strings.Contains(second.Issue.ReviewFeedback, "[file.go:L1]") || !strings.Contains(second.Issue.ReviewFeedback, "Fix tests") {
 		t.Fatal(second.Issue.ReviewFeedback)
 	}

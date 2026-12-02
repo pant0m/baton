@@ -518,13 +518,16 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
 			if req.Outcome == "completed" {
-				reviewFeedback, rErr := returnedReviewFeedback(ctx, q, wsID, issue.ID)
-				if rErr != nil {
-					return fmt.Errorf("read review feedback for session sync: %w", rErr)
-				}
+				var receipt protocol.RunContextReceipt
 				syncedIssueSeq = row.ContextSeq
-				syncedStatusKey = issue.StatusKey
-				syncedDescSHA = issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, reviewFeedback)
+				// An older or unreadable receipt leaves the spec unsynced for the next claim.
+				if json.Unmarshal(row.ContextReceipt, &receipt) == nil && receipt.Issue != nil {
+					syncedStatusKey = receipt.Issue.StatusKey
+					syncedDescSHA = receipt.Issue.SpecSHA
+					if receipt.Issue.ReviewRoundID != "" {
+						syncedDescSHA += ":" + receipt.Issue.ReviewRoundID
+					}
+				}
 			} else if req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
 					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
