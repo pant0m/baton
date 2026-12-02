@@ -170,6 +170,24 @@ func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 type liveSocket struct {
 	client, target *websocket.Conn
 	ticket         atomic.Pointer[liveTicket]
+	closeOnce      sync.Once
+}
+
+func (s *liveSocket) close(reason string) {
+	s.closeOnce.Do(func() {
+		if reason != "" {
+			s.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason), time.Now().Add(100*time.Millisecond))
+		}
+		s.client.Close()
+		s.target.Close()
+	})
+}
+
+func (h *Handler) writeTimeout() time.Duration {
+	if h.collabWriteTimeout > 0 {
+		return h.collabWriteTimeout
+	}
+	return 10 * time.Second
 }
 
 func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
@@ -177,21 +195,22 @@ func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
 	if src == socket.target {
 		limit = 16 << 20
 	}
+	timeout := h.writeTimeout()
 	for {
 		kind, reader, err := src.NextReader()
 		var data []byte
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(reader, limit+1))
 			if int64(len(data)) > limit {
-				src.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1009, "frame too large"), time.Now().Add(time.Second))
-				src.SetReadDeadline(time.Now().Add(time.Second))
+				src.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1009, "frame too large"), time.Now().Add(min(time.Second, timeout)))
+				src.SetReadDeadline(time.Now().Add(min(time.Second, timeout)))
 				src.NextReader()
 				return
 			}
 		}
 		if err != nil {
 			if close, ok := err.(*websocket.CloseError); ok && close.Code != websocket.CloseAbnormalClosure {
-				dst.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(close.Code, close.Text), time.Now().Add(time.Second))
+				dst.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(close.Code, close.Text), time.Now().Add(min(time.Second, timeout)))
 			}
 			return
 		}
@@ -199,8 +218,12 @@ func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
 			if t := socket.ticket.Load(); t != nil && !h.checkLiveSocket(socket, t) {
 				return
 			}
+		} else if t := socket.ticket.Load(); t != nil && t.Exp <= h.deps.Now().Unix() {
+			socket.close("ticket_expired")
+			return
 		}
-		if dst.WriteMessage(kind, data) != nil {
+		if dst.SetWriteDeadline(time.Now().Add(timeout)) != nil || dst.WriteMessage(kind, data) != nil {
+			socket.close("")
 			return
 		}
 	}
@@ -430,9 +453,7 @@ func (h *Handler) checkLiveSocket(socket *liveSocket, t *liveTicket) bool {
 			}
 		}
 	}
-	socket.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason), time.Now().Add(100*time.Millisecond))
-	socket.client.Close()
-	socket.target.Close()
+	socket.close(reason)
 	return false
 }
 
