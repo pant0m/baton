@@ -337,3 +337,39 @@ func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
 		}
 	}
 }
+
+func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := f.createRunIssue(t, "backlog")
+	if _, err = f.pool.Exec(ctx, "update issues set project_id=$1 where workspace_id=$2 and id=$3", project.ID, f.ws, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	run := service.RunPrincipal{IssueID: issue.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
+	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := createWorkspaceUser(t, f.q, "history-reader@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+	ctx = service.WithViewer(t.Context(), reader, service.RoleMember)
+	rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	for _, v := range []service.DocRevision{rev, list[0]} {
+		var source map[string]any
+		if err := json.Unmarshal(v.Source, &source); err != nil || len(source) != 1 || source["kind"] != "issue" || v.RunID != nil {
+			t.Errorf("expected only generic issue-run attribution, got %s", v.Source)
+		}
+	}
+}

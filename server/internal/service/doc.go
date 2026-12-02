@@ -987,7 +987,7 @@ func (s *DocService) ListRevisions(ctx context.Context, wsID, docID uuid.UUID) (
 			return nil, fmt.Errorf("list doc revisions: %w", err)
 		}
 		out := make([]DocRevision, 0, len(rows))
-		readable := make(map[uuid.UUID]bool)
+		readable := make(map[revisionSourceKey]bool)
 		for _, r := range rows {
 			rev, err := visibleRevision(ctx, q, r, readable)
 			if err != nil {

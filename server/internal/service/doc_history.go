@@ -268,8 +268,13 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-// A public document can be edited from a discussion on a private one.
-func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[uuid.UUID]bool) (DocRevision, error) {
+// A revision can refer to a task or discussion with a narrower audience.
+type revisionSourceKey struct {
+	kind string
+	id   uuid.UUID
+}
+
+func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[revisionSourceKey]bool) (DocRevision, error) {
 	out := toDocRevision(r)
 	filter, user := docViewer(ctx)
 	if !filter || r.Source == nil {
@@ -279,20 +284,40 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 	if err := json.Unmarshal(r.Source, &source); err != nil {
 		return DocRevision{}, err
 	}
-	if source.Kind != "discussion" {
+	if source.Kind != "discussion" && source.Kind != "issue" {
 		return out, nil
 	}
-	allowed, known := readable[source.ID]
-	if !known {
-		_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	key := revisionSourceKey{source.Kind, source.ID}
+	allowed, known := readable[key]
+	if !known && user != uuid.Nil {
+		var err error
+		switch source.Kind {
+		case "issue":
+			if _, ok := ViewerFromContext(ctx); !ok {
+				role := RoleMember
+				if run, ok := RunPrincipalFrom(ctx); ok {
+					role = run.TriggerUserRole
+				}
+				ctx = WithViewer(ctx, user, role)
+			}
+			_, err = LoadIssue(ctx, q, db.Workspace{ID: r.WorkspaceID}, source.ID.String())
+		case "discussion":
+			_, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrIssueNotFound) {
 			return DocRevision{}, err
 		}
 		allowed = err == nil
-		readable[source.ID] = allowed
+		readable[key] = allowed
 	}
 	if !allowed {
-		out.Source = json.RawMessage(`{"kind":"discussion"}`)
+		var err error
+		out.Source, err = json.Marshal(struct {
+			Kind string `json:"kind"`
+		}{source.Kind})
+		if err != nil {
+			return DocRevision{}, err
+		}
 		out.RunID = nil
 	}
 	return out, nil
@@ -307,6 +332,6 @@ func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision in
 		if err != nil {
 			return DocRevision{}, err
 		}
-		return visibleRevision(ctx, q, r, make(map[uuid.UUID]bool))
+		return visibleRevision(ctx, q, r, make(map[revisionSourceKey]bool))
 	})
 }
