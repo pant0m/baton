@@ -350,13 +350,6 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 		if reason == "" && len(comments) == 0 {
 			return r, ErrValidation{Field: "reason", Message: "expected text of up to 8000 characters"}
 		}
-		if section := formatReviewLineCommentsMarkdown(comments); section != "" {
-			if reason == "" {
-				reason = section
-			} else {
-				reason = reason + "\n\n" + section
-			}
-		}
 	}
 	frozenDeliverables := []byte("[]")
 	if decision.State == "approved" {

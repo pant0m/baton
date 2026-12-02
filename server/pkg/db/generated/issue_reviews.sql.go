@@ -269,7 +269,7 @@ func (q *Queries) InvalidateReviewRounds(ctx context.Context, arg InvalidateRevi
 }
 
 const latestReviewState = `-- name: LatestReviewState :one
-SELECT state, decision_reason FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2
+SELECT id, state, decision_reason FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY round_no DESC LIMIT 1
 `
 
@@ -279,14 +279,15 @@ type LatestReviewStateParams struct {
 }
 
 type LatestReviewStateRow struct {
-	State          string `json:"state"`
-	DecisionReason string `json:"decision_reason"`
+	ID             uuid.UUID `json:"id"`
+	State          string    `json:"state"`
+	DecisionReason string    `json:"decision_reason"`
 }
 
 func (q *Queries) LatestReviewState(ctx context.Context, arg LatestReviewStateParams) (LatestReviewStateRow, error) {
 	row := q.db.QueryRow(ctx, latestReviewState, arg.WorkspaceID, arg.IssueID)
 	var i LatestReviewStateRow
-	err := row.Scan(&i.State, &i.DecisionReason)
+	err := row.Scan(&i.ID, &i.State, &i.DecisionReason)
 	return i, err
 }
 

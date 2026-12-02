@@ -518,15 +518,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
 			if req.Outcome == "completed" {
-				var reviewFeedback string
-				if issue.ProjectID.Valid {
-					round, rErr := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-					if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-						return fmt.Errorf("read review feedback for session sync: %w", rErr)
-					}
-					if round.State == "returned" {
-						reviewFeedback = round.DecisionReason
-					}
+				reviewFeedback, rErr := returnedReviewFeedback(ctx, q, wsID, issue.ID)
+				if rErr != nil {
+					return fmt.Errorf("read review feedback for session sync: %w", rErr)
 				}
 				syncedIssueSeq = row.ContextSeq
 				syncedStatusKey = issue.StatusKey

@@ -18,7 +18,7 @@ WHERE r.workspace_id = @workspace_id AND r.reviewer_id = @reviewer_id AND r.stat
 ORDER BY r.submitted_at, r.id;
 
 -- name: LatestReviewState :one
-SELECT state, decision_reason FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+SELECT id, state, decision_reason FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id
 ORDER BY round_no DESC LIMIT 1;
 
 -- name: CreateIssueReview :one

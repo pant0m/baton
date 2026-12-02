@@ -647,3 +647,143 @@ test("IssueReviewPanel never shows the merge command on a returned round", async
   expect(within(panel).queryByText("git merge --no-ff baton/acm-42")).toBeNull();
   expect(within(panel).queryByRole("button", { name: t("deliveryCopyMerge") })).toBeNull();
 });
+
+test("IssueReviewPanel shows the return reason as written and renders line comments in Chinese UI", async () => {
+  const statuses: Status[] = [
+    { key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#94a3b8" },
+    { key: "in_progress", name: "In Progress", category: "started", position: 1, isBuiltin: true, color: "#3b82f6" },
+    { key: "in_review", name: "In Review", category: "started", position: 2, isBuiltin: true, color: "#f59e0b" },
+    { key: "done", name: "Done", category: "done", position: 3, isBuiltin: true, color: "#10b981" },
+  ];
+  const round2Issue = IssueDetailSchema.parse({
+    id: issueId,
+    number: 42,
+    identifier: "ACM-42",
+    title: "Harden auth verification",
+    description: "",
+    status_key: "in_review",
+    priority: "high",
+    assignee: { type: "member", id: "alice" },
+    creator: { type: "member", id: "alice" },
+    project_id: "atlas",
+    parent_id: null,
+    start_date: null,
+    due_date: null,
+    position: 0,
+    revision: 3,
+    created_at: timestamp,
+    updated_at: timestamp,
+    sub_issue_count: 0,
+    sub_issue_done_count: 0,
+    attachments: [],
+  });
+  const round2Pending = {
+    id: "rev-round-2",
+    issue_id: issueId,
+    automatic: true,
+    workflow_id: "default",
+    round_no: 2,
+    status_key: "in_review",
+    state: "pending",
+    reviewer_id: "alice",
+    submitted_by_type: "agent",
+    submitted_by_id: "agent-1",
+    return_to_type: "squad",
+    return_to_id: "squad-1",
+    step_criteria: "",
+    issue_criteria: "",
+    delivery: "Updated token validation.",
+    source_comment_id: null,
+    comment_revision: null,
+    source_run_id: "run-diff-2",
+    next_status_key: "done",
+    back_status_key: "in_progress",
+    decision_by: null,
+    decision_reason: "",
+    line_comments: [],
+    submitted_at: timestamp,
+    decided_at: null,
+    invalidated_at: null,
+  };
+  const round1Returned = {
+    id: "rev-round-1",
+    issue_id: issueId,
+    automatic: true,
+    workflow_id: "default",
+    round_no: 1,
+    status_key: "in_review",
+    state: "returned",
+    reviewer_id: "alice",
+    submitted_by_type: "agent",
+    submitted_by_id: "agent-1",
+    return_to_type: "squad",
+    return_to_id: "squad-1",
+    step_criteria: "",
+    issue_criteria: "",
+    delivery: "Initial token validation.",
+    source_comment_id: null,
+    comment_revision: null,
+    source_run_id: "run-diff-1",
+    next_status_key: "done",
+    back_status_key: "in_progress",
+    decision_by: "alice",
+    decision_reason: "请补齐空字符串校验。",
+    line_comments: [
+      {
+        id: "lc-ret-1",
+        issue_id: issueId,
+        review_id: "rev-round-1",
+        run_id: "run-diff-1",
+        file_path: "src/auth.ts",
+        line_side: "new",
+        line_number: 11,
+        end_line_number: null,
+        code_snippet: "  const cleaned = token.trim();",
+        body: "这里需要先过滤空白字符再判断长度。",
+        author_type: "member",
+        author_id: "alice",
+        author_name: "Alice",
+        resolved_at: null,
+        created_at: timestamp,
+      },
+    ],
+    submitted_at: timestamp,
+    decided_at: timestamp,
+    invalidated_at: null,
+  };
+
+  mountIssues(
+    <IssueReviewPanel
+      issue={round2Issue}
+      statuses={statuses}
+      members={[{ userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "owner" }]}
+    />,
+    {
+      defaultKeys: ["todo", "in_progress", "in_review", "done"],
+      respond: (url) => {
+        if (url.pathname === `/api/issues/${issueId}/reviews`) {
+          return Response.json({ reviews: [round2Pending, round1Returned] });
+        }
+        if (url.pathname === `/api/issues/${issueId}/pull-requests`) {
+          return Response.json({ pull_requests: [] });
+        }
+        if (url.pathname === "/api/projects/atlas/resources") {
+          return Response.json({ resources: [] });
+        }
+        if (url.pathname === `/api/issues/${issueId}/runs`) {
+          return Response.json({ runs: [], next_cursor: null });
+        }
+        if (url.pathname.endsWith("/diff")) {
+          return Response.json({ review_id: "rev-round-2", run_id: "run-diff-2", diff: null, line_comments: [] });
+        }
+      },
+    },
+  );
+
+  const panel = await screen.findByRole("region", { name: t("reviewTitle") });
+  expect(await within(panel).findAllByText("请补齐空字符串校验。")).not.toHaveLength(0);
+  const expectedAnchor = t("reviewDiffCommentAnchor", { file: "src/auth.ts", line: 11 });
+  expect(within(panel).getAllByText(expectedAnchor).length).toBeGreaterThanOrEqual(2);
+  expect(within(panel).getAllByText("这里需要先过滤空白字符再判断长度。").length).toBeGreaterThanOrEqual(2);
+  expect(within(panel).queryByText(/Inline Code Review Comments/u)).toBeNull();
+});

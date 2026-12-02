@@ -95,8 +95,12 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if err != nil || returned.Issue.AssigneeID.Bytes != f.agent {
 		t.Fatalf("return = %+v, %v", returned, err)
 	}
+	returnedRounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(returnedRounds) != 1 || returnedRounds[0].DecisionReason != "Fix tests" {
+		t.Fatalf("returned decision_reason = %q (err=%v), want exact human reason without appended markdown", returnedRounds[0].DecisionReason, err)
+	}
 	second := f.claimCollaborationRun(t)
-	if !strings.Contains(second.Issue.ReviewFeedback, line.Body) || !strings.Contains(second.Issue.ReviewFeedback, "Fix tests") {
+	if !strings.Contains(second.Issue.ReviewFeedback, line.Body) || !strings.Contains(second.Issue.ReviewFeedback, "[file.go:L1]") || !strings.Contains(second.Issue.ReviewFeedback, "Fix tests") {
 		t.Fatal(second.Issue.ReviewFeedback)
 	}
 	f.startSteerable(t, second.Run.ID)

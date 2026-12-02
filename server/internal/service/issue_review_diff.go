@@ -281,8 +281,12 @@ func (s *IssueService) DeleteReviewLineComment(ctx context.Context, wsID uuid.UU
 		if err != nil {
 			return issueLookupError("lock issue for deleting review line comment", err)
 		}
-		if _, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: locked.ID, ID: reviewID}); err != nil {
+		round, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: locked.ID, ID: reviewID})
+		if err != nil {
 			return issueLookupError("read review round", err)
+		}
+		if round.State != "pending" {
+			return ErrReviewConflict
 		}
 		comment, err := q.GetReviewLineComment(ctx, db.GetReviewLineCommentParams{
 			WorkspaceID: wsID,
@@ -319,6 +323,61 @@ func (s *IssueService) DeleteReviewLineComment(ctx context.Context, wsID uuid.UU
 	}
 	s.publish(wsID, actor, EventIssueUpdated, issueSnapshot)
 	return nil
+}
+
+func (s *IssueService) ReviewLineCommentsByIssue(ctx context.Context, wsID, issueID uuid.UUID) (map[uuid.UUID][]ReviewLineCommentView, error) {
+	rows, err := s.queries.ListIssueReviewLineComments(ctx, db.ListIssueReviewLineCommentsParams{
+		WorkspaceID: wsID,
+		IssueID:     issueID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list issue review line comments: %w", err)
+	}
+	out := make(map[uuid.UUID][]ReviewLineCommentView)
+	nameCache := make(map[Actor]string)
+	for _, c := range rows {
+		key := Actor{Type: c.AuthorType, ID: c.AuthorID}
+		authorName, cached := nameCache[key]
+		if !cached {
+			authorName, err = runAuthorName(ctx, s.queries, wsID, c.AuthorType, c.AuthorID)
+			if err != nil {
+				return nil, err
+			}
+			nameCache[key] = authorName
+		}
+		out[c.ReviewID] = append(out[c.ReviewID], toReviewLineCommentView(c, authorName))
+	}
+	return out, nil
+}
+
+func composeReviewFeedback(reason string, comments []db.ReviewLineComment) string {
+	reason = strings.TrimSpace(reason)
+	section := formatReviewLineCommentsMarkdown(comments)
+	if section == "" {
+		return reason
+	}
+	if reason == "" {
+		return section
+	}
+	return reason + "\n\n" + section
+}
+
+func returnedReviewFeedback(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) (string, error) {
+	round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issueID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if round.State != "returned" {
+		return "", nil
+	}
+	comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
+	if err != nil {
+		return "", err
+	}
+	return composeReviewFeedback(round.DecisionReason, comments), nil
 }
 
 func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {

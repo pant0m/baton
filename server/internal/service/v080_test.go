@@ -1748,8 +1748,12 @@ func TestV080QAFinding10ReturnReviewChecksInlineCommentsInsideLock(t *testing.T)
 				t.Fatalf("iter %d: review state = %q after rejected return, want pending", iter, afterRevs[0].State)
 			}
 		} else {
-			if afterRevs[0].State != "returned" || !strings.Contains(afterRevs[0].DecisionReason, "[app.go:L12]") {
-				t.Fatalf("iter %d: returned review missing inline comment in DecisionReason: %+v", iter, afterRevs[0])
+			if afterRevs[0].State != "returned" || afterRevs[0].DecisionReason != "" {
+				t.Fatalf("iter %d: unexpected returned review = %+v", iter, afterRevs[0])
+			}
+			diffView, dErr := f.issues.GetReviewDiff(ctx, f.ws, issue.Identifier, reviewID)
+			if dErr != nil || len(diffView.LineComments) != 1 || diffView.LineComments[0].FilePath != "app.go" || diffView.LineComments[0].LineNumber != 12 {
+				t.Fatalf("iter %d: returned review missing preserved inline comment: %+v, err=%v", iter, diffView.LineComments, dErr)
 			}
 		}
 	}

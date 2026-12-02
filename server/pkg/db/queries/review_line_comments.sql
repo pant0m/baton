@@ -19,6 +19,11 @@ SELECT * FROM review_line_comments
 WHERE workspace_id = $1 AND review_id = $2
 ORDER BY file_path ASC, line_number ASC, created_at ASC, id ASC;
 
+-- name: ListIssueReviewLineComments :many
+SELECT * FROM review_line_comments
+WHERE workspace_id = $1 AND issue_id = $2
+ORDER BY review_id, file_path ASC, line_number ASC, created_at ASC, id ASC;
+
 -- name: DeleteReviewLineComment :execrows
 DELETE FROM review_line_comments
 WHERE workspace_id = $1 AND issue_id = $2 AND review_id = $3 AND id = $4;

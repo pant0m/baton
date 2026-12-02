@@ -14,9 +14,10 @@ import (
 type reviewResponse struct {
 	db.IssueReview
 	FrozenDeliverables []service.FrozenDeliverableSnapshot `json:"frozen_deliverables"`
+	LineComments       []service.ReviewLineCommentView     `json:"line_comments"`
 }
 
-func toReviewResponse(row db.IssueReview) reviewResponse {
+func toReviewResponse(row db.IssueReview, lineComments []service.ReviewLineCommentView) reviewResponse {
 	frozen := []service.FrozenDeliverableSnapshot{}
 	if len(row.FrozenDeliverables) > 0 {
 		_ = json.Unmarshal(row.FrozenDeliverables, &frozen)
@@ -24,9 +25,13 @@ func toReviewResponse(row db.IssueReview) reviewResponse {
 			frozen = []service.FrozenDeliverableSnapshot{}
 		}
 	}
+	if lineComments == nil {
+		lineComments = []service.ReviewLineCommentView{}
+	}
 	return reviewResponse{
 		IssueReview:        row,
 		FrozenDeliverables: frozen,
+		LineComments:       lineComments,
 	}
 }
 
@@ -37,9 +42,17 @@ func (h *Handler) issueReviewHistory(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "read review history", err)
 		return
 	}
+	var lineComments map[uuid.UUID][]service.ReviewLineCommentView
+	if len(rows) > 0 {
+		lineComments, err = h.issues.ReviewLineCommentsByIssue(r.Context(), ws.ID, rows[0].IssueID)
+		if err != nil {
+			h.writeIssueError(w, "read review line comments", err)
+			return
+		}
+	}
 	out := make([]reviewResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toReviewResponse(row))
+		out = append(out, toReviewResponse(row, lineComments[row.ID]))
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Reviews []reviewResponse `json:"reviews"`

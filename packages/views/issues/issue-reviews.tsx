@@ -18,6 +18,7 @@ import {
   type Member,
   type ReviewDecisionInput,
   type ReviewDeliveryInput,
+  type ReviewLineComment,
   type Run,
   type Squad,
   type Status,
@@ -55,6 +56,35 @@ const stateLabels = {
   cancelled: "reviewCancelled",
   unknown: "reviewUnknown",
 } as const;
+
+function RoundLineComments({ comments }: { comments: readonly ReviewLineComment[] }) {
+  return (
+    <ul className="grid gap-1.5">
+      {comments.map((comment) => {
+        const lineLabel =
+          comment.endLineNumber && comment.endLineNumber > comment.lineNumber
+            ? `${comment.lineNumber}–${comment.endLineNumber}`
+            : comment.lineNumber;
+        return (
+          <li
+            key={comment.id}
+            className="grid gap-1 rounded-control border border-divider/80 bg-surface px-2.5 py-1.5 text-caption text-ink"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono font-medium">
+                {t("reviewDiffCommentAnchor", { file: comment.filePath, line: lineLabel })}
+              </span>
+              <Badge tone="neutral">
+                {t(comment.lineSide === "old" ? "reviewDiffCommentSideOld" : "reviewDiffCommentSideNew")}
+              </Badge>
+            </div>
+            <p className="whitespace-pre-wrap wrap-anywhere">{comment.body}</p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function RoundDetails({
   round,
@@ -103,6 +133,12 @@ function RoundDetails({
             <Markdown source={text} slug={slug} members={members} agents={agents} squads={squads} />
           </div>
         ))}
+      {round.state !== "pending" && round.lineComments.length > 0 && (
+        <div className="grid gap-1">
+          <p className="text-caption font-medium text-muted">{t("reviewDiffCommentLabel")}</p>
+          <RoundLineComments comments={round.lineComments} />
+        </div>
+      )}
       {frozenDeliverables.length > 0 && (
         <div className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/40 p-2.5">
           <p className="text-caption font-medium text-muted">{t("reviewFrozenDeliverables")}</p>
@@ -474,9 +510,15 @@ export function IssueReviewPanel({
             currentUserId={me.user.id}
             canAdmin={canAdmin}
           />
-          {rounds[1]?.state === "returned" && (
+          {rounds[1]?.state === "returned" && (Boolean(rounds[1].reason) || rounds[1].lineComments.length > 0) && (
             <Callout tone="warning">
-              {t("reviewPrior")} · {rounds[1].reason}
+              <div className="grid gap-2">
+                <p className="font-medium">{t("reviewPrior")}</p>
+                {rounds[1].reason && (
+                  <Markdown source={rounds[1].reason} slug={ws.slug} members={members} agents={agents} squads={squads.data?.squads} />
+                )}
+                {rounds[1].lineComments.length > 0 && <RoundLineComments comments={rounds[1].lineComments} />}
+              </div>
             </Callout>
           )}
           <ReviewActions

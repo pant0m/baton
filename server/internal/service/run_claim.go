@@ -471,12 +471,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			} else if gate, ok := findIssueStep(steps, "in_review"); ok && !gate.RequiresReview && gate.Handler.Type == "none" {
 				out.Issue.DeliveryStatus = "done"
 			}
-			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			out.Issue.ReviewFeedback, err = returnedReviewFeedback(ctx, q, wsID, issue.ID)
+			if err != nil {
 				return fmt.Errorf("read delivery feedback: %w", err)
-			}
-			if round.State == "returned" {
-				out.Issue.ReviewFeedback = round.DecisionReason
 			}
 			if out.Issue.ProjectID != nil {
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
