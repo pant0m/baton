@@ -1201,6 +1201,20 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
 		recipients[run.TriggeredByID] = true
 	}
+	if run.Status == "completed" {
+		if reviewers, err := s.queries.ListRunReviewers(ctx, db.ListRunReviewersParams{
+			WorkspaceID: wsID,
+			IssueID:     issueID,
+			SourceRunID: pgconv.UUID(run.ID),
+		}); err == nil && len(reviewers) > 0 {
+			for _, reviewerID := range reviewers {
+				delete(recipients, reviewerID)
+			}
+			if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
+				delete(recipients, issue.CreatorID)
+			}
+		}
+	}
 	if len(recipients) == 0 {
 		return
 	}

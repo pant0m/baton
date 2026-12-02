@@ -411,10 +411,12 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 
 func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID, prefix string, issue db.Issue, actor Actor, comment Comment, parentAuthor *Actor) {
 	recipients := make(map[uuid.UUID]bool)
+	explicitMentions := make(map[uuid.UUID]bool)
 	for _, m := range comment.Mentions {
 		if m.Type == ActorMember && m.ID != uuid.Nil {
 			if ok, err := isIssueMember(ctx, s.queries, wsID, m.ID); err == nil && ok {
 				recipients[m.ID] = true
+				explicitMentions[m.ID] = true
 			}
 		}
 	}
@@ -434,6 +436,19 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 		for _, sub := range subs {
 			if sub.UserID != uuid.Nil {
 				recipients[sub.UserID] = true
+			}
+		}
+	}
+	if comment.SourceRunID.Valid {
+		if reviewers, err := s.queries.ListRunReviewers(ctx, db.ListRunReviewersParams{
+			WorkspaceID: wsID,
+			IssueID:     issue.ID,
+			SourceRunID: comment.SourceRunID,
+		}); err == nil {
+			for _, reviewerID := range reviewers {
+				if !explicitMentions[reviewerID] && (parentAuthor == nil || parentAuthor.Type != ActorMember || parentAuthor.ID != reviewerID) {
+					delete(recipients, reviewerID)
+				}
 			}
 		}
 	}

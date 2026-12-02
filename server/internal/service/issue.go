@@ -475,6 +475,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var beforeStatus string
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
+	var submittedReview *db.IssueReview
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -556,8 +557,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
+		submittedReview = nil
 		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey {
-			fallback, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
+			var fallback *Actor
+			fallback, submittedReview, err = s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
 			if err != nil {
 				return err
 			}
@@ -693,17 +696,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			actorID := actor.ID
 			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
 				alreadyNotified = append(alreadyNotified, *reviewReviewerID)
-				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: wsID,
-					UserID:      *reviewReviewerID,
-					IssueID:     &issueID,
-					Kind:        "review_requested",
-					Title:       fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
-					Body:        in.ReviewDelivery.Summary,
-					ActorType:   actor.Type,
-					ActorID:     &actorID,
-					Details:     map[string]any{"status_key": issue.StatusKey},
-				})
+				s.notifyReviewRequestedInbox(ctx, wsID, *reviewReviewerID, issue, actor, in.ReviewDelivery.Summary, submittedReview)
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
 				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{

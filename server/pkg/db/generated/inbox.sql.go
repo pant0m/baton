@@ -132,6 +132,47 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 	return err
 }
 
+const deleteSupersededCommentInboxItems = `-- name: DeleteSupersededCommentInboxItems :exec
+DELETE FROM inbox_items i
+WHERE i.workspace_id = $1
+    AND i.user_id = $2
+    AND i.issue_id = $3
+    AND i.kind = 'comment_mention'
+    AND i.archived_at IS NULL
+    AND (
+        ($4::uuid IS NOT NULL AND i.details->>'comment_id' = $4::text)
+        OR (
+            $5::uuid IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM comments c
+                WHERE c.workspace_id = i.workspace_id
+                    AND c.issue_id = i.issue_id
+                    AND c.source_run_id = $5
+                    AND c.id::text = i.details->>'comment_id'
+            )
+        )
+    )
+`
+
+type DeleteSupersededCommentInboxItemsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
+}
+
+func (q *Queries) DeleteSupersededCommentInboxItems(ctx context.Context, arg DeleteSupersededCommentInboxItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteSupersededCommentInboxItems,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.SourceRunID,
+	)
+	return err
+}
+
 const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one
 SELECT
     i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,

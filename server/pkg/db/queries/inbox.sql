@@ -168,3 +168,24 @@ WHERE workspace_id = @workspace_id
 
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
+
+-- name: DeleteSupersededCommentInboxItems :exec
+DELETE FROM inbox_items i
+WHERE i.workspace_id = @workspace_id
+    AND i.user_id = @user_id
+    AND i.issue_id = @issue_id
+    AND i.kind = 'comment_mention'
+    AND i.archived_at IS NULL
+    AND (
+        (sqlc.narg(comment_id)::uuid IS NOT NULL AND i.details->>'comment_id' = sqlc.narg(comment_id)::text)
+        OR (
+            sqlc.narg(source_run_id)::uuid IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM comments c
+                WHERE c.workspace_id = i.workspace_id
+                    AND c.issue_id = i.issue_id
+                    AND c.source_run_id = sqlc.narg(source_run_id)
+                    AND c.id::text = i.details->>'comment_id'
+            )
+        )
+    );

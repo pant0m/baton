@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -196,12 +195,20 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	projectFields(t, r, b, 201)
 	r, b = f.bearer(t, worker.RunToken, http.MethodPost, "/api/issues/"+memberIssueID+"/move", `{"status_key":"in_review"}`)
 	projectFields(t, r, b, 200)
+	finishRun(worker.Run.ID)
 	r, b = v070Request(t, member, http.MethodGet, "/api/inbox?tab=inbox", "")
 	var inbox service.InboxListResult
-	if r.StatusCode != 200 || json.Unmarshal([]byte(b), &inbox) != nil || !slices.ContainsFunc(inbox.Items, func(item service.InboxItemView) bool {
-		return item.Kind == "review_requested" && item.IssueID != nil && item.IssueID.String() == memberIssueID
-	}) {
-		t.Fatalf("missing member review request: %d %s", r.StatusCode, b)
+	if r.StatusCode != 200 || json.Unmarshal([]byte(b), &inbox) != nil {
+		t.Fatalf("read member inbox: %d %s", r.StatusCode, b)
+	}
+	var workerItems []service.InboxItemView
+	for _, item := range inbox.Items {
+		if item.IssueID != nil && item.IssueID.String() == memberIssueID && item.ActorID != nil && *item.ActorID == worker.Run.AgentID {
+			workerItems = append(workerItems, item)
+		}
+	}
+	if len(workerItems) != 1 || workerItems[0].Kind != "review_requested" || workerItems[0].Body != "Member task delivery" {
+		t.Fatalf("worker delivery inbox items = %+v, want single review_requested with delivery body", workerItems)
 	}
 
 }

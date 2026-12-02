@@ -99,3 +99,7 @@ FROM reassigned r WHERE i.workspace_id = @workspace_id AND i.id = r.issue_id RET
 UPDATE issue_reviews SET processing_id = sqlc.narg(processing_id), processing_until = sqlc.narg(processing_until),
     waiting_for_merge = @waiting_for_merge
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
+
+-- name: ListRunReviewers :many
+SELECT reviewer_id FROM issue_reviews
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND source_run_id = @source_run_id;

@@ -47,15 +47,17 @@ type InboxListResult struct {
 }
 
 type CreateInboxItemInput struct {
-	WorkspaceID uuid.UUID
-	UserID      uuid.UUID
-	IssueID     *uuid.UUID
-	Kind        string
-	Title       string
-	Body        string
-	ActorType   string
-	ActorID     *uuid.UUID
-	Details     map[string]any
+	WorkspaceID        uuid.UUID
+	UserID             uuid.UUID
+	IssueID            *uuid.UUID
+	Kind               string
+	Title              string
+	Body               string
+	ActorType          string
+	ActorID            *uuid.UUID
+	Details            map[string]any
+	SupersedeCommentID *uuid.UUID
+	SupersedeRunID     *uuid.UUID
 }
 
 type InboxService struct {
@@ -163,7 +165,7 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 			details = encoded
 		}
 	}
-	row, err := s.q.CreateInboxItem(ctx, db.CreateInboxItemParams{
+	params := db.CreateInboxItemParams{
 		WorkspaceID: in.WorkspaceID,
 		UserID:      in.UserID,
 		IssueID:     pgconv.UUIDPtr(in.IssueID),
@@ -174,7 +176,28 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 		ActorID:     pgconv.UUIDPtr(in.ActorID),
 		Details:     details,
 		CreatedAt:   s.now(),
-	})
+	}
+	var row db.InboxItem
+	var err error
+	if in.IssueID != nil && (in.SupersedeCommentID != nil || in.SupersedeRunID != nil) && s.pool != nil {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			q := s.q.WithTx(tx)
+			if err := q.DeleteSupersededCommentInboxItems(ctx, db.DeleteSupersededCommentInboxItemsParams{
+				WorkspaceID: in.WorkspaceID,
+				UserID:      in.UserID,
+				IssueID:     pgconv.UUID(*in.IssueID),
+				CommentID:   pgconv.UUIDPtr(in.SupersedeCommentID),
+				SourceRunID: pgconv.UUIDPtr(in.SupersedeRunID),
+			}); err != nil {
+				return err
+			}
+			var createErr error
+			row, createErr = q.CreateInboxItem(ctx, params)
+			return createErr
+		})
+	} else {
+		row, err = s.q.CreateInboxItem(ctx, params)
+	}
 	if err != nil {
 		return db.InboxItem{}, fmt.Errorf("create inbox item: %w", err)
 	}

@@ -516,6 +516,37 @@ func (q *Queries) ListOpenWorkflowReviewPlacements(ctx context.Context, arg List
 	return items, nil
 }
 
+const listRunReviewers = `-- name: ListRunReviewers :many
+SELECT reviewer_id FROM issue_reviews
+WHERE workspace_id = $1 AND issue_id = $2 AND source_run_id = $3
+`
+
+type ListRunReviewersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
+}
+
+func (q *Queries) ListRunReviewers(ctx context.Context, arg ListRunReviewersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listRunReviewers, arg.WorkspaceID, arg.IssueID, arg.SourceRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var reviewer_id uuid.UUID
+		if err := rows.Scan(&reviewer_id); err != nil {
+			return nil, err
+		}
+		items = append(items, reviewer_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowReviewRounds = `-- name: ListWorkflowReviewRounds :many
 SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge FROM issue_reviews
 WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])

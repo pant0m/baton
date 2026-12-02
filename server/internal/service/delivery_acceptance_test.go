@@ -133,6 +133,137 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 
 }
 
+func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
+	f := newRunFixture(t)
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	f.issues.Inbox = inbox
+	f.runs.Inbox = inbox
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	comments.Inbox = inbox
+
+	creator := createWorkspaceUser(t, f.q, "squad-creator@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, creator, "member")
+	colleague := createWorkspaceUser(t, f.q, "squad-colleague@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, colleague, "member")
+
+	ownerCtx := service.WithMemberActor(t.Context(), f.owner)
+	creatorCtx := service.WithMemberActor(t.Context(), creator)
+	colleagueCtx := service.WithMemberActor(t.Context(), colleague)
+	agent := service.Actor{Type: service.ActorAgent, ID: f.agent}
+
+	// 1. Delivery to in_review: creator must receive ONLY review_requested (no redundant comment_mention or run_completed),
+	// while an earlier unrelated comment_mention and a colleague @mentioned in the delivery comment still receive theirs.
+	issue, err := f.issues.Create(creatorCtx, f.ws, service.Actor{Type: service.ActorMember, ID: creator}, service.IssueInput{
+		Title:       new("Squad delivery inbox dedup"),
+		Assignee:    &agent,
+		SetAssignee: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlierComment, err := comments.Create(colleagueCtx, f.ws, issue.Identifier, service.Actor{Type: service.ActorMember, ID: colleague}, service.CreateCommentInput{
+		Body: fmt.Sprintf("Heads up [@Creator](mention://member/%s)", creator),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := f.claimCollaborationRun(t)
+	f.startSteerable(t, bundle.Run.ID)
+	principal, err := f.runs.AuthenticateRunToken(ownerCtx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ownerCtx, principal, bundle.RunToken)
+	if _, err = comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{
+		Body: fmt.Sprintf("Delivered feature, FYI [@Colleague](mention://member/%s)", colleague),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.runs.FinishRun(ownerCtx, f.ws, f.owner, bundle.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	creatorInbox, err := inbox.List(creatorCtx, f.ws, creator, "inbox", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deliveryItems []service.InboxItemView
+	foundEarlierMention := false
+	for _, item := range creatorInbox.Items {
+		if item.IssueID == nil || *item.IssueID != issue.ID {
+			continue
+		}
+		if item.Kind == "comment_mention" && strings.Contains(string(item.Details), earlierComment.Comment.ID.String()) {
+			foundEarlierMention = true
+			continue
+		}
+		deliveryItems = append(deliveryItems, item)
+	}
+	if !foundEarlierMention {
+		t.Fatalf("expected earlier unrelated comment_mention to be preserved, got %+v", creatorInbox.Items)
+	}
+	if len(deliveryItems) != 1 || deliveryItems[0].Kind != "review_requested" {
+		var kinds []string
+		for _, it := range deliveryItems {
+			kinds = append(kinds, it.Kind)
+		}
+		t.Fatalf("creator delivery inbox items = %v (%+v), want only [review_requested]", kinds, deliveryItems)
+	}
+
+	colleagueInbox, err := inbox.List(colleagueCtx, f.ws, colleague, "inbox", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(colleagueInbox.Items, func(item service.InboxItemView) bool {
+		return item.Kind == "comment_mention" && item.IssueID != nil && *item.IssueID == issue.ID
+	}) {
+		t.Fatalf("expected colleague mentioned in delivery comment to still receive comment_mention, got %+v", colleagueInbox.Items)
+	}
+
+	// 2. When a run completes and posts a comment WITHOUT submitting a review round, comment_mention and run_completed are NOT suppressed.
+	plainIssue, err := f.issues.Create(creatorCtx, f.ws, service.Actor{Type: service.ActorMember, ID: creator}, service.IssueInput{
+		Title:       new("Progress run without review"),
+		Assignee:    &agent,
+		SetAssignee: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainBundle := f.claimCollaborationRun(t)
+	f.startSteerable(t, plainBundle.Run.ID)
+	plainPrincipal, err := f.runs.AuthenticateRunToken(ownerCtx, plainBundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainRunCtx := service.WithRunPrincipal(ownerCtx, plainPrincipal, plainBundle.RunToken)
+	if _, err = comments.Create(plainRunCtx, f.ws, plainIssue.Identifier, agent, service.CreateCommentInput{
+		Body: "Need clarification on API schema before delivering.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.runs.FinishRun(ownerCtx, f.ws, f.owner, plainBundle.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	afterPlainInbox, err := inbox.List(creatorCtx, f.ws, creator, "inbox", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasPlainComment := slices.ContainsFunc(afterPlainInbox.Items, func(item service.InboxItemView) bool {
+		return item.IssueID != nil && *item.IssueID == plainIssue.ID && item.Kind == "comment_mention"
+	})
+	hasPlainRunCompleted := slices.ContainsFunc(afterPlainInbox.Items, func(item service.InboxItemView) bool {
+		return item.IssueID != nil && *item.IssueID == plainIssue.ID && item.Kind == "run_completed"
+	})
+	if !hasPlainComment || !hasPlainRunCompleted {
+		t.Fatalf("expected non-delivery comment_mention (%v) and run_completed (%v) to remain, got %+v", hasPlainComment, hasPlainRunCompleted, afterPlainInbox.Items)
+	}
+}
+
 func TestHumanMovesWithoutDeliveryRound(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
