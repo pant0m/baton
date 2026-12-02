@@ -315,6 +315,7 @@ type IssueSnapshot struct {
 	SessionSynced        bool                  `json:"session_synced,omitempty"`
 	DescriptionChanged   bool                  `json:"description_changed,omitempty"`
 	PreviousStatusKey    string                `json:"previous_status_key,omitempty"`
+	Comments             []IssueDeltaComment   `json:"comments,omitempty"`
 	DeltaComments        []IssueDeltaComment   `json:"delta_comments,omitempty"`
 	PeerContext          *PeerExecutionContext `json:"peer_context,omitempty"`
 	ContinuationSummary  string                `json:"continuation_summary,omitempty"`
@@ -431,7 +432,6 @@ type AckRunInputResponse struct {
 
 type FinishRunRequest struct {
 	UndeterminedSources []string                  `json:"undetermined_sources,omitempty"`
-	SessionChanged      bool                      `json:"session_changed,omitempty"`
 	PromptAccepted      bool                      `json:"prompt_accepted,omitempty"`
 	UnmergedSources     []string                  `json:"unmerged_sources,omitempty"`
 	RuntimeID           uuid.UUID                 `json:"runtime_id"`

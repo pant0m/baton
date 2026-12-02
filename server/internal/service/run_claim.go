@@ -685,7 +685,23 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err := loadReturnedReviewFeedback(ctx, q, row, covered, &out.Issue); err != nil {
 			return fmt.Errorf("read delivery feedback: %w", err)
 		}
-		if err == nil && session.SessionID != "" {
+		upToSeq := max(row.ContextSeq, issueRow.ActivitySeq)
+		commentRows, cErr := q.ListIssueDeltaCommentsInternal(ctx, db.ListIssueDeltaCommentsInternalParams{
+			WorkspaceID:   wsID,
+			IssueID:       issueRow.ID,
+			AfterIssueSeq: 0,
+			UpToIssueSeq:  upToSeq,
+			RuntimeID:     uuid.Nil,
+			AgentID:       uuid.Nil,
+		})
+		if cErr != nil {
+			return fmt.Errorf("list issue comments: %w", cErr)
+		}
+		out.Issue.Comments, err = buildBoundedIssueComments(ctx, q, wsID, commentRows, bundledCommentIDs)
+		if err != nil {
+			return err
+		}
+		if session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
@@ -693,7 +709,6 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
 					out.Issue.PreviousStatusKey = session.SyncedStatusKey
 				}
-				upToSeq := max(row.ContextSeq, issueRow.ActivitySeq)
 				deltaRows, dErr := q.ListIssueDeltaCommentsInternal(ctx, db.ListIssueDeltaCommentsInternalParams{
 					WorkspaceID:   wsID,
 					IssueID:       issueRow.ID,
@@ -705,38 +720,47 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				if dErr != nil {
 					return fmt.Errorf("list issue delta comments: %w", dErr)
 				}
-				const deltaBudget = 64 * 1024
-				deltaRemaining := deltaBudget
-				for _, c := range slices.Backward(deltaRows) {
-					if bundledCommentIDs[c.ID] {
-						continue
-					}
-					if deltaRemaining == 0 {
-						break
-					}
-					body := runTextTail(c.Body, deltaRemaining)
-					deltaRemaining -= len(body)
-					name, nErr := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
-					if nErr != nil {
-						return nErr
-					}
-					out.Issue.DeltaComments = append(out.Issue.DeltaComments, protocol.IssueDeltaComment{
-						IssueSeq:   c.IssueSeq,
-						AuthorType: c.AuthorType,
-						AuthorName: name,
-						Body:       body,
-						CreatedAt:  c.CreatedAt,
-					})
-					if body != c.Body {
-						break
-					}
+				out.Issue.DeltaComments, err = buildBoundedIssueComments(ctx, q, wsID, deltaRows, bundledCommentIDs)
+				if err != nil {
+					return err
 				}
-				slices.Reverse(out.Issue.DeltaComments)
 			}
 		}
 		return nil
 	})
 	return out, err
+}
+
+func buildBoundedIssueComments(ctx context.Context, q *db.Queries, wsID uuid.UUID, rows []db.Comment, bundledCommentIDs map[uuid.UUID]bool) ([]protocol.IssueDeltaComment, error) {
+	const budget = 64 * 1024
+	remaining := budget
+	var out []protocol.IssueDeltaComment
+	for _, c := range slices.Backward(rows) {
+		if bundledCommentIDs[c.ID] {
+			continue
+		}
+		if remaining == 0 {
+			break
+		}
+		body := runTextTail(c.Body, remaining)
+		remaining -= len(body)
+		name, err := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, protocol.IssueDeltaComment{
+			IssueSeq:   c.IssueSeq,
+			AuthorType: c.AuthorType,
+			AuthorName: name,
+			Body:       body,
+			CreatedAt:  c.CreatedAt,
+		})
+		if body != c.Body {
+			break
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 func loadRunProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID) (*protocol.ProjectSnapshot, error) {

@@ -1319,8 +1319,8 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		FailureKind:    result.FailureKind,
 		FailureCode:    result.FailureCode,
 		FailureMessage: result.FailureMessage,
-		SessionID:      result.SessionID,
-		PromptAccepted: result.PromptAccepted, SessionChanged: result.SessionChanged,
+		SessionID:       result.SessionID,
+		PromptAccepted:  result.PromptAccepted,
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
@@ -1417,7 +1417,6 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 type runExecutionOutcome struct {
 	worktree            *localWorktreeSession
 	deliveredObject     string
-	SessionChanged      bool
 	PromptAccepted      bool
 	UndeterminedSources []string
 	UnmergedSources     []string
@@ -1946,7 +1945,6 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	outcome.SessionID = ""
 	if validSessionID(update.id) {
 		outcome.SessionID = update.id
-		outcome.SessionChanged = bundle.Run.SessionID != "" && update.id != bundle.Run.SessionID
 		outcome.PromptAccepted = guardrails.promptAccepted
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
