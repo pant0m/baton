@@ -195,7 +195,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     );
     await createDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
     await expect(createDialog).toBeHidden();
-    await expect(page.getByRole("heading", { name: /Baton 1\.0 系统架构白皮书/u, level: 1 })).toBeVisible();
+    await expect(page.getByLabel(t("docTitleLabel"))).toHaveValue("Baton 1.0 系统架构白皮书");
 
     // Verify right-hand Outline TOC rendered headings!
     const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
@@ -203,7 +203,10 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await expect(inspector.getByRole("button", { name: /安全与隔离设计/u })).toBeVisible();
 
     // Edit doc to revision v2 AND verify optimistic-lock conflict banner when concurrent edit happens!
-    await page.getByRole("button", { name: t("docEditAction"), exact: true }).click();
+    const editor = page.getByLabel(t("docContentLabel"));
+    await editor.getByText(/纯净架构/u).click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("Owner 修改");
     const docId = new URL(page.url()).pathname.split("/").at(-1)!;
     // Simulate concurrent update from Bob so Owner hits 409 revision_conflict!
     await apiWrite(bobPage, "PATCH", owner.id, `/api/docs/${docId}`, {
@@ -212,32 +215,30 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
       summary: "Bob 补充高可用说明",
     });
 
-    const editor = page.getByLabel(t("docContentLabel"));
-    await editor.fill((await editor.inputValue()).replace("纯净架构。", "架构（Owner 修改）。"));
-    await page.getByLabel(t("docSummaryLabel")).fill("Owner 尝试基于旧版本保存");
-    await page.getByRole("button", { name: t("docSaveRevision", { from: 1, to: 2 }), exact: true }).click();
     // Conflict banner must appear!
     await expect(page.getByRole("alert").filter({ hasText: t("docConflictBody") })).toBeVisible();
     await page.getByRole("button", { name: t("docConflictReloadLatest"), exact: true }).click();
     await expect(page.locator("details pre").filter({ hasText: "Owner 修改" })).toBeVisible();
-    await expect(editor).toHaveValue(/Bob 并发补充/u);
-    await editor.fill((await editor.inputValue()).replace("Bob 并发补充", "Owner 与 Bob 补充"));
-    await page.getByRole("button", { name: t("docSaveRevision", { from: 2, to: 3 }), exact: true }).click();
-    await expect(page.getByText(t("docRevisionBadge", { revision: 3 })).first()).toBeVisible();
+    await expect(editor).toContainText("Bob 并发补充");
+    await editor.getByText(/Bob 并发补充/u).click();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("Owner 与 Bob 补充");
+    await expect(page.getByText(t("docSaved"), {exact:true})).toBeVisible();
 
-    // Create a child sub-document in the tree.
-    await page.getByRole("button", { name: t("docsNewSubDocNamed", { title: "Baton 1.0 系统架构白皮书" }) }).click();
-    const subDialog = page.getByRole("dialog", { name: t("docCreateSubDialogTitle") });
+    await page.getByRole("button", { name: t("docsNewDoc"), exact:true }).click();
+    const subDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
+    await subDialog.getByLabel(t("docMoveParentLabel")).selectOption(docId);
     await subDialog.getByLabel(t("docTitleLabel")).fill("ACP 协议规范细则");
     await subDialog.getByLabel(t("docContentLabel")).fill("# ACP 协议握手\n\n支持 stdio JSON-RPC 2.0 双向帧通信。");
     await subDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
     await expect(subDialog).toBeHidden();
-    await expect(page.getByRole("heading", { name: /ACP 协议规范细则/u, level: 1 })).toBeVisible();
+    await expect(page.getByLabel(t("docTitleLabel"))).toHaveValue("ACP 协议规范细则");
     // Default placeholder icon string ("doc") must NOT leak into tree/header text!
     await expect(page.getByText(/^doc\s+ACP/u)).toHaveCount(0);
 
     // Switch back to root doc in tree, add an inline quote @Agent comment, and inspect Comments + History tabs!
     await page.getByRole("link", { name: /Baton 1\.0 系统架构白皮书/u }).first().click();
+    await page.getByRole("button", { name: new RegExp(t("docTabComments")) }).click();
     await page.getByRole("button", { name: t("docAddCommentAction"), exact: true }).click();
     const commentDialog = page.getByRole("dialog", { name: t("docCommentPopoverTitle") });
     await commentDialog.getByLabel(t("docCommentQuoteLabel")).fill("AES-256-GCM 信封加密落盘");
@@ -254,7 +255,8 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await shot(page, "03_phase2_docs_tree_editor_outline_comments.png");
 
     // Switch to History tab & rollback to v2!
-    await inspector.getByRole("tab", { name: new RegExp(t("docTabHistory"), "u") }).click();
+    await page.getByRole("button", {name:t("docMore")}).click();
+    await page.getByRole("button", {name:t("docTabHistory")}).click();
     await inspector.getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }), exact: true }).click();
     await expect(page.getByText(t("docRevisionBadge", { revision: 4 })).first()).toBeVisible();
     await expect(page.getByText(/Bob 并发补充了高可用章节/u)).toBeVisible();
@@ -913,13 +915,14 @@ test("document page save merges independent blocks from its opening revision", a
     title: "Shared draft", content: "First block\n\nSecond block",
   });
   await page.goto(`/${owner.slug}/docs/${doc.id}`);
-  await page.getByRole("button", {name: t("docEditAction"), exact: true}).click();
-  await page.getByLabel(t("docContentLabel")).fill("Member edit\n\nSecond block");
+  const first = page.getByLabel(t("docContentLabel")).getByText("First block");
+  await first.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" Member edit");
   await apiWrite(page, "PATCH", owner.id, "/api/docs/" + doc.id, {expected_revision: 1, content: "First block\n\nConcurrent edit"});
-  await page.getByRole("button", {name: t("docSaveRevision", {from: 1, to: 2}), exact: true}).click();
-  await expect(page.getByText("Member edit", {exact: true})).toBeVisible();
+  await expect(page.getByText("First block Member edit", {exact: true})).toBeVisible();
   await expect(page.getByText("Concurrent edit", {exact: true})).toBeVisible();
   const merged = await apiGet<{revision: number; content: string}>(page, owner.id, "/api/docs/" + doc.id);
   expect(merged.revision).toBe(3);
-  expect(merged.content).toBe("Member edit\n\nConcurrent edit");
+  expect(merged.content).toBe("First block Member edit\n\nConcurrent edit");
 });

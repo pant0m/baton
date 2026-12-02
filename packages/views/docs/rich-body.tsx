@@ -1,0 +1,503 @@
+import { decode, encode, extensions, splitBlocks } from "@baton/editor";
+import {
+  paths,
+  type Agent,
+  type DocComment,
+  type DocDetail,
+  type Member,
+} from "@baton/core";
+import { Avatar, Callout } from "@baton/ui";
+import { Editor } from "@tiptap/core";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, type DecorationSet } from "@tiptap/pm/view";
+import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { formatDateTimeShort, t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { HtmlSandboxBlock } from "../shared/html-sandbox-block";
+import { Markdown } from "../shared/markdown";
+import { MermaidDiagram } from "../shared/mermaid-diagram";
+import { escapeMentionLabel } from "../shared/unified-composer-popover";
+import {
+  blockAuthors,
+  bodyInfo,
+  decorations,
+  type BodyInfo,
+  type Author,
+} from "./body-decorations";
+import type { DocumentSession } from "./document-session";
+import { BlockMenu, MentionMenu } from "./insert-menu";
+export type { BodyInfo } from "./body-decorations";
+
+type Props = {
+  session: DocumentSession<DocDetail>;
+  authors: boolean;
+  userId: string;
+  members: readonly Member[];
+  agents: readonly Agent[];
+  comments?: readonly DocComment[];
+  onInfo: (info: BodyInfo) => void;
+  onThread: (id: string) => void;
+  onComment: (quote: string) => void;
+};
+type Trigger = {
+  from: number;
+  to: number;
+  left: number;
+  top: number;
+  value: string;
+  kind: "comment" | "mention" | "block";
+};
+const key = new PluginKey<DecorationSet>("document-margin");
+export function RichBody(props: Props) {
+  const api = useApi(),
+    ws = useWorkspace();
+  const latest = useRef(props);
+  latest.current = props;
+  const host = useRef<HTMLDivElement>(null),
+    input = useRef<HTMLInputElement>(null);
+  const editor = useRef<Editor>(undefined);
+  const shown = useRef("");
+  const [trigger, setTrigger] = useState<Trigger>();
+  const [error, setError] = useState<string>();
+  const [portals, setPortals] = useState<Map<HTMLElement, ReactNode>>(
+    new Map(),
+  );
+  const portal = (element: HTMLElement, child?: ReactNode) =>
+    setPortals((previous) => {
+      const next = new Map(previous);
+      if (child == null) next.delete(element);
+      else next.set(element, child);
+      return next;
+    });
+
+  useEffect(() => {
+    const { session } = latest.current;
+    const element = host.current!;
+    let source = "",
+      blocks: string[] = [];
+    const pending = new Map<symbol, number>();
+    const data = (a: Author) =>
+      a.type === "agent"
+        ? latest.current.agents.find((x) => x.id === a.id)
+        : latest.current.members.find((x) => x.userId === a.id);
+    const tooltip = (a: Author) =>
+      (data(a)?.name ?? a.id) + " · " + formatDateTimeShort(a.updated_at);
+    const avatar = (a: Author, pos: number) =>
+      Decoration.widget(
+        pos,
+        () => {
+          const el = document.createElement("span");
+          el.className = "absolute -ml-7";
+          el.title = tooltip(a);
+          el.dataset.authorAvatar = a.id;
+          portal(
+            el,
+            <Avatar
+              name={data(a)?.name ?? a.id}
+              kind={a.type === "agent" ? "agent" : "member"}
+              avatar={data(a)?.avatar}
+              seed={a.id}
+              size="xs"
+            />,
+          );
+          return el;
+        },
+        {
+          side: -1,
+          key: a.id + "/" + tooltip(a),
+          destroy: (el) => portal(el as HTMLElement),
+        },
+      );
+    const build = (doc: Editor["state"]["doc"]) => {
+      const p = latest.current,
+        saved = p.session.base;
+      if (
+        source !== saved.content &&
+        p.authors &&
+        saved.block_authors?.length
+      ) {
+        source = saved.content;
+        blocks = splitBlocks(source);
+      }
+      const authors = p.authors
+        ? blockAuthors(doc, blocks, saved.block_authors ?? [], {
+            type: "member",
+            id: p.userId,
+            updated_at: saved.updatedAt,
+          })
+        : [];
+      return decorations(doc, authors, p.comments ?? [], avatar, tooltip);
+    };
+    function updateTrigger(ed: Editor) {
+      const { selection } = ed.state;
+      if (ed.view.composing || !ed.isFocused) {
+        setTrigger(undefined);
+        return;
+      }
+      const { from, to, $from } = selection;
+      const match = $from.parent
+        .textBetween(0, $from.parentOffset)
+        .match(/(?:^|\s)([@/])([^\s@/]*)$/u);
+      if (from === to && (!match || $from.parent.type.spec.code)) {
+        setTrigger(undefined);
+        return;
+      }
+      const value =
+        from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
+      let left = 0,
+        top = 0;
+      if (typeof Range.prototype.getClientRects === "function") {
+        const coords = ed.view.coordsAtPos(to),
+          bounds = element.getBoundingClientRect();
+        left = Math.max(
+          0,
+          Math.min(bounds.width - 160, coords.left - bounds.left),
+        );
+        top = coords.bottom - bounds.top;
+      }
+      setTrigger({
+        from: from === to ? from - value.length - 1 : from,
+        to,
+        left,
+        top,
+        value,
+        kind: from !== to ? "comment" : match![1] === "@" ? "mention" : "block",
+      });
+    }
+    async function insertAt(
+      pos: number,
+      work: () => Promise<Record<string, unknown>>,
+      fallback?: string,
+    ) {
+      const id = Symbol();
+      pending.set(id, pos);
+      try {
+        const content = await work(),
+          mapped = pending.get(id);
+        if (mapped !== undefined && !ed.isDestroyed)
+          ed.commands.insertContentAt(mapped, content);
+      } catch (err) {
+        const mapped = pending.get(id);
+        if (mapped !== undefined && !ed.isDestroyed) {
+          if (fallback)
+            ed.commands.insertContentAt(mapped, {
+              type: "text",
+              text: fallback,
+            });
+          setError(errorMessage(err));
+        }
+      } finally {
+        pending.delete(id);
+      }
+    }
+    const upload = (file: File, pos: number) =>
+      void insertAt(pos, async () => {
+        const row = await api.uploadAttachment(file);
+        return {
+          type: "image",
+          attrs: { src: "/api/attachments/" + row.id, alt: file.name },
+        };
+      });
+    const fileInput = input.current!;
+    const choose = () => {
+      for (const file of fileInput.files ?? [])
+        upload(file, ed.state.selection.from);
+      fileInput.value = "";
+    };
+    fileInput.addEventListener("change", choose);
+    const ed = new Editor({
+      element,
+      extensions,
+      content: "",
+      injectCSS: false,
+      editorProps: {
+        attributes: {
+          role: "textbox",
+          "aria-multiline": "true",
+          "aria-label": t("docContentLabel"),
+          class: "min-h-64 outline-none",
+        },
+        handleClick: (_view, _pos, event) => {
+          const thread = (event.target as Element)
+            .closest("[data-thread]")
+            ?.getAttribute("data-thread");
+          if (thread) latest.current.onThread(thread);
+          return false;
+        },
+        handlePaste: (view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? []).filter(
+            (f) => f.type.startsWith("image/"),
+          );
+          if (files.length) {
+            files.forEach((f) => upload(f, view.state.selection.from));
+            return true;
+          }
+          const raw = event.clipboardData?.getData("text/plain")?.trim(),
+            url = raw && URL.parse(raw);
+          if (
+            !url ||
+            ![location.origin, URL.parse(api.baseUrl ?? "")?.origin].includes(
+              url.origin,
+            )
+          )
+            return false;
+          const id = url.pathname.split("/").at(-1);
+          if (!id) return false;
+          const type =
+            url.pathname === paths.doc(ws.slug, id)
+              ? "doc"
+              : url.pathname === paths.issue(ws.slug, id)
+                ? "issue"
+                : null;
+          if (!type) return false;
+          void insertAt(
+            view.state.selection.from,
+            async () => {
+              const row =
+                type === "doc"
+                  ? await api.getDoc(id, { workspaceId: ws.id })
+                  : await api.getIssue(id, { workspaceId: ws.id });
+              return {
+                type: "mention",
+                attrs: {
+                  label: row.title,
+                  href: "mention://" + type + "/" + row.id,
+                },
+              };
+            },
+            raw,
+          );
+          return true;
+        },
+        handleDrop: (view, event) => {
+          const files = Array.from(event.dataTransfer?.files ?? []).filter(
+            (f) => f.type.startsWith("image/"),
+          );
+          if (!files.length) return false;
+          const pos =
+            view.posAtCoords({ left: event.clientX, top: event.clientY })
+              ?.pos ?? view.state.selection.from;
+          files.forEach((f) => upload(f, pos));
+          return true;
+        },
+        handleKeyDown: (_v, event) => {
+          if (event.key === "Escape") setTrigger(undefined);
+          return false;
+        },
+        handleDOMEvents: {
+          compositionstart: () => {
+            session.compose(true);
+            setTrigger(undefined);
+            return false;
+          },
+          compositionend: () => {
+            queueMicrotask(() => session.compose(false));
+            return false;
+          },
+        },
+        markViews: {
+          link: (mark) => {
+            const a = document.createElement("a");
+            const href = String(mark.attrs.href);
+            if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href))
+              a.href = (api.baseUrl ?? "") + href.split("?")[0] + "?download=1";
+            else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            return { dom: a, contentDOM: a };
+          },
+        },
+      },
+      onTransaction: ({ transaction }) => {
+        if (transaction.docChanged)
+          for (const [id, pos] of pending)
+            pending.set(id, transaction.mapping.map(pos));
+      },
+      onSelectionUpdate: ({ editor }) => updateTrigger(editor),
+      onUpdate: ({ editor }) => {
+        shown.current = encode(editor.state.doc);
+        session.edit({ content: shown.current });
+        latest.current.onInfo(bodyInfo(editor.state.doc));
+        updateTrigger(editor);
+      },
+    });
+    editor.current = ed;
+    ed.view.setProps({
+      nodeViews: {
+        ...ed.view.props.nodeViews,
+        mention: (node) => {
+          const el = document.createElement("span");
+          portal(
+            el,
+            <Markdown
+              source={
+                "[" +
+                escapeMentionLabel(node.attrs.label) +
+                "](" +
+                node.attrs.href +
+                ")"
+              }
+              slug={ws.slug}
+              members={latest.current.members}
+              agents={latest.current.agents}
+            />,
+          );
+          return { dom: el, destroy: () => portal(el) };
+        },
+        image: (node) => {
+          const src = String(node.attrs.src);
+          if (/^\/api\/attachments\/[0-9a-f-]+$/i.test(src)) {
+            const el = document.createElement("img");
+            el.src = (api.baseUrl ?? "") + src;
+            el.alt = node.attrs.alt ?? "";
+            el.loading = "lazy";
+            return { dom: el };
+          }
+          const el = document.createElement("a");
+          el.textContent = node.attrs.alt || src;
+          if (/^https?:/i.test(src)) el.href = src;
+          el.target = "_blank";
+          el.rel = "noopener noreferrer";
+          return { dom: el };
+        },
+        codeBlock: (node) => {
+          const dom = document.createElement("div"),
+            pre = document.createElement("pre"),
+            code = document.createElement("code"),
+            preview = document.createElement("div");
+          pre.append(code);
+          dom.append(pre, preview);
+          preview.contentEditable = "false";
+          const paint = (n: typeof node) => {
+            if (n.attrs.language === "mermaid")
+              portal(preview, <MermaidDiagram source={n.textContent} />);
+            else if (["html", "htm"].includes(n.attrs.language))
+              portal(preview, <HtmlSandboxBlock source={n.textContent} />);
+            else if (preview.childNodes.length) portal(preview);
+          };
+          paint(node);
+          return {
+            dom,
+            contentDOM: code,
+            update: (n) => {
+              if (n.type !== node.type) return false;
+              paint(n);
+              return true;
+            },
+            ignoreMutation: (m) => preview.contains(m.target),
+            destroy: () => portal(preview),
+          };
+        },
+      },
+    });
+    shown.current = session.draft.content;
+    ed.commands.setContent(decode(shown.current, ed.schema), {
+      emitUpdate: false,
+    });
+    ed.registerPlugin(
+      new Plugin({
+        key,
+        state: {
+          init: (_, state) => build(state.doc),
+          apply: (tr, previous) =>
+            tr.docChanged || tr.getMeta(key) ? build(tr.doc) : previous,
+        },
+        props: { decorations: (state) => key.getState(state) },
+      }),
+    );
+    latest.current.onInfo(bodyInfo(ed.state.doc));
+    return () => {
+      ed.destroy();
+      editor.current = undefined;
+      fileInput.removeEventListener("change", choose);
+    };
+  }, [api, ws.id, ws.slug]);
+  useEffect(() => {
+    const ed = editor.current,
+      content = props.session.draft.content;
+    if (!ed || ed.view.composing || content === shown.current) return;
+    shown.current = content;
+    ed.commands.setContent(decode(content, ed.schema), { emitUpdate: false });
+    latest.current.onInfo(bodyInfo(ed.state.doc));
+  }, [props.session.draft.content]);
+  useEffect(() => {
+    const ed = editor.current;
+    if (ed && !ed.view.composing)
+      ed.view.dispatch(ed.state.tr.setMeta(key, true));
+  }, [
+    props.authors,
+    props.session.base,
+    props.comments,
+    props.members,
+    props.agents,
+  ]);
+  const ed = editor.current;
+  return (
+    <div className="relative min-w-0">
+      <div
+        ref={host}
+        className="wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
+      />
+      <input ref={input} type="file" accept="image/*" hidden multiple />
+      {Array.from(portals, ([el, child]) => createPortal(child, el))}
+      {error && (
+        <Callout tone="warning" role="alert">
+          {error}
+        </Callout>
+      )}
+      {trigger && ed && (
+        <div
+          className="absolute z-10 w-40 max-w-full"
+          style={{ left: trigger.left, top: trigger.top }}
+        >
+          {trigger.kind === "comment" ? (
+            <button
+              type="button"
+              className="rounded-control border bg-surface px-2 py-1 text-caption"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                props.onComment(trigger.value);
+                setTrigger(undefined);
+              }}
+            >
+              {t("docSelectionComment")}
+            </button>
+          ) : trigger.kind === "mention" ? (
+            <MentionMenu
+              term={trigger.value}
+              members={props.members}
+              select={(o) => {
+                ed.chain()
+                  .focus()
+                  .insertContentAt({ from: trigger.from, to: trigger.to }, [
+                    {
+                      type: "mention",
+                      attrs: {
+                        href: "mention://" + o.type + "/" + o.id,
+                        label:
+                          (o.type === "doc" ? "" : "@") +
+                          (o.insertLabel ?? o.name),
+                      },
+                    },
+                    { type: "text", text: " " },
+                  ])
+                  .run();
+                setTrigger(undefined);
+              }}
+            />
+          ) : (
+            <BlockMenu
+              editor={ed}
+              {...trigger}
+              term={trigger.value}
+              image={() => input.current?.click()}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

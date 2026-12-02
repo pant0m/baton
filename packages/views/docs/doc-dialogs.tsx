@@ -28,15 +28,13 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
 export function CreateDocDialog({
-  parentId = null,
-  parentTitle,
+  docs,
   projects,
   defaultProjectId = null,
   onCreated,
   onClose,
 }: {
-  parentId?: string | null;
-  parentTitle?: string;
+  docs: readonly DocSummary[];
   projects: readonly ProjectListItem[];
   defaultProjectId?: string | null;
   onCreated: (doc: DocDetail) => void;
@@ -45,6 +43,7 @@ export function CreateDocDialog({
   const api = useApi();
   const workspace = useWorkspace();
   const createDoc = useCreateDocMutation(api, workspace.id);
+  const [parentId,setParentId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState("");
   const [projectId, setProjectId] = useState<string>(defaultProjectId ?? "");
@@ -53,7 +52,7 @@ export function CreateDocDialog({
 
   return (
     <Dialog
-      title={parentId ? t("docCreateSubDialogTitle") : t("docCreateDialogTitle")}
+      title={t("docCreateDialogTitle")}
       size="lg"
       busy={createDoc.isPending}
       onClose={onClose}
@@ -84,11 +83,11 @@ export function CreateDocDialog({
         }}
       >
         <fieldset disabled={createDoc.isPending} className="grid min-w-0 gap-4">
-          {parentTitle && (
-            <p className="rounded-control border border-divider bg-surface-subtle/50 px-3 py-2 text-caption text-muted">
-              {t("docsNewSubDocNamed", { title: parentTitle })}
-            </p>
-          )}
+          {docs.length > 0 && <Field label={t("docMoveParentLabel")}>{control =>
+            <Select {...control} value={parentId ?? ""} onChange={event => setParentId(event.target.value || null)}>
+              <option value="">{t("docMoveRootOption")}</option>
+              {docs.filter(doc => !doc.archivedAt).map(doc => <option value={doc.id} key={doc.id}>{doc.title}</option>)}
+            </Select>}</Field>}
           <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8.5rem]">
             <Field label={t("docTitleLabel")} error={titleError}>
               {(control) => (

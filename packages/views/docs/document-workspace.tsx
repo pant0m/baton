@@ -1,0 +1,389 @@
+import {
+  getDocAncestors,
+  parseDocRevisionConflict,
+  paths,
+  useDeleteDocMutation,
+  useDocComments,
+  useUpdateDocMutation,
+  type DocDetail,
+  type DocSummary,
+  type Member,
+  type Agent,
+} from "@baton/core";
+import { Button, Callout, ConfirmDialog, useCopy } from "@baton/ui";
+import { useEffect, useReducer, useState } from "react";
+import { formatDateTimeShort, t } from "../i18n";
+import { actorLabel } from "../issues/issue-display";
+import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { NavigationLink } from "../platform/navigation";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { DocCommentComposer } from "./doc-comment-composer";
+import { MoveDocDialog } from "./doc-dialogs";
+import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
+import { DocumentConflict, DocumentSession } from "./document-session";
+import { RichBody, type BodyInfo } from "./rich-body";
+
+// A navigation during the debounce or a conflict must not discard a draft.
+const sessions = new Map<string, DocumentSession<DocDetail>>();
+export default function DocumentWorkspace({
+  doc,
+  allDocs,
+  slug,
+  threadId,
+  members,
+  membersTruncated,
+  agents,
+  onDeletedDoc,
+}: {
+  doc: DocDetail;
+  allDocs: readonly DocSummary[];
+  slug: string;
+  threadId: string | null;
+  members: readonly Member[];
+  membersTruncated?: boolean;
+  agents: readonly Agent[];
+  onDeletedDoc: () => void;
+}) {
+  const api = useApi();
+  const ws = useWorkspace();
+  const user = useAuth().me.user;
+  const update = useUpdateDocMutation(api, ws.id);
+  const remove = useDeleteDocMutation(api, ws.id);
+  const comments = useDocComments(api, ws.id, doc.id).data?.comments;
+  const [, render] = useReducer((n) => n + 1, 0);
+  const key = [ws.id, user.id, doc.id].join("/");
+  const [session] = useState(
+    () =>
+      sessions.get(key) ??
+      new DocumentSession(
+        doc,
+        async (base, draft) => {
+          if (!draft.title.trim()) throw new Error(t("docTitleRequired"));
+          try {
+            return await update.mutateAsync({
+              id: doc.id,
+              input: {
+                expectedRevision: base.revision,
+                ...(draft.title !== base.title
+                  ? { title: draft.title.trim() }
+                  : {}),
+                ...(draft.content !== base.content
+                  ? { content: draft.content }
+                  : {}),
+              },
+            });
+          } catch (err) {
+            const conflict = parseDocRevisionConflict(err);
+            if (conflict)
+              throw new DocumentConflict(
+                conflict.currentDoc ??
+                  (await api.getDoc(doc.id, { workspaceId: ws.id })),
+              );
+            throw err;
+          }
+        },
+        render,
+      ),
+  );
+  useEffect(() => {
+    session.subscribe(render);
+    sessions.set(key, session);
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (session.status !== "saved" || session.retained.length)
+        event.preventDefault();
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      session.subscribe(() => {
+        if (session.status === "saved" && !session.retained.length)
+          sessions.delete(key);
+      });
+      if (session.status === "saved" && !session.retained.length)
+        sessions.delete(key);
+    };
+  }, [session, key]);
+  useEffect(() => session.remote(doc), [doc, session]);
+  const [tab, setTab] = useState<DocInspectorTab>(
+    threadId ? "comments" : "outline",
+  );
+  const [thread, setThread] = useState(threadId);
+  useEffect(() => {
+    if (threadId) {
+      setThread(threadId);
+      setTab("comments");
+    }
+  }, [threadId]);
+  const [info, setInfo] = useState<BodyInfo>({ outline: [], text: "" });
+  const [quote, setQuote] = useState<string>();
+  const [menu, setMenu] = useState(false);
+  const [move, setMove] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const authorsKey = "baton.doc.authors." + user.id;
+  const [authors, setAuthors] = useState(
+    () => localStorage.getItem(authorsKey) !== "off",
+  );
+  const { copy, status: copyStatus } = useCopy();
+  const updated = session.base;
+  const name = (d: DocDetail) =>
+    actorLabel(
+      { type: d.updatedByType, id: d.updatedById },
+      members,
+      membersTruncated,
+      agents,
+    );
+  const panel = tab !== "outline" || info.outline.length >= 3;
+  function action(fn: () => void) {
+    setMenu(false);
+    fn();
+  }
+  return (
+    <section className="min-w-0 rounded-panel border border-divider bg-surface px-4 py-3 sm:px-6">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-divider pb-3 text-caption">
+        <nav className="flex min-w-0 items-center gap-2 text-muted">
+          <NavigationLink href={paths.docs(slug)}>
+            {t("navDocs")}
+          </NavigationLink>
+          {getDocAncestors(allDocs, doc.id).map((a) => (
+            <span key={a.id}>
+              ›{" "}
+              <NavigationLink href={paths.doc(slug, a.id)}>
+                {a.title}
+              </NavigationLink>
+            </span>
+          ))}
+          <span className="truncate">› {updated.title}</span>
+        </nav>
+        <div className="relative flex items-center gap-2">
+          <span role="status" className="text-muted">
+            {t(
+              session.status === "saved"
+                ? "docSaved"
+                : session.status === "saving"
+                  ? "docSaving"
+                  : "docUnsaved",
+            )}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setTab(tab === "comments" ? "outline" : "comments")}
+          >
+            {t("docTabComments")}{" "}
+            {comments?.filter((c) => !c.parentId && !c.resolvedAt).length ?? 0}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t("docMore")}
+            aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
+          >
+            ⋯
+          </Button>
+          {menu && (
+            <div
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setMenu(false);
+              }}
+              className="absolute right-0 top-full z-20 grid min-w-36 rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+            >
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void copy(
+                    new URL(
+                      paths.doc(slug, doc.id),
+                      location.protocol.startsWith("http")
+                        ? location.origin
+                        : api.baseUrl,
+                    ).href,
+                  )
+                }
+              >
+                {t(copyStatus === "copied" ? "docCopied" : "docCopyLink")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => action(() => setTab("history"))}
+              >
+                {t("docTabHistory")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => action(() => setMove(true))}
+              >
+                {t("docMoveAction")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  action(() =>
+                    update.mutate({
+                      id: doc.id,
+                      input: {
+                        expectedRevision: updated.revision,
+                        archived: !updated.archivedAt,
+                      },
+                    }),
+                  )
+                }
+              >
+                {t(
+                  updated.archivedAt ? "docRestoreAction" : "docArchiveAction",
+                )}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => action(() => setDeleting(true))}
+              >
+                {t("docDeleteAction")}
+              </Button>
+              <label className="flex items-center gap-2 border-t border-divider p-2">
+                <input
+                  type="checkbox"
+                  checked={authors}
+                  onChange={(e) => {
+                    setAuthors(e.target.checked);
+                    localStorage.setItem(
+                      authorsKey,
+                      e.target.checked ? "on" : "off",
+                    );
+                  }}
+                />
+                {t("docShowAuthors")}
+              </label>
+            </div>
+          )}
+        </div>
+      </header>
+      <div
+        className={panel ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]" : ""}
+      >
+        <main className="min-w-0 py-5 pl-8">
+          {session.status === "conflict" && session.latest && (
+            <Callout tone="warning" role="alert">
+              <strong>
+                {t("docConflictAuthor", { actor: name(session.latest) })}
+              </strong>
+              <p>{t("docConflictBody")}</p>
+              <Button size="sm" onClick={() => session.loadLatest()}>
+                {t("docConflictReloadLatest")}
+              </Button>
+            </Callout>
+          )}
+          {session.retained.map((draft, i) => (
+            <details open key={i}>
+              <summary>
+                {t("docConflictRetainedDraft", { revision: draft.revision })}
+              </summary>
+              <p>{draft.title}</p>
+              <pre className="max-h-52 overflow-auto whitespace-pre-wrap">
+                {draft.content}
+              </pre>
+            </details>
+          ))}
+          {session.status === "error" && (
+            <Callout role="alert" tone="warning">
+              {errorMessage(session.error)}{" "}
+              <Button size="sm" onClick={() => void session.flush()}>
+                {t("retry")}
+              </Button>
+            </Callout>
+          )}
+          {update.isError && session.status === "saved" && (
+            <Callout role="alert" tone="warning">
+              {errorMessage(update.error)}
+            </Callout>
+          )}
+          <input
+            aria-label={t("docTitleLabel")}
+            className="w-full bg-transparent text-title font-semibold tracking-tight outline-none"
+            value={session.draft.title}
+            onCompositionStart={() => session.compose(true)}
+            onCompositionEnd={() => session.compose(false)}
+            onChange={(e) => session.edit({ title: e.target.value })}
+          />
+          <button
+            type="button"
+            className="mt-1 mb-6 cursor-pointer text-caption text-muted"
+            onClick={() => setTab(tab === "history" ? "outline" : "history")}
+          >
+            {t("docUpdatedMeta", {
+              actor: name(updated),
+              time: formatDateTimeShort(updated.updatedAt),
+            })}
+          </button>
+          <RichBody
+            session={session}
+            authors={authors}
+            members={members}
+            agents={agents}
+            userId={user.id}
+            comments={comments}
+            onInfo={setInfo}
+            onComment={setQuote}
+            onThread={(id) => {
+              setThread(id);
+              setTab("comments");
+            }}
+          />
+          {quote !== undefined && (
+            <DocCommentComposer
+              doc={{ ...updated, content: info.text }}
+              members={members}
+              initialQuote={quote}
+              onSubmitted={() => {
+                setQuote(undefined);
+                setTab("comments");
+              }}
+              onClose={() => setQuote(undefined)}
+            />
+          )}
+        </main>
+        {panel && (
+          <div className={tab === "outline" ? "hidden xl:block" : "min-w-0"}>
+            <DocInspectorPane
+              doc={updated}
+              activeContent={info.text}
+              outline={info.outline}
+              slug={slug}
+              members={members}
+              membersTruncated={membersTruncated}
+              agents={agents}
+              threadId={thread}
+              activeTab={tab}
+              onComment={() => setQuote("")}
+            />
+          </div>
+        )}
+      </div>
+      {move && (
+        <MoveDocDialog
+          doc={updated}
+          allDocs={allDocs}
+          onClose={() => setMove(false)}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={t("docDeleteConfirmTitle")}
+          cancelLabel={t("cancel")}
+          pending={remove.isPending}
+          error={remove.isError ? errorMessage(remove.error) : undefined}
+          onClose={() => setDeleting(false)}
+          onConfirm={() => remove.mutate(doc.id, { onSuccess: onDeletedDoc })}
+        >
+          {t("docDeleteConfirmBody", { title: updated.title })}
+        </ConfirmDialog>
+      )}
+    </section>
+  );
+}

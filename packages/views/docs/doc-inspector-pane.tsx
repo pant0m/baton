@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  extractDocOutline,
   isCommentAnchorDetached,
   paths,
   useDeleteDocCommentMutation,
@@ -15,7 +14,7 @@ import {
   type Member,
 } from "@baton/core";
 import { Badge, Button, Callout } from "@baton/ui";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -48,7 +47,7 @@ export function DocInspectorPane({
   membersTruncated,
   agents,
   activeTab, threadId,
-  onChangeTab,
+  outline, onComment,
   onAdoptedDoc,
 }: {
   doc: DocDetail;
@@ -59,12 +58,12 @@ export function DocInspectorPane({
   agents?: readonly Agent[];
   activeTab: DocInspectorTab;
   threadId?: string | null;
-  onChangeTab: (tab: DocInspectorTab) => void;
+  outline: readonly {slug:string; line:number; text:string; level:number}[];
+  onComment: () => void;
   onAdoptedDoc?: (updated: DocDetail) => void;
 }) {
   const api = useApi();
   const workspace = useWorkspace();
-  const tabsetId = useId();
 
   const commentsQuery = useDocComments(api, workspace.id, doc.id);
   const revisionsQuery = useDocRevisions(api, workspace.id, doc.id);
@@ -75,7 +74,6 @@ export function DocInspectorPane({
   const [replyTo, setReplyTo] = useState<string>();
   const [previewRevision, setPreviewRevision] = useState<DocRevision>();
 
-  const outline = useMemo(() => extractDocOutline(activeContent), [activeContent]);
   const comments = commentsQuery.data?.comments ?? [];
   useEffect(() => {
     if (threadId && activeTab === "comments" && commentsQuery.isSuccess) {
@@ -103,53 +101,13 @@ export function DocInspectorPane({
     );
   }
 
-  const tabs: readonly { key: DocInspectorTab; label: string; count?: number }[] = [
-    { key: "outline", label: t("docTabOutline"), count: outline.length || undefined },
-    { key: "comments", label: t("docTabComments"), count: comments.length || undefined },
-    { key: "history", label: t("docTabHistory"), count: revisions.length || undefined },
-  ];
-
   return (
     <aside
       aria-label={t("docInspectorLabel")}
       className="flex min-w-0 flex-col gap-3 rounded-panel border border-divider/80 bg-surface p-3.5 shadow-(--shadow-card)"
     >
-      <div
-        role="tablist"
-        aria-label={t("docInspectorLabel")}
-        className="grid grid-cols-3 gap-1 rounded-control bg-surface-subtle p-1"
-      >
-        {tabs.map((tab) => {
-          const selected = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              id={`${tabsetId}-tab-${tab.key}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls={`${tabsetId}-panel-${tab.key}`}
-              onClick={() => onChangeTab(tab.key)}
-              className={`inline-flex min-h-7 cursor-pointer items-center justify-center gap-1 rounded-control px-2 py-1 text-caption font-medium transition-colors ${
-                selected ? "bg-surface text-ink shadow-[0_1px_2px_rgb(24_24_27/0.06)]" : "text-muted hover:text-ink"
-              }`}
-            >
-              <span className="truncate">{tab.label}</span>
-              {tab.count !== undefined && (
-                <span className="rounded-full bg-surface-subtle px-1.5 py-0.2 font-mono text-[10.5px] tabular-nums text-muted">
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
       {activeTab === "outline" && (
         <div
-          id={`${tabsetId}-panel-outline`}
-          role="tabpanel"
-          aria-labelledby={`${tabsetId}-tab-outline`}
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {outline.length > 0 ? (
@@ -179,11 +137,9 @@ export function DocInspectorPane({
 
       {activeTab === "comments" && (
         <div
-          id={`${tabsetId}-panel-comments`}
-          role="tabpanel"
-          aria-labelledby={`${tabsetId}-tab-comments`}
           className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto"
         >
+          <Button variant="ghost" size="sm" onClick={onComment}>{t("docAddCommentAction")}</Button>
           <LoadFeedback queries={[commentsQuery]} />
           {(updateComment.isError || deleteComment.isError) && (
             <Callout tone="warning" role="alert">
@@ -198,7 +154,7 @@ export function DocInspectorPane({
                 return <li key={String(closed)}><h3 className="mb-2 font-medium">{t(closed ? "docThreadClosed" : "docThreadOpen")}</h3>
                 <ul className="grid gap-2">{roots.map(root => <li key={root.id} id={`thread-${root.id}`}>
                 <ul className="grid gap-1">{[root, ...comments.filter(c => c.parentId === root.id)].map((comment) => {
-                const detached = isCommentAnchorDetached(doc.content, comment.anchorQuote);
+                const detached = isCommentAnchorDetached(activeContent, comment.anchorQuote);
                 const resolved = comment.resolvedAt !== null;
                 const author = actorLabel(
                   { type: comment.authorType, id: comment.authorId },
@@ -292,9 +248,6 @@ export function DocInspectorPane({
 
       {activeTab === "history" && (
         <div
-          id={`${tabsetId}-panel-history`}
-          role="tabpanel"
-          aria-labelledby={`${tabsetId}-tab-history`}
           className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto"
         >
           <LoadFeedback queries={[revisionsQuery]} />

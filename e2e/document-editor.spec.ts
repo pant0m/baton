@@ -1,0 +1,195 @@
+import { expect, test, type Page } from "@playwright/test";
+import { t } from "../packages/views/i18n";
+import { workspace, write } from "./support/work";
+
+async function openDoc(page: Page, content: string) {
+  const ws = await workspace(page);
+  const response = await write(page, "POST", "/api/docs", ws.id, {
+    title: "Editor checks",
+    content,
+  });
+  expect(response.status()).toBe(201);
+  const doc = (await response.json()) as { id: string };
+  const path = "/" + ws.slug + "/docs/" + doc.id;
+  const start = performance.now();
+  await page.goto(path);
+  const body = page.getByRole("textbox", { name: t("docContentLabel") });
+  await expect(body).toBeVisible();
+  return { ws, doc, body, path, opened: performance.now() - start };
+}
+
+test("large rich document opens, accepts typing and refreshes a clean body", async ({
+  page,
+}) => {
+  const chunk =
+    "| Name | Value |\n|---|---|\n| **item** | 123 |\n\n```ts\n" +
+    "const value = 1234567890;\n".repeat(52) +
+    "```\n\n";
+  const content =
+    "First paragraph\n\n" +
+    chunk.repeat(Math.ceil(200_000 / chunk.length)) +
+    "Last paragraph";
+  const { ws, doc, body, opened } = await openDoc(page, content);
+  await body.getByText("First paragraph", { exact: true }).click();
+  await page.keyboard.press("Home");
+  const start = performance.now();
+  await page.keyboard.insertText("Typed ");
+  await expect(
+    body.getByText("Typed First paragraph", { exact: true }),
+  ).toBeVisible();
+  const typed = performance.now() - start;
+  console.log(
+    `document performance: ${Buffer.byteLength(content)} bytes, open ${opened.toFixed(0)} ms, input ${typed.toFixed(0)} ms`,
+  );
+  expect(opened).toBeLessThan(5000);
+  expect(typed).toBeLessThan(500);
+  await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+  const changed = await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
+    expected_revision: 2,
+    content: "Remote update",
+  });
+  expect(changed.ok()).toBe(true);
+  await expect(body).toHaveText("Remote update");
+});
+
+test("Chromium composition defers autosave and concurrent refresh", async ({
+  page,
+}) => {
+  const { ws, doc, body } = await openDoc(page, "first\n\nsecond");
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && r.url().endsWith("/api/docs/" + doc.id))
+      writes.push(r.postData() ?? "");
+  });
+  await body.getByText("first").click();
+  await page.keyboard.press("End");
+  const ime = await page.context().newCDPSession(page);
+  await ime.send("Input.imeSetComposition", {
+    text: "输入",
+    selectionStart: 2,
+    selectionEnd: 2,
+  });
+  const concurrent = await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
+    expected_revision: 1,
+    content: "first\n\nremote",
+  });
+  expect(concurrent.ok()).toBe(true);
+  await page.waitForTimeout(1650);
+  expect(writes).toHaveLength(0);
+  await expect(body).toContainText("second");
+  await ime.send("Input.insertText", { text: "输入" });
+  await expect(body).toHaveText("first输入remote");
+  await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+});
+
+test("rich previews, workspace chips, image paste and drop survive save and reload", async ({
+  page,
+}) => {
+  const { doc, ws, body, path } = await openDoc(
+    page,
+    "```mermaid\ngraph TD\nA-->B\n```\n\n```html\n<html><body><h1>Preview</h1></body></html>\n```\n\nLast",
+  );
+  await expect(body.locator("iframe[sandbox]")).toBeVisible();
+  await expect(body.locator("svg").first()).toBeVisible();
+  await body.getByText("Last", { exact: true }).click();
+  await page.keyboard.press("End");
+  const issueResponse = await write(page, "POST", "/api/issues", ws.id, {
+    title: "Chip target",
+  });
+  expect(issueResponse.ok()).toBe(true);
+  const issue = (await issueResponse.json()) as { id: string };
+  for (const [kind, url] of [
+    ["doc", path],
+    ["issue", "/" + ws.slug + "/issues/" + issue.id],
+  ]) {
+    await body.evaluate((el, path) => {
+      const clipboard = new DataTransfer();
+      clipboard.setData("text/plain", new URL(path!, location.origin).href);
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: clipboard,
+        }),
+      );
+    }, url);
+    await expect(
+      body.locator('[data-mention-kind="' + kind + '"]'),
+    ).toBeVisible();
+  }
+  for (const [i, action] of ["paste", "drop"].entries()) {
+    await body.evaluate((el, action) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII=",
+        ),
+        (c) => c.charCodeAt(0),
+      );
+      data.items.add(new File([bytes], "pixel.png", { type: "image/png" }));
+      const rect = el.getBoundingClientRect();
+      const event =
+        action === "paste"
+          ? new ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              clipboardData: data,
+            })
+          : new DragEvent("drop", {
+              bubbles: true,
+              cancelable: true,
+              dataTransfer: data,
+              clientX: rect.left + 8,
+              clientY: rect.top + 5,
+            });
+      el.dispatchEvent(event);
+    }, action);
+    await expect(body.locator('img[src*="/api/attachments/"]')).toHaveCount(
+      i + 1,
+    );
+  }
+  await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(body.locator('img[src*="/api/attachments/"]')).toHaveCount(2);
+  const detail = await page.request.get("/api/docs/" + doc.id, {
+    headers: { "X-Workspace-ID": ws.id },
+  });
+  expect((await detail.json()).content).toContain(
+    "mention://issue/" + issue.id,
+  );
+});
+
+test("selection comments highlight rich text and detach after deletion", async ({
+  page,
+}) => {
+  const { body } = await openDoc(page, "First **bold** text\n\nLast");
+  await body.getByText("bold", { exact: true }).dblclick();
+  await page
+    .getByRole("button", { name: t("docSelectionComment"), exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: t("docCommentPopoverTitle"),
+  });
+  await expect(dialog.getByLabel(t("docCommentQuoteLabel"))).toHaveValue(
+    "bold",
+  );
+  await dialog.getByLabel(t("docCommentBodyLabel")).fill("Discuss wording");
+  await dialog.getByRole("button", { name: t("docCommentSubmit") }).click();
+  await expect(dialog).toBeHidden();
+  const mark = body.locator("[data-thread]");
+  await expect(mark).toHaveText("bold");
+  await page
+    .getByRole("button", { name: new RegExp(t("docTabComments")) })
+    .click();
+  await mark.click();
+  await expect(
+    page.getByText("Discuss wording", { exact: true }),
+  ).toBeVisible();
+  await mark.dblclick();
+  await page.keyboard.press("Backspace");
+  await expect(mark).toHaveCount(0);
+  await expect(
+    page.getByText(t("docCommentDetached"), { exact: true }),
+  ).toBeVisible();
+});

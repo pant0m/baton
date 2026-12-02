@@ -1,0 +1,141 @@
+import { authorColor, encodeBlock } from "@baton/editor";
+import {
+  createDocHeadingSlugger,
+  type DocDetail,
+  type DocComment,
+} from "@baton/core";
+import type { Node } from "@tiptap/pm/model";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+
+export type Author = NonNullable<DocDetail["block_authors"]>[number];
+export type BodyInfo = {
+  outline: { text: string; level: number; line: number; slug: string }[];
+  text: string;
+};
+export function bodyInfo(doc: Node): BodyInfo {
+  const outline: BodyInfo["outline"] = [];
+  const slug = createDocHeadingSlugger();
+  doc.descendants((node, pos) => {
+    if (node.type.name === "heading")
+      outline.push({
+        text: node.textContent,
+        slug: slug(node.textContent),
+        line: pos,
+        level: node.attrs.level,
+      });
+  });
+  return {
+    outline,
+    text: doc.textBetween(
+      0,
+      doc.content.size,
+      "\n\n",
+      (n) => n.attrs.label ?? n.attrs.alt ?? "",
+    ),
+  };
+}
+
+export function blockAuthors(
+  doc: Node,
+  original: readonly string[],
+  authors: readonly Author[],
+  local: Author,
+) {
+  if (!authors.length || authors.length !== original.length) return [];
+  const bySource = new Map<string, Author[]>();
+  original.forEach((block, index) => {
+    const key = block.replace(/[\r\n]+$/, "");
+    if (!bySource.has(key)) bySource.set(key, []);
+    bySource.get(key)!.push(authors[index]!);
+  });
+  const result = doc.content.content.map(
+    (node) =>
+      bySource.get(encodeBlock(node).replace(/[\r\n]+$/, ""))?.shift() ?? local,
+  );
+  return new Set(result.map((a) => a.type + "/" + a.id)).size < 2 ? [] : result;
+}
+
+export function decorations(
+  doc: Node,
+  authors: readonly Author[],
+  comments: readonly DocComment[],
+  avatar: (a: Author, pos: number) => Decoration,
+  tooltip: (a: Author) => string,
+) {
+  const items: Decoration[] = [];
+  doc.forEach((node, pos, index) => {
+    const a = authors[index];
+    if (!a) return;
+    items.push(
+      Decoration.node(pos, pos + node.nodeSize, {
+        "data-author-id": a.id,
+        title: tooltip(a),
+        style: `border-left:2px solid ${authorColor(a.id)};padding-left:.65rem`,
+      }),
+    );
+    if (a.id !== authors[index - 1]?.id || a.type !== authors[index - 1]?.type)
+      items.push(avatar(a, pos));
+  });
+  const slug = createDocHeadingSlugger();
+  doc.descendants((node, pos) => {
+    if (node.type.name === "heading")
+      items.push(
+        Decoration.node(pos, pos + node.nodeSize, {
+          id: "doc-heading-" + slug(node.textContent),
+        }),
+      );
+  });
+  if (comments.some((c) => !c.parentId && c.anchorQuote)) {
+    let text = "";
+    const positions: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.isTextblock && text) {
+        text += "\n\n";
+        positions.push(-1, -1);
+      }
+      if (node.isText) {
+        text += node.text;
+        for (let i = 0; i < node.nodeSize; i++) positions.push(pos + i);
+      }
+    });
+    for (const c of comments) {
+      if (c.parentId || !c.anchorQuote) continue;
+      let best = -1,
+        score = -1;
+      for (
+        let i = text.indexOf(c.anchorQuote);
+        i >= 0;
+        i = text.indexOf(c.anchorQuote, i + 1)
+      ) {
+        let weight = 0;
+        for (
+          let j = 1;
+          j <= c.anchorPrefix.length && text[i - j] === c.anchorPrefix.at(-j);
+          j++
+        )
+          weight++;
+        for (
+          let j = 0;
+          j < c.anchorSuffix.length &&
+          text[i + c.anchorQuote.length + j] === c.anchorSuffix[j];
+          j++
+        )
+          weight++;
+        if (weight > score) {
+          score = weight;
+          best = i;
+        }
+      }
+      const from = positions[best],
+        last = positions[best + c.anchorQuote.length - 1];
+      if (from !== undefined && from >= 0 && last !== undefined && last >= from)
+        items.push(
+          Decoration.inline(from, last + 1, {
+            class: "bg-warning-surface underline decoration-dotted",
+            "data-thread": c.id,
+          }),
+        );
+    }
+  }
+  return DecorationSet.create(doc, items);
+}

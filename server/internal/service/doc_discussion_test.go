@@ -212,3 +212,29 @@ func TestDocCarrierRechecksTriggerVisibilityAtClaim(t *testing.T) {
 		t.Fatal(comments, err)
 	}
 }
+
+func TestDocumentBodyMentionsCreateNoInboxItemOrRun(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	docs := service.NewDocService(f.pool, f.q, chats, inbox, statusClock)
+	member := createWorkspaceUser(t, f.q, "body-link@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, service.RoleMember)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "References"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("[Agent](mention://agent/%s) [Member](mention://member/%s) [Doc](mention://doc/%s)", f.agent, member, d.ID)
+	if _, err := docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 1, Content: &body}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := inbox.List(ctx, f.ws, member, "inbox", 20)
+	if err != nil || len(items.Items) != 0 {
+		t.Fatal(items, err)
+	}
+	var runs int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id = $1 AND agent_id = $2", f.ws, f.agent).Scan(&runs); err != nil || runs != 0 {
+		t.Fatal(runs, err)
+	}
+}

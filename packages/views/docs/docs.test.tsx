@@ -1,8 +1,10 @@
 import { paths } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { decode, encode } from "@baton/editor";
+import type { Editor } from "@tiptap/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
 import { t } from "../i18n";
-import { mountIssues, project } from "../issues/issue-test-support";
+import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
@@ -95,14 +97,14 @@ test("app shell exposes Docs navigation, G then D chord shortcut, keyboard help 
   expect(navigation.push).toHaveBeenLastCalledWith(paths.docs(workspace.slug));
 });
 
-test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agent comment receipt, detached quote badge, 409 conflict draft preservation, and rollback", async () => {
+test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent comment receipt, detached quote badge, 409 conflict draft preservation, and rollback", async () => {
   const rootDoc = makeDocSummary("doc-root", "System Architecture", { revision: 2 });
   const childDoc = makeDocSummary("doc-child", "Realtime Protocol", { parent_id: "doc-root", revision: 1 });
   const peerDoc = makeDocSummary("doc-peer", "Release Playbook", { revision: 1 });
 
   let currentRootDetail = {
     ...rootDoc,
-    content: "# Architecture Overview\n\nTyped contracts govern all layers.\n\n## Realtime Sync\n\nEvents invalidate scoped keys.",
+    content: "# Architecture Overview\n\nTyped contracts govern all layers.\n\n## Realtime Sync\n\nEvents invalidate scoped keys.\n\n### Contracts",
   };
 
   let comments: Array<{
@@ -286,6 +288,10 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
   fireEvent.click(within(inspector).getByRole("button", { name: /Realtime Sync/u }));
   expect(scrollSpy).toHaveBeenCalledTimes(1);
 
+  expect(writes.filter(w => w.method === "PATCH")).toHaveLength(0);
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.getByLabelText(t("docContentLabel")).getAttribute("contenteditable")).toBe("true");
+  fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
   // Move dialog prevents selecting self (doc-root) or descendant (doc-child), allowing peer (doc-peer)
   fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
   const moveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
@@ -295,6 +301,7 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
   fireEvent.click(within(moveDialog).getByRole("button", { name: t("cancel") }));
 
   // Inline comment popover with anchor quote + @Agent wake -> creates comment and switches to Comments tab
+  fireEvent.click(screen.getByRole("button", {name:new RegExp(t("docTabComments"))}));
   fireEvent.click(screen.getByRole("button", { name: t("docAddCommentAction") }));
   const popover = await screen.findByRole("dialog", { name: t("docCommentPopoverTitle") });
   fireEvent.change(within(popover).getByLabelText(t("docCommentQuoteLabel")), {
@@ -313,8 +320,8 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
       body: {
         body: `Expand examples [@${activeAgent.name}](mention://agent/${activeAgent.id})`,
         anchor_quote: "Typed contracts govern all layers.",
-        anchor_prefix: "# Architecture Overview\n\n",
-        anchor_suffix: "\n\n## Realtime Sync\n\nEvents invalidate sc",
+        anchor_prefix: "Architecture Overview\n\n",
+        anchor_suffix: "\n\nRealtime Sync\n\nEvents invalidate scope",
       },
     }),
   );
@@ -328,55 +335,21 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
   fireEvent.click(within(inspector).getAllByRole("button", { name: t("docCommentResolveAction") })[0]!);
   expect(await within(inspector).findByText(t("docCommentResolved"))).toBeTruthy();
 
-  // Edit mode + 409 revision_conflict preserves unsaved user draft and allows reconciliation with the latest version
-  fireEvent.click(screen.getByRole("button", { name: t("docEditAction") }));
-  fill(t("docContentLabel"), "# Architecture Overview\n\nMy unsaved user draft text.");
-  fill(t("docSummaryLabel"), "Draft update");
-  fireEvent.click(screen.getByRole("button", { name: t("docSaveRevision", { from: 2, to: 3 }) }));
-
-  expect(await screen.findByText(t("docConflictTitle", { revision: 3 }))).toBeTruthy();
-  // User's unsaved draft is preserved in the textarea!
-  expect((screen.getByLabelText(t("docContentLabel")) as HTMLTextAreaElement).value).toBe(
-    "# Architecture Overview\n\nMy unsaved user draft text.",
-  );
-
-  // Inspect latest server version without losing draft
-  fireEvent.click(screen.getByRole("button", { name: t("docConflictInspectLatest") }));
-  expect(await screen.findByText(/Concurrent server v3 text/u)).toBeTruthy();
-  expect((screen.getByLabelText(t("docContentLabel")) as HTMLTextAreaElement).value).toBe(
-    "# Architecture Overview\n\nMy unsaved user draft text.",
-  );
-
-  // Reconcile against v3. Loading it preserves the local text for copying.
-  fireEvent.click(screen.getByRole("button", { name: t("docConflictReloadLatest") }));
-  await waitFor(() => expect((screen.getByLabelText(t("docContentLabel")) as HTMLTextAreaElement).value).toContain("Concurrent server v3 text."));
-  expect(screen.getByText(/My unsaved user draft text\./u, { selector: "pre" })).toBeTruthy();
-  const reconciled = "# Architecture Overview\n\nConcurrent server v3 text. My unsaved user draft text.";
-  fill(t("docContentLabel"), reconciled);
-  fireEvent.click(screen.getByRole("button", { name: t("docSaveRevision", { from: 3, to: 4 }) }));
-  await waitFor(() =>
-    expect(writes.at(-1)).toEqual({
-      path: "/api/docs/doc-root",
-      method: "PATCH",
-      body: {
-        expected_revision: 3,
-        title: "System Architecture",
-        project_id: project.id,
-        content: reconciled,
-        summary: "Draft update",
-      },
-    }),
-  );
-
-  // History tab preview diff modal + 1-click rollback to v1
-  fireEvent.click(within(inspector).getByRole("tab", { name: new RegExp(t("docTabHistory"), "u") }));
+  fill(t("docTitleLabel"), "My unsaved title");
+  expect(await screen.findByText(t("docConflictBody"), {}, {timeout:3500})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name:t("docConflictReloadLatest")}));
+  expect(await screen.findByText("My unsaved title")).toBeTruthy();
+  fill(t("docTitleLabel"), "Recovered title");
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title"}), {timeout:3500});
+  fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
+  fireEvent.click(screen.getByRole("button", {name:t("docTabHistory")}));
   expect(await within(inspector).findByText("Initial commit")).toBeTruthy();
   fireEvent.click(within(inspector).getAllByRole("button", { name: t("docHistoryPreviewAction") })[1]!);
   const previewDialog = await screen.findByRole("dialog", {
     name: t("docHistoryPreviewDialogTitle", { revision: 1 }),
   });
   expect(within(previewDialog).getByText("- Initial version.")).toBeTruthy();
-  expect(within(previewDialog).getByText("+ Concurrent server v3 text. My unsaved user draft text.")).toBeTruthy();
+  expect(within(previewDialog).getByText("+ Concurrent server v3 text.")).toBeTruthy();
   fireEvent.click(
     within(previewDialog).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) }),
   );
@@ -407,4 +380,68 @@ test("document chips resolve pasted workspace links and hide inaccessible titles
   expect(await screen.findByText(t("docRefHidden"))).toBeTruthy();
   expect(await screen.findByText(t("docRefDeleted"))).toBeTruthy();
   expect(screen.queryByText("Hidden title")).toBeNull();
+});
+
+function mountRich(id:string, content:string, authorIds:string[] = []) {
+  const summary=makeDocSummary(id,"Rich document");
+  let current={...summary,content,block_authors:authorIds.map(id => ({id,type:id === "alice" ? "member":"agent",updated_at:timestamp}))};
+  return mountIssues(<DocsPage selectedDocId={id}/>,{
+    issues:[issue(1)],
+    respond:(url,method,body) => {
+      if(url.pathname==="/api/docs") return Response.json({docs:[current]});
+      if(url.pathname==="/api/agents") return Response.json({agents:[activeAgent]});
+      if(url.pathname==="/api/squads") return Response.json({squads:[{id:"squad",name:"Crew",mode:"leader_dispatch",created_by:"alice",workspace_id:workspace.id,leader_agent_id:activeAgent.id,created_at:timestamp,updated_at:timestamp}]});
+      if(url.pathname.endsWith("/comments")) return Response.json({comments:[]});
+      if(url.pathname.endsWith("/revisions")) return Response.json({revisions:[]});
+      if(url.pathname === "/api/docs/"+id) {
+        if(method==="PATCH") current={...current,...body as {content?:string},revision:current.revision+1};
+        if(method==="DELETE") return Response.json({deleted:true});
+        return Response.json(current);
+      }
+      return undefined;
+    }
+  });
+}
+
+test("author avatars follow block runs and preserve the member preference",async () => {
+  const source="first\n\nsecond\n\nagent\n\nlast";
+  const mount=mountRich("margin",source,["alice","alice",activeAgent.id,"alice"]);
+  const el=await screen.findByLabelText(t("docContentLabel"));
+  await waitFor(() => expect(el.querySelectorAll("[data-author-avatar]")).toHaveLength(3));
+  expect(el.querySelector("[data-author-id=alice]")?.getAttribute("title")).toContain("Alice");
+  expect(el.querySelector("[data-author-avatar=active-agent]")?.getAttribute("title")).toContain("Dispatch Bot");
+  const ed=(el as HTMLElement & {editor:Editor}).editor;
+  act(() => {ed.commands.setContent(decode("agent\n\nnew\n\nfirst",ed.schema));});
+  expect(Array.from(el.querySelectorAll("[data-author-id]"),n=>n.getAttribute("data-author-id"))).toEqual([activeAgent.id,"alice","alice"]);
+  fireEvent.click(screen.getByRole("button",{name:t("docMore")}));
+  fireEvent.click(screen.getByLabelText(t("docShowAuthors")));
+  expect(el.querySelector("[data-author-avatar]")).toBeNull();
+  mount.unmount();
+  mountRich("margin-2",source,["alice","alice",activeAgent.id,"alice"]);
+  const next=await screen.findByLabelText(t("docContentLabel"));
+  expect(next.querySelector("[data-author-avatar]")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:t("docMore")}));
+  fireEvent.click(screen.getByLabelText(t("docShowAuthors")));
+  await waitFor(() => expect(next.querySelectorAll("[data-author-avatar]")).toHaveLength(3));
+});
+
+test("slash commands insert rich blocks and the body menu inserts seven kinds of mention",async () => {
+  mountRich("commands","start");
+  const el=await screen.findByLabelText(t("docContentLabel"));
+  const ed=(el as HTMLElement & {editor:Editor}).editor;
+  function typeTrigger(value:string) {
+    act(() => {ed.commands.setContent(decode("",ed.schema));ed.view.focus();ed.commands.insertContent(value);});
+  }
+  const blocks=[["docBlockHeading","heading"],["docBlockBullet","bulletList"],["docBlockOrdered","orderedList"],["docBlockTasks","taskList"],["docBlockQuote","blockquote"],["docBlockCode","codeBlock"],["docBlockTable","table"],["docBlockRule","horizontalRule"],["docBlockParagraph","paragraph"]] as const;
+  for(const [label,type] of blocks) {
+    typeTrigger("/");
+    fireEvent.click(await screen.findByRole("option",{name:t(label)}));
+    expect(ed.state.doc.firstChild?.type.name).toBe(type);
+  }
+  for(const [label,kind] of [["doc","doc"],["Alice","member"],["Dispatch Bot","agent"],["Crew","squad"],["Task 1","issue"],["Atlas","project"],["custom","workflow"]]) {
+    typeTrigger("@");
+    const option=await within(await screen.findByRole("listbox",{name:t("mentionActors")})).findByRole("option",{name:new RegExp(label==="doc" ? "Rich document" : label!)});
+    fireEvent.click(option);
+    expect(encode(ed.state.doc)).toContain("mention://"+kind+"/");
+  }
 });

@@ -3,7 +3,9 @@ import { merge } from "@baton/editor";
 type Draft = { title: string; content: string };
 type Revision = Draft & { revision: number };
 export class DocumentConflict<T extends Revision> extends Error {
-  constructor(readonly latest: T) { super(); }
+  constructor(readonly latest: T) {
+    super();
+  }
 }
 export class DocumentSession<T extends Revision> {
   base: T;
@@ -18,15 +20,28 @@ export class DocumentSession<T extends Revision> {
   private timer?: ReturnType<typeof setTimeout>;
   private lastEdit = 0;
 
-  constructor(initial: T, private save: (base:T,draft:Draft) => Promise<T>, private changed: () => void) {
+  constructor(
+    initial: T,
+    private save: (base: T, draft: Draft) => Promise<T>,
+    private changed: () => void,
+  ) {
     this.base = initial;
     this.draft = initial;
   }
-  private get dirty() { return this.base.title !== this.draft.title || this.base.content !== this.draft.content; }
+  subscribe(listener: () => void) {
+    this.changed = listener;
+  }
+  private get dirty() {
+    return (
+      this.base.title !== this.draft.title ||
+      this.base.content !== this.draft.content
+    );
+  }
   edit(change: Partial<Draft>) {
-    this.draft = {...this.draft,...change};
+    this.draft = { ...this.draft, ...change };
     this.lastEdit = Date.now();
-    if (this.status !== "conflict") this.status = this.dirty || this.pending ? "saving" : "saved";
+    if (this.status !== "conflict")
+      this.status = this.dirty || this.pending ? "saving" : "saved";
     this.schedule();
     this.changed();
   }
@@ -40,21 +55,32 @@ export class DocumentSession<T extends Revision> {
     }
     this.schedule();
   }
-  remote(doc:T) {
-    if (doc.revision <= this.base.revision || (this.latest && doc.revision < this.latest.revision)) return;
+  remote(doc: T) {
+    if (
+      doc.revision <= this.base.revision ||
+      (this.latest && doc.revision < this.latest.revision)
+    )
+      return;
     this.latest = doc;
     this.adoptClean();
   }
   private adoptClean() {
-    if (this.latest && !this.dirty && !this.pending && !this.composing && this.status !== "conflict") {
-      if (this.latest.revision > this.base.revision) this.base = this.draft = this.latest;
+    if (
+      this.latest &&
+      !this.dirty &&
+      !this.pending &&
+      !this.composing &&
+      this.status !== "conflict"
+    ) {
+      if (this.latest.revision > this.base.revision)
+        this.base = this.draft = this.latest;
       this.latest = undefined;
       this.changed();
     }
   }
   loadLatest() {
     if (!this.latest || this.composing) return;
-    this.retained.push({...this.draft,revision:this.base.revision});
+    this.retained.push({ ...this.draft, revision: this.base.revision });
     this.base = this.draft = this.latest;
     this.latest = undefined;
     this.status = "saved";
@@ -62,23 +88,46 @@ export class DocumentSession<T extends Revision> {
   }
   private schedule() {
     clearTimeout(this.timer);
-    if (this.status === "saving" && this.dirty && !this.pending && !this.composing) {
-      this.timer = setTimeout(() => void this.flush(), Math.max(0, this.lastEdit + 1500 - Date.now()));
+    if (
+      this.status === "saving" &&
+      this.dirty &&
+      !this.pending &&
+      !this.composing
+    ) {
+      this.timer = setTimeout(
+        () => void this.flush(),
+        Math.max(0, this.lastEdit + 1500 - Date.now()),
+      );
     }
   }
   async flush() {
-    if (!this.dirty || this.pending || this.composing || this.status === "conflict") return;
+    if (
+      !this.dirty ||
+      this.pending ||
+      this.composing ||
+      this.status === "conflict"
+    )
+      return;
     this.pending = true;
     const sent = this.draft;
     try {
-      const saved = await this.save(this.base,sent);
+      const saved = await this.save(this.base, sent);
       const apply = () => {
         this.pending = false;
-        const content = merge(sent.content,saved.content,this.draft.content);
-        if (content === null || (sent.title !== this.draft.title && saved.title !== sent.title && saved.title !== this.draft.title)) {
+        const content = merge(sent.content, saved.content, this.draft.content);
+        if (
+          content === null ||
+          (sent.title !== this.draft.title &&
+            saved.title !== sent.title &&
+            saved.title !== this.draft.title)
+        ) {
           this.remoteConflict(saved);
         } else {
-          this.draft = {content,title:this.draft.title === sent.title ? saved.title : this.draft.title};
+          this.draft = {
+            content,
+            title:
+              this.draft.title === sent.title ? saved.title : this.draft.title,
+          };
           this.base = saved;
           this.status = this.dirty ? "saving" : "saved";
           this.adoptClean();
@@ -91,12 +140,16 @@ export class DocumentSession<T extends Revision> {
     } catch (error) {
       this.pending = false;
       if (error instanceof DocumentConflict) this.remoteConflict(error.latest);
-      else { this.status = "error"; this.error = error; }
+      else {
+        this.status = "error";
+        this.error = error;
+      }
       this.changed();
     }
   }
-  private remoteConflict(latest:T) {
-    if (!this.latest || latest.revision >= this.latest.revision) this.latest = latest;
+  private remoteConflict(latest: T) {
+    if (!this.latest || latest.revision >= this.latest.revision)
+      this.latest = latest;
     this.status = "conflict";
   }
 }

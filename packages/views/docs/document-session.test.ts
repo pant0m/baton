@@ -1,16 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { DocumentSession } from "./document-session";
 
-const initial = { revision:1,title:"Doc",content:"a\n\nb" };
+const initial = { revision: 1, title: "Doc", content: "a\n\nb" };
 it("opens clean, debounces for 1500 ms and pauses saves and refreshes during composition", async () => {
   vi.useFakeTimers();
-  const save = vi.fn(async () => ({...initial,revision:3,content:"A\n\nB"}));
+  const save = vi.fn(async () => ({
+    ...initial,
+    revision: 3,
+    content: "A\n\nB",
+  }));
   const state = new DocumentSession(initial, save, () => {});
   await vi.advanceTimersByTimeAsync(2000);
   expect(save).not.toHaveBeenCalled();
   state.compose(true);
-  state.remote({...initial,revision:2,content:"a\n\nB"});
-  state.edit({content:"A\n\nb"});
+  state.remote({ ...initial, revision: 2, content: "a\n\nB" });
+  state.edit({ content: "A\n\nb" });
   await vi.advanceTimersByTimeAsync(2000);
   expect(save).not.toHaveBeenCalled();
   expect(state.base.revision).toBe(1);
@@ -22,23 +26,30 @@ it("opens clean, debounces for 1500 ms and pauses saves and refreshes during com
   expect(save).toHaveBeenCalledOnce();
   expect(state.draft.content).toBe("A\n\nB");
   expect(state.status).toBe("saved");
-  state.remote({...initial,revision:4,content:"latest"});
+  state.remote({ ...initial, revision: 4, content: "latest" });
   expect(state.draft.content).toBe("latest");
   vi.useRealTimers();
 });
 it("keeps edits typed while an acknowledgement is pending and recovers a conflicting draft", async () => {
   vi.useFakeTimers();
   let resolve!: (doc: typeof initial) => void;
-  const state = new DocumentSession(initial,() => new Promise(r => {resolve=r;}), () => {});
-  state.edit({content:"A\n\nb"});
+  const state = new DocumentSession(
+    initial,
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+    () => {},
+  );
+  state.edit({ content: "A\n\nb" });
   await vi.advanceTimersByTimeAsync(1500);
-  state.edit({content:"AA\n\nb"});
-  resolve({...initial,revision:2,content:"A\n\nB"});
+  state.edit({ content: "AA\n\nb" });
+  resolve({ ...initial, revision: 2, content: "A\n\nB" });
   await vi.advanceTimersByTimeAsync(0);
   expect(state.draft.content).toBe("AA\n\nB");
   await vi.advanceTimersByTimeAsync(1500);
-  state.edit({content:"AA\n\nC"});
-  resolve({...initial,revision:3,content:"AA\n\nD"});
+  state.edit({ content: "AA\n\nC" });
+  resolve({ ...initial, revision: 3, content: "AA\n\nD" });
   await vi.advanceTimersByTimeAsync(0);
   expect(state.status).toBe("conflict");
   state.loadLatest();

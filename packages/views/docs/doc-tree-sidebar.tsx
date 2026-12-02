@@ -9,7 +9,6 @@ import {
 } from "@baton/core";
 import {
   Badge,
-  Button,
   Checkbox,
   Icon,
   IconButton,
@@ -52,7 +51,6 @@ function TreeBranch({
   collapsedIds,
   onToggleCollapse,
   onSelectDoc,
-  onCreateSubDoc,
 }: {
   nodes: readonly DocTreeNode[];
   slug: string;
@@ -60,7 +58,6 @@ function TreeBranch({
   collapsedIds: ReadonlySet<string>;
   onToggleCollapse: (docId: string) => void;
   onSelectDoc: (docId: string) => void;
-  onCreateSubDoc: (parent: DocSummary) => void;
 }) {
   return (
     <ul className="grid gap-0.5">
@@ -104,20 +101,7 @@ function TreeBranch({
                 {node.doc.archivedAt && (
                   <Badge tone="neutral">{t("docArchivedBadge")}</Badge>
                 )}
-                <span className="shrink-0 font-mono text-dense text-muted">
-                  {t("docRevisionBadge", { revision: node.doc.revision })}
-                </span>
               </NavigationLink>
-
-              <IconButton
-                size="sm"
-                aria-label={t("docsNewSubDocNamed", { title: node.doc.title })}
-                title={t("docsNewSubDoc")}
-                onClick={() => onCreateSubDoc(node.doc)}
-                className="size-6! shrink-0 opacity-75 group-hover:opacity-100 focus-visible:opacity-100"
-              >
-                <PlusIcon />
-              </IconButton>
             </div>
 
             {hasChildren && !isCollapsed && (
@@ -128,7 +112,6 @@ function TreeBranch({
                 collapsedIds={collapsedIds}
                 onToggleCollapse={onToggleCollapse}
                 onSelectDoc={onSelectDoc}
-                onCreateSubDoc={onCreateSubDoc}
               />
             )}
           </li>
@@ -149,7 +132,6 @@ export function DocTreeSidebar({
   onChangeIncludeArchived,
   onSelectDoc,
   onCreateRootDoc,
-  onCreateSubDoc,
 }: {
   slug: string;
   docs: readonly DocSummary[];
@@ -161,7 +143,6 @@ export function DocTreeSidebar({
   onChangeIncludeArchived: (include: boolean) => void;
   onSelectDoc: (docId: string) => void;
   onCreateRootDoc: () => void;
-  onCreateSubDoc: (parent: DocSummary) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -190,10 +171,9 @@ export function DocTreeSidebar({
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-control font-semibold text-ink">{t("navDocs")}</h2>
-        <Button size="sm" onClick={onCreateRootDoc}>
+        <IconButton size="sm" aria-label={t("docsNewDoc")} onClick={onCreateRootDoc}>
           <PlusIcon />
-          {t("docsNewDoc")}
-        </Button>
+        </IconButton>
       </div>
 
       <div className="grid gap-2">
@@ -245,7 +225,6 @@ export function DocTreeSidebar({
             collapsedIds={collapsedIds}
             onToggleCollapse={toggleCollapse}
             onSelectDoc={onSelectDoc}
-            onCreateSubDoc={onCreateSubDoc}
           />
         ) : (
           <p className="px-2 py-4 text-center text-caption text-muted">{t("docsSelectPrompt")}</p>

@@ -5,7 +5,7 @@ const apiUrl = (process.env.BATON_API_URL || "http://127.0.0.1:8080").replace(/\
 const config: NextConfig = {
   ...(process.env.BATON_NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   agentRules: false,
-  transpilePackages: ["@baton/core", "@baton/ui", "@baton/views"],
+  transpilePackages: ["@baton/editor", "@baton/core", "@baton/ui", "@baton/views"],
   async headers() {
     return [{
       source: "/:path*",
