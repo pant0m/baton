@@ -296,6 +296,7 @@ func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string,
 
 type remoteRepoInfo struct {
 	Provider string // "github" or "gitlab"
+	Host     string // HTTPS authority of the Git repository
 	APIBase  string
 	Owner    string
 	Repo     string
@@ -323,40 +324,34 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 	glAPI := strings.TrimRight(lookupShipEnv(bundle, "GITLAB_API_URL"), "/")
 
 	host, slug := splitGitRemoteHostAndSlug(remoteURL)
-	hostLower := strings.ToLower(host)
-
-	var provider, apiBase string
-	// API overrides identify an enterprise host. A project URL alone must never
-	// select a token merely by containing the provider name.
-	matchesAPI := func(api string) bool {
-		if api == "" {
-			return false
-		}
-		if host == "" {
-			return true
-		} // Local file remotes used with a custom API.
-		u, err := url.Parse(api)
-		if err != nil || !strings.EqualFold(u.Hostname(), host) {
-			return false
-		}
-		if remote, err := url.Parse(remoteURL); err == nil && (remote.Scheme == "http" || remote.Scheme == "https") {
-			return strings.EqualFold(remote.Host, u.Host) && remote.Scheme == u.Scheme
-		}
-		return true
+	if u, err := url.Parse(remoteURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+		host = u.Host
 	}
-	switch {
-	case matchesAPI(glAPI) || hostLower == "gitlab.com":
-		provider, apiBase = "gitlab", glAPI
-		if apiBase == "" {
-			apiBase = defaultGitLabAPIURL
-		}
-	case matchesAPI(ghAPI) || hostLower == "github.com":
+	host = strings.TrimSuffix(strings.ToLower(host), ":443")
+	if host == "" || !validRepositoryPath(slug) {
+		return remoteRepoInfo{}
+	}
+	var provider, apiBase string
+	switch strings.ToLower(host) {
+	case "github.com":
 		provider, apiBase = "github", ghAPI
 		if apiBase == "" {
 			apiBase = defaultGitHubAPIURL
 		}
+	case "gitlab.com":
+		provider, apiBase = "gitlab", glAPI
+		if apiBase == "" {
+			apiBase = defaultGitLabAPIURL
+		}
+	default:
+		switch {
+		case validAPIOrigin("github", host, ghAPI):
+			provider, apiBase = "github", ghAPI
+		case validAPIOrigin("gitlab", host, glAPI):
+			provider, apiBase = "gitlab", glAPI
+		}
 	}
-	if provider == "" || slug == "" {
+	if !validAPIOrigin(provider, host, apiBase) {
 		return remoteRepoInfo{}
 	}
 
@@ -369,7 +364,7 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 		owner, repo = slug[:idx], slug[idx+1:]
 	} else {
 		parts := strings.Split(strings.Trim(slug, "/"), "/")
-		if len(parts) < 2 {
+		if len(parts) != 2 {
 			return remoteRepoInfo{}
 		}
 		owner, repo = parts[len(parts)-2], parts[len(parts)-1]
@@ -386,11 +381,45 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 	}
 	return remoteRepoInfo{
 		Provider: provider,
-		APIBase:  apiBase,
-		Owner:    owner,
-		Repo:     repo,
-		Token:    token,
+		APIBase:  apiBase, Host: host,
+		Owner: owner,
+		Repo:  repo,
+		Token: token,
 	}
+}
+
+func validAPIOrigin(provider, host, raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || host == "" || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ":443")
+	authority := strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	switch host {
+	case "github.com":
+		return provider == "github" && authority == "api.github.com"
+	case "gitlab.com":
+		return provider == "gitlab" && authority == "gitlab.com"
+	}
+	if strings.HasPrefix(host, "github.com:") || strings.HasPrefix(host, "gitlab.com:") {
+		return false
+	}
+	return (provider == "github" || provider == "gitlab") && authority == host
+}
+
+func (info remoteRepoInfo) checkedPR(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "https" && strings.EqualFold(strings.TrimSuffix(u.Host, ":443"), strings.TrimSuffix(info.Host, ":443")) && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.RawPath == "" {
+		kind := "/pull/"
+		if info.Provider == "gitlab" {
+			kind = "/-/merge_requests/"
+		}
+		n, ok := strings.CutPrefix(u.Path, "/"+info.Owner+"/"+info.Repo+kind)
+		if number, err := strconv.ParseInt(n, 10, 32); ok && err == nil && number > 0 && strconv.FormatInt(number, 10) == n && agent.NewRedactor(info.Token).RedactString(raw) == raw {
+			return raw, nil
+		}
+	}
+	return "", errors.New("hosting API returned an invalid pull request URL for this repository")
 }
 
 func splitGitRemoteHostAndSlug(raw string) (host, slug string) {
@@ -650,7 +679,7 @@ func createOrReuseDraftPR(
 		if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
 			for _, mr := range existing {
 				if mr.WebURL != "" {
-					return mr.WebURL, nil
+					return info.checkedPR(mr.WebURL)
 				}
 			}
 		}
@@ -675,7 +704,7 @@ func createOrReuseDraftPR(
 		if created.WebURL == "" {
 			return "", errors.New("gitlab merge request response did not include web_url")
 		}
-		return created.WebURL, nil
+		return info.checkedPR(created.WebURL)
 	}
 
 	// GitHub REST API
@@ -688,7 +717,7 @@ func createOrReuseDraftPR(
 	if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
 		for _, pr := range existing {
 			if pr.HTMLURL != "" {
-				return pr.HTMLURL, nil
+				return info.checkedPR(pr.HTMLURL)
 			}
 		}
 	}
@@ -711,10 +740,13 @@ func createOrReuseDraftPR(
 	if created.HTMLURL == "" {
 		return "", errors.New("github pull request response did not include html_url")
 	}
-	return created.HTMLURL, nil
+	return info.checkedPR(created.HTMLURL)
 }
 
 func doShipJSON(ctx context.Context, client *http.Client, method, endpoint string, info remoteRepoInfo, reqBody any, dst any) error {
+	if !validAPIOrigin(info.Provider, info.Host, endpoint) {
+		return errors.New("hosting API origin does not match repository")
+	}
 	var bodyReader io.Reader
 	if reqBody != nil {
 		encoded, err := json.Marshal(reqBody)

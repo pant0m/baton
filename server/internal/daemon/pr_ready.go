@@ -16,12 +16,28 @@ import (
 var draftPrefix = regexp.MustCompile(`(?i)^\s*(?:\[(?:draft|wip)\]|\((?:draft|wip)\)|(?:draft|wip):)\s*`)
 
 func markPullRequestReady(ctx context.Context, in protocol.ReadyPullRequestRequest) error {
+	return markPullRequestReadyWithClient(ctx, in, &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+}
+
+func markPullRequestReadyWithClient(ctx context.Context, in protocol.ReadyPullRequestRequest, client *http.Client) error {
 	if in.Number < 1 || !validRepositoryPath(in.Repo) {
 		return errors.New("invalid pull request")
 	}
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 	var info remoteRepoInfo
 	info.Provider = in.Provider
+	info.Host = in.Provider + ".com"
+	if in.URL != "" {
+		u, err := url.Parse(in.URL)
+		if err != nil {
+			return errors.New("invalid pull request URL")
+		}
+		info.Host = u.Host
+		info.Owner, info.Repo, _ = strings.Cut(in.Repo, "/")
+		if _, err := info.checkedPR(in.URL); err != nil || !strings.HasSuffix(u.Path, fmt.Sprintf("/%d", in.Number)) {
+			return errors.New("invalid pull request URL")
+		}
+	}
 	switch in.Provider {
 	case "github":
 		info.Token = cmp.Or(strings.TrimSpace(in.Env["GITHUB_TOKEN"]), strings.TrimSpace(in.Env["GH_TOKEN"]))

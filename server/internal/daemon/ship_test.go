@@ -3,9 +3,12 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -107,6 +110,36 @@ func initBareAndCloneRepo(t *testing.T, owner, repo string) (bareDir, cloneDir s
 	return bareDir, cloneDir
 }
 
+func deliveryTestHost(t *testing.T, bare string, api http.Handler) *httptest.Server {
+	t.Helper()
+	g := workspaceGit(WorkspaceConfig{AllowFileGitURLs: true})
+	if _, err := g.Output(t.Context(), bare, "config", "http.receivepack", "true"); err != nil {
+		t.Fatal(err)
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &cgi.Handler{Path: git, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(filepath.Dir(bare)), "GIT_HTTP_EXPORT_ALL=1"}}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, ".git/") {
+			backend.ServeHTTP(w, r)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HOME", t.TempDir())
+	cert := filepath.Join(os.Getenv("HOME"), "ca.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", cert); err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
 func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 	ctx := t.Context()
 	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "widgets")
@@ -127,7 +160,7 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 	var listCalls, createCalls atomic.Int32
 	var createdPayload map[string]any
 
-	ghServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ghServer := deliveryTestHost(t, bareDir, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+ghToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -137,7 +170,7 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 			n := listCalls.Add(1)
 			if n >= 2 {
 				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"html_url": "https://github.com/acme/widgets/pull/42"},
+					{"html_url": "https://" + r.Host + "/acme/widgets/pull/42"},
 				})
 				return
 			}
@@ -149,13 +182,15 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&createdPayload)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"html_url": "https://github.com/acme/widgets/pull/42",
+				"html_url": "https://" + r.Host + "/acme/widgets/pull/42",
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer ghServer.Close()
+	if _, err := fixtureGit.Output(ctx, cloneDir, "remote", "set-url", "--push", "origin", ghServer.URL+"/acme/widgets.git"); err != nil {
+		t.Fatal(err)
+	}
 
 	wsID, projID, issueID, agentID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	locks := &DirLocks{}
@@ -208,7 +243,7 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 
 	// First run: pushes to bare origin and creates draft PR #42.
 	first := runShipTurn("feature.go", "package widgets\n")
-	if first.Outcome != "completed" || first.PRURL != "https://github.com/acme/widgets/pull/42" {
+	if first.Outcome != "completed" || first.PRURL != ghServer.URL+"/acme/widgets/pull/42" {
 		t.Fatalf("first ship outcome = %+v", first)
 	}
 	if createCalls.Load() != 1 {
@@ -226,7 +261,7 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 
 	// Second run on same issue/agent continues branch and reuses existing open PR without creating a duplicate!
 	second := runShipTurn("feature2.go", "package widgets\n// part 2\n")
-	if second.Outcome != "completed" || second.PRURL != "https://github.com/acme/widgets/pull/42" {
+	if second.Outcome != "completed" || second.PRURL != ghServer.URL+"/acme/widgets/pull/42" {
 		t.Fatalf("second ship outcome = %+v", second)
 	}
 	if createCalls.Load() != 1 {
@@ -484,7 +519,7 @@ func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
 	var draft atomic.Bool
 	draft.Store(true)
 	var writes atomic.Int32
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" {
 			t.Error("missing RPC credential")
 		}
@@ -508,11 +543,11 @@ func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
 		}
 	}))
 	defer host.Close()
-	in := protocol.ReadyPullRequestRequest{Provider: "github", Repo: "acme/demo", Number: 12, Env: map[string]string{"GITHUB_API_URL": host.URL, "GITHUB_TOKEN": "fixture"}}
-	if err := markPullRequestReady(t.Context(), in); err == nil {
+	in := protocol.ReadyPullRequestRequest{URL: host.URL + "/acme/demo/pull/12", Provider: "github", Repo: "acme/demo", Number: 12, Env: map[string]string{"GITHUB_API_URL": host.URL, "GITHUB_TOKEN": "fixture"}}
+	if err := markPullRequestReadyWithClient(t.Context(), in, host.Client()); err == nil {
 		t.Fatal("lost reply was accepted")
 	}
-	if err := markPullRequestReady(t.Context(), in); err != nil || writes.Load() != 1 {
+	if err := markPullRequestReadyWithClient(t.Context(), in, host.Client()); err != nil || writes.Load() != 1 {
 		t.Fatal(err, writes.Load())
 	}
 }
@@ -521,7 +556,7 @@ func TestReadyGitLabMergeRequestPreservesTitleOnRetry(t *testing.T) {
 	var draft atomic.Bool
 	draft.Store(true)
 	var updates atomic.Int32
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.EscapedPath() != "/projects/team%2Fsub%2Frepo/merge_requests/3" || r.Header.Get("PRIVATE-TOKEN") != "fixture" {
 			t.Error(r.URL.EscapedPath())
 		}
@@ -536,9 +571,9 @@ func TestReadyGitLabMergeRequestPreservesTitleOnRetry(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"draft": draft.Load(), "title": "Draft: Fix acceptance"})
 	}))
 	defer host.Close()
-	in := protocol.ReadyPullRequestRequest{Provider: "gitlab", Repo: "team/sub/repo", Number: 3, Env: map[string]string{"GITLAB_API_URL": host.URL, "GITLAB_TOKEN": "fixture"}}
+	in := protocol.ReadyPullRequestRequest{URL: host.URL + "/team/sub/repo/-/merge_requests/3", Provider: "gitlab", Repo: "team/sub/repo", Number: 3, Env: map[string]string{"GITLAB_API_URL": host.URL, "GITLAB_TOKEN": "fixture"}}
 	for range 2 {
-		if err := markPullRequestReady(t.Context(), in); err != nil {
+		if err := markPullRequestReadyWithClient(t.Context(), in, host.Client()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -570,6 +605,7 @@ func TestShipResponseRedactsCredential(t *testing.T) {
 	info := remoteRepoInfo{Provider: "gitlab", Token: "test-private-credential"}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, info.Token, 403) }))
 	defer srv.Close()
+	info.Host = strings.TrimPrefix(srv.URL, "https://")
 	err := doShipJSON(t.Context(), srv.Client(), "GET", srv.URL, info, nil, nil)
 	if err == nil || strings.Contains(err.Error(), info.Token) {
 		t.Fatal("response text exposed test credential")
@@ -581,7 +617,7 @@ func TestShipRedirectStaysOnAPIOrigin(t *testing.T) {
 	defer target.Close()
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
 	defer api.Close()
-	if err := doShipJSON(t.Context(), api.Client(), "GET", api.URL, remoteRepoInfo{Provider: "gitlab"}, nil, nil); err == nil {
+	if err := doShipJSON(t.Context(), api.Client(), "GET", api.URL, remoteRepoInfo{Provider: "gitlab", Host: strings.TrimPrefix(api.URL, "https://")}, nil, nil); err == nil {
 		t.Fatal("cross-origin redirect allowed")
 	}
 }
@@ -589,16 +625,16 @@ func TestShipRedirectStaysOnAPIOrigin(t *testing.T) {
 func TestShipFromPreparedMirror(t *testing.T) {
 	ctx := t.Context()
 	bare, _ := initBareAndCloneRepo(t, "acme", "mirror")
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api := deliveryTestHost(t, bare, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
-			_ = json.NewEncoder(w).Encode(map[string]string{"html_url": "https://github.com/acme/mirror/pull/1"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"html_url": "https://" + r.Host + "/acme/mirror/pull/1"})
 		} else {
 			_ = json.NewEncoder(w).Encode([]string{})
 		}
 	}))
 	defer api.Close()
 	cfg := WorkspaceConfig{AllowFileGitURLs: true}
-	res := protocol.ProjectResourceSnapshot{URL: bare, GitRef: "main", BaseBranch: "main", AutoPR: true}
+	res := protocol.ProjectResourceSnapshot{URL: api.URL + "/acme/mirror.git", GitRef: "main", BaseBranch: "main", AutoPR: true}
 	b := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: map[string]string{"GITHUB_TOKEN": "fixture", "GITHUB_API_URL": api.URL}}}
 	dir := filepath.Join(t.TempDir(), "work")
 	if err := prepareWorktree(ctx, cfg, dir, filepath.Join(t.TempDir(), "mirror.git"), res, b); err != nil {
@@ -617,7 +653,32 @@ func TestShipFromPreparedMirror(t *testing.T) {
 	work := &workspace{Root: root, resource: &res, initialCommit: base, strategy: "repo_worktree"}
 	out := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}}
 	shipCompletedRun(ctx, nil, work, b, &out, ShipOptions{AllowFileGitURLs: true, HTTPClient: api.Client(), Log: func(err error) { t.Error(err) }})
-	if out.PRURL != "https://github.com/acme/mirror/pull/1" {
+	if out.PRURL != api.URL+"/acme/mirror/pull/1" {
 		t.Fatalf("missing delivery: %+v", out)
+	}
+}
+
+func TestShippingCredentialOrigin(t *testing.T) {
+	for _, tc := range []struct{ remote, key, api string }{
+		{"https://github.com/team/repo", "GITHUB_API_URL", "https://other.test"},
+		{"https://gitlab.com/team/repo", "GITLAB_API_URL", "https://other.test"},
+		{"https://github.com:9443/team/repo", "GITHUB_API_URL", "https://api.github.com"},
+		{"https://github.com:9443/team/repo", "GITHUB_API_URL", "https://github.com:9443"},
+		{"git@code.test:team/repo", "GITLAB_API_URL", "http://code.test"},
+		{"/team/repo", "GITHUB_API_URL", "https://other.test"},
+	} {
+		info := parseRemoteRepoInfo(tc.remote, &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: map[string]string{tc.key: tc.api, "GH_TOKEN": "fixture", "GITLAB_TOKEN": "fixture"}}})
+		if info.Token != "" {
+			t.Errorf("bound %s to %s", tc.remote, info.APIBase)
+		}
+	}
+}
+
+func TestReturnedPRBelongsToRepository(t *testing.T) {
+	info := remoteRepoInfo{Host: "github.com", Provider: "github", Owner: "acme", Repo: "demo", Token: "fixture"}
+	for _, raw := range []string{"https://github.com/acme/other/pull/1", "https://other.test/acme/demo/pull/1", "https://github.com/acme/demo/pull/1?token=fixture", "https://fixture@github.com/acme/demo/pull/1"} {
+		if got, err := info.checkedPR(raw); err == nil || got != "" {
+			t.Fatal("accepted unrelated or credential-bearing link")
+		}
 	}
 }

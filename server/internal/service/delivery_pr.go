@@ -90,7 +90,7 @@ func (s *IssueService) claimReviewPR(ctx context.Context, q *db.Queries, row db.
 					selected[key] = env[key]
 				}
 			}
-			claim.requests = append(claim.requests, protocol.ReadyPullRequestRequest{Provider: pr.Provider, Repo: pr.RepoFullName, Number: pr.Number, Env: selected})
+			claim.requests = append(claim.requests, protocol.ReadyPullRequestRequest{URL: pr.Url, Provider: pr.Provider, Repo: pr.RepoFullName, Number: pr.Number, Env: selected})
 			claim.ids = append(claim.ids, pr.ID)
 		}
 	}
