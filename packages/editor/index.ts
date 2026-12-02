@@ -138,6 +138,15 @@ function fromMarkdown(
     content: PMNode[] = [],
   ) => [schema.node(type, attrs, content)];
   switch (n.type) {
+    case "html":
+      return [
+        schema.node(
+          inline ? "rawInline" : "rawBlock",
+          { value: n.value },
+          undefined,
+          marks,
+        ),
+      ];
     case "text":
       return n.value ? [schema.text(n.value, marks)] : [];
     case "inlineCode":
@@ -413,13 +422,24 @@ function astNode(n: PMNode): Ast {
       };
       break;
     case "taskItem":
-    case "listItem":
+    case "listItem": {
+      const items = children();
+      // The schema requires a leading paragraph even when Markdown starts
+      // the item directly with a nested block. Emitting it ends the list.
+      if (
+        items.length > 1 &&
+        items[0]?.type === "paragraph" &&
+        !items[0].children?.length &&
+        items[1]?.type !== "paragraph"
+      )
+        items.shift();
       ast = {
         type: "listItem",
         checked: n.attrs.checked,
-        children: children(),
+        children: items,
       };
       break;
+    }
     case "table":
       ast = { type: "table", align: n.attrs.align, children: children() };
       break;
@@ -516,6 +536,20 @@ export function encode(doc: PMNode): string {
         raw = separateList(raw, lastMarker);
       lastMarker = isList ? marker(raw) : "";
       const next = doc.maybeChild(i + 1);
+      if (next && node.type.name === "codeBlock") {
+        const lines = raw.replace(/^(?:[ \t]*\r?\n)*/, "").split(/\r?\n/);
+        const fence = lines[0]?.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+        if (
+          fence &&
+          !lines.slice(1).some((line) => {
+            const close = line.match(/^ {0,3}(`+|~+)[ \t]*$/)?.[1];
+            return close?.startsWith(fence);
+          })
+        ) {
+          // EOF implicitly closes a fence only while it is the last block.
+          raw += (raw.endsWith("\n") ? "" : "\n") + fence;
+        }
+      }
       if (!next || /\n[ \t]*\r?\n$/.test(raw)) return raw;
       if (!raw.endsWith("\n")) return raw + "\n\n";
       // A plain paragraph can continue a paragraph, list item or quotation.

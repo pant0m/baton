@@ -172,3 +172,54 @@ it("keeps a leading BOM outside editable content", () => {
   ]);
   expect(encode(edited)).toBe(source + " edited");
 });
+
+it("preserves raw HTML and code when editing text inside a nested container", () => {
+  for (const content of [
+    "<div>\nHTML\n</div>",
+    "````js\nraw\n````",
+    "~~~~\nraw",
+    "```\nraw\n```",
+  ]) {
+    for (const prefix of ["> ", "> - ", "- > "]) {
+      const rest =
+        prefix === "> - " ? ">   " : prefix === "- > " ? "  > " : "> ";
+      const source =
+        prefix +
+        "edit\n" +
+        rest.trimEnd() +
+        "\n" +
+        content
+          .split("\n")
+          .map((line) => rest + line)
+          .join("\n");
+      const doc = decode(source);
+      let pos = 0;
+      doc.descendants((n, p) => {
+        if (n.isText && n.text === "edit") pos = p;
+      });
+      const edited = doc.replace(
+        pos,
+        pos + 4,
+        schema.node("paragraph", null, schema.text("first edit")).slice(0),
+      );
+      const reopened = decode(encode(edited));
+      expect(reopened.firstChild!.content.toJSON(), source).toEqual(
+        edited.firstChild!.content.toJSON(),
+      );
+    }
+  }
+});
+
+it("keeps appended paragraphs outside EOF fences", () => {
+  for (const fence of ["```", "~~~~~", "````"])
+    for (const suffix of ["", "\n", "\n\n"]) {
+      const before = decode("first\n\n" + fence + "text\nraw code" + suffix);
+      const added = schema.node("paragraph", null, schema.text("My paragraph"));
+      const reopened = decode(
+        encode(schema.node("doc", null, [...before.content.content, added])),
+      );
+      expect(reopened.childCount).toBe(3);
+      expect(reopened.child(1).textContent).toBe(before.child(1).textContent);
+      expect(reopened.lastChild!.textContent).toBe("My paragraph");
+    }
+});
