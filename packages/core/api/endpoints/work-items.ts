@@ -195,7 +195,7 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     decideIssueReview(issueId,id,input) {
       return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/decision`,{method:"POST",
-        body:{state:input.state,reason:input.reason,back_status_key:input.backStatusKey}},data=>IssueDetailSchema.parse(data));
+        body:{state:input.state,approve_only:input.approveOnly,reason:input.reason,back_status_key:input.backStatusKey}},data=>IssueDetailSchema.parse(data));
     },
     reassignIssueReview(issueId,id,reviewerId) {
       return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});

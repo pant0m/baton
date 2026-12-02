@@ -384,3 +384,15 @@ test("ReviewDiffPanel hides inline comment controls when the review is no longer
   expect(region.queryByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 12 }) })).toBeNull();
   expect(region.queryByRole("button", { name: t("reviewDiffCommentDeleteNamed", { line: 11 }) })).toBeNull();
 });
+
+test("local delivery shows a copyable merge command and its destination", async () => {
+  mountIssues(<ReviewDiffPanel issueId={issueId} reviewId={reviewId} canComment={false}
+    isPendingReview={false} currentUserId="alice" canAdmin />, {
+    respond: url => url.pathname === diffEndpoint ? Response.json({
+      review_id: reviewId, run_id: sampleDiff.run_id, line_comments: [],
+      diff: { ...sampleDiff, cumulative: true, machine_id: "test-machine", directory: "/work/repo", target_branch: "main" },
+    }) : undefined,
+  });
+  expect(await screen.findByText("git merge --no-ff feat/auth-hardening")).toBeTruthy();
+  expect(screen.getByText(/test-machine.*\/work\/repo.*main/)).toBeTruthy();
+});

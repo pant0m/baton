@@ -3,7 +3,7 @@
 import {
   deliverableDownloadUrl,
   invalidateIssueReviewState,
-  issueReviewsQuery,
+  issueReviewsQuery, issuePullRequestsQueryOptions, projectResourcesQueryOptions,
   issueRunsInfiniteQueryOptions,
   paths,
   projectsQueryOptions,
@@ -182,6 +182,7 @@ function ReviewActions({
   members,
   act,
   busy,
+  hasPR,
   lineCommentCount = 0,
 }: {
   issue: IssueDetail;
@@ -191,6 +192,7 @@ function ReviewActions({
   members: readonly Member[];
   busy: boolean;
   act: (operation: () => Promise<unknown>) => Promise<void>;
+  hasPR: boolean;
   lineCommentCount?: number;
 }) {
   const api = useApi();
@@ -209,17 +211,17 @@ function ReviewActions({
       ["started", "unstarted"].includes(statuses.find((status) => status.key === s.statusKey)?.category ?? ""),
   );
   const [back, setBack] = useState(round.backStatusKey ?? earlier[0]?.statusKey ?? "");
-  const canSign = round.reviewerId === me.user.id;
+  const canSign = round.reviewerId === me.user.id || (round.automatic && (role === "admin" || role === "owner"));
   const isCreator = issue.creator.type === "member" && issue.creator.id === me.user.id;
   const canCancel = canSign || role === "admin" || role === "owner" || isCreator;
   const eligibleReviewers = members.filter((member) =>
     member.userId === round.reviewerId || round.submittedBy.type !== "member" || member.userId !== round.submittedBy.id);
   const hasReason = reason.trim().length > 0;
   const canReturn = (hasReason || lineCommentCount > 0) && Boolean(back);
-  function decide(state: ReviewDecisionInput["state"]) {
+  function decide(state: ReviewDecisionInput["state"], approveOnly?: boolean) {
     return act(() =>
       api.decideIssueReview(round.issueId, round.id, {
-        state,
+        state, approveOnly,
         reason,
         backStatusKey: state === "returned" ? back : undefined,
       }),
@@ -250,6 +252,7 @@ function ReviewActions({
           {canSign && (
             <>
               <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
+              {hasPR && <Button variant="secondary" onClick={() => void decide("approved",true)}>{t("deliveryApproveOnly")}</Button>}
               <Button variant="secondary" disabled={!canReturn} onClick={() => void decide("returned")}>
                 {lineCommentCount > 0
                   ? t("reviewReturnWithComments", { count: lineCommentCount })
@@ -343,6 +346,10 @@ export function IssueReviewPanel({
   const history = useQuery(issueReviewsQuery(api, ws.id, issue.id));
   const rounds = history.data?.reviews ?? [];
   const pending = rounds.find((r) => r.state === "pending");
+  const linked = useQuery({...issuePullRequestsQueryOptions(api,ws.id,issue.id),enabled:rounds.some(r => r.automatic)});
+  const resourceProject = useQuery({...projectResourcesQueryOptions(api,ws.id,issue.projectId ?? ""),enabled:Boolean(pending?.automatic && issue.projectId)});
+  const linkedPRs = linked.data?.pullRequests ?? [];
+  const usesPR = linkedPRs.some(pr => pr.linkSource === "ship") || (linkedPRs.length>0 && resourceProject.data?.resources.some(r => "autoPr" in r.ref && r.ref.autoPr));
   const pendingDiff = useQuery({
     ...reviewDiffQueryOptions(api, ws.id, issue.id, pending?.id ?? ""),
     enabled: Boolean(pending),
@@ -441,10 +448,12 @@ export function IssueReviewPanel({
           <h3 className="font-medium">
             {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
           </h3>
+          {pending.automatic && <p>{t(usesPR || roundPrUrl(pending) ? "deliveryPREffect" : "deliveryAdvanceEffect")}</p>}
           <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} apiBase={effectiveApiBase} />
           <ReviewDiffPanel
             issueId={issue.id}
             reviewId={pending.id}
+            showLocalMerge={!usesPR && !roundPrUrl(pending)}
             canComment={Boolean(me.user.id)}
             isPendingReview
             currentUserId={me.user.id}
@@ -464,6 +473,7 @@ export function IssueReviewPanel({
             members={members}
             busy={busy}
             act={act}
+            hasPR={Boolean(pending.automatic && (usesPR || roundPrUrl(pending)))}
             lineCommentCount={pendingLineCommentCount}
           />
         </div>
@@ -510,15 +520,16 @@ export function IssueReviewPanel({
         .map((r) => (
           <details key={r.id} className="border-t border-divider pt-2">
             <summary className="cursor-pointer font-medium">
-              {t("reviewVersion", { round: r.round })} · {t(stateLabels[r.state])}
+              {t("reviewVersion", { round: r.round })} · {t(r.waitingForMerge && issue.statusKey===r.statusKey && rounds[0]?.id===r.id ? "deliveryWaitingMerge" : stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
             <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
-            {r.id === latestHistoricalId && (
+            {(r.automatic || r.id === latestHistoricalId) && (
               <div className="mt-2">
                 <ReviewDiffPanel
                   issueId={issue.id}
                   reviewId={r.id}
+                  showLocalMerge={!r.waitingForMerge && !roundPrUrl(r)}
                   canComment={false}
                   isPendingReview={false}
                   currentUserId={me.user.id}

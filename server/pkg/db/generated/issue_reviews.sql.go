@@ -392,7 +392,13 @@ func (q *Queries) ListIssueReviews(ctx context.Context, arg ListIssueReviewsPara
 }
 
 const listMyPendingReviews = `-- name: ListMyPendingReviews :many
-SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix FROM issue_reviews r
+SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
+    COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,
+    COALESCE(d.total_additions,0)::int AS additions, COALESCE(d.total_deletions,0)::int AS deletions
+FROM issue_reviews r
+LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_diffs
+    WHERE workspace_id = r.workspace_id AND run_id = r.source_run_id AND (r.automatic OR NOT cumulative)
+    ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
 JOIN workspaces w ON w.id = r.workspace_id
 WHERE r.workspace_id = $1 AND r.reviewer_id = $2 AND r.state = 'pending'
@@ -405,12 +411,17 @@ type ListMyPendingReviewsParams struct {
 }
 
 type ListMyPendingReviewsRow struct {
-	ID          uuid.UUID `json:"id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-	RoundNo     int32     `json:"round_no"`
-	Title       string    `json:"title"`
-	Number      int32     `json:"number"`
-	IssuePrefix string    `json:"issue_prefix"`
+	ID              uuid.UUID `json:"id"`
+	IssueID         uuid.UUID `json:"issue_id"`
+	RoundNo         int32     `json:"round_no"`
+	Title           string    `json:"title"`
+	Number          int32     `json:"number"`
+	IssuePrefix     string    `json:"issue_prefix"`
+	SubmittedByType string    `json:"submitted_by_type"`
+	SubmittedByID   uuid.UUID `json:"submitted_by_id"`
+	FileCount       int32     `json:"file_count"`
+	Additions       int32     `json:"additions"`
+	Deletions       int32     `json:"deletions"`
 }
 
 func (q *Queries) ListMyPendingReviews(ctx context.Context, arg ListMyPendingReviewsParams) ([]ListMyPendingReviewsRow, error) {
@@ -429,6 +440,11 @@ func (q *Queries) ListMyPendingReviews(ctx context.Context, arg ListMyPendingRev
 			&i.Title,
 			&i.Number,
 			&i.IssuePrefix,
+			&i.SubmittedByType,
+			&i.SubmittedByID,
+			&i.FileCount,
+			&i.Additions,
+			&i.Deletions,
 		); err != nil {
 			return nil, err
 		}

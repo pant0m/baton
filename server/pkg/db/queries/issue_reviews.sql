@@ -5,7 +5,13 @@ SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @i
 SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
 
 -- name: ListMyPendingReviews :many
-SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix FROM issue_reviews r
+SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
+    COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,
+    COALESCE(d.total_additions,0)::int AS additions, COALESCE(d.total_deletions,0)::int AS deletions
+FROM issue_reviews r
+LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_diffs
+    WHERE workspace_id = r.workspace_id AND run_id = r.source_run_id AND (r.automatic OR NOT cumulative)
+    ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
 JOIN workspaces w ON w.id = r.workspace_id
 WHERE r.workspace_id = @workspace_id AND r.reviewer_id = @reviewer_id AND r.state = 'pending'

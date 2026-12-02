@@ -44,7 +44,7 @@ function resolveStatusName(statuses: readonly Status[], key: string): string {
 }
 
 function submitterLabel(
-  round: ReviewRound,
+  round: Pick<ReviewRound, "submittedBy">,
   members: readonly Member[] | undefined,
   membersTruncated: boolean,
   agents?: readonly Agent[],
@@ -158,7 +158,8 @@ function ReviewWorkbenchCard({
 }) {
   const statusKey = round?.statusKey ?? issue?.statusKey;
   const statusText = statusKey ? resolveStatusName(statuses, statusKey) : t("reviewPending");
-  const submitter = round ? submitterLabel(round, members, membersTruncated, agents) : undefined;
+  const source = review.submittedBy ? {submittedBy: review.submittedBy} : round;
+  const submitter = source ? submitterLabel(source, members, membersTruncated, agents) : undefined;
   const assignee = issue?.assignee ? actorLabel(issue.assignee, members, membersTruncated, agents) : undefined;
   const delivery = stripMarkdownPreview(round?.delivery?.trim() ?? "");
   const waitingAt = round?.submittedAt ?? issue?.updatedAt;
@@ -181,6 +182,7 @@ function ReviewWorkbenchCard({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone="warning">{statusText}</Badge>
+            {review.fileCount !== undefined && <span>{t("reviewDiffFileCount",{count: review.fileCount})} · +{review.additions} / −{review.deletions}</span>}
             <Badge tone="neutral">{t("reviewVersion", { round: review.round })}</Badge>
           </div>
         </div>

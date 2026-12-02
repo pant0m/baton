@@ -1,5 +1,13 @@
 /** Issue board, issue detail, comments, reviews, labels and My Issues. */
 export const issueMessages = {
+  deliveryCopyMerge: "复制合并命令",
+  deliveryMergeLocation: "在 {machine} 的 {directory} 中切换到 {target} 后执行",
+  deliveryWaitingMerge: "已通过，等待 PR 合并",
+  deliveryPREffect: "通过后会将草稿 PR 标为可评审，全部关联 PR 合并后任务完成。",
+  deliveryAdvanceEffect: "通过后任务进入下一步。",
+  deliveryApproveOnly: "仅通过",
+  deliveryReadyFailed: "未能确认 PR 已可评审，请重试或选择仅通过。",
+  deliveryPublishing: "执行端正在发布交付成果，请稍后再试。",
   issueOwnerLabel: "责任人",
   issueOwnerHint: "选择对任务结果负责的工作区成员，系统会自动为其订阅此任务。",
   issueOwnerUnset: "未指定责任人",

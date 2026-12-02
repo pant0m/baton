@@ -1,12 +1,13 @@
 "use client";
 
 import {
+  invalidateIssueReviewState, type IssueReview,
   boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
   projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation,
   workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage,
   type ReviewDeliveryInput, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Field, Textarea, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents } from "../shared/actor-options";
@@ -14,6 +15,7 @@ import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
+import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
@@ -186,7 +188,11 @@ export function IssueBoard({ projectId }: { projectId?: string }) {
 
 function IssueSurface({ projectId }: { projectId?: string }) {
   const api = useApi();
-  const { id: wsId } = useWorkspace();
+  const { id: wsId, role } = useWorkspace();
+  const {me}=useAuth();
+  const [decision,setDecision]=useState<{round:IssueReview; forward:boolean; back:string}>();
+  const [reason,setReason]=useState("");
+  const [signing,setSigning]=useState(false);
   const client = useQueryClient();
   const {
     view, hiddenColumns, collapsedColumns, filters: scopedFilters,
@@ -470,6 +476,29 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     if (!known || (!cards && !menuTop)) return unchanged();
     const input = planDrop(current, { ...target, cards: cards ?? [] }, target.slot, issueSteps);
     if (!input) return unchanged();
+    if (current.statusKey === "in_review" && target.statusKey !== current.statusKey &&
+        !issueSteps?.find(step => step.statusKey === current.statusKey)?.requiresReview) {
+      try {
+        const history = await api.listIssueReviews(current.id);
+        const round = history.reviews.find(r => r.automatic && r.state === "pending");
+        if (round) {
+          if (round.reviewerId !== me.user.id && role !== "admin" && role !== "owner") {
+            setRefusal(t("reviewRequiredError"));
+            return;
+          }
+          const from = issueSteps?.find(step => step.statusKey === current.statusKey);
+          const to = issueSteps?.find(step => step.statusKey === target.statusKey);
+          const forward = from && to ? to.position > from.position : target.statusKey === round.nextStatusKey;
+          setRefusal(undefined);
+          setReason("");
+          setDecision({round, forward, back:round.backStatusKey ?? target.statusKey});
+          return;
+        }
+      } catch (cause) {
+        setRefusal(errorMessage(cause));
+        return;
+      }
+    }
     const handler = handoffTarget(current, target.statusKey, issueSteps, {
       memberIds,
       hasScopedWorkflow: issueResolved.isScoped,
@@ -548,6 +577,23 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
+    {decision && <ConfirmDialog title={t(decision.forward ? "reviewApprove" : "reviewReturn")} cancelLabel={t("cancel")}
+      pending={signing} confirmDisabled={!decision.forward && !reason.trim()} error={refusal}
+      onClose={() => setDecision(undefined)} onConfirm={async () => {
+        setSigning(true);
+        try {
+          await api.decideIssueReview(decision.round.issueId,decision.round.id,{
+            state:decision.forward ? "approved" : "returned", reason,
+            backStatusKey:decision.forward ? undefined : decision.back,
+          });
+          await invalidateIssueReviewState(client,wsId,decision.round.issueId);
+          setDecision(undefined);
+        } catch (cause) {setRefusal(errorMessage(cause));}
+        finally {setSigning(false);}
+      }}>
+      <p>{t("reviewVersion",{round:decision.round.round})} · {decision.round.delivery}</p>
+      {!decision.forward && <Field label={t("reviewReason")}>{props => <Textarea {...props} value={reason} onChange={e => setReason(e.target.value)} />}</Field>}
+    </ConfirmDialog>}
     {showSetupGuide && SetupGuide && (
       <SetupGuide
         hasAgentTask={hasAgentTask}

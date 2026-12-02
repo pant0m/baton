@@ -9,7 +9,7 @@ import {
   type ReviewLineComment,
   type RunDiffFileStatus,
 } from "@baton/core";
-import { Badge, Button, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
+import { Badge, Button, CopyButton, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
@@ -18,6 +18,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
 export interface ReviewDiffPanelProps {
+  showLocalMerge?: boolean;
   issueId: string;
   reviewId: string;
   canComment: boolean;
@@ -166,6 +167,7 @@ export function ReviewDiffPanel({
   issueId,
   reviewId,
   canComment,
+  showLocalMerge = true,
   isPendingReview,
   currentUserId,
   canAdmin,
@@ -495,6 +497,15 @@ export function ReviewDiffPanel({
           </div>
         )}
       </div>
+
+      {showLocalMerge && diff.cumulative && diff.directory && diff.baseSha !== diff.headSha && /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(diff.branchName) && (
+        <div className="grid gap-1">
+          <p>{t("deliveryMergeLocation",{machine:diff.machineId ?? "",directory:diff.directory,target:diff.targetBranch ?? ""})}</p>
+          <div className="flex items-center gap-2"><code>{`git merge --no-ff ${diff.branchName}`}</code>
+            <CopyButton value={`git merge --no-ff ${diff.branchName}`} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+          </div>
+        </div>
+      )}
 
       {!collapsed && (
         <div className="grid gap-2.5">

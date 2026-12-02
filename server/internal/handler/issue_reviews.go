@@ -54,15 +54,20 @@ func (h *Handler) myIssueReviews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type item struct {
-		ID         uuid.UUID `json:"id"`
-		IssueID    uuid.UUID `json:"issue_id"`
-		Identifier string    `json:"identifier"`
-		Title      string    `json:"title"`
-		RoundNo    int32     `json:"round_no"`
+		SubmittedByType string    `json:"submitted_by_type"`
+		SubmittedByID   uuid.UUID `json:"submitted_by_id"`
+		FileCount       int32     `json:"file_count"`
+		Additions       int32     `json:"additions"`
+		Deletions       int32     `json:"deletions"`
+		ID              uuid.UUID `json:"id"`
+		IssueID         uuid.UUID `json:"issue_id"`
+		Identifier      string    `json:"identifier"`
+		Title           string    `json:"title"`
+		RoundNo         int32     `json:"round_no"`
 	}
 	out := make([]item, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, item{x.ID, x.IssueID, fmt.Sprintf("%s-%d", x.IssuePrefix, x.Number), x.Title, x.RoundNo})
+		out = append(out, item{x.SubmittedByType, x.SubmittedByID, x.FileCount, x.Additions, x.Deletions, x.ID, x.IssueID, fmt.Sprintf("%s-%d", x.IssuePrefix, x.Number), x.Title, x.RoundNo})
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Reviews []item `json:"reviews"`
