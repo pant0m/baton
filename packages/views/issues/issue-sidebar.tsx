@@ -29,6 +29,7 @@ import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { AttachmentList } from "./attachment-list";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
+import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
@@ -114,6 +115,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
       .filter(step => step.statusKey !== "cancelled" || issue.statusKey === "cancelled")
     : [];
   const field = useFieldSave();
+  const reviewMove = useDeliveryMoveConfirmation(field.setError);
   const [selected, setSelected] = useState(issue.statusKey);
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
@@ -131,13 +133,16 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
     }
   }, [apply, handoff, pendingMemberDeparted]);
   return <div className="grid gap-2">
+    {reviewMove.dialog}
     <Field label={t("issueStatus")} error={field.error} hint={field.pending ? t("saving") : undefined}>
       {props => <Select {...props} value={handoff?.status ?? (field.pending ? selected : issue.statusKey)}
         disabled={!steps?.length || projectPending || field.pending || !!handoff}
-        aria-busy={field.pending || undefined} onChange={event => {
+        aria-busy={field.pending || undefined} onChange={async event => {
           const next = event.target.value;
           if (!steps?.some(step => step.statusKey === next) || next === issue.statusKey) return;
           field.setError(undefined);
+          const confirmation = reviewMove.checkMove(issue, next, steps);
+          if (confirmation && await confirmation) return;
           const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped });
           if (target) setHandoff({ status: next, member: target.id });
           else apply(next);

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, fill } from "../test-support";
+import { IssuePage } from "./issue-page";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
 
@@ -525,14 +526,18 @@ test.each(["board", "list"])("waiting badge appears in the %s layout", async vie
   expect(await screen.findByText(t("issueWaitingCount", { count: 2 }))).toBeTruthy();
 });
 
-test.each([
+const deliveryMoves = [
   { target: "done", label: "statusDone", action: "reviewApprove", state: "approved" },
   { target: "todo", label: "statusTodo", action: "reviewReturn", state: "returned" },
-] as const)("board confirms a pending delivery before moving toward $target", async ({ target, label, action, state }) => {
+] as const;
+const deliveryMoveCases = ["board", "sidebar"].flatMap(surface => deliveryMoves.map(move => ({ surface, ...move })));
+
+test.each(deliveryMoveCases)("$surface confirms a pending delivery before moving toward $target", async ({ surface, target, label, action, state }) => {
   const row = issue(12, "in_review");
-  const { writes } = mountIssues(<IssuesPage />, {
+  const { writes } = mountIssues(surface === "board" ? <IssuesPage /> : <IssuePage issue={row.id} />, {
     issues: [row], defaultKeys: ["todo", "in_review", "done", "cancelled"],
     respond: (url, method) => {
+      if (url.pathname === "/api/issues/id-12" && method === "GET") return Response.json({ ...row, attachments: [] });
       if (url.pathname === "/api/statuses") return Response.json({ statuses: [
         ["todo","unstarted"],["in_review","started"],["done","done"],["cancelled","closed"],
       ].map(([key,category],position) => ({ key, name:key, category,position,is_builtin:true,color:"#123456" })) });
@@ -546,8 +551,14 @@ test.each([
       if (method === "POST") return Response.json({ ...row, status_key:target, attachments:[] });
     },
   });
-  await screen.findByRole("link", { name:"Task 12" });
-  fireEvent.click(moves(12).getByRole("menuitem",{name:movedTo(t(label))}));
+  if (surface === "board") {
+    await screen.findByRole("link", { name: "Task 12" });
+    fireEvent.click(moves(12).getByRole("menuitem", { name: movedTo(t(label)) }));
+  } else {
+    const status = await screen.findByLabelText(t("issueStatus"));
+    await waitFor(() => expect(status.hasAttribute("disabled")).toBe(false));
+    fireEvent.change(status, { target: { value: target } });
+  }
   const dialog = within(await screen.findByRole("dialog",{name:t(action)}));
   expect(writes).toHaveLength(0);
   if (state === "returned") {
