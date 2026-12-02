@@ -68,6 +68,9 @@ func (p *profileAdapter) Probe(ctx context.Context) (agent.ProbeInfo, error) {
 }
 
 func (p *profileAdapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+	if opts.RuntimeKind == "" {
+		opts.RuntimeKind = p.Kind()
+	}
 	if len(p.profile.FixedArgs) > 0 {
 		mergedArgs := make([]string, 0, len(p.profile.FixedArgs)+len(opts.CustomArgs))
 		mergedArgs = append(mergedArgs, p.profile.FixedArgs...)

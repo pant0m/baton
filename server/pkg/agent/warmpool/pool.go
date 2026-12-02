@@ -23,6 +23,14 @@ type WarmEntry interface {
 	Close() error
 }
 
+// SessionKey builds the pool key for a native session under adapterKind.
+func SessionKey(adapterKind, sessionID string) string {
+	if adapterKind == "" || sessionID == "" {
+		return ""
+	}
+	return adapterKind + ":" + sessionID
+}
+
 // Config tunes a Pool. The zero value uses the defaults of eight idle entries
 // and a fifteen minute idle lifetime.
 type Config struct {

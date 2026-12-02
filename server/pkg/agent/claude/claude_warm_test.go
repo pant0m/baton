@@ -14,6 +14,7 @@ import (
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/warmpool"
+	"baton/server/pkg/protocol"
 )
 
 const (
@@ -551,4 +552,127 @@ done
 			t.Fatalf("expected fresh warm session parked, pool.Len=%d", pool.Len())
 		}
 	})
+}
+
+func TestClaudeWarmFingerprintCoversAllConfigDimensions(t *testing.T) {
+	adapter := fakeClaude(t, `
+printf '{"type":"system","subtype":"init","session_id":"claude-fp-sess","model":"claude-sonnet-4-6"}\n'
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  uuid=$(printf '%s' "$line" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
+  printf '{"type":"user","uuid":"%s","isReplay":true,"session_id":"claude-fp-sess","message":{"role":"user","content":[{"type":"text","text":"replayed"}]}}\n' "$uuid"
+  printf '{"type":"assistant","session_id":"claude-fp-sess","message":{"model":"claude-sonnet-4-6","content":[{"type":"text","text":"pid:%s"}]}}\n' "$$"
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"pid:%s","session_id":"claude-fp-sess","total_cost_usd":0.01,"usage":{"input_tokens":3,"output_tokens":2}}\n' "$$"
+done
+`)
+
+	skillDir1 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(skillDir1, "SKILL.md"), []byte("# Skill v1"), 0o600)
+	skillDir2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(skillDir2, "SKILL.md"), []byte("# Skill v2"), 0o600)
+	pluginDir1 := t.TempDir()
+	pluginDir2 := t.TempDir()
+
+	cases := []struct {
+		name      string
+		expectOld bool
+		mutate    func(*agent.RunOptions)
+	}{
+		{
+			name: "skills",
+			mutate: func(o *agent.RunOptions) {
+				o.Skills = []agent.StagedSkill{{Name: "deploy", Description: "v2", DirPath: skillDir2}}
+			},
+		},
+		{
+			name: "mcp_servers",
+			mutate: func(o *agent.RunOptions) {
+				o.WorkspaceMCP = []protocol.MCPServerConfig{{Name: "docs", Transport: "http", URL: "https://mcp-v2.example.com"}}
+			},
+		},
+		{
+			name: "plugins",
+			mutate: func(o *agent.RunOptions) {
+				o.Plugins = []agent.StagedPlugin{{ID: "pl-2", Name: "audit", Version: "2.0.0", DirPath: pluginDir2}}
+			},
+		},
+		{
+			name:      "runtime_profile",
+			expectOld: true,
+			mutate: func(o *agent.RunOptions) {
+				o.RuntimeKind = "prof_claude_b"
+			},
+		},
+		{
+			name: "runtime_profile_args",
+			mutate: func(o *agent.RunOptions) {
+				o.CustomArgs = []string{"--profile-v2"}
+			},
+		},
+		{
+			name: "env_var_keys",
+			mutate: func(o *agent.RunOptions) {
+				o.EnvVars = map[string]string{"KEY_B": "1"}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := warmpool.New(warmpool.Config{MaxIdle: 4, IdleTTL: time.Minute})
+			defer pool.Close()
+			base := agent.RunOptions{
+				RuntimeKind:  "prof_claude_a",
+				WorkDir:      t.TempDir(),
+				Prompt:       "turn 1",
+				Mode:         "rpc",
+				WarmPool:     pool,
+				Skills:       []agent.StagedSkill{{Name: "deploy", Description: "v1", DirPath: skillDir1}},
+				WorkspaceMCP: []protocol.MCPServerConfig{{Name: "docs", Transport: "http", URL: "https://mcp-v1.example.com"}},
+				Plugins:      []agent.StagedPlugin{{ID: "pl-1", Name: "audit", Version: "1.0.0", DirPath: pluginDir1}},
+				EnvVars:      map[string]string{"KEY_A": "1"},
+				CustomArgs:   []string{"--profile-v1"},
+				BatonEnv:     agent.BatonRunEnv{RunToken: warmTok1, RunID: "run-1"},
+				Timeout:      5 * time.Second,
+			}
+			s1, err := adapter.Start(t.Context(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, r1 := collect(s1)
+			if r1.Outcome != "completed" {
+				t.Fatalf("turn 1 = %+v", r1)
+			}
+			oldPID, err := strconv.Atoi(strings.TrimPrefix(r1.FinalText, "pid:"))
+			if err != nil || oldPID <= 0 {
+				t.Fatalf("parse old pid from %q: %v", r1.FinalText, err)
+			}
+
+			changed := base
+			changed.SessionID = r1.SessionID
+			changed.Prompt = "turn 2"
+			changed.BatonEnv.RunToken = warmTok2
+			tc.mutate(&changed)
+			s2, err := adapter.Start(t.Context(), changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, r2 := collect(s2)
+			if r2.Outcome != "completed" {
+				t.Fatalf("turn 2 = %+v", r2)
+			}
+			if r1.FinalText == r2.FinalText {
+				t.Fatalf("config change in %s reused old warm process (%s) instead of starting a new one", tc.name, r1.FinalText)
+			}
+			if !tc.expectOld {
+				deadline := time.Now().Add(800 * time.Millisecond)
+				for time.Now().Before(deadline) && syscall.Kill(oldPID, 0) == nil {
+					time.Sleep(15 * time.Millisecond)
+				}
+				if syscall.Kill(oldPID, 0) == nil {
+					t.Fatalf("fingerprint mismatch in %s did not close old warm process PID %d", tc.name, oldPID)
+				}
+			}
+		})
+	}
 }

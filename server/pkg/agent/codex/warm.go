@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	warmKeyPrefix              = "codex:"
 	appServerProbeTimeout      = 3 * time.Second
 	codexInterruptGraceTimeout = 300 * time.Millisecond
 	codexSteerTimeout          = 8 * time.Second
@@ -113,6 +112,7 @@ func subtractRawUsage(total, base codexRawUsage) codexRawUsage {
 
 type warmEntry struct {
 	mu          sync.Mutex
+	runtimeKind string
 	threadID    string
 	initialized bool
 	fingerprint string
@@ -130,10 +130,7 @@ var _ warmpool.WarmEntry = (*warmEntry)(nil)
 func (e *warmEntry) Key() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.threadID == "" {
-		return ""
-	}
-	return warmKeyPrefix + e.threadID
+	return warmpool.SessionKey(e.runtimeKind, e.threadID)
 }
 
 func (e *warmEntry) Fingerprint() string { return e.fingerprint }
@@ -188,6 +185,7 @@ func buildWarmRunEnvVars(b agent.BatonRunEnv) map[string]string {
 }
 
 func computeWarmFingerprint(
+	runtimeKind string,
 	binary string,
 	opts agent.RunOptions,
 	model string,
@@ -196,16 +194,12 @@ func computeWarmFingerprint(
 	mcpEnv []string,
 ) string {
 	h := sha256.New()
+	cliproc.WriteWarmConfigFingerprint(h, runtimeKind, binary, opts)
 	writeField := func(s string) {
 		_, _ = fmt.Fprintf(h, "%d:%s|", len(s), s)
 	}
-
-	workDir := canonicalWorkDir(opts.WorkDir)
-	writeField(binary)
-	writeField(workDir)
 	writeField(model)
 	writeField(mappedEffort)
-
 	writeField(fmt.Sprintf("mcp_overrides:%d", len(mcpOverrides)))
 	for _, item := range mcpOverrides {
 		writeField(item)
@@ -216,38 +210,7 @@ func computeWarmFingerprint(
 	for _, item := range sortedMCPEnv {
 		writeField(item)
 	}
-
-	envKeys := make([]string, 0, len(opts.EnvVars))
-	for k := range opts.EnvVars {
-		envKeys = append(envKeys, k)
-	}
-	slices.Sort(envKeys)
-	writeField(fmt.Sprintf("env:%d", len(envKeys)))
-	for _, k := range envKeys {
-		writeField(k)
-		writeField(opts.EnvVars[k])
-	}
-
-	writeField(fmt.Sprintf("args:%d", len(opts.CustomArgs)))
-	for _, arg := range opts.CustomArgs {
-		writeField(arg)
-	}
-
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-func canonicalWorkDir(raw string) string {
-	workDir := strings.TrimSpace(raw)
-	if workDir == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(workDir); err == nil {
-		if real, symErr := filepath.EvalSymlinks(abs); symErr == nil {
-			return real
-		}
-		return abs
-	}
-	return workDir
 }
 
 func (a Adapter) startWarm(
@@ -263,11 +226,15 @@ func (a Adapter) startWarm(
 	prompt string,
 	redactor *agent.Redactor,
 ) (agent.Session, error) {
-	fingerprint := computeWarmFingerprint(a.binary(), opts, model, mappedEffort, overrides, mcpEnv)
+	runtimeKind := strings.TrimSpace(opts.RuntimeKind)
+	if runtimeKind == "" {
+		runtimeKind = engine.Kind
+	}
+	fingerprint := computeWarmFingerprint(runtimeKind, a.binary(), opts, model, mappedEffort, overrides, mcpEnv)
 
 	var entry *warmEntry
 	if opts.SessionID != "" {
-		if cached, ok := opts.WarmPool.Acquire(warmKeyPrefix+opts.SessionID, fingerprint); ok {
+		if cached, ok := opts.WarmPool.Acquire(warmpool.SessionKey(runtimeKind, opts.SessionID), fingerprint); ok {
 			if typed, ok := cached.(*warmEntry); ok {
 				entry = typed
 			} else {
@@ -283,7 +250,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
+		created, err := a.spawnWarmEntry(ctx, runtimeKind, opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
 		if err != nil {
 			return nil, err
 		}
@@ -302,6 +269,7 @@ func (a Adapter) startWarm(
 
 func (a Adapter) spawnWarmEntry(
 	ctx context.Context,
+	runtimeKind string,
 	opts agent.RunOptions,
 	baseEnv []string,
 	model string,
@@ -363,6 +331,7 @@ func (a Adapter) spawnWarmEntry(
 	}
 
 	return &warmEntry{
+		runtimeKind: runtimeKind,
 		fingerprint: fingerprint,
 		warmDir:     warmDir,
 		envFile:     envFile,

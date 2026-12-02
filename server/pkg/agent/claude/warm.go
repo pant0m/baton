@@ -22,11 +22,10 @@ import (
 	"baton/server/pkg/protocol"
 )
 
-const warmKeyPrefix = "claude:"
-
 // warmEntry implements warmpool.WarmEntry for one persistent Claude Code CLI process.
 type warmEntry struct {
 	mu          sync.Mutex
+	runtimeKind string
 	sessionID   string
 	fingerprint string
 	warmDir     string
@@ -41,10 +40,7 @@ var _ warmpool.WarmEntry = (*warmEntry)(nil)
 func (e *warmEntry) Key() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.sessionID == "" {
-		return ""
-	}
-	return warmKeyPrefix + e.sessionID
+	return warmpool.SessionKey(e.runtimeKind, e.sessionID)
 }
 
 func (e *warmEntry) Fingerprint() string { return e.fingerprint }
@@ -99,11 +95,15 @@ func (a Adapter) startWarm(
 	}
 
 	effectiveSkills := collectEffectiveSkills(opts.Skills, opts.SkillPaths)
-	fingerprint := computeWarmFingerprint(a.binary(), opts, mappedEffort, mcpJSON, effectiveSkills)
+	runtimeKind := strings.TrimSpace(opts.RuntimeKind)
+	if runtimeKind == "" {
+		runtimeKind = engine.Kind
+	}
+	fingerprint := computeWarmFingerprint(runtimeKind, a.binary(), opts, mappedEffort, mcpJSON)
 
 	var entry *warmEntry
 	if opts.SessionID != "" {
-		if cached, ok := opts.WarmPool.Acquire(warmKeyPrefix+opts.SessionID, fingerprint); ok {
+		if cached, ok := opts.WarmPool.Acquire(warmpool.SessionKey(runtimeKind, opts.SessionID), fingerprint); ok {
 			if typed, ok := cached.(*warmEntry); ok {
 				entry = typed
 			} else {
@@ -119,7 +119,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
+		created, err := a.spawnWarmEntry(ctx, runtimeKind, opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
 		if err != nil {
 			return nil, err
 		}
@@ -138,6 +138,7 @@ func (a Adapter) startWarm(
 
 func (a Adapter) spawnWarmEntry(
 	ctx context.Context,
+	runtimeKind string,
 	opts agent.RunOptions,
 	baseEnv []string,
 	redactor *agent.Redactor,
@@ -223,6 +224,7 @@ func (a Adapter) spawnWarmEntry(
 	}
 
 	return &warmEntry{
+		runtimeKind: runtimeKind,
 		fingerprint: fingerprint,
 		warmDir:     warmDir,
 		runEnvPath:  runEnvPath,
@@ -255,78 +257,17 @@ func buildWarmRunEnvVars(b agent.BatonRunEnv) map[string]string {
 }
 
 func computeWarmFingerprint(
+	runtimeKind string,
 	binary string,
 	opts agent.RunOptions,
 	mappedEffort string,
 	mcpJSON []byte,
-	effectiveSkills []agent.StagedSkill,
 ) string {
 	h := sha256.New()
-	writeField := func(s string) {
-		_, _ = fmt.Fprintf(h, "%d:%s|", len(s), s)
-	}
-	writeBytes := func(b []byte) {
-		_, _ = fmt.Fprintf(h, "%d:", len(b))
-		_, _ = h.Write(b)
-		_, _ = h.Write([]byte{'|'})
-	}
-
-	workDir := strings.TrimSpace(opts.WorkDir)
-	if workDir != "" {
-		if abs, err := filepath.Abs(workDir); err == nil {
-			if real, symErr := filepath.EvalSymlinks(abs); symErr == nil {
-				workDir = real
-			} else {
-				workDir = abs
-			}
-		}
-	}
-
-	writeField(binary)
-	writeField(workDir)
-	writeField(cliModel(opts.Model))
-	writeField(mappedEffort)
-	writeField(opts.SystemPrompt)
-	writeBytes(mcpJSON)
-
-	writeField(fmt.Sprintf("skills:%d", len(effectiveSkills)))
-	for _, s := range effectiveSkills {
-		writeField(s.Name)
-		writeField(s.Description)
-		writeField(s.DirPath)
-		if info, err := os.Stat(s.DirPath); err == nil {
-			skillFile := s.DirPath
-			if info.IsDir() {
-				skillFile = filepath.Join(s.DirPath, "SKILL.md")
-			}
-			if data, readErr := os.ReadFile(skillFile); readErr == nil {
-				sum := sha256.Sum256(data)
-				writeBytes(sum[:])
-			}
-		}
-	}
-
-	writeField(fmt.Sprintf("plugins:%d", len(opts.Plugins)))
-	for _, p := range opts.Plugins {
-		writeField(strings.TrimSpace(p.DirPath))
-	}
-
-	envKeys := make([]string, 0, len(opts.EnvVars))
-	for k := range opts.EnvVars {
-		envKeys = append(envKeys, k)
-	}
-	slices.Sort(envKeys)
-	writeField(fmt.Sprintf("env:%d", len(envKeys)))
-	for _, k := range envKeys {
-		writeField(k)
-		writeField(opts.EnvVars[k])
-	}
-
-	writeField(fmt.Sprintf("args:%d", len(opts.CustomArgs)))
-	for _, arg := range opts.CustomArgs {
-		writeField(arg)
-	}
-
+	cliproc.WriteWarmConfigFingerprint(h, runtimeKind, binary, opts)
+	_, _ = fmt.Fprintf(h, "%d:%s|%d:%s|%d:", len(cliModel(opts.Model)), cliModel(opts.Model), len(mappedEffort), mappedEffort, len(mcpJSON))
+	_, _ = h.Write(mcpJSON)
+	_, _ = h.Write([]byte{'|'})
 	return hex.EncodeToString(h.Sum(nil))
 }
 

@@ -57,6 +57,7 @@ type StagedPlugin struct {
 }
 
 type RunOptions struct {
+	RuntimeKind        string
 	WorkDir            string
 	SessionDir         string
 	SessionID          string

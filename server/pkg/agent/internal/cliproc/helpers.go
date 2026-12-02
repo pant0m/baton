@@ -3,9 +3,12 @@ package cliproc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -850,4 +853,161 @@ func mustErrorPayload(message string) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return raw
+}
+
+// WriteWarmConfigFingerprint hashes all shared agent configuration inputs that
+// govern whether a parked warm CLI session can be reused: runtime profile/kind,
+// executable path, canonical working directory, system prompt, skills, MCP
+// servers, plugins, environment variables, and custom arguments.
+func WriteWarmConfigFingerprint(h hash.Hash, runtimeKind, binary string, opts agent.RunOptions) {
+	writeField := func(s string) {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(s), s)
+	}
+	writeBytes := func(b []byte) {
+		_, _ = fmt.Fprintf(h, "%d:", len(b))
+		_, _ = h.Write(b)
+		_, _ = h.Write([]byte{'|'})
+	}
+	hashPathContents := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return
+		}
+		if !info.IsDir() {
+			if data, readErr := os.ReadFile(p); readErr == nil {
+				sum := sha256.Sum256(data)
+				writeBytes(sum[:])
+			}
+			return
+		}
+		var rels []string
+		_ = filepath.WalkDir(p, func(cur string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || !d.Type().IsRegular() {
+				return nil
+			}
+			if rel, relErr := filepath.Rel(p, cur); relErr == nil {
+				rels = append(rels, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		slices.Sort(rels)
+		writeField(fmt.Sprintf("files:%d", len(rels)))
+		for _, rel := range rels {
+			writeField(rel)
+			if data, readErr := os.ReadFile(filepath.Join(p, filepath.FromSlash(rel))); readErr == nil {
+				sum := sha256.Sum256(data)
+				writeBytes(sum[:])
+			}
+		}
+	}
+	hashMCPList := func(label string, servers []protocol.MCPServerConfig) {
+		writeField(fmt.Sprintf("%s:%d", label, len(servers)))
+		for _, srv := range servers {
+			writeField(srv.Name)
+			writeField(srv.Transport)
+			writeField(srv.Command)
+			writeField(fmt.Sprintf("args:%d", len(srv.Args)))
+			for _, arg := range srv.Args {
+				writeField(arg)
+			}
+			writeField(srv.Cwd)
+			writeField(srv.URL)
+			envKeys := make([]string, 0, len(srv.Env))
+			for k := range srv.Env {
+				envKeys = append(envKeys, k)
+			}
+			slices.Sort(envKeys)
+			writeField(fmt.Sprintf("env:%d", len(envKeys)))
+			for _, k := range envKeys {
+				writeField(k)
+				writeField(srv.Env[k])
+			}
+			hdrKeys := make([]string, 0, len(srv.Headers))
+			for k := range srv.Headers {
+				hdrKeys = append(hdrKeys, k)
+			}
+			slices.Sort(hdrKeys)
+			writeField(fmt.Sprintf("headers:%d", len(hdrKeys)))
+			for _, k := range hdrKeys {
+				writeField(k)
+				writeField(srv.Headers[k])
+			}
+		}
+	}
+
+	workDir := strings.TrimSpace(opts.WorkDir)
+	if workDir != "" {
+		if abs, err := filepath.Abs(workDir); err == nil {
+			if real, symErr := filepath.EvalSymlinks(abs); symErr == nil {
+				workDir = real
+			} else {
+				workDir = abs
+			}
+		}
+	}
+
+	writeField(runtimeKind)
+	writeField(binary)
+	writeField(workDir)
+	writeField(opts.SystemPrompt)
+
+	seenSkillDirs := make(map[string]bool, len(opts.Skills))
+	writeField(fmt.Sprintf("skills:%d", len(opts.Skills)))
+	for _, s := range opts.Skills {
+		writeField(s.Name)
+		writeField(s.Description)
+		writeField(s.Source)
+		writeField(s.DirPath)
+		hashPathContents(s.DirPath)
+		if trimmed := strings.TrimSpace(s.DirPath); trimmed != "" {
+			seenSkillDirs[trimmed] = true
+		}
+	}
+	var extraPaths []string
+	for _, p := range opts.SkillPaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" && !seenSkillDirs[trimmed] {
+			seenSkillDirs[trimmed] = true
+			extraPaths = append(extraPaths, trimmed)
+		}
+	}
+	writeField(fmt.Sprintf("skill_paths:%d", len(extraPaths)))
+	for _, p := range extraPaths {
+		writeField(p)
+		hashPathContents(p)
+	}
+
+	hashMCPList("workspace_mcp", opts.WorkspaceMCP)
+	hashMCPList("private_mcp", opts.AgentPrivateMCP)
+
+	writeField(fmt.Sprintf("plugins:%d", len(opts.Plugins)))
+	for _, p := range opts.Plugins {
+		writeField(p.ID)
+		writeField(p.Name)
+		writeField(p.Version)
+		writeField(strings.TrimSpace(p.DirPath))
+		writeBytes(p.HooksJSON)
+		writeBytes(p.MCPJSON)
+		hashPathContents(p.DirPath)
+	}
+
+	envKeys := make([]string, 0, len(opts.EnvVars))
+	for k := range opts.EnvVars {
+		envKeys = append(envKeys, k)
+	}
+	slices.Sort(envKeys)
+	writeField(fmt.Sprintf("env:%d", len(envKeys)))
+	for _, k := range envKeys {
+		writeField(k)
+		writeField(opts.EnvVars[k])
+	}
+
+	writeField(fmt.Sprintf("args:%d", len(opts.CustomArgs)))
+	for _, arg := range opts.CustomArgs {
+		writeField(arg)
+	}
 }

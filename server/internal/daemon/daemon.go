@@ -1638,7 +1638,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		chatIDStr = bundle.Run.ChatID.String()
 	}
 	options := agent.RunOptions{
-		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
+		RuntimeKind: d.adapter.Kind(),
+		WorkDir:     work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: workspaceMCP, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs,
