@@ -37,6 +37,7 @@
 | `packages/views/shared` | 多个功能共用的业务组件和工具（成员与智能体显示、错误文案、加载反馈、Markdown） |
 | `packages/views/platform` | 应用接线：接口、导航、登录态、工作区、实时连接、主题 |
 | `packages/views/i18n/catalog` | 全部界面文案，按领域分片，通过 `t()` 读取 |
+| `apps/collab/` | 可选的单实例文档实时协作服务，复用 `@baton/editor` 的 Markdown 与块模型，通过 Go 内部接口落库 |
 | `apps/web/` | Next.js 路由和布局。框架相关的代码只放这里 |
 | `apps/desktop/` | Electron 桌面客户端。Vite 单页渲染层复用 `@baton/views`；Electron 主进程负责本机回环桥接代理、内置零命令行 `baton daemon` 守护进程生命周期、原生系统通知、系统托盘与 `electron-updater` 自动更新 |
 | `deploy/` | 一键生产环境容器编排（`docker-compose.prod.yml`、`Caddyfile` 与 `.env.prod.example`，配合根级多阶段 `Dockerfile`） |
