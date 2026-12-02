@@ -122,6 +122,7 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		body = []byte(service.NeutralDocMentions(string(body)))
 	}
 	w.Write(body)
 }

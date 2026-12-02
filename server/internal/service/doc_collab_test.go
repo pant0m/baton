@@ -138,3 +138,25 @@ func TestLiveWriterRangesUseUTF8Coordinates(t *testing.T) {
 		t.Fatal(d.BlockAuthors, err)
 	}
 }
+
+func TestCollabSnapshotNeutralizesLegacyDocMentions(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := uuid.New()
+	if _, err := f.pool.Exec(ctx, "UPDATE docs SET content = $1 WHERE workspace_id = $2 AND id = $3", "See [Secret Title](mention://doc/"+target.String()+")", f.ws, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	s, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "See [doc](mention://doc/" + target.String() + ")"
+	if s.Content != want {
+		t.Fatalf("got %q, want %q", s.Content, want)
+	}
+}

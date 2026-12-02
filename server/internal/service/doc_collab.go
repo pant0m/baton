@@ -34,7 +34,7 @@ func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (Coll
 			return err
 		}
 		row, err := q.GetDocCollab(ctx, db.GetDocCollabParams{WorkspaceID: ws, DocID: id})
-		snapshot = CollabSnapshot{Content: d.Content, Revision: d.Revision, Epoch: row.Epoch, StateRevision: row.Revision, State: row.State}
+		snapshot = CollabSnapshot{Content: NeutralDocMentions(d.Content), Revision: d.Revision, Epoch: row.Epoch, StateRevision: row.Revision, State: row.State}
 		return err
 	})
 	return snapshot, err
