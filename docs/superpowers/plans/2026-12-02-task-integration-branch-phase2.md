@@ -19,28 +19,40 @@ Check lock handoff after early completion, verified ownership under name collisi
 ## File Structure and Tasks
 
 ### Task 1 — Execution relationships
-**Files:** `server/pkg/protocol/bundle.go`, `server/internal/service/run_claim.go`, `server/pkg/db/queries/issues.sql`, generated SQL, `server/internal/service/run_test.go`.
+**Files:** `server/pkg/protocol/bundle.go`, `server/internal/service/run_claim.go`, `server/pkg/db/queries/issues.sql`, `server/pkg/db/generated/issues.sql.go`, `server/internal/service/run_test.go`.
 **Interface:** optional TaskRelationships with Parent, FinishedChildren, FinishedPrerequisites, SquadAssigned and Responsible. Issue references contain ID and identifier.
-- [ ] Test a real claim with done/open relationships, ownership and parent eligibility, run red.
-- [ ] Populate with unlocked workspace-scoped reads in the bundle transaction. Generate sqlc, run green and commit.
+
+- [x] Test a real claim with done/open relationships, ownership and parent eligibility, run red.
+- [x] Populate with unlocked workspace-scoped reads in the bundle transaction. Generate sqlc, run green and commit.
 
 ### Task 2 — Parent origin and delivery
 **Files:** `server/internal/daemon/local_worktree.go`, `ship.go`, `local_worktree_test.go`, `ship_test.go`.
 **Interface:** verified task branch lookup and persistent parentStarted flag. Capture dirty snapshots only for HEAD-origin branches.
-- [ ] Write real-Git tests for dirty parent start, continuation, child Ship suppression and merged-history secret scan. Run red.
-- [ ] Add state trailer, parent-tip planning and Ship guard. Verify tests and commit.
+
+- [x] Write real-Git tests for dirty parent start, continuation, child Ship suppression and merged-history secret scan. Run red.
+- [x] Add state trailer, parent-tip planning and Ship guard. Verify tests and commit.
 
 ### Task 3 — Source integration and conflict delivery
-**Files:** `server/internal/daemon/task_merge.go`, `task_merge_test.go`, `local_worktree.go`, `workspace.go`, `prompt.go`, `server/pkg/protocol/squad_brief.go`.
+**Files:** `server/internal/daemon/task_merge.go`, `task_merge_test.go`, `local_worktree.go`, `workspace.go`, `task_lock.go`, `dirlock.go`, `prompt.go`, `server/pkg/protocol/squad_brief.go`.
 **Interface:** per-session source outcomes and immutable tips. Separate diff base from the tip delivered to the agent. Pending sources carry verified names/tips that the agent may merge after resolving conflicts.
-- [ ] Exercise finishing lock/timeout, ordered conflict, marker resolution, missing source, squad role, prerequisite and idempotence in temporary Git repositories. Run red.
-- [ ] Acquire/inspect/release one source at a time with bounded wait, skip direct parent/self, merge with --no-ff and hooks disabled. Preserve worktrees on error. Record pending outcomes by ancestry. Restrict manual Git to eligible sources in host mode. Run green and commit.
+
+- [x] Exercise finishing lock/timeout, ordered conflict, marker resolution, missing source, squad role, prerequisite and idempotence in temporary Git repositories. Run red.
+- [x] Acquire/inspect/release one source at a time with bounded wait, skip self, use a nonblocking lock for a prerequisite that is also the parent, and skip cycle-closing waits, merge with --no-ff and hooks disabled. Preserve worktrees on error. Record pending outcomes by ancestry. Restrict manual Git to eligible sources in host mode. Run green and commit.
 
 ### Task 4 — Finish reporting and UI
-**Files:** `server/pkg/protocol/bundle.go`, `server/internal/daemon/daemon.go`, `server/internal/service/run_finish.go`, `run_finish_test.go`, `packages/core/activities/schema.ts`, `packages/views/issues/timeline.tsx`, `packages/views/i18n/catalog/issues.ts`.
+**Files:** `server/pkg/protocol/bundle.go`, `server/internal/daemon/daemon.go`, `server/internal/service/run_finish.go`, `run_finish_test.go`, `server/pkg/db/queries/issue_activities.sql`, `server/pkg/db/generated/issue_activities.sql.go`, `packages/core/activities/schema.ts`, `packages/views/issues/timeline.tsx`, `packages/views/issues/build-timeline.ts`, `packages/views/issues/issue-page.test.tsx`, `packages/views/i18n/catalog/issues.ts`.
 **Interface:** optional UnmergedSources on finish, one issue activity per finish transaction including run ID and identifiers.
-- [ ] Write a failing finish/retry activity test, implement reporting and catalog wording, verify and commit.
+
+- [x] Write a failing finish/retry activity test, implement reporting and catalog wording, verify and commit.
 
 ### Task 5 — Documentation and full gate
 **Files:** `README.md`, `README.zh-CN.md`, `docs/architecture/design.md`, the approved design's status line.
-- [ ] Update user-facing branch and Ship behavior. Check both reserved ports and run the requested make check once at a time. Address failures, verify the final tree, and commit documentation.
+- [x] Update user-facing branch and Ship behavior. Check both reserved ports and run the requested make check once at a time. Address failures, verify the final tree, and commit documentation.
+
+
+## Verification entry points
+
+- `server/internal/service/run_test.go` verifies relationship eligibility and ownership at claim time. `server/internal/service/task_integration_test.go` connects an authenticated child status change and the real parent claim to a Git worktree.
+- `server/internal/daemon/task_merge_test.go` exercises queued receivers, source waits, cycles, replay conflicts, pinned manual merges, missing branches, three-source integration, fallback staging, squad roles and idempotence.
+- `server/internal/daemon/local_worktree_test.go` and `ship_test.go` cover parent-origin delivery and a secret removed before a source was merged.
+- `server/internal/service/run_finish_test.go` verifies an idempotent finish request. `packages/views/issues/issue-page.test.tsx` checks the localized count and identifiers in the rendered timeline.

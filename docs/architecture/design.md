@@ -193,7 +193,9 @@ sequenceDiagram
 ### 4.4 Baton Ship 自动 Draft PR 与 CI 自动修复闭环
 同一任务的所有智能体共用小写任务编号命名的分支。并行评审使用分离检出的只读快照。连接未声明分支模型的旧服务端时，执行端沿用 `baton/<agent>/<issue>`。
 
-1. **高置信度 Diff 密钥泄漏扫描（`daemon/ship.go`）**：在开启 `auto_pr` 的 `worktree` / `docker_worktree` 运行成功后，执行端在推送前逐个扫描任务分支待推送提交的新增行，检查敏感凭据（`sk-*`、`ghp_*` / `github_pat_*`、`AKIA*`、`xox*`、PEM 私钥、`bat_*` 等，自动排除 `vendor/`、`node_modules/` 与各类锁文件）。一旦发现泄漏，立即阻断推送并以 `ship_secret_detected` 失败退出，仅记录规则类型与文件路径，绝不回传密钥原文。
+同项目子任务首次创建分支时继承本机已验证归属的父分支，沿用父分支里的本地改动，由父任务统一交付 PR。运行包给出已完成的子任务与前置任务。执行端等待来源运行收尾，固定来源提交后依次合并，小队任务由队长合入子任务。Diff 起点取自动合并前的提交。遇到首个冲突就交给当次智能体解决，容器中由智能体改文件、执行端暂存并完成合并。缺失、超时或仍待合入的来源编号记入该次运行关联的任务动态。
+
+1. **高置信度 Diff 密钥泄漏扫描（`daemon/ship.go`）**：在开启 `auto_pr` 的 `worktree` / `docker_worktree` 运行成功后，执行端在推送前逐个扫描任务分支待推送提交的新增行，检查敏感凭据（`sk-*`、`ghp_*` / `github_pat_*`、`AKIA*`、`xox*`、PEM 私钥、`bat_*` 等，包含通过合并进入任务分支的提交）。一旦发现泄漏，立即阻断推送并以 `ship_secret_detected` 失败退出，仅记录规则类型与文件路径，绝不回传密钥原文。
 2. **GitHub / GitLab Draft PR 创建**：扫描通过后推送分支，使用执行端或智能体配置的 `GITHUB_TOKEN` / `GH_TOKEN` / `GITLAB_TOKEN` 创建或复用已有 Draft PR / MR，并将 `pr_url` 持久化到运行与任务动态中。
 3. **最多 3 轮 CI 自动修复（`service/issue_ci.go`）**：外部 CI 或命令行通过 `POST /api/issues/{issue}/ci-status`（`baton issue ci-report`）上报 `passed` 或 `failed`。上报 `failed` 时系统写入格式化日志评论并自动入队 `ci_fix` 运行；同一任务累计达到 **3 次** `ci_fix` 后自动停止重派（`limit_reached=true`），防止无限消耗算力。
 
