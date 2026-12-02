@@ -75,15 +75,16 @@ func (h *Handler) decideIssueReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data struct {
-		State  string `json:"state"`
-		Reason string `json:"reason"`
-		Back   string `json:"back_status_key"`
+		ApproveOnly bool   `json:"approve_only"`
+		State       string `json:"state"`
+		Reason      string `json:"reason"`
+		Back        string `json:"back_status_key"`
 	}
 	if !h.readCollaborationJSON(w, r, &data, 64<<10) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	result, err := h.issues.DecideReview(r.Context(), ws.ID, chi.URLParam(r, "issue"), service.ReviewDecision{ID: id, State: data.State, Reason: data.Reason, BackStatusKey: data.Back})
+	result, err := h.issues.DecideReview(r.Context(), ws.ID, chi.URLParam(r, "issue"), service.ReviewDecision{ID: id, ApproveOnly: data.ApproveOnly, State: data.State, Reason: data.Reason, BackStatusKey: data.Back})
 	if err != nil {
 		h.writeIssueError(w, "decide review", err)
 		return

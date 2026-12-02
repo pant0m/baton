@@ -472,3 +472,40 @@ func TestShipScansMergedSourceHistory(t *testing.T) {
 		t.Fatalf("ship: %+v", result)
 	}
 }
+
+func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
+	var draft atomic.Bool
+	draft.Store(true)
+	var writes atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("missing RPC credential")
+		}
+		switch r.URL.Path {
+		case "/repos/acme/demo/pulls/12":
+			_ = json.NewEncoder(w).Encode(map[string]any{"draft": draft.Load(), "node_id": "pr12"})
+		case "/graphql":
+			var body struct {
+				Query     string
+				Variables map[string]string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !strings.Contains(body.Query, "markPullRequestReadyForReview") || body.Variables["id"] != "pr12" {
+				t.Error("wrong mutation")
+			}
+			draft.Store(false)
+			writes.Add(1)
+			http.Error(w, "lost reply", 502)
+		default:
+			t.Error(r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer host.Close()
+	in := protocol.ReadyPullRequestRequest{Provider: "github", Repo: "acme/demo", Number: 12, Env: map[string]string{"GITHUB_API_URL": host.URL, "GITHUB_TOKEN": "fixture"}}
+	if err := markPullRequestReady(t.Context(), in); err == nil {
+		t.Fatal("lost reply was accepted")
+	}
+	if err := markPullRequestReady(t.Context(), in); err != nil || writes.Load() != 1 {
+		t.Fatal(err, writes.Load())
+	}
+}

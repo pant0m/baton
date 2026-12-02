@@ -134,6 +134,28 @@ func (q *Queries) ListIssuePullRequests(ctx context.Context, arg ListIssuePullRe
 	return items, nil
 }
 
+const markLinkedPullRequestReady = `-- name: MarkLinkedPullRequestReady :exec
+UPDATE issue_pull_requests SET state = 'open', updated_at = $1
+WHERE workspace_id = $2 AND issue_id = $3 AND id = $4 AND state = 'draft'
+`
+
+type MarkLinkedPullRequestReadyParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) MarkLinkedPullRequestReady(ctx context.Context, arg MarkLinkedPullRequestReadyParams) error {
+	_, err := q.db.Exec(ctx, markLinkedPullRequestReady,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ID,
+	)
+	return err
+}
+
 const upsertIssuePullRequest = `-- name: UpsertIssuePullRequest :one
 INSERT INTO issue_pull_requests (
     workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch,

@@ -37,3 +37,7 @@ WHERE workspace_id = $1 AND issue_id = $2 AND id = $3;
 -- name: DeleteIssuePullRequestsByIssue :exec
 DELETE FROM issue_pull_requests
 WHERE workspace_id = $1 AND issue_id = $2;
+
+-- name: MarkLinkedPullRequestReady :exec
+UPDATE issue_pull_requests SET state = 'open', updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'draft';

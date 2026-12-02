@@ -20,6 +20,7 @@ type IssueMoveInput struct {
 	BeforeID, AfterID *uuid.UUID
 	Delivery          ReviewDelivery
 	decision          *ReviewDecision
+	mergedReviewID    uuid.UUID
 }
 
 type IssueMoveResult struct {
@@ -39,6 +40,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	if run && principal.IsGuest {
 		return IssueMoveResult{}, ErrRunForbidden
 	}
+	var prClaim *reviewPRClaim
 	var result IssueMoveResult
 	var queued []db.Run
 	var moved, statusChanged bool
@@ -61,10 +63,34 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
 			return ErrRunForbidden
 		}
+		if in.mergedReviewID != uuid.Nil {
+			history, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
+			if err != nil {
+				return err
+			}
+			if len(history) == 0 || history[0].ID != in.mergedReviewID || !history[0].Automatic || history[0].StatusKey != row.StatusKey {
+				return ErrReviewConflict
+			}
+			merged, err := allPRsMerged(ctx, q, row)
+			if err != nil {
+				return err
+			}
+			if !merged {
+				return ErrReviewConflict
+			}
+			if history[0].State == "pending" {
+				in.decision = &ReviewDecision{ID: history[0].ID, State: "approved", Reason: "PR 已合并，视为通过验收", merged: true}
+			} else if !history[0].WaitingForMerge {
+				return ErrReviewConflict
+			}
+		}
 		if in.decision != nil {
 			r, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: row.ID, ID: in.decision.ID})
 			if err != nil {
 				return issueLookupError("read review round", err)
+			}
+			if reviewProcessing(r, s.now()) && !in.decision.merged {
+				return ErrReviewConflict
 			}
 			if actor.Type != ActorMember {
 				return ErrReviewForbidden
@@ -96,6 +122,12 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 				result.Issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 				return err
+			}
+			if r.Automatic && in.decision.State == "approved" && !in.decision.merged {
+				prClaim, err = s.claimReviewPR(ctx, q, row, r, in.decision.ApproveOnly)
+				if err != nil || prClaim != nil {
+					return err
+				}
 			}
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
@@ -212,6 +244,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		return nil
 	})
+	if err == nil && prClaim != nil {
+		return s.finishReviewPR(ctx, actor, prClaim, *in.decision)
+	}
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
 		for _, r := range queued {

@@ -650,3 +650,30 @@ func (q *Queries) ReplaceDepartedReviewers(ctx context.Context, arg ReplaceDepar
 	}
 	return items, nil
 }
+
+const setReviewProcessing = `-- name: SetReviewProcessing :exec
+UPDATE issue_reviews SET processing_id = $1, processing_until = $2,
+    waiting_for_merge = $3
+WHERE workspace_id = $4 AND issue_id = $5 AND id = $6
+`
+
+type SetReviewProcessingParams struct {
+	ProcessingID    pgtype.UUID        `json:"processing_id"`
+	ProcessingUntil pgtype.Timestamptz `json:"processing_until"`
+	WaitingForMerge bool               `json:"waiting_for_merge"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	IssueID         uuid.UUID          `json:"issue_id"`
+	ID              uuid.UUID          `json:"id"`
+}
+
+func (q *Queries) SetReviewProcessing(ctx context.Context, arg SetReviewProcessingParams) error {
+	_, err := q.db.Exec(ctx, setReviewProcessing,
+		arg.ProcessingID,
+		arg.ProcessingUntil,
+		arg.WaitingForMerge,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ID,
+	)
+	return err
+}

@@ -95,6 +95,7 @@ type IssueDeleteHooks struct {
 }
 
 type IssueService struct {
+	DaemonRPC *DaemonRPCService
 	eventSource
 	pool        *pgxpool.Pool
 	queries     *db.Queries

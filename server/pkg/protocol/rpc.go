@@ -147,3 +147,15 @@ type ProviderStatusResponse struct {
 	DefaultModel string                  `json:"default_model,omitempty"`
 	Providers    []RuntimeProviderStatus `json:"providers"`
 }
+
+const RPCReadyPullRequest = "git.ready_pull_request"
+
+type ReadyPullRequestRequest struct {
+	Provider string            `json:"provider"`
+	Repo     string            `json:"repo"`
+	Number   int32             `json:"number"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+type ReadyPullRequestResponse struct {
+	Ready bool `json:"ready"`
+}

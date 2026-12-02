@@ -54,6 +54,12 @@ func rpcParams(raw json.RawMessage, out any) bool {
 
 func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload) protocol.RPCResponsePayload {
 	switch req.Method {
+	case protocol.RPCReadyPullRequest:
+		var in protocol.ReadyPullRequestRequest
+		if !rpcParams(req.Params, &in) || markPullRequestReady(ctx, in) != nil {
+			return rpcFailure("pr_ready_failed", "could not mark pull request ready")
+		}
+		return rpcResult(protocol.ReadyPullRequestResponse{Ready: true})
 	case protocol.RPCBrowseDirs:
 		var in protocol.BrowseDirsRequest
 		if !rpcParams(req.Params, &in) {

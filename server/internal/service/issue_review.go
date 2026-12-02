@@ -27,6 +27,8 @@ type ReviewDelivery struct {
 }
 
 type ReviewDecision struct {
+	ApproveOnly                  bool
+	merged                       bool
 	ID                           uuid.UUID
 	State, Reason, BackStatusKey string
 }
@@ -160,7 +162,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if actor.ID != round.ReviewerID && !CanAdministerWorkspace(role) {
 			return ErrReviewForbidden
 		}
-		if round.State != "pending" || round.StatusKey != row.StatusKey {
+		if reviewProcessing(round, s.now()) || round.State != "pending" || round.StatusKey != row.StatusKey {
 			return ErrReviewConflict
 		}
 		exists, err := isIssueMember(ctx, q, ws, reviewer)
@@ -393,6 +395,9 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
 	if err != nil {
 		return r, err
+	}
+	if decision.merged {
+		actor = Actor{Type: "system"}
 	}
 	return r, reviewActivity(ctx, q, actor, r, decision.State, now)
 }

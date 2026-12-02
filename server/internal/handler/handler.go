@@ -217,6 +217,7 @@ func New(deps Deps) *Handler {
 	h.autopilots.SetPublisher(publisher)
 	h.autopilots.SetEventLogger(deps.Logger)
 	h.daemonRPC = service.NewDaemonRPCService(deps.Queries, deps.DaemonHub, h.skills, deps.Now)
+	h.issues.DaemonRPC = h.daemonRPC
 	h.runtimeProfiles = service.NewRuntimeProfileService(deps.Pool, deps.Queries, deps.Now)
 	h.runtimeProfiles.Runs = runs
 	h.runtimeProfiles.SetPublisher(publisher)

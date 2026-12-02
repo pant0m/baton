@@ -27,8 +27,8 @@ import (
 )
 
 var (
-	ErrPullRequestNotFound  = errors.New("pull request not found")
-	ErrWorkspaceNotFound    = errors.New("workspace not found")
+	ErrPullRequestNotFound    = errors.New("pull request not found")
+	ErrWorkspaceNotFound      = errors.New("workspace not found")
 	ErrVCSWebhookUnauthorized = errors.New("invalid VCS webhook signature")
 )
 
@@ -343,9 +343,8 @@ func (s *VCSPRService) UpsertFromShipRun(ctx context.Context, wsID, issueID uuid
 		title = fmt.Sprintf("PR #%d", parsed.Number)
 	}
 	now := s.now()
-	var existed bool
-	if _, err := s.q.GetIssuePullRequestByURL(ctx, db.GetIssuePullRequestByURLParams{WorkspaceID: wsID, IssueID: issueID, Url: parsed.URL}); err == nil {
-		existed = true
+	if prior, err := s.q.GetIssuePullRequestByURL(ctx, db.GetIssuePullRequestByURLParams{WorkspaceID: wsID, IssueID: issueID, Url: parsed.URL}); err == nil && prior.ID != uuid.Nil {
+		return
 	}
 	saved, err := s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
 		WorkspaceID:  wsID,
@@ -356,7 +355,7 @@ func (s *VCSPRService) UpsertFromShipRun(ctx context.Context, wsID, issueID uuid
 		Title:        title,
 		Url:          parsed.URL,
 		HeadBranch:   strings.TrimSpace(branchName),
-		State:        "open",
+		State:        "draft",
 		CiStatus:     "unknown",
 		LinkSource:   "ship",
 		CreatedAt:    now,
@@ -365,11 +364,9 @@ func (s *VCSPRService) UpsertFromShipRun(ctx context.Context, wsID, issueID uuid
 		return
 	}
 	s.publish(wsID, Actor{}, EventIssuePRChanged, issueID)
-	if !existed {
-		if ws, err := s.q.GetWorkspaceByID(ctx, wsID); err == nil {
-			if issue, err := s.q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID}); err == nil {
-				s.notifyPRInbox(ctx, ws, issue, saved, "pr_linked", Actor{Type: "system"})
-			}
+	if ws, err := s.q.GetWorkspaceByID(ctx, wsID); err == nil {
+		if issue, err := s.q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID}); err == nil {
+			s.notifyPRInbox(ctx, ws, issue, saved, "pr_linked", Actor{Type: "system"})
 		}
 	}
 }
@@ -734,19 +731,42 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 		s.publish(ws.ID, systemActor, EventIssuePRChanged, issue.ID)
 
 		transitioned := false
-		if pr.State == "merged" && prevState != "merged" {
-			s.notifyPRInbox(ctx, ws, issue, saved, "pr_merged", systemActor)
-			if stored.OnPRMergedStatusKey != "" && issue.StatusKey != stored.OnPRMergedStatusKey && s.issues != nil {
-				if transitionActorID == uuid.Nil {
+		if pr.State == "merged" {
+			if prevState != "merged" {
+				s.notifyPRInbox(ctx, ws, issue, saved, "pr_merged", systemActor)
+			}
+			target := stored.OnPRMergedStatusKey
+			var roundID uuid.UUID
+			if s.issues != nil && issue.StatusKey == "in_review" {
+				rounds, err := s.q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws.ID, IssueID: issue.ID})
+				if err != nil {
+					return res, err
+				}
+				if len(rounds) > 0 && rounds[0].Automatic && rounds[0].StatusKey == issue.StatusKey {
+					target = ""
+					if rounds[0].State == "pending" || rounds[0].WaitingForMerge {
+						merged, err := allPRsMerged(ctx, s.q, issue)
+						if err != nil {
+							return res, err
+						}
+						if merged {
+							target = "done"
+							roundID = rounds[0].ID
+							transitionActorID = rounds[0].ReviewerID
+						}
+					}
+				}
+			}
+			if target != "" && issue.StatusKey != target && s.issues != nil && (prevState != "merged" || roundID != uuid.Nil) {
+				if roundID == uuid.Nil {
 					transitionActorID = s.findWorkspaceTransitionActor(ctx, ws.ID, issue)
 				}
 				if transitionActorID != uuid.Nil {
-					actorCtx := WithMemberActor(ctx, transitionActorID)
-					if _, moveErr := s.issues.Move(actorCtx, ws.ID, issue.ID.String(), IssueMoveInput{StatusKey: stored.OnPRMergedStatusKey}); moveErr == nil {
+					if _, err := s.issues.Move(WithMemberActor(ctx, transitionActorID), ws.ID, issue.ID.String(), IssueMoveInput{StatusKey: target, mergedReviewID: roundID}); err == nil {
 						transitioned = true
 						res.Transitioned = append(res.Transitioned, identifier)
-					} else if s.logger != nil {
-						s.logger.WarnContext(ctx, "pr merged issue transition skipped", "workspace_id", ws.ID, "issue", identifier, "status_key", stored.OnPRMergedStatusKey, "error", moveErr)
+					} else if roundID != uuid.Nil && !errors.Is(err, ErrReviewConflict) {
+						return res, err
 					}
 				}
 			}
