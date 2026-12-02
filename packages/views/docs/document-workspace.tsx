@@ -14,7 +14,7 @@ import {
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog, useCopy } from "@baton/ui";
 import { useEffect, useReducer, useState } from "react";
-import { formatDateTimeShort, t } from "../i18n";
+import { formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
@@ -319,7 +319,7 @@ export default function DocumentWorkspace({
           >
             {t("docUpdatedMeta", {
               actor: name(updated),
-              time: formatDateTimeShort(updated.updatedAt),
+              time: formatRelativeTime(updated.updatedAt),
             })}
           </button>
           <RichBody

@@ -16,7 +16,7 @@ import {
 import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { formatDateTime, formatDateTimeShort, t, type MessageKey } from "../i18n";
+import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -56,20 +56,6 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   autopilot_triggered: { label: "inboxKindAutopilotTriggered", tone: "neutral" },
   autopilot: { label: "inboxKindAutopilotTriggered", tone: "neutral" },
 };
-
-function formatRelativeTime(iso: string, now = Date.now()): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return iso;
-  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (diffSec < 60) return t("inboxRelativeJustNow");
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return t("inboxRelativeMinutes", { count: diffMin });
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return t("inboxRelativeHours", { count: diffHour });
-  const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 30) return t("inboxRelativeDays", { count: diffDay });
-  return formatDateTimeShort(iso);
-}
 
 function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): string {
   const now = new Date();

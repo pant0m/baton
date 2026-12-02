@@ -1,3 +1,4 @@
+import { formatDateTimeShort } from "./format";
 import { agentMessages } from "./catalog/agents";
 import { chatMessages } from "./catalog/chats";
 import { collabMessages } from "./catalog/collab";
@@ -65,4 +66,18 @@ function interpolate(template: string, values: MessageValues): string {
 export function t(key: MessageKey, values?: MessageValues): string {
   const template: string = zh[key];
   return values ? interpolate(template, values) : template;
+}
+
+export function formatRelativeTime(iso: string, now = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return t("inboxRelativeJustNow");
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return t("inboxRelativeMinutes", { count: diffMin });
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return t("inboxRelativeHours", { count: diffHour });
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 30) return t("inboxRelativeDays", { count: diffDay });
+  return formatDateTimeShort(iso);
 }

@@ -3,7 +3,7 @@ import { decode, encode } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { formatDateTimeShort, t } from "../i18n";
 import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
@@ -201,6 +201,8 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
           currentRootDetail = {
             ...currentRootDetail,
             revision: 3,
+            updated_by_type: "agent",
+            updated_by_id: activeAgent.id,
             content: "# Architecture Overview\n\nConcurrent server v3 text.",
           };
           return Response.json(
@@ -337,6 +339,7 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
 
   fill(t("docTitleLabel"), "My unsaved title");
   expect(await screen.findByText(t("docConflictBody"), {}, {timeout:3500})).toBeTruthy();
+  expect(screen.getByText(t("docConflictAuthor", { actor: activeAgent.name }))).toBeTruthy();
   fireEvent.click(screen.getByRole("button", {name:t("docConflictReloadLatest")}));
   expect(await screen.findByText("My unsaved title")).toBeTruthy();
   fill(t("docTitleLabel"), "Recovered title");
@@ -382,9 +385,9 @@ test("document chips resolve pasted workspace links and hide inaccessible titles
   expect(screen.queryByText("Hidden title")).toBeNull();
 });
 
-function mountRich(id:string, content:string, authorIds:string[] = []) {
+function mountRich(id:string, content:string, authorIds:string[] = [], updatedAt = timestamp) {
   const summary=makeDocSummary(id,"Rich document");
-  let current={...summary,content,block_authors:authorIds.map(id => ({id,type:id === "alice" ? "member":"agent",updated_at:timestamp}))};
+  let current={...summary,content,updated_at:updatedAt,block_authors:authorIds.map(id => ({id,type:id === "alice" ? "member":"agent",updated_at:timestamp}))};
   return mountIssues(<DocsPage selectedDocId={id}/>,{
     issues:[issue(1)],
     respond:(url,method,body) => {
@@ -410,6 +413,7 @@ test("author avatars follow block runs and preserve the member preference",async
   await waitFor(() => expect(el.querySelectorAll("[data-author-avatar]")).toHaveLength(3));
   expect(el.querySelector("[data-author-id=alice]")?.getAttribute("title")).toContain("Alice");
   expect(el.querySelector("[data-author-avatar=active-agent]")?.getAttribute("title")).toContain("Dispatch Bot");
+  expect(el.querySelector("[data-author-avatar=active-agent]")?.getAttribute("title")).toContain(formatDateTimeShort(timestamp));
   const ed=(el as HTMLElement & {editor:Editor}).editor;
   act(() => {ed.commands.setContent(decode("agent\n\nnew\n\nfirst",ed.schema));});
   expect(Array.from(el.querySelectorAll("[data-author-id]"),n=>n.getAttribute("data-author-id"))).toEqual([activeAgent.id,"alice","alice"]);
@@ -464,4 +468,11 @@ test("the document menu copies its canonical link, archives and confirms deletio
   const dialog=await screen.findByRole("dialog",{name:t("docDeleteConfirmTitle")});
   fireEvent.click(within(dialog).getByRole("button",{name:t("docDeleteConfirmTitle")}));
   await waitFor(()=>expect(writes.at(-1)?.method).toBe("DELETE"));
+});
+
+test("the last editor and relative time open document history", async () => {
+  mountRich("metadata", "paragraph", [], new Date(Date.now() - 6 * 60_000).toISOString());
+  const name = t("docUpdatedMeta", {actor: "Alice", time: t("inboxRelativeMinutes", {count: 6})});
+  fireEvent.click(await screen.findByRole("button", {name}));
+  expect(await screen.findByRole("complementary", {name: t("docInspectorLabel")})).toBeTruthy();
 });
