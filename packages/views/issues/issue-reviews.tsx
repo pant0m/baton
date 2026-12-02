@@ -94,6 +94,7 @@ function RoundDetails({
   prUrl,
   apiBase,
   expanded = false,
+  showPatch = false,
 }: {
   round: Round;
   members: readonly Member[];
@@ -102,11 +103,12 @@ function RoundDetails({
   prUrl?: string;
   apiBase: string;
   expanded?: boolean;
+  showPatch?: boolean;
 }) {
   const { slug, id: workspaceId } = useWorkspace();
   const api = useApi();
   const diff = useQuery({
-    ...reviewDiffQueryOptions(api, workspaceId, round.issueId, round.id),
+    ...reviewDiffQueryOptions(api, workspaceId, round.issueId, round.id, !showPatch),
     enabled: expanded,
     retry: false,
   });
@@ -399,7 +401,7 @@ export function IssueReviewPanel({
   const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
   const previous = pending && rounds[1]?.state === "returned" ? rounds[1] : undefined;
   const previousDiff = useQuery({
-    ...reviewDiffQueryOptions(api, ws.id, issue.id, previous?.id ?? ""),
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, previous?.id ?? "", true),
     enabled: Boolean(previous),
     retry: false,
   });
@@ -439,6 +441,7 @@ export function IssueReviewPanel({
     !roundPrUrl(latestRound)
       ? latestRound
       : undefined;
+  const showHistoryPatch = (r: Round) => r.automatic || !pending && rounds[0]?.id === r.id;
   const activeDiffRound = pending ?? approvedMergeRound;
   const activeDiff = useQuery({
     ...reviewDiffQueryOptions(api, ws.id, issue.id, activeDiffRound?.id ?? ""),
@@ -608,8 +611,8 @@ export function IssueReviewPanel({
               {t("reviewVersion", { round: r.round })} · {t(r.waitingForMerge && issue.statusKey===r.statusKey && rounds[0]?.id===r.id ? "deliveryWaitingMerge" : stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} expanded={expanded.has(r.id)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
-            {expanded.has(r.id) && (r.automatic || !pending && rounds[0]?.id === r.id) && (
+            <RoundDetails round={r} expanded={expanded.has(r.id)} showPatch={showHistoryPatch(r)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
+            {expanded.has(r.id) && showHistoryPatch(r) && (
               <div className="mt-2">
                 <ReviewDiffPanel
                   issueId={issue.id}

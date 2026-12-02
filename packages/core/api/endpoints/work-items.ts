@@ -200,8 +200,8 @@ export function workItemEndpoints({ request }: RequestContext) {
     reassignIssueReview(issueId,id,reviewerId) {
       return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});
     },
-    getReviewDiff(issueId, reviewId, scope = {}) {
-      return request(() => reviewDiffPath(issueId, reviewId), scope, (data) => ReviewDiffResponseSchema.parse(data));
+    getReviewDiff(issueId, reviewId, { commentsOnly, ...scope } = {}) {
+      return request(() => reviewDiffPath(issueId, reviewId) + (commentsOnly ? "?comments_only=1" : ""), scope, (data) => ReviewDiffResponseSchema.parse(data));
     },
     createReviewLineComment(issueId, reviewId, input, scope = {}) {
       return request(

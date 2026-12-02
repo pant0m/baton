@@ -310,7 +310,7 @@ export interface ApiClient {
   listMyReviews(scope?: RequestScope): Promise<PendingReviews>;
   decideIssueReview(issueId: string, id: string, input: ReviewDecisionInput): Promise<IssueDetail>;
   reassignIssueReview(issueId: string, id: string, reviewerId: string): Promise<void>;
-  getReviewDiff(issueId: string, reviewId: string, scope?: RequestScope): Promise<ReviewDiffResponse>;
+  getReviewDiff(issueId: string, reviewId: string, scope?: RequestScope & { commentsOnly?: boolean }): Promise<ReviewDiffResponse>;
   createReviewLineComment(issueId: string, reviewId: string, input: CreateReviewLineCommentInput, scope?: WriteScope): Promise<ReviewLineComment>;
   deleteReviewLineComment(issueId: string, reviewId: string, commentId: string, scope?: WriteScope): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;

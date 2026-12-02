@@ -123,7 +123,7 @@ func (h *Handler) getIssueReviewDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	resp, err := h.issues.GetReviewDiff(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID)
+	resp, err := h.issues.ReviewDiff(r.Context(), ws.ID, chi.URLParam(r, "issue"), reviewID, r.URL.Query().Get("comments_only") == "1")
 	if err != nil {
 		h.writeIssueError(w, "read review diff", err)
 		return

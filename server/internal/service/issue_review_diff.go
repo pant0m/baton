@@ -91,6 +91,10 @@ func resolveReviewDiffSnapshot(ctx context.Context, q *db.Queries, wsID, issueID
 }
 
 func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef string, reviewID uuid.UUID) (ReviewDiffResponse, error) {
+	return s.ReviewDiff(ctx, wsID, issueRef, reviewID, false)
+}
+
+func (s *IssueService) ReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef string, reviewID uuid.UUID, commentsOnly bool) (ReviewDiffResponse, error) {
 	out := ReviewDiffResponse{
 		ReviewID:     reviewID,
 		LineComments: []ReviewLineCommentView{},
@@ -110,16 +114,18 @@ func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueR
 			return issueLookupError("read review round", err)
 		}
 
-		diffRow, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, issue.ID, round)
-		if err != nil {
-			return err
-		}
-		out.RunID = resolvedRunID
-		if diffRow != nil {
-			view := decodeRunDiffView(*diffRow)
-			out.Diff = &view
-		}
+		if !commentsOnly {
+			diffRow, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, issue.ID, round)
+			if err != nil {
+				return err
+			}
+			out.RunID = resolvedRunID
+			if diffRow != nil {
+				view := decodeRunDiffView(*diffRow)
+				out.Diff = &view
+			}
 
+		}
 		rows, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
 		if err != nil {
 			return fmt.Errorf("list review line comments: %w", err)
