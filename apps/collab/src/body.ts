@@ -83,6 +83,19 @@ export function patch(doc: Y.Doc, content: string) {
   }
 }
 
+// Both editors may include a checkpointed insertion, with the solo draft
+// continuing at the same position. Recognize that common insertion before
+// falling back to keeping two versions of an ambiguous block.
+function includesInsertion(base: string, checkpoint: string, draft: string) {
+  let start = 0;
+  while (start < base.length && base[start] === checkpoint[start]) start++;
+  const suffix = base.slice(start);
+  if (checkpoint.length <= base.length || !checkpoint.endsWith(suffix)) return false;
+  const inserted = checkpoint.slice(start, checkpoint.length - suffix.length);
+  return draft.startsWith(base.slice(0, start)) && draft.endsWith(suffix) &&
+    draft.slice(start, draft.length - suffix.length).includes(inserted);
+}
+
 export function recover(base: string, direct: string, live: string) {
   const clean = merge(base, direct, live);
   if (clean !== null) return clean;
@@ -90,9 +103,19 @@ export function recover(base: string, direct: string, live: string) {
     splitBlocks(direct),
     splitBlocks(base),
     splitBlocks(live),
-  ).flatMap(
-    (region) => region.ok ?? [...region.conflict.a, ...region.conflict.b],
-  );
+  ).flatMap(region => {
+    if (region.ok) return region.ok;
+    const { a, b, o } = region.conflict;
+    if (a.length !== o.length || b.length !== o.length) return [...a, ...b];
+    return o.flatMap((original, i) => {
+      const directBlock = a[i]!, liveBlock = b[i]!;
+      if (directBlock === original) return [liveBlock];
+      if (liveBlock === original || directBlock === liveBlock ||
+          includesInsertion(original, liveBlock, directBlock)) return [directBlock];
+      if (includesInsertion(original, directBlock, liveBlock)) return [liveBlock];
+      return [directBlock, liveBlock];
+    });
+  });
   return blocks
     .map((block, i) =>
       i < blocks.length - 1 && !block.endsWith("\n\n")

@@ -31,3 +31,8 @@ test("an interior block keeps its CRDT identity across two disjoint insertions",
   expect(doc.getXmlFragment("body").get(2)).toBe(b);
   expect(doc.getXmlFragment("body").get(3)).toBe(c);
 });
+
+test("recovery recognizes checkpoint typing already extended by the solo editor", () => {
+  expect(recover("First\n\nSecond", "First before gap solo\n\nDirect", "First before\n\nSecond"))
+    .toBe("First before gap solo\n\nDirect");
+});
