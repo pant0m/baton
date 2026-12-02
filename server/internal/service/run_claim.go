@@ -36,7 +36,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID)})
+	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
 	if err != nil {
 		return nil, fmt.Errorf("list run claim candidates: %w", err)
 	}

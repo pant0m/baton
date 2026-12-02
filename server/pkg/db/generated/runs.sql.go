@@ -1188,6 +1188,10 @@ WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= $3::timestamptz OR NOT EXISTS (
+            SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
+                AND prior.id = r.retry_of_run_id AND prior.failure_message = $4::text
+        ))
         AND (r.trigger_kind <> 'children_completed' OR NOT EXISTS (
             SELECT 1 FROM issues child JOIN runs pending
                 ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
@@ -1232,8 +1236,10 @@ SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20
 `
 
 type ListClaimCandidatesParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	WorkspaceID      uuid.UUID   `json:"workspace_id"`
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	RetryCutoff      time.Time   `json:"retry_cutoff"`
+	RateLimitMessage string      `json:"rate_limit_message"`
 }
 
 type ListClaimCandidatesRow struct {
@@ -1242,7 +1248,12 @@ type ListClaimCandidatesRow struct {
 }
 
 func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidatesParams) ([]ListClaimCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listClaimCandidates, arg.WorkspaceID, arg.RuntimeID)
+	rows, err := q.db.Query(ctx, listClaimCandidates,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.RetryCutoff,
+		arg.RateLimitMessage,
+	)
 	if err != nil {
 		return nil, err
 	}

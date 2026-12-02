@@ -8,16 +8,26 @@ import (
 const (
 	FailureTransient         = "transient"
 	FailurePermanent         = "permanent"
+	FailureCodeRateLimited   = "rate_limited"
 	FailureCodeAuthFailed    = "auth_failed"
 	FailureCodeQuotaExceeded = "quota_exceeded"
 )
 
+var rateLimitStatus = regexp.MustCompile(`\b429\b`)
+
+func temporaryProviderLimit(lower string) bool {
+	return strings.Contains(lower, "concurrent request limit") || strings.Contains(lower, "rate limit") || strings.Contains(lower, "rate_limit") || strings.Contains(lower, "too many requests") || (rateLimitStatus.MatchString(lower) && !strings.Contains(lower, "quota") && !strings.Contains(lower, "billing"))
+}
+
 var permanentStatus = regexp.MustCompile(`\b(?:401|403)\b`)
 
-// ClassifyFailureCode maps well-known permanent CLI failure text to a safe,
+// ClassifyFailureCode maps well-known CLI failure text to a safe,
 // non-secret structured failure code suitable for UI display.
 func ClassifyFailureCode(message string) string {
 	lower := strings.ToLower(message)
+	if temporaryProviderLimit(lower) {
+		return FailureCodeRateLimited
+	}
 	for _, part := range []string{
 		"authentication", "authorization", "unauthenticated", "unauthorized", "forbidden",
 		"invalid api key", "incorrect api key", "no api key", "missing api key",
@@ -44,6 +54,9 @@ func ClassifyFailureCode(message string) string {
 // ClassifyFailure treats unknown process and stream failures as retryable.
 func ClassifyFailure(message string) string {
 	message = strings.ToLower(message)
+	if temporaryProviderLimit(message) {
+		return FailureTransient
+	}
 	for _, part := range []string{
 		"authentication", "authorization", "unauthenticated", "unauthorized", "forbidden",
 		"invalid api key", "incorrect api key", "no api key", "missing api key",

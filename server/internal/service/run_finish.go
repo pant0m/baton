@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/pkg/agent"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -42,6 +43,7 @@ const (
 	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
 	runAuthFailed               = "run failed (CLI authentication failed or expired)"
+	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 	runVerificationFailed       = "run failed (verification checks failed)"
 )
@@ -81,6 +83,8 @@ func failureMessageForCode(code string) string {
 		return runShipSecretDetected
 	case "auth_failed":
 		return runAuthFailed
+	case "rate_limited":
+		return runRateLimited
 	case "quota_exceeded":
 		return runQuotaExceeded
 	case "verification_failed":
@@ -102,7 +106,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
-		runAuthFailed, runQuotaExceeded, runVerificationFailed:
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed:
 		return stored
 	}
 	switch kind {
@@ -164,6 +168,14 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		req.Verification = clean
 	}
 	rawFailureMsg := req.FailureMessage
+	if req.Outcome == "failed" {
+		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
+			req.FailureCode = agent.FailureCodeRateLimited
+		}
+		if req.FailureCode == agent.FailureCodeRateLimited {
+			req.FailureKind = agent.FailureTransient
+		}
+	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
 	if req.Outcome == "failed" && req.FailureMessage == "" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, "") {
 		req.FailureMessage = runQuotaExceeded
@@ -176,6 +188,9 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 }
 
 func isQuotaOrRateLimitFailure(code, rawMessage, mappedMessage string) bool {
+	if code == "rate_limited" {
+		return false
+	}
 	if code == "quota_exceeded" || mappedMessage == runQuotaExceeded {
 		return true
 	}

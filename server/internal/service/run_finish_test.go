@@ -407,3 +407,44 @@ func TestFinishOutstandingSourcesRecordedOnce(t *testing.T) {
 		t.Fatalf("activities: %d, %v", matches, err)
 	}
 }
+
+func TestRateLimitedRetryWaitsBeforeClaim(t *testing.T) {
+	for _, route := range []string{"retry", "failover"} {
+		t.Run(route, func(t *testing.T) { testRateLimitedRetry(t, route) })
+	}
+}
+
+func testRateLimitedRetry(t *testing.T, route string) {
+	f := newRunFixture(t)
+	if route == "failover" {
+		routes := []service.FallbackRoute{{RuntimeID: f.claim.RuntimeID, Model: "secondary", OnErrors: []string{"transient"}}}
+		if _, err := f.agents.Update(service.WithMemberActor(t.Context(), f.owner), f.ws, f.agent, service.AgentInput{FallbackRoutes: &routes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := statusClock()
+	f.runs = service.NewRunService(f.pool, f.q, func() time.Time { return now })
+	issue := f.createRunIssue(t, "todo")
+	id := f.seedRun(t, issue.ID)
+	f.mustClaim(t, id)
+	// A 1.2 daemon reports the HTTP status as an authentication error.
+	req := f.finishRequest("failed", "permanent")
+	req.FailureCode = "auth_failed"
+	req.FailureMessage = "HTTP 403 Forbidden: You've reached your concurrent request limit"
+	result, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req)
+	if err != nil || result.RetryRunID == nil {
+		t.Fatalf("retry: %+v %v", result, err)
+	}
+	if b, err := f.runs.Claim(t.Context(), f.ws, f.owner, f.claim); b != nil || err != nil {
+		t.Fatalf("immediate claim: %v, %v", b != nil, err)
+	}
+	now = now.Add(time.Minute)
+	bundle := f.mustClaim(t, *result.RetryRunID)
+	if bundle.Run.TriggerKind != route {
+		t.Fatalf("trigger = %s, want %s", bundle.Run.TriggerKind, route)
+	}
+	result, err = f.runs.FinishRun(t.Context(), f.ws, f.owner, *result.RetryRunID, req)
+	if err != nil || result.RetryRunID != nil {
+		t.Fatalf("exhausted retry: %+v %v", result, err)
+	}
+}

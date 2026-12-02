@@ -28,6 +28,10 @@ WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= @retry_cutoff::timestamptz OR NOT EXISTS (
+            SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
+                AND prior.id = r.retry_of_run_id AND prior.failure_message = @rate_limit_message::text
+        ))
         AND (r.trigger_kind <> 'children_completed' OR NOT EXISTS (
             SELECT 1 FROM issues child JOIN runs pending
                 ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id

@@ -89,3 +89,13 @@ func TestClassifyFailure(t *testing.T) {
 		t.Errorf("ClassifyFailureCode(unknown model) = %q, want empty", got)
 	}
 }
+
+func TestProviderConcurrencyLimitOverridesHTTP403(t *testing.T) {
+	msg := "HTTP 403 Forbidden: You've reached your concurrent request limit"
+	if got := ClassifyFailure(msg); got != FailureTransient {
+		t.Errorf("kind = %s", got)
+	}
+	if got := ClassifyFailureCode(msg); got != "rate_limited" {
+		t.Errorf("code = %s", got)
+	}
+}
