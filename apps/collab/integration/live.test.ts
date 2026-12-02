@@ -548,7 +548,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     );
   });
   test("SIGKILL and direct API write recover pending edits exactly once", async () => {
-    const id = await create(),
+    const id = await create("first\n\nsecond\n\nanchor\n\nlast"),
       a = await connect(id),
       b = await connect(id, other);
     text(a, 0).insert(0, "saved ");
@@ -565,7 +565,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(direct.content).not.toContain("pending");
     await start();
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
-      "saved first\n\npending second\n\ndirect",
+      "saved first\n\npending second\n\nanchor\n\ndirect",
     );
     await eventually(
       () =>
@@ -575,7 +575,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
         markdown(b.document).endsWith("direct"),
     );
     expect(markdown(a.document)).toBe(
-      "saved first\n\npending second\n\ndirect",
+      "saved first\n\npending second\n\nanchor\n\ndirect",
     );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       markdown(b.document),
