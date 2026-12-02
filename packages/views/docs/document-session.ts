@@ -42,6 +42,7 @@ export class DocumentSession<T extends Revision> {
     this.lastEdit = Date.now();
     if (this.status !== "conflict")
       this.status = this.dirty || this.pending ? "saving" : "saved";
+    this.adoptClean();
     this.schedule();
     this.changed();
   }

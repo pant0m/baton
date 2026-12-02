@@ -24,6 +24,8 @@ import {
   blockAuthors,
   bodyInfo,
   decorations,
+  selectionAnchor,
+  type SelectionAnchor,
   type BodyInfo,
   type Author,
 } from "./body-decorations";
@@ -33,6 +35,7 @@ export type { BodyInfo } from "./body-decorations";
 
 type Props = {
   session: DocumentSession<DocDetail>;
+  shareOrigin: string;
   authors: boolean;
   userId: string;
   members: readonly Member[];
@@ -40,7 +43,7 @@ type Props = {
   comments?: readonly DocComment[];
   onInfo: (info: BodyInfo) => void;
   onThread: (id: string) => void;
-  onComment: (quote: string) => void;
+  onComment: (quote: SelectionAnchor) => void;
 };
 type Trigger = {
   from: number;
@@ -61,6 +64,8 @@ export function RichBody(props: Props) {
   const editor = useRef<Editor>(undefined);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
+  const menu = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(0);
   const [error, setError] = useState<string>();
   const [portals, setPortals] = useState<Map<HTMLElement, ReactNode>>(
     new Map(),
@@ -158,6 +163,7 @@ export function RichBody(props: Props) {
         );
         top = coords.bottom - bounds.top;
       }
+      setActive(0);
       setTrigger({
         from: from === to ? from - value.length - 1 : from,
         to,
@@ -239,9 +245,11 @@ export function RichBody(props: Props) {
             url = raw && URL.parse(raw);
           if (
             !url ||
-            ![location.origin, URL.parse(api.baseUrl ?? "")?.origin].includes(
-              url.origin,
-            )
+            ![
+              location.origin,
+              URL.parse(latest.current.shareOrigin)?.origin,
+              URL.parse(api.baseUrl ?? "")?.origin,
+            ].includes(url.origin)
           )
             return false;
           const id = url.pathname.split("/").at(-1);
@@ -283,8 +291,29 @@ export function RichBody(props: Props) {
           files.forEach((f) => upload(f, pos));
           return true;
         },
-        handleKeyDown: (_v, event) => {
-          if (event.key === "Escape") setTrigger(undefined);
+        handleKeyDown: (view, event) => {
+          if (view.composing || event.isComposing) return false;
+          const options =
+            menu.current?.querySelectorAll<HTMLElement>('[role="option"]');
+          if (!options?.length) return false;
+          if (event.key === "Escape") {
+            setTrigger(undefined);
+            return true;
+          }
+          const index = Array.from(options).findIndex(
+            (o) => o.getAttribute("aria-selected") === "true",
+          );
+          if (event.key === "Enter") {
+            options[Math.max(0, index)]?.click();
+            return true;
+          }
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            setActive(
+              (index + options.length + (event.key === "ArrowDown" ? 1 : -1)) %
+                options.length,
+            );
+            return true;
+          }
           return false;
         },
         handleDOMEvents: {
@@ -294,7 +323,10 @@ export function RichBody(props: Props) {
             return false;
           },
           compositionend: () => {
-            queueMicrotask(() => session.compose(false));
+            // Let ProseMirror flush the composition DOM mutations first.
+            setTimeout(() => {
+              if (ed.isDestroyed || !ed.view.composing) session.compose(false);
+            }, 0);
             return false;
           },
         },
@@ -394,9 +426,17 @@ export function RichBody(props: Props) {
       },
     });
     shown.current = session.draft.content;
-    ed.commands.setContent(decode(shown.current, ed.schema), {
-      emitUpdate: false,
-    });
+    const initial = decode(shown.current, ed.schema);
+    if (shown.current === session.base.content) {
+      source = shown.current;
+      blocks = shown.current
+        ? initial.content.content.map((n) => String(n.attrs.source ?? ""))
+        : [];
+    }
+    ed.chain()
+      .setMeta("addToHistory", false)
+      .setContent(initial, { emitUpdate: false })
+      .run();
     ed.registerPlugin(
       new Plugin({
         key,
@@ -420,7 +460,10 @@ export function RichBody(props: Props) {
       content = props.session.draft.content;
     if (!ed || ed.view.composing || content === shown.current) return;
     shown.current = content;
-    ed.commands.setContent(decode(content, ed.schema), { emitUpdate: false });
+    ed.chain()
+      .setMeta("addToHistory", false)
+      .setContent(decode(content, ed.schema), { emitUpdate: false })
+      .run();
     latest.current.onInfo(bodyInfo(ed.state.doc));
   }, [props.session.draft.content]);
   useEffect(() => {
@@ -450,6 +493,7 @@ export function RichBody(props: Props) {
       )}
       {trigger && ed && (
         <div
+          ref={menu}
           className="absolute z-10 w-40 max-w-full"
           style={{ left: trigger.left, top: trigger.top }}
         >
@@ -459,7 +503,9 @@ export function RichBody(props: Props) {
               className="rounded-control border bg-surface px-2 py-1 text-caption"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                props.onComment(trigger.value);
+                props.onComment(
+                  selectionAnchor(ed.state.doc, trigger.from, trigger.to),
+                );
                 setTrigger(undefined);
               }}
             >
@@ -467,6 +513,7 @@ export function RichBody(props: Props) {
             </button>
           ) : trigger.kind === "mention" ? (
             <MentionMenu
+              active={active}
               term={trigger.value}
               members={props.members}
               select={(o) => {
@@ -490,6 +537,7 @@ export function RichBody(props: Props) {
             />
           ) : (
             <BlockMenu
+              active={active}
               editor={ed}
               {...trigger}
               term={trigger.value}

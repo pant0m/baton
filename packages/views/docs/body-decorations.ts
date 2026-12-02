@@ -35,6 +35,26 @@ export function bodyInfo(doc: Node): BodyInfo {
   };
 }
 
+export type SelectionAnchor = {
+  anchorQuote: string;
+  anchorPrefix: string;
+  anchorSuffix: string;
+};
+export function selectionAnchor(
+  doc: Node,
+  from: number,
+  to: number,
+): SelectionAnchor {
+  const label = (n: Node) => n.attrs.label ?? n.attrs.alt ?? "";
+  return {
+    anchorQuote: doc.textBetween(from, to, "\n\n", label),
+    anchorPrefix: doc.textBetween(0, from, "\n\n", label).slice(-40),
+    anchorSuffix: doc
+      .textBetween(to, doc.content.size, "\n\n", label)
+      .slice(0, 40),
+  };
+}
+
 export function blockAuthors(
   doc: Node,
   original: readonly string[],

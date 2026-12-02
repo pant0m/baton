@@ -57,3 +57,11 @@ it("keeps edits typed while an acknowledgement is pending and recovers a conflic
   expect(state.draft.content).toBe("AA\n\nD");
   vi.useRealTimers();
 });
+
+it("applies a queued remote revision when undo removes the last unsaved edit", () => {
+  const session = new DocumentSession(initial, vi.fn(), () => {});
+  session.edit({ content: "temporary" });
+  session.remote({ ...initial, revision: 2, content: "remote" });
+  session.edit({ content: initial.content });
+  expect(session.draft.content).toBe("remote");
+});

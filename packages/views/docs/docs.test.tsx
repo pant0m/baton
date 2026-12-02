@@ -340,7 +340,7 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   fireEvent.click(screen.getByRole("button", {name:t("docConflictReloadLatest")}));
   expect(await screen.findByText("My unsaved title")).toBeTruthy();
   fill(t("docTitleLabel"), "Recovered title");
-  await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title"}), {timeout:3500});
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title",content:currentRootDetail.content}), {timeout:3500});
   fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
   fireEvent.click(screen.getByRole("button", {name:t("docTabHistory")}));
   expect(await within(inspector).findByText("Initial commit")).toBeTruthy();
@@ -444,4 +444,24 @@ test("slash commands insert rich blocks and the body menu inserts seven kinds of
     fireEvent.click(option);
     expect(encode(ed.state.doc)).toContain("mention://"+kind+"/");
   }
+});
+
+test("the document menu copies its canonical link, archives and confirms deletion",async () => {
+  const copy=vi.fn(async () => {});
+  Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:copy}});
+  const {writes}=mountRich("actions","# One\n\n## Two");
+  await screen.findByLabelText(t("docContentLabel"));
+  expect(screen.queryByRole("complementary",{name:t("docInspectorLabel")})).toBeNull();
+  expect(screen.queryByText(t("docRevisionBadge",{revision:1}))).toBeNull();
+  const more=screen.getByRole("button",{name:t("docMore")});
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole("button",{name:t("docCopyLink")}));
+  expect(copy).toHaveBeenCalledWith(expect.stringMatching(/\/acme-inc\/docs\/actions$/));
+  fireEvent.click(screen.getByRole("button",{name:t("docArchiveAction")}));
+  await waitFor(()=>expect(writes.at(-1)?.body).toEqual({expected_revision:1,archived:true}));
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole("button",{name:t("docDeleteAction")}));
+  const dialog=await screen.findByRole("dialog",{name:t("docDeleteConfirmTitle")});
+  fireEvent.click(within(dialog).getByRole("button",{name:t("docDeleteConfirmTitle")}));
+  await waitFor(()=>expect(writes.at(-1)?.method).toBe("DELETE"));
 });

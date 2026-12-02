@@ -19,10 +19,12 @@ import {
 
 export function MentionMenu({
   term,
+  active,
   members,
   select,
 }: {
   term: string;
+  active: number;
   members: readonly Member[];
   select: (option: UnifiedMentionOption) => void;
 }) {
@@ -77,7 +79,7 @@ export function MentionMenu({
     <UnifiedComposerPopover
       mode="mention"
       id="document-mentions"
-      activeIndex={0}
+      activeIndex={active}
       options={options.filter((o) =>
         (o.name + " " + (o.secondary ?? ""))
           .toLowerCase()
@@ -104,12 +106,14 @@ export function BlockMenu({
   from,
   to,
   term,
+  active,
   image,
 }: {
   editor: Editor;
   from: number;
   to: number;
   term: string;
+  active: number;
   image: () => void;
 }) {
   function insert(key: (typeof labels)[number]) {
@@ -156,13 +160,13 @@ export function BlockMenu({
     >
       {labels
         .filter((key) => t(key).includes(term))
-        .map((key) => (
+        .map((key, index) => (
           <button
             type="button"
             role="option"
-            aria-selected={false}
+            aria-selected={index === active}
             key={key}
-            className="cursor-pointer px-3 py-1 text-start hover:bg-surface-subtle"
+            className="cursor-pointer px-3 py-1 text-start hover:bg-surface-subtle aria-selected:bg-info-surface"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => insert(key)}
           >

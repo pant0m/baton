@@ -17,12 +17,14 @@ import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
+import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { DocCommentComposer } from "./doc-comment-composer";
 import { MoveDocDialog } from "./doc-dialogs";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocumentConflict, DocumentSession } from "./document-session";
+import type { SelectionAnchor } from "./body-decorations";
 import { RichBody, type BodyInfo } from "./rich-body";
 
 // A navigation during the debounce or a conflict must not discard a draft.
@@ -48,6 +50,8 @@ export default function DocumentWorkspace({
 }) {
   const api = useApi();
   const ws = useWorkspace();
+  const desktop = useDesktopState(useDesktopBridge());
+  const shareOrigin = desktop?.serverUrl || globalThis.location?.origin || "";
   const user = useAuth().me.user;
   const update = useUpdateDocMutation(api, ws.id);
   const remove = useDeleteDocMutation(api, ws.id);
@@ -69,9 +73,7 @@ export default function DocumentWorkspace({
                 ...(draft.title !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
-                ...(draft.content !== base.content
-                  ? { content: draft.content }
-                  : {}),
+                content: draft.content,
               },
             });
           } catch (err) {
@@ -117,13 +119,13 @@ export default function DocumentWorkspace({
     }
   }, [threadId]);
   const [info, setInfo] = useState<BodyInfo>({ outline: [], text: "" });
-  const [quote, setQuote] = useState<string>();
+  const [quote, setQuote] = useState<SelectionAnchor>();
   const [menu, setMenu] = useState(false);
   const [move, setMove] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const authorsKey = "baton.doc.authors." + user.id;
   const [authors, setAuthors] = useState(
-    () => localStorage.getItem(authorsKey) !== "off",
+    () => globalThis.localStorage?.getItem(authorsKey) !== "off",
   );
   const { copy, status: copyStatus } = useCopy();
   const updated = session.base;
@@ -194,14 +196,7 @@ export default function DocumentWorkspace({
                 size="sm"
                 variant="ghost"
                 onClick={() =>
-                  void copy(
-                    new URL(
-                      paths.doc(slug, doc.id),
-                      location.protocol.startsWith("http")
-                        ? location.origin
-                        : api.baseUrl,
-                    ).href,
-                  )
+                  void copy(new URL(paths.doc(slug, doc.id), shareOrigin).href)
                 }
               >
                 {t(copyStatus === "copied" ? "docCopied" : "docCopyLink")}
@@ -267,7 +262,7 @@ export default function DocumentWorkspace({
       <div
         className={panel ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]" : ""}
       >
-        <main className="min-w-0 py-5 pl-8">
+        <article className="min-w-0 py-5 pl-8">
           {session.status === "conflict" && session.latest && (
             <Callout tone="warning" role="alert">
               <strong>
@@ -323,6 +318,7 @@ export default function DocumentWorkspace({
           </button>
           <RichBody
             session={session}
+            shareOrigin={shareOrigin}
             authors={authors}
             members={members}
             agents={agents}
@@ -339,7 +335,7 @@ export default function DocumentWorkspace({
             <DocCommentComposer
               doc={{ ...updated, content: info.text }}
               members={members}
-              initialQuote={quote}
+              initialAnchor={quote}
               onSubmitted={() => {
                 setQuote(undefined);
                 setTab("comments");
@@ -347,7 +343,7 @@ export default function DocumentWorkspace({
               onClose={() => setQuote(undefined)}
             />
           )}
-        </main>
+        </article>
         {panel && (
           <div className={tab === "outline" ? "hidden xl:block" : "min-w-0"}>
             <DocInspectorPane
@@ -360,7 +356,13 @@ export default function DocumentWorkspace({
               agents={agents}
               threadId={thread}
               activeTab={tab}
-              onComment={() => setQuote("")}
+              onComment={() =>
+                setQuote({
+                  anchorQuote: "",
+                  anchorPrefix: "",
+                  anchorSuffix: "",
+                })
+              }
             />
           </div>
         )}

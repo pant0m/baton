@@ -7,12 +7,14 @@ import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
-export function DocCommentComposer({ doc, members, parentId, initialQuote = "", onSubmitted, onClose }: {
-  doc: DocDetail; members: readonly Member[]; parentId?: string; initialQuote?: string;
+import type { SelectionAnchor } from "./body-decorations";
+
+export function DocCommentComposer({ doc, members, parentId, initialAnchor, onSubmitted, onClose }: {
+  doc: DocDetail; members: readonly Member[]; parentId?: string; initialAnchor?: SelectionAnchor;
   onSubmitted: () => void; onClose: () => void;
 }) {
   const create = useCreateDocCommentMutation(useApi(), useWorkspace().id);
-  const [quote, setQuote] = useState(initialQuote);
+  const [quote, setQuote] = useState(initialAnchor?.anchorQuote ?? "");
   const [unavailable, setUnavailable] = useState(false);
   return <section role="dialog" aria-label={t("docCommentPopoverTitle")} className="grid gap-3 rounded-panel border border-divider p-3">
     {!parentId && <Field label={t("docCommentQuoteLabel")}>{control => <Input {...control}
@@ -25,7 +27,7 @@ export function DocCommentComposer({ doc, members, parentId, initialQuote = "", 
         onSubmit={async body => {
           try {
             const saved = await create.mutateAsync({ docId: doc.id, input: {
-              body: body.trim(), parentId, ...computeSelectionAnchorContext(doc.content, quote),
+              body: body.trim(), parentId, ...(initialAnchor && initialAnchor.anchorQuote === quote ? initialAnchor : computeSelectionAnchorContext(doc.content, quote)),
             } });
             if (saved.unavailable_agents?.length) setUnavailable(true);
             else onSubmitted();
