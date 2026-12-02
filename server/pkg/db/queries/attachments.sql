@@ -61,6 +61,10 @@ WITH locked AS MATERIALIZED (
     SELECT a.id FROM attachments a
     WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
       AND NOT EXISTS (
+          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
+          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
+      )
+      AND NOT EXISTS (
           SELECT 1 FROM issue_deliverable_versions v
           WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
       )
@@ -77,6 +81,10 @@ SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM r
 SELECT DISTINCT a.workspace_id FROM attachments a
 WHERE a.issue_id IS NULL AND a.created_at < @cutoff
   AND NOT EXISTS (
+          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
+          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
+      )
+      AND NOT EXISTS (
       SELECT 1 FROM issue_deliverable_versions v
       WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
   )

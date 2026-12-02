@@ -45,6 +45,16 @@ func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
 		return row
 	}
 	old := uploadAt(25 * time.Hour)
+	documentImage := uploadAt(25 * time.Hour)
+	docs := service.NewDocService(f.pool, q, nil, nil, clock)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	doc, err := docs.Create(ctx, f.ws, actor, service.CreateDocInput{Title: "Diagram", Content: "![image](/api/attachments/" + documentImage.ID.String() + ")"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := docs.Update(ctx, f.ws, doc.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("new text")}); err != nil {
+		t.Fatal(err)
+	}
 	bound := uploadAt(25 * time.Hour)
 	fresh := uploadAt(23 * time.Hour)
 	exactly24 := uploadAt(24 * time.Hour)
@@ -68,7 +78,7 @@ func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
 	if err := s.SweepOrphans(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []db.Attachment{old, bound, fresh, exactly24} {
+	for _, row := range []db.Attachment{old, bound, fresh, exactly24, documentImage} {
 		var count int
 		if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id = $1 AND id = $2", f.ws, row.ID).Scan(&count); err != nil {
 			t.Fatal(err)
