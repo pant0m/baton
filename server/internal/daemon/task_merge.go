@@ -73,10 +73,13 @@ func snapshotTaskSources(ctx context.Context, cfg WorkspaceConfig, locks *DirLoc
 			continue
 		}
 		s.branch, s.tip = ownedTaskTip(ctx, cfg, root, b.Run.WorkspaceID.String(), s.issue)
-		release()
 		if s.tip == "" {
 			s.status = "missing on this machine"
+			if _, err := localGit(cfg).Output(ctx, root, "rev-parse", "--verify", "--quiet", emptyTaskRef(b.Run.WorkspaceID.String(), s.issue.ID.String())); err == nil {
+				s.status = "no changes"
+			}
 		}
+		release()
 	}
 	return sources, nil
 }
@@ -146,6 +149,9 @@ func (w *localWorktreeSession) mergeTaskSources(ctx context.Context) error {
 func (w *localWorktreeSession) outstandingSources(ctx context.Context) []string {
 	var ids []string
 	for _, s := range w.sources {
+		if s.status == "no changes" {
+			continue
+		}
 		if s.tip != "" {
 			if _, err := localGit(w.cfg).Combined(ctx, w.gitRoot, "merge-base", "--is-ancestor", s.tip, "refs/heads/"+w.branch); err == nil {
 				continue

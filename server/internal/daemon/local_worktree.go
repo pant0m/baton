@@ -48,6 +48,10 @@ func (o worktreeOwner) valid() bool {
 	return o.WorkspaceID != "" && ((o.AgentID == "") == o.taskModel) && o.IssueID != ""
 }
 
+func emptyTaskRef(workspaceID, issueID string) string {
+	return "refs/baton/empty-tasks/" + workspaceID + "/" + issueID
+}
+
 func (o worktreeOwner) fingerprint() string {
 	sum := sha256.Sum256([]byte(o.WorkspaceID + "\x00" + o.AgentID + "\x00" + o.IssueID))
 	return hex.EncodeToString(sum[:])[:12]
@@ -316,6 +320,11 @@ func prepareLocalWorktreeSession(
 		cleanupEnvOnErr = false
 		return &localWorktreeSession{cfg: cfg, locks: locks, gitRoot: gitRoot, gitRootLockKey: gitRootLockKey, runEnvDir: runEnvDir, worktreePath: worktreePath, workDir: workDir, branch: branch, baseCommit: start, taskModel: true, readOnly: true, runID: runSegment}, nil
 	}
+	if taskModel && plan.owner.valid() {
+		if _, err := localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", emptyTaskRef(plan.owner.WorkspaceID, plan.owner.IssueID)); err != nil {
+			return nil, fmt.Errorf("clear prior empty task result: %w", err)
+		}
+	}
 	if taskModel && plan.tracksState && !plan.continues && !plan.reset && bundle.TaskRelationships != nil && bundle.TaskRelationships.Parent != nil {
 		_, tip := ownedTaskTip(ctx, cfg, gitRoot, plan.owner.WorkspaceID, *bundle.TaskRelationships.Parent)
 		if tip != "" {
@@ -563,6 +572,17 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 
 	if dropped {
 		dropBranchAndRefs(ctx, w.cfg, w.gitRoot, w.branch)
+		if w.taskModel && w.tracksState {
+			// This flag must not pin a discarded baseline with private local edits.
+			g := localGit(w.cfg)
+			empty, err := g.Output(ctx, w.gitRoot, "hash-object", "-w", "--stdin")
+			if err != nil {
+				return outcome, fmt.Errorf("create empty task marker: %w", err)
+			}
+			if _, err := g.Combined(ctx, w.gitRoot, "update-ref", emptyTaskRef(w.owner.WorkspaceID, w.owner.IssueID), empty); err != nil {
+				return outcome, fmt.Errorf("record empty task result: %w", err)
+			}
+		}
 		outcome.Branch = ""
 	}
 	return outcome, nil

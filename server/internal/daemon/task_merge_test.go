@@ -358,3 +358,24 @@ func TestSourceOwnershipVerifiesThePinnedRevision(t *testing.T) {
 		t.Fatal("accepted unrelated snapshot")
 	}
 }
+
+func TestFinishedChildWithoutEditsHasNothingToMerge(t *testing.T) {
+	f := newTaskRepo(t)
+	child := newRelated("BAT-8")
+	f.selectIssue(child, &protocol.TaskRelationships{})
+	w, release := f.prepare(t)
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if got := f.git(t, f.repo, "cat-file", "-s", emptyTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())); got != "0" {
+		t.Fatalf("empty task marker retained %s bytes", got)
+	}
+	f.selectIssue(newRelated("BAT-7"), &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+	w, release = f.prepare(t)
+	defer release()
+	out, err := w.finalize(t.Context())
+	if err != nil || len(out.UnmergedSources) != 0 {
+		t.Fatalf("empty child reported missing: %+v, %v", out, err)
+	}
+}
