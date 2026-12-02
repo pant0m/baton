@@ -118,9 +118,27 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	if err != nil || returned.Issue.AssigneeID.Bytes != f.agent {
 		t.Fatalf("return = %+v, %v", returned, err)
 	}
+	if early {
+		legacy := "Fix tests\n\n### Inline Code Review Comments\n- `[file.go:L1]` (new): Use the new value"
+		if _, err := f.pool.Exec(ctx, "UPDATE issue_reviews SET decision_reason=$1 WHERE id=$2", legacy, rounds[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, "UPDATE issue_activities SET details=jsonb_set(details,'{reason}',to_jsonb($1::text)) WHERE issue_id=$2 AND action='review_returned'", legacy, issue.ID); err != nil {
+			t.Fatal(err)
+		}
+		activities, _, err := f.issues.Activities(ctx, f.ws, issue.Identifier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range activities {
+			if a.Action == "review_returned" && strings.Contains(string(a.Details), "Inline Code Review Comments") {
+				t.Error("legacy block in activity")
+			}
+		}
+	}
 	returnedRounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
 	if err != nil || len(returnedRounds) != 1 || returnedRounds[0].DecisionReason != "Fix tests" {
-		t.Fatalf("returned decision_reason = %q (err=%v), want exact human reason without appended markdown", returnedRounds[0].DecisionReason, err)
+		t.Errorf("returned decision_reason = %q (err=%v), want exact human reason without appended markdown", returnedRounds[0].DecisionReason, err)
 	}
 	if early {
 		finish()
@@ -128,6 +146,9 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	second := f.claimCollaborationRun(t)
 	if second.Issue.SessionSynced != reuse || reuse && !second.Issue.DescriptionChanged {
 		t.Fatalf("session_synced=%v description_changed=%v", second.Issue.SessionSynced, second.Issue.DescriptionChanged)
+	}
+	if n := strings.Count(second.Issue.ReviewFeedback, line.Body); n != 1 {
+		t.Errorf("feedback occurrences=%d, want 1", n)
 	}
 	if !strings.Contains(second.Issue.ReviewFeedback, line.Body) || !strings.Contains(second.Issue.ReviewFeedback, "[file.go:L1]") || !strings.Contains(second.Issue.ReviewFeedback, "Fix tests") {
 		t.Fatal(second.Issue.ReviewFeedback)

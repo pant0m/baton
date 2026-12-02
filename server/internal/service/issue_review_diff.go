@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -350,8 +351,43 @@ func (s *IssueService) ReviewLineCommentsByIssue(ctx context.Context, wsID, issu
 	return out, nil
 }
 
+const legacyReviewHeading = "### Inline Code Review Comments\n"
+
+var legacyReviewStart = regexp.MustCompile("(?:^|\\n\\n)### Inline Code Review Comments\\n- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")
+
+func normalizeReviewReason(reason string, comments []db.ReviewLineComment) string {
+	match := legacyReviewStart.FindStringIndex(reason)
+	if match == nil {
+		return reason
+	}
+	prefix := strings.TrimRight(reason[:match[0]], "\n")
+	block := strings.TrimPrefix(strings.TrimLeft(reason[match[0]:], "\n"), legacyReviewHeading)
+	if section := formatReviewLineCommentsMarkdown(comments); section == legacyReviewHeading+block {
+		return prefix
+	}
+	// Deleted anchors survive only in the old text. Remove only complete entries
+	// for which a structured copy still exists.
+	block = "\n" + block + "\n"
+	for _, comment := range comments {
+		entry := strings.TrimPrefix(formatReviewLineCommentsMarkdown([]db.ReviewLineComment{comment}), legacyReviewHeading)
+		block = strings.Replace(block, "\n"+entry+"\n", "\n", 1)
+	}
+	return strings.TrimSpace(prefix + "\n\n" + strings.TrimSpace(block))
+}
+
+func readReviewReason(ctx context.Context, q *db.Queries, ws, id uuid.UUID, reason string) (string, error) {
+	if !legacyReviewStart.MatchString(reason) {
+		return reason, nil
+	}
+	comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: ws, ReviewID: id})
+	if err != nil {
+		return "", err
+	}
+	return normalizeReviewReason(reason, comments), nil
+}
+
 func composeReviewFeedback(reason string, comments []db.ReviewLineComment) string {
-	reason = strings.TrimSpace(reason)
+	reason = strings.TrimSpace(normalizeReviewReason(reason, comments))
 	section := formatReviewLineCommentsMarkdown(comments)
 	if section == "" {
 		return reason
@@ -385,7 +421,7 @@ func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("### Inline Code Review Comments\n")
+	b.WriteString(legacyReviewHeading)
 	for _, c := range comments {
 		loc := fmt.Sprintf("[%s:L%d]", c.FilePath, c.LineNumber)
 		if c.EndLineNumber.Valid && c.EndLineNumber.Int32 > c.LineNumber {

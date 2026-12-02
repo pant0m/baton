@@ -129,7 +129,19 @@ func (s *IssueService) Reviews(ctx context.Context, ws uuid.UUID, ref string) ([
 	if err != nil {
 		return nil, err
 	}
-	return s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	rounds, err := s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range rounds {
+		if r.State == "returned" {
+			rounds[i].DecisionReason, err = readReviewReason(ctx, s.queries, ws, r.ID, r.DecisionReason)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rounds, nil
 }
 
 func (s *IssueService) MyReviews(ctx context.Context, ws, member uuid.UUID) ([]db.ListMyPendingReviewsRow, error) {
