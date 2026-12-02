@@ -118,7 +118,10 @@ export default function DocumentWorkspace({
     };
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
-  const [presence, setPresence] = useState<Presence>({mode: "solo", visitors: []});
+  const [presence, setPresence] = useState<Presence>({
+    mode: "solo",
+    visitors: [],
+  });
   const [tab, setTab] = useState<DocInspectorTab>(
     threadId ? "comments" : "outline",
   );
@@ -170,18 +173,33 @@ export default function DocumentWorkspace({
           <span className="truncate">› {updated.title}</span>
         </nav>
         <div className="relative flex items-center gap-2">
-          {presence.mode !== "solo" && presence.visitors.map(visitor =>
-            <span key={visitor.id} title={visitor.name} data-visitor={visitor.id}>
-              <Avatar kind={visitor.type} seed={visitor.id} name={visitor.name} avatar={visitor.avatar} size="xs" />
-            </span>
-          )}
+          {presence.mode !== "solo" &&
+            presence.visitors.map((visitor) => (
+              <span
+                key={visitor.id}
+                title={visitor.name}
+                data-visitor={visitor.id}
+              >
+                <Avatar
+                  kind={visitor.type}
+                  seed={visitor.id}
+                  name={visitor.name}
+                  avatar={visitor.avatar}
+                  size="xs"
+                />
+              </span>
+            ))}
           <span role="status" className="text-muted">
             {t(
-              presence.mode === "live" ? "docLive" : presence.mode === "reconnecting" ? "docReconnecting" : session.status === "saved"
-                ? "docSaved"
-                : session.status === "saving"
-                  ? "docSaving"
-                  : "docUnsaved",
+              presence.mode === "live"
+                ? "docLive"
+                : presence.mode === "reconnecting"
+                  ? "docReconnecting"
+                  : session.status === "saved"
+                    ? "docSaved"
+                    : session.status === "saving"
+                      ? "docSaving"
+                      : "docUnsaved",
             )}
           </span>
           <Button

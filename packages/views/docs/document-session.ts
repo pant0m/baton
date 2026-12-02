@@ -33,7 +33,9 @@ export class DocumentSession<T extends Revision> {
     this.changed = listener;
   }
   get canJoinLive() {
-    return this.status === "saved" && !this.pending && !this.composing && !this.dirty;
+    return (
+      this.status === "saved" && !this.pending && !this.composing && !this.dirty
+    );
   }
   recoverBody(base: T, content: string) {
     const recovered = merge(base.content, this.base.content, content);
@@ -43,7 +45,8 @@ export class DocumentSession<T extends Revision> {
       this.draft = { ...this.draft, content };
       this.status = "conflict";
       this.changed();
-    } else if (recovered !== this.draft.content) this.edit({ content: recovered });
+    } else if (recovered !== this.draft.content)
+      this.edit({ content: recovered });
   }
   get isComposing() {
     return this.composing;

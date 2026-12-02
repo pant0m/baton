@@ -7,45 +7,100 @@ import { workspace, write } from "./support/work";
 test.beforeAll(() => controlStack("enable-live"));
 test.afterAll(() => controlStack("disable-live"));
 
-const body = (page: Page) => page.getByRole("textbox", { name: t("docContentLabel") });
+const body = (page: Page) =>
+  page.getByRole("textbox", { name: t("docContentLabel") });
 async function append(page: Page, paragraph: number, text: string) {
   await body(page).locator(":scope > p").nth(paragraph).click();
   await page.keyboard.press("End");
   await page.keyboard.insertText(text);
 }
 
-test("live paragraphs, named cursors, attribution, local undo and titles converge", async ({ page, browser, baseURL }) => {
+test("live paragraphs, named cursors, attribution, local undo and titles converge", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   const ws = await workspace(page);
   const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
     const member = await joinAsMember(peer, ws);
-    const response = await write(page, "POST", "/api/docs", ws.id, { title: "Shared", content: "First\n\nSecond" });
+    const response = await write(page, "POST", "/api/docs", ws.id, {
+      title: "Shared",
+      content: "First\n\nSecond",
+    });
     const { id } = await response.json();
     const route = "/" + ws.slug + "/docs/" + id;
     await Promise.all([page.goto(route), peer.goto(route)]);
-    for (const p of [page, peer]) await expect(p.getByText(t("docLive"), { exact: true })).toBeVisible();
-    const read = async () => (await page.request.get("/api/docs/" + id, { headers: { "X-Workspace-ID": ws.id } })).json();
+    for (const p of [page, peer])
+      await expect(p.getByText(t("docLive"), { exact: true })).toBeVisible();
+    const read = async () =>
+      (
+        await page.request.get("/api/docs/" + id, {
+          headers: { "X-Workspace-ID": ws.id },
+        })
+      ).json();
     const me = (await (await page.request.get("/api/me")).json()).user;
-    await expect(page.locator('[data-visitor="' + me.id + '"]')).toHaveAttribute("title", me.name);
-    await expect(peer.locator('[data-visitor="' + me.id + '"]')).toHaveAttribute("title", me.name);
+    await expect(
+      page.locator('[data-visitor="' + me.id + '"]'),
+    ).toHaveAttribute("title", me.name);
+    await expect(
+      peer.locator('[data-visitor="' + me.id + '"]'),
+    ).toHaveAttribute("title", me.name);
     expect((await read()).revision).toBe(1);
     await Promise.all([append(page, 0, " alpha"), append(peer, 1, " beta")]);
     for (const p of [page, peer]) {
       await expect(body(p)).toContainText("First alpha");
       await expect(body(p)).toContainText("Second beta");
     }
-    await expect(body(page).locator(".ProseMirror-yjs-cursor")).toContainText(member.name);
+    await expect(body(page).locator(".ProseMirror-yjs-cursor")).toContainText(
+      member.name,
+    );
     expect((await read()).content).toBe("First alpha\n\nSecond beta");
-    await expect(page.locator('[data-author-avatar="' + member.id + '"]')).toBeVisible();
+    await expect(
+      page.locator('[data-author-avatar="' + member.id + '"]'),
+    ).toBeVisible();
     await append(page, 1, "-local");
     await append(peer, 1, "-peer");
     await expect(body(page)).toContainText("-local-peer");
     await page.keyboard.press("ControlOrMeta+z");
-    await expect.poll(async () => (await read()).content).toBe("First alpha\n\nSecond beta-peer");
+    await expect
+      .poll(async () => (await read()).content)
+      .toBe("First alpha\n\nSecond beta-peer");
     await expect(body(peer)).not.toContainText("-local");
     await page.getByLabel(t("docTitleLabel"), { exact: true }).fill("Renamed");
-    await expect(peer.getByLabel(t("docTitleLabel"), { exact: true })).toHaveValue("Renamed");
+    await expect(
+      peer.getByLabel(t("docTitleLabel"), { exact: true }),
+    ).toHaveValue("Renamed");
+    expect((await read()).content).toBe("First alpha\n\nSecond beta-peer");
+    await Promise.all([append(page, 0, "-A"), append(peer, 0, "-B")]);
+    const paragraphs = (p: Page) =>
+      body(p)
+        .locator(":scope > p")
+        .evaluateAll((nodes) =>
+          nodes
+            .map((node) => {
+              const copy = node.cloneNode(true) as HTMLElement;
+              copy
+                .querySelectorAll(
+                  ".ProseMirror-yjs-cursor,[data-author-avatar]",
+                )
+                .forEach((decoration) => decoration.remove());
+              return copy.textContent;
+            })
+            .join("\n\n"),
+        );
+    await expect
+      .poll(async () => {
+        const saved: string = (await read()).content;
+        return (
+          saved.includes("-A") &&
+          saved.includes("-B") &&
+          (await paragraphs(page)) === saved &&
+          (await paragraphs(peer)) === saved
+        );
+      })
+      .toBe(true);
   } finally {
     await context.close();
   }
@@ -53,17 +108,31 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
 
 async function documentFixture(page: Page, content = "First\n\nSecond") {
   const ws = await workspace(page);
-  const result = await write(page, "POST", "/api/docs", ws.id, { title: "Notes", content });
+  const result = await write(page, "POST", "/api/docs", ws.id, {
+    title: "Notes",
+    content,
+  });
   expect(result.ok()).toBe(true);
   const { id } = await result.json();
   const path = "/api/docs/" + id;
-  return { ws, id, path, route: "/" + ws.slug + "/docs/" + id,
-    read: async () => (await page.request.get(path, { headers: { "X-Workspace-ID": ws.id } })).json() };
+  return {
+    ws,
+    id,
+    path,
+    route: "/" + ws.slug + "/docs/" + id,
+    read: async () =>
+      (
+        await page.request.get(path, { headers: { "X-Workspace-ID": ws.id } })
+      ).json(),
+  };
 }
 const live = (page: Page) => page.getByText(t("docLive"), { exact: true });
-const reconnecting = (page: Page) => page.getByText(t("docReconnecting"), { exact: true });
+const reconnecting = (page: Page) =>
+  page.getByText(t("docReconnecting"), { exact: true });
 
-test("service death, solo saves and a concurrent direct write recover exactly once", async ({page}) => {
+test("service death, solo saves and a concurrent direct write recover exactly once", async ({
+  page,
+}) => {
   test.setTimeout(60000);
   const d = await documentFixture(page);
   await page.goto(d.route);
@@ -74,23 +143,37 @@ test("service death, solo saves and a concurrent direct write recover exactly on
     await expect(reconnecting(page)).toBeVisible();
     await append(page, 0, " gap");
     const current = await d.read();
-    expect((await write(page, "PATCH", d.path, d.ws.id, {
-      expected_revision: current.revision, content: current.content.replace("Second", "Direct"),
-    })).ok()).toBe(true);
-    await expect(reconnecting(page)).toBeHidden({timeout: 12000});
+    expect(
+      (
+        await write(page, "PATCH", d.path, d.ws.id, {
+          expected_revision: current.revision,
+          content: current.content.replace("Second", "Direct"),
+        })
+      ).ok(),
+    ).toBe(true);
+    await expect(reconnecting(page)).toBeHidden({ timeout: 12000 });
     await append(page, 0, " solo");
-    await expect.poll(async () => (await d.read()).content).toBe("First before gap solo\n\nDirect");
-  } finally { await controlStack("start-live"); }
+    await expect
+      .poll(async () => (await d.read()).content)
+      .toBe("First before gap solo\n\nDirect");
+  } finally {
+    await controlStack("start-live");
+  }
   await expect(live(page)).toBeVisible({ timeout: 20000 });
   expect((await d.read()).content).toBe("First before gap solo\n\nDirect");
 });
 
-test("a transport interruption synchronizes offline typing once", async ({ page }) => {
+test("a transport interruption synchronizes offline typing once", async ({
+  page,
+}) => {
   const d = await documentFixture(page);
   let disconnect: () => void = () => {};
-  await page.routeWebSocket("**/api/collab", client => {
+  await page.routeWebSocket("**/api/collab", (client) => {
     const upstream = client.connectToServer();
-    disconnect = () => { upstream.close(); client.close({code: 1001}); };
+    disconnect = () => {
+      upstream.close();
+      client.close({ code: 1001 });
+    };
   });
   await page.goto(d.route);
   await expect(live(page)).toBeVisible();
@@ -98,13 +181,19 @@ test("a transport interruption synchronizes offline typing once", async ({ page 
   await expect(reconnecting(page)).toBeVisible();
   await append(page, 0, " offline");
   await expect(live(page)).toBeVisible();
-  await expect.poll(async () => (await d.read()).content).toBe("First offline\n\nSecond");
+  await expect
+    .poll(async () => (await d.read()).content)
+    .toBe("First offline\n\nSecond");
 });
 
-test("stalled first sync saves what was typed through the solo editor", async ({page}) => {
+test("stalled first sync saves what was typed through the solo editor", async ({
+  page,
+}) => {
   const d = await documentFixture(page);
   let attempted = false;
-  await page.routeWebSocket("**/api/collab", () => { attempted = true; });
+  await page.routeWebSocket("**/api/collab", () => {
+    attempted = true;
+  });
   await page.goto(d.route);
   await expect.poll(() => attempted).toBe(true);
   await append(page, 0, " waiting");
@@ -113,26 +202,36 @@ test("stalled first sync saves what was typed through the solo editor", async ({
   expect((await d.read()).content).toBe("First waiting\n\nSecond");
 });
 
-test("a legacy oversized document uses only the solo editor", async ({page}) => {
+test("a legacy oversized document uses only the solo editor", async ({
+  page,
+}) => {
   const d = await documentFixture(page);
   await controlStack(`oversize ${d.ws.id} ${d.id}`);
   let sockets = 0;
-  page.on("websocket", socket => { if (socket.url().endsWith("/api/collab")) sockets++; });
-  const grant = page.waitForResponse(r => r.url().endsWith("collab-ticket"));
+  page.on("websocket", (socket) => {
+    if (socket.url().endsWith("/api/collab")) sockets++;
+  });
+  const grant = page.waitForResponse((r) => r.url().endsWith("collab-ticket"));
   await page.goto(d.route);
-  expect(await (await grant).json()).toEqual({enabled: false});
+  expect(await (await grant).json()).toEqual({ enabled: false });
   await expect(body(page)).toBeVisible();
   expect(sockets).toBe(0);
 });
 
-test("a renewed epoch retains a disconnected draft", async ({page, browser, baseURL}) => {
+test("a renewed epoch retains a disconnected draft", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   let holdEdits = false;
-  await page.routeWebSocket("**/api/collab", client => {
+  await page.routeWebSocket("**/api/collab", (client) => {
     const upstream = client.connectToServer();
-    client.onMessage(data => { if (!holdEdits) upstream.send(data); });
+    client.onMessage((data) => {
+      if (!holdEdits) upstream.send(data);
+    });
   });
   const d = await documentFixture(page);
-  const context = await browser.newContext({baseURL});
+  const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
     await joinAsMember(peer, d.ws);
@@ -148,153 +247,276 @@ test("a renewed epoch retains a disconnected draft", async ({page, browser, base
     await expect(live(peer)).toBeVisible();
     holdEdits = false;
     await append(page, 0, " after");
-    await expect.poll(async () => (await d.read()).content, { timeout: 15000 }).toBe("First initial-unacknowledged after\n\nSecond");
+    await expect
+      .poll(async () => (await d.read()).content, { timeout: 15000 })
+      .toBe("First initial-unacknowledged after\n\nSecond");
     await expect(live(page)).toBeVisible();
     await expect(body(peer)).toContainText(" after");
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+  }
 });
 
-test("remote edits during IME composition preserve both paragraphs and access revocation closes the editor", async ({page, browser, baseURL}) => {
+test("remote edits during IME composition preserve both paragraphs and access revocation closes the editor", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   const d = await documentFixture(page);
-  const context = await browser.newContext({baseURL});
+  const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
     const member = await joinAsMember(peer, d.ws);
     await Promise.all([page.goto(d.route), peer.goto(d.route)]);
-    for (const p of [page,peer]) await expect(live(p)).toBeVisible();
+    for (const p of [page, peer]) await expect(live(p)).toBeVisible();
     const ime = await page.context().newCDPSession(page);
     for (const [i, word] of ["输入", "中文"].entries()) {
       await body(page).locator("p").first().click();
       await page.keyboard.press("End");
-      await ime.send("Input.imeSetComposition", { text: word, selectionStart: 2, selectionEnd: 2 });
-      await append(peer, 1-i, "-peer" + i);
-      await ime.send("Input.insertText", {text: word});
-      await expect.poll(async () => {
-        const content: string = (await d.read()).content;
-        return content.includes("-peer" + i) && content.split(word).length === 2;
-      }).toBe(true);
+      await ime.send("Input.imeSetComposition", {
+        text: word,
+        selectionStart: 2,
+        selectionEnd: 2,
+      });
+      await append(peer, 1 - i, "-peer" + i);
+      await ime.send("Input.insertText", { text: word });
+      await expect
+        .poll(async () => {
+          const content: string = (await d.read()).content;
+          return (
+            content.includes("-peer" + i) && content.split(word).length === 2
+          );
+        })
+        .toBe(true);
     }
-    expect((await write(page, "DELETE", "/api/members/" + member.id, d.ws.id)).ok()).toBe(true);
-    await expect(body(peer)).toBeHidden({timeout: 15000});
-    expect((await peer.request.get(d.path, { headers: { "X-Workspace-ID": d.ws.id } })).ok()).toBe(false);
-  } finally { await context.close(); }
+    expect(
+      (await write(page, "DELETE", "/api/members/" + member.id, d.ws.id)).ok(),
+    ).toBe(true);
+    await expect(body(peer)).toBeHidden({ timeout: 15000 });
+    expect(
+      (
+        await peer.request.get(d.path, {
+          headers: { "X-Workspace-ID": d.ws.id },
+        })
+      ).ok(),
+    ).toBe(false);
+  } finally {
+    await context.close();
+  }
 });
 
 for (const reason of ["visitor_limit", "workspace_limit", "document_limit"]) {
-  test(reason + " preserves a draft typed during admission", async ({page, browser, baseURL}) => {
-    const d = await documentFixture(page);
-    const context = await browser.newContext({ baseURL, ...(reason === "visitor_limit" ? {storageState: await page.context().storageState()} : {}) });
-    try {
-      const peer = await context.newPage();
-      if (reason !== "visitor_limit") await joinAsMember(peer, d.ws);
-      let target = d.id;
-      if (reason !== "document_limit") {
-        await page.goto(d.route);
-        await expect(live(page)).toBeVisible();
+  test(
+    reason + " preserves a draft typed during admission",
+    async ({ page, browser, baseURL }) => {
+      const d = await documentFixture(page);
+      const context = await browser.newContext({
+        baseURL,
+        ...(reason === "visitor_limit"
+          ? { storageState: await page.context().storageState() }
+          : {}),
+      });
+      try {
+        const peer = await context.newPage();
+        if (reason !== "visitor_limit") await joinAsMember(peer, d.ws);
+        let target = d.id;
+        if (reason !== "document_limit") {
+          await page.goto(d.route);
+          await expect(live(page)).toBeVisible();
+        }
+        if (reason === "workspace_limit") {
+          const second = await write(page, "POST", "/api/docs", d.ws.id, {
+            title: "Another",
+            content: "First",
+          });
+          target = (await second.json()).id;
+        }
+        let release!: () => void;
+        const hold = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await peer.route(
+          "**/collab-ticket",
+          async (r) => {
+            const response = await r.fetch();
+            if (reason === "document_limit")
+              await controlStack(`oversize ${d.ws.id} ${target}`);
+            await hold;
+            await r.fulfill({ response });
+          },
+          { times: 1 },
+        );
+        const messages: string[] = [];
+        peer.on("websocket", (ws) =>
+          ws.on("framereceived", (f) => messages.push(f.payload.toString())),
+        );
+        await peer.goto("/" + d.ws.slug + "/docs/" + target);
+        await append(peer, 0, " draft");
+        release();
+        await expect
+          .poll(() => messages.some((frame) => frame.includes(reason)))
+          .toBe(true);
+        await expect(live(peer)).toBeHidden();
+        await expect(body(peer)).toContainText("First draft");
+      } finally {
+        await context.close();
       }
-      if (reason === "workspace_limit") {
-        const second = await write(page, "POST", "/api/docs", d.ws.id, {title: "Another", content: "First"});
-        target = (await second.json()).id;
-      }
-      let release!: () => void;
-      const hold = new Promise<void>(resolve => { release = resolve; });
-      await peer.route("**/collab-ticket", async r => {
-        const response = await r.fetch();
-        if (reason === "document_limit") await controlStack(`oversize ${d.ws.id} ${target}`);
-        await hold;
-        await r.fulfill({ response });
-      }, { times: 1 });
-      const messages: string[] = [];
-      peer.on("websocket", ws => ws.on("framereceived", f => messages.push(f.payload.toString())));
-      await peer.goto("/" + d.ws.slug + "/docs/" + target);
-      await append(peer, 0, " draft");
-      release();
-      await expect.poll(() => messages.some(frame => frame.includes(reason))).toBe(true);
-      await expect(live(peer)).toBeHidden();
-      await expect(body(peer)).toContainText("First draft");
-    } finally { await context.close(); }
-  });
+    },
+  );
 }
 
-test("an agent patch preserves the cursor and pending typing and records its own revision", async ({page}) => {
+test("an agent patch preserves the cursor and pending typing and records its own revision", async ({
+  page,
+}) => {
   const d = await documentFixture(page);
-  const token = (await (await write(page, "POST", "/api/tokens", d.ws.id, {name: "document-run"})).json()).token;
-  const headers = { Authorization: "Bearer " + token, "X-Workspace-ID": d.ws.id };
-  const registered = await page.request.post("/api/daemon/register", {headers, data:{
-    machine_id: "document-test", machine_name: "Test", boot_id: crypto.randomUUID(),
-    daemon_secret: crypto.randomUUID(), runtimes: [{ cli_kind:"codex", cli_version:"1", max_concurrency:1 }],
-  }});
+  const token = (
+    await (
+      await write(page, "POST", "/api/tokens", d.ws.id, {
+        name: "document-run",
+      })
+    ).json()
+  ).token;
+  const headers = {
+    Authorization: "Bearer " + token,
+    "X-Workspace-ID": d.ws.id,
+  };
+  const registered = await page.request.post("/api/daemon/register", {
+    headers,
+    data: {
+      machine_id: "document-test",
+      machine_name: "Test",
+      boot_id: crypto.randomUUID(),
+      daemon_secret: crypto.randomUUID(),
+      runtimes: [{ cli_kind: "codex", cli_version: "1", max_concurrency: 1 }],
+    },
+  });
   expect(registered.ok()).toBe(true);
   const runtime = (await registered.json()).runtimes[0];
-  const agent = await write(page, "POST", "/api/agents", d.ws.id, {name:"DocReviewer", runtime_id:runtime.id});
+  const agent = await write(page, "POST", "/api/agents", d.ws.id, {
+    name: "DocReviewer",
+    runtime_id: runtime.id,
+  });
   expect(agent.ok()).toBe(true);
   const actor = await agent.json();
-  expect((await write(page, "POST", d.path + "/comments", d.ws.id, {body:"@DocReviewer review", mention_agent_id:actor.id})).ok()).toBe(true);
-  const claim = await page.request.post("/api/daemon/runs/claim", {headers, data:{runtime_id:runtime.id, generation:runtime.generation}});
+  expect(
+    (
+      await write(page, "POST", d.path + "/comments", d.ws.id, {
+        body: "@DocReviewer review",
+        mention_agent_id: actor.id,
+      })
+    ).ok(),
+  ).toBe(true);
+  const claim = await page.request.post("/api/daemon/runs/claim", {
+    headers,
+    data: { runtime_id: runtime.id, generation: runtime.generation },
+  });
   expect(claim.status()).toBe(200);
-  const {run_token} = await claim.json();
+  const { run_token } = await claim.json();
   await page.goto(d.route);
   await expect(live(page)).toBeVisible();
   await append(page, 0, " typing");
-  const edit = await page.request.post(d.path + "/edit", {headers:{ ...headers, Authorization:"Bearer " + run_token }, data:{old:"Second",new:"Agent patch"}});
+  const edit = await page.request.post(d.path + "/edit", {
+    headers: { ...headers, Authorization: "Bearer " + run_token },
+    data: { old: "Second", new: "Agent patch" },
+  });
   expect(edit.ok()).toBe(true);
-  await expect(page.locator('[data-visitor="' + actor.id + '"]')).toHaveAttribute("title","DocReviewer");
+  await expect(
+    page.locator('[data-visitor="' + actor.id + '"]'),
+  ).toHaveAttribute("title", "DocReviewer");
   await expect(body(page)).toContainText("Agent patch");
   await page.keyboard.insertText(" here");
-  await expect.poll(async () => (await d.read()).content).toBe("First typing here\n\nAgent patch");
-  const history = await page.request.get(d.path + "/revisions/3", { headers:{"X-Workspace-ID": d.ws.id} });
-  expect(await history.json()).toMatchObject({content:"First typing\n\nAgent patch"});
+  await expect
+    .poll(async () => (await d.read()).content)
+    .toBe("First typing here\n\nAgent patch");
+  const history = await page.request.get(d.path + "/revisions/3", {
+    headers: { "X-Workspace-ID": d.ws.id },
+  });
+  expect(await history.json()).toMatchObject({
+    content: "First typing\n\nAgent patch",
+  });
   await expect(page.locator('[data-visitor="' + actor.id + '"]')).toBeHidden();
 });
 
-test("discussion anchors, block and mention menus and image paste reach a second editor", async ({page,browser,baseURL}) => {
+test("discussion anchors, block and mention menus and image paste reach a second editor", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   const d = await documentFixture(page, "First **bold** text\n\nLast");
-  const context = await browser.newContext({baseURL});
+  const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
     await joinAsMember(peer, d.ws);
     await Promise.all([page.goto(d.route), peer.goto(d.route)]);
-    for (const p of [page,peer]) await expect(live(p)).toBeVisible();
-    await body(page).getByText("bold", {exact:true}).dblclick();
-    await page.getByRole("button", {name:t("docSelectionComment")}).click();
+    for (const p of [page, peer]) await expect(live(p)).toBeVisible();
+    await body(page).getByText("bold", { exact: true }).dblclick();
+    await page.getByRole("button", { name: t("docSelectionComment") }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel(t("docCommentBodyLabel")).fill("Discuss");
-    await dialog.getByRole("button",{name:t("docCommentSubmit")}).click();
+    await dialog.getByRole("button", { name: t("docCommentSubmit") }).click();
     await expect(body(peer).locator("[data-thread]")).toHaveText("bold");
-    await body(page).getByText("Last",{exact:true}).click();
+    await body(page).getByText("Last", { exact: true }).click();
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");
     await page.keyboard.insertText("/");
-    await page.getByRole("option", {name:t("docBlockHeading"),exact:true}).click();
+    await page
+      .getByRole("option", { name: t("docBlockHeading"), exact: true })
+      .click();
     await page.keyboard.insertText("Heading");
     await expect(body(peer).locator("h2")).toContainText("Heading");
     await page.keyboard.press("Enter");
     await page.keyboard.insertText("@Notes");
-    await page.getByRole("option").filter({hasText:"Notes"}).first().click();
+    await page.getByRole("option").filter({ hasText: "Notes" }).first().click();
     await expect(body(peer).locator('[data-mention-kind="doc"]')).toBeVisible();
-    await body(page).evaluate(el => {
-      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII="), c=>c.charCodeAt(0));
+    await body(page).evaluate((el) => {
+      const bytes = Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII=",
+        ),
+        (c) => c.charCodeAt(0),
+      );
       const data = new DataTransfer();
-      data.items.add(new File([bytes],"pixel.png",{type:"image/png"}));
-      el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+      data.items.add(new File([bytes], "pixel.png", { type: "image/png" }));
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: data,
+        }),
+      );
     });
-    await expect(body(peer).locator('img[src*="/api/attachments/"]')).toBeVisible();
-  } finally { await context.close(); }
+    await expect(
+      body(peer).locator('img[src*="/api/attachments/"]'),
+    ).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
 
-test("the production desktop renderer converges through its loopback bridge", async ({page,browser}) => {
-  const { BridgeServer } = await import("../apps/desktop/electron/bridge-server");
+test("the production desktop renderer converges through its loopback bridge", async ({
+  page,
+  browser,
+}) => {
+  const { BridgeServer } = await import(
+    "../apps/desktop/electron/bridge-server"
+  );
   const { serverUrl } = await import("./support/ports");
   const d = await documentFixture(page);
-  const bridge = new BridgeServer({targetServerUrl: serverUrl, staticDir:"apps/desktop/dist"});
+  const bridge = new BridgeServer({
+    targetServerUrl: serverUrl,
+    staticDir: "apps/desktop/dist",
+  });
   const origin = await bridge.start();
-  const context = await browser.newContext({baseURL:origin});
+  const context = await browser.newContext({ baseURL: origin });
   try {
     const desktop = await context.newPage();
     await joinAsMember(desktop, d.ws);
-    const opened = desktop.waitForEvent("websocket", s => s.url() === origin.replace(/^http/, "ws") + "/api/collab");
+    const opened = desktop.waitForEvent(
+      "websocket",
+      (s) => s.url() === origin.replace(/^http/, "ws") + "/api/collab",
+    );
     await Promise.all([desktop.goto(d.route), page.goto(d.route), opened]);
-    for (const p of [desktop,page]) await expect(live(p)).toBeVisible();
+    for (const p of [desktop, page]) await expect(live(p)).toBeVisible();
     await append(desktop, 0, " desktop");
     await expect(body(page)).toContainText("First desktop");
     await append(page, 1, " web");
@@ -306,23 +528,42 @@ test("the production desktop renderer converges through its loopback bridge", as
   }
 });
 
-test("removal from a private project disconnects its editor", async ({page,browser,baseURL}) => {
+test("removal from a private project disconnects its editor", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   const ws = await workspace(page);
-  const context = await browser.newContext({baseURL});
+  const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
-    const member = await joinAsMember(peer,ws);
-    const project = await write(page,"POST","/api/projects",ws.id,{name:"Private",visibility:"private"});
+    const member = await joinAsMember(peer, ws);
+    const project = await write(page, "POST", "/api/projects", ws.id, {
+      name: "Private",
+      visibility: "private",
+    });
     expect(project.ok()).toBe(true);
     const projectId = (await project.json()).id;
     const members = "/api/projects/" + projectId + "/members";
-    expect((await write(page,"POST",members,ws.id,{user_id:member.id})).ok()).toBe(true);
-    const doc = await write(page,"POST","/api/docs",ws.id,{title:"Private draft",content:"Private", project_id:projectId});
-    const {id} = await doc.json();
-    await peer.goto("/"+ws.slug+"/docs/"+id);
+    expect(
+      (await write(page, "POST", members, ws.id, { user_id: member.id })).ok(),
+    ).toBe(true);
+    const doc = await write(page, "POST", "/api/docs", ws.id, {
+      title: "Private draft",
+      content: "Private",
+      project_id: projectId,
+    });
+    const { id } = await doc.json();
+    await peer.goto("/" + ws.slug + "/docs/" + id);
     await expect(live(peer)).toBeVisible();
-    expect((await write(page,"DELETE",members+"/"+member.id,ws.id)).ok()).toBe(true);
-    await expect(peer.getByRole("heading",{name:t("docsNotFound")})).toBeVisible();
+    expect(
+      (await write(page, "DELETE", members + "/" + member.id, ws.id)).ok(),
+    ).toBe(true);
+    await expect(
+      peer.getByRole("heading", { name: t("docsNotFound") }),
+    ).toBeVisible();
     await expect(body(peer)).toBeHidden();
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+  }
 });

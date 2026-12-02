@@ -33,6 +33,11 @@ test("an interior block keeps its CRDT identity across two disjoint insertions",
 });
 
 test("recovery recognizes checkpoint typing already extended by the solo editor", () => {
-  expect(recover("First\n\nSecond", "First before gap solo\n\nDirect", "First before\n\nSecond"))
-    .toBe("First before gap solo\n\nDirect");
+  expect(
+    recover(
+      "First\n\nSecond",
+      "First before gap solo\n\nDirect",
+      "First before\n\nSecond",
+    ),
+  ).toBe("First before gap solo\n\nDirect");
 });

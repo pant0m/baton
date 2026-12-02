@@ -454,7 +454,11 @@ export function RichBody(props: Props) {
     latest.current.onInfo(bodyInfo(ed.state.doc));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
-    const renew = () => api.docCollabTicket(session.base.id, { workspaceId: ws.id, signal: abort.signal });
+    const renew = () =>
+      api.docCollabTicket(session.base.id, {
+        workspaceId: ws.id,
+        signal: abort.signal,
+      });
     async function join() {
       try {
         const grant = await renew();
@@ -464,10 +468,16 @@ export function RichBody(props: Props) {
         const url = new URL("/api/collab", location.origin);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         connection = connectEditor({
-          editor: ed, session, grant, url: url.href, renew,
-          publish: presence => latest.current.onPresence(presence),
-          bound: active => { session.liveBody = bound.current = active; },
-          ended: reason => {
+          editor: ed,
+          session,
+          grant,
+          url: url.href,
+          renew,
+          publish: (presence) => latest.current.onPresence(presence),
+          bound: (active) => {
+            session.liveBody = bound.current = active;
+          },
+          ended: (reason) => {
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
             retry = setTimeout(join, reason === "stale_epoch" ? 0 : 5000);
@@ -493,7 +503,8 @@ export function RichBody(props: Props) {
   useEffect(() => {
     const ed = editor.current,
       content = props.session.draft.content;
-    if (bound.current || !ed || ed.view.composing || content === shown.current) return;
+    if (bound.current || !ed || ed.view.composing || content === shown.current)
+      return;
     shown.current = content;
     ed.chain()
       .setMeta("addToHistory", false)

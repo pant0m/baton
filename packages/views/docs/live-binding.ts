@@ -3,20 +3,45 @@ import type { DocDetail, ApiClient } from "@baton/core";
 import type { Editor } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { keymap } from "@tiptap/pm/keymap";
-import { defaultCursorBuilder, redo, undo, yCursorPlugin, ySyncPlugin, yUndoPlugin } from "@tiptap/y-tiptap";
+import {
+  defaultCursorBuilder,
+  redo,
+  undo,
+  yCursorPlugin,
+  ySyncPlugin,
+  yUndoPlugin,
+} from "@tiptap/y-tiptap";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import { Doc } from "yjs";
 import type { DocumentSession } from "./document-session";
 
-export type Visitor = { type: "agent" | "member"; id: string; name: string; avatar?: string };
-export type Presence = { mode: "solo" | "live" | "reconnecting"; visitors: Visitor[] };
-type Grant = Extract<Awaited<ReturnType<ApiClient["docCollabTicket"]>>, { enabled: true }>;
+export type Visitor = {
+  type: "agent" | "member";
+  id: string;
+  name: string;
+  avatar?: string;
+};
+export type Presence = {
+  mode: "solo" | "live" | "reconnecting";
+  visitors: Visitor[];
+};
+type Grant = Extract<
+  Awaited<ReturnType<ApiClient["docCollabTicket"]>>,
+  { enabled: true }
+>;
 
 function isVisitor(value: unknown): value is Visitor {
-  return typeof value === "object" && value !== null && "type" in value &&
-    (value.type === "member" || value.type === "agent") && "id" in value &&
-    typeof value.id === "string" && "name" in value && typeof value.name === "string" &&
-    (!("avatar" in value) || typeof value.avatar === "string");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    (value.type === "member" || value.type === "agent") &&
+    "id" in value &&
+    typeof value.id === "string" &&
+    "name" in value &&
+    typeof value.name === "string" &&
+    (!("avatar" in value) || typeof value.avatar === "string")
+  );
 }
 
 // Replaying incoming frames after ProseMirror consumes the final composition
@@ -38,7 +63,10 @@ class EditorProvider extends HocuspocusProvider {
 }
 
 export function connectEditor(options: {
-  editor: Editor; session: DocumentSession<DocDetail>; grant: Grant; url: string;
+  editor: Editor;
+  session: DocumentSession<DocDetail>;
+  grant: Grant;
+  url: string;
   renew: () => Promise<Awaited<ReturnType<ApiClient["docCollabTicket"]>>>;
   publish: (presence: Presence) => void;
   bound: (active: boolean) => void;
@@ -47,7 +75,9 @@ export function connectEditor(options: {
   const { editor, session, grant, publish } = options;
   const document = new Doc();
   const soloPlugins = editor.state.plugins;
-  let active = false, stopped = false, first = true;
+  let active = false,
+    stopped = false,
+    first = true;
   let disconnectBase: DocDetail | undefined;
   let mode: Presence["mode"] = "solo";
   let visitors: Visitor[] = [];
@@ -66,7 +96,9 @@ export function connectEditor(options: {
     if (active && !editor.isDestroyed) {
       const content = encode(editor.state.doc);
       options.bound(false);
-      editor.view.updateState(editor.state.reconfigure({ plugins: soloPlugins }));
+      editor.view.updateState(
+        editor.state.reconfigure({ plugins: soloPlugins }),
+      );
       if (notify || disconnectBase || provider.unsyncedChanges > 0)
         session.recoverBody(disconnectBase ?? session.base, content);
     }
@@ -85,15 +117,28 @@ export function connectEditor(options: {
       active = true;
       options.bound(true);
       const historyKeys = keymap({
-        "Mod-z": state => { undo(state); return true; },
-        "Mod-y": state => { redo(state); return true; },
-        "Shift-Mod-z": state => { redo(state); return true; },
+        "Mod-z": (state) => {
+          undo(state);
+          return true;
+        },
+        "Mod-y": (state) => {
+          redo(state);
+          return true;
+        },
+        "Shift-Mod-z": (state) => {
+          redo(state);
+          return true;
+        },
       });
       const nativeHistory = new Plugin({
         props: {
           handleDOMEvents: {
             beforeinput: (view, event) => {
-              if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+              if (
+                event.inputType !== "historyUndo" &&
+                event.inputType !== "historyRedo"
+              )
+                return false;
               event.preventDefault();
               (event.inputType === "historyUndo" ? undo : redo)(view.state);
               return true;
@@ -102,25 +147,41 @@ export function connectEditor(options: {
         },
       });
       const plugins = [
-        historyKeys, nativeHistory, ySyncPlugin(document.getXmlFragment("body")), yUndoPlugin(),
+        historyKeys,
+        nativeHistory,
+        ySyncPlugin(document.getXmlFragment("body")),
+        yUndoPlugin(),
         yCursorPlugin(provider.awareness!, {
-          awarenessStateFilter: (ours, theirs, state) => ours !== theirs && isVisitor(state.user),
-          cursorBuilder: user => defaultCursorBuilder({ ...user, color: authorColor(String(user.id)) }),
-          selectionBuilder: user => ({
-            style: "background-color: color-mix(in srgb, " + authorColor(String(user.id)) + " 30%, transparent)",
+          awarenessStateFilter: (ours, theirs, state) =>
+            ours !== theirs && isVisitor(state.user),
+          cursorBuilder: (user) =>
+            defaultCursorBuilder({
+              ...user,
+              color: authorColor(String(user.id)),
+            }),
+          selectionBuilder: (user) => ({
+            style:
+              "background-color: color-mix(in srgb, " +
+              authorColor(String(user.id)) +
+              " 30%, transparent)",
           }),
         }),
         ...soloPlugins,
       ];
       editor.view.updateState(editor.state.reconfigure({ plugins }));
-      provider.setAwarenessField("cursor", provider.awareness?.getLocalState()?.cursor ?? null);
+      provider.setAwarenessField(
+        "cursor",
+        provider.awareness?.getLocalState()?.cursor ?? null,
+      );
     }
     disconnectBase = undefined;
     mode = "live";
     update();
   }
   const provider = new EditorProvider({
-    url: options.url, name: session.base.id + "/" + grant.epoch, document,
+    url: options.url,
+    name: session.base.id + "/" + grant.epoch,
+    document,
     token: async () => {
       const ticket = first ? grant : await options.renew();
       first = false;
@@ -130,11 +191,21 @@ export function connectEditor(options: {
       }
       // Awareness does not replace our own state with a same-clock echo.
       // Publish the local identity from the server-issued grant as well.
-      const payload = ticket.ticket.split(".")[0]!.replace(/-/g, "+").replace(/_/g, "/");
-      const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload), c => c.charCodeAt(0))));
+      const payload = ticket.ticket
+        .split(".")[0]!
+        .replace(/-/g, "+")
+        .replace(/_/g, "/");
+      const claims: unknown = JSON.parse(
+        new TextDecoder().decode(
+          Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)),
+        ),
+      );
       if (isVisitor(claims)) {
         provider.setAwarenessField("user", {
-          type: claims.type, id: claims.id, name: claims.name, avatar: claims.avatar,
+          type: claims.type,
+          id: claims.id,
+          name: claims.name,
+          avatar: claims.avatar,
         });
       }
       return ticket.ticket;
@@ -147,7 +218,16 @@ export function connectEditor(options: {
     },
     onClose: ({ event }) => {
       if (stopped) return;
-      if (["rejected", "ticket_expired", "stale_epoch", "visitor_limit", "workspace_limit", "document_limit"].includes(event.reason)) {
+      if (
+        [
+          "rejected",
+          "ticket_expired",
+          "stale_epoch",
+          "visitor_limit",
+          "workspace_limit",
+          "document_limit",
+        ].includes(event.reason)
+      ) {
         stop(event.reason);
       } else if (active) {
         disconnectBase ??= session.base;
@@ -158,11 +238,20 @@ export function connectEditor(options: {
     },
     onAuthenticationFailed: ({ reason }) => stop(reason),
     onAwarenessChange: ({ states }) => {
-      visitors = [...new Map(states.filter(s => isVisitor(s.user)).map(s => [s.user.id, s.user as Visitor])).values()];
+      visitors = [
+        ...new Map(
+          states
+            .filter((s) => isVisitor(s.user))
+            .map((s) => [s.user.id, s.user as Visitor]),
+        ).values(),
+      ];
       if (active && !stopped) update();
     },
   });
   provider.composing = () => session.isComposing;
   deadline = setTimeout(() => stop("sync_timeout"), 8000);
-  return { destroy: () => stop("unmount", false), drain: () => provider.drain() };
+  return {
+    destroy: () => stop("unmount", false),
+    drain: () => provider.drain(),
+  };
 }
