@@ -258,6 +258,21 @@ test("canonical deltas, tool calls, turn ends, and statuses render as run steps 
   expect(screen.getByText(t("runStatusAborted"))).toBeTruthy();
 });
 
+test("the step list contains its screen-reader labels so they cannot stretch the page", () => {
+  render(<RunEventStream events={renderEvents([
+    event("message", { type: "delta", delta: "Draft reply" }),
+    event("tool_start", { callId: "call", name: "search", args: { term: "Baton" } }),
+  ])} />);
+  // The list scrolls on wide screens. A visually hidden label is absolutely positioned, so without a positioned
+  // ancestor inside the list it is laid out against the page and adds the list's whole length to the page height.
+  const labels = [...timeline().querySelectorAll(".sr-only")];
+  expect(labels.length).toBeGreaterThan(0);
+  for (const label of labels) {
+    const positioned = label.closest(".relative");
+    expect(positioned !== null && timeline().contains(positioned)).toBe(true);
+  }
+});
+
 test("a completed multi-turn run defaults to the final assistant reply instead of trailing turn_end and settled statuses", () => {
   render(<RunEventStream events={renderEvents([
     event("tool_start", { callId: "call-1", name: "read_file", args: { path: "README.md" } }),

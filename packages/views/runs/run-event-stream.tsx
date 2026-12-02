@@ -171,7 +171,8 @@ export function RunEventStream({ events }: { events: readonly RunEvent[] }) {
       </Select>
     </label>
     {selected ? <div className="grid min-h-0 min-w-0 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card) lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">
-      <ol role="list" aria-label={t("runSteps")} className="min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
+      {/* `relative` keeps the visually hidden labels inside this scroll area; unpositioned, they add its full length to the page. */}
+      <ol role="list" aria-label={t("runSteps")} className="relative min-w-0 list-none divide-y divide-divider lg:overflow-y-auto lg:border-r lg:border-divider">
         {visible.map((step, index) => {
           const key = stepKey(step);
           const active = key === selectedKey;
