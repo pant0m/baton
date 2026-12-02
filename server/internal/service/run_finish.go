@@ -524,7 +524,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				if json.Unmarshal(row.ContextReceipt, &receipt) == nil && receipt.Issue != nil {
 					syncedStatusKey = receipt.Issue.StatusKey
 					syncedDescSHA = receipt.Issue.SpecSHA
-					if receipt.Issue.ReviewRoundID != "" {
+					if len(receipt.Issue.ReviewRoundIDs) > 0 {
+						syncedDescSHA += ":" + strings.Join(receipt.Issue.ReviewRoundIDs, ",")
+					} else if receipt.Issue.ReviewRoundID != "" {
 						syncedDescSHA += ":" + receipt.Issue.ReviewRoundID
 					}
 				}

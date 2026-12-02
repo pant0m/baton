@@ -1,10 +1,12 @@
 package service
 
 import (
+	"baton/server/pkg/protocol"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -373,22 +375,58 @@ func composeReviewFeedback(reason string, comments []db.ReviewLineComment) strin
 	return reason + "\n\n" + section
 }
 
-func returnedReviewFeedback(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) (string, uuid.UUID, error) {
-	round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issueID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", uuid.Nil, nil
+func reviewLineCommentsByRound(ctx context.Context, q *db.Queries, ws uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]db.ReviewLineComment, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
+	rows, err := q.ListReviewLineCommentsForRounds(ctx, db.ListReviewLineCommentsForRoundsParams{WorkspaceID: ws, Ids: ids})
 	if err != nil {
-		return "", uuid.Nil, err
+		return nil, err
 	}
-	if round.State != "returned" {
-		return "", uuid.Nil, nil
+	groups := make(map[uuid.UUID][]db.ReviewLineComment)
+	for _, c := range rows {
+		groups[c.ReviewID] = append(groups[c.ReviewID], c)
 	}
-	comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
+	return groups, nil
+}
+
+func loadReturnedReviewFeedback(ctx context.Context, q *db.Queries, run db.Run, covered string, issue *protocol.IssueSnapshot) error {
+	squad := run.SquadID
+	if run.IsGuest {
+		squad.Valid = false
+	}
+	rounds, err := q.ListReturnedReviewsForAgent(ctx, db.ListReturnedReviewsForAgentParams{WorkspaceID: run.WorkspaceID, IssueID: issue.ID, AgentID: run.AgentID, SquadID: squad})
 	if err != nil {
-		return "", uuid.Nil, err
+		return err
 	}
-	return composeReviewFeedback(round.DecisionReason, comments), round.ID, nil
+	ids := make([]uuid.UUID, 0, len(rounds))
+	for _, r := range rounds {
+		ids = append(ids, r.ID)
+	}
+	comments, err := reviewLineCommentsByRound(ctx, q, run.WorkspaceID, ids)
+	if err != nil {
+		return err
+	}
+	known := strings.Split(covered, ",")
+	var full, delta []string
+	for _, r := range rounds {
+		feedback := composeReviewFeedback(r.DecisionReason, comments[r.ID])
+		if len(rounds) > 1 {
+			feedback = fmt.Sprintf("Round %d\n%s", r.RoundNo, feedback)
+		}
+		full = append(full, feedback)
+		if !slices.Contains(known, r.ID.String()) {
+			delta = append(delta, feedback)
+		}
+		issue.ReviewRoundIDs = append(issue.ReviewRoundIDs, r.ID.String())
+		issue.ReviewRoundID = r.ID
+	}
+	issue.ReviewFeedback = strings.Join(full, "\n\n")
+	issue.ReviewFeedbackSynced = len(full) > 0 && len(delta) == 0
+	if len(delta) > 0 && len(delta) < len(full) {
+		issue.ReviewFeedbackDelta = strings.Join(delta, "\n\n")
+	}
+	return nil
 }
 
 func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {

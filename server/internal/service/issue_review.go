@@ -410,8 +410,11 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	if decision.merged {
 		decisionBy.Valid = false
 	}
+	if decision.State == "returned" && !r.Automatic && target.Handler.ID != nil {
+		r.ReturnToType, r.ReturnToID = target.Handler.Type, *target.Handler.ID
+	}
 	r, err = q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
-		DecisionBy: decisionBy, DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
+		ReturnToType: r.ReturnToType, ReturnToID: r.ReturnToID, DecisionBy: decisionBy, DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
 	if err != nil {
 		return r, err
 	}

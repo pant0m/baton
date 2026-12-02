@@ -36,7 +36,7 @@ VALUES (@workspace_id, @issue_id, @workflow_id, @status_key,
 RETURNING *;
 
 -- name: DecideIssueReview :one
-UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at, frozen_deliverables = @frozen_deliverables
+UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, return_to_type = @return_to_type, return_to_id = @return_to_id, state = @state, decision_by = @decision_by, decision_reason = @decision_reason, decided_at = @decided_at, frozen_deliverables = @frozen_deliverables
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'pending'
 RETURNING *;
 
@@ -107,3 +107,10 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
 -- name: MemberCanOpenIssue :one
 SELECT EXISTS (SELECT 1 FROM member_visible_issues
     WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND user_id = @user_id);
+
+-- name: ListReturnedReviewsForAgent :many
+SELECT id, round_no, decision_reason FROM issue_reviews
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND state = 'returned'
+    AND ((return_to_type = 'agent' AND return_to_id = @agent_id)
+        OR (return_to_type = 'squad' AND return_to_id = sqlc.narg(squad_id)::uuid))
+ORDER BY round_no;

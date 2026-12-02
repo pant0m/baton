@@ -285,6 +285,8 @@ type IssueSnapshot struct {
 	DirectAssignee       bool                  `json:"direct_assignee,omitempty"`
 	AcceptanceCriteria   string                `json:"acceptance_criteria,omitempty"`
 	ReviewFeedbackSynced bool                  `json:"review_feedback_synced,omitempty"`
+	ReviewRoundIDs       []string              `json:"-"`
+	ReviewFeedbackDelta  string                `json:"review_feedback_delta,omitempty"`
 	ReviewRoundID        uuid.UUID             `json:"-"`
 	ReviewFeedback       string                `json:"review_feedback,omitempty"`
 	ID                   uuid.UUID             `json:"id"`

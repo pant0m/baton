@@ -52,6 +52,7 @@ func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time
 			StatusKey: bundle.Issue.StatusKey, Priority: bundle.Issue.Priority, SpecSHA: claimedIssueSpecSHA(bundle.Issue),
 		}
 		if bundle.Issue.ReviewRoundID != uuid.Nil {
+			out.Issue.ReviewRoundIDs = bundle.Issue.ReviewRoundIDs
 			out.Issue.ReviewRoundID = bundle.Issue.ReviewRoundID.String()
 		}
 	}

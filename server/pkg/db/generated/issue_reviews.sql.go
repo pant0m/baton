@@ -105,12 +105,14 @@ func (q *Queries) CreateIssueReview(ctx context.Context, arg CreateIssueReviewPa
 }
 
 const decideIssueReview = `-- name: DecideIssueReview :one
-UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, state = $1, decision_by = $2, decision_reason = $3, decided_at = $4, frozen_deliverables = $5
-WHERE workspace_id = $6 AND issue_id = $7 AND id = $8 AND state = 'pending'
+UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, return_to_type = $1, return_to_id = $2, state = $3, decision_by = $4, decision_reason = $5, decided_at = $6, frozen_deliverables = $7
+WHERE workspace_id = $8 AND issue_id = $9 AND id = $10 AND state = 'pending'
 RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge
 `
 
 type DecideIssueReviewParams struct {
+	ReturnToType       string             `json:"return_to_type"`
+	ReturnToID         uuid.UUID          `json:"return_to_id"`
 	State              string             `json:"state"`
 	DecisionBy         pgtype.UUID        `json:"decision_by"`
 	DecisionReason     string             `json:"decision_reason"`
@@ -123,6 +125,8 @@ type DecideIssueReviewParams struct {
 
 func (q *Queries) DecideIssueReview(ctx context.Context, arg DecideIssueReviewParams) (IssueReview, error) {
 	row := q.db.QueryRow(ctx, decideIssueReview,
+		arg.ReturnToType,
+		arg.ReturnToID,
 		arg.State,
 		arg.DecisionBy,
 		arg.DecisionReason,
@@ -567,6 +571,52 @@ func (q *Queries) ListOpenWorkflowReviewPlacements(ctx context.Context, arg List
 			&i.Number,
 			&i.Category,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReturnedReviewsForAgent = `-- name: ListReturnedReviewsForAgent :many
+SELECT id, round_no, decision_reason FROM issue_reviews
+WHERE workspace_id = $1 AND issue_id = $2 AND state = 'returned'
+    AND ((return_to_type = 'agent' AND return_to_id = $3)
+        OR (return_to_type = 'squad' AND return_to_id = $4::uuid))
+ORDER BY round_no
+`
+
+type ListReturnedReviewsForAgentParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+type ListReturnedReviewsForAgentRow struct {
+	ID             uuid.UUID `json:"id"`
+	RoundNo        int32     `json:"round_no"`
+	DecisionReason string    `json:"decision_reason"`
+}
+
+func (q *Queries) ListReturnedReviewsForAgent(ctx context.Context, arg ListReturnedReviewsForAgentParams) ([]ListReturnedReviewsForAgentRow, error) {
+	rows, err := q.db.Query(ctx, listReturnedReviewsForAgent,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AgentID,
+		arg.SquadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReturnedReviewsForAgentRow{}
+	for rows.Next() {
+		var i ListReturnedReviewsForAgentRow
+		if err := rows.Scan(&i.ID, &i.RoundNo, &i.DecisionReason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

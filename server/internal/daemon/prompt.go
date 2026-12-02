@@ -191,7 +191,11 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 			fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
 		}
 		if issue.ReviewFeedback != "" && !issue.ReviewFeedbackSynced {
-			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+			feedback := issue.ReviewFeedbackDelta
+			if feedback == "" {
+				feedback = issue.ReviewFeedback
+			}
+			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", feedback)
 		}
 	}
 
