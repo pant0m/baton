@@ -132,58 +132,88 @@ const reconnecting = (page: Page) =>
 
 test("service death, solo saves and a concurrent direct write recover exactly once", async ({
   page,
+  browser,
+  baseURL,
 }) => {
   test.setTimeout(60000);
   const d = await documentFixture(page);
-  await page.goto(d.route);
-  await expect(live(page)).toBeVisible();
-  await append(page, 0, " before");
-  await controlStack("kill-live");
+  const context = await browser.newContext({ baseURL });
   try {
-    await expect(reconnecting(page)).toBeVisible();
-    await append(page, 0, " gap");
-    const current = await d.read();
-    expect(
-      (
-        await write(page, "PATCH", d.path, d.ws.id, {
-          expected_revision: current.revision,
-          content: current.content.replace("Second", "Direct"),
-        })
-      ).ok(),
-    ).toBe(true);
-    await expect(reconnecting(page)).toBeHidden({ timeout: 12000 });
-    await append(page, 0, " solo");
-    await expect
-      .poll(async () => (await d.read()).content)
-      .toBe("First before gap solo\n\nDirect");
+    const peer = await context.newPage();
+    await joinAsMember(peer, d.ws);
+    await Promise.all([page.goto(d.route), peer.goto(d.route)]);
+    await expect(live(peer)).toBeVisible();
+    await expect(live(page)).toBeVisible();
+    await append(page, 0, " before");
+    await expect(body(peer)).toContainText("First before");
+    const passiveWrites: string[] = [];
+    peer.on("request", (r) => {
+      if (r.method() === "PATCH" && r.url().endsWith(d.path))
+        passiveWrites.push(r.url());
+    });
+    await controlStack("kill-live");
+    try {
+      await expect(reconnecting(page)).toBeVisible();
+      await append(page, 0, " gap");
+      const current = await d.read();
+      expect(
+        (
+          await write(peer, "PATCH", d.path, d.ws.id, {
+            expected_revision: current.revision,
+            content: current.content.replace("Second", "Direct"),
+          })
+        ).ok(),
+      ).toBe(true);
+      await expect(reconnecting(page)).toBeHidden({ timeout: 12000 });
+      await append(page, 0, " solo");
+      await expect
+        .poll(async () => (await d.read()).content)
+        .toBe("First before gap solo\n\nDirect");
+    } finally {
+      await controlStack("start-live");
+    }
+    await expect(live(page)).toBeVisible({ timeout: 20000 });
+    expect((await d.read()).content).toBe("First before gap solo\n\nDirect");
+    await expect(body(peer)).toContainText("First before gap solo");
+    expect(passiveWrites).toHaveLength(0);
   } finally {
-    await controlStack("start-live");
+    await context.close();
   }
-  await expect(live(page)).toBeVisible({ timeout: 20000 });
-  expect((await d.read()).content).toBe("First before gap solo\n\nDirect");
 });
 
 test("a transport interruption synchronizes offline typing once", async ({
   page,
+  browser,
+  baseURL,
 }) => {
   const d = await documentFixture(page);
-  let disconnect: () => void = () => {};
-  await page.routeWebSocket("**/api/collab", (client) => {
-    const upstream = client.connectToServer();
-    disconnect = () => {
-      upstream.close();
-      client.close({ code: 1001 });
-    };
-  });
-  await page.goto(d.route);
-  await expect(live(page)).toBeVisible();
-  disconnect();
-  await expect(reconnecting(page)).toBeVisible();
-  await append(page, 0, " offline");
-  await expect(live(page)).toBeVisible();
-  await expect
-    .poll(async () => (await d.read()).content)
-    .toBe("First offline\n\nSecond");
+  const context = await browser.newContext({ baseURL });
+  try {
+    const peer = await context.newPage();
+    await joinAsMember(peer, d.ws);
+    await peer.goto(d.route);
+    await expect(live(peer)).toBeVisible();
+    let disconnect: () => void = () => {};
+    await page.routeWebSocket("**/api/collab", (client) => {
+      const upstream = client.connectToServer();
+      disconnect = () => {
+        upstream.close();
+        client.close({ code: 1001 });
+      };
+    });
+    await page.goto(d.route);
+    await expect(live(page)).toBeVisible();
+    disconnect();
+    await expect(reconnecting(page)).toBeVisible();
+    await append(page, 0, " offline");
+    await expect(live(page)).toBeVisible();
+    await expect
+      .poll(async () => (await d.read()).content)
+      .toBe("First offline\n\nSecond");
+    await expect(body(peer)).toContainText("First offline");
+  } finally {
+    await context.close();
+  }
 });
 
 test("stalled first sync saves what was typed through the solo editor", async ({
@@ -267,7 +297,11 @@ test("remote edits during IME composition preserve both paragraphs and access re
   try {
     const peer = await context.newPage();
     const member = await joinAsMember(peer, d.ws);
+    const socketReady = page.waitForEvent("websocket", (socket) =>
+      socket.url().endsWith("/api/collab"),
+    );
     await Promise.all([page.goto(d.route), peer.goto(d.route)]);
+    const socket = await socketReady;
     for (const p of [page, peer]) await expect(live(p)).toBeVisible();
     const ime = await page.context().newCDPSession(page);
     for (const [i, word] of ["输入", "中文"].entries()) {
@@ -278,7 +312,12 @@ test("remote edits during IME composition preserve both paragraphs and access re
         selectionStart: 2,
         selectionEnd: 2,
       });
+      const arrived = socket.waitForEvent("framereceived", (frame) =>
+        frame.payload.includes("-peer" + i),
+      );
       await append(peer, 1 - i, "-peer" + i);
+      await arrived;
+      await expect(body(page)).not.toContainText("-peer" + i);
       await ime.send("Input.insertText", { text: word });
       await expect
         .poll(async () => {

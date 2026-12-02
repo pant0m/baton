@@ -79,6 +79,7 @@ export function connectEditor(options: {
   let active = false,
     stopped = false,
     first = true;
+  let locallyEdited = false;
   let disconnectBase: DocDetail | undefined;
   let mode: Presence["mode"] = "solo";
   let visitors: Visitor[] = [];
@@ -102,7 +103,10 @@ export function connectEditor(options: {
       editor.view.updateState(
         editor.state.reconfigure({ plugins: soloPlugins }),
       );
-      if (notify || disconnectBase || provider.unsyncedChanges > 0)
+      if (
+        locallyEdited &&
+        (notify || disconnectBase || provider.unsyncedChanges > 0)
+      )
         session.recoverBody(disconnectBase ?? session.base, content);
     }
     provider.destroy();
@@ -170,7 +174,7 @@ export function connectEditor(options: {
               " 30%, transparent)",
           }),
         }),
-        ...soloPlugins.filter(plugin => plugin.spec.key !== soloHistory),
+        ...soloPlugins.filter((plugin) => plugin.spec.key !== soloHistory),
       ];
       editor.view.updateState(editor.state.reconfigure({ plugins }));
       provider.setAwarenessField(
@@ -215,7 +219,8 @@ export function connectEditor(options: {
       return ticket.ticket;
     },
     onAuthenticated: () => {
-      if (ownIdentity && !stopped) provider.setAwarenessField("user", ownIdentity);
+      if (ownIdentity && !stopped)
+        provider.setAwarenessField("user", ownIdentity);
     },
     onUnsyncedChanges: ({ number }) => {
       if (!stopped) session.livePending = active && number > 0;
@@ -257,6 +262,9 @@ export function connectEditor(options: {
       ];
       if (active && !stopped) update();
     },
+  });
+  document.on("update", (_update, origin) => {
+    if (active && origin !== provider) locallyEdited = true;
   });
   provider.composing = () => session.isComposing;
   deadline = setTimeout(() => stop("sync_timeout"), 8000);

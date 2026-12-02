@@ -478,6 +478,16 @@ export function RichBody(props: Props) {
             session.liveBody = bound.current = active;
           },
           ended: (reason) => {
+            if (shown.current !== session.draft.content) {
+              shown.current = session.draft.content;
+              ed.chain()
+                .setMeta("addToHistory", false)
+                .setContent(decode(shown.current, ed.schema), {
+                  emitUpdate: false,
+                })
+                .run();
+              latest.current.onInfo(bodyInfo(ed.state.doc));
+            }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
             retry = setTimeout(join, reason === "stale_epoch" ? 0 : 5000);
