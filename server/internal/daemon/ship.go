@@ -467,7 +467,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 			if work.strategy == "repo_worktree" {
 				if dirty, dirtyErr := isWorktreeDirty(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir); dirtyErr == nil && dirty {
 					msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", bundle != nil && bundle.AddCoAuthoredBy)
-					if _, commitErr := commitWorktreeAll(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir, msg, false); commitErr != nil {
+					if _, commitErr := commitWorktreeAll(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir, msg); commitErr != nil {
 						logWarn(fmt.Errorf("baton ship commit worktree changes failed: %w", commitErr))
 						return
 					}

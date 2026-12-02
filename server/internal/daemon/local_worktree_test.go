@@ -753,3 +753,13 @@ func TestParentStartPreservesHistoryAndSkipsShip(t *testing.T) {
 		t.Fatalf("source draft %q, %v", data, err)
 	}
 }
+
+func TestCleanTaskStartsAtExistingCommit(t *testing.T) {
+	f := newTaskRepo(t)
+	start := f.git(t, f.repo, "rev-parse", "HEAD")
+	w, release := f.prepare(t)
+	defer release()
+	if w.baseCommit != start || f.git(t, w.workDir, "rev-parse", "HEAD") != start {
+		t.Fatalf("clean task created a baseline commit: %s, expected %s", w.baseCommit, start)
+	}
+}

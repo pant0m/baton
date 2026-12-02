@@ -404,8 +404,8 @@ func prepareLocalWorktreeSession(
 			rollback()
 			return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("inspect prepared worktree: %v", dirtyErr)}
 		}
-		if dirty || !plan.continues {
-			baseline, baseErr := commitWorktreeBaseline(ctx, cfg, worktreePath, plan.continues, dirty)
+		if dirty {
+			baseline, baseErr := commitWorktreeBaseline(ctx, cfg, worktreePath, plan.continues)
 			if baseErr != nil {
 				rollback()
 				return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("commit baseline state: %v", baseErr)}
@@ -506,7 +506,7 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 
 	if dirty && !keepOff {
 		msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", w.addCoAuthoredBy)
-		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, msg, false)
+		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, msg)
 		if err != nil {
 			outcome.Branch = ""
 			outcome.PreservedPath = w.worktreePath
@@ -1346,28 +1346,22 @@ func replaceConflictedTreePaths(ctx context.Context, cfg WorkspaceConfig, wtPath
 	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
 }
 
-func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath string, continued, dirty bool) (string, error) {
+func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath string, continued bool) (string, error) {
 	msg := "chore(baton): baseline from local directory"
-	switch {
-	case continued:
+	if continued {
 		msg = "chore(baton): local directory updates since previous run"
-	case !dirty:
-		msg = "chore(baton): baseline — run started here"
 	}
-	if _, err := commitWorktreeAll(ctx, cfg, wtPath, msg, !dirty); err != nil {
+	if _, err := commitWorktreeAll(ctx, cfg, wtPath, msg); err != nil {
 		return "", err
 	}
 	return localGit(cfg).Output(ctx, wtPath, "rev-parse", "--verify", "HEAD")
 }
 
-func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string, allowEmpty bool) (bool, error) {
+func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string) (bool, error) {
 	if out, err := localGit(cfg).Combined(ctx, wtPath, "add", "-A"); err != nil {
 		return false, fmt.Errorf("git add: %s: %w", redactGitDiagnostic(out), err)
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit", "--no-verify")
-	if allowEmpty {
-		args = append(args, "--allow-empty")
-	}
 	args = append(args, "-m", message)
 	if out, err := localGit(cfg).Combined(ctx, wtPath, args...); err != nil {
 		if strings.Contains(out, "nothing to commit") {
