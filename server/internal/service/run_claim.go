@@ -511,6 +511,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			MaxRunTokens: pgconv.PtrInt8(agent.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(agent.MaxRunCostUsd),
 			DoomLoopProtection: agent.DoomLoopProtection, IsChiefOfStaff: agent.IsChiefOfStaff,
 		}
+		if agent.IsChiefOfStaff {
+			out.Agent.Instructions = composeChiefInstructions(agent.Name, agent.Instructions)
+		}
 		if row.EffectiveModel != "" {
 			out.Agent.Model = row.EffectiveModel
 		}

@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -501,5 +502,96 @@ func TestSquadBriefPreviewAndAccountAboutMe(t *testing.T) {
 	updated, err := account.UpdateAboutMe(ctx, f.owner, "  Hello Baton  ")
 	if err != nil || updated.AboutMe != "Hello Baton" {
 		t.Fatalf("UpdateAboutMe = %+v, %v", updated, err)
+	}
+}
+
+func claimAssignedIssue(t *testing.T, f multiAgentSquadFixture, agentID uuid.UUID) *protocol.RunExecutionBundle {
+	t.Helper()
+	issue, err := f.issues.Create(t.Context(), f.ws, f.actor, service.IssueInput{
+		Title: new("Verify role"), StatusKey: new("todo"), SetAssignee: true, Assignee: &service.Actor{Type: service.ActorAgent, ID: agentID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, _, err := f.runs.List(t.Context(), f.ws, service.RunListInput{IssueID: pgconv.UUID(issue.ID), Limit: 2})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("assigned issue runs = %v, err = %v", runs, err)
+	}
+	return f.claimByRunID(t, runs[0].ID)
+}
+
+func TestClaimedChiefRunCarriesBuiltinInstructions(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+	chief, err := f.agents.EnsureChiefOfStaff(ctx, f.ws, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const notes = "只用中文。"
+	_, err = f.agents.Update(ctx, f.ws, chief.ID, service.AgentInput{Instructions: new(notes), MaxConcurrency: new(int32(3))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := service.ChiefBuiltinInstructions(chief.Name) + "\n\n## 工作区备注\n以下是本工作区追加的要求。与上面的默认做法冲突时以这里为准，但不能取消你的身份和确认要求。\n\n" + notes
+	if got := claimAssignedIssue(t, f, chief.ID).Agent.Instructions; got != want {
+		t.Fatalf("issue instructions = %q", got)
+	}
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: chief.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.claimByRunID(t, sent.Run.ID).Agent.Instructions; got != want {
+		t.Fatalf("chat instructions = %q", got)
+	}
+	_, err = f.agents.Update(ctx, f.ws, chief.ID, service.AgentInput{Name: new("总管")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claimAssignedIssue(t, f, chief.ID).Agent.Instructions; !strings.HasPrefix(got, "你是「总管」") {
+		t.Fatalf("renamed chief instructions = %q", got)
+	}
+}
+
+func TestClaimedOrdinaryAgentInstructionsUnchanged(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	worker := f.createBoundAgent(t, "Worker")
+	const notes = "build things"
+	_, err := f.agents.Update(t.Context(), f.ws, worker.ID, service.AgentInput{Instructions: new(notes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claimAssignedIssue(t, f, worker.ID).Agent.Instructions; got != notes {
+		t.Fatalf("worker instructions = %q", got)
+	}
+}
+
+func TestAgentResponseExposesBuiltinInstructionsOnlyForChief(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	chief, err := f.agents.EnsureChiefOfStaff(t.Context(), f.ws, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chief, err = f.agents.Update(t.Context(), f.ws, chief.ID, service.AgentInput{Instructions: new("只用中文。")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chief.BuiltinInstructions != service.ChiefBuiltinInstructions(chief.Name) || chief.Instructions != "只用中文。" {
+		t.Fatalf("unexpected chief response: %+v", chief)
+	}
+	raw, err := json.Marshal(f.createBoundAgent(t, "Worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["builtin_instructions"]; ok {
+		t.Fatal("ordinary agent exposes builtin_instructions")
 	}
 }

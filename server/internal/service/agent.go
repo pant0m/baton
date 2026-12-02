@@ -154,27 +154,28 @@ func validateFallbackRoutesAgainstPrimary(primaryRuntime pgtype.UUID, primaryMod
 }
 
 type AgentResponse struct {
-	ID                 uuid.UUID       `json:"id"`
-	WorkspaceID        uuid.UUID       `json:"workspace_id"`
-	RuntimeID          *uuid.UUID      `json:"runtime_id"`
-	Name               string          `json:"name"`
-	Description        string          `json:"description"`
-	Avatar             string          `json:"avatar"`
-	Instructions       string          `json:"instructions"`
-	Model              string          `json:"model"`
-	ThinkingLevel      string          `json:"thinking_level"`
-	EnvVarKeys         []string        `json:"env_var_keys"`
-	CustomArgs         []string        `json:"custom_args"`
-	MaxConcurrency     int32           `json:"max_concurrency"`
-	MaxRunTokens       *int64          `json:"max_run_tokens"`
-	MaxRunCostUSD      *float64        `json:"max_run_cost_usd"`
-	DoomLoopProtection bool            `json:"doom_loop_protection"`
-	IsChiefOfStaff     bool            `json:"is_chief_of_staff"`
-	FallbackRoutes     []FallbackRoute `json:"fallback_routes"`
-	ArchivedAt         *time.Time      `json:"archived_at"`
-	CreatedBy          uuid.UUID       `json:"created_by"`
-	CreatedAt          time.Time       `json:"created_at"`
-	UpdatedAt          time.Time       `json:"updated_at"`
+	BuiltinInstructions string          `json:"builtin_instructions,omitempty"`
+	ID                  uuid.UUID       `json:"id"`
+	WorkspaceID         uuid.UUID       `json:"workspace_id"`
+	RuntimeID           *uuid.UUID      `json:"runtime_id"`
+	Name                string          `json:"name"`
+	Description         string          `json:"description"`
+	Avatar              string          `json:"avatar"`
+	Instructions        string          `json:"instructions"`
+	Model               string          `json:"model"`
+	ThinkingLevel       string          `json:"thinking_level"`
+	EnvVarKeys          []string        `json:"env_var_keys"`
+	CustomArgs          []string        `json:"custom_args"`
+	MaxConcurrency      int32           `json:"max_concurrency"`
+	MaxRunTokens        *int64          `json:"max_run_tokens"`
+	MaxRunCostUSD       *float64        `json:"max_run_cost_usd"`
+	DoomLoopProtection  bool            `json:"doom_loop_protection"`
+	IsChiefOfStaff      bool            `json:"is_chief_of_staff"`
+	FallbackRoutes      []FallbackRoute `json:"fallback_routes"`
+	ArchivedAt          *time.Time      `json:"archived_at"`
+	CreatedBy           uuid.UUID       `json:"created_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+	UpdatedAt           time.Time       `json:"updated_at"`
 }
 
 type AgentInput struct {
@@ -230,6 +231,9 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
 		FallbackRoutes: decodeFallbackRoutes(row.FallbackRoutes),
 		CreatedBy:      row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+	if row.IsChiefOfStaff {
+		out.BuiltinInstructions = ChiefBuiltinInstructions(row.Name)
 	}
 	out.ArchivedAt = pgconv.PtrTimestamptz(row.ArchivedAt)
 	var env map[string]string
