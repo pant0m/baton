@@ -1181,7 +1181,7 @@ func docContextItem(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (proto
 	if err != nil {
 		return protocol.ChatContextItem{}, err
 	}
-	return protocol.ChatContextItem{Kind: "doc", ID: id.String(), Label: d.Title, Summary: fmt.Sprintf("revision %d. Read current Markdown with baton doc get %s. Use baton doc edit for local changes and baton doc update for a full rewrite.", d.Revision, id)}, nil
+	return protocol.ChatContextItem{Kind: "doc", ID: id.String(), Label: d.Title, Summary: fmt.Sprintf("revision %d. Read current Markdown with baton doc get %s. Use baton doc edit for local changes and baton doc update for a full rewrite. If doc edit is missing, upgrade the Baton CLI.", d.Revision, id)}, nil
 }
 
 func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body string, ctxProjectID *uuid.UUID) ([]protocol.ChatContextItem, error) {

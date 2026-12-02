@@ -189,7 +189,14 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "project:created":
       case "project:updated": {
-        if (type === "project:updated") include(workPrefixes.issueReviews(wsId), false);
+        if (type === "project:updated") {
+          include(workPrefixes.issueReviews(wsId), false);
+          include(workPrefixes.docs(wsId), false);
+          include(workPrefixes.doc(wsId), false);
+          include(workPrefixes.docComments(wsId), false);
+          include(workPrefixes.docRevisions(wsId), false);
+          include(workPrefixes.inbox(wsId), false);
+        }
         const parsed = ProjectSchema.safeParse(payload);
         if (parsed.success) {
           include(workKeys.project(wsId, parsed.data.id));

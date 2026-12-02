@@ -115,7 +115,7 @@ func TestChatAutoModeScopeAndMissingSnapshot(t *testing.T) {
 		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true, Instructions: "Original instructions."},
 		Chat:  &protocol.ChatExecutionSnapshot{Visibility: "workspace", AutoMode: true},
 	}
-	if got := buildRunInstructions(bundle, "issue"); got != bundle.Agent.Instructions {
+	if got := buildRunInstructions(bundle, "issue"); !strings.HasPrefix(got, bundle.Agent.Instructions) || strings.Contains(got, "Execution mode:") {
 		t.Fatalf("chat mode changed issue system prompt: %s", got)
 	}
 	bundle.Chat = nil
@@ -142,5 +142,16 @@ func TestChiefChatInstructionsUseAgentName(t *testing.T) {
 	const ordinary = "build things\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
 	if got := buildRunInstructions(bundle, "chat"); got != ordinary {
 		t.Fatalf("ordinary chat instructions = %q", got)
+	}
+}
+
+func TestWorkspaceDocumentInstructionsInEveryRunScope(t *testing.T) {
+	for _, scope := range []string{"chat", "issue"} {
+		got := buildRunInstructions(&protocol.RunExecutionBundle{}, scope)
+		for _, part := range []string{"mention://doc/<id>", "baton doc get", "baton doc edit", "baton doc update", "upgrade the Baton CLI"} {
+			if !strings.Contains(got, part) {
+				t.Fatalf("%s instructions missing %q", scope, part)
+			}
+		}
 	}
 }

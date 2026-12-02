@@ -1434,7 +1434,7 @@ func safePreparationFailureCode(kind string) string {
 const maxContextAckSkills = 1000
 
 func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) string {
-	instructions := bundle.Agent.Instructions
+	instructions := strings.TrimSpace(bundle.Agent.Instructions + "\nA mention://doc/<id> link points to a workspace document. Read its current Markdown with baton doc get <id>. Use baton doc edit for a local change and baton doc update with the revision you read for a full rewrite. If the document command is missing, upgrade the Baton CLI.")
 	if scope != "chat" {
 		return instructions
 	}
@@ -1449,7 +1449,7 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 		}
 		instructions += ". In this " + chatType + ", when asked by a workspace admin or owner, you have write access via $BATON_CLI to inspect runtimes and create or update projects, project resources, agents, squads, and issues. Follow the bundled baton-chief-of-staff skill."
 	} else {
-		instructions += "\nThis " + chatType + " has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
+		instructions += "\nThis " + chatType + " has read-only access to Baton issue and project data. You can edit workspace documents visible to the member who triggered this run. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
 	}
 	return instructions + chatModeInstructions(bundle)
 }
