@@ -320,6 +320,9 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 	}
 	if changed {
 		actor, _ := ActorFromContext(ctx)
+		if row.IssueID.Valid {
+			s.reconcileIssueParent(ctx, wsID, row.IssueID.Bytes, actor)
+		}
 		s.publishCancelled(actor, row)
 		for _, input := range inputs {
 			s.publishRunInput(actor, row, input, nil)

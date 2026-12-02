@@ -238,7 +238,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		return db.Run{}, errSkipRunCandidate
 	}
 	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
-		if _, err := loadSynthesis(ctx, q, run, now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis); err != nil {
+		if _, err := loadSynthesis(ctx, q, run, now()); err != nil {
 			return run, err
 		}
 	}
@@ -261,6 +261,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 
 func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
 	var saved, escalation db.Run
+	var parentID uuid.UUID
 	var rootCreator uuid.UUID
 	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -278,6 +279,7 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 			if err != nil {
 				return err
 			}
+			parentID = issue.ParentID.Bytes
 		}
 		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -320,6 +322,7 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 		return err
 	})
 	if err == nil && saved.ID != uuid.Nil {
+		s.reconcileParent(ctx, saved.WorkspaceID, parentID, actor)
 		s.publishQueued(actor, escalation)
 		if s.Inbox != nil && saved.IssueID.Valid {
 			s.notifyRunFinishedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
@@ -450,6 +453,9 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 	})
 	if err == nil && saved.ID != uuid.Nil {
 		if saved.Status == "cancelled" {
+			if saved.IssueID.Valid {
+				s.reconcileIssueParent(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor)
+			}
 			s.publishCancelled(actor, saved, audience)
 			for _, input := range inputs {
 				s.publishRunInput(actor, saved, input, audience)
@@ -657,13 +663,13 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			return loadChatExecution(ctx, q, row, out)
 		}
 		if isJoinedRun(row.TriggerKind, row.TriggerContext) {
-			children, err := loadSynthesis(ctx, q, row, s.now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis)
+			children, err := loadSynthesis(ctx, q, row, s.now())
 			if err != nil {
 				return err
 			}
 			out.SynthesisSequence = children[0].Sequence
 			for _, c := range children {
-				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: c.Outstanding})
+				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category})
 				out.ChildDeliveries = append(out.ChildDeliveries, c.Deliveries...)
 			}
 		}

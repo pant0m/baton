@@ -743,7 +743,7 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
 			ProviderStatus: probe.ProviderStatus,
-			Capabilities:   protocol.RuntimeCapabilities{ProvisionalSynthesis: true, LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
+			Capabilities:   protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
 	expectedGen := id.LastGeneration

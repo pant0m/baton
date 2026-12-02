@@ -503,7 +503,7 @@ SELECT c.id,c.number,c.title,c.status_key,st.category,p.agent_id,p.runtime_id,p.
     delivery.ids::text[] AS deliveries,
     bool_or(NOT p.consumed @> to_jsonb(delivery.ids)) OVER ()::boolean AS owed,
     bool_and(st.category IN ('closed','done')) OVER ()::boolean AS finished,
-    COALESCE(pending.ids,ARRAY[]::uuid[])::uuid[] AS outstanding,
+    COALESCE(pending.grace_hold,false)::boolean AS grace_hold,
     COALESCE(pending.can_start,false)::boolean AS hold
 FROM parent p JOIN issues c ON c.workspace_id=p.workspace_id AND c.parent_id=p.id
 JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
@@ -513,7 +513,7 @@ CROSS JOIN LATERAL (
             WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category='done') AS ids
 ) delivery
 LEFT JOIN LATERAL (
-    SELECT array_agg(r.id ORDER BY r.created_at,r.id) AS ids,
+    SELECT count(*) > 0 AS grace_hold,
         bool_or(r.status IN ('claimed','running') OR rt.last_heartbeat_at >= @online_since) AS can_start
     FROM runs r
     LEFT JOIN agents worker ON worker.workspace_id=r.workspace_id AND worker.id=r.agent_id

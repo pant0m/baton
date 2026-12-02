@@ -232,19 +232,10 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	}
 	if len(bundle.JoinedChildren) > 0 {
 		prompt.WriteString("\n## All Sub-Issues Completed\n")
-		provisional := false
 		for _, child := range bundle.JoinedChildren {
 			fmt.Fprintf(&prompt, "- %s: %s [%s]\n", child.Identifier, child.Title, child.StatusKey)
-			for _, id := range child.OutstandingRuns {
-				provisional = true
-				fmt.Fprintf(&prompt, "  Not merged: sub-issue run %s is still outstanding.\n", id)
-			}
 		}
-		if provisional {
-			prompt.WriteString("This synthesis is provisional. Do not close the parent while the listed runs are outstanding.\n")
-		} else {
-			prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
-		}
+		prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
 	}
 
 	if resumedDelta {

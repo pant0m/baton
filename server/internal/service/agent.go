@@ -572,11 +572,18 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		for _, id := range issueTypes {
 			s.publish(wsID, actor, EventIssueTypeChanged, id)
 		}
+		var cancelledIssueIDs []uuid.UUID
 		for _, run := range cancelled {
+			if run.run.IssueID.Valid {
+				cancelledIssueIDs = append(cancelledIssueIDs, run.run.IssueID.Bytes)
+			}
 			s.Runs.publishCancelled(actor, run.run, run.audience)
 			for _, input := range run.inputs {
 				s.Runs.publishRunInput(actor, run.run, input, run.audience)
 			}
+		}
+		for _, issueID := range slices.Compact(sortUUIDs(cancelledIssueIDs)) {
+			s.Runs.reconcileIssueParent(ctx, wsID, issueID, actor)
 		}
 		for _, item := range cancelledWakeups {
 			s.publishScoped(wsID, actor, item.audience, EventWakeupChanged, WakeupChanged{

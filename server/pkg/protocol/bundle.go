@@ -8,8 +8,7 @@ import (
 )
 
 type RuntimeCapabilities struct {
-	ProvisionalSynthesis bool `json:"provisional_synthesis,omitempty"`
-	LocalWorktree        bool `json:"local_worktree,omitempty"`
+	LocalWorktree bool `json:"local_worktree,omitempty"`
 	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
 	MidRunInput   bool `json:"mid_run_input,omitempty"`
 	DockerSandbox bool `json:"docker_sandbox,omitempty"`
@@ -147,12 +146,11 @@ type PluginBundle struct {
 }
 
 type JoinedChildSnapshot struct {
-	OutstandingRuns []uuid.UUID `json:"outstanding_runs,omitempty"`
-	ID              uuid.UUID   `json:"id"`
-	Identifier      string      `json:"identifier"`
-	Title           string      `json:"title"`
-	StatusKey       string      `json:"status_key"`
-	Category        string      `json:"category"`
+	ID         uuid.UUID `json:"id"`
+	Identifier string    `json:"identifier"`
+	Title      string    `json:"title"`
+	StatusKey  string    `json:"status_key"`
+	Category   string    `json:"category"`
 }
 
 type RunDescriptor struct {

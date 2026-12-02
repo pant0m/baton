@@ -776,9 +776,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
 	}
-	if finished.Status == "completed" {
+	if finished.ID != uuid.Nil {
 		s.reconcileParent(ctx, wsID, finishedIssue.ParentID.Bytes, actor)
-		if isJoinedRun(finished.TriggerKind, finished.TriggerContext) {
+		if finished.Status == "completed" && isJoinedRun(finished.TriggerKind, finished.TriggerContext) {
 			s.reconcileParent(ctx, wsID, finishedIssue.ID, actor)
 		}
 	}
@@ -871,6 +871,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		}
 	}
 	var finished, retry, escalated, failoverRun db.Run
+	var parentID uuid.UUID
 	var parentEscalation db.Run
 	var rootCreator uuid.UUID
 	var failoverReason string
@@ -904,6 +905,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if err != nil {
 				return err
 			}
+			parentID = issue.ParentID.Bytes
 		}
 		lockedRuntimes := make(map[uuid.UUID]db.Runtime)
 		var runtimeIDs []uuid.UUID
@@ -1109,6 +1111,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		return protocol.FinishRunResponse{}, err
 	}
 	if finished.ID != uuid.Nil {
+		s.reconcileParent(ctx, wsID, parentID, actor)
 		s.publishRun(actor, finished, audience)
 	}
 	s.publishQueued(actor, parentEscalation)
