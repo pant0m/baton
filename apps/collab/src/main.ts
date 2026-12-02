@@ -307,7 +307,11 @@ server.on("upgrade", (req, socket, head) => {
       clear(slot);
       conn.handleClose();
     });
-    ws.on("error", () => ws.terminate());
+    ws.on("error", () => {
+      // ws has already started the protocol close on frame errors. An
+      // immediate terminate can discard its 1009 frame in the Go proxy.
+      if (ws.readyState === ws.OPEN) ws.terminate();
+    });
   });
 });
 void restorePending().then(() =>

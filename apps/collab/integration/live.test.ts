@@ -368,16 +368,18 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     );
   });
   test("the WebSocket transport closes messages over eight MiB", async () => {
-    const ws = new WebSocket(api!.replace("http", "ws") + "/api/collab");
-    await new Promise<void>((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = reject;
-    });
-    const closed = new Promise<CloseEvent>((resolve) => {
-      ws.onclose = resolve;
-    });
-    ws.send(new Uint8Array((8 << 20) + 1));
-    expect((await closed).code).toBe(1009);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const ws = new WebSocket(api!.replace("http", "ws") + "/api/collab");
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = reject;
+      });
+      const closed = new Promise<CloseEvent>((resolve) => {
+        ws.onclose = resolve;
+      });
+      ws.send(new Uint8Array((8 << 20) + 1));
+      expect((await closed).code).toBe(1009);
+    }
   });
   test("presence identity comes from the ticket", async () => {
     const id = await create(),
