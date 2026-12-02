@@ -30,6 +30,7 @@ import {
   type BodyInfo,
   type Author,
 } from "./body-decorations";
+import { refreshBody } from "./refresh-body";
 import type { DocumentSession } from "./document-session";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
@@ -547,10 +548,7 @@ export function RichBody(props: Props) {
     if (bound.current || !ed || ed.view.composing || content === shown.current)
       return;
     shown.current = content;
-    ed.chain()
-      .setMeta("addToHistory", false)
-      .setContent(decode(content, ed.schema), { emitUpdate: false })
-      .run();
+    refreshBody(ed, content);
     latest.current.onInfo(bodyInfo(ed.state.doc));
   }, [props.session.draft.content]);
   useEffect(() => {

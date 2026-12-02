@@ -26,6 +26,7 @@
     "@tiptap/pm": "catalog:",
     "@hocuspocus/provider": "catalog:",
     "@tiptap/y-tiptap": "catalog:",
+    "node-diff3": "catalog:",
     "yjs": "catalog:"
   },
   "devDependencies": {

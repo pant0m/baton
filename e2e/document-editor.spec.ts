@@ -290,3 +290,22 @@ test("solo conflict copies survive closing the tab and can be discarded", async 
   await expect(reopened.getByLabel(t("docContentLabel"))).toHaveText("remote version");
   await expect(reopened.getByText("local conflict draft")).toHaveCount(0);
 });
+
+test("solo body refresh maps cursor and local undo across a merged save", async ({ page }) => {
+  const { ws, doc, body } = await openDoc(page, "first\n\nmiddle\n\nlast");
+  await body.getByText("middle").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.insertText("local ");
+  expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
+    expected_revision: 1, content: "first changed\n\nmiddle\n\nlast",
+  })).ok()).toBe(true);
+  await expect(body).toHaveText("first changedlocal middlelast");
+  expect(await page.evaluate(() => [getSelection()?.focusNode?.textContent, getSelection()?.focusOffset])).toEqual(["local middle", 6]);
+  expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
+    expected_revision: 3, content: "first changed\n\nlocal middle\n\nlast changed",
+  })).ok()).toBe(true);
+  await expect(body).toHaveText("first changedlocal middlelast changed");
+  expect(await page.evaluate(() => [getSelection()?.focusNode?.textContent, getSelection()?.focusOffset])).toEqual(["local middle", 6]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(body).toHaveText("first changedmiddlelast changed");
+});
