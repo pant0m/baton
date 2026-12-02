@@ -567,7 +567,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			return fmt.Errorf("next doc position: %w", err)
 		}
 		now := s.now()
-		if err := validateDocMentions(ctx, q, wsID, ParseMentions(content)); err != nil {
+		if err := validateBodyMentions(ctx, q, wsID, ParseMentions(content)); err != nil {
 			return err
 		}
 		created, err := q.CreateDoc(ctx, db.CreateDocParams{
@@ -728,8 +728,21 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &merged
 		}
 		if newContent != nil {
-			if err := validateDocMentions(ctx, q, wsID, ParseMentions(*newContent)); err != nil {
+			added := addedBodyMentions(current.Content, *newContent)
+			if err := validateBodyMentions(ctx, q, wsID, added); err != nil {
 				return err
+			}
+			// Multiple editors may have contributed to the same changed block.
+			if in.live != nil && len(added) > 0 {
+				_, viewer := docViewer(ctx)
+				for _, writer := range in.live.Contributors {
+					if writer.ID == viewer {
+						continue
+					}
+					if err := validateBodyMentions(WithViewer(ctx, writer.ID, RoleMember), q, wsID, added); err != nil {
+						return err
+					}
+				}
 			}
 			if _, err := validateDocContent(*newContent); err != nil {
 				return err
@@ -1023,6 +1036,10 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		}
 		if err != nil {
 			return fmt.Errorf("load target doc revision: %w", err)
+		}
+
+		if err := validateBodyMentions(ctx, q, wsID, addedBodyMentions(current.Content, targetRev.Content)); err != nil {
+			return err
 		}
 
 		now := s.now()

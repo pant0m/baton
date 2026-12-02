@@ -8,7 +8,9 @@ import (
 	"strings"
 	"unicode"
 
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
 )
@@ -43,10 +45,20 @@ type Mention struct {
 // cases it can also miss a mention that does.
 func ParseMentions(body string) []Mention {
 	mentions := make([]Mention, 0)
+	seen := make(map[Mention]bool)
+	walkMentions(body, func(m Mention, _ string) {
+		if !seen[m] {
+			mentions = append(mentions, m)
+			seen[m] = true
+		}
+	})
+	return mentions
+}
+
+func walkMentions(body string, visit func(Mention, string)) {
 	if !strings.Contains(body, "mention://") {
-		return mentions
+		return
 	}
-	seen := make(map[Mention]struct{})
 	var fence, fenceDepth int
 	var marker byte
 	commentDepth := -1
@@ -95,14 +107,14 @@ func ParseMentions(body string) []Mention {
 			}
 			paragraph = next
 		case indent <= 3 && strings.HasPrefix(block, "<!--"), listComment:
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			scanMentionParagraph(body[paragraph:start], visit)
 			if !strings.Contains(block, "-->") {
 				commentDepth, commentIndent = depth, itemIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			block == "":
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			scanMentionParagraph(body[paragraph:start], visit)
 			fence, fenceDepth, marker = run, lineFenceDepth, char
 			paragraph = next
 		default:
@@ -112,7 +124,7 @@ func ParseMentions(body string) []Mention {
 		}
 		start = next
 	}
-	return scanMentionParagraph(body[paragraph:], mentions, seen)
+	scanMentionParagraph(body[paragraph:], visit)
 }
 
 func mentionLineEnd(body string, start int) (int, int) {
@@ -238,7 +250,7 @@ func mentionFence(line string) (marker byte, run int, tail string) {
 	return marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
+func scanMentionParagraph(body string, visit func(Mention, string)) {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -261,6 +273,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 	}
 
 	label := false
+	labelStart := 0
 	escaped := false
 	imageOpener := false
 	noCommentClose := false
@@ -297,6 +310,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		case '[':
 			if !escaped {
 				label = !imageOpener
+				labelStart = i
 			}
 		case '\r', '\n':
 			label = false
@@ -306,10 +320,8 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 			}
 			if label {
 				if mention, ok := inlineMention(body[i+1:]); ok {
-					if _, found := seen[mention]; !found {
-						seen[mention] = struct{}{}
-						mentions = append(mentions, mention)
-					}
+					end := i + 1 + len("(mention://") + len(mention.Type) + 1 + 36 + 1
+					visit(mention, body[labelStart:end])
 				}
 			}
 			label = false
@@ -317,7 +329,6 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		imageOpener = !escaped && body[i] == '!'
 		escaped = !escaped && body[i] == '\\'
 	}
-	return mentions
 }
 
 func inlineMention(suffix string) (Mention, bool) {
@@ -463,6 +474,68 @@ func validateDocMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, menti
 			if errors.Is(err, ErrDocNotFound) {
 				return ErrValidation{Field: "body", Message: "document mention must refer to a visible workspace document"}
 			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Match exact link occurrences under the document lock. An extra copy or a
+// changed label must pass the same visibility check as a newly added link.
+func addedBodyMentions(stored, body string) []Mention {
+	if body == stored || !strings.Contains(body, "mention://") {
+		return nil
+	}
+	counts := map[string]int{}
+	walkMentions(stored, func(_ Mention, raw string) { counts[raw]++ })
+	var added []Mention
+	seen := map[Mention]bool{}
+	walkMentions(body, func(m Mention, raw string) {
+		if counts[raw] > 0 {
+			counts[raw]--
+			return
+		}
+		if !seen[m] {
+			added = append(added, m)
+			seen[m] = true
+		}
+	})
+	return added
+}
+
+func validateBodyMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, mentions []Mention) error {
+	if err := validateMentionTargets(ctx, q, ws, mentions, nil, false); err != nil {
+		return err
+	}
+	invalid := ErrValidation{Field: "body", Message: "mentions must refer to valid targets in this workspace"}
+	for _, m := range mentions {
+		var err error
+		switch m.Type {
+		case "project":
+			err = visibleDocProject(ctx, q, ws, pgconv.UUID(m.ID))
+		case "issue":
+			var row db.Issue
+			row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: m.ID})
+			if err == nil {
+				err = visibleDocProject(ctx, q, ws, row.ProjectID)
+			}
+		case ActorAgent:
+			var row db.Agent
+			row, err = q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: m.ID})
+			if err == nil && row.ArchivedAt.Valid {
+				return invalid
+			}
+		case ActorSquad:
+			var row db.Squad
+			row, err = q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: ws, ID: m.ID})
+			if err == nil && row.ArchivedAt.Valid {
+				return invalid
+			}
+		}
+		if errors.Is(err, ErrDocNotFound) || errors.Is(err, pgx.ErrNoRows) {
+			return invalid
+		}
+		if err != nil {
 			return err
 		}
 	}
