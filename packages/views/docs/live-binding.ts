@@ -1,6 +1,7 @@
 import { authorColor, encode } from "@baton/editor";
 import type { DocDetail, ApiClient } from "@baton/core";
 import type { Editor } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
 import { keymap } from "@tiptap/pm/keymap";
 import { defaultCursorBuilder, redo, undo, yCursorPlugin, ySyncPlugin, yUndoPlugin } from "@tiptap/y-tiptap";
 import { HocuspocusProvider } from "@hocuspocus/provider";
@@ -88,8 +89,20 @@ export function connectEditor(options: {
         "Mod-y": state => { redo(state); return true; },
         "Shift-Mod-z": state => { redo(state); return true; },
       });
+      const nativeHistory = new Plugin({
+        props: {
+          handleDOMEvents: {
+            beforeinput: (view, event) => {
+              if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+              event.preventDefault();
+              (event.inputType === "historyUndo" ? undo : redo)(view.state);
+              return true;
+            },
+          },
+        },
+      });
       const plugins = [
-        historyKeys, ySyncPlugin(document.getXmlFragment("body")), yUndoPlugin(),
+        historyKeys, nativeHistory, ySyncPlugin(document.getXmlFragment("body")), yUndoPlugin(),
         yCursorPlugin(provider.awareness!, {
           awarenessStateFilter: (ours, theirs, state) => ours !== theirs && isVisitor(state.user),
           cursorBuilder: user => defaultCursorBuilder({ ...user, color: authorColor(String(user.id)) }),
@@ -114,6 +127,15 @@ export function connectEditor(options: {
       if (!ticket.enabled || ticket.epoch !== grant.epoch) {
         queueMicrotask(() => stop("stale_epoch"));
         throw new Error("stale_epoch");
+      }
+      // Awareness does not replace our own state with a same-clock echo.
+      // Publish the local identity from the server-issued grant as well.
+      const payload = ticket.ticket.split(".")[0]!.replace(/-/g, "+").replace(/_/g, "/");
+      const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload), c => c.charCodeAt(0))));
+      if (isVisitor(claims)) {
+        provider.setAwarenessField("user", {
+          type: claims.type, id: claims.id, name: claims.name, avatar: claims.avatar,
+        });
       }
       return ticket.ticket;
     },

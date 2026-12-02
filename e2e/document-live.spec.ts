@@ -26,6 +26,9 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
     await Promise.all([page.goto(route), peer.goto(route)]);
     for (const p of [page, peer]) await expect(p.getByText(t("docLive"), { exact: true })).toBeVisible();
     const read = async () => (await page.request.get("/api/docs/" + id, { headers: { "X-Workspace-ID": ws.id } })).json();
+    const me = (await (await page.request.get("/api/me")).json()).user;
+    await expect(page.locator('[data-visitor="' + me.id + '"]')).toHaveAttribute("title", me.name);
+    await expect(peer.locator('[data-visitor="' + me.id + '"]')).toHaveAttribute("title", me.name);
     expect((await read()).revision).toBe(1);
     await Promise.all([append(page, 0, " alpha"), append(peer, 1, " beta")]);
     for (const p of [page, peer]) {
@@ -123,6 +126,11 @@ test("a legacy oversized document uses only the solo editor", async ({page}) => 
 });
 
 test("a renewed epoch retains a disconnected draft", async ({page, browser, baseURL}) => {
+  let holdEdits = false;
+  await page.routeWebSocket("**/api/collab", client => {
+    const upstream = client.connectToServer();
+    client.onMessage(data => { if (!holdEdits) upstream.send(data); });
+  });
   const d = await documentFixture(page);
   const context = await browser.newContext({baseURL});
   try {
@@ -132,11 +140,15 @@ test("a renewed epoch retains a disconnected draft", async ({page, browser, base
     await expect(live(page)).toBeVisible();
     await append(page, 0, " initial");
     await d.read();
+    holdEdits = true;
+    await append(page, 0, "-unacknowledged");
+    expect((await d.read()).content).toBe("First initial\n\nSecond");
     await controlStack(`reset-epoch ${d.ws.id} ${d.id}`);
     await peer.goto(d.route);
     await expect(live(peer)).toBeVisible();
+    holdEdits = false;
     await append(page, 0, " after");
-    await expect.poll(async () => (await d.read()).content, { timeout: 15000 }).toBe("First initial after\n\nSecond");
+    await expect.poll(async () => (await d.read()).content, { timeout: 15000 }).toBe("First initial-unacknowledged after\n\nSecond");
     await expect(live(page)).toBeVisible();
     await expect(body(peer)).toContainText(" after");
   } finally { await context.close(); }
@@ -292,4 +304,25 @@ test("the production desktop renderer converges through its loopback bridge", as
     await context.close();
     await bridge.stop();
   }
+});
+
+test("removal from a private project disconnects its editor", async ({page,browser,baseURL}) => {
+  const ws = await workspace(page);
+  const context = await browser.newContext({baseURL});
+  try {
+    const peer = await context.newPage();
+    const member = await joinAsMember(peer,ws);
+    const project = await write(page,"POST","/api/projects",ws.id,{name:"Private",visibility:"private"});
+    expect(project.ok()).toBe(true);
+    const projectId = (await project.json()).id;
+    const members = "/api/projects/" + projectId + "/members";
+    expect((await write(page,"POST",members,ws.id,{user_id:member.id})).ok()).toBe(true);
+    const doc = await write(page,"POST","/api/docs",ws.id,{title:"Private draft",content:"Private", project_id:projectId});
+    const {id} = await doc.json();
+    await peer.goto("/"+ws.slug+"/docs/"+id);
+    await expect(live(peer)).toBeVisible();
+    expect((await write(page,"DELETE",members+"/"+member.id,ws.id)).ok()).toBe(true);
+    await expect(peer.getByRole("heading",{name:t("docsNotFound")})).toBeVisible();
+    await expect(body(peer)).toBeHidden();
+  } finally { await context.close(); }
 });
