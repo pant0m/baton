@@ -113,4 +113,3 @@ export function compose(
 export function merge(base: string, current: string, submitted: string) {
   return compose(base, current, submitted);
 }
-export { splitChunks as splitForMerge };

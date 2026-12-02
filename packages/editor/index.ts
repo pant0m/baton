@@ -14,7 +14,8 @@ import type { RootContent, Definition } from "mdast";
 import { anchors } from "./merge.ts";
 import { markdown, sourceBlocks } from "./blocks.ts";
 export { splitBlocks, authorColor, authorsForBlocks } from "./blocks.ts";
-export { merge, compose, anchors, splitForMerge } from "./merge.ts";
+export { splitChunks } from "./chunks.ts";
+export { merge, compose, anchors } from "./merge.ts";
 
 function rawNode(name: string, inline: boolean) {
   return ExtensionNode.create({

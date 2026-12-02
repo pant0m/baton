@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 const cases: {
-  split: [string, string[]][];
+  display: string[];
   merge: [string, string, string, string | null][];
 } = JSON.parse(
   readFileSync(
@@ -22,7 +22,7 @@ import {
 } from "./index";
 
 describe("shared document fixtures", () => {
-  for (const [input] of cases.split)
+  for (const input of cases.display)
     it("maps source blocks: " + String(input).slice(0, 24), () => {
       const source = String(input);
       const display = splitBlocks(source);
