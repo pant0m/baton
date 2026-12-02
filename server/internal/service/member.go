@@ -43,6 +43,7 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 
 func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, userID uuid.UUID) error {
 	var issues, types []uuid.UUID
+	var cancelled []archivedRun
 	err := s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
 		if _, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
 			return err
@@ -67,12 +68,38 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 		types, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
 			WorkspaceID: wsID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
 		})
+		if err != nil {
+			return err
+		}
+		rows, err := q.LockUnfinishedMemberRuns(ctx, db.LockUnfinishedMemberRunsParams{WorkspaceID: wsID, TriggeredByID: userID})
+		if err != nil {
+			return err
+		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			audience, err := runAudience(ctx, q, row)
+			if err != nil {
+				return err
+			}
+			saved, err := terminateRunTx(ctx, q, row, "cancelled", "cancelled", "trigger_member_removed", row.SessionID, "", "", "", now)
+			if err != nil {
+				return err
+			}
+			cancelled = append(cancelled, archivedRun{run: saved, audience: audience})
+			ids = append(ids, row.ID)
+		}
+		if len(ids) > 0 {
+			_, err = q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{WorkspaceID: wsID, RunIds: ids, Status: "failed", FailureReason: "trigger_member_removed", UpdatedAt: now})
+		}
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	actor := Actor{Type: ActorMember, ID: actorID}
+	for _, r := range cancelled {
+		s.Runs.publishCancelled(actor, r.run, r.audience)
+	}
 	for _, id := range types {
 		s.publish(wsID, actor, EventIssueTypeChanged, id)
 	}

@@ -52,6 +52,7 @@ export const collabMessages = {
   runInputKindPeerReply: "收到同伴回复续跑",
   runFailureTransient: "临时故障",
   runFailurePermanent: "永久错误",
+  runTriggerMemberRemoved: "发起运行的成员已离开工作区",
   runFailedTransient: "运行因临时故障失败",
   runFailedPermanent: "运行因永久错误失败",
   runFailedHeartbeat: "运行失败：执行端心跳超时",

@@ -281,6 +281,7 @@ func New(deps Deps) *Handler {
 	h.inbox.SetEventLogger(deps.Logger)
 	h.vcsPRs.SetPublisher(publisher)
 	h.vcsPRs.SetEventLogger(deps.Logger)
+	h.workspaces.Runs = h.runs
 	h.workspaces.OnMemberRemoved = func(wsID, userID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)

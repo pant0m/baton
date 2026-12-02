@@ -23,6 +23,7 @@ import (
 var (
 	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
 	errRuntimeFull                   = errors.New("runtime at capacity")
+	errTriggerMemberRemoved          = errors.New("trigger_member_removed")
 	errClaimDocRevoked               = errors.New("triggering member no longer has access to the document discussion")
 	errClaimEnded                    = errors.New("claim ended before bundle assembly")
 	errClaimBindingChanged           = errors.New("agent binding changed before bundle assembly")
@@ -104,6 +105,12 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
+			if errors.Is(err, errTriggerMemberRemoved) {
+				if failErr := s.failUndeliveredClaim(recovery, actor, claim, err.Error(), err.Error()); failErr != nil {
+					return nil, failErr
+				}
+				continue
+			}
 			if errors.Is(err, errClaimDocRevoked) {
 				_, finishErr := s.FinishRun(recovery, wsID, ownerUserID, claim.ID, protocol.FinishRunRequest{
 					RuntimeID: req.RuntimeID, Generation: req.Generation, Outcome: "failed", FailureKind: "permanent",
@@ -114,13 +121,13 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				continue
 			}
 			if errors.Is(err, errClaimWorktreeUnsupported) {
-				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
+				if failErr := s.failUndeliveredClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
 					return nil, failErr
 				}
 				continue
 			}
 			if errors.Is(err, errClaimDockerSandboxUnsupported) {
-				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
+				if failErr := s.failUndeliveredClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
 					return nil, failErr
 				}
 				continue
@@ -247,7 +254,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	return run, nil
 }
 
-func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
+func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
 	var saved db.Run
 	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -547,19 +554,20 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if row.EffectiveThinkingLevel != "" {
 			out.Agent.ThinkingLevel = row.EffectiveThinkingLevel
 		}
-		if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
+		if row.TriggeredByType == ActorMember {
 			isMember, err := isIssueMember(ctx, q, wsID, row.TriggeredByID)
 			if err != nil {
 				return err
 			}
-			if isMember {
-				user, err := q.GetUserByID(ctx, row.TriggeredByID)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return fmt.Errorf("read trigger user about_me: %w", err)
-				}
-				if err == nil {
-					out.UserAboutMe = strings.TrimSpace(user.AboutMe)
-				}
+			if !isMember {
+				return errTriggerMemberRemoved
+			}
+			user, err := q.GetUserByID(ctx, row.TriggeredByID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read trigger user about_me: %w", err)
+			}
+			if err == nil {
+				out.UserAboutMe = strings.TrimSpace(user.AboutMe)
 			}
 		}
 		resolvedEnv, err := resolveAgentEnvVarsTx(ctx, q, wsID, agent.ID, agent.EnvVars, s.masterKey)
