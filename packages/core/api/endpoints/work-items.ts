@@ -188,8 +188,8 @@ export function workItemEndpoints({ request }: RequestContext) {
     getIssueSubtaskGraph(id, scope = {}) {
       return request(() => `${issuePath(id)}/subtask-graph`, scope, (data) => SubtaskGraphSchema.parse(data));
     },
-    listIssueReviews(id, scope = {}) {
-      return request(() => `${issuePath(id)}/reviews`,scope,data=>ReviewListSchema.parse(data));
+    listIssueReviews(id, { latestOnly, ...scope } = {}) {
+      return request(() => `${issuePath(id)}/reviews?format=lean${latestOnly ? "&latest=1" : ""}`,scope,data=>ReviewListSchema.parse(data));
     },
     listMyReviews(scope = {}) {
       return request("/api/reviews/mine",scope,data=>PendingReviewsSchema.parse(data));
@@ -201,8 +201,8 @@ export function workItemEndpoints({ request }: RequestContext) {
     reassignIssueReview(issueId,id,reviewerId) {
       return request(()=>`${issuePath(issueId)}/reviews/${encodeURIComponent(id)}/reviewer`,{method:"POST",body:{reviewer_id:reviewerId}});
     },
-    getReviewDiff(issueId, reviewId, scope = {}) {
-      return request(() => reviewDiffPath(issueId, reviewId), scope, (data) => ReviewDiffResponseSchema.parse(data));
+    getReviewDiff(issueId, reviewId, { commentsOnly, ...scope } = {}) {
+      return request(() => reviewDiffPath(issueId, reviewId) + (commentsOnly ? "?comments_only=1" : ""), scope, (data) => ReviewDiffResponseSchema.parse(data));
     },
     createReviewLineComment(issueId, reviewId, input, scope = {}) {
       return request(

@@ -205,6 +205,11 @@ func TestV080ReviewDiffLineCommentsAndSubtaskGraphHTTP(t *testing.T) {
 	lcFields := projectFields(t, resp, body, http.StatusCreated)
 	commentID := fieldID(t, lcFields["id"])
 
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "GET", "/api/issues"+issuePath+"/reviews", "")
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, commentID) {
+		t.Fatalf("review history includes line comment=%t, status=%d", strings.Contains(body, commentID), resp.StatusCode)
+	}
+
 	// GET diff + line comments -> 200 OK.
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "GET",
 		"/api/issues"+issuePath+"/reviews/"+reviewID+"/diff", "")
@@ -212,6 +217,10 @@ func TestV080ReviewDiffLineCommentsAndSubtaskGraphHTTP(t *testing.T) {
 		t.Fatalf("GET review diff = %d %s", resp.StatusCode, body)
 	}
 
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "GET", "/api/issues"+issuePath+"/reviews/"+reviewID+"/diff?comments_only=1", "")
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, `"patch_text"`) || !strings.Contains(body, commentID) {
+		t.Errorf("comments-only response: status=%d, includes patch=%t, includes comment=%t", resp.StatusCode, strings.Contains(body, `"patch_text"`), strings.Contains(body, commentID))
+	}
 	// Non-author non-admin cannot delete line comment -> 403.
 	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, member.csrf, "DELETE",
 		"/api/issues"+issuePath+"/reviews/"+reviewID+"/line-comments/"+commentID, "")

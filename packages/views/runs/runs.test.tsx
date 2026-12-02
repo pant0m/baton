@@ -707,6 +707,8 @@ test("localizes guardrail and secret failure messages, validates PR link schemes
   expect(runFailureMessage("run failed (single-run budget exceeded)")).toBe(t("runFailedSingleRunBudget"));
   expect(runFailureMessage("run failed (doom-loop detected: repeated tool calls)")).toBe(t("runFailedDoomLoop"));
   expect(runFailureMessage("run failed (potential secret detected in diff; push blocked)")).toBe(t("runFailedSecretDetected"));
+  expect(runFailureMessage("run failed (upstream request rate or concurrency limit reached)")).toBe(t("runFailedRateLimited"));
+  expect(runFailureMessage("run failed (repository access requires a token)")).toBe(t("runFailedRepositoryAuth"));
   expect(runFailureMessage("run failed (CLI authentication failed or expired)")).toBe(t("runFailedAuth"));
   expect(runFailureMessage("run failed (upstream model quota or billing limit reached)")).toBe(t("runFailedQuota"));
 

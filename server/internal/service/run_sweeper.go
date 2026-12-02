@@ -117,6 +117,17 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 			}
 		}
 		s.runs.checkHeldIssues(ctx, wsID, Actor{}, nil)
+		// Repair missed post-commit notifications after a daemon/server restart.
+		if _, seen := lastSweep[wsID]; !seen {
+			parents, err := s.runs.queries.ListSynthesisParents(ctx, db.ListSynthesisParentsParams{WorkspaceID: wsID})
+			if err != nil {
+				s.logError(ctx, "list synthesis parents", err)
+				continue
+			}
+			for _, id := range parents {
+				s.runs.reconcileParent(ctx, wsID, id, Actor{})
+			}
+		}
 		start, found := lastSweep[wsID]
 		if !found {
 			start = started

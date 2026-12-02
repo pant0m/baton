@@ -307,11 +307,11 @@ export interface ApiClient {
   synthesizeChatDraft(chatId: string, input?: SynthesizeChatDraftInput, scope?: WriteScope): Promise<SynthesizedChatDraft>;
   publishChatIssueBundle(chatId: string, input: PublishChatIssueBundleInput, scope?: WriteScope): Promise<PublishedIssueBundle>;
   getIssueSubtaskGraph(idOrIdentifier: string, scope?: RequestScope): Promise<SubtaskGraph>;
-  listIssueReviews(issueId: string, scope?: RequestScope): Promise<IssueReviews>;
+  listIssueReviews(issueId: string, scope?: RequestScope & { latestOnly?: boolean }): Promise<IssueReviews>;
   listMyReviews(scope?: RequestScope): Promise<PendingReviews>;
   decideIssueReview(issueId: string, id: string, input: ReviewDecisionInput): Promise<IssueDetail>;
   reassignIssueReview(issueId: string, id: string, reviewerId: string): Promise<void>;
-  getReviewDiff(issueId: string, reviewId: string, scope?: RequestScope): Promise<ReviewDiffResponse>;
+  getReviewDiff(issueId: string, reviewId: string, scope?: RequestScope & { commentsOnly?: boolean }): Promise<ReviewDiffResponse>;
   createReviewLineComment(issueId: string, reviewId: string, input: CreateReviewLineCommentInput, scope?: WriteScope): Promise<ReviewLineComment>;
   deleteReviewLineComment(issueId: string, reviewId: string, commentId: string, scope?: WriteScope): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;

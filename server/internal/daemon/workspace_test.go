@@ -2,13 +2,21 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -813,5 +821,186 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(extStale, "precious.txt")); err != nil {
 		t.Fatalf("pinned sweep followed replaced parent symlink and deleted outside data: %v", err)
+	}
+}
+
+func TestPrivateRepositoryCloneAndFetch(t *testing.T) { privateRepository(t, false) }
+
+func TestPrivateLFSCheckout(t *testing.T) {
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		t.Skip("git-lfs required for real smudge filter")
+	}
+	privateRepository(t, true)
+}
+
+func privateRepository(t *testing.T, lfs bool) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	const object = "materialized fixture\n"
+	oid := fmt.Sprintf("%x", sha256.Sum256([]byte(object)))
+	cfg := WorkspaceConfig{DataDir: t.TempDir(), AllowFileGitURLs: true}
+	root := t.TempDir()
+	repo := filepath.Join(root, "team", "repo.git")
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := workspaceGit(cfg)
+	run := func(args ...string) {
+		_, err := git.Output(t.Context(), repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-b", "main")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first")
+	if lfs {
+		writeTestFile(t, filepath.Join(repo, ".gitattributes"), "payload filter=lfs diff=lfs merge=lfs -text\n")
+		writeTestFile(t, filepath.Join(repo, "payload"), fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", oid, len(object)))
+		run("add", ".gitattributes", "payload")
+		run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "LFS pointer")
+	}
+	bare := t.TempDir()
+	if _, err := git.Output(t.Context(), "", "clone", "--bare", repo, filepath.Join(bare, "team", "repo.git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Output(t.Context(), filepath.Join(bare, "team", "repo.git"), "update-server-info"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "fixture-agent-token"
+	files := http.FileServer(http.Dir(bare))
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "x-access-token" || (p != token && p != "machine-fixture") {
+			w.Header().Set("WWW-Authenticate", `Basic realm="repo"`)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		if lfs && r.URL.Path == "/team/repo.git/info/lfs/objects/batch" {
+			w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+			fmt.Fprintf(w, `{"transfer":"basic","objects":[{"oid":%q,"size":%d,"actions":{"download":{"href":%q}}}]}`, oid, len(object), "https://"+r.Host+"/team/repo.git/info/lfs/object")
+			return
+		}
+		if lfs && r.URL.Path == "/team/repo.git/info/lfs/object" {
+			fmt.Fprint(w, object)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer host.Close()
+	// Do not invoke a real host credential helper in the unauthenticated case.
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[credential]\nhelper =\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	certFile := filepath.Join(os.Getenv("HOME"), "fixture-ca.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: host.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", certFile); err != nil {
+		t.Fatal(err)
+	}
+	if lfs {
+		if _, err := git.Output(t.Context(), repo, "lfs", "install", "--skip-repo", "--force"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_API_URL"} {
+		t.Setenv(key, "")
+	}
+	remote := host.URL + "/team/repo.git"
+	bundle := protocol.RunExecutionBundle{Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{{Kind: "repository", URL: remote}}}}
+	bundle.Agent.EnvVars = map[string]string{"GITHUB_API_URL": host.URL}
+	var locks DirLocks
+	bundle.Run.IssueID = uuid.New()
+	_, _, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+	var failure *PreparationError
+	if !errors.As(err, &failure) || failure.FailureKind != "repository_auth_required" {
+		t.Errorf("missing credential guidance: %v", err)
+	}
+	bundle.Agent.EnvVars["GH_TOKEN"] = token
+	for pass := 0; pass < 3; pass++ {
+		if pass == 2 {
+			delete(bundle.Agent.EnvVars, "GH_TOKEN")
+			// The machine helper supplies a different credential from the agent.
+			helper := filepath.Join(os.Getenv("HOME"), "credential-fixture")
+			if err := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1\" = get ] && printf 'username=x-access-token\npassword=%s\n' machine-fixture\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := git.Output(t.Context(), "", "config", "--global", "--add", "credential.helper", helper); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bundle.Run.IssueID = uuid.New()
+		path, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lfs {
+			got, err := os.ReadFile(filepath.Join(path, "payload"))
+			if err != nil || string(got) != object {
+				release()
+				t.Fatalf("LFS payload=%q, err=%v", got, err)
+			}
+		}
+		release()
+		config, err := git.Output(t.Context(), path, "config", "--local", "--list")
+		if err != nil || strings.Contains(config, token) || strings.Contains(config, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))) || !strings.Contains(config, "remote.origin.url="+remote) {
+			t.Fatal("unexpected persisted repository configuration", err)
+		}
+	}
+	if lfs {
+		var contacted atomic.Bool
+		foreign := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			contacted.Store(true)
+			if r.Header.Get("Authorization") != "" {
+				t.Error("foreign LFS endpoint received repository authentication")
+			}
+			http.Error(w, "LFS access denied", http.StatusForbidden)
+		}))
+		defer foreign.Close()
+		// Remove the machine fixture so only the agent's repository credential is in scope.
+		if _, err := git.Output(t.Context(), "", "config", "--global", "--unset-all", "credential.helper"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git.Output(t.Context(), "", "config", "--global", "credential.helper", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git.Output(t.Context(), "", "config", "--global", "lfs.url", foreign.URL+"/lfs"); err != nil {
+			t.Fatal(err)
+		}
+		cfg.DataDir = t.TempDir()
+		bundle.Run.IssueID = uuid.New()
+		bundle.Agent.EnvVars["GH_TOKEN"] = token
+		_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+		if release != nil {
+			release()
+		}
+		if !contacted.Load() || err == nil || !strings.Contains(err.Error(), "LFS checkout failed") {
+			t.Fatalf("expected LFS guidance, got %v", err)
+		}
+	}
+
+}
+
+func TestAuthenticatedGitRequiresFinalURL(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/final/") {
+			t.Error("Git followed a repository redirect")
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/final/repo.git/info/refs", http.StatusMovedPermanently)
+	}))
+	defer host.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: host.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := gitRunner{}
+	if _, err := runner.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", ca); err != nil {
+		t.Fatal(err)
+	}
+	url := host.URL + "/repo.git"
+	if _, err := runner.withRemoteAuth(url, remoteRepoInfo{Token: "fixture"}).Output(t.Context(), "", "ls-remote", url); err == nil || !strings.Contains(err.Error(), "final HTTPS repository URL") {
+		t.Fatalf("redirect diagnostic: %v", err)
 	}
 }

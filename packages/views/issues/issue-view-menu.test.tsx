@@ -1,6 +1,6 @@
 import { applyRealtimeEvents, createMemoryStorage } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { click, expectFieldError, fill, workspace } from "../test-support";
 import { builtinIssueTypes, issue, mountIssues, project } from "./issue-test-support";
@@ -219,6 +219,13 @@ test("a shared view of another member is read-only and can be saved as my own", 
 });
 
 test("the owner can rename, share, copy the link of and delete the selected view", async () => {
+  let loadState!: () => void;
+  const ready = new Promise<void>(resolve => { loadState = resolve; });
+  vi.stubGlobal("batonDesktop", {
+    getState: async () => { await ready; return { serverUrl: "https://public.test/", daemon: { status: "stopped" } }; },
+    subscribe: () => () => {},
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const server = viewServer([triage()]);
@@ -238,8 +245,11 @@ test("the owner can rename, share, copy the link of and delete the selected view
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "PATCH", body: { name: "Urgent triage" } });
 
   let menu = await menuFor("Urgent triage");
+  expect(menu.getByRole("menuitem", { name: t("viewCopyLink") })).toHaveProperty("disabled", true);
+  loadState();
+  await waitFor(() => expect(menu.getByRole("menuitem", { name: t("viewCopyLink") })).toHaveProperty("disabled", false));
   fireEvent.click(menu.getByRole("menuitem", { name: t("viewCopyLink") }));
-  const url = `${window.location.origin}/acme-inc/issues?view=mine-1`;
+  const url = "https://public.test/acme-inc/issues?view=mine-1";
   expect(writeText).toHaveBeenLastCalledWith(url);
   expect(await screen.findByText(t("viewLinkCopiedPrivate", { name: "Urgent triage" }))).toBeTruthy();
 

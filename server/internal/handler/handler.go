@@ -118,6 +118,7 @@ func New(deps Deps) *Handler {
 	if deps.DaemonHub == nil {
 		deps.DaemonHub = daemonws.NewHub()
 	}
+	runs.OnCloseSession = deps.DaemonHub.NotifyCloseSession
 	runs.OnRunQueued = func(wsID, runtimeID uuid.UUID) {
 		deps.DaemonHub.NotifyTaskAvailable(wsID, runtimeID)
 		if deps.OnRunQueued != nil {
@@ -212,7 +213,7 @@ func New(deps Deps) *Handler {
 	}
 	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
 	h.runs.MCP = h.mcp
-	publisher := realtimePublisher{hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, logger: deps.Logger}
+	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, logger: deps.Logger}
 	h.weixin.SetPublisher(publisher)
 	h.weixin.SetEventLogger(deps.Logger)
 	h.imChannels.SetPublisher(publisher)

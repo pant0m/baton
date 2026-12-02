@@ -49,7 +49,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   const desktopServerUrl = desktopState?.serverUrl;
   const appUrl = resolveAppUrl({ windowOrigin: window.location.origin, desktopServerUrl });
   const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
-  const steps = connectCommands({ target, appUrl, slug, serverUrl, os });
+  const steps = inDesktop && !desktopState ? [] : connectCommands({ target, appUrl, slug, serverUrl, os });
 
   function copyCommand(index: number, command: string) {
     setCopiedIndex(index);

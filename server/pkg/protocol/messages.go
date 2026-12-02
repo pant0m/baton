@@ -11,6 +11,7 @@ import (
 const (
 	TypeHeartbeat     = "daemon:heartbeat"
 	TypeHeartbeatAck  = "daemon:heartbeat_ack"
+	TypeCloseSession  = "daemon:close_session"
 	TypeTaskAvailable = "daemon:task_available"
 	TypeCancelRun     = "daemon:cancel_run"
 	TypeSteerRun      = "daemon:steer_run"

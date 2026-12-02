@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
+	"baton/server/pkg/agent"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -405,5 +406,96 @@ func TestFinishOutstandingSourcesRecordedOnce(t *testing.T) {
 	var matches int
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM issue_activities WHERE workspace_id=$1 AND issue_id=$2 AND action='sources_pending' AND details->>'run_id'=$3 AND details->'identifiers'='["BAT-8","BAT-9"]'::jsonb`, f.ws, issue.ID, run.Run.ID.String()).Scan(&matches); err != nil || matches != 1 {
 		t.Fatalf("activities: %d, %v", matches, err)
+	}
+}
+
+func TestRateLimitedRetryWaitsBeforeClaim(t *testing.T) {
+	for _, route := range []string{"retry", "failover"} {
+		t.Run(route, func(t *testing.T) { testRateLimitedRetry(t, route) })
+	}
+}
+
+func testRateLimitedRetry(t *testing.T, route string) {
+	f := newRunFixture(t)
+	if route == "failover" {
+		routes := []service.FallbackRoute{{RuntimeID: f.claim.RuntimeID, Model: "secondary", OnErrors: []string{"transient"}}}
+		if _, err := f.agents.Update(service.WithMemberActor(t.Context(), f.owner), f.ws, f.agent, service.AgentInput{FallbackRoutes: &routes}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := statusClock()
+	f.runs = service.NewRunService(f.pool, f.q, func() time.Time { return now })
+	issue := f.createRunIssue(t, "todo")
+	id := f.seedRun(t, issue.ID)
+	f.mustClaim(t, id)
+	// A 1.2 daemon reports the HTTP status as an authentication error.
+	req := f.finishRequest("failed", "permanent")
+	req.FailureCode = "auth_failed"
+	req.FailureMessage = "HTTP 403 Forbidden: You've reached your concurrent request limit"
+	result, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req)
+	if err != nil || result.RetryRunID == nil {
+		t.Fatalf("retry: %+v %v", result, err)
+	}
+	if b, err := f.runs.Claim(t.Context(), f.ws, f.owner, f.claim); b != nil || err != nil {
+		t.Fatalf("immediate claim: %v, %v", b != nil, err)
+	}
+	now = now.Add(time.Minute)
+	bundle := f.mustClaim(t, *result.RetryRunID)
+	if bundle.Run.TriggerKind != route {
+		t.Fatalf("trigger = %s, want %s", bundle.Run.TriggerKind, route)
+	}
+	result, err = f.runs.FinishRun(t.Context(), f.ws, f.owner, *result.RetryRunID, req)
+	if err != nil || result.RetryRunID != nil {
+		t.Fatalf("exhausted retry: %+v %v", result, err)
+	}
+}
+
+func TestProviderFailureRetryDecision(t *testing.T) {
+	for _, tc := range []struct {
+		msg   string
+		retry bool
+	}{
+		{"HTTP 403: concurrency limit reached", true},
+		{"HTTP 429: quota window is temporarily full", true},
+		{"HTTP 403: invalid authentication; too many requests", false},
+		{"Error 429:稍后再试", true},
+	} {
+		t.Run(tc.msg, func(t *testing.T) {
+			f := newRunFixture(t)
+			issue := f.createRunIssue(t, "todo")
+			id := f.seedRun(t, issue.ID)
+			f.mustClaim(t, id)
+			req := f.finishRequest("failed", agent.ClassifyFailure(tc.msg))
+			req.FailureCode = agent.ClassifyFailureCode(tc.msg)
+			req.FailureMessage = tc.msg
+			res, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req)
+			if err != nil || (res.RetryRunID != nil) != tc.retry {
+				t.Fatalf("retry=%v want=%v err=%v", res.RetryRunID != nil, tc.retry, err)
+			}
+			if tc.retry {
+				if b, err := f.runs.Claim(t.Context(), f.ws, f.owner, f.claim); err != nil || b != nil {
+					t.Fatal("rate-limited retry was not delayed")
+				}
+			}
+		})
+	}
+}
+
+func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
+	f := newRunFixture(t)
+	issue := f.createRunIssue(t, "todo")
+	id := f.seedRun(t, issue.ID)
+	f.mustClaim(t, id)
+	req := f.finishRequest("failed", "permanent")
+	req.FailureCode = "ship_lfs_upload_failed"
+	if _, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.q.GetRunInternal(t.Context(), db.GetRunInternalParams{WorkspaceID: f.ws, ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := service.PublicRunFailureMessage(r.Status, r.FailureKind, r.FailureMessage); !strings.Contains(got, "LFS objects were not uploaded") {
+		t.Fatalf("public run result: %s", got)
 	}
 }

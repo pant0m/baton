@@ -92,7 +92,7 @@ export function WorkspaceSetupGuide({
   const windowOrigin = typeof window === "undefined" ? defaultAppUrl : window.location.origin;
   const appUrl = resolveAppUrl({ windowOrigin, desktopServerUrl });
   const serverUrl = resolveServerUrl({ appUrl, apiBaseUrl: api.baseUrl, desktopServerUrl, target, fallback: placeholder });
-  const commandSteps = connectCommands({ target, appUrl, slug, serverUrl, os });
+  const commandSteps = inDesktop && !desktopState ? [] : connectCommands({ target, appUrl, slug, serverUrl, os });
   const selectedAgent = activeAgents.find(agent => agent.id === chosenAgentId) ?? activeAgents[0];
 
   const onlineSummary = onlineRuntimes.map(runtime => runtimeOptionLabel(runtime)).join(t("listSeparator"));

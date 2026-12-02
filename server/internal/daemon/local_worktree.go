@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"os"
 	"os/exec"
@@ -46,6 +47,10 @@ type worktreeOwner struct {
 
 func (o worktreeOwner) valid() bool {
 	return o.WorkspaceID != "" && ((o.AgentID == "") == o.taskModel) && o.IssueID != ""
+}
+
+func deliveredTaskRef(workspaceID, issueID string) string {
+	return "refs/baton/delivered/" + workspaceID + "/" + issueID
 }
 
 func (o worktreeOwner) fingerprint() string {
@@ -121,6 +126,7 @@ type localWorktreeSession struct {
 }
 
 type localWorktreeOutcome struct {
+	deliveredObject string
 	UnmergedSources []string
 	Branch          string
 	AutoCommitted   bool
@@ -316,6 +322,7 @@ func prepareLocalWorktreeSession(
 		cleanupEnvOnErr = false
 		return &localWorktreeSession{cfg: cfg, locks: locks, gitRoot: gitRoot, gitRootLockKey: gitRootLockKey, runEnvDir: runEnvDir, worktreePath: worktreePath, workDir: workDir, branch: branch, baseCommit: start, taskModel: true, readOnly: true, runID: runSegment}, nil
 	}
+
 	if taskModel && plan.tracksState && !plan.continues && !plan.reset && bundle.TaskRelationships != nil && bundle.TaskRelationships.Parent != nil {
 		_, tip := ownedTaskTip(ctx, cfg, gitRoot, plan.owner.WorkspaceID, *bundle.TaskRelationships.Parent)
 		if tip != "" {
@@ -404,8 +411,8 @@ func prepareLocalWorktreeSession(
 			rollback()
 			return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("inspect prepared worktree: %v", dirtyErr)}
 		}
-		if dirty || !plan.continues {
-			baseline, baseErr := commitWorktreeBaseline(ctx, cfg, worktreePath, plan.continues, dirty)
+		if dirty {
+			baseline, baseErr := commitWorktreeBaseline(ctx, cfg, worktreePath, plan.continues)
 			if baseErr != nil {
 				rollback()
 				return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("commit baseline state: %v", baseErr)}
@@ -451,7 +458,7 @@ func (w *localWorktreeSession) discard(ctx context.Context) {
 	_ = os.RemoveAll(w.runEnvDir)
 }
 
-func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutcome, error) {
+func (w *localWorktreeSession) finalizeGit(ctx context.Context) (localWorktreeOutcome, error) {
 	if w == nil {
 		return localWorktreeOutcome{}, nil
 	}
@@ -506,7 +513,7 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 
 	if dirty && !keepOff {
 		msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", w.addCoAuthoredBy)
-		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, msg, false)
+		committed, err := commitWorktreeAll(ctx, w.cfg, w.worktreePath, msg)
 		if err != nil {
 			outcome.Branch = ""
 			outcome.PreservedPath = w.worktreePath
@@ -561,11 +568,61 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 	}
 	_ = os.RemoveAll(w.runEnvDir)
 
+	if w.taskModel && w.tracksState {
+		outcome.deliveredObject = tip
+		if dropped {
+			empty, err := emptyDelivery(ctx, localGit(w.cfg), w.gitRoot)
+			if err != nil {
+				outcome.FailureCode = "worktree_delivery_refused"
+				return outcome, err
+			}
+			outcome.deliveredObject = empty
+		}
+	}
 	if dropped {
 		dropBranchAndRefs(ctx, w.cfg, w.gitRoot, w.branch)
 		outcome.Branch = ""
 	}
 	return outcome, nil
+}
+
+// An empty root commit contains no user tree or history. A commit also lets Git
+// retain the accepted finish order in the delivered ref's normal reflog.
+func emptyDelivery(ctx context.Context, g gitRunner, root string) (string, error) {
+	tree, err := g.Output(ctx, root, "mktree")
+	if err != nil {
+		return "", err
+	}
+	g = g.Env("GIT_AUTHOR_NAME=Baton", "GIT_COMMITTER_NAME=Baton", "GIT_AUTHOR_EMAIL=baton@localhost", "GIT_COMMITTER_EMAIL=baton@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+	return g.Output(ctx, root, "-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "baton: empty delivery")
+}
+
+func deliveryStamp(at time.Time, id uuid.UUID) string {
+	return at.UTC().Format("20060102150405.000000") + "/" + id.String()
+}
+
+// A child may have published another successful finish while the parent was
+// waiting for its task lock. Never move that reference back to the claim snapshot.
+func publishTaskDelivery(ctx context.Context, g gitRunner, root, ref, object string, at time.Time, id uuid.UUID) (string, error) {
+	old, _ := g.Output(ctx, root, "rev-parse", "--verify", "--quiet", ref)
+	stamp := deliveryStamp(at, id)
+	if old != "" {
+		last, _ := g.Output(ctx, root, "reflog", "show", "-1", "--format=%gs", ref)
+		if !at.IsZero() && last >= stamp {
+			return old, nil
+		}
+	}
+	_, err := g.Combined(ctx, root, "-c", "user.name=Baton", "-c", "user.email=baton@localhost", "update-ref", "--create-reflog", "-m", stamp, ref, object, old)
+	if err == nil {
+		legacy := strings.Replace(ref, "refs/baton/delivered/", "refs/baton/empty-tasks/", 1)
+		_, err = g.Combined(ctx, root, "update-ref", "-d", legacy)
+	}
+	return object, err
+}
+
+func (w *localWorktreeSession) publishDelivery(ctx context.Context, object string, ack protocol.FinishRunResponse) error {
+	_, err := publishTaskDelivery(ctx, localGit(w.cfg), w.gitRoot, deliveredTaskRef(w.owner.WorkspaceID, w.owner.IssueID), object, ack.FinishedAt, ack.RunID)
+	return err
 }
 
 func (w *localWorktreeSession) finalizeReview(ctx context.Context, out localWorktreeOutcome) (localWorktreeOutcome, error) {
@@ -1346,28 +1403,22 @@ func replaceConflictedTreePaths(ctx context.Context, cfg WorkspaceConfig, wtPath
 	return localGit(cfg).Env(env...).Output(ctx, wtPath, "write-tree")
 }
 
-func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath string, continued, dirty bool) (string, error) {
+func commitWorktreeBaseline(ctx context.Context, cfg WorkspaceConfig, wtPath string, continued bool) (string, error) {
 	msg := "chore(baton): baseline from local directory"
-	switch {
-	case continued:
+	if continued {
 		msg = "chore(baton): local directory updates since previous run"
-	case !dirty:
-		msg = "chore(baton): baseline — run started here"
 	}
-	if _, err := commitWorktreeAll(ctx, cfg, wtPath, msg, !dirty); err != nil {
+	if _, err := commitWorktreeAll(ctx, cfg, wtPath, msg); err != nil {
 		return "", err
 	}
 	return localGit(cfg).Output(ctx, wtPath, "rev-parse", "--verify", "HEAD")
 }
 
-func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string, allowEmpty bool) (bool, error) {
+func commitWorktreeAll(ctx context.Context, cfg WorkspaceConfig, wtPath, message string) (bool, error) {
 	if out, err := localGit(cfg).Combined(ctx, wtPath, "add", "-A"); err != nil {
 		return false, fmt.Errorf("git add: %s: %w", redactGitDiagnostic(out), err)
 	}
 	args := append(gitCommitIdentityArgs(ctx, cfg, wtPath), "commit", "--no-verify")
-	if allowEmpty {
-		args = append(args, "--allow-empty")
-	}
 	args = append(args, "-m", message)
 	if out, err := localGit(cfg).Combined(ctx, wtPath, args...); err != nil {
 		if strings.Contains(out, "nothing to commit") {

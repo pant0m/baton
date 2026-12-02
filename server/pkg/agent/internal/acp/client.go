@@ -160,7 +160,7 @@ func (a *Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) 
 		effectiveWorkDir = "."
 	}
 
-	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{
+	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{Context: ctx,
 		Name:            a.engine.DisplayName,
 		Binary:          a.binary(),
 		Args:            args,
@@ -832,11 +832,11 @@ func (s *acpSession) runLifecycle(
 		s.markReady()
 		s.markSettled()
 
+		ctxErr := ctx.Err()
 		s.proc.SetTurnHandlers(nil, nil)
 		_ = s.proc.Close()
 
 		waitErr := s.proc.WaitErr()
-		ctxErr := ctx.Err()
 		stderr := s.proc.Stderr(s.redactor)
 		if lifecycleErr != nil && ctxErr == nil && !cancelled && !s.parser.isCancelled() {
 			s.parser.setFailure(lifecycleErr.Error())
@@ -992,6 +992,12 @@ func (s *acpSession) runLifecycle(
 	s.acceptUpdates.Store(true)
 	s.markReady()
 
+	if opts.SessionID != "" && sessionID != opts.SessionID {
+		promptText, lifecycleErr = cliproc.ReplacementPrompt(opts, promptText, s.redactor)
+		if lifecycleErr != nil {
+			return
+		}
+	}
 	runPrompt := func(text string) error {
 		promptRes, perr := s.callRPC(ctx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
@@ -1008,6 +1014,10 @@ func (s *acpSession) runLifecycle(
 					return ferr
 				}
 				freshSID, ferr = applyConfigAndModel(freshSID, freshRes, false)
+				if ferr != nil {
+					return ferr
+				}
+				text, ferr = cliproc.ReplacementPrompt(opts, text, s.redactor)
 				if ferr != nil {
 					return ferr
 				}

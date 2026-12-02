@@ -414,6 +414,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return nil
 	})
 	if err == nil && !replayed {
+		s.Runs.reconcileParent(ctx, wsID, issue.ParentID.Bytes, actor)
 		s.publish(wsID, actor, EventIssueCreated, issue)
 		s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, blockerIDs)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
@@ -473,9 +474,11 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var issue Issue
 	var queued []db.Run
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
+	var oldParent pgtype.UUID
 	var beforeStatus string
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
+	var submittedReview *db.IssueReview
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -532,6 +535,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return ErrValidation{Field: "position", Message: "position requires a status change"}
 		}
 		before = row
+		oldParent = row.ParentID
 		beforeStatus = row.StatusKey
 		applyIssueInput(&row, in)
 		if typed != nil {
@@ -557,8 +561,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
+		submittedReview = nil
 		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey {
-			fallback, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
+			var fallback *Actor
+			fallback, submittedReview, err = s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
 			if err != nil {
 				return err
 			}
@@ -685,7 +691,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		} else if in.SetAssignee && issue.DependencyStartHeld {
 			s.Runs.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{issue.ID})
 		}
-		if statusChanged {
+		if statusChanged || in.SetAssignee || in.ParentID != nil {
+			if oldParent.Valid && oldParent != issue.ParentID {
+				s.Runs.reconcileParent(ctx, wsID, oldParent.Bytes, actor)
+			}
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
 		}
 		var alreadyNotified []uuid.UUID
@@ -694,17 +703,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			actorID := actor.ID
 			if reviewReviewerID != nil && !(actor.Type == ActorMember && actor.ID == *reviewReviewerID) {
 				alreadyNotified = append(alreadyNotified, *reviewReviewerID)
-				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: wsID,
-					UserID:      *reviewReviewerID,
-					IssueID:     &issueID,
-					Kind:        "review_requested",
-					Title:       fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
-					Body:        in.ReviewDelivery.Summary,
-					ActorType:   actor.Type,
-					ActorID:     &actorID,
-					Details:     map[string]any{"status_key": issue.StatusKey},
-				})
+				s.notifyReviewRequestedInbox(ctx, wsID, *reviewReviewerID, issue, actor, in.ReviewDelivery.Summary, submittedReview)
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
 				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
@@ -732,6 +731,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
+	var parentID pgtype.UUID
 	var dependents, dependencyNeighbors []uuid.UUID
 	var cancelled []db.Run
 	var children []db.ClearIssueParentsRow
@@ -760,11 +760,13 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 			return err
 		}
 		deletedID = row.ID
+		parentID = row.ParentID
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
 	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
 	return nil
 }

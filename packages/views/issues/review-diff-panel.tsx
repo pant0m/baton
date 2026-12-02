@@ -7,6 +7,7 @@ import {
   useDeleteReviewLineCommentMutation,
   type ParsedDiffFile,
   type ReviewLineComment,
+  type RunDiff,
   type RunDiffFileStatus,
 } from "@baton/core";
 import { Badge, Button, CopyButton, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
@@ -16,6 +17,7 @@ import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
+import { resolveMachineName, useRuntimes } from "../shared/runtime-display";
 
 export interface ReviewDiffPanelProps {
   showLocalMerge?: boolean;
@@ -163,11 +165,36 @@ function LineCommentCard({
   );
 }
 
+const safeMergeBranch = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/;
+
+export function LocalMergeCommand({ diff }: { diff: RunDiff | null | undefined }) {
+  const runtimes = useRuntimes();
+  if (!diff || !diff.cumulative || !diff.directory || diff.baseSha === diff.headSha || !safeMergeBranch.test(diff.branchName)) {
+    return null;
+  }
+  const command = `git merge --no-ff ${diff.branchName}`;
+  const machineName = runtimes.isSuccess ? resolveMachineName(runtimes.data.runtimes, diff.machineId) : undefined;
+  const missing = runtimes.isSuccess && diff.machineId && !runtimes.data.runtimes.some(runtime => runtime.machineId === diff.machineId);
+  return (
+    <div className="grid gap-1">
+      <p>
+        {machineName
+          ? t("deliveryMergeLocation", { machine: machineName, directory: diff.directory, target: diff.targetBranch ?? "" })
+          : t(missing ? "deliveryMergeLocationMissingMachine" : "deliveryMergeDirectory", { directory: diff.directory, target: diff.targetBranch ?? "" })}
+      </p>
+      <div className="flex items-center gap-2">
+        <code>{command}</code>
+        <CopyButton value={command} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+      </div>
+    </div>
+  );
+}
+
 export function ReviewDiffPanel({
   issueId,
   reviewId,
   canComment,
-  showLocalMerge = true,
+  showLocalMerge = false,
   isPendingReview,
   currentUserId,
   canAdmin,
@@ -498,14 +525,7 @@ export function ReviewDiffPanel({
         )}
       </div>
 
-      {showLocalMerge && diff.cumulative && diff.directory && diff.baseSha !== diff.headSha && /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(diff.branchName) && (
-        <div className="grid gap-1">
-          <p>{t("deliveryMergeLocation",{machine:diff.machineId ?? "",directory:diff.directory,target:diff.targetBranch ?? ""})}</p>
-          <div className="flex items-center gap-2"><code>{`git merge --no-ff ${diff.branchName}`}</code>
-            <CopyButton value={`git merge --no-ff ${diff.branchName}`} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
-          </div>
-        </div>
-      )}
+      {showLocalMerge && <LocalMergeCommand diff={diff} />}
 
       {!collapsed && (
         <div className="grid gap-2.5">

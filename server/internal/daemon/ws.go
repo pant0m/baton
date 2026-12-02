@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"baton/server/pkg/agent/warmpool"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -116,6 +117,17 @@ func frame(kind, requestID string, payload any) protocol.Envelope {
 }
 
 func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) error {
+	// Parking is possible only while changes to the task and agent can reach us.
+	pool := warmpool.New(warmpool.Config{})
+	d.mu.Lock()
+	d.warmPool = pool
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.warmPool = nil
+		d.mu.Unlock()
+		d.log(pool.Close())
+	}()
 	ctx, cancel := context.WithCancel(parent)
 	out := make(chan protocol.Envelope, 16)
 	writerDone := make(chan struct{})
@@ -177,6 +189,13 @@ func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) err
 		case protocol.TypeHeartbeatAck:
 			if err := socket.SetReadDeadline(time.Now().Add(4 * d.cfg.WSHeartbeatInterval)); err != nil {
 				return err
+			}
+		case protocol.TypeCloseSession:
+			var sid string
+			if json.Unmarshal(message.Payload, &sid) == nil && validSessionID(sid) {
+				if p := d.getWarmPool(); p != nil {
+					p.Evict(d.adapter.Kind() + ":" + sid)
+				}
 			}
 		case protocol.TypeTaskAvailable:
 			d.wake()

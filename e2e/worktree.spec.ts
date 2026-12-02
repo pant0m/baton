@@ -127,7 +127,9 @@ test("a local git directory in worktree mode delivers the run's work on a task b
       await expect(receipt.getByText(branch, { exact: true })).toBeVisible();
 
       // The work lives on the task branch; the user's checkout and worktree list are untouched.
-      expect(git(repo, "show", `${branch}:release-notes.md`)).toBe("Drafted in an isolated worktree.");
+      const deliveredRef = `refs/baton/delivered/${owner.id}/${issue.id}`;
+      await expect.poll(() => git(repo, "for-each-ref", "--format=%(objectname)", deliveredRef)).toBe(git(repo, "rev-parse", branch));
+      expect(git(repo, "show", `${deliveredRef}:release-notes.md`)).toBe("Drafted in an isolated worktree.");
       expect(existsSync(join(repo, "release-notes.md"))).toBe(false);
       expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
       expect(git(repo, "status", "--porcelain")).toBe("");

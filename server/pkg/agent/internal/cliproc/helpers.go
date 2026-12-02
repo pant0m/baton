@@ -73,22 +73,31 @@ func Run(ctx context.Context, c Command) ([]byte, []byte, error) {
 		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
 		defer cancel()
 	}
-	cmd := exec.CommandContext(ctx, c.Binary, c.Args...)
+	cmd := exec.Command(c.Binary, c.Args...)
 	cmd.Env, cmd.Dir = c.Env, c.Dir
 	if c.Stdin != "" {
 		cmd.Stdin = strings.NewReader(c.Stdin)
 	}
 	cmd.WaitDelay = time.Second
-	configureProcess(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd) }
+	owner := configureLaunch(ctx, cmd)
 	stdout := &limited{limit: c.StdoutLimit}
 	stderr := &limited{limit: c.StderrLimit}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
-	if ctx.Err() != nil && err != nil {
-		err = errors.Join(ctx.Err(), err)
+	err, ctxErr := owner.run(ctx)
+	if ctxErr != nil && err != nil {
+		err = errors.Join(ctxErr, err)
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+func (o *processOwner) run(ctx context.Context) (processErr, ctxErr error) {
+	if err := ctx.Err(); err != nil {
+		return err, err
+	}
+	if err := o.cmd.Start(); err != nil {
+		return err, ctx.Err()
+	}
+	return o.wait(ctx)
 }
 
 // Capture runs a short command and returns bounded stdout and stderr.
@@ -320,6 +329,18 @@ func FormatSkillsCatalog(skills []agent.StagedSkill, fallbackPaths []string) str
 }
 
 // RunPrompt combines instructions and staged skills for CLIs with one prompt argument.
+func ReplacementPrompt(opts agent.RunOptions, original string, redactor *agent.Redactor) (string, error) {
+	if opts.FreshPrompt == nil {
+		return original, nil
+	}
+	opts.Prompt = opts.FreshPrompt()
+	text := RunPrompt(opts)
+	if len(text) > MaxPromptBytes {
+		return "", errors.New("full context exceeds prompt size limit")
+	}
+	return redactor.RedactString(text), nil
+}
+
 func RunPrompt(opts agent.RunOptions) string {
 	var prompt strings.Builder
 	if strings.TrimSpace(opts.SystemPrompt) != "" {
@@ -437,11 +458,11 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 	execArgs := args
 	execEnv := cleanEnv
 	if spec.Container != nil {
-		envFilePath, envErr := writeContainerEnvFile(cleanEnv)
+		envFilePath, envErr := writeContainerEnvFile(ctx, cleanEnv)
 		if envErr != nil {
 			return agent.CommandResult{ExitCode: 1}, errors.New(redact(envErr.Error()))
 		}
-		defer os.Remove(envFilePath)
+		defer func() { cleanupContainerRun(execBin, envFilePath) }()
 		execBin, execArgs = buildContainerInvocation(Spec{
 			Binary:    binary,
 			Args:      args,
@@ -456,19 +477,18 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 		execEnv = stripBatonEnv(containerHostEnv())
 	}
 
-	cmd := exec.CommandContext(runCtx, execBin, execArgs...)
+	cmd := exec.Command(execBin, execArgs...)
 	cmd.Env = execEnv
 	cmd.Dir = spec.Dir
 	cmd.WaitDelay = 2 * time.Second
-	configureProcess(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd) }
+	owner := configureLaunch(ctx, cmd)
 
 	buf := &tailBuffer{limit: max(limit*4, 32768)}
 	cmd.Stdout = buf
 	cmd.Stderr = buf
 
 	started := time.Now()
-	runErr := cmd.Run()
+	runErr, ctxErr := owner.run(runCtx)
 	elapsed := time.Since(started).Milliseconds()
 	if elapsed < 0 {
 		elapsed = 0
@@ -482,7 +502,7 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 	if runErr == nil {
 		return res, nil
 	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+	if errors.Is(ctxErr, context.DeadlineExceeded) && ctx.Err() == nil {
 		res.TimedOut = true
 		res.ExitCode = 124
 		if res.Output == "" {
@@ -490,9 +510,9 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 		}
 		return res, nil
 	}
-	if ctx.Err() != nil {
+	if ctxErr != nil {
 		res.ExitCode = 130
-		return res, ctx.Err()
+		return res, ctxErr
 	}
 	var exitErr *exec.ExitError
 	if errors.As(runErr, &exitErr) {

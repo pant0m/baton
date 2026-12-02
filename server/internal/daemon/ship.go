@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -257,7 +256,7 @@ func shipScanBase(ctx context.Context, runner gitRunner, repoDir, branch string,
 	return "", errors.New("could not resolve the target branch for secret scanning")
 }
 
-func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string, res protocol.ProjectResourceSnapshot) ([]string, error) {
+func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip, pushURL string, res protocol.ProjectResourceSnapshot) ([]string, error) {
 	base, err := shipScanBase(ctx, runner, repoDir, tip, res)
 	if err != nil {
 		return nil, err
@@ -269,7 +268,7 @@ func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string,
 	if res.BaseBranch != "" {
 		target = "refs/heads/" + res.BaseBranch
 	}
-	if advertised, err := runner.Output(ctx, repoDir, "ls-remote", "origin", target); err == nil {
+	if advertised, err := runner.Output(ctx, repoDir, "ls-remote", "--", pushURL, target); err == nil {
 		fields := strings.Fields(advertised)
 		if len(fields) == 2 && rawCommitSHAPattern.MatchString(fields[0]) {
 			if _, err := runner.Output(ctx, repoDir, "merge-base", "--is-ancestor", base, fields[0]); err == nil {
@@ -297,6 +296,7 @@ func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string,
 
 type remoteRepoInfo struct {
 	Provider string // "github" or "gitlab"
+	Host     string // HTTPS authority of the Git repository
 	APIBase  string
 	Owner    string
 	Repo     string
@@ -324,24 +324,34 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 	glAPI := strings.TrimRight(lookupShipEnv(bundle, "GITLAB_API_URL"), "/")
 
 	host, slug := splitGitRemoteHostAndSlug(remoteURL)
-	hostLower := strings.ToLower(host)
-
+	if u, err := url.Parse(remoteURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+		host = u.Host
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ":443")
+	if host == "" || !validRepositoryPath(slug) {
+		return remoteRepoInfo{}
+	}
 	var provider, apiBase string
-	switch {
-	case glAPI != "" || strings.Contains(hostLower, "gitlab"):
-		provider = "gitlab"
-		apiBase = glAPI
-		if apiBase == "" {
-			apiBase = defaultGitLabAPIURL
-		}
-	case ghAPI != "" || hostLower == "github.com" || strings.Contains(hostLower, "github"):
-		provider = "github"
-		apiBase = ghAPI
+	switch strings.ToLower(host) {
+	case "github.com":
+		provider, apiBase = "github", ghAPI
 		if apiBase == "" {
 			apiBase = defaultGitHubAPIURL
 		}
+	case "gitlab.com":
+		provider, apiBase = "gitlab", glAPI
+		if apiBase == "" {
+			apiBase = defaultGitLabAPIURL
+		}
+	default:
+		switch {
+		case validAPIOrigin("github", host, ghAPI):
+			provider, apiBase = "github", ghAPI
+		case validAPIOrigin("gitlab", host, glAPI):
+			provider, apiBase = "gitlab", glAPI
+		}
 	}
-	if provider == "" || slug == "" {
+	if !validAPIOrigin(provider, host, apiBase) {
 		return remoteRepoInfo{}
 	}
 
@@ -354,7 +364,7 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 		owner, repo = slug[:idx], slug[idx+1:]
 	} else {
 		parts := strings.Split(strings.Trim(slug, "/"), "/")
-		if len(parts) < 2 {
+		if len(parts) != 2 {
 			return remoteRepoInfo{}
 		}
 		owner, repo = parts[len(parts)-2], parts[len(parts)-1]
@@ -371,11 +381,45 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 	}
 	return remoteRepoInfo{
 		Provider: provider,
-		APIBase:  apiBase,
-		Owner:    owner,
-		Repo:     repo,
-		Token:    token,
+		APIBase:  apiBase, Host: host,
+		Owner: owner,
+		Repo:  repo,
+		Token: token,
 	}
+}
+
+func validAPIOrigin(provider, host, raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || host == "" || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ":443")
+	authority := strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	switch host {
+	case "github.com":
+		return provider == "github" && authority == "api.github.com"
+	case "gitlab.com":
+		return provider == "gitlab" && authority == "gitlab.com"
+	}
+	if strings.HasPrefix(host, "github.com:") || strings.HasPrefix(host, "gitlab.com:") {
+		return false
+	}
+	return (provider == "github" || provider == "gitlab") && authority == host
+}
+
+func (info remoteRepoInfo) checkedPR(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "https" && strings.EqualFold(strings.TrimSuffix(u.Host, ":443"), strings.TrimSuffix(info.Host, ":443")) && u.User == nil && u.RawQuery == "" && u.Fragment == "" && u.RawPath == "" {
+		kind := "/pull/"
+		if info.Provider == "gitlab" {
+			kind = "/-/merge_requests/"
+		}
+		n, ok := strings.CutPrefix(u.Path, "/"+info.Owner+"/"+info.Repo+kind)
+		if number, err := strconv.ParseInt(n, 10, 32); ok && err == nil && number > 0 && strconv.FormatInt(number, 10) == n && agent.NewRedactor(info.Token).RedactString(raw) == raw {
+			return raw, nil
+		}
+	}
+	return "", errors.New("hosting API returned an invalid pull request URL for this repository")
 }
 
 func splitGitRemoteHostAndSlug(raw string) (host, slug string) {
@@ -443,8 +487,16 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		redact = func(s string) string { return s }
 	}
 	logWarn := func(err error) {
-		if err != nil && opts.Log != nil {
-			opts.Log(errors.New(redact(err.Error())))
+		if err != nil {
+			out.Outcome = "failed"
+			out.FailureKind = agent.FailurePermanent
+			if out.FailureCode == "" {
+				out.FailureCode = "ship_failed"
+			}
+			out.FailureMessage = redact(err.Error())
+			if opts.Log != nil {
+				opts.Log(errors.New(out.FailureMessage))
+			}
 		}
 	}
 
@@ -467,7 +519,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 			if work.strategy == "repo_worktree" {
 				if dirty, dirtyErr := isWorktreeDirty(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir); dirtyErr == nil && dirty {
 					msg := formatRunCommitMessage("chore(baton): uncommitted changes from run", bundle != nil && bundle.AddCoAuthoredBy)
-					if _, commitErr := commitWorktreeAll(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir, msg, false); commitErr != nil {
+					if _, commitErr := commitWorktreeAll(ctx, WorkspaceConfig{AllowFileGitURLs: opts.AllowFileGitURLs}, repoDir, msg); commitErr != nil {
 						logWarn(fmt.Errorf("baton ship commit worktree changes failed: %w", commitErr))
 						return
 					}
@@ -501,6 +553,16 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		defer unlock()
 	}
 
+	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "--push", "--all", "origin")
+	if err != nil || remoteURL == "" {
+		logWarn(fmt.Errorf("cannot determine push URL for origin: %v", err))
+		return
+	}
+	pushURLs := strings.Split(remoteURL, "\n")
+	target := pushURLs[0]
+	info := parseRemoteRepoInfo(target, bundle)
+	runner = runner.withRemoteAuth(target, info)
+
 	// Step 1: Secret scan on added diff lines before any network push.
 	pushSource := "refs/heads/" + branch
 	var findings []string
@@ -508,7 +570,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	if work.localWorktree != nil && work.localWorktree.taskModel {
 		pushSource, diffErr = runner.Output(shipCtx, repoDir, "rev-parse", "--verify", pushSource+"^{commit}")
 		if diffErr == nil {
-			findings, diffErr = scanTaskHistory(shipCtx, runner, repoDir, pushSource, *res)
+			findings, diffErr = scanTaskHistory(shipCtx, runner, repoDir, pushSource, target, *res)
 		}
 	} else {
 		findings, diffErr = scanGitDiffForSecrets(shipCtx, runner, repoDir, baseCommit, branch)
@@ -527,29 +589,41 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		return
 	}
 
-	// Step 2: Push branch to origin and open/reuse Draft PR.
-	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "origin")
-	if err != nil || remoteURL == "" {
-		remoteURL = res.URL
+	if len(pushURLs) > 1 {
+		out.FinalText += fmt.Sprintf("\n\n%d additional push URL(s) on origin were not pushed to.", len(pushURLs)-1)
 	}
-	info := parseRemoteRepoInfo(remoteURL, bundle)
-
-	pushArgs := []string{"push", "--force-with-lease", "origin", pushSource + ":refs/heads/" + branch}
-	if info.Token != "" && (strings.HasPrefix(remoteURL, "https://") || strings.HasPrefix(remoteURL, "http://")) && !urlCredentials.MatchString(remoteURL) {
-		user := "x-access-token"
-		if info.Provider == "gitlab" {
-			user = "oauth2"
-		}
-		basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
-		pushArgs = append([]string{"-c", "http.extraHeader=Authorization: Basic " + basic}, pushArgs...)
-	}
-	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
-		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
+	if info.Provider == "" || info.Token == "" {
+		logWarn(errors.New("missing remote hosting provider or token for PR destination"))
 		return
 	}
-
-	if info.Provider == "" || info.Token == "" || info.Owner == "" || info.Repo == "" {
-		logWarn(fmt.Errorf("baton ship pushed %s but skipped PR creation: missing remote hosting provider or token", branch))
+	// Hooks are disabled. Include historical pointers removed in a later commit.
+	pointers, err := runner.Output(shipCtx, repoDir, "log", "--format=%H", "--max-count=1", "--root", "-m", "-G", "^version https://git-lfs[.]github[.]com/spec/v1$", pushSource, "--")
+	if err != nil {
+		logWarn(fmt.Errorf("inspect Git LFS pointers: %w", err))
+		return
+	}
+	if pointers == "" {
+		pointers, err = runner.Output(shipCtx, repoDir, "log", "--format=%H", "--max-count=1", "--root", "-m", "-G", "(^|[[:space:]])filter=lfs([[:space:]]|$)", pushSource, "--", ":(glob)**/.gitattributes")
+		if err != nil {
+			logWarn(fmt.Errorf("inspect Git LFS attributes: %w", err))
+			return
+		}
+	}
+	if pointers != "" {
+		// SSH remotes negotiate their LFS endpoint with git-lfs-authenticate.
+		lfsEndpoint := ""
+		if strings.HasPrefix(target, "https://") {
+			lfsEndpoint = strings.TrimRight(target, "/") + "/info/lfs"
+		}
+		if _, err := runner.Output(shipCtx, repoDir, "-c", "lfs.allowincompletepush=false", "-c", "remote.baton-delivery.url="+target, "-c", "remote.baton-delivery.pushurl="+target, "-c", "lfs.url="+lfsEndpoint, "-c", "lfs.pushurl="+lfsEndpoint, "-c", "remote.baton-delivery.lfspushurl="+lfsEndpoint, "lfs", "push", "--all", "baton-delivery", pushSource); err != nil {
+			out.FailureCode = "ship_lfs_upload_failed"
+			logWarn(fmt.Errorf("Git LFS objects were not uploaded: %w", err))
+			return
+		}
+	}
+	pushArgs := []string{"push", "--", target, pushSource + ":refs/heads/" + branch}
+	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
+		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
 		return
 	}
 
@@ -638,7 +712,7 @@ func createOrReuseDraftPR(
 		if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
 			for _, mr := range existing {
 				if mr.WebURL != "" {
-					return mr.WebURL, nil
+					return info.checkedPR(mr.WebURL)
 				}
 			}
 		}
@@ -663,7 +737,7 @@ func createOrReuseDraftPR(
 		if created.WebURL == "" {
 			return "", errors.New("gitlab merge request response did not include web_url")
 		}
-		return created.WebURL, nil
+		return info.checkedPR(created.WebURL)
 	}
 
 	// GitHub REST API
@@ -676,7 +750,7 @@ func createOrReuseDraftPR(
 	if err := doShipJSON(ctx, client, http.MethodGet, listURL, info, nil, &existing); err == nil {
 		for _, pr := range existing {
 			if pr.HTMLURL != "" {
-				return pr.HTMLURL, nil
+				return info.checkedPR(pr.HTMLURL)
 			}
 		}
 	}
@@ -699,10 +773,13 @@ func createOrReuseDraftPR(
 	if created.HTMLURL == "" {
 		return "", errors.New("github pull request response did not include html_url")
 	}
-	return created.HTMLURL, nil
+	return info.checkedPR(created.HTMLURL)
 }
 
 func doShipJSON(ctx context.Context, client *http.Client, method, endpoint string, info remoteRepoInfo, reqBody any, dst any) error {
+	if !validAPIOrigin(info.Provider, info.Host, endpoint) {
+		return errors.New("hosting API origin does not match repository")
+	}
 	var bodyReader io.Reader
 	if reqBody != nil {
 		encoded, err := json.Marshal(reqBody)
@@ -726,8 +803,25 @@ func doShipJSON(ctx context.Context, client *http.Client, method, endpoint strin
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	}
 
-	resp, err := client.Do(req)
+	scoped := *client
+	scoped.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != req.URL.Scheme || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+			return errors.New("hosting API redirected to a different origin")
+		}
+		if len(via) >= 10 {
+			return errors.New("too many hosting API redirects")
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(next, via)
+		}
+		return nil
+	}
+	resp, err := scoped.Do(req)
 	if err != nil {
+		// Redirect failures may quote the Location URL supplied by the server.
+		if clean := agent.NewRedactor(info.Token).RedactString(err.Error()); clean != err.Error() {
+			return errors.New(clean)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -736,7 +830,7 @@ func doShipJSON(ctx context.Context, client *http.Client, method, endpoint strin
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := truncateUTF8(strings.TrimSpace(string(respBytes)), 512)
+		snippet := truncateUTF8(agent.NewRedactor(info.Token).RedactString(strings.TrimSpace(string(respBytes))), 512)
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
 	}
 	if dst != nil && len(respBytes) > 0 {

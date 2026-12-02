@@ -526,6 +526,14 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("load daemon identity: %w", err)
 	}
+	docker := cfg.DockerBinary
+	if docker == "" {
+		docker = "docker"
+	}
+	ctx, err = catalog.RecoverInstallation(ctx, id.MachineID, cfg.DataDir, docker)
+	if err != nil {
+		return err
+	}
 	client, err := newClient(cfg, id.DaemonSecret)
 	if err != nil {
 		return err
@@ -735,7 +743,7 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
 			ProviderStatus: probe.ProviderStatus,
-			Capabilities:   protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
+			Capabilities:   protocol.RuntimeCapabilities{ProvisionalSynthesis: true, LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
 	expectedGen := id.LastGeneration
@@ -1100,13 +1108,6 @@ func (d *daemon) getWarmPool() *warmpool.Pool {
 }
 
 func (d *daemon) loop(parent context.Context) error {
-	d.mu.Lock()
-	if d.warmPool == nil {
-		d.warmPool = warmpool.New(warmpool.Config{})
-	}
-	pool := d.warmPool
-	d.mu.Unlock()
-
 	ctx, cancel := context.WithCancel(parent)
 	socketDone := make(chan struct{})
 	fatal := make(chan error, 1)
@@ -1129,9 +1130,6 @@ func (d *daemon) loop(parent context.Context) error {
 		workers.Wait()
 		<-socketDone
 		d.rpcWorkers.Wait()
-		if pool != nil {
-			d.log(pool.Close())
-		}
 	}()
 	poll := time.NewTicker(d.cfg.PollInterval)
 	defer poll.Stop()
@@ -1315,28 +1313,35 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		d.log(errors.New(result.FailureMessage))
 	}
 	in := protocol.FinishRunRequest{
-		RuntimeID:       d.runtime.ID,
-		Generation:      d.runtime.Generation,
-		Outcome:         result.Outcome,
-		FailureKind:     result.FailureKind,
-		FailureCode:     result.FailureCode,
-		FailureMessage:  result.FailureMessage,
-		SessionID:       result.SessionID,
+		RuntimeID:      d.runtime.ID,
+		Generation:     d.runtime.Generation,
+		Outcome:        result.Outcome,
+		FailureKind:    result.FailureKind,
+		FailureCode:    result.FailureCode,
+		FailureMessage: result.FailureMessage,
+		SessionID:      result.SessionID,
+		PromptAccepted: result.PromptAccepted, SessionChanged: result.SessionChanged,
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
-		UnmergedSources: result.UnmergedSources,
-		PRURL:           result.PRURL,
-		Verification:    result.Verification,
+		UnmergedSources: result.UnmergedSources, UndeterminedSources: result.UndeterminedSources,
+		PRURL:        result.PRURL,
+		Verification: result.Verification,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
-	d.log(retryDelivery(finishCtx, func() error {
-		_, err := d.client.FinishRun(finishCtx, runID, in)
+	var accepted protocol.FinishRunResponse
+	err := retryDelivery(finishCtx, func() error {
+		var err error
+		accepted, err = d.client.FinishRun(finishCtx, runID, in)
 		if terminalRuntimeError(err) {
 			fail(err)
 		}
 		return err
-	}))
+	})
+	if err == nil && result.deliveredObject != "" && result.Outcome == "completed" && accepted.RunID == runID && accepted.Status == "completed" {
+		err = result.worktree.publishDelivery(parent, result.deliveredObject, accepted)
+	}
+	d.log(err)
 }
 
 func fitFinishRunRequest(in protocol.FinishRunRequest, maxDecodedFinalText, maxEncodedBytes int) protocol.FinishRunRequest {
@@ -1410,7 +1415,12 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 }
 
 type runExecutionOutcome struct {
-	UnmergedSources []string
+	worktree            *localWorktreeSession
+	deliveredObject     string
+	SessionChanged      bool
+	PromptAccepted      bool
+	UndeterminedSources []string
+	UnmergedSources     []string
 	agent.Result
 	FailureCode  string
 	BranchName   string
@@ -1421,7 +1431,7 @@ type runExecutionOutcome struct {
 
 func safePreparationFailureCode(kind string) string {
 	switch kind {
-	case "invalid_path", "machine_mismatch", "invalid_repository", "incompatible_worktree", "invalid_ref",
+	case "invalid_path", "machine_mismatch", "invalid_repository", "repository_auth_required", "repository_lfs_failed", "incompatible_worktree", "invalid_ref",
 		"worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
 		"worktree_branch_checked_out", "worktree_replay_failed", "worktree_unresolved_conflict", "worktree_delivery_refused":
 		return kind
@@ -1480,6 +1490,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		if errors.As(err, &preparation) {
 			kind = agent.FailurePermanent
 			code = safePreparationFailureCode(preparation.FailureKind)
+			if code == "repository_lfs_failed" {
+				kind = agent.FailureTransient
+			}
 		}
 		return failed(err, kind, code), nil
 	}
@@ -1634,6 +1647,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			IssueID: issueIDStr, ChatID: chatIDStr, Scope: scope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
+	}
+	if resumed {
+		options.FreshPrompt = func() string { return buildRunPromptWithWorktree(bundle, false, work.localWorktree) }
 	}
 	if work.strategy == "docker_worktree" {
 		image := "ubuntu:24.04"
@@ -1837,7 +1853,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			}
 			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
 				return d.client.PutSession(ctx, runID, protocol.SessionUpdateRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id,
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: new(true),
 				})
 			})
 			if update.err == nil {
@@ -1869,7 +1885,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		cleanupSkills()
 		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
 		defer cancelFin()
-		wtOut, wtErr := work.localWorktree.finalize(withDirectoryWait(finCtx, runID, nil))
+		wtOut, wtErr := work.localWorktree.finalizeGit(withDirectoryWait(finCtx, runID, nil))
+		out.worktree, out.deliveredObject = work.localWorktree, wtOut.deliveredObject
 		out.BranchName = wtOut.Branch
 		out.LeftoverRef = wtOut.LeftoverRef
 		out.UnmergedSources = wtOut.UnmergedSources
@@ -1929,6 +1946,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	outcome.SessionID = ""
 	if validSessionID(update.id) {
 		outcome.SessionID = update.id
+		outcome.SessionChanged = bundle.Run.SessionID != "" && update.id != bundle.Run.SessionID
+		outcome.PromptAccepted = guardrails.promptAccepted
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
 	if outcome.Outcome == "failed" && outcome.FailureCode == "" {
@@ -1955,6 +1974,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		}
 	}
 	finalizeWorktree(&outcome)
+	if work.localWorktree != nil {
+		for _, s := range work.localWorktree.sources {
+			if s.status == uncertainDelivery && slices.Contains(outcome.UnmergedSources, s.issue.Identifier) {
+				outcome.UndeterminedSources = append(outcome.UndeterminedSources, s.issue.Identifier)
+			}
+		}
+	}
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
 		cleanupSkills()
 		shipCompletedRun(ctx, d.dirLocks(), work, bundle, &outcome, ShipOptions{

@@ -166,8 +166,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
 	}
 	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
-	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
-	prompt.WriteString("For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask / peer reply.\n")
+	fmt.Fprintf(&prompt, "For a signed delivery, use baton_add_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
+	prompt.WriteString("In comments, copy the teammate's Markdown mention link from the roster: [Name](mention://agent/<uuid>). Plain @Name is ordinary text.\n")
+	fmt.Fprintf(&prompt, "For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask %s --to \"@Name\" --body \"<question>\". If you need the reply to proceed, end this turn without closing the issue. Baton queues a continuation when the reply arrives. Waiting or polling inside this run can hold the task worktree that the teammate needs.\n", issue.Identifier)
 	prompt.WriteString("For multi-stage long tasks, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
 	if issue.DeliveryStatus != "" && (issue.DirectAssignee || bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest) {
 		fmt.Fprintf(&prompt, "After posting the delivery comment, move %s to `%s`.\n", issue.Identifier, issue.DeliveryStatus)
@@ -193,8 +194,12 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		if issue.AcceptanceCriteria != "" {
 			fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
 		}
-		if issue.ReviewFeedback != "" {
-			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+		if issue.ReviewFeedback != "" && !issue.ReviewFeedbackSynced {
+			feedback := issue.ReviewFeedbackDelta
+			if feedback == "" {
+				feedback = issue.ReviewFeedback
+			}
+			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", feedback)
 		}
 	}
 
@@ -225,12 +230,24 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		prompt.WriteString(protocol.FormatSquadDeliveryBrief(sq, bundle.Run.TriggerKind, integratesChildren, issue.DeliveryStatus))
 	}
 
+	if failure := bundle.ChildFailure; failure != nil {
+		fmt.Fprintf(&prompt, "\n## Sub-Issue Run Failed\n%s, run %s: %s\nInspect the failed sub-issue and coordinate recovery before closing the parent.\n", failure.Identifier, failure.RunID, failure.Reason)
+	}
 	if len(bundle.JoinedChildren) > 0 {
 		prompt.WriteString("\n## All Sub-Issues Completed\n")
+		provisional := false
 		for _, child := range bundle.JoinedChildren {
 			fmt.Fprintf(&prompt, "- %s: %s [%s]\n", child.Identifier, child.Title, child.StatusKey)
+			for _, id := range child.OutstandingRuns {
+				provisional = true
+				fmt.Fprintf(&prompt, "  Not merged: sub-issue run %s is still outstanding.\n", id)
+			}
 		}
-		prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
+		if provisional {
+			prompt.WriteString("This synthesis is provisional. Do not close the parent while the listed runs are outstanding.\n")
+		} else {
+			prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
+		}
 	}
 
 	if resumedDelta {

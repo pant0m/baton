@@ -283,7 +283,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
+		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
 		if err != nil {
 			return nil, err
 		}
@@ -301,6 +301,7 @@ func (a Adapter) startWarm(
 }
 
 func (a Adapter) spawnWarmEntry(
+	ctx context.Context,
 	opts agent.RunOptions,
 	baseEnv []string,
 	model string,
@@ -348,7 +349,7 @@ func (a Adapter) spawnWarmEntry(
 		childEnv = append(childEnv, "BATON_CLI="+opts.BatonEnv.CLIPath)
 	}
 
-	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{
+	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{Context: ctx,
 		Name:            engine.DisplayName,
 		Binary:          a.binary(),
 		Args:            args,
@@ -804,6 +805,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 		if !completedTurn {
 			s.turn.Cancel()
 		}
+		ctxErr := ctx.Err()
 		s.entry.proc.SetTurnHandlers(nil, nil)
 
 		s.mu.Lock()
@@ -829,7 +831,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			stderr = s.entry.proc.Stderr(s.redactor)
 		}
 
-		if turnErr != nil && ctx.Err() == nil && !cancelled && !turnAborted {
+		if turnErr != nil && ctxErr == nil && !cancelled && !turnAborted {
 			s.stream.setFailure(turnErr.Error())
 		}
 		if turnAborted {
@@ -839,7 +841,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 		verdict := s.stream.Verdict(s.turn.Emitter(), waitErr, stderr)
 		cleanSuccess := completedTurn &&
 			!turnAborted &&
-			ctx.Err() == nil &&
+			ctxErr == nil &&
 			!cancelled &&
 			!tainted &&
 			!verdict.Cancelled &&
@@ -864,7 +866,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			_ = s.entry.Close()
 		}
 
-		s.turn.Complete(engine.DisplayName, s.stream, waitErr, ctx.Err(), cancelled || turnAborted, stderr)
+		s.turn.Complete(engine.DisplayName, s.stream, waitErr, ctxErr, cancelled || turnAborted, stderr)
 	}()
 
 	s.entry.mu.Lock()
@@ -957,6 +959,14 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 	}
 	s.mu.Unlock()
 
+	if opts.SessionID != "" && threadID != opts.SessionID {
+		var err error
+		prompt, err = cliproc.ReplacementPrompt(opts, prompt, s.redactor)
+		if err != nil {
+			turnErr = err
+			return
+		}
+	}
 	s.turn.Emitter().SessionID(threadID)
 	s.stream.setThreadID(threadID)
 	s.acceptUpdates.Store(true)
@@ -1174,7 +1184,7 @@ func (p *codexWarmParser) handleNotification(e *cliproc.Emitter, method string, 
 	case "error":
 		willRetry := string(bytes.TrimSpace(params["willRetry"])) == "true"
 		if !willRetry {
-			msg := extractCodexErrText(params["error"], rawJSONStr(params, "message"))
+			msg := errorText(params["error"], rawJSONStr(params, "message"))
 			if msg == "" {
 				msg = "Codex reported an error"
 			}
@@ -1393,7 +1403,7 @@ func (p *codexWarmParser) handleTurnCompletedLocked(e *cliproc.Emitter, rawParam
 	aborted := status == "cancelled" || status == "canceled" || status == "aborted" || status == "interrupted"
 
 	if status == "failed" {
-		msg := extractCodexErrText(payload.Turn.Error, "")
+		msg := errorText(payload.Turn.Error, "")
 		if msg == "" {
 			msg = "Codex turn failed"
 		}
@@ -1595,22 +1605,6 @@ func rawOrNull(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage("null")
 	}
 	return trimmed
-}
-
-func extractCodexErrText(raw json.RawMessage, fallback string) string {
-	if len(raw) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(raw, &nested) == nil && nested.Message != "" {
-			return nested.Message
-		}
-		var s string
-		if json.Unmarshal(raw, &s) == nil && s != "" {
-			return s
-		}
-	}
-	return fallback
 }
 
 func firstNonEmptyStr(values ...string) string {

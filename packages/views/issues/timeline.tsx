@@ -36,7 +36,7 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     case "dependency_removed": return t("issueDependencyActivityRemoved", { actor });
     case "dependency_released": return t("issueDependencyActivityReleased");
     case "sources_pending": return t("issueActivitySourcesPending", {
-      count: activity.details.identifiers.length, sources: activity.details.identifiers.join(", "),
+      count: activity.details.identifiers.length, sources: activity.details.identifiers.map(id => activity.details.undetermined?.includes(id) ? t("issueActivityUndeterminedSource", { id }) : id).join(", "),
     });
     case "created": return t("issueActivityCreated", { actor });
     case "issue_summoned": {

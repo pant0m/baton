@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -253,7 +255,25 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 		return ErrValidation{Field: "session_id", Message: "expected 1 to 256 UTF-8 bytes without control characters"}
 	}
 	return s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
+		if req.MainTurn != nil && !*req.MainTurn {
+			return nil
+		}
 		now := s.now()
+		var existing db.AgentIssueSession
+		if run.IssueID.Valid {
+			var err error
+			existing, err = q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes, RuntimeID: req.RuntimeID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if existing.SessionID != req.SessionID {
+				// Older daemons also publish verification-only sessions here.
+				if existing.SessionID != "" && req.MainTurn == nil {
+					return nil
+				}
+				existing = db.AgentIssueSession{}
+			}
+		}
 		if err := q.SetRunSession(ctx, db.SetRunSessionParams{WorkspaceID: wsID, ID: runID, SessionID: req.SessionID, UpdatedAt: now}); err != nil {
 			return fmt.Errorf("update run session: %w", err)
 		}
@@ -270,23 +290,47 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 				RuntimeID: req.RuntimeID, SessionID: req.SessionID, SyncedTurnSeq: 0, UpdatedAt: now,
 			})
 		}
-		var syncedIssueSeq int64
-		var syncedStatusKey, syncedDescSHA string
-		if existing, getErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
-			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes, RuntimeID: req.RuntimeID,
-		}); getErr == nil && existing.SessionID == req.SessionID {
-			syncedIssueSeq = existing.SyncedIssueSeq
-			syncedStatusKey = existing.SyncedStatusKey
-			syncedDescSHA = existing.SyncedDescriptionSha
-		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
 			RuntimeID: req.RuntimeID, SessionID: req.SessionID,
-			SyncedIssueSeq: syncedIssueSeq, SyncedStatusKey: syncedStatusKey, SyncedDescriptionSha: syncedDescSHA,
+			SyncedIssueSeq: existing.SyncedIssueSeq, SyncedStatusKey: existing.SyncedStatusKey, SyncedDescriptionSha: existing.SyncedDescriptionSha,
 			UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("save session continuation: %w", err)
 		}
 		return nil
 	})
+}
+
+func (s *RunService) CloseParkedSessions(event Event) {
+	if s.OnCloseSession == nil {
+		return
+	}
+	params := db.ListWarmSessionsToCloseParams{WorkspaceID: event.WorkspaceID}
+	switch event.Type {
+	case EventIssueUpdated:
+		issue, ok := event.Value.(Issue)
+		if !ok {
+			return
+		}
+		params.IssueID = pgconv.UUID(issue.ID)
+	case EventAgentChanged:
+		id, ok := event.Value.(uuid.UUID)
+		if !ok {
+			return
+		}
+		params.AgentID = pgconv.UUID(id)
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rows, err := s.queries.ListWarmSessionsToClose(ctx, params)
+	if err != nil {
+		slog.Warn("resolve parked sessions", "error", err)
+		return
+	}
+	for _, row := range rows {
+		s.OnCloseSession(event.WorkspaceID, row.RuntimeID, row.SessionID)
+	}
 }

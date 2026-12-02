@@ -119,7 +119,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
+		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
 		if err != nil {
 			return nil, err
 		}
@@ -137,6 +137,7 @@ func (a Adapter) startWarm(
 }
 
 func (a Adapter) spawnWarmEntry(
+	ctx context.Context,
 	opts agent.RunOptions,
 	baseEnv []string,
 	redactor *agent.Redactor,
@@ -208,7 +209,7 @@ func (a Adapter) spawnWarmEntry(
 	childEnv := slices.Clone(baseEnv)
 	childEnv = append(childEnv, "BATON_RUN_ENV_FILE="+runEnvPath)
 
-	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{
+	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{Context: ctx,
 		Name:            runName,
 		Binary:          a.binary(),
 		Args:            args,

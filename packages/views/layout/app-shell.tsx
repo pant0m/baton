@@ -15,6 +15,7 @@ import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
@@ -243,7 +244,7 @@ function WorkspaceContextMenu({ state, onClose, onNavigate, onCopyLink }: {
   state: WorkspaceContextMenuState;
   onClose: () => void;
   onNavigate: (href: string) => void;
-  onCopyLink: (slug: string) => void;
+  onCopyLink?: (slug: string) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ x: state.x, y: state.y });
@@ -309,7 +310,7 @@ function WorkspaceContextMenu({ state, onClose, onNavigate, onCopyLink }: {
     { id: "general", label: t("workspaceActionGeneral"), icon: <SettingsGearIcon />, run: () => onNavigate(paths.settingsGeneral(slug)) },
     { id: "members", label: t("workspaceActionMembers"), icon: <TeamIcon />, run: () => onNavigate(paths.members(slug)) },
     { id: "workflows", label: t("workspaceActionWorkflows"), icon: <FlowchartIcon />, run: () => onNavigate(paths.settingsWorkflows(slug)) },
-    { id: "copy-link", label: t("workspaceActionCopyLink"), icon: <CopyIcon />, run: () => onCopyLink(slug) },
+    ...(onCopyLink ? [{ id: "copy-link", label: t("workspaceActionCopyLink"), icon: <CopyIcon />, run: () => onCopyLink(slug) }] : []),
   ];
 
   const itemClass = "flex w-full cursor-pointer items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-control leading-5 text-ink transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action";
@@ -396,6 +397,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null);
+  const serverUrl = usePublicServerUrl();
   const { status: copyLinkStatus, copy: copyLink } = useCopy(2000);
   const settingsRoot = paths.settings(workspace.slug);
 
@@ -560,7 +562,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   }
 
   function copyWorkspaceUrl(targetSlug: string) {
-    void copyLink(`${window.location.origin}${paths.issues(targetSlug)}`);
+    void copyLink(`${serverUrl}${paths.issues(targetSlug)}`);
   }
 
   function handleWorkspaceContextMenu(event: ReactMouseEvent<HTMLElement>) {
@@ -638,12 +640,12 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                 label: t("workspaceActionWorkflows"),
                 onSelect: () => push(paths.settingsWorkflows(workspace.slug)),
               },
-              {
+              ...(serverUrl ? [{
                 id: "manage-copy-link",
                 group: t("workspaceManageGroup"),
                 label: t("workspaceActionCopyLink"),
                 onSelect: () => copyWorkspaceUrl(workspace.slug),
-              },
+              }] : []),
               {
                 id: "new-workspace",
                 label: t("workspaceCreateNew"),
@@ -694,7 +696,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           state={workspaceContextMenu}
           onClose={() => setWorkspaceContextMenu(null)}
           onNavigate={push}
-          onCopyLink={copyWorkspaceUrl}
+          onCopyLink={serverUrl ? copyWorkspaceUrl : undefined}
         />
       )}
       {quickChat && !onChatsRoute && (quickChat.open

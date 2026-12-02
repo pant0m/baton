@@ -20,11 +20,13 @@ func TestBuildRunContextReceiptOmitsSecrets(t *testing.T) {
 		"/Users/someone/private", "machine-secret-id", "agent instruction text", "step instruction text",
 		"squad instruction text", "skill body text", "skill file text", "input body text", "issue description text",
 	}
+	round := uuid.New()
 	bundle := &protocol.RunExecutionBundle{
+		ChildDeliveries: []string{skillID.String()}, SynthesisSequence: 2,
 		Run:      protocol.RunDescriptor{RunMode: "rpc", SessionID: "session-1"},
 		RunToken: secrets[0],
 		Issue: protocol.IssueSnapshot{ID: uuid.New(), Identifier: "BAT-7", Title: "Title", Description: secrets[17],
-			StatusKey: "todo", Priority: "urgent"},
+			StatusKey: "todo", Priority: "urgent", ReviewRoundID: round, ReviewRoundIDs: []string{round.String()}},
 		Project: &protocol.ProjectSnapshot{ID: projectID, Name: "Project", Resources: []protocol.ProjectResourceSnapshot{
 			{ID: repoID, Kind: "repository", Label: "Source", URL: secrets[8], GitRef: "main"},
 			{ID: localID, Kind: "local_directory", Label: "Local", MachineID: secrets[10], Path: secrets[9], Mode: "worktree"},
@@ -53,10 +55,11 @@ func TestBuildRunContextReceiptOmitsSecrets(t *testing.T) {
 		}
 	}
 	want := protocol.RunContextReceipt{
+		ChildDeliveries: []string{skillID.String()}, SynthesisSequence: 2,
 		RecordedAt: recordedAt,
 		Execution: protocol.RunContextExecution{RunMode: "rpc", Model: "model-x", ThinkingLevel: "high", HasInstructions: true,
 			SessionRequested: true, CustomArgsCount: 1, EnvVarKeys: []string{"A_KEY", "SECRET_API_KEY"}},
-		Issue: &protocol.RunContextIssue{Identifier: "BAT-7", Title: "Title", StatusKey: "todo", Priority: "urgent"},
+		Issue: &protocol.RunContextIssue{ReviewRoundID: round.String(), ReviewRoundIDs: []string{round.String()}, SpecSHA: claimedIssueSpecSHA(bundle.Issue), Identifier: "BAT-7", Title: "Title", StatusKey: "todo", Priority: "urgent"},
 		Project: &protocol.RunContextProject{ID: projectID, Name: "Project", Resources: []protocol.RunContextProjectResource{
 			{ID: repoID, Kind: "repository", Label: "Source"}, {ID: localID, Kind: "local_directory", Label: "Local", Mode: "worktree"},
 		}},

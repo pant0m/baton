@@ -1,9 +1,17 @@
 -- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
-) VALUES (
-    @workspace_id, @user_id, @issue_id, @kind, @title, @body, @actor_type, @actor_id, @details, @created_at
 )
+SELECT @workspace_id, @user_id, sqlc.narg(issue_id)::uuid, @kind, @title, @body, @actor_type, sqlc.narg(actor_id)::uuid, @details, @created_at
+WHERE (sqlc.narg(issue_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_visible_issues v
+    WHERE v.workspace_id = @workspace_id AND v.issue_id = sqlc.narg(issue_id) AND v.user_id = @user_id
+))
+AND (@kind::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issue_reviews r
+    WHERE r.workspace_id = @workspace_id AND r.issue_id = sqlc.narg(issue_id)
+        AND r.reviewer_id = @user_id AND r.id::text = @details::jsonb->>'review_id'
+))
 RETURNING *;
 
 -- name: ListInboxItems :many
@@ -28,7 +36,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -65,7 +73,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -102,7 +110,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -118,14 +126,14 @@ LIMIT @page_size;
 
 -- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items i
+FROM visible_inbox_items i
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
  AND i.workspace_id = @workspace_id
     AND i.user_id = @user_id
-    AND read_at IS NULL
-    AND archived_at IS NULL
-    AND (snoozed_until IS NULL OR snoozed_until <= @now);
+    AND i.read_at IS NULL
+    AND i.archived_at IS NULL
+    AND (i.snoozed_until IS NULL OR i.snoozed_until <= @now);
 
 -- name: GetInboxItemEnriched :one
 SELECT
@@ -149,7 +157,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -168,7 +176,9 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 
 -- name: MarkInboxItemUnread :execrows
 UPDATE inbox_items
-SET read_at = NULL
+SET read_at = NULL,
+    details = CASE WHEN kind = 'run_completed' OR details->>'passive' = 'true'
+                   THEN details || '{"marked_unread": true}'::jsonb ELSE details END
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 
 -- name: ArchiveInboxItem :execrows
@@ -194,7 +204,15 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 -- name: MarkAllInboxItemsRead :execrows
 UPDATE inbox_items
 SET read_at = @now
-WHERE workspace_id = @workspace_id
+WHERE id IN (
+    SELECT v.id FROM visible_inbox_items v
+    WHERE v.workspace_id = @workspace_id AND v.user_id = @user_id
+      AND (v.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (
+          SELECT 1 FROM doc_readers dr
+          WHERE dr.workspace_id=v.workspace_id AND dr.user_id=v.user_id AND dr.doc_id::text=v.details->>'doc_id'
+      ))
+)
+    AND workspace_id = @workspace_id
     AND user_id = @user_id
     AND read_at IS NULL
     AND archived_at IS NULL
@@ -202,3 +220,21 @@ WHERE workspace_id = @workspace_id
 
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
+
+-- name: DeletePassiveDeliveryNotices :exec
+DELETE FROM inbox_items i
+WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @issue_id
+    AND i.read_at IS NULL AND i.archived_at IS NULL AND i.snoozed_until IS NULL AND i.returned_at IS NULL
+    AND NOT (i.details ? 'marked_unread')
+    AND ((i.kind = 'comment_mention' AND i.details->>'passive' = 'true'
+          AND i.details->>'comment_id' = sqlc.narg(comment_id)::uuid::text)
+         OR (i.kind = 'run_completed' AND i.details->>'run_id' = sqlc.narg(source_run_id)::uuid::text));
+
+-- name: HasMatchingReviewRequest :one
+SELECT EXISTS (
+    SELECT 1 FROM inbox_items i JOIN issue_reviews r
+        ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
+    WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @issue_id
+        AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
+        AND (r.source_comment_id = sqlc.narg(comment_id)::uuid OR r.source_run_id = sqlc.narg(source_run_id)::uuid)
+);

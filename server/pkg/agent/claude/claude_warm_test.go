@@ -378,3 +378,87 @@ func TestWarmPoolErrorAndCancelCleanUpWithoutParkingAndEphemeralSkipsPool(t *tes
 		t.Fatalf("cancelled run warmDir survived: %v", err)
 	}
 }
+
+func TestWarmCancelAndTimeoutReapChildren(t *testing.T) {
+	const children = `
+worker() {
+  trap 'echo terminated > "$RECORD_DIR/$1.terminated"; exit 0' TERM
+  touch "$RECORD_DIR/$1.ready"
+  while [ -d "$RECORD_DIR" ]; do sleep 0.05; done
+}
+worker helper </dev/null >/dev/null 2>&1 &
+(worker orphan </dev/null >/dev/null 2>&1 &)
+while [ ! -e "$RECORD_DIR/helper.ready" ] || [ ! -e "$RECORD_DIR/orphan.ready" ]; do sleep 0.01; done
+`
+	adapter := fakeClaude(t, children+multiTurnHelperScript)
+	for _, action := range []string{"cancel", "timeout"} {
+		t.Run(action, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "hold-steer"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			pool := warmpool.New(warmpool.Config{})
+			defer pool.Close()
+			timeout := 10 * time.Second
+			if action == "timeout" {
+				timeout = 2 * time.Second
+			}
+			s, err := adapter.Start(t.Context(), agent.RunOptions{
+				Prompt: "wait", WorkDir: t.TempDir(), Mode: "rpc", WarmPool: pool,
+				EnvVars:  map[string]string{"RECORD_DIR": dir},
+				BatonEnv: agent.BatonRunEnv{RunToken: warmTok1, RunID: action},
+				Timeout:  timeout,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "cancel" {
+				select {
+				case <-s.(agent.SteerableSession).Ready():
+					s.Cancel()
+				case <-time.After(5 * time.Second):
+					s.Cancel()
+					t.Fatal("mock CLI did not start the turn")
+				}
+			}
+			_, _, _, result := collect(s)
+			if action == "cancel" && result.Outcome != "cancelled" ||
+				action == "timeout" && (result.Outcome != "failed" || !strings.Contains(result.FailureMessage, "timed out")) {
+				t.Fatalf("unexpected %s result: %+v", action, result)
+			}
+			if pool.Len() != 0 {
+				t.Fatal("interrupted CLI was parked")
+			}
+			for _, name := range []string{"helper", "orphan"} {
+				if _, err := os.Stat(filepath.Join(dir, name+".terminated")); err != nil {
+					t.Errorf("%s did not receive TERM: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWrappedHelperReusesCLI(t *testing.T) {
+	dir := t.TempDir()
+	// Force a nonzero exit on stdin close so retirement cannot pass by luck.
+	adapter := fakeClaude(t, `sh -c 'sleep 20 </dev/null >/dev/null 2>&1 &'
+`+multiTurnHelperScript+"\nexit 19\n")
+	pool := warmpool.New(warmpool.Config{MaxIdle: 2, IdleTTL: time.Minute})
+	defer pool.Close()
+	opts := agent.RunOptions{WorkDir: t.TempDir(), Prompt: "fixture turn", Mode: "rpc", WarmPool: pool, EnvVars: map[string]string{"RECORD_DIR": dir}, BatonEnv: agent.BatonRunEnv{RunID: "run-1", RunToken: warmTok1, WorkspaceID: "ws-1"}, Timeout: 5 * time.Second}
+	for range 2 {
+		s, err := adapter.Start(t.Context(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, result := collect(s)
+		if result.Outcome != "completed" || result.SessionID != "warm-sess-1" || pool.Len() != 1 {
+			t.Fatalf("warm turn: outcome=%s session=%s idle=%d", result.Outcome, result.SessionID, pool.Len())
+		}
+		opts.SessionID = result.SessionID
+	}
+	pids := strings.Fields(readFile(t, dir, "pids.txt"))
+	if len(pids) != 1 {
+		t.Fatal("expected one warm launch", pids)
+	}
+}

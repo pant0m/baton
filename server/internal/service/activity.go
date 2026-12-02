@@ -168,6 +168,38 @@ func (s *IssueService) Activities(ctx context.Context, wsID uuid.UUID, ref strin
 		if truncated {
 			rows = rows[:issueActivitiesLimit]
 		}
+		for i, row := range rows {
+			if row.Action != "review_returned" {
+				continue
+			}
+			var details map[string]json.RawMessage
+			if err := json.Unmarshal(row.Details, &details); err != nil {
+				return err
+			}
+			if string(details["structured_reason"]) == "true" {
+				continue
+			}
+			var reason string
+			if err := json.Unmarshal(details["reason"], &reason); err != nil || !legacyReviewStart.MatchString(reason) {
+				continue
+			}
+			var reviewID uuid.UUID
+			if err := json.Unmarshal(details["review_id"], &reviewID); err != nil {
+				continue
+			}
+			reason, err = readReviewReason(ctx, q, wsID, reviewID, reason)
+			if err != nil {
+				return err
+			}
+			details["reason"], err = json.Marshal(reason)
+			if err != nil {
+				return err
+			}
+			rows[i].Details, err = json.Marshal(details)
+			if err != nil {
+				return err
+			}
+		}
 		slices.Reverse(rows)
 		return resolveSummonActivities(ctx, q, wsID, issue.ID, rows)
 	})

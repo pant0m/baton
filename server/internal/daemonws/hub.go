@@ -143,6 +143,10 @@ func (h *Hub) Close() {
 	h.disconnectLocked(func(*Connection) bool { return true })
 }
 
+func (h *Hub) NotifyCloseSession(wsID, runtimeID uuid.UUID, sessionID string) {
+	h.notify(wsID, runtimeID, protocol.TypeCloseSession, sessionID)
+}
+
 func (h *Hub) NotifyTaskAvailable(wsID, runtimeID uuid.UUID) {
 	h.notify(wsID, runtimeID, protocol.TypeTaskAvailable, protocol.TaskAvailablePayload{WorkspaceID: wsID, RuntimeID: runtimeID})
 }

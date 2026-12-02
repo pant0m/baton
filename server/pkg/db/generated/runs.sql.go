@@ -1100,6 +1100,33 @@ func (q *Queries) HasActiveOrQueuedSquadSynthesisRun(ctx context.Context, arg Ha
 	return exists, err
 }
 
+const hasChildFailureTakeover = `-- name: HasChildFailureTakeover :one
+SELECT EXISTS (
+    SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
+        AND failed.id::text = wake.trigger_context->>'run_id'
+    WHERE wake.workspace_id = $1 AND wake.issue_id = $2
+        AND wake.status <> 'cancelled' AND wake.trigger_kind IN ('squad_escalation','retry','failover')
+        AND failed.issue_id = $3 AND NOT EXISTS (
+            SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
+                AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
+                AND recovery.finished_at > failed.finished_at
+        )
+)
+`
+
+type HasChildFailureTakeoverParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RootID      pgtype.UUID `json:"root_id"`
+	ChildID     pgtype.UUID `json:"child_id"`
+}
+
+func (q *Queries) HasChildFailureTakeover(ctx context.Context, arg HasChildFailureTakeoverParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasChildFailureTakeover, arg.WorkspaceID, arg.RootID, arg.ChildID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasEarlierQueuedChatRun = `-- name: HasEarlierQueuedChatRun :one
 SELECT EXISTS (
     SELECT 1 FROM runs r JOIN runs earlier ON earlier.workspace_id = r.workspace_id AND earlier.chat_id = r.chat_id
@@ -1218,11 +1245,76 @@ func (q *Queries) IsSquadParallelDescendant(ctx context.Context, arg IsSquadPara
 	return exists, err
 }
 
+const latestTaskDeliveries = `-- name: LatestTaskDeliveries :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
+ (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,
+ COALESCE((SELECT d.head_sha FROM run_diffs d WHERE d.workspace_id=r.workspace_id AND d.run_id=r.id
+ AND d.head_sha <> '' ORDER BY d.cumulative LIMIT 1),'')::text AS head_sha,
+ EXISTS (SELECT 1 FROM runs later WHERE later.workspace_id=r.workspace_id AND later.issue_id=r.issue_id
+ AND later.status<>'completed' AND later.trigger_kind<>'squad_parallel'
+ AND COALESCE(later.finished_at,later.updated_at)>=r.finished_at
+ AND (later.branch_name=r.branch_name AND later.branch_name<>'' OR
+ later.context_receipt->'daemon_ack'->>'worktree_branch'=r.branch_name OR
+ (r.branch_name='' AND COALESCE(later.context_receipt->'daemon_ack'->>'worktree_branch','')<>'') OR
+ (later.claimed_at IS NOT NULL AND later.context_receipt->'daemon_ack'->>'worktree_branch' IS NULL))) AS uncertain
+FROM runs r WHERE r.workspace_id = $1 AND r.issue_id = ANY($2::uuid[]) AND r.status='completed'
+AND r.trigger_kind<>'squad_parallel'
+AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
+ORDER BY r.issue_id,r.finished_at DESC,r.id DESC
+`
+
+type LatestTaskDeliveriesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type LatestTaskDeliveriesRow struct {
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ID            uuid.UUID          `json:"id"`
+	FinishedAt    pgtype.Timestamptz `json:"finished_at"`
+	BranchName    string             `json:"branch_name"`
+	EmptyDelivery bool               `json:"empty_delivery"`
+	HeadSha       string             `json:"head_sha"`
+	Uncertain     bool               `json:"uncertain"`
+}
+
+func (q *Queries) LatestTaskDeliveries(ctx context.Context, arg LatestTaskDeliveriesParams) ([]LatestTaskDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, latestTaskDeliveries, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LatestTaskDeliveriesRow{}
+	for rows.Next() {
+		var i LatestTaskDeliveriesRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.ID,
+			&i.FinishedAt,
+			&i.BranchName,
+			&i.EmptyDelivery,
+			&i.HeadSha,
+			&i.Uncertain,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= $4::timestamptz OR NOT EXISTS (
+            SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
+                AND prior.id = r.retry_of_run_id AND prior.failure_message = $5::text
+        ))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
@@ -1257,12 +1349,15 @@ WITH eligible AS NOT MATERIALIZED (
                 AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
         )
 )
-SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20
+SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20 OFFSET $3::int
 `
 
 type ListClaimCandidatesParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	WorkspaceID      uuid.UUID   `json:"workspace_id"`
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	PageOffset       int32       `json:"page_offset"`
+	RetryCutoff      time.Time   `json:"retry_cutoff"`
+	RateLimitMessage string      `json:"rate_limit_message"`
 }
 
 type ListClaimCandidatesRow struct {
@@ -1271,7 +1366,13 @@ type ListClaimCandidatesRow struct {
 }
 
 func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidatesParams) ([]ListClaimCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listClaimCandidates, arg.WorkspaceID, arg.RuntimeID)
+	rows, err := q.db.Query(ctx, listClaimCandidates,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+		arg.PageOffset,
+		arg.RetryCutoff,
+		arg.RateLimitMessage,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1725,6 +1826,148 @@ func (q *Queries) ListSupersededRunCandidates(ctx context.Context, arg ListSuper
 	return items, nil
 }
 
+const listSynthesisChildren = `-- name: ListSynthesisChildren :many
+WITH parent AS (
+    SELECT i.workspace_id, i.id, a.id AS agent_id, a.runtime_id, sq.id AS squad_id, w.issue_prefix,
+        COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
+        COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
+    FROM issues i JOIN workspaces w ON w.id=i.workspace_id
+    JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+    LEFT JOIN squads sq ON sq.workspace_id=i.workspace_id AND i.assignee_type='squad' AND sq.id=i.assignee_id AND sq.archived_at IS NULL
+    JOIN agents a ON a.workspace_id=i.workspace_id AND a.archived_at IS NULL
+        AND a.id=CASE WHEN i.assignee_type='agent' THEN i.assignee_id ELSE sq.leader_agent_id END
+    LEFT JOIN LATERAL (
+        SELECT r.context_receipt FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id
+            AND r.status='completed' AND r.context_receipt ? 'synthesis_sequence'
+        ORDER BY (r.context_receipt->>'synthesis_sequence')::bigint DESC LIMIT 1
+    ) last_synthesis ON true
+    WHERE i.workspace_id = $2 AND i.id = $3 AND st.category NOT IN ('closed','done')
+)
+SELECT c.id,c.number,c.title,c.status_key,st.category,p.agent_id,p.runtime_id,p.squad_id,p.issue_prefix,p.sequence::bigint AS sequence,
+    delivery.ids::text[] AS deliveries,
+    bool_or(NOT p.consumed @> to_jsonb(delivery.ids)) OVER ()::boolean AS owed,
+    bool_and(st.category IN ('closed','done')) OVER ()::boolean AS finished,
+    COALESCE(pending.ids,ARRAY[]::uuid[])::uuid[] AS outstanding,
+    COALESCE(pending.can_start,false)::boolean AS hold
+FROM parent p JOIN issues c ON c.workspace_id=p.workspace_id AND c.parent_id=p.id
+JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
+CROSS JOIN LATERAL (
+    SELECT ARRAY(SELECT r.id::text FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'
+        UNION ALL SELECT c.id::text || '/' || COALESCE((SELECT max(act.id) FROM issue_activities act
+            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category='done') AS ids
+) delivery
+LEFT JOIN LATERAL (
+    SELECT array_agg(r.id ORDER BY r.created_at,r.id) AS ids,
+        bool_or(r.status IN ('claimed','running') OR rt.last_heartbeat_at >= $1) AS can_start
+    FROM runs r
+    LEFT JOIN agents worker ON worker.workspace_id=r.workspace_id AND worker.id=r.agent_id
+    LEFT JOIN runtimes rt ON rt.workspace_id=r.workspace_id AND rt.id=CASE WHEN r.route_index>0 THEN r.runtime_id ELSE worker.runtime_id END
+    WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND (r.status IN ('claimed','running') OR (
+        r.status='queued' AND worker.id IS NOT NULL AND worker.archived_at IS NULL
+        AND r.trigger_kind <> 'children_completed' AND NOT r.trigger_context ? 'joined_children'
+        AND (r.trigger_kind <> 'peer_ask' OR EXISTS (SELECT 1 FROM peer_asks ask WHERE ask.workspace_id=r.workspace_id AND ask.target_run_id=r.id AND ask.status='pending'))
+        AND (r.squad_id IS NULL OR EXISTS (
+            SELECT 1 FROM squads team JOIN agents leader ON leader.workspace_id=team.workspace_id AND leader.id=team.leader_agent_id AND leader.archived_at IS NULL
+            WHERE team.workspace_id=r.workspace_id AND team.id=r.squad_id AND team.archived_at IS NULL AND (team.leader_agent_id=r.agent_id OR (
+                NOT (r.trigger_kind IN ('squad_escalation','retry','failover') AND COALESCE(r.trigger_context->>'identifier','') <> ''
+                    AND COALESCE(r.trigger_context->>'run_id','') NOT IN ('','00000000-0000-0000-0000-000000000000'))
+                AND EXISTS (SELECT 1 FROM squad_members member WHERE member.workspace_id=r.workspace_id
+                    AND member.squad_id=team.id AND member.member_type='agent' AND member.member_id=r.agent_id)))))
+    ))
+) pending ON true
+ORDER BY c.number,c.id
+`
+
+type ListSynthesisChildrenParams struct {
+	OnlineSince time.Time `json:"online_since"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ParentID    uuid.UUID `json:"parent_id"`
+}
+
+type ListSynthesisChildrenRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Number      int32       `json:"number"`
+	Title       string      `json:"title"`
+	StatusKey   string      `json:"status_key"`
+	Category    string      `json:"category"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+	IssuePrefix string      `json:"issue_prefix"`
+	Sequence    int64       `json:"sequence"`
+	Deliveries  []string    `json:"deliveries"`
+	Owed        bool        `json:"owed"`
+	Finished    bool        `json:"finished"`
+	Outstanding []uuid.UUID `json:"outstanding"`
+	Hold        bool        `json:"hold"`
+}
+
+func (q *Queries) ListSynthesisChildren(ctx context.Context, arg ListSynthesisChildrenParams) ([]ListSynthesisChildrenRow, error) {
+	rows, err := q.db.Query(ctx, listSynthesisChildren, arg.OnlineSince, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSynthesisChildrenRow{}
+	for rows.Next() {
+		var i ListSynthesisChildrenRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.StatusKey,
+			&i.Category,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.SquadID,
+			&i.IssuePrefix,
+			&i.Sequence,
+			&i.Deliveries,
+			&i.Owed,
+			&i.Finished,
+			&i.Outstanding,
+			&i.Hold,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSynthesisParents = `-- name: ListSynthesisParents :many
+SELECT i.id FROM issues i WHERE i.workspace_id = $1 AND ($2::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = $2))
+    AND EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id)
+`
+
+type ListSynthesisParentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	SquadID     pgtype.UUID `json:"squad_id"`
+}
+
+func (q *Queries) ListSynthesisParents(ctx context.Context, arg ListSynthesisParentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSynthesisParents, arg.WorkspaceID, arg.SquadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnfinishedChatRuns = `-- name: ListUnfinishedChatRuns :many
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop FROM runs WHERE workspace_id = $1 AND chat_id = $2
     AND status IN ('queued', 'claimed', 'running')
@@ -1875,6 +2118,50 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 			&i.ContinuationFreshSession,
 			&i.ContinuationHop,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWarmSessionsToClose = `-- name: ListWarmSessionsToClose :many
+SELECT s.runtime_id,s.session_id FROM agent_issue_sessions s
+JOIN issues i ON i.workspace_id=s.workspace_id AND i.id=s.issue_id
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE s.workspace_id = $1 AND (s.agent_id=$2::uuid OR
+ (s.issue_id=$3::uuid AND (st.category IN ('done','closed') OR EXISTS (
+ SELECT 1 FROM issue_activities a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id
+ AND (a.action='assignee_changed' OR (a.action='status_changed' AND a.details ? 'handoff')) AND a.created_at >= s.updated_at))))
+UNION
+SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
+WHERE c.workspace_id = $1 AND c.agent_id=$2::uuid
+`
+
+type ListWarmSessionsToCloseParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListWarmSessionsToCloseRow struct {
+	RuntimeID uuid.UUID `json:"runtime_id"`
+	SessionID string    `json:"session_id"`
+}
+
+func (q *Queries) ListWarmSessionsToClose(ctx context.Context, arg ListWarmSessionsToCloseParams) ([]ListWarmSessionsToCloseRow, error) {
+	rows, err := q.db.Query(ctx, listWarmSessionsToClose, arg.WorkspaceID, arg.AgentID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWarmSessionsToCloseRow{}
+	for rows.Next() {
+		var i ListWarmSessionsToCloseRow
+		if err := rows.Scan(&i.RuntimeID, &i.SessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2765,6 +3052,81 @@ func (q *Queries) RequeueUndeliveredRun(ctx context.Context, arg RequeueUndelive
 		arg.SquadID,
 		arg.IsGuest,
 		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.TriggerKind,
+		&i.TriggeredByType,
+		&i.TriggeredByID,
+		&i.Status,
+		&i.Attempt,
+		&i.RetryOfRunID,
+		&i.Generation,
+		&i.FailureKind,
+		&i.FailureMessage,
+		&i.SessionID,
+		&i.ClaimedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AckedSeq,
+		&i.ChatID,
+		&i.ChatTurnSeq,
+		&i.SquadID,
+		&i.IsGuest,
+		&i.WorkflowStep,
+		&i.TriggerContext,
+		&i.RunMode,
+		&i.Steerable,
+		&i.BranchName,
+		&i.LeftoverRef,
+		&i.ContextReceipt,
+		&i.FirstDeliveryAt,
+		&i.DeliveryTrackingEnabled,
+		&i.DirectoryWaitBlockerID,
+		&i.PrUrl,
+		&i.VerificationResults,
+		&i.RouteIndex,
+		&i.RoutedFromRunID,
+		&i.RouteReason,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
+		&i.ContextSeq,
+		&i.ContinuationSummary,
+		&i.ContinuationFreshSession,
+		&i.ContinuationHop,
+	)
+	return i, err
+}
+
+const retargetQueuedTakeover = `-- name: RetargetQueuedTakeover :one
+UPDATE runs SET agent_id = $1, runtime_id = (SELECT a.runtime_id FROM agents a
+    WHERE a.workspace_id = $2 AND a.id = $1), route_index = 0,
+    effective_model = '', effective_thinking_level = '', updated_at = $3
+WHERE runs.workspace_id = $2 AND runs.id = $4 AND runs.status = 'queued'
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop
+`
+
+type RetargetQueuedTakeoverParams struct {
+	AgentID     uuid.UUID `json:"agent_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) RetargetQueuedTakeover(ctx context.Context, arg RetargetQueuedTakeoverParams) (Run, error) {
+	row := q.db.QueryRow(ctx, retargetQueuedTakeover,
+		arg.AgentID,
+		arg.WorkspaceID,
+		arg.UpdatedAt,
 		arg.ID,
 	)
 	var i Run

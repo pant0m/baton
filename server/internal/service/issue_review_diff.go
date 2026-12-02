@@ -1,9 +1,12 @@
 package service
 
 import (
+	"baton/server/pkg/protocol"
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -88,6 +91,10 @@ func resolveReviewDiffSnapshot(ctx context.Context, q *db.Queries, wsID, issueID
 }
 
 func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef string, reviewID uuid.UUID) (ReviewDiffResponse, error) {
+	return s.ReviewDiff(ctx, wsID, issueRef, reviewID, false)
+}
+
+func (s *IssueService) ReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef string, reviewID uuid.UUID, commentsOnly bool) (ReviewDiffResponse, error) {
 	out := ReviewDiffResponse{
 		ReviewID:     reviewID,
 		LineComments: []ReviewLineCommentView{},
@@ -107,16 +114,18 @@ func (s *IssueService) GetReviewDiff(ctx context.Context, wsID uuid.UUID, issueR
 			return issueLookupError("read review round", err)
 		}
 
-		diffRow, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, issue.ID, round)
-		if err != nil {
-			return err
-		}
-		out.RunID = resolvedRunID
-		if diffRow != nil {
-			view := decodeRunDiffView(*diffRow)
-			out.Diff = &view
-		}
+		if !commentsOnly {
+			diffRow, resolvedRunID, err := resolveReviewDiffSnapshot(ctx, q, wsID, issue.ID, round)
+			if err != nil {
+				return err
+			}
+			out.RunID = resolvedRunID
+			if diffRow != nil {
+				view := decodeRunDiffView(*diffRow)
+				out.Diff = &view
+			}
 
+		}
 		rows, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
 		if err != nil {
 			return fmt.Errorf("list review line comments: %w", err)
@@ -281,8 +290,12 @@ func (s *IssueService) DeleteReviewLineComment(ctx context.Context, wsID uuid.UU
 		if err != nil {
 			return issueLookupError("lock issue for deleting review line comment", err)
 		}
-		if _, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: locked.ID, ID: reviewID}); err != nil {
+		round, err := q.GetIssueReview(ctx, db.GetIssueReviewParams{WorkspaceID: wsID, IssueID: locked.ID, ID: reviewID})
+		if err != nil {
 			return issueLookupError("read review round", err)
+		}
+		if round.State != "pending" {
+			return ErrReviewConflict
 		}
 		comment, err := q.GetReviewLineComment(ctx, db.GetReviewLineCommentParams{
 			WorkspaceID: wsID,
@@ -321,12 +334,163 @@ func (s *IssueService) DeleteReviewLineComment(ctx context.Context, wsID uuid.UU
 	return nil
 }
 
+const legacyReviewHeading = "### Inline Code Review Comments\n"
+
+var legacyReviewStart = regexp.MustCompile("(?:^|\\n\\n)### Inline Code Review Comments\\n- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")
+
+// Stored human reasons were always trimmed. A leading newline makes the
+// structured format distinguishable even when the author quotes this marker.
+const structuredReturnPrefix = "\n<!-- baton:structured-return -->\n"
+
+var legacyEntryStart = regexp.MustCompile("(?m)^- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")
+
+func normalizeReviewReason(reason string, comments []db.ReviewLineComment) string {
+	if authored, ok := strings.CutPrefix(reason, structuredReturnPrefix); ok {
+		return authored
+	}
+	if len(comments) == 0 {
+		return reason
+	}
+	matches := legacyReviewStart.FindAllStringIndex(reason, -1)
+	if len(matches) == 0 {
+		return reason
+	}
+	match := matches[len(matches)-1]
+	headingStart := match[0] + strings.Index(reason[match[0]:match[1]], legacyReviewHeading)
+	section := reason[headingStart:]
+	if formatLegacyReviewLineComments(comments) == section {
+		return reason[:match[0]]
+	}
+	entries := section[len(legacyReviewHeading):]
+	starts := legacyEntryStart.FindAllStringIndex(entries, -1)
+	copies := make(map[string]int, len(comments))
+	for _, c := range comments {
+		entry := strings.TrimPrefix(formatReviewLineCommentsMarkdown([]db.ReviewLineComment{c}), legacyReviewHeading)
+		copies[entry]++
+	}
+	var remaining []string
+	for i, start := range starts {
+		end := len(entries)
+		if i+1 < len(starts) {
+			end = starts[i+1][0] - 1
+		}
+		entry := entries[start[0]:end]
+		if copies[entry] > 0 {
+			copies[entry]--
+			continue
+		}
+		if i == len(starts)-1 && len(section) >= legacyReviewSectionLimit-utf8.UTFMax+1 && len(section) <= legacyReviewSectionLimit {
+			matches := 0
+			for full, count := range copies {
+				if count == 0 || !strings.HasPrefix(full, entry) {
+					continue
+				}
+				clipped, cut := truncateUTF8Bytes(section[:len(section)-len(entry)]+full, legacyReviewSectionLimit)
+				if cut && clipped == section {
+					matches += count
+				}
+			}
+			if matches == 1 {
+				continue
+			}
+		}
+		remaining = append(remaining, entry)
+	}
+	if len(remaining) == len(starts) {
+		return reason
+	}
+	if len(remaining) == 0 {
+		return reason[:match[0]]
+	}
+	return reason[:headingStart] + legacyReviewHeading + strings.Join(remaining, "\n")
+}
+
+func readReviewReason(ctx context.Context, q *db.Queries, ws, id uuid.UUID, reason string) (string, error) {
+	if authored, ok := strings.CutPrefix(reason, structuredReturnPrefix); ok {
+		return authored, nil
+	}
+	if !legacyReviewStart.MatchString(reason) {
+		return reason, nil
+	}
+	comments, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: ws, ReviewID: id})
+	if err != nil {
+		return "", err
+	}
+	return normalizeReviewReason(reason, comments), nil
+}
+
+func composeReviewFeedback(reason string, comments []db.ReviewLineComment) string {
+	reason = strings.TrimSpace(normalizeReviewReason(reason, comments))
+	section := formatReviewLineCommentsMarkdown(comments)
+	if section == "" {
+		return reason
+	}
+	if reason == "" {
+		return section
+	}
+	return reason + "\n\n" + section
+}
+
+func reviewLineCommentsByRound(ctx context.Context, q *db.Queries, ws uuid.UUID, ids []uuid.UUID) (map[uuid.UUID][]db.ReviewLineComment, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListReviewLineCommentsForRounds(ctx, db.ListReviewLineCommentsForRoundsParams{WorkspaceID: ws, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	groups := make(map[uuid.UUID][]db.ReviewLineComment)
+	for _, c := range rows {
+		groups[c.ReviewID] = append(groups[c.ReviewID], c)
+	}
+	return groups, nil
+}
+
+func loadReturnedReviewFeedback(ctx context.Context, q *db.Queries, run db.Run, covered string, issue *protocol.IssueSnapshot) error {
+	squad := run.SquadID
+	if run.IsGuest {
+		squad.Valid = false
+	}
+	rounds, err := q.ListReturnedReviewsForAgent(ctx, db.ListReturnedReviewsForAgentParams{WorkspaceID: run.WorkspaceID, IssueID: issue.ID, AgentID: run.AgentID, SquadID: squad})
+	if err != nil {
+		return err
+	}
+	ids := make([]uuid.UUID, 0, len(rounds))
+	for _, r := range rounds {
+		ids = append(ids, r.ID)
+	}
+	comments, err := reviewLineCommentsByRound(ctx, q, run.WorkspaceID, ids)
+	if err != nil {
+		return err
+	}
+	known := strings.Split(covered, ",")
+	var full, delta []string
+	for _, r := range rounds {
+		feedback := composeReviewFeedback(r.DecisionReason, comments[r.ID])
+		if len(rounds) > 1 {
+			feedback = fmt.Sprintf("Round %d\n%s", r.RoundNo, feedback)
+		}
+		full = append(full, feedback)
+		if !slices.Contains(known, r.ID.String()) {
+			delta = append(delta, feedback)
+		}
+		issue.ReviewRoundIDs = append(issue.ReviewRoundIDs, r.ID.String())
+		issue.ReviewRoundID = r.ID
+	}
+	issue.ReviewFeedback = strings.Join(full, "\n\n")
+	issue.ReviewFeedbackSynced = len(full) > 0 && len(delta) == 0
+	if len(delta) > 0 && len(delta) < len(full) {
+		issue.ReviewFeedbackDelta = strings.Join(delta, "\n\n")
+	}
+	return nil
+}
+
 func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {
 	if len(comments) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("### Inline Code Review Comments\n")
+	b.WriteString(legacyReviewHeading)
 	for _, c := range comments {
 		loc := fmt.Sprintf("[%s:L%d]", c.FilePath, c.LineNumber)
 		if c.EndLineNumber.Valid && c.EndLineNumber.Int32 > c.LineNumber {
@@ -340,9 +504,12 @@ func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {
 			fmt.Fprintf(&b, "  > `%s`\n", strings.ReplaceAll(snippet, "\n", " "))
 		}
 	}
-	out := strings.TrimSpace(b.String())
-	if len(out) > 24<<10 {
-		out, _ = truncateUTF8Bytes(out, 24<<10)
-	}
-	return out
+	return strings.TrimSpace(b.String())
+}
+
+const legacyReviewSectionLimit = 24 << 10
+
+func formatLegacyReviewLineComments(comments []db.ReviewLineComment) string {
+	section, _ := truncateUTF8Bytes(formatReviewLineCommentsMarkdown(comments), legacyReviewSectionLimit)
+	return section
 }

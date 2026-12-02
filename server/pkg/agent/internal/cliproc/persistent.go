@@ -3,7 +3,6 @@ package cliproc
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 // PersistentSpec configures a long-lived CLI process that stays open across
 // multiple turns for warm session reuse.
 type PersistentSpec struct {
+	Context         context.Context
 	Name            string
 	Binary          string
 	Args            []string
@@ -30,6 +30,7 @@ type PersistentSpec struct {
 // PersistentProcess manages a child CLI process group whose stdin stays open
 // across turns. Only cliproc spawns OS processes and signals process groups.
 type PersistentProcess struct {
+	owner   *processOwner
 	name    string
 	pid     int
 	stdin   *StdinPipe
@@ -39,10 +40,12 @@ type PersistentProcess struct {
 	exited     chan struct{}
 	done       chan struct{}
 
-	closeOnce   sync.Once
-	closed      atomic.Bool
-	stdinBroken atomic.Bool
-	waitErr     error
+	retryContainerStop func()
+	containerMu        sync.Mutex
+	closeOnce          sync.Once
+	closed             atomic.Bool
+	stdinBroken        atomic.Bool
+	waitErr            error
 
 	handlerMu sync.Mutex
 	onLine    func([]byte)
@@ -91,7 +94,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	execArgs := spec.Args
 	execEnv := spec.Env
 	if spec.Container != nil {
-		envFilePath, envErr := writeContainerEnvFile(spec.Env)
+		envFilePath, envErr := writeContainerEnvFile(spec.Context, spec.Env)
 		if envErr != nil {
 			stdin.Close()
 			procCancel()
@@ -99,8 +102,9 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 			return nil, errors.New(redactor.RedactString(envErr.Error()))
 		}
 		prevCleanup := cleanup
+		p.retryContainerStop = func() { cleanupContainerRun(execBin, envFilePath) }
 		p.cleanup = func() {
-			_ = os.Remove(envFilePath)
+			p.retryContainerStop()
 			prevCleanup()
 		}
 		execBin, execArgs = buildContainerInvocation(Spec{
@@ -129,7 +133,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	cmd.Stdout = stdout
 	cmd.Stderr = p.stderr
 	cmd.WaitDelay = 4 * time.Second
-	configureProcess(cmd)
+	p.owner = configureLaunch(spec.Context, cmd)
 
 	err = cmd.Start()
 	_ = stdin.Reader().Close()
@@ -141,19 +145,13 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	}
 	p.pid = cmd.Process.Pid
 
-	terminated := make(chan struct{})
-	go func() {
-		defer close(terminated)
-		watchProcess(procCtx, cmd, p.exited)
-	}()
 	go func() {
 		defer close(p.done)
 		defer procCancel()
 
-		p.waitErr = cmd.Wait()
+		p.waitErr, _ = p.owner.wait(procCtx)
 		stdout.flush()
 		close(p.exited)
-		<-terminated
 	}()
 
 	return p, nil
@@ -195,6 +193,7 @@ func (p *PersistentProcess) SetTurnHandlers(onLine func([]byte), onBroken func()
 	p.onLine = onLine
 	p.onBroken = onBroken
 	p.handlerMu.Unlock()
+
 }
 
 // ResetStderr clears accumulated stderr diagnostics at the start of a new turn.
@@ -217,13 +216,20 @@ func (p *PersistentProcess) Stderr(redactor *agent.Redactor) string {
 // Close terminates the process group, waits for all I/O to drain, and runs cleanup.
 // It is safe to call more than once.
 func (p *PersistentProcess) Close() error {
+	first := false
 	p.closeOnce.Do(func() {
+		first = true
 		p.closed.Store(true)
 		p.stdin.Close()
 		p.procCancel()
 		<-p.done
 		p.cleanup()
 	})
+	if !first && p.retryContainerStop != nil {
+		p.containerMu.Lock()
+		p.retryContainerStop()
+		p.containerMu.Unlock()
+	}
 	return nil
 }
 

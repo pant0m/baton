@@ -205,3 +205,50 @@ func (q *Queries) ListReviewLineComments(ctx context.Context, arg ListReviewLine
 	}
 	return items, nil
 }
+
+const listReviewLineCommentsForRounds = `-- name: ListReviewLineCommentsForRounds :many
+SELECT id, workspace_id, issue_id, review_id, run_id, file_path, line_side, line_number, end_line_number, code_snippet, body, author_type, author_id, resolved_at, created_at FROM review_line_comments
+WHERE workspace_id = $1 AND review_id = ANY($2::uuid[])
+ORDER BY review_id, file_path, line_number, created_at, id
+`
+
+type ListReviewLineCommentsForRoundsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) ListReviewLineCommentsForRounds(ctx context.Context, arg ListReviewLineCommentsForRoundsParams) ([]ReviewLineComment, error) {
+	rows, err := q.db.Query(ctx, listReviewLineCommentsForRounds, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewLineComment{}
+	for rows.Next() {
+		var i ReviewLineComment
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.ReviewID,
+			&i.RunID,
+			&i.FilePath,
+			&i.LineSide,
+			&i.LineNumber,
+			&i.EndLineNumber,
+			&i.CodeSnippet,
+			&i.Body,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.ResolvedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

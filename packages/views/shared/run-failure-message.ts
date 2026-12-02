@@ -1,0 +1,39 @@
+import { t } from "../i18n";
+
+export function runFailureMessage(message: string) {
+  switch (message) {
+    case "trigger_member_removed": return t("runTriggerMemberRemoved");
+    case "run failed (transient error)": return t("runFailedTransient");
+    case "run failed (permanent error)": return t("runFailedPermanent");
+    case "run failed (runtime heartbeat expired)": return t("runFailedHeartbeat");
+    case "run failed (runtime generation replaced)": return t("runFailedGenerationReplaced");
+    case "run failed (runtime does not support local worktree mode)": return t("runFailedWorktreeUnsupported");
+    case "run failed (runtime does not support docker worktree sandbox)": return t("runFailedDockerWorktreeUnsupported");
+    case "run failed (local directory is not a git repository)": return t("runFailedWorktreeNotGitRepo");
+    case "run failed (git repository has no commits)": return t("runFailedWorktreeNoCommits");
+    case "run failed (untracked files exceed worktree replay limit)": return t("runFailedWorktreeUntrackedLimit");
+    case "run failed (could not replay uncommitted local changes)": return t("runFailedWorktreeReplayFailed");
+    case "run failed (the task branch is checked out elsewhere; switch that checkout to another branch and retry)": return t("runFailedTaskBranchCheckedOut");
+    case "run failed (unresolved merge conflicts remain; worktree preserved on disk)": return t("runFailedWorktreeUnresolvedConflict");
+    case "run failed (worktree could not be finalized; changes preserved on disk)": return t("runFailedWorktreeDeliveryRefused");
+    case "run failed (single-run budget exceeded)": return t("runFailedSingleRunBudget");
+    case "run failed (doom-loop detected: repeated tool calls)": return t("runFailedDoomLoop");
+    case "run failed (Git LFS objects were not uploaded)": return t("runFailedShipLFS");
+    case "run failed (Git delivery did not complete)": return t("runFailedShip");
+    case "run failed (potential secret detected in diff; push blocked)": return t("runFailedSecretDetected");
+    case "run failed (upstream request rate or concurrency limit reached)": return t("runFailedRateLimited");
+    case "run failed (CLI authentication failed or expired)": return t("runFailedAuth");
+    case "run failed (upstream model quota or billing limit reached)": return t("runFailedQuota");
+    case "run failed (local directory is outside the daemon browse root, unavailable, or changed)": return t("runFailedInvalidPath");
+    case "run failed (local directory belongs to another machine)": return t("runFailedMachineMismatch");
+    case "run failed (repository LFS checkout failed)": return t("runFailedRepositoryLFS");
+    case "run failed (repository access requires a token)": return t("runFailedRepositoryAuth");
+    case "run failed (repository URL or ref is not allowed)": return t("runFailedInvalidRepository");
+    case "run failed (existing issue worktree does not match the selected repository)": return t("runFailedIncompatibleWorktree");
+    case "run failed (repository ref does not identify a commit)": return t("runFailedInvalidRef");
+    case "run failed (verification checks failed)": return t("runFailedVerificationChecks");
+    case "run failed (target runtime offline)": return t("runFailedTargetOffline");
+    case "run failed": return t("runEventFailed");
+    default: return message;
+  }
+}

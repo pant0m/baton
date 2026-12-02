@@ -48,6 +48,7 @@ func newHarnessMockServer(t *testing.T, runID uuid.UUID) *harnessMockServer {
 			m.mu.Unlock()
 			respond(t, w, protocol.EventsBatchResponse{Inserted: len(in.Events), AckedSeq: last})
 		case strings.HasSuffix(r.URL.Path, "/usage"),
+			strings.HasSuffix(r.URL.Path, "/diff"),
 			strings.HasSuffix(r.URL.Path, "/session"),
 			strings.HasSuffix(r.URL.Path, "/directory-wait"):
 			w.WriteHeader(http.StatusNoContent)
@@ -153,7 +154,7 @@ func TestPreCompleteVerificationRepairLoopEventsAndRedaction(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(opts.WorkDir, "status.txt"), []byte("fixed\n"), 0600); err != nil {
 					return nil, err
 				}
-				return newCompletedSession("sess-initial-1", "fixed verification failure"), nil
+				return newCompletedSession("sess-repair-only", "fixed verification failure"), nil
 			},
 		},
 	}
@@ -205,6 +206,9 @@ func TestPreCompleteVerificationRepairLoopEventsAndRedaction(t *testing.T) {
 	fin := receive(t, mockSrv.finishedCh)
 	if fin.Outcome != "completed" {
 		t.Fatalf("FinishRunRequest = %+v, want completed after repair", fin)
+	}
+	if fin.SessionID != "sess-initial-1" {
+		t.Errorf("continuation session = %q", fin.SessionID)
 	}
 	if startCount.Load() != 2 {
 		t.Fatalf("adapter.Start calls = %d, want 2 (1 main + 1 repair)", startCount.Load())
@@ -473,7 +477,7 @@ workdir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rm|-i|--init) shift ;;
-    --security-opt|--cap-drop|--network|--env-file|-w|-v)
+    --security-opt|--cap-drop|--network|--env-file|--cidfile|-w|-v)
       if [ "$1" = "--env-file" ]; then envfile="$2"; fi
       if [ "$1" = "-w" ]; then workdir="$2"; fi
       shift 2

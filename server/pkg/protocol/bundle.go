@@ -8,7 +8,8 @@ import (
 )
 
 type RuntimeCapabilities struct {
-	LocalWorktree bool `json:"local_worktree,omitempty"`
+	ProvisionalSynthesis bool `json:"provisional_synthesis,omitempty"`
+	LocalWorktree        bool `json:"local_worktree,omitempty"`
 	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
 	MidRunInput   bool `json:"mid_run_input,omitempty"`
 	DockerSandbox bool `json:"docker_sandbox,omitempty"`
@@ -62,9 +63,21 @@ const MaxClaimBundleBytes = 64 << 20
 const BranchModelTask = "task"
 
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
-type RelatedIssue struct {
-	ID         uuid.UUID `json:"id"`
+type ChildFailure struct {
 	Identifier string    `json:"identifier"`
+	RunID      uuid.UUID `json:"run_id"`
+	Reason     string    `json:"reason"`
+}
+
+type RelatedIssue struct {
+	DeliveredAt     time.Time `json:"delivered_at,omitzero"`
+	DeliveryRunID   uuid.UUID `json:"delivery_run_id,omitzero"`
+	HeadSHA         string    `json:"head_sha,omitempty"`
+	DeliveredBranch string    `json:"delivered_branch,omitempty"`
+	EmptyDelivery   bool      `json:"empty_delivery,omitempty"`
+	Uncertain       bool      `json:"uncertain,omitempty"`
+	ID              uuid.UUID `json:"id"`
+	Identifier      string    `json:"identifier"`
 }
 
 type TaskRelationships struct {
@@ -76,6 +89,8 @@ type TaskRelationships struct {
 }
 
 type RunExecutionBundle struct {
+	SynthesisSequence      int64                  `json:"-"`
+	ChildDeliveries        []string               `json:"-"`
 	TaskRelationships      *TaskRelationships     `json:"task_relationships,omitempty"`
 	BranchModel            string                 `json:"branch_model,omitempty"`
 	Run                    RunDescriptor          `json:"run"`
@@ -93,6 +108,7 @@ type RunExecutionBundle struct {
 	Inputs                 []RunInputSnapshot     `json:"inputs,omitempty"`
 	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
 	UserAboutMe            string                 `json:"user_about_me,omitempty"`
+	ChildFailure           *ChildFailure          `json:"child_failure,omitempty"`
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
 	Verification           *VerificationPolicy    `json:"verification,omitempty"`
 	AddCoAuthoredBy        bool                   `json:"add_co_authored_by,omitempty"`
@@ -131,11 +147,12 @@ type PluginBundle struct {
 }
 
 type JoinedChildSnapshot struct {
-	ID         uuid.UUID `json:"id"`
-	Identifier string    `json:"identifier"`
-	Title      string    `json:"title"`
-	StatusKey  string    `json:"status_key"`
-	Category   string    `json:"category"`
+	OutstandingRuns []uuid.UUID `json:"outstanding_runs,omitempty"`
+	ID              uuid.UUID   `json:"id"`
+	Identifier      string      `json:"identifier"`
+	Title           string      `json:"title"`
+	StatusKey       string      `json:"status_key"`
+	Category        string      `json:"category"`
 }
 
 type RunDescriptor struct {
@@ -281,26 +298,30 @@ type PeerExecutionContext struct {
 }
 
 type IssueSnapshot struct {
-	Documents           []ChatContextItem     `json:"documents,omitempty"`
-	DeliveryStatus      string                `json:"delivery_status,omitempty"`
-	DirectAssignee      bool                  `json:"direct_assignee,omitempty"`
-	AcceptanceCriteria  string                `json:"acceptance_criteria,omitempty"`
-	ReviewFeedback      string                `json:"review_feedback,omitempty"`
-	ID                  uuid.UUID             `json:"id"`
-	Identifier          string                `json:"identifier"`
-	Title               string                `json:"title"`
-	Description         string                `json:"description"`
-	StatusKey           string                `json:"status_key"`
-	Priority            string                `json:"priority"`
-	ProjectID           *uuid.UUID            `json:"project_id"`
-	ParentID            *uuid.UUID            `json:"parent_id"`
-	SessionSynced       bool                  `json:"session_synced,omitempty"`
-	DescriptionChanged  bool                  `json:"description_changed,omitempty"`
-	PreviousStatusKey   string                `json:"previous_status_key,omitempty"`
-	DeltaComments       []IssueDeltaComment   `json:"delta_comments,omitempty"`
-	PeerContext         *PeerExecutionContext `json:"peer_context,omitempty"`
-	ContinuationSummary string                `json:"continuation_summary,omitempty"`
-	ContinuationHop     int                   `json:"continuation_hop,omitempty"`
+	Documents            []ChatContextItem     `json:"documents,omitempty"`
+	DeliveryStatus       string                `json:"delivery_status,omitempty"`
+	DirectAssignee       bool                  `json:"direct_assignee,omitempty"`
+	AcceptanceCriteria   string                `json:"acceptance_criteria,omitempty"`
+	ReviewFeedbackSynced bool                  `json:"review_feedback_synced,omitempty"`
+	ReviewRoundIDs       []string              `json:"-"`
+	ReviewFeedbackDelta  string                `json:"review_feedback_delta,omitempty"`
+	ReviewRoundID        uuid.UUID             `json:"-"`
+	ReviewFeedback       string                `json:"review_feedback,omitempty"`
+	ID                   uuid.UUID             `json:"id"`
+	Identifier           string                `json:"identifier"`
+	Title                string                `json:"title"`
+	Description          string                `json:"description"`
+	StatusKey            string                `json:"status_key"`
+	Priority             string                `json:"priority"`
+	ProjectID            *uuid.UUID            `json:"project_id"`
+	ParentID             *uuid.UUID            `json:"parent_id"`
+	SessionSynced        bool                  `json:"session_synced,omitempty"`
+	DescriptionChanged   bool                  `json:"description_changed,omitempty"`
+	PreviousStatusKey    string                `json:"previous_status_key,omitempty"`
+	DeltaComments        []IssueDeltaComment   `json:"delta_comments,omitempty"`
+	PeerContext          *PeerExecutionContext `json:"peer_context,omitempty"`
+	ContinuationSummary  string                `json:"continuation_summary,omitempty"`
+	ContinuationHop      int                   `json:"continuation_hop,omitempty"`
 }
 
 type ProjectSnapshot struct {
@@ -412,22 +433,26 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
-	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
-	RuntimeID       uuid.UUID                 `json:"runtime_id"`
-	Generation      int64                     `json:"generation"`
-	Outcome         string                    `json:"outcome"`                // completed, failed, or cancelled
-	FailureKind     string                    `json:"failure_kind,omitempty"` // transient or permanent
-	FailureCode     string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
-	FailureMessage  string                    `json:"failure_message,omitempty"`
-	SessionID       string                    `json:"session_id,omitempty"`
-	FinalText       string                    `json:"final_text,omitempty"`
-	BranchName      string                    `json:"branch_name,omitempty"`
-	LeftoverRef     string                    `json:"leftover_ref,omitempty"`
-	PRURL           string                    `json:"pr_url,omitempty"`
-	Verification    []VerificationCheckResult `json:"verification,omitempty"`
+	UndeterminedSources []string                  `json:"undetermined_sources,omitempty"`
+	SessionChanged      bool                      `json:"session_changed,omitempty"`
+	PromptAccepted      bool                      `json:"prompt_accepted,omitempty"`
+	UnmergedSources     []string                  `json:"unmerged_sources,omitempty"`
+	RuntimeID           uuid.UUID                 `json:"runtime_id"`
+	Generation          int64                     `json:"generation"`
+	Outcome             string                    `json:"outcome"`                // completed, failed, or cancelled
+	FailureKind         string                    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureCode         string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
+	FailureMessage      string                    `json:"failure_message,omitempty"`
+	SessionID           string                    `json:"session_id,omitempty"`
+	FinalText           string                    `json:"final_text,omitempty"`
+	BranchName          string                    `json:"branch_name,omitempty"`
+	LeftoverRef         string                    `json:"leftover_ref,omitempty"`
+	PRURL               string                    `json:"pr_url,omitempty"`
+	Verification        []VerificationCheckResult `json:"verification,omitempty"`
 }
 
 type FinishRunResponse struct {
+	FinishedAt time.Time  `json:"finished_at,omitzero"`
 	RunID      uuid.UUID  `json:"run_id"`
 	Status     string     `json:"status"`
 	RetryRunID *uuid.UUID `json:"retry_run_id"`
@@ -470,6 +495,7 @@ type UsageReportRequest struct {
 }
 
 type SessionUpdateRequest struct {
+	MainTurn   *bool     `json:"main_turn,omitempty"`
 	RuntimeID  uuid.UUID `json:"runtime_id"`
 	Generation int64     `json:"generation"`
 	SessionID  string    `json:"session_id"`

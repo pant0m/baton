@@ -168,3 +168,46 @@ func TestRunUsageOrderingAndSessionFences(t *testing.T) {
 		t.Fatalf("claimed continuation = %q", next.Run.SessionID)
 	}
 }
+
+func TestReplacementMainSessionStartsUnsynced(t *testing.T) {
+	f := newRunFixture(t)
+	issue := f.createRunIssue(t, "todo")
+	id := f.seedRun(t, issue.ID)
+	f.mustClaim(t, id)
+	ctx := t.Context()
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, id, protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runs.UpdateSession(ctx, f.ws, f.owner, id, protocol.SessionUpdateRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, MainTurn: new(false), SessionID: "repair-only"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.runs.Get(ctx, f.ws, id)
+	if err != nil || row.SessionID != "" {
+		t.Fatalf("focused turn published session: %q, %v", row.SessionID, err)
+	}
+	for _, sid := range []string{"old", "fresh"} {
+		if err := f.runs.UpdateSession(ctx, f.ws, f.owner, id, protocol.SessionUpdateRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, MainTurn: new(true), SessionID: sid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := f.finishRequest("completed", "")
+	req.SessionID, req.PromptAccepted, req.SessionChanged = "fresh", true, true
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, id, req); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: f.ws, IssueID: issue.ID, AgentID: f.agent, RuntimeID: f.claim.RuntimeID})
+	if err != nil || saved.SessionID != "fresh" || saved.SyncedIssueSeq != 0 || saved.SyncedDescriptionSha != "" || saved.SyncedStatusKey != "" {
+		t.Fatalf("replacement session = %+v, %v", saved, err)
+	}
+	var closed []string
+	f.runs.OnCloseSession = func(ws, rt uuid.UUID, sid string) {
+		if ws != f.ws || rt != f.claim.RuntimeID {
+			t.Fatal("incorrect runtime")
+		}
+		closed = append(closed, sid)
+	}
+	f.runs.CloseParkedSessions(service.Event{Type: service.EventAgentChanged, WorkspaceID: f.ws, Value: f.agent})
+	if len(closed) != 1 || closed[0] != "fresh" {
+		t.Fatalf("configuration change closed %v", closed)
+	}
+}

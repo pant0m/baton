@@ -1,5 +1,6 @@
 "use client";
 
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import {
   ApiError, invalidateIssueViews, issueViewSnapshot, sameIssueViewSnapshot, savedIssueViewQueryOptions, savedIssueViewsQueryOptions,
   upsertCachedIssueView, useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
@@ -41,6 +42,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const client = useQueryClient();
+  const publicUrl = usePublicServerUrl();
   const navigation = useNavigation();
   const state = useIssueView(wsId);
   const { activeViews, applyView, setActiveView } = state;
@@ -158,7 +160,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   }
 
   async function copyLink(view: SavedIssueView) {
-    const url = `${window.location.origin}${navigation.pathname}?view=${encodeURIComponent(view.id)}`;
+    const url = `${publicUrl}${navigation.pathname}?view=${encodeURIComponent(view.id)}`;
     if (await copy(url)) {
       setNotice({ tone: "info", text: t(view.shared ? "viewLinkCopied" : "viewLinkCopiedPrivate", { name: view.name }) });
     } else {
@@ -192,7 +194,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       },
     ] : [saveAs("viewSaveAsMine")]),
     ...(active ? [
-      { id: "action:copy", group: current, label: t("viewCopyLink"), onSelect: () => { void copyLink(active); } },
+      { id: "action:copy", group: current, label: t("viewCopyLink"), disabled: !publicUrl, onSelect: () => { void copyLink(active); } },
       ...(active.mine ? [{
         id: "action:delete", group: current, label: t("viewDelete"), onSelect: () => setDialog({ type: "delete", view: active }),
       }] : []),

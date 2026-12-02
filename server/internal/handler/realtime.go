@@ -113,6 +113,7 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 }
 
 type realtimePublisher struct {
+	runs     *service.RunService
 	hub      *realtime.Hub
 	webhooks *service.WebhookService
 	docs     *service.DocService
@@ -141,6 +142,9 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
 		}
 	}()
+	if p.runs != nil {
+		p.runs.CloseParkedSessions(event)
+	}
 	if event.Type == service.EventDocChanged || event.Type == service.EventDocCommentChanged {
 		var docID uuid.UUID
 		switch value := event.Value.(type) {

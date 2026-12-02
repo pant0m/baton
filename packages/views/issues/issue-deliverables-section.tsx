@@ -1,5 +1,6 @@
 "use client";
 
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import {
   DELIVERABLE_KINDS,
   deliverableDownloadUrl,
@@ -56,10 +57,9 @@ const kindLabelMap: Record<DeliverableKind, { label: MessageKey; tone: BadgeTone
 
 type SourceMode = "upload" | "doc" | "url";
 
-function buildPermalinkUrl(apiBase: string, deliverableId: string, version: number): string {
+function buildPermalinkUrl(origin: string, apiBase: string, deliverableId: string, version: number): string {
   const raw = deliverableDownloadUrl(apiBase, deliverableId, version);
   if (/^https?:\/\//iu.test(raw)) return raw;
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
   return `${origin}${raw}`;
 }
 
@@ -388,6 +388,7 @@ export function DeliverableVersionsDialog({
   agents?: readonly Agent[];
   onClose: () => void;
 }) {
+  const publicUrl = usePublicServerUrl();
   const sortedVersions = useMemo<readonly IssueDeliverableVersion[]>(() => {
     if (deliverable.versions.length > 0) {
       return [...deliverable.versions].sort((a, b) => b.version - a.version);
@@ -431,7 +432,7 @@ export function DeliverableVersionsDialog({
               agents,
             );
             const downloadHref = deliverableDownloadUrl(apiBase, deliverable.id, ver.version);
-            const permalink = buildPermalinkUrl(apiBase, deliverable.id, ver.version);
+            const permalink = buildPermalinkUrl(publicUrl, apiBase, deliverable.id, ver.version);
 
             return (
               <li
@@ -494,6 +495,7 @@ export function DeliverableVersionsDialog({
                   <CopyButton
                     variant="ghost"
                     size="sm"
+                    disabled={!publicUrl}
                     value={permalink}
                     copyLabel={t("deliverableCopyPermalink")}
                     copiedLabel={t("deliverablePermalinkCopied")}

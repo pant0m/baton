@@ -8,6 +8,10 @@ SELECT * FROM members
 WHERE workspace_id = $1
   AND user_id = $2;
 
+-- name: GetDeliveryFallbackOwner :one
+SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
+ORDER BY created_at, user_id LIMIT 1;
+
 -- name: ListWorkspaceMembers :many
 SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m

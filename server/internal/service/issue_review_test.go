@@ -1,7 +1,11 @@
 package service_test
 
 import (
+	"baton/server/pkg/protocol"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"baton/server/internal/service"
@@ -544,5 +548,91 @@ func TestReviewRejectsWorkCompletedOutsideTheProjectAndReturnedUnsigned(t *testi
 	}
 	if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"}); !errors.Is(err, service.ErrReviewRequired) {
 		t.Fatalf("returned work skipped the gate: %v", err)
+	}
+}
+
+func TestTwoReturnsBeforeClaim(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, "member")
+	signer := service.WithMemberActor(t.Context(), reviewer)
+	flow := workflowInput("Delivery workflow", "in_progress", "in_review")
+	for i := range flow.Steps {
+		if flow.Steps[i].StatusKey == "in_progress" {
+			flow.Steps[i].Handler = service.StepHandler{Type: "agent", ID: &f.agent}
+		}
+		if flow.Steps[i].StatusKey == "in_review" {
+			s := &flow.Steps[i]
+			s.RequiresReview = true
+			s.Handler = service.StepHandler{Type: "member", ID: &reviewer}
+			s.Instructions = "Check the severe error threshold"
+			s.BackStatusKey = new("in_progress")
+		}
+	}
+	wf := f.create(t, flow)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Release")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	pgID := pgconv.UUID(project.ID)
+	in := service.IssueInput{Title: new("Regional release"), ProjectID: &pgID, AcceptanceCriteria: new("0.8%"), StatusKey: new("done")}
+	if _, err := f.issues.Create(ctx, f.ws, f.actor, in); !errors.Is(err, service.ErrReviewRequired) {
+		t.Fatalf("create past gate: %v", err)
+	}
+	in.StatusKey = new("in_progress")
+	in.Assignee = &service.Actor{Type: service.ActorAgent, ID: f.agent}
+	in.SetAssignee = true
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	returnRound := func(summary, feedback string) {
+		t.Helper()
+		if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review", Delivery: service.ReviewDelivery{Summary: summary}}); err != nil {
+			t.Fatal(err)
+		}
+		history, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+		if err != nil || len(history) == 0 {
+			t.Fatal(err)
+		}
+		ret, err := f.issues.DecideReview(signer, f.ws, issue.Identifier, service.ReviewDecision{ID: history[0].ID, State: "returned", Reason: feedback})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ret.Issue.AssigneeID.Bytes != f.agent {
+			t.Fatalf("expected assignment back to agent, got %v", ret.Issue.AssigneeID)
+		}
+	}
+	returnRound("First human delivery", "Fix the validation")
+	returnRound("Second human delivery", "Also fix the log")
+	got := f.claimCollaborationRun(t)
+	if len(got.Issue.ReviewRoundIDs) != 2 || strings.Index(got.Issue.ReviewFeedback, "Fix the validation") < 0 || strings.Index(got.Issue.ReviewFeedback, "Also fix the log") <= strings.Index(got.Issue.ReviewFeedback, "Fix the validation") {
+		t.Errorf("only some feedback arrived: %q", got.Issue.ReviewFeedback)
+	}
+
+	row, err := f.runs.Get(ctx, f.ws, got.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt protocol.RunContextReceipt
+	if err := json.Unmarshal(row.ContextReceipt, &receipt); err != nil || receipt.Issue == nil || !slices.Equal(receipt.Issue.ReviewRoundIDs, got.Issue.ReviewRoundIDs) {
+		t.Fatalf("receipt: %+v, %v", receipt.Issue, err)
+	}
+	f.startSteerable(t, got.Run.ID)
+	finish := f.finishRequest("completed", "")
+	finish.SessionID = "review-session"
+	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, got.Run.ID, finish); err != nil {
+		t.Fatal(err)
+	}
+	returnRound("Third delivery", "Correct the final typo")
+	next := f.claimCollaborationRun(t)
+	if !strings.Contains(next.Issue.ReviewFeedbackDelta, "Correct the final typo") || strings.Contains(next.Issue.ReviewFeedbackDelta, "Fix the validation") || strings.Contains(next.Issue.ReviewFeedbackDelta, "Also fix the log") {
+		t.Fatalf("unexpected delta: %q", next.Issue.ReviewFeedbackDelta)
 	}
 }

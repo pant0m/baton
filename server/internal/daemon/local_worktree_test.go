@@ -510,6 +510,9 @@ func TestTaskRunsOnSameIssueQueue(t *testing.T) {
 	done := make(chan error, 1)
 	b := *f.b
 	b.Run.ID = uuid.New()
+	b.Run.TriggerKind = "peer_ask"
+	b.Run.AgentID = uuid.New()
+
 	go func() {
 		work, unlock, err := prepareWorkspace(withDirectoryWait(ctx, b.Run.ID, func(wait bool, _ uuid.UUID) {
 			if wait {
@@ -752,4 +755,22 @@ func TestParentStartPreservesHistoryAndSkipsShip(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(f.repo, "draft")); err != nil || string(data) != "user draft" {
 		t.Fatalf("source draft %q, %v", data, err)
 	}
+}
+
+func TestCleanTaskStartsAtExistingCommit(t *testing.T) {
+	f := newTaskRepo(t)
+	start := f.git(t, f.repo, "rev-parse", "HEAD")
+	w, release := f.prepare(t)
+	defer release()
+	if w.baseCommit != start || f.git(t, w.workDir, "rev-parse", "HEAD") != start {
+		t.Fatalf("clean task created a baseline commit: %s, expected %s", w.baseCommit, start)
+	}
+}
+
+func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutcome, error) {
+	out, err := w.finalizeGit(ctx)
+	if err == nil && out.deliveredObject != "" {
+		err = w.publishDelivery(ctx, out.deliveredObject, protocol.FinishRunResponse{RunID: uuid.New(), FinishedAt: time.Now()})
+	}
+	return out, err
 }

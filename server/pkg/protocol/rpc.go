@@ -151,6 +151,7 @@ type ProviderStatusResponse struct {
 const RPCReadyPullRequest = "git.ready_pull_request"
 
 type ReadyPullRequestRequest struct {
+	URL      string            `json:"url,omitempty"`
 	Provider string            `json:"provider"`
 	Repo     string            `json:"repo"`
 	Number   int32             `json:"number"`

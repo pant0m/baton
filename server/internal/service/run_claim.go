@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,8 @@ import (
 )
 
 var (
+	errSynthesisObsolete             = errors.New("synthesis responsibility ended")
+	errSynthesisHeld                 = errors.New("synthesis not currently owed or still waiting")
 	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
 	errRuntimeFull                   = errors.New("runtime at capacity")
 	errTriggerMemberRemoved          = errors.New("trigger_member_removed")
@@ -38,127 +41,138 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID)})
-	if err != nil {
-		return nil, fmt.Errorf("list run claim candidates: %w", err)
-	}
 	actor := Actor{Type: ActorMember, ID: ownerUserID}
-	for _, candidate := range candidates {
-		var claim db.Run
-		var raw string
-		var audience *uuid.UUID
-		var inputs []db.BundleRunInputsRow
-		var expires time.Time
-		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			q := s.queries.WithTx(tx)
-			var err error
-			claim, err = claimRunCandidate(ctx, q, wsID, ownerUserID, req, candidate, s.now)
-			if err != nil {
+	for offset := int32(0); ; offset += 20 {
+		candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited, PageOffset: offset})
+		if err != nil {
+			return nil, fmt.Errorf("list run claim candidates: %w", err)
+		}
+		for _, candidate := range candidates {
+			var claim db.Run
+			var raw string
+			var audience *uuid.UUID
+			var inputs []db.BundleRunInputsRow
+			var expires time.Time
+			err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+				q := s.queries.WithTx(tx)
+				var err error
+				claim, err = claimRunCandidate(ctx, q, wsID, ownerUserID, req, candidate, s.now)
+				if err != nil {
+					return err
+				}
+				audience, err = runAudience(ctx, q, claim)
+				if err != nil {
+					return err
+				}
+				inputs, err = q.BundleRunInputs(ctx, qBundleParams(claim))
+				if err != nil {
+					return fmt.Errorf("bundle claim inputs: %w", err)
+				}
+				peerInputs, err := deliverPendingPeerRunInputsTx(ctx, q, claim)
+				if err != nil {
+					return err
+				}
+				inputs = append(inputs, peerInputs...)
+				raw, expires, err = mintRunTokenTx(ctx, q, claim, claim.ClaimedAt.Time, s.TokenTTL)
 				return err
-			}
-			audience, err = runAudience(ctx, q, claim)
-			if err != nil {
-				return err
-			}
-			inputs, err = q.BundleRunInputs(ctx, qBundleParams(claim))
-			if err != nil {
-				return fmt.Errorf("bundle claim inputs: %w", err)
-			}
-			peerInputs, err := deliverPendingPeerRunInputsTx(ctx, q, claim)
-			if err != nil {
-				return err
-			}
-			inputs = append(inputs, peerInputs...)
-			raw, expires, err = mintRunTokenTx(ctx, q, claim, claim.ClaimedAt.Time, s.TokenTTL)
-			return err
-		})
-		switch {
-		case errors.Is(err, errSkipRunCandidate):
-			continue
-		case errors.Is(err, errRuntimeFull):
-			return nil, nil
-		case err != nil:
-			return nil, err
-		}
-
-		s.publishRun(actor, claim, audience)
-		for _, input := range inputs {
-			if input.BundledAt.Time.Equal(claim.ClaimedAt.Time) {
-				s.publishRunInput(actor, claim, db.RunInput(input), audience)
-			}
-		}
-		bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID)
-		if errors.Is(err, errClaimEnded) {
-			return nil, nil
-		}
-		if err == nil {
-			bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
-			err = s.checkClaimBundleSize(bundle)
-		}
-		if err == nil && claim.IssueID.Valid {
-			err = s.recordRunContextReceipt(ctx, claim, bundle)
-			if errors.Is(err, errClaimReceiptLost) {
-				return nil, nil
-			}
-		}
-		if err == nil && claim.ChatID.Valid {
-			state, checkErr := s.queries.CheckChatClaimDelivery(ctx, db.CheckChatClaimDeliveryParams{
-				WorkspaceID: wsID, ID: claim.ID, RuntimeID: claim.RuntimeID, Generation: claim.Generation, ClaimedAt: claim.ClaimedAt,
 			})
 			switch {
-			case errors.Is(checkErr, pgx.ErrNoRows), checkErr == nil && !state.SameAttempt:
-				return nil, nil
-			case checkErr != nil:
-				err = checkErr
-			case !state.MemberPresent:
-				err = errTriggerMemberRemoved
-			}
-		}
-		if err != nil {
-			// An undelivered claim needs compensation even if the request disconnected.
-			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if errors.Is(err, errTriggerMemberRemoved) {
-				if failErr := s.failUndeliveredClaim(recovery, actor, claim, err.Error(), err.Error()); failErr != nil {
-					return nil, failErr
-				}
+			case errors.Is(err, errSynthesisObsolete):
+				s.reconcileParent(ctx, wsID, claim.IssueID.Bytes, actor)
 				continue
+			case errors.Is(err, errSkipRunCandidate), errors.Is(err, errSynthesisHeld):
+				continue
+			case errors.Is(err, errRuntimeFull):
+				return nil, nil
+			case err != nil:
+				return nil, err
 			}
-			if errors.Is(err, errClaimDocRevoked) {
-				_, finishErr := s.FinishRun(recovery, wsID, ownerUserID, claim.ID, protocol.FinishRunRequest{
-					RuntimeID: req.RuntimeID, Generation: req.Generation, Outcome: "failed", FailureKind: "permanent",
+
+			s.publishRun(actor, claim, audience)
+			for _, input := range inputs {
+				if input.BundledAt.Time.Equal(claim.ClaimedAt.Time) {
+					s.publishRunInput(actor, claim, db.RunInput(input), audience)
+				}
+			}
+			bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID)
+			if errors.Is(err, errClaimEnded) {
+				return nil, nil
+			}
+			if err == nil {
+				bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
+				err = s.checkClaimBundleSize(bundle)
+			}
+			if err == nil && claim.IssueID.Valid {
+				err = s.recordRunContextReceipt(ctx, claim, bundle)
+				if errors.Is(err, errClaimReceiptLost) {
+					return nil, nil
+				}
+			}
+			if err == nil && claim.ChatID.Valid {
+				state, checkErr := s.queries.CheckChatClaimDelivery(ctx, db.CheckChatClaimDeliveryParams{
+					WorkspaceID: wsID, ID: claim.ID, RuntimeID: claim.RuntimeID, Generation: claim.Generation, ClaimedAt: claim.ClaimedAt,
 				})
-				if finishErr != nil {
-					return nil, finishErr
+				switch {
+				case errors.Is(checkErr, pgx.ErrNoRows), checkErr == nil && !state.SameAttempt:
+					return nil, nil
+				case checkErr != nil:
+					err = checkErr
+				case !state.MemberPresent:
+					err = errTriggerMemberRemoved
 				}
-				continue
 			}
-			if errors.Is(err, errClaimWorktreeUnsupported) {
-				if failErr := s.failUndeliveredClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
-					return nil, failErr
+			if err != nil {
+				// An undelivered claim needs compensation even if the request disconnected.
+				recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if errors.Is(err, errTriggerMemberRemoved) {
+					if failErr := s.failUndeliveredClaim(recovery, actor, claim, err.Error(), err.Error()); failErr != nil {
+						return nil, failErr
+					}
+					continue
 				}
-				continue
-			}
-			if errors.Is(err, errClaimDockerSandboxUnsupported) {
-				if failErr := s.failUndeliveredClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
-					return nil, failErr
+				if errors.Is(err, errClaimDocRevoked) {
+					_, finishErr := s.FinishRun(recovery, wsID, ownerUserID, claim.ID, protocol.FinishRunRequest{
+						RuntimeID: req.RuntimeID, Generation: req.Generation, Outcome: "failed", FailureKind: "permanent",
+					})
+					if finishErr != nil {
+						return nil, finishErr
+					}
+					continue
 				}
-				continue
+				if errors.Is(err, errClaimWorktreeUnsupported) {
+					if failErr := s.failUndeliveredClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
+						return nil, failErr
+					}
+					continue
+				}
+				if errors.Is(err, errClaimDockerSandboxUnsupported) {
+					if failErr := s.failUndeliveredClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
+						return nil, failErr
+					}
+					continue
+				}
+				invalidSquad := errors.Is(err, errClaimSquadChanged)
+				peerAskClosed := errors.Is(err, errClaimPeerAskClosed)
+				requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
+				if requeueErr == nil && (errors.Is(err, errSynthesisObsolete) || errors.Is(err, errSynthesisHeld)) {
+					s.reconcileParent(recovery, wsID, claim.IssueID.Bytes, actor)
+					continue
+				}
+				if peerAskClosed && requeueErr == nil {
+					continue
+				}
+				if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
+					return nil, nil
+				}
+				return nil, errors.Join(err, requeueErr)
 			}
-			invalidSquad := errors.Is(err, errClaimSquadChanged)
-			peerAskClosed := errors.Is(err, errClaimPeerAskClosed)
-			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
-			if peerAskClosed && requeueErr == nil {
-				continue
-			}
-			if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
-				return nil, nil
-			}
-			return nil, errors.Join(err, requeueErr)
+			return bundle, nil
 		}
-		return bundle, nil
+		if len(candidates) < 20 {
+			return nil, nil
+		}
 	}
-	return nil, nil
 }
 
 func (s *RunService) checkClaimBundleSize(bundle *protocol.RunExecutionBundle) error {
@@ -253,10 +267,18 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 	if live {
 		return db.Run{}, errSkipRunCandidate
 	}
+	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
+		if _, err := loadSynthesis(ctx, q, run, now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis); err != nil {
+			return run, err
+		}
+	}
 	run, err = q.ClaimRun(ctx, db.ClaimRunParams{
 		WorkspaceID: wsID, ID: run.ID, RuntimeID: runtimeID,
 		Generation: req.Generation, ClaimedAt: pgconv.Timestamptz(now()),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Run{}, errSkipRunCandidate
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "runs_active_issue_session_unique" || pgErr.ConstraintName == "runs_active_chat_unique") {
 		return db.Run{}, errSkipRunCandidate
@@ -268,10 +290,26 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 }
 
 func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
-	var saved db.Run
+	var saved, escalation db.Run
+	var rootCreator uuid.UUID
+	var audience *uuid.UUID
 	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		var issue db.Issue
+		if claim.IssueID.Valid {
+			if err := lockIssueWorkspace(ctx, q, claim.WorkspaceID); err != nil {
+				return err
+			}
+			var err error
+			issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: claim.WorkspaceID, ID: claim.IssueID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
 		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -281,6 +319,10 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 		}
 		if runtime.Generation != claim.Generation {
 			return nil
+		}
+		root, _, rootSquad, agents, err := lockFinishAgents(ctx, q, claim, issue, true)
+		if err != nil {
+			return err
 		}
 		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -298,13 +340,28 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 		if err != nil {
 			return err
 		}
+		audience, err = runAudience(ctx, q, saved)
+		if err != nil {
+			return err
+		}
 		inputs, err = terminalizeRunInputs(ctx, q, row, "failed", inputFailureReason, now)
+		if err != nil {
+			return err
+		}
+		if root.CreatorType == ActorMember {
+			rootCreator = root.CreatorID
+		}
+		escalation, err = enqueueChildFailure(ctx, q, root, issue, saved, rootSquad, agents[rootSquad.LeaderAgentID], now)
 		return err
 	})
 	if err == nil && saved.ID != uuid.Nil {
-		s.publishRun(actor, saved, nil)
+		s.publishQueued(actor, escalation)
+		if s.Inbox != nil && saved.IssueID.Valid {
+			s.notifyRunFinishedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
+		}
+		s.publishRun(actor, saved, audience)
 		for _, input := range inputs {
-			s.publishRunInput(actor, saved, input, nil)
+			s.publishRunInput(actor, saved, input, audience)
 		}
 	}
 	return err
@@ -373,6 +430,8 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			} else {
 				reason = "squad_archived"
 			}
+		case childTakeover(row) && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
+		// Requeue and retarget the undelivered claim below.
 		case !active[row.AgentID]:
 			reason = "agent_archived"
 		case row.SquadID.Valid:
@@ -415,6 +474,12 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		})
 		if err != nil {
 			return fmt.Errorf("requeue undelivered run: %w", err)
+		}
+		if childTakeover(row) && squadID.Valid && row.AgentID != squad.LeaderAgentID {
+			saved, err = q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID, AgentID: squad.LeaderAgentID, UpdatedAt: now})
+			if err != nil {
+				return err
+			}
 		}
 		return revokeRunTokensTx(ctx, q, claim.WorkspaceID, claim.ID, now)
 	})
@@ -500,13 +565,6 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				out.Issue.DeliveryStatus = "in_review"
 			} else if gate, ok := findIssueStep(steps, "in_review"); ok && !gate.RequiresReview && gate.Handler.Type == "none" {
 				out.Issue.DeliveryStatus = "done"
-			}
-			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read delivery feedback: %w", err)
-			}
-			if round.State == "returned" {
-				out.Issue.ReviewFeedback = round.DecisionReason
 			}
 			if out.Issue.ProjectID != nil {
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
@@ -634,6 +692,17 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if row.ChatID.Valid {
 			return loadChatExecution(ctx, q, row, out)
 		}
+		if isJoinedRun(row.TriggerKind, row.TriggerContext) {
+			children, err := loadSynthesis(ctx, q, row, s.now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis)
+			if err != nil {
+				return err
+			}
+			out.SynthesisSequence = children[0].Sequence
+			for _, c := range children {
+				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: c.Outstanding})
+				out.ChildDeliveries = append(out.ChildDeliveries, c.Deliveries...)
+			}
+		}
 		bundledCommentIDs, err := loadIssueRunContext(ctx, q, row, out)
 		if err != nil {
 			return err
@@ -642,11 +711,15 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read agent issue session: %w", err)
 		}
+		previousSHA, covered, _ := strings.Cut(session.SyncedDescriptionSha, ":")
+		if err := loadReturnedReviewFeedback(ctx, q, row, covered, &out.Issue); err != nil {
+			return fmt.Errorf("read delivery feedback: %w", err)
+		}
 		if err == nil && session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
-				out.Issue.DescriptionChanged = session.SyncedDescriptionSha != issueSpecSHA256(out.Issue.Description, out.Issue.AcceptanceCriteria, out.Issue.ReviewFeedback)
+				out.Issue.DescriptionChanged = previousSHA != claimedIssueSpecSHA(out.Issue) || out.Issue.ReviewRoundID != uuid.Nil && !out.Issue.ReviewFeedbackSynced
 				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
 					out.Issue.PreviousStatusKey = session.SyncedStatusKey
 				}
@@ -820,12 +893,14 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 			out.WorkflowStep.BackStatusKey = *snapshot.BackStatusKey
 		}
 	}
-	if run.TriggerKind == "children_completed" && len(run.TriggerContext) > 0 {
-		var joined joinedChildrenTriggerContext
-		if err := json.Unmarshal(run.TriggerContext, &joined); err != nil {
-			return nil, fmt.Errorf("decode joined children trigger context: %w", err)
+	if (run.TriggerKind == "squad_escalation" || run.TriggerKind == "retry" || run.TriggerKind == "failover") && len(run.TriggerContext) > 0 {
+		var failure protocol.ChildFailure
+		if err := json.Unmarshal(run.TriggerContext, &failure); err != nil {
+			return nil, err
 		}
-		out.JoinedChildren = joined.JoinedChildren
+		if failure.RunID != uuid.Nil && failure.Identifier != "" {
+			out.ChildFailure = &failure
+		}
 	}
 	if run.TriggerKind == "checkpoint_continue" {
 		var cont continuationTriggerContext
@@ -938,7 +1013,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if err != nil {
 		return nil, err
 	}
-	if !squadHasAgent(squad, members, run.AgentID) {
+	if (childTakeover(run) && run.AgentID != squad.LeaderAgentID) || !squadHasAgent(squad, members, run.AgentID) {
 		return nil, errClaimSquadChanged
 	}
 	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
@@ -972,6 +1047,14 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	}
 	out.Squad = brief
 	return bundledCommentIDs, nil
+}
+
+func childTakeover(run db.Run) bool {
+	if run.TriggerKind != "squad_escalation" && run.TriggerKind != "retry" && run.TriggerKind != "failover" {
+		return false
+	}
+	var failure protocol.ChildFailure
+	return json.Unmarshal(run.TriggerContext, &failure) == nil && failure.RunID != uuid.Nil && failure.Identifier != ""
 }
 
 func loadIssuePeerContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {
@@ -1459,6 +1542,26 @@ func loadTaskRelationships(ctx context.Context, q *db.Queries, issue db.Issue, p
 	for _, l := range links {
 		if l.IssueID == issue.ID && l.Category == "done" {
 			r.FinishedPrerequisites = append(r.FinishedPrerequisites, related(l.BlockerID, l.Number))
+		}
+	}
+	sourcesByID := map[uuid.UUID][]*protocol.RelatedIssue{}
+	for _, sources := range [][]protocol.RelatedIssue{r.FinishedChildren, r.FinishedPrerequisites} {
+		for n := range sources {
+			i := &sources[n]
+			sourcesByID[i.ID] = append(sourcesByID[i.ID], i)
+		}
+	}
+	if len(sourcesByID) > 0 {
+		rows, err := q.LatestTaskDeliveries(ctx, db.LatestTaskDeliveriesParams{WorkspaceID: issue.WorkspaceID, IssueIds: slices.Collect(maps.Keys(sourcesByID))})
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range rows {
+			for _, i := range sourcesByID[d.IssueID.Bytes] {
+				i.EmptyDelivery = d.EmptyDelivery
+				i.DeliveredAt = d.FinishedAt.Time
+				i.DeliveryRunID, i.HeadSHA, i.DeliveredBranch, i.Uncertain = d.ID, d.HeadSha, d.BranchName, d.Uncertain
+			}
 		}
 	}
 	return r, nil

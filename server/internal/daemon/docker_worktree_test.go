@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
     --rm|-i|--init)
       shift
       ;;
-    --security-opt|--cap-drop|--network|--env-file|-w|-v)
+    --security-opt|--cap-drop|--network|--env-file|--cidfile|-w|-v)
       flag="$1"
       val="$2"
       if [ "$flag" = "--env-file" ]; then envfile="$val"; fi
@@ -234,6 +234,7 @@ printf '%s\n' '{"type":"agent_settled"}'
 			}
 			respond(t, w, protocol.EventsBatchResponse{Inserted: len(in.Events), AckedSeq: last})
 		case "/api/daemon/runs/" + runID.String() + "/usage",
+			"/api/daemon/runs/" + runID.String() + "/diff",
 			"/api/daemon/runs/" + runID.String() + "/session",
 			"/api/daemon/runs/" + runID.String() + "/directory-wait":
 			w.WriteHeader(http.StatusNoContent)

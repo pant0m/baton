@@ -844,6 +844,14 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 		t.Fatalf("unchanged status with empty delta comments should omit Since Your Last Run:\n%s", changedSpecGot)
 	}
 
+	bundle.Issue.ReviewFeedbackSynced = true
+	if strings.Contains(buildRunPrompt(bundle, true), bundle.Issue.ReviewFeedback) {
+		t.Fatal("an unrelated specification edit repeated the return feedback")
+	}
+	if strings.Count(buildRunPrompt(bundle, false), bundle.Issue.ReviewFeedback) != 1 {
+		t.Fatal("a fresh session must receive the return feedback once")
+	}
+
 	// 3. Cold-start mode (!resumed || !SessionSynced) preserves full UserAboutMe + Description AND still renders Peer Question & Checkpoint!
 	coldGot := buildRunPrompt(bundle, false)
 	for _, want := range []string{
@@ -914,5 +922,19 @@ func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
 		"- If you make no commits, all non-ignored changes left at the end are auto-committed onto this branch (without commit hooks). Remove temporary files before finishing.\n"
 	if b.String() != want {
 		t.Fatal(b.String())
+	}
+}
+
+func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
+	b := &protocol.RunExecutionBundle{}
+	b.Issue.Identifier = "BAT-7"
+	for _, resumed := range []bool{false, true} {
+		b.Issue.SessionSynced = resumed
+		p := buildIssuePrompt(b, resumed, nil)
+		for _, want := range []string{"[Name](mention://agent/<uuid>)", "peer ask BAT-7 --to", "end this turn", "baton_add_comment"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("prompt missing %q", want)
+			}
+		}
 	}
 }

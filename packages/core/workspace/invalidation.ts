@@ -200,7 +200,7 @@ export function invalidateIssueActivities(client: QueryClient, wsId: string, iss
 }
 
 export function refreshReviewDiff(client: QueryClient, wsId: string, issueId: string, reviewId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.reviewDiff(wsId, issueId, reviewId));
+  return refreshQueries(client, [{ queryKey: workKeys.reviewDiff(wsId, issueId, reviewId) }]);
 }
 
 export function refreshSubtaskGraph(client: QueryClient, wsId: string, issueId: string): Promise<void> {

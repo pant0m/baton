@@ -346,6 +346,23 @@ test("sub-issues: create a child, see parent progress, a cycle is refused via th
   await expect(status).toHaveValue("done");
   await page.goBack();
   await expect(children.getByLabel(t("issueSubtaskProgress", { done: 1, total: 1 }))).toBeVisible();
+
+  const assignees: string[] = [];
+  for (const name of ["Initial synthesis agent", "Replacement synthesis agent"]) {
+    const agent = await write(page, "POST", "/api/agents", owner.id, { name });
+    expect(agent.status()).toBe(201);
+    const { id } = await agent.json() as { id: string };
+    assignees.push(id);
+    const reassigned = await write(page, "PATCH", `/api/issues/${parent.id}`, owner.id, { assignee: { type: "agent", id } });
+    expect(reassigned.ok()).toBe(true);
+  }
+  const response = await page.request.get(`/api/issues/${parent.id}/runs`, { headers: { "X-Workspace-ID": owner.id } });
+  expect(response.ok()).toBe(true);
+  const { runs } = await response.json() as { runs: Array<{ trigger_kind: string; status: string; agent_id: string }> };
+  expect(runs.filter(run => run.trigger_kind === "children_completed")).toEqual(expect.arrayContaining([
+    expect.objectContaining({ status: "cancelled", agent_id: assignees[0] }),
+    expect.objectContaining({ status: "queued", agent_id: assignees[1] }),
+  ]));
 });
 
 test("issue due dates before the start date are refused by the UI and create API", async ({ page }) => {

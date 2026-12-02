@@ -84,6 +84,10 @@ var constructors = map[string]func(Options) agent.Adapter{
 	agent.KindMuse:     func(o Options) agent.Adapter { return acpcli.New(agent.KindMuse, o.Binary) },
 }
 
+func RecoverInstallation(ctx context.Context, id, dir, docker string) (context.Context, error) {
+	return cliproc.RecoverInstallation(ctx, id, dir, docker)
+}
+
 func init() {
 	agent.RegisterCommandRunner(cliproc.Exec)
 }

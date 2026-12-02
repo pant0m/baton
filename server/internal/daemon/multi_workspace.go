@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"baton/server/pkg/agent/catalog"
 	"context"
 	"errors"
 	"fmt"
@@ -60,6 +61,14 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 	id, err := loadIdentity(cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("load daemon identity: %w", err)
+	}
+	docker := cfg.DockerBinary
+	if docker == "" {
+		docker = "docker"
+	}
+	ctx, err = catalog.RecoverInstallation(ctx, id.MachineID, cfg.DataDir, docker)
+	if err != nil {
+		return err
 	}
 	accountClient, err := newClient(Config{APIURL: cfg.APIURL, PAT: cfg.PAT}, id.DaemonSecret)
 	if err != nil {

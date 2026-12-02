@@ -411,10 +411,12 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 
 func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID, prefix string, issue db.Issue, actor Actor, comment Comment, parentAuthor *Actor) {
 	recipients := make(map[uuid.UUID]bool)
+	explicitMentions := make(map[uuid.UUID]bool)
 	for _, m := range comment.Mentions {
 		if m.Type == ActorMember && m.ID != uuid.Nil {
 			if ok, err := isIssueMember(ctx, s.queries, wsID, m.ID); err == nil && ok {
 				recipients[m.ID] = true
+				explicitMentions[m.ID] = true
 			}
 		}
 	}
@@ -455,16 +457,23 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 		return
 	}
 	for _, userID := range readers {
+		details := map[string]any{"comment_id": comment.ID}
+		var deliveryCommentID *uuid.UUID
+		if !explicitMentions[userID] && (parentAuthor == nil || parentAuthor.Type != ActorMember || parentAuthor.ID != userID) {
+			details["passive"] = true
+			deliveryCommentID = &comment.ID
+		}
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &issueID,
-			Kind:        "comment_mention",
-			Title:       fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
-			Body:        comment.Body,
-			ActorType:   actor.Type,
-			ActorID:     &actorID,
-			Details:     map[string]any{"comment_id": comment.ID},
+			WorkspaceID:       wsID,
+			UserID:            userID,
+			IssueID:           &issueID,
+			Kind:              "comment_mention",
+			Title:             fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
+			Body:              comment.Body,
+			ActorType:         actor.Type,
+			ActorID:           &actorID,
+			Details:           details,
+			DeliveryCommentID: deliveryCommentID,
 		})
 	}
 }

@@ -28,6 +28,10 @@ WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
     WHERE r.workspace_id = $1 AND r.status = 'queued'
+        AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= @retry_cutoff::timestamptz OR NOT EXISTS (
+            SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
+                AND prior.id = r.retry_of_run_id AND prior.failure_message = @rate_limit_message::text
+        ))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
@@ -62,7 +66,7 @@ WITH eligible AS NOT MATERIALIZED (
                 AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
         )
 )
-SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20;
+SELECT id, agent_id FROM candidates ORDER BY ordinal, branch LIMIT 20 OFFSET @page_offset::int;
 
 -- name: HasEarlierQueuedChatRun :one
 SELECT EXISTS (
@@ -490,3 +494,107 @@ SELECT (r.status = 'claimed' AND r.runtime_id = @runtime_id AND r.generation = @
         WHERE m.workspace_id = r.workspace_id AND m.user_id = r.triggered_by_id))::boolean AS member_present
 FROM runs r JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
 WHERE r.workspace_id = @workspace_id AND r.id = @id;
+
+-- name: ListSynthesisChildren :many
+WITH parent AS (
+    SELECT i.workspace_id, i.id, a.id AS agent_id, a.runtime_id, sq.id AS squad_id, w.issue_prefix,
+        COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
+        COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
+    FROM issues i JOIN workspaces w ON w.id=i.workspace_id
+    JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+    LEFT JOIN squads sq ON sq.workspace_id=i.workspace_id AND i.assignee_type='squad' AND sq.id=i.assignee_id AND sq.archived_at IS NULL
+    JOIN agents a ON a.workspace_id=i.workspace_id AND a.archived_at IS NULL
+        AND a.id=CASE WHEN i.assignee_type='agent' THEN i.assignee_id ELSE sq.leader_agent_id END
+    LEFT JOIN LATERAL (
+        SELECT r.context_receipt FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id
+            AND r.status='completed' AND r.context_receipt ? 'synthesis_sequence'
+        ORDER BY (r.context_receipt->>'synthesis_sequence')::bigint DESC LIMIT 1
+    ) last_synthesis ON true
+    WHERE i.workspace_id = @workspace_id AND i.id = @parent_id AND st.category NOT IN ('closed','done')
+)
+SELECT c.id,c.number,c.title,c.status_key,st.category,p.agent_id,p.runtime_id,p.squad_id,p.issue_prefix,p.sequence::bigint AS sequence,
+    delivery.ids::text[] AS deliveries,
+    bool_or(NOT p.consumed @> to_jsonb(delivery.ids)) OVER ()::boolean AS owed,
+    bool_and(st.category IN ('closed','done')) OVER ()::boolean AS finished,
+    COALESCE(pending.ids,ARRAY[]::uuid[])::uuid[] AS outstanding,
+    COALESCE(pending.can_start,false)::boolean AS hold
+FROM parent p JOIN issues c ON c.workspace_id=p.workspace_id AND c.parent_id=p.id
+JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
+CROSS JOIN LATERAL (
+    SELECT ARRAY(SELECT r.id::text FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'
+        UNION ALL SELECT c.id::text || '/' || COALESCE((SELECT max(act.id) FROM issue_activities act
+            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category='done') AS ids
+) delivery
+LEFT JOIN LATERAL (
+    SELECT array_agg(r.id ORDER BY r.created_at,r.id) AS ids,
+        bool_or(r.status IN ('claimed','running') OR rt.last_heartbeat_at >= @online_since) AS can_start
+    FROM runs r
+    LEFT JOIN agents worker ON worker.workspace_id=r.workspace_id AND worker.id=r.agent_id
+    LEFT JOIN runtimes rt ON rt.workspace_id=r.workspace_id AND rt.id=CASE WHEN r.route_index>0 THEN r.runtime_id ELSE worker.runtime_id END
+    WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND (r.status IN ('claimed','running') OR (
+        r.status='queued' AND worker.id IS NOT NULL AND worker.archived_at IS NULL
+        AND r.trigger_kind <> 'children_completed' AND NOT r.trigger_context ? 'joined_children'
+        AND (r.trigger_kind <> 'peer_ask' OR EXISTS (SELECT 1 FROM peer_asks ask WHERE ask.workspace_id=r.workspace_id AND ask.target_run_id=r.id AND ask.status='pending'))
+        AND (r.squad_id IS NULL OR EXISTS (
+            SELECT 1 FROM squads team JOIN agents leader ON leader.workspace_id=team.workspace_id AND leader.id=team.leader_agent_id AND leader.archived_at IS NULL
+            WHERE team.workspace_id=r.workspace_id AND team.id=r.squad_id AND team.archived_at IS NULL AND (team.leader_agent_id=r.agent_id OR (
+                NOT (r.trigger_kind IN ('squad_escalation','retry','failover') AND COALESCE(r.trigger_context->>'identifier','') <> ''
+                    AND COALESCE(r.trigger_context->>'run_id','') NOT IN ('','00000000-0000-0000-0000-000000000000'))
+                AND EXISTS (SELECT 1 FROM squad_members member WHERE member.workspace_id=r.workspace_id
+                    AND member.squad_id=team.id AND member.member_type='agent' AND member.member_id=r.agent_id)))))
+    ))
+) pending ON true
+ORDER BY c.number,c.id;
+
+-- name: ListSynthesisParents :many
+SELECT i.id FROM issues i WHERE i.workspace_id = @workspace_id AND (sqlc.narg(squad_id)::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = sqlc.narg(squad_id)))
+    AND EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id);
+
+-- name: HasChildFailureTakeover :one
+SELECT EXISTS (
+    SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
+        AND failed.id::text = wake.trigger_context->>'run_id'
+    WHERE wake.workspace_id = @workspace_id AND wake.issue_id = @root_id
+        AND wake.status <> 'cancelled' AND wake.trigger_kind IN ('squad_escalation','retry','failover')
+        AND failed.issue_id = @child_id AND NOT EXISTS (
+            SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
+                AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
+                AND recovery.finished_at > failed.finished_at
+        )
+);
+
+-- name: RetargetQueuedTakeover :one
+UPDATE runs SET agent_id = @agent_id, runtime_id = (SELECT a.runtime_id FROM agents a
+    WHERE a.workspace_id = @workspace_id AND a.id = @agent_id), route_index = 0,
+    effective_model = '', effective_thinking_level = '', updated_at = @updated_at
+WHERE runs.workspace_id = @workspace_id AND runs.id = @id AND runs.status = 'queued'
+RETURNING *;
+
+-- name: ListWarmSessionsToClose :many
+SELECT s.runtime_id,s.session_id FROM agent_issue_sessions s
+JOIN issues i ON i.workspace_id=s.workspace_id AND i.id=s.issue_id
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE s.workspace_id = @workspace_id AND (s.agent_id=sqlc.narg(agent_id)::uuid OR
+ (s.issue_id=sqlc.narg(issue_id)::uuid AND (st.category IN ('done','closed') OR EXISTS (
+ SELECT 1 FROM issue_activities a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id
+ AND (a.action='assignee_changed' OR (a.action='status_changed' AND a.details ? 'handoff')) AND a.created_at >= s.updated_at))))
+UNION
+SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
+WHERE c.workspace_id = @workspace_id AND c.agent_id=sqlc.narg(agent_id)::uuid;
+
+-- name: LatestTaskDeliveries :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
+ (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,
+ COALESCE((SELECT d.head_sha FROM run_diffs d WHERE d.workspace_id=r.workspace_id AND d.run_id=r.id
+ AND d.head_sha <> '' ORDER BY d.cumulative LIMIT 1),'')::text AS head_sha,
+ EXISTS (SELECT 1 FROM runs later WHERE later.workspace_id=r.workspace_id AND later.issue_id=r.issue_id
+ AND later.status<>'completed' AND later.trigger_kind<>'squad_parallel'
+ AND COALESCE(later.finished_at,later.updated_at)>=r.finished_at
+ AND (later.branch_name=r.branch_name AND later.branch_name<>'' OR
+ later.context_receipt->'daemon_ack'->>'worktree_branch'=r.branch_name OR
+ (r.branch_name='' AND COALESCE(later.context_receipt->'daemon_ack'->>'worktree_branch','')<>'') OR
+ (later.claimed_at IS NOT NULL AND later.context_receipt->'daemon_ack'->>'worktree_branch' IS NULL))) AS uncertain
+FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id = ANY(@issue_ids::uuid[]) AND r.status='completed'
+AND r.trigger_kind<>'squad_parallel'
+AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
+ORDER BY r.issue_id,r.finished_at DESC,r.id DESC;

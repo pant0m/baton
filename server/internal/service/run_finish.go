@@ -14,17 +14,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/pkg/agent"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
 
 const (
-	runInvalidPath          = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
-	runMachineMismatch      = "run failed (local directory belongs to another machine)"
-	runInvalidRepository    = "run failed (repository URL or ref is not allowed)"
-	runIncompatibleWorktree = "run failed (existing issue worktree does not match the selected repository)"
-	runInvalidRef           = "run failed (repository ref does not identify a commit)"
+	runInvalidPath            = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
+	runMachineMismatch        = "run failed (local directory belongs to another machine)"
+	runRepositoryLFSFailed    = "run failed (repository LFS checkout failed)"
+	runRepositoryAuthRequired = "run failed (repository access requires a token)"
+	runInvalidRepository      = "run failed (repository URL or ref is not allowed)"
+	runIncompatibleWorktree   = "run failed (existing issue worktree does not match the selected repository)"
+	runInvalidRef             = "run failed (repository ref does not identify a commit)"
 
 	runHeartbeatExpired         = "run failed (runtime heartbeat expired)"
 	runGenerationReplaced       = "run failed (runtime generation replaced)"
@@ -40,8 +43,12 @@ const (
 	runWorktreeDeliveryRefused  = "run failed (worktree could not be finalized; changes preserved on disk)"
 	runBudgetExceeded           = "run failed (single-run budget exceeded)"
 	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
+	runDiffUploadFailed         = "run failed (Git diff was not delivered)"
+	runShipFailed               = "run failed (Git delivery did not complete)"
+	runShipLFSUploadFailed      = "run failed (Git LFS objects were not uploaded)"
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
 	runAuthFailed               = "run failed (CLI authentication failed or expired)"
+	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 	runVerificationFailed       = "run failed (verification checks failed)"
 )
@@ -52,6 +59,10 @@ func failureMessageForCode(code string) string {
 		return runInvalidPath
 	case "machine_mismatch":
 		return runMachineMismatch
+	case "repository_lfs_failed":
+		return runRepositoryLFSFailed
+	case "repository_auth_required":
+		return runRepositoryAuthRequired
 	case "invalid_repository":
 		return runInvalidRepository
 	case "incompatible_worktree":
@@ -77,10 +88,18 @@ func failureMessageForCode(code string) string {
 		return runBudgetExceeded
 	case "run_doom_loop":
 		return runDoomLoopDetected
+	case "diff_upload_failed":
+		return runDiffUploadFailed
+	case "ship_failed":
+		return runShipFailed
+	case "ship_lfs_upload_failed":
+		return runShipLFSUploadFailed
 	case "ship_secret_detected":
 		return runShipSecretDetected
 	case "auth_failed":
 		return runAuthFailed
+	case "rate_limited":
+		return runRateLimited
 	case "quota_exceeded":
 		return runQuotaExceeded
 	case "verification_failed":
@@ -97,12 +116,12 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		return ""
 	}
 	switch stored {
-	case runInvalidPath, runMachineMismatch, runInvalidRepository, runIncompatibleWorktree, runInvalidRef,
+	case runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runRepositoryLFSFailed, runIncompatibleWorktree, runInvalidRef,
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
-		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
-		runAuthFailed, runQuotaExceeded, runVerificationFailed:
+		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, "trigger_member_removed":
 		return stored
 	}
 	switch kind {
@@ -138,6 +157,11 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if !utf8.ValidString(req.FinalText) || len(req.FinalText) > 256*1024 {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "final_text", Message: "expected at most 256 KiB of UTF-8 text"}
 	}
+	for _, id := range req.UndeterminedSources {
+		if !slices.Contains(req.UnmergedSources, id) {
+			return protocol.FinishRunResponse{}, ErrValidation{Field: "undetermined_sources", Message: "expected unmerged issue identifiers"}
+		}
+	}
 	for _, id := range req.UnmergedSources {
 		prefix, _, _ := strings.Cut(id, "-")
 		if _, ok := parseIssueIdentifier(prefix, id); !ok || !ValidIssuePrefix(prefix) {
@@ -164,6 +188,14 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		req.Verification = clean
 	}
 	rawFailureMsg := req.FailureMessage
+	if req.Outcome == "failed" {
+		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
+			req.FailureCode = agent.FailureCodeRateLimited
+		}
+		if req.FailureCode == agent.FailureCodeRateLimited {
+			req.FailureKind = agent.FailureTransient
+		}
+	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
 	if req.Outcome == "failed" && req.FailureMessage == "" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, "") {
 		req.FailureMessage = runQuotaExceeded
@@ -176,14 +208,13 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 }
 
 func isQuotaOrRateLimitFailure(code, rawMessage, mappedMessage string) bool {
+	if code == "rate_limited" {
+		return false
+	}
 	if code == "quota_exceeded" || mappedMessage == runQuotaExceeded {
 		return true
 	}
-	lower := strings.ToLower(rawMessage)
-	return strings.Contains(lower, "quota") ||
-		strings.Contains(lower, "rate limit") ||
-		strings.Contains(lower, "rate_limit") ||
-		strings.Contains(lower, "429")
+	return code == "" && agent.ClassifyFailureCode(rawMessage) == agent.FailureCodeQuotaExceeded
 }
 
 func (s *RunService) recordQuotaExceededRateLimitBestEffort(ctx context.Context, wsID, runID uuid.UUID) {
@@ -270,7 +301,10 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			initialFallbackRoutes = decodeFallbackRoutes(a.FallbackRoutes)
 		}
 	}
+	var finishedIssue db.Issue
 	var finished, retry, escalated, failoverRun, continuationRun db.Run
+	var parentEscalation db.Run
+	var rootCreator uuid.UUID
 	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
@@ -308,6 +342,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 		}
+		finishedIssue = issue
 		var runtime db.Runtime
 		lockedRuntimes := make(map[uuid.UUID]db.Runtime)
 		var runtimeIDs []uuid.UUID
@@ -351,19 +386,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			lockedRuntimes[rtID] = rt
 		}
-		var squad db.Squad
-		agentIDs := []uuid.UUID{initial.AgentID}
-		if initial.SquadID.Valid {
-			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}})
-			if err != nil {
-				return err
-			}
-			if len(squads) != 0 {
-				squad = squads[0]
-				agentIDs = append(agentIDs, squad.LeaderAgentID)
-			}
-		}
-		agents, err := lockCollaborationAgents(ctx, q, wsID, agentIDs, true)
+		root, squad, rootSquad, agents, err := lockFinishAgents(ctx, q, initial, issue, req.Outcome == "failed")
 		if err != nil {
 			return err
 		}
@@ -378,7 +401,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		if len(req.UnmergedSources) > 0 && row.IssueID.Valid && (activeRun(row.Status) || row.Status == "cancelled") {
-			details, err := json.Marshal(map[string]any{"run_id": row.ID, "identifiers": req.UnmergedSources, "count": len(req.UnmergedSources)})
+			details, err := json.Marshal(map[string]any{"run_id": row.ID, "identifiers": req.UnmergedSources, "undetermined": req.UndeterminedSources, "count": len(req.UnmergedSources)})
 			if err != nil {
 				return err
 			}
@@ -389,6 +412,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			recordedPendingSources = n > 0
 		}
 		out.Status = row.Status
+		out.FinishedAt = row.FinishedAt.Time
 		if terminalRun(row.Status) {
 			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "" || req.PRURL != "") &&
 				(row.BranchName == "" || row.LeftoverRef == "" || row.PrUrl == "") {
@@ -431,6 +455,19 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
+		saveIssueSession := sessionID != ""
+		if saveIssueSession && issue.ID != uuid.Nil && row.RuntimeID.Valid && sessionID != row.SessionID {
+			existing, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// A finish without a matching main-turn update cannot transfer the
+			// claim receipt from an existing continuation to a different session.
+			if existing.SessionID != "" && existing.SessionID != sessionID {
+				saveIssueSession = false
+				sessionID = row.SessionID
+			}
+		}
 		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, req.PRURL, now)
 		if err != nil {
 			return err
@@ -455,6 +492,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		out.Status = finished.Status
+		out.FinishedAt = finished.FinishedAt.Time
 		if chat.ID != uuid.Nil && (!row.ChatID.Valid || row.ChatID.Bytes != chat.ID) {
 			return ErrRunForbidden
 		}
@@ -522,24 +560,23 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}); err != nil {
 				return fmt.Errorf("delete failed issue session: %w", err)
 			}
-		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
+		} else if saveIssueSession && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
-			if req.Outcome == "completed" {
-				var reviewFeedback string
-				if issue.ProjectID.Valid {
-					round, rErr := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-					if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-						return fmt.Errorf("read review feedback for session sync: %w", rErr)
-					}
-					if round.State == "returned" {
-						reviewFeedback = round.DecisionReason
+			if !req.SessionChanged && (req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "") {
+				var receipt protocol.RunContextReceipt
+				syncedIssueSeq = row.ContextSeq
+				// An older or unreadable receipt leaves the spec unsynced for the next claim.
+				if json.Unmarshal(row.ContextReceipt, &receipt) == nil && receipt.Issue != nil {
+					syncedStatusKey = receipt.Issue.StatusKey
+					syncedDescSHA = receipt.Issue.SpecSHA
+					if len(receipt.Issue.ReviewRoundIDs) > 0 {
+						syncedDescSHA += ":" + strings.Join(receipt.Issue.ReviewRoundIDs, ",")
+					} else if receipt.Issue.ReviewRoundID != "" {
+						syncedDescSHA += ":" + receipt.Issue.ReviewRoundID
 					}
 				}
-				syncedIssueSeq = row.ContextSeq
-				syncedStatusKey = issue.StatusKey
-				syncedDescSHA = issueSpecSHA256(NeutralDocMentions(issue.Description), issue.AcceptanceCriteria, reviewFeedback)
-			} else if req.SessionID != "" {
+			} else if !req.SessionChanged && req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
 					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
 				}); gErr == nil && existing.SessionID == sessionID {
@@ -662,7 +699,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return err
 			}
 			leader := agents[squad.LeaderAgentID]
-			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID && leader.ID == rootSquad.LeaderAgentID {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, leader, now)
+				if err != nil || parentEscalation.ID != uuid.Nil {
+					return err
+				}
+			} else if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
 					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -715,6 +757,17 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 
+		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
+			if root.CreatorType == ActorMember {
+				rootCreator = root.CreatorID
+			}
+			if parentEscalation.ID == uuid.Nil {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		// Rank 15: peer_asks
 		var nextTargetRunID uuid.UUID
 		switch {
@@ -737,12 +790,19 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			s.publishScoped(wsID, actor, &item.UserID, EventInboxChanged, nil)
 		}
 	}
+	if finished.Status == "completed" {
+		s.reconcileParent(ctx, wsID, finishedIssue.ParentID.Bytes, actor)
+		if isJoinedRun(finished.TriggerKind, finished.TriggerContext) {
+			s.reconcileParent(ctx, wsID, finishedIssue.ID, actor)
+		}
+	}
 	if recordedPendingSources && moved == nil {
 		s.publish(wsID, actor, EventActivityCreated, uuid.UUID(initial.IssueID.Bytes))
 	}
 	if finished.ID != uuid.Nil {
 		s.publishRun(actor, finished, audience)
 	}
+	s.publishQueued(actor, parentEscalation)
 	s.publishQueued(actor, retry, audience)
 	s.publishQueued(actor, escalated)
 	s.publishQueued(actor, continuationRun)
@@ -785,7 +845,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if failoverRun.ID != uuid.Nil {
 				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
 			} else if (finished.Status == "completed" && continuationRun.ID == uuid.Nil) || (finished.Status == "failed" && retry.ID == uuid.Nil) {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
 			}
 		}
 	}
@@ -825,6 +885,8 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		}
 	}
 	var finished, retry, escalated, failoverRun db.Run
+	var parentEscalation db.Run
+	var rootCreator uuid.UUID
 	var failoverReason string
 	var audience *uuid.UUID
 	var inputChanges, retryInputs []db.RunInput
@@ -885,19 +947,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			}
 			lockedRuntimes[rtID] = rt
 		}
-		var squad db.Squad
-		agentIDs := []uuid.UUID{initial.AgentID}
-		if initial.SquadID.Valid {
-			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}})
-			if err != nil {
-				return err
-			}
-			if len(squads) != 0 {
-				squad = squads[0]
-				agentIDs = append(agentIDs, squad.LeaderAgentID)
-			}
-		}
-		agents, err := lockCollaborationAgents(ctx, q, wsID, agentIDs, true)
+		root, squad, rootSquad, agents, err := lockFinishAgents(ctx, q, initial, issue, true)
 		if err != nil {
 			return err
 		}
@@ -993,7 +1043,12 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 				return err
 			}
 			leader := agents[squad.LeaderAgentID]
-			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID && leader.ID == rootSquad.LeaderAgentID {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, leader, now)
+				if err != nil || parentEscalation.ID != uuid.Nil {
+					return err
+				}
+			} else if leader.ID != uuid.Nil && leader.ID != row.AgentID {
 				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
 					WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
 					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now,
@@ -1050,6 +1105,17 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		if postErr != nil {
 			return postErr
 		}
+		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
+			if root.CreatorType == ActorMember {
+				rootCreator = root.CreatorID
+			}
+			if parentEscalation.ID == uuid.Nil {
+				parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		changedPeerAsks, wakePeerAskers, err = resolveRunPeerAsksTx(ctx, q, wsID, row.ID, "failed", "", retry.ID, now)
 		return err
 	})
@@ -1059,6 +1125,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	if finished.ID != uuid.Nil {
 		s.publishRun(actor, finished, audience)
 	}
+	s.publishQueued(actor, parentEscalation)
 	s.publishQueued(actor, retry, audience)
 	s.publishQueued(actor, escalated)
 	for _, input := range inputChanges {
@@ -1091,7 +1158,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if failoverRun.ID != uuid.Nil {
 				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
 			} else if finished.Status == "failed" && retry.ID == uuid.Nil {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
 			}
 		}
 	}
@@ -1202,7 +1269,7 @@ func (s *RunService) notifyRunFailoverInbox(ctx context.Context, wsID, issueID u
 	}
 }
 
-func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run) {
+func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
 	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
 	if err != nil {
 		return
@@ -1212,6 +1279,9 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 		return
 	}
 	recipients := make(map[uuid.UUID]bool)
+	if rootCreator != uuid.Nil {
+		recipients[rootCreator] = true
+	}
 	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
 		recipients[issue.AssigneeID.Bytes] = true
 	}
@@ -1220,6 +1290,10 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	}
 	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
 		recipients[run.TriggeredByID] = true
+	}
+	var deliveryRunID *uuid.UUID
+	if run.Status == "completed" {
+		deliveryRunID = &run.ID
 	}
 	if len(recipients) == 0 {
 		return
@@ -1237,14 +1311,15 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	aid := actor.ID
 	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &iid,
-			Kind:        kind,
-			Title:       title,
-			Body:        body,
-			ActorType:   actor.Type,
-			ActorID:     &aid,
+			WorkspaceID:   wsID,
+			UserID:        userID,
+			IssueID:       &iid,
+			Kind:          kind,
+			DeliveryRunID: deliveryRunID,
+			Title:         title,
+			Body:          body,
+			ActorType:     actor.Type,
+			ActorID:       &aid,
 			Details: map[string]any{
 				"run_id":          run.ID,
 				"status":          run.Status,
@@ -1306,6 +1381,72 @@ func lockRunIssue(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, f
 		return db.Issue{}, 0, nil, issueLookupError("lock run issue", err)
 	}
 	return issue, position, nil, nil
+}
+
+// The workspace lock held by finish protects task hierarchy and assignment.
+func lockFinishAgents(ctx context.Context, q *db.Queries, run db.Run, issue db.Issue, failed bool) (root db.Issue, squad db.Squad, rootSquad db.Squad, agents map[uuid.UUID]db.Agent, err error) {
+	var squadIDs []uuid.UUID
+	if run.SquadID.Valid {
+		squadIDs = append(squadIDs, run.SquadID.Bytes)
+	}
+	if failed && issue.ParentID.Valid {
+		root = issue
+		for root.ParentID.Valid {
+			root, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: run.WorkspaceID, ID: root.ParentID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				root = db.Issue{}
+				break
+			}
+			if err != nil {
+				return
+			}
+		}
+		if root.AssigneeType.String == ActorSquad && root.AssigneeID.Valid {
+			squadIDs = append(squadIDs, root.AssigneeID.Bytes)
+		}
+	}
+	agentIDs := []uuid.UUID{run.AgentID}
+	if len(squadIDs) > 0 {
+		var squads []db.Squad
+		squads, err = q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: run.WorkspaceID, Ids: squadIDs})
+		if err != nil {
+			return
+		}
+		for _, sq := range squads {
+			if run.SquadID == pgconv.UUID(sq.ID) {
+				squad = sq
+			}
+			if root.AssigneeType.String == ActorSquad && root.AssigneeID == pgconv.UUID(sq.ID) {
+				rootSquad = sq
+			}
+			agentIDs = append(agentIDs, sq.LeaderAgentID)
+		}
+	}
+	agents, err = lockCollaborationAgents(ctx, q, run.WorkspaceID, agentIDs, true)
+	return
+}
+
+func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issue, failed db.Run, squad db.Squad, leader db.Agent, now time.Time) (db.Run, error) {
+	if leader.ID == uuid.Nil {
+		return db.Run{}, nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: root.WorkspaceID, Key: root.StatusKey})
+	if err != nil || category == "closed" || category == "done" {
+		return db.Run{}, err
+	}
+	alreadyWoken, err := q.HasChildFailureTakeover(ctx, db.HasChildFailureTakeoverParams{WorkspaceID: root.WorkspaceID, RootID: pgconv.UUID(root.ID), ChildID: pgconv.UUID(child.ID)})
+	if alreadyWoken || err != nil {
+		return db.Run{}, err
+	}
+	ws, err := issueWorkspace(ctx, q, root.WorkspaceID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	payload, err := json.Marshal(protocol.ChildFailure{Identifier: FormatIssueIdentifier(ws.IssuePrefix, child.Number), RunID: failed.ID, Reason: PublicRunFailureMessage(failed.Status, failed.FailureKind, failed.FailureMessage)})
+	if err != nil {
+		return db.Run{}, err
+	}
+	return enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 }
 
 func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, actor Actor, now time.Time) (db.Run, error) {
