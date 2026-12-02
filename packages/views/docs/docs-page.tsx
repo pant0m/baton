@@ -50,7 +50,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const detailQuery = useDoc(api, workspace.id, effectiveDocId ?? "", {
     enabled: Boolean(effectiveDocId),
   });
-  const detailNotFound = detailQuery.error instanceof ApiError && detailQuery.error.status === 404;
+  const detailNotFound = detailQuery.error instanceof ApiError && [401, 403, 404].includes(detailQuery.error.status);
 
   function navigateToDoc(docId: string) {
     setLocalSelectedId(docId);
@@ -99,6 +99,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
             members={members}
             membersTruncated={membersQuery.data?.truncated}
             agents={agents}
+            onAccessCheck={() => void detailQuery.refetch()}
             onDeletedDoc={() => {
               setLocalSelectedId(undefined);
               push(paths.docs(workspace.slug));

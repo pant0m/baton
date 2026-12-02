@@ -23,7 +23,10 @@
     "remark-gfm": "catalog:",
     "@baton/editor": "workspace:*",
     "@tiptap/core": "catalog:",
-    "@tiptap/pm": "catalog:"
+    "@tiptap/pm": "catalog:",
+    "@hocuspocus/provider": "catalog:",
+    "@tiptap/y-tiptap": "catalog:",
+    "yjs": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",

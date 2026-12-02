@@ -1,0 +1,145 @@
+import { authorColor, encode } from "@baton/editor";
+import type { DocDetail, ApiClient } from "@baton/core";
+import type { Editor } from "@tiptap/core";
+import { keymap } from "@tiptap/pm/keymap";
+import { defaultCursorBuilder, redo, undo, yCursorPlugin, ySyncPlugin, yUndoPlugin } from "@tiptap/y-tiptap";
+import { HocuspocusProvider } from "@hocuspocus/provider";
+import { Doc } from "yjs";
+import type { DocumentSession } from "./document-session";
+
+export type Visitor = { type: "agent" | "member"; id: string; name: string; avatar?: string };
+export type Presence = { mode: "solo" | "live" | "reconnecting"; visitors: Visitor[] };
+type Grant = Extract<Awaited<ReturnType<ApiClient["docCollabTicket"]>>, { enabled: true }>;
+
+function isVisitor(value: unknown): value is Visitor {
+  return typeof value === "object" && value !== null && "type" in value &&
+    (value.type === "member" || value.type === "agent") && "id" in value &&
+    typeof value.id === "string" && "name" in value && typeof value.name === "string" &&
+    (!("avatar" in value) || typeof value.avatar === "string");
+}
+
+// Replaying incoming frames after ProseMirror consumes the final composition
+// mutation also keeps Yjs relative positions meaningful across that edit.
+class EditorProvider extends HocuspocusProvider {
+  composing = () => false;
+  queued: MessageEvent[] = [];
+  override onMessage(event: MessageEvent) {
+    if (this.composing()) this.queued.push(event);
+    else {
+      this.drain();
+      super.onMessage(event);
+    }
+  }
+  drain() {
+    if (!this.composing())
+      for (const event of this.queued.splice(0)) super.onMessage(event);
+  }
+}
+
+export function connectEditor(options: {
+  editor: Editor; session: DocumentSession<DocDetail>; grant: Grant; url: string;
+  renew: () => Promise<Awaited<ReturnType<ApiClient["docCollabTicket"]>>>;
+  publish: (presence: Presence) => void;
+  bound: (active: boolean) => void;
+  ended: (reason: string) => void;
+}) {
+  const { editor, session, grant, publish } = options;
+  const document = new Doc();
+  const soloPlugins = editor.state.plugins;
+  let active = false, stopped = false, first = true;
+  let disconnectBase: DocDetail | undefined;
+  let mode: Presence["mode"] = "solo";
+  let visitors: Visitor[] = [];
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let transition: ReturnType<typeof setTimeout> | undefined;
+  const update = () => publish({ mode, visitors });
+  function stop(reason: string, notify = true) {
+    if (stopped) return;
+    clearTimeout(deadline);
+    clearTimeout(transition);
+    if (notify && session.isComposing) {
+      transition = setTimeout(() => stop(reason), 50);
+      return;
+    }
+    stopped = true;
+    if (active && !editor.isDestroyed) {
+      const content = encode(editor.state.doc);
+      options.bound(false);
+      editor.view.updateState(editor.state.reconfigure({ plugins: soloPlugins }));
+      session.recoverBody(disconnectBase ?? session.base, content);
+    }
+    provider.destroy();
+    document.destroy();
+    if (notify) options.ended(reason);
+  }
+  function bind() {
+    if (stopped || !provider.synced) return;
+    clearTimeout(transition);
+    if (!session.canJoinLive && !active) {
+      transition = setTimeout(bind, 100);
+      return;
+    }
+    if (!active) {
+      active = true;
+      options.bound(true);
+      const historyKeys = keymap({
+        "Mod-z": state => { undo(state); return true; },
+        "Mod-y": state => { redo(state); return true; },
+        "Shift-Mod-z": state => { redo(state); return true; },
+      });
+      const plugins = [
+        historyKeys, ySyncPlugin(document.getXmlFragment("body")), yUndoPlugin(),
+        yCursorPlugin(provider.awareness!, {
+          awarenessStateFilter: (ours, theirs, state) => ours !== theirs && isVisitor(state.user),
+          cursorBuilder: user => defaultCursorBuilder({ ...user, color: authorColor(String(user.id)) }),
+          selectionBuilder: user => ({
+            style: "background-color: color-mix(in srgb, " + authorColor(String(user.id)) + " 30%, transparent)",
+          }),
+        }),
+        ...soloPlugins,
+      ];
+      editor.view.updateState(editor.state.reconfigure({ plugins }));
+      provider.setAwarenessField("cursor", provider.awareness?.getLocalState()?.cursor ?? null);
+    }
+    disconnectBase = undefined;
+    mode = "live";
+    update();
+  }
+  const provider = new EditorProvider({
+    url: options.url, name: session.base.id + "/" + grant.epoch, document,
+    token: async () => {
+      const ticket = first ? grant : await options.renew();
+      first = false;
+      if (!ticket.enabled || ticket.epoch !== grant.epoch) {
+        queueMicrotask(() => stop("stale_epoch"));
+        throw new Error("stale_epoch");
+      }
+      return ticket.ticket;
+    },
+    onSynced: ({ state }) => {
+      if (!state || stopped) return;
+      clearTimeout(deadline);
+      deadline = undefined;
+      bind();
+    },
+    onClose: ({ event }) => {
+      if (stopped) return;
+      if (["rejected", "ticket_expired", "stale_epoch", "visitor_limit", "workspace_limit", "document_limit"].includes(event.reason)) {
+        stop(event.reason);
+      } else if (active) {
+        disconnectBase ??= session.base;
+        mode = "reconnecting";
+        update();
+        deadline ??= setTimeout(() => stop("disconnected"), 8000);
+      }
+    },
+    onAuthenticationFailed: ({ reason }) => stop(reason),
+    onAwarenessChange: ({ states }) => {
+      visitors = [...new Map(states.filter(s => isVisitor(s.user)).map(s => [s.user.id, s.user as Visitor])).values()];
+      if (active && !stopped) update();
+    },
+  });
+  provider.composing = () => session.isComposing;
+  deadline = setTimeout(() => stop("sync_timeout"), 8000);
+  return { destroy: () => stop("unmount", false), drain: () => provider.drain() };
+}

@@ -12,7 +12,7 @@ import {
   type Member,
   type Agent,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, useCopy } from "@baton/ui";
+import { Avatar, Button, Callout, ConfirmDialog, useCopy } from "@baton/ui";
 import { useEffect, useReducer, useState } from "react";
 import { formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -30,6 +30,8 @@ import type { SelectionAnchor } from "./body-decorations";
 import { RichBody, type BodyInfo } from "./rich-body";
 
 // A navigation during the debounce or a conflict must not discard a draft.
+import type { Presence } from "./live-binding";
+
 const sessions = new Map<string, DocumentSession<DocDetail>>();
 export default function DocumentWorkspace({
   doc,
@@ -39,6 +41,7 @@ export default function DocumentWorkspace({
   members,
   membersTruncated,
   agents,
+  onAccessCheck,
   onDeletedDoc,
 }: {
   doc: DocDetail;
@@ -48,6 +51,7 @@ export default function DocumentWorkspace({
   members: readonly Member[];
   membersTruncated?: boolean;
   agents: readonly Agent[];
+  onAccessCheck: () => void;
   onDeletedDoc: () => void;
 }) {
   const api = useApi();
@@ -76,7 +80,7 @@ export default function DocumentWorkspace({
                 ...(draft.title !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
-                content: draft.content,
+                ...(draft.content !== base.content ? { content: draft.content } : {}),
               },
               { workspaceId: ws.id },
             );
@@ -114,6 +118,7 @@ export default function DocumentWorkspace({
     };
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
+  const [presence, setPresence] = useState<Presence>({mode: "solo", visitors: []});
   const [tab, setTab] = useState<DocInspectorTab>(
     threadId ? "comments" : "outline",
   );
@@ -165,9 +170,14 @@ export default function DocumentWorkspace({
           <span className="truncate">› {updated.title}</span>
         </nav>
         <div className="relative flex items-center gap-2">
+          {presence.mode !== "solo" && presence.visitors.map(visitor =>
+            <span key={visitor.id} title={visitor.name} data-visitor={visitor.id}>
+              <Avatar kind={visitor.type} seed={visitor.id} name={visitor.name} avatar={visitor.avatar} size="xs" />
+            </span>
+          )}
           <span role="status" className="text-muted">
             {t(
-              session.status === "saved"
+              presence.mode === "live" ? "docLive" : presence.mode === "reconnecting" ? "docReconnecting" : session.status === "saved"
                 ? "docSaved"
                 : session.status === "saving"
                   ? "docSaving"
@@ -323,6 +333,8 @@ export default function DocumentWorkspace({
             })}
           </button>
           <RichBody
+            onPresence={setPresence}
+            onAccessCheck={onAccessCheck}
             session={session}
             shareOrigin={shareOrigin}
             authors={authors}

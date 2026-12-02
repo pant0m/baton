@@ -65,3 +65,14 @@ it("applies a queued remote revision when undo removes the last unsaved edit", (
   session.edit({ content: initial.content });
   expect(session.draft.content).toBe("remote");
 });
+
+it("keeps the disconnect base when a direct write lands and saves the offline body once", async () => {
+  const save = vi.fn(async (_base: typeof initial, draft: {title: string; content: string}) =>
+    ({ ...draft, revision: 3 }));
+  const session = new DocumentSession(initial, save, () => {});
+  session.remote({ ...initial, content: "a\n\nB", revision: 2 });
+  session.recoverBody(initial, "A\n\nb");
+  await session.flush();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.draft.content).toBe("A\n\nB");
+});

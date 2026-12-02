@@ -37,6 +37,8 @@ export const docMessages = {
   docDeleteConfirmBody: "删除「{title}」后无法恢复，其历史版本与批注也将一并移除。",
   docRevisionBadge: "v{revision}",
   docUpdatedMeta: "{actor} · {time} 编辑",
+  docLive: "实时协作",
+  docReconnecting: "重新连接中…",
   docSaved: "已保存",
   docSaving: "保存中…",
   docUnsaved: "未保存",

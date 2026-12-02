@@ -1,5 +1,6 @@
 import { decode, encode, extensions, splitBlocks } from "@baton/editor";
 import {
+  ApiError,
   paths,
   type Agent,
   type DocComment,
@@ -33,7 +34,11 @@ import type { DocumentSession } from "./document-session";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
 
+import type { connectEditor, Presence } from "./live-binding";
+
 type Props = {
+  onPresence: (presence: Presence) => void;
+  onAccessCheck: () => void;
   session: DocumentSession<DocDetail>;
   shareOrigin: string;
   authors: boolean;
@@ -62,6 +67,7 @@ export function RichBody(props: Props) {
   const host = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
+  const bound = useRef(false);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
   const menu = useRef<HTMLDivElement>(null);
@@ -83,6 +89,7 @@ export function RichBody(props: Props) {
     const element = host.current!;
     let source = "",
       blocks: string[] = [];
+    let connection: ReturnType<typeof connectEditor> | undefined;
     const pending = new Map<symbol, number>();
     const data = (a: Author) =>
       a.type === "agent"
@@ -318,7 +325,10 @@ export function RichBody(props: Props) {
           compositionend: () => {
             // Let ProseMirror flush the composition DOM mutations first.
             setTimeout(() => {
-              if (ed.isDestroyed || !ed.view.composing) session.compose(false);
+              if (ed.isDestroyed || !ed.view.composing) {
+                session.compose(false);
+                connection?.drain();
+              }
             }, 0);
             return false;
           },
@@ -332,7 +342,7 @@ export function RichBody(props: Props) {
       onSelectionUpdate: ({ editor }) => updateTrigger(editor),
       onUpdate: ({ editor }) => {
         shown.current = encode(editor.state.doc);
-        session.edit({ content: shown.current });
+        if (!bound.current) session.edit({ content: shown.current });
         latest.current.onInfo(bodyInfo(editor.state.doc));
         updateTrigger(editor);
       },
@@ -442,7 +452,39 @@ export function RichBody(props: Props) {
       }),
     );
     latest.current.onInfo(bodyInfo(ed.state.doc));
+    const abort = new AbortController();
+    let retry: ReturnType<typeof setTimeout>;
+    const renew = () => api.docCollabTicket(session.base.id, { workspaceId: ws.id, signal: abort.signal });
+    async function join() {
+      try {
+        const grant = await renew();
+        if (!grant.enabled || abort.signal.aborted) return;
+        const { connectEditor } = await import("./live-binding");
+        if (abort.signal.aborted) return;
+        const url = new URL("/api/collab", location.origin);
+        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+        connection = connectEditor({
+          editor: ed, session, grant, url: url.href, renew,
+          publish: presence => latest.current.onPresence(presence),
+          bound: active => { bound.current = active; },
+          ended: reason => {
+            latest.current.onPresence({ mode: "solo", visitors: [] });
+            if (reason === "rejected") latest.current.onAccessCheck();
+            retry = setTimeout(join, reason === "stale_epoch" ? 0 : 5000);
+          },
+        });
+      } catch (err) {
+        if (abort.signal.aborted) return;
+        if (err instanceof ApiError && [401, 403, 404].includes(err.status))
+          latest.current.onAccessCheck();
+        else retry = setTimeout(join, 5000);
+      }
+    }
+    void join();
     return () => {
+      abort.abort();
+      clearTimeout(retry);
+      connection?.destroy();
       ed.destroy();
       editor.current = undefined;
       fileInput.removeEventListener("change", choose);
@@ -451,7 +493,7 @@ export function RichBody(props: Props) {
   useEffect(() => {
     const ed = editor.current,
       content = props.session.draft.content;
-    if (!ed || ed.view.composing || content === shown.current) return;
+    if (bound.current || !ed || ed.view.composing || content === shown.current) return;
     shown.current = content;
     ed.chain()
       .setMeta("addToHistory", false)
@@ -481,7 +523,7 @@ export function RichBody(props: Props) {
             ?.getAttribute("data-thread");
           if (thread) props.onThread(thread);
         }}
-        className="wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
+        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />
       {Array.from(portals, ([el, child]) => createPortal(child, el))}
