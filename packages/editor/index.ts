@@ -252,6 +252,13 @@ function fromMarkdown(
 }
 
 export function decode(source: string, target: Schema = schema): PMNode {
+  // A single plain paragraph needs neither a Markdown token stream nor an AST.
+  // Avoid their per-character allocations for large legacy text documents.
+  if (/^[\p{L}\p{N}][\p{L}\p{N} ]*$/u.test(source) && !source.endsWith(" ")) {
+    const paragraph = target.node("paragraph", { source }, target.text(source));
+    originals.set(paragraph.attrs, paragraph);
+    return target.node("doc", null, [paragraph]);
+  }
   const tree = markdown.parse(source);
   const blocks = sourceBlocks(source, tree);
   const definitions = new Map<string, Definition>();
