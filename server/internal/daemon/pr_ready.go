@@ -1,7 +1,7 @@
 package daemon
 
 import (
-	"baton/server/pkg/protocol"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"baton/server/pkg/protocol"
 )
 
 var draftPrefix = regexp.MustCompile(`(?i)^\s*(?:\[(?:draft|wip)\]|\((?:draft|wip)\)|(?:draft|wip):)\s*`)
@@ -17,14 +19,16 @@ func markPullRequestReady(ctx context.Context, in protocol.ReadyPullRequestReque
 	if in.Number < 1 || !validRepositoryPath(in.Repo) {
 		return errors.New("invalid pull request")
 	}
-	bundle := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: in.Env}}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var info remoteRepoInfo
 	info.Provider = in.Provider
 	switch in.Provider {
 	case "github":
-		info.Token = lookupShipEnv(bundle, "GITHUB_TOKEN", "GH_TOKEN")
-		base := strings.TrimRight(lookupShipEnv(bundle, "GITHUB_API_URL"), "/")
+		info.Token = cmp.Or(strings.TrimSpace(in.Env["GITHUB_TOKEN"]), strings.TrimSpace(in.Env["GH_TOKEN"]))
+		if info.Token == "" {
+			return errors.New("missing delivery credential")
+		}
+		base := strings.TrimRight(strings.TrimSpace(in.Env["GITHUB_API_URL"]), "/")
 		if base == "" {
 			base = defaultGitHubAPIURL
 		}
@@ -61,8 +65,11 @@ func markPullRequestReady(ctx context.Context, in protocol.ReadyPullRequestReque
 			return errors.New("pull request is not ready")
 		}
 	case "gitlab":
-		info.Token = lookupShipEnv(bundle, "GITLAB_TOKEN")
-		base := strings.TrimRight(lookupShipEnv(bundle, "GITLAB_API_URL"), "/")
+		info.Token = strings.TrimSpace(in.Env["GITLAB_TOKEN"])
+		if info.Token == "" {
+			return errors.New("missing delivery credential")
+		}
+		base := strings.TrimRight(strings.TrimSpace(in.Env["GITLAB_API_URL"]), "/")
 		if base == "" {
 			base = defaultGitLabAPIURL
 		}

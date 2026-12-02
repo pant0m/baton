@@ -539,3 +539,22 @@ func TestReadyGitLabMergeRequestPreservesTitleOnRetry(t *testing.T) {
 		t.Fatal(updates.Load())
 	}
 }
+
+func TestReadyPullRequestUsesOnlyDeliveryCredentials(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "daemon-account")
+	t.Setenv("GITLAB_TOKEN", "daemon-account")
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request reached code host without a delivery credential")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer host.Close()
+	for _, provider := range []string{"github", "gitlab"} {
+		err := markPullRequestReady(t.Context(), protocol.ReadyPullRequestRequest{
+			Provider: provider, Repo: "acme/demo", Number: 12,
+			Env: map[string]string{"GITHUB_API_URL": host.URL, "GITLAB_API_URL": host.URL},
+		})
+		if err == nil {
+			t.Fatal("missing delivery credential was accepted", provider)
+		}
+	}
+}
