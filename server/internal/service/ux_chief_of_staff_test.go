@@ -380,7 +380,7 @@ func TestJoinedParentWakeup(t *testing.T) {
 		t.Fatalf("unexpected JoinedChildren = %+v", bundle.JoinedChildren)
 	}
 
-	// Squad-assigned parent with all children cancelled (0 done) -> NO wakeup
+	// Squad-assigned parent with all children cancelled -> wakes squad leader; moving child to done after consuming wakes again!
 	leader := f.createBoundAgent(t, "SquadParentLeader")
 	sq, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{
 		Name:          new("ParentSquad"),
@@ -408,16 +408,21 @@ func TestJoinedParentWakeup(t *testing.T) {
 	if _, err := f.issues.Move(ctxActor, f.ws, sqChild.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
 		t.Fatal(err)
 	}
-	if sqRuns := listParentRuns(sqParent.ID); len(sqRuns) != 0 {
-		t.Fatalf("all-cancelled children should not wake parent: runs=%+v", sqRuns)
+	sqRuns := listParentRuns(sqParent.ID)
+	if len(sqRuns) != 1 || sqRuns[0].TriggerKind != "children_completed" || sqRuns[0].AgentID != leader.ID || sqRuns[0].SquadID.Bytes != sq.ID {
+		t.Fatalf("all-cancelled children should wake squad parent leader: runs=%+v", sqRuns)
 	}
-	// Moving child to done DOES wake squad leader!
+	sqClaim := f.claimByRunID(t, sqRuns[0].ID)
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, sqClaim.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	// Moving child to done yields a new status token and wakes squad leader again!
 	if _, err := f.issues.Move(ctxActor, f.ws, sqChild.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	sqRuns := listParentRuns(sqParent.ID)
-	if len(sqRuns) != 1 || sqRuns[0].TriggerKind != "children_completed" || sqRuns[0].AgentID != leader.ID || sqRuns[0].SquadID.Bytes != sq.ID {
-		t.Fatalf("squad parent wakeup runs = %+v", sqRuns)
+	sqRuns = listParentRuns(sqParent.ID)
+	if len(sqRuns) != 2 {
+		t.Fatalf("squad parent wakeup runs after done transition = %+v, want 2", sqRuns)
 	}
 }
 

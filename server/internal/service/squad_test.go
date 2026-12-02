@@ -594,3 +594,120 @@ func TestClaimCompensationUsesCommittedSquadState(t *testing.T) {
 		})
 	}
 }
+
+func TestSquadLeaderChangePreservesMembersAndRetargetsLeaderRoleRuns(t *testing.T) {
+	seedKindRun := func(t *testing.T, f runFixture, issue, squad, agent uuid.UUID, kind string, triggerCtx string) uuid.UUID {
+		t.Helper()
+		var id uuid.UUID
+		err := f.pool.QueryRow(t.Context(), `
+			INSERT INTO runs (workspace_id, issue_id, squad_id, is_guest, agent_id, runtime_id, trigger_kind, trigger_context, triggered_by_type, triggered_by_id, status, created_at, updated_at)
+			VALUES ($1, $2, $3, false, $4, $5, $6, $7::jsonb, 'member', $8, 'queued', $9, $9) RETURNING id`,
+			f.ws, issue, squad, agent, f.claim.RuntimeID, kind, triggerCtx, f.owner, statusClock()).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	checkRun := func(t *testing.T, f runFixture, label string, id uuid.UUID, wantStatus string, wantAgent uuid.UUID) {
+		t.Helper()
+		var gotStatus string
+		var gotAgent uuid.UUID
+		if err := f.pool.QueryRow(t.Context(), `SELECT status, agent_id FROM runs WHERE workspace_id = $1 AND id = $2`, f.ws, id).Scan(&gotStatus, &gotAgent); err != nil {
+			t.Fatal(err)
+		}
+		if gotStatus != wantStatus || gotAgent != wantAgent {
+			t.Errorf("%s: status=%s agent=%s, want status=%s agent=%s", label, gotStatus, gotAgent, wantStatus, wantAgent)
+		}
+	}
+
+	t.Run("leader_change_retaining_old_leader", func(t *testing.T) {
+		f := newRunFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		squads := service.NewSquadService(f.pool, f.q, statusClock)
+		squads.Runs = f.runs
+
+		oldLeader := f.agent
+		newLeader := createSquadAgent(t, f.agents, f.ws, f.owner, "NewLeader").ID
+		member := createSquadAgent(t, f.agents, f.ws, f.owner, "Member").ID
+		squad := createTestSquad(t, squads, f.ws, f.owner, oldLeader, "Core", []service.SquadMemberInput{
+			{MemberType: "agent", MemberID: oldLeader},
+			{MemberType: "agent", MemberID: newLeader},
+			{MemberType: "agent", MemberID: member},
+		})
+		issue := f.createRunIssue(t, "todo")
+		assignIssueToSquad(t, f, issue.ID, squad.ID)
+
+		oldLeaderOwn := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "mention", `{}`)
+		seedSquadInput(t, f, oldLeaderOwn, "initial_comment")
+		newLeaderOwn := seedKindRun(t, f, issue.ID, squad.ID, newLeader, "squad_dispatch", `{}`)
+		seedSquadInput(t, f, newLeaderOwn, "initial_comment")
+		memberOwn := seedKindRun(t, f, issue.ID, squad.ID, member, "squad_dispatch", `{}`)
+
+		squadAssign := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "assign", `{}`)
+		escalation := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "squad_escalation", `{}`)
+		squadReview := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "squad_review", `{}`)
+		squadSynth := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "squad_synthesis", `{}`)
+		takeoverCtx := `{"identifier":"WOR-9","run_id":"` + uuid.NewString() + `","reason":"failed"}`
+		takeover := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "squad_escalation", takeoverCtx)
+
+		if _, err := squads.Update(ctx, f.ws, squad.ID, service.SquadInput{LeaderAgentID: &newLeader}); err != nil {
+			t.Fatal(err)
+		}
+
+		checkRun(t, f, "retained old leader personal mention run", oldLeaderOwn, "queued", oldLeader)
+		checkRun(t, f, "new leader personal dispatch run", newLeaderOwn, "queued", newLeader)
+		checkRun(t, f, "retained member dispatch run", memberOwn, "queued", member)
+
+		checkRun(t, f, "leader-role squad assign run", squadAssign, "queued", newLeader)
+		checkRun(t, f, "leader-role escalation run", escalation, "queued", newLeader)
+		checkRun(t, f, "leader-role squad review run", squadReview, "queued", newLeader)
+		checkRun(t, f, "leader-role squad synthesis run", squadSynth, "queued", newLeader)
+		checkRun(t, f, "leader-role child takeover run", takeover, "queued", newLeader)
+	})
+
+	t.Run("leader_change_removing_old_leader_and_evicting_member", func(t *testing.T) {
+		f := newRunFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		squads := service.NewSquadService(f.pool, f.q, statusClock)
+		squads.Runs = f.runs
+
+		oldLeader := f.agent
+		newLeader := createSquadAgent(t, f.agents, f.ws, f.owner, "NewLeader").ID
+		evicted := createSquadAgent(t, f.agents, f.ws, f.owner, "Evicted").ID
+		kept := createSquadAgent(t, f.agents, f.ws, f.owner, "Kept").ID
+		squad := createTestSquad(t, squads, f.ws, f.owner, oldLeader, "Core", []service.SquadMemberInput{
+			{MemberType: "agent", MemberID: oldLeader},
+			{MemberType: "agent", MemberID: newLeader},
+			{MemberType: "agent", MemberID: evicted},
+			{MemberType: "agent", MemberID: kept},
+		})
+		issue := f.createRunIssue(t, "todo")
+		assignIssueToSquad(t, f, issue.ID, squad.ID)
+
+		squadAssign := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "assign", `{}`)
+		squadReview := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "squad_review", `{}`)
+		oldLeaderOwn := seedKindRun(t, f, issue.ID, squad.ID, oldLeader, "mention", `{}`)
+		seedSquadInput(t, f, oldLeaderOwn, "initial_comment")
+		evictedOwn := seedKindRun(t, f, issue.ID, squad.ID, evicted, "squad_dispatch", `{}`)
+		seedSquadInput(t, f, evictedOwn, "initial_comment")
+		newLeaderOwn := seedKindRun(t, f, issue.ID, squad.ID, newLeader, "squad_dispatch", `{}`)
+		keptOwn := seedKindRun(t, f, issue.ID, squad.ID, kept, "squad_dispatch", `{}`)
+
+		remaining := []service.SquadMemberInput{
+			{MemberType: "agent", MemberID: newLeader},
+			{MemberType: "agent", MemberID: kept},
+		}
+		if _, err := squads.Update(ctx, f.ws, squad.ID, service.SquadInput{LeaderAgentID: &newLeader, Members: &remaining}); err != nil {
+			t.Fatal(err)
+		}
+
+		checkRun(t, f, "leader-role squad assign when old leader removed", squadAssign, "queued", newLeader)
+		checkRun(t, f, "leader-role squad review when old leader removed", squadReview, "queued", newLeader)
+		checkRun(t, f, "removed old leader personal mention run", oldLeaderOwn, "cancelled", oldLeader)
+		assertSquadInputFailures(t, f, oldLeaderOwn, "squad_member_removed", 1)
+		checkRun(t, f, "removed member personal dispatch run", evictedOwn, "cancelled", evicted)
+		assertSquadInputFailures(t, f, evictedOwn, "squad_member_removed", 1)
+		checkRun(t, f, "new leader personal dispatch run", newLeaderOwn, "queued", newLeader)
+		checkRun(t, f, "kept member personal dispatch run", keptOwn, "queued", kept)
+	})
+}

@@ -8,8 +8,7 @@ import (
 )
 
 type RuntimeCapabilities struct {
-	ProvisionalSynthesis bool `json:"provisional_synthesis,omitempty"`
-	LocalWorktree        bool `json:"local_worktree,omitempty"`
+	LocalWorktree bool `json:"local_worktree,omitempty"`
 	// MidRunInput reports that the runtime's CLI can accept acknowledged input during a run.
 	MidRunInput   bool `json:"mid_run_input,omitempty"`
 	DockerSandbox bool `json:"docker_sandbox,omitempty"`
@@ -147,12 +146,11 @@ type PluginBundle struct {
 }
 
 type JoinedChildSnapshot struct {
-	OutstandingRuns []uuid.UUID `json:"outstanding_runs,omitempty"`
-	ID              uuid.UUID   `json:"id"`
-	Identifier      string      `json:"identifier"`
-	Title           string      `json:"title"`
-	StatusKey       string      `json:"status_key"`
-	Category        string      `json:"category"`
+	ID         uuid.UUID `json:"id"`
+	Identifier string    `json:"identifier"`
+	Title      string    `json:"title"`
+	StatusKey  string    `json:"status_key"`
+	Category   string    `json:"category"`
 }
 
 type RunDescriptor struct {
@@ -318,6 +316,7 @@ type IssueSnapshot struct {
 	SessionSynced        bool                  `json:"session_synced,omitempty"`
 	DescriptionChanged   bool                  `json:"description_changed,omitempty"`
 	PreviousStatusKey    string                `json:"previous_status_key,omitempty"`
+	Comments             []IssueDeltaComment   `json:"comments,omitempty"`
 	DeltaComments        []IssueDeltaComment   `json:"delta_comments,omitempty"`
 	PeerContext          *PeerExecutionContext `json:"peer_context,omitempty"`
 	ContinuationSummary  string                `json:"continuation_summary,omitempty"`
@@ -434,7 +433,6 @@ type AckRunInputResponse struct {
 
 type FinishRunRequest struct {
 	UndeterminedSources []string                  `json:"undetermined_sources,omitempty"`
-	SessionChanged      bool                      `json:"session_changed,omitempty"`
 	PromptAccepted      bool                      `json:"prompt_accepted,omitempty"`
 	UnmergedSources     []string                  `json:"unmerged_sources,omitempty"`
 	RuntimeID           uuid.UUID                 `json:"runtime_id"`
@@ -452,10 +450,11 @@ type FinishRunRequest struct {
 }
 
 type FinishRunResponse struct {
-	FinishedAt time.Time  `json:"finished_at,omitzero"`
-	RunID      uuid.UUID  `json:"run_id"`
-	Status     string     `json:"status"`
-	RetryRunID *uuid.UUID `json:"retry_run_id"`
+	FinishedAt  time.Time  `json:"finished_at,omitzero"`
+	RunID       uuid.UUID  `json:"run_id"`
+	Status      string     `json:"status"`
+	RetryRunID  *uuid.UUID `json:"retry_run_id"`
+	KeepSession bool       `json:"keep_session,omitempty"`
 }
 
 type RunEventItem struct {

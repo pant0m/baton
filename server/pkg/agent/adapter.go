@@ -57,6 +57,7 @@ type StagedPlugin struct {
 }
 
 type RunOptions struct {
+	RuntimeKind        string
 	WorkDir            string
 	SessionDir         string
 	SessionID          string
@@ -78,6 +79,7 @@ type RunOptions struct {
 	Mode               string
 	Container          *ContainerSpec
 	WarmPool           *warmpool.Pool
+	WarmHold           *warmpool.Hold
 	EphemeralWorkDir   bool
 }
 

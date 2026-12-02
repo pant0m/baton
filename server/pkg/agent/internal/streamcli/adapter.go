@@ -112,7 +112,9 @@ func (a adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" {
 		return nil, fmt.Errorf("unsupported %s run mode", a.engine.DisplayName)
 	}
-	return a.start(ctx, opts, &opts.BatonEnv)
+	return cliproc.StartWithResumeFallback(ctx, opts, func(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+		return a.start(ctx, opts, &opts.BatonEnv)
+	})
 }
 
 func (a adapter) start(ctx context.Context, opts agent.RunOptions, baton *agent.BatonRunEnv) (agent.Session, error) {

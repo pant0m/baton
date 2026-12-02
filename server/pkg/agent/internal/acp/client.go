@@ -111,7 +111,9 @@ func (a *Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessi
 	default:
 		return nil, fmt.Errorf("unsupported %s run mode %q", a.engine.DisplayName, opts.Mode)
 	}
-	return a.start(ctx, opts, opts.Mode == "draft")
+	return cliproc.StartWithResumeFallback(ctx, opts, func(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+		return a.start(ctx, opts, false)
+	})
 }
 
 func (a *Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (agent.Session, error) {

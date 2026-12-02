@@ -38,6 +38,7 @@ func newMultiAgentSquadFixture(t *testing.T) multiAgentSquadFixture {
 	}
 	rt := reg.Runtimes[0]
 	runs := service.NewRunService(f.pool, q, statusClock)
+	f.Runs = runs
 	agents := service.NewAgentService(f.pool, q, statusClock)
 	agents.Runs = runs
 	squads := service.NewSquadService(f.pool, q, statusClock)

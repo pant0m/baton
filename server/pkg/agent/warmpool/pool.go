@@ -23,6 +23,14 @@ type WarmEntry interface {
 	Close() error
 }
 
+// SessionKey builds the pool key for a native session under adapterKind.
+func SessionKey(adapterKind, sessionID string) string {
+	if adapterKind == "" || sessionID == "" {
+		return ""
+	}
+	return adapterKind + ":" + sessionID
+}
+
 // Config tunes a Pool. The zero value uses the defaults of eight idle entries
 // and a fifteen minute idle lifetime.
 type Config struct {
@@ -62,6 +70,7 @@ type Pool struct {
 	mu     sync.Mutex
 	cfg    Config
 	idle   map[string]*node
+	holds  map[*Hold]struct{}
 	head   *node // most recently parked
 	tail   *node // least recently parked
 	closed bool
@@ -69,16 +78,102 @@ type Pool struct {
 	done   chan struct{}
 }
 
+// Hold stages one active turn's warm entry until the server confirms via
+// FinishRun whether the session is still wanted.
+type Hold struct {
+	pool   *Pool
+	entry  WarmEntry
+	closed bool
+}
+
 // New starts a pool with cfg. Close must be called to stop its reaper.
 func New(cfg Config) *Pool {
 	p := &Pool{
-		cfg:  cfg.normalized(),
-		idle: make(map[string]*node),
-		stop: make(chan struct{}),
-		done: make(chan struct{}),
+		cfg:   cfg.normalized(),
+		idle:  make(map[string]*node),
+		holds: make(map[*Hold]struct{}),
+		stop:  make(chan struct{}),
+		done:  make(chan struct{}),
 	}
 	go p.reap()
 	return p
+}
+
+// NewHold creates a Hold bound to p so an active turn can stage its completed
+// launch without exposing it as idle before FinishRun replies.
+func (p *Pool) NewHold() *Hold {
+	h := &Hold{pool: p}
+	p.mu.Lock()
+	if p.closed {
+		h.closed = true
+	} else {
+		p.holds[h] = struct{}{}
+	}
+	p.mu.Unlock()
+	return h
+}
+
+// Pool reports the pool h parks into. A nil Hold has none.
+func (h *Hold) Pool() *Pool {
+	if h == nil {
+		return nil
+	}
+	return h.pool
+}
+
+// Stage holds entry until Release or Evict decides whether to park or close it.
+func (h *Hold) Stage(entry WarmEntry) bool {
+	if entry == nil {
+		return false
+	}
+	if h == nil || h.pool == nil || entry.Key() == "" || !entry.Alive() {
+		_ = entry.Close()
+		return false
+	}
+	var replaced WarmEntry
+	p := h.pool
+	p.mu.Lock()
+	if p.closed || h.closed {
+		p.mu.Unlock()
+		_ = entry.Close()
+		return false
+	}
+	if h.entry != nil && h.entry != entry {
+		replaced = h.entry
+	}
+	h.entry = entry
+	p.mu.Unlock()
+	if replaced != nil {
+		_ = replaced.Close()
+	}
+	return true
+}
+
+// Release parks the staged entry in Pool when keep is true, or closes it immediately.
+func (h *Hold) Release(keep bool) bool {
+	if h == nil || h.pool == nil {
+		return false
+	}
+	p := h.pool
+	p.mu.Lock()
+	delete(p.holds, h)
+	if h.closed {
+		p.mu.Unlock()
+		return false
+	}
+	h.closed = true
+	entry := h.entry
+	h.entry = nil
+	poolClosed := p.closed
+	p.mu.Unlock()
+	if entry == nil {
+		return false
+	}
+	if !keep || poolClosed {
+		_ = entry.Close()
+		return false
+	}
+	return p.Put(entry)
 }
 
 // Acquire removes the idle entry for key and hands it to a caller when it is
@@ -158,22 +253,32 @@ func (p *Pool) Put(entry WarmEntry) bool {
 	return true
 }
 
-// Evict removes and closes the idle entry for key, if any.
+// Evict removes and closes the idle or staged entry for key, if any.
 func (p *Pool) Evict(key string) {
+	var toClose []WarmEntry
 	p.mu.Lock()
 	n := p.idle[key]
 	if n != nil {
 		p.remove(n)
 		delete(p.idle, key)
+		toClose = append(toClose, n.entry)
+	}
+	for h := range p.holds {
+		if h.entry != nil && h.entry.Key() == key {
+			toClose = append(toClose, h.entry)
+			h.entry = nil
+			h.closed = true
+			delete(p.holds, h)
+		}
 	}
 	p.mu.Unlock()
-	if n != nil {
-		_ = n.entry.Close()
+	for _, entry := range toClose {
+		_ = entry.Close()
 	}
 }
 
-// Close stops the reaper, drains every idle entry, and closes each one. It is
-// safe to call more than once.
+// Close stops the reaper, drains every idle and staged entry, and closes each one.
+// It is safe to call more than once.
 func (p *Pool) Close() error {
 	p.mu.Lock()
 	if p.closed {
@@ -187,7 +292,15 @@ func (p *Pool) Close() error {
 	for _, n := range p.idle {
 		entries = append(entries, n.entry)
 	}
+	for h := range p.holds {
+		if h.entry != nil {
+			entries = append(entries, h.entry)
+			h.entry = nil
+		}
+		h.closed = true
+	}
 	p.idle = make(map[string]*node)
+	p.holds = make(map[*Hold]struct{})
 	p.head, p.tail = nil, nil
 	p.mu.Unlock()
 

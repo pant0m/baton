@@ -466,6 +466,29 @@ func TestLegacyDeliveryResolution(t *testing.T) {
 	}
 }
 
+func TestLegacyDeliveryWithoutBranchOrDaemonAckSkipsStaleLocalBranch(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-2", "stale_file", "stale from earlier run")
+	ref := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
+	stale := f.git(t, f.repo, "rev-parse", ref)
+	// Simulate pre-upgrade state: earlier run left local branch baton/bat-2, no delivered ref,
+	// and later pre-upgrade completed run had empty head_sha, empty branch_name, and no daemon_ack.
+	f.git(t, f.repo, "update-ref", "-d", ref)
+	child.DeliveryRunID = uuid.New()
+	child.HeadSHA = ""
+	child.DeliveredBranch = ""
+	child.EmptyDelivery = false
+	child.Uncertain = false
+
+	s := taskSource{issue: child}
+	if err := s.resolveDelivery(t.Context(), f.cfg, f.repo, f.b.Run.WorkspaceID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if s.tip != "" || s.status != uncertainDelivery {
+		t.Fatalf("expected uncertainDelivery skip instead of merging stale branch (%s), got tip=%q status=%q", stale, s.tip, s.status)
+	}
+}
+
 func TestNewDeliveryWinsOverWaitingParentClaim(t *testing.T) {
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "child", "accepted")

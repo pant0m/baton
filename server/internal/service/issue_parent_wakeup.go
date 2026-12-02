@@ -23,7 +23,26 @@ func (s *RunService) checkJoinedParentWakeup(ctx context.Context, ws uuid.UUID, 
 	}
 }
 
-func loadSynthesis(ctx context.Context, q *db.Queries, run db.Run, now time.Time, provisional bool) ([]db.ListSynthesisChildrenRow, error) {
+func (s *RunService) reconcileIssueParent(ctx context.Context, ws, issueID uuid.UUID, actor Actor) {
+	if s == nil || issueID == uuid.Nil {
+		return
+	}
+	issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: issueID})
+	if err == nil && issue.ParentID.Valid {
+		s.reconcileParent(ctx, ws, issue.ParentID.Bytes, actor)
+	}
+}
+
+func synthesisHeld(children []db.ListSynthesisChildrenRow, run db.Run, now time.Time) bool {
+	for _, child := range children {
+		if child.Hold || (child.GraceHold && now.Sub(run.CreatedAt) < 2*time.Minute) {
+			return true
+		}
+	}
+	return false
+}
+
+func loadSynthesis(ctx context.Context, q *db.Queries, run db.Run, now time.Time) ([]db.ListSynthesisChildrenRow, error) {
 	children, err := q.ListSynthesisChildren(ctx, db.ListSynthesisChildrenParams{WorkspaceID: run.WorkspaceID, ParentID: run.IssueID.Bytes, OnlineSince: now.Add(-runtimeOnlineWindow)})
 	if err != nil {
 		return nil, err
@@ -34,13 +53,8 @@ func loadSynthesis(ctx context.Context, q *db.Queries, run db.Run, now time.Time
 	if children[0].Finished && !children[0].Owed {
 		return nil, errSynthesisObsolete
 	}
-	if !children[0].Finished {
+	if !children[0].Finished || synthesisHeld(children, run, now) {
 		return nil, errSynthesisHeld
-	}
-	for _, child := range children {
-		if child.Hold || (len(child.Outstanding) > 0 && (!provisional || now.Sub(run.CreatedAt) < 2*time.Minute)) {
-			return nil, errSynthesisHeld
-		}
 	}
 	return children, nil
 }
@@ -50,6 +64,7 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 		return
 	}
 	var queued db.Run
+	var wakeRuntime pgtype.UUID
 	var ended []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -68,7 +83,8 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 				return err
 			}
 		}
-		children, err := q.ListSynthesisChildren(ctx, db.ListSynthesisChildrenParams{WorkspaceID: ws, ParentID: parentID, OnlineSince: s.now().Add(-runtimeOnlineWindow)})
+		now := s.now()
+		children, err := q.ListSynthesisChildren(ctx, db.ListSynthesisChildrenParams{WorkspaceID: ws, ParentID: parentID, OnlineSince: now.Add(-runtimeOnlineWindow)})
 		if err != nil {
 			return err
 		}
@@ -93,9 +109,15 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 			}
 			if r.Status != "queued" || (target.ID == r.AgentID && squad == r.SquadID && (!children[0].Finished || children[0].Owed)) {
 				present = true
+				if r.Status == "queued" && children[0].Finished && children[0].Owed && !synthesisHeld(children, r, now) {
+					wakeRuntime = target.RuntimeID
+					if r.RouteIndex > 0 {
+						wakeRuntime = r.RuntimeID
+					}
+				}
 				continue
 			}
-			saved, err := terminateRunTx(ctx, q, r, "cancelled", "", "synthesis responsibility ended", r.SessionID, "", "", "", s.now())
+			saved, err := terminateRunTx(ctx, q, r, "cancelled", "", "synthesis responsibility ended", r.SessionID, "", "", "", now)
 			if err != nil {
 				return err
 			}
@@ -105,13 +127,13 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 			if actor.ID == uuid.Nil {
 				actor = Actor{Type: parent.CreatorType, ID: parent.CreatorID}
 			}
-			queued, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(parentID), AgentID: target.ID, SquadID: squad, RuntimeID: target.RuntimeID, TriggerKind: "children_completed", TriggerContext: []byte(`{"joined_children":[]}`), TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, CreatedAt: s.now()})
+			queued, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(parentID), AgentID: target.ID, SquadID: squad, RuntimeID: target.RuntimeID, TriggerKind: "children_completed", TriggerContext: []byte(`{"joined_children":[]}`), TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 			if err != nil {
 				return err
 			}
 		}
 		for _, r := range ended {
-			if _, err := terminalizeRunInputs(ctx, q, r, "failed", "synthesis_responsibility_ended", s.now()); err != nil {
+			if _, err := terminalizeRunInputs(ctx, q, r, "failed", "synthesis_responsibility_ended", now); err != nil {
 				return err
 			}
 		}
@@ -124,7 +146,11 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 	for _, r := range ended {
 		s.publishCancelled(actor, r)
 	}
-	s.publishQueued(actor, queued)
+	if queued.ID != uuid.Nil {
+		s.publishQueued(actor, queued)
+	} else if s.OnRunQueued != nil && wakeRuntime.Valid {
+		s.OnRunQueued(ws, wakeRuntime.Bytes)
+	}
 }
 
 func isJoinedRun(kind string, payload []byte) bool {

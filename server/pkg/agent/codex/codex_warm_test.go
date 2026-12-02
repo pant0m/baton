@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/internal/cliproc"
 	"baton/server/pkg/agent/warmpool"
+	"baton/server/pkg/protocol"
 )
 
 func writeMockAppServer(t *testing.T, body string) string {
@@ -352,5 +354,166 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_
 	countBytes, err := os.ReadFile(execCountFile)
 	if err != nil || string(countBytes) != "x" {
 		t.Fatalf("expected exactly 1 exec invocation (zero double-execution), got %q (err=%v)", string(countBytes), err)
+	}
+}
+
+func TestCodexWarmFingerprintCoversSkillsMCPPluginsAndEnvKeys(t *testing.T) {
+	pidsFile := filepath.Join(t.TempDir(), "pids.txt")
+	bin := writeMockAppServer(t, `
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.180.0")
+    sys.exit(0)
+if sys.argv[1:] == ["app-server", "--help"]:
+    print("Usage: codex app-server --listen stdio://")
+    sys.exit(0)
+with open(`+strconv.Quote(pidsFile)+`, "a") as f:
+    f.write(f"{os.getpid()}\n")
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+thread_id = "th-fp"
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    m = msg.get("method", "")
+    rid = msg.get("id")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"serverInfo": {"name": "codex"}}})
+    elif m == "thread/start":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"thread": {"id": thread_id}}})
+    elif m == "thread/resume":
+        thread_id = msg["params"]["threadId"]
+        send({"jsonrpc": "2.0", "id": rid, "result": {"thread": {"id": thread_id}}})
+    elif m == "turn/start":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"turn": {"id": "tu-1"}}})
+        send({"jsonrpc": "2.0", "method": "turn/started", "params": {"threadId": thread_id, "turn": {"id": "tu-1"}}})
+        send({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": thread_id, "turnId": "tu-1", "item": {"id": "m1", "type": "agentMessage", "text": f"pid:{os.getpid()}"}}})
+        send({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": thread_id, "turn": {"id": "tu-1", "status": "completed"}}})
+`)
+
+	skillDir1 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(skillDir1, "SKILL.md"), []byte("# Skill v1"), 0o600)
+	skillDir2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(skillDir2, "SKILL.md"), []byte("# Skill v2"), 0o600)
+
+	pluginDir1 := t.TempDir()
+	pluginDir2 := t.TempDir()
+
+	a := Adapter{BinaryPath: bin}
+
+	cases := []struct {
+		name      string
+		expectOld bool
+		mutate    func(*agent.RunOptions)
+	}{
+		{
+			name: "skills",
+			mutate: func(o *agent.RunOptions) {
+				o.Skills = []agent.StagedSkill{{Name: "deploy", Description: "v2", DirPath: skillDir2}}
+			},
+		},
+		{
+			name: "mcp_servers",
+			mutate: func(o *agent.RunOptions) {
+				o.WorkspaceMCP = []protocol.MCPServerConfig{{Name: "docs", Transport: "http", URL: "https://mcp-v2.example.com"}}
+			},
+		},
+		{
+			name: "plugins",
+			mutate: func(o *agent.RunOptions) {
+				o.Plugins = []agent.StagedPlugin{{ID: "pl-2", Name: "audit", Version: "2.0.0", DirPath: pluginDir2}}
+			},
+		},
+		{
+			name:      "runtime_profile",
+			expectOld: true, // different RuntimeKind uses a distinct session key; old idle entry stays isolated until TTL
+			mutate: func(o *agent.RunOptions) {
+				o.RuntimeKind = "prof_corp_b"
+			},
+		},
+		{
+			name: "runtime_profile_args",
+			mutate: func(o *agent.RunOptions) {
+				o.CustomArgs = []string{"--profile-v2"}
+			},
+		},
+		{
+			name: "env_var_keys",
+			mutate: func(o *agent.RunOptions) {
+				o.EnvVars = map[string]string{"KEY_B": "1"}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := warmpool.New(warmpool.Config{MaxIdle: 4, IdleTTL: time.Minute})
+			defer pool.Close()
+			workDir := t.TempDir()
+			base := agent.RunOptions{
+				RuntimeKind:  "prof_corp_a",
+				WorkDir:      workDir,
+				Prompt:       "turn 1",
+				WarmPool:     pool,
+				Skills:       []agent.StagedSkill{{Name: "deploy", Description: "v1", DirPath: skillDir1}},
+				WorkspaceMCP: []protocol.MCPServerConfig{{Name: "docs", Transport: "http", URL: "https://mcp-v1.example.com"}},
+				Plugins:      []agent.StagedPlugin{{ID: "pl-1", Name: "audit", Version: "1.0.0", DirPath: pluginDir1}},
+				EnvVars:      map[string]string{"KEY_A": "1"},
+				CustomArgs:   []string{"--profile-v1"},
+				Timeout:      10 * time.Second,
+			}
+			s1, err := a.Start(t.Context(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, r1 := collect(s1)
+			if r1.Outcome != "completed" {
+				t.Fatalf("turn 1 = %+v", r1)
+			}
+			oldPID, err := strconv.Atoi(strings.TrimPrefix(r1.FinalText, "pid:"))
+			if err != nil || oldPID <= 0 {
+				t.Fatalf("parse old pid from %q: %v", r1.FinalText, err)
+			}
+
+			// Sanity: identical config reuses the same process!
+			same := base
+			same.SessionID = r1.SessionID
+			same.Prompt = "turn 1b"
+			sSame, err := a.Start(t.Context(), same)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, rSame := collect(sSame)
+			if rSame.Outcome != "completed" || rSame.FinalText != r1.FinalText {
+				t.Fatalf("identical config did not reuse warm process: r1=%q rSame=%q", r1.FinalText, rSame.FinalText)
+			}
+
+			changed := base
+			changed.SessionID = r1.SessionID
+			changed.Prompt = "turn 2"
+			tc.mutate(&changed)
+			s2, err := a.Start(t.Context(), changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, r2 := collect(s2)
+			if r2.Outcome != "completed" {
+				t.Fatalf("turn 2 = %+v", r2)
+			}
+			if r1.FinalText == r2.FinalText {
+				t.Fatalf("config change in %s reused old warm process (%s) instead of starting a new one", tc.name, r1.FinalText)
+			}
+			if !tc.expectOld {
+				deadline := time.Now().Add(800 * time.Millisecond)
+				for time.Now().Before(deadline) && syscall.Kill(oldPID, 0) == nil {
+					time.Sleep(15 * time.Millisecond)
+				}
+				if syscall.Kill(oldPID, 0) == nil {
+					t.Fatalf("fingerprint mismatch in %s did not close old warm process PID %d", tc.name, oldPID)
+				}
+			}
+		})
 	}
 }

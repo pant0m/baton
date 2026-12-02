@@ -57,7 +57,9 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	default:
 		return nil, errors.New("unsupported Antigravity run mode")
 	}
-	return a.start(ctx, opts, false)
+	return cliproc.StartWithResumeFallback(ctx, opts, func(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+		return a.start(ctx, opts, false)
+	})
 }
 
 func buildAntigravityHooksJSON(cliPath string) ([]byte, error) {

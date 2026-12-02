@@ -194,7 +194,7 @@ func (d *daemon) serveSocket(parent context.Context, socket *websocket.Conn) err
 			var sid string
 			if json.Unmarshal(message.Payload, &sid) == nil && validSessionID(sid) {
 				if p := d.getWarmPool(); p != nil {
-					p.Evict(d.adapter.Kind() + ":" + sid)
+					p.Evict(warmpool.SessionKey(d.adapter.Kind(), sid))
 				}
 			}
 		case protocol.TypeTaskAvailable:

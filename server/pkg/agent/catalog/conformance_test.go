@@ -348,3 +348,59 @@ func TestAdaptersEmitTheCanonicalRunEventContract(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeFailureBeforeOutputFallsBackToFreshAcrossAdapters(t *testing.T) {
+	for _, kind := range []string{"claude", "codex", "grok", "pi", "antigravity", "praisonai", "gemini"} {
+		t.Run(kind, func(t *testing.T) {
+			body := replyScripts[kind]
+			binDir := t.TempDir()
+			attemptsFile := filepath.Join(binDir, "attempts.txt")
+			binary := filepath.Join(binDir, "fake-"+kind)
+			script := `#!/bin/sh
+printf '%s\n' "$*" >> "` + attemptsFile + `"
+case " $* " in
+  *" --resume "*|*" resume "*|*" --session-id "*|*" --session "*)
+    printf 'session dead-session-id not found\n' >&2
+    exit 1
+    ;;
+esac
+` + body + "\n"
+			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			adapter, err := New(kind, Options{Binary: binary, LocalUserConfigDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sessionDir := t.TempDir()
+			freshCalled := false
+			sess, err := adapter.Start(t.Context(), agent.RunOptions{
+				WorkDir:     t.TempDir(),
+				SessionDir:  sessionDir,
+				SessionID:   "dead-session-id",
+				Prompt:      "DELTA_PROMPT",
+				FreshPrompt: func() string { freshCalled = true; return "FRESH_FULL_CONTEXT" },
+				Mode:        "json",
+				Timeout:     10 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			for range sess.Events() {
+			}
+			for range sess.Usage() {
+			}
+			var ids []string
+			for id := range sess.SessionID() {
+				ids = append(ids, id)
+			}
+			res, err := sess.Wait()
+			if err != nil || res.Outcome != "completed" || !freshCalled {
+				t.Fatalf("fallback failed: res=%+v err=%v freshCalled=%v", res, err, freshCalled)
+			}
+			if slices.Contains(ids, "dead-session-id") {
+				t.Fatalf("unconfirmed dead-session-id emitted: %v", ids)
+			}
+		})
+	}
+}

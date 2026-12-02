@@ -938,3 +938,36 @@ func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshPromptIncludesTaskComments(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "issue", SessionID: "dead-sess"},
+		Issue: protocol.IssueSnapshot{
+			Identifier:    "BAT-55",
+			Title:         "Preserve comments on fallback",
+			Priority:      "high",
+			StatusKey:     "in_progress",
+			Description:   "Full issue description.",
+			SessionSynced: true,
+			DeltaComments: []protocol.IssueDeltaComment{
+				{IssueSeq: 4, AuthorType: "member", AuthorName: "Alice", Body: "Keep UTC timestamps in logs."},
+			},
+		},
+	}
+	fresh := buildRunPromptWithWorktree(bundle, false, nil)
+	if !strings.Contains(fresh, "Keep UTC timestamps in logs.") {
+		t.Fatalf("FreshPrompt dropped Issue.DeltaComments:\n%s", fresh)
+	}
+	if strings.Contains(fresh, "## Since Your Last Run") {
+		t.Fatalf("FreshPrompt unexpectedly used resumed header:\n%s", fresh)
+	}
+
+	bundle.Issue.Comments = []protocol.IssueDeltaComment{
+		{IssueSeq: 2, AuthorType: "member", AuthorName: "Bob", Body: "Initial context from turn 1."},
+		{IssueSeq: 4, AuthorType: "member", AuthorName: "Alice", Body: "Keep UTC timestamps in logs."},
+	}
+	freshWithFull := buildRunPromptWithWorktree(bundle, false, nil)
+	if !strings.Contains(freshWithFull, "Initial context from turn 1.") || !strings.Contains(freshWithFull, "Keep UTC timestamps in logs.") {
+		t.Fatalf("FreshPrompt missing full Issue.Comments:\n%s", freshWithFull)
+	}
+}

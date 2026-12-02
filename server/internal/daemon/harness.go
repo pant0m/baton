@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"baton/server/pkg/agent"
+	"baton/server/pkg/agent/warmpool"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
@@ -329,16 +330,20 @@ func (d *daemon) runFollowUpTurn(
 	turnOpts.Mode = "json"
 	turnOpts.Prompt = prompt
 	turnOpts.WarmPool = nil
+	turnOpts.WarmHold = nil
+	if base.WarmHold != nil {
+		base.WarmHold.Release(false)
+	}
 
 	sid := ""
 	if outcome != nil {
 		sid = outcome.SessionID
 	}
-	if validSessionID(sid) && agent.PrepareSessionResume(d.adapter.Kind(), base.SessionDir, sid, base.WorkDir, base.EphemeralWorkDir, hasLocalSession) {
+	if validSessionID(sid) && agent.PrepareSessionResume(adapterEngineKind(d.adapter), base.SessionDir, sid, base.WorkDir, base.EphemeralWorkDir, hasLocalSession) {
 		turnOpts.FreshPrompt = nil
 		turnOpts.SessionID = sid
 		if base.WarmPool != nil {
-			base.WarmPool.Evict(d.adapter.Kind() + ":" + sid)
+			base.WarmPool.Evict(warmpool.SessionKey(d.adapter.Kind(), sid))
 		}
 	} else {
 		turnOpts.SessionID = ""

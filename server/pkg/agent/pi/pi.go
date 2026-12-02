@@ -122,6 +122,10 @@ func ValidateCustomArgs(args []string) error {
 }
 
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+	return cliproc.StartWithResumeFallback(ctx, opts, a.startOnce)
+}
+
+func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
 	mode := opts.Mode
 	if mode == "" {
 		mode = "json"
@@ -180,8 +184,11 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 			_, _, migErr = sessionmig.EnsurePiSession(root, opts.SessionID, opts.WorkDir)
 		}
 		if migErr != nil {
-			cleanup()
-			return nil, errors.New(redactor.RedactString(migErr.Error()))
+			opts.SessionID = ""
+			if opts.FreshPrompt != nil {
+				opts.Prompt = opts.FreshPrompt()
+				opts.FreshPrompt = nil
+			}
 		}
 	}
 

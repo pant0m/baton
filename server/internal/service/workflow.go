@@ -309,6 +309,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
 		s.publishBulkIssues(wsID, actor, moves.positions, updates)
 		s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, moves.ids)
+		moves.reconcileParents(ctx, s.Runs, wsID, actor)
 	}
 	return result, nil
 }

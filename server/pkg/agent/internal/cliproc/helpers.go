@@ -3,9 +3,12 @@ package cliproc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -554,4 +557,457 @@ func ResolveBinary(binary string) (string, os.FileInfo, error) {
 // StripBatonEnv removes all BATON_* entries from an environment slice.
 func StripBatonEnv(entries []string) []string {
 	return stripBatonEnv(entries)
+}
+
+// StartWithResumeFallback runs start with opts, and if resuming a prior session
+// fails before the CLI produces any reply or tool call, starts a fresh session
+// with full context.
+func StartWithResumeFallback(
+	ctx context.Context,
+	opts agent.RunOptions,
+	start func(context.Context, agent.RunOptions) (agent.Session, error),
+) (agent.Session, error) {
+	if strings.TrimSpace(opts.SessionID) == "" || opts.Mode == "draft" {
+		return start(ctx, opts)
+	}
+	first, err := start(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	fb := &resumeFallbackSession{
+		events:  make(chan agent.Event, 32),
+		usage:   make(chan protocol.UsageSnapshot, 8),
+		ids:     make(chan string, 2),
+		ready:   make(chan struct{}),
+		settled: make(chan struct{}),
+		done:    make(chan struct{}),
+		current: first,
+	}
+	firstSteer, isSteerable := first.(agent.SteerableSession)
+	fb.currentSteer = firstSteer
+	go fb.run(ctx, opts, first, firstSteer, start)
+	if isSteerable {
+		return &steerableResumeFallback{fb}, nil
+	}
+	return fb, nil
+}
+
+type resumeFallbackSession struct {
+	events  chan agent.Event
+	usage   chan protocol.UsageSnapshot
+	ids     chan string
+	ready   chan struct{}
+	settled chan struct{}
+	done    chan struct{}
+
+	readyOnce   sync.Once
+	settledOnce sync.Once
+
+	mu           sync.Mutex
+	current      agent.Session
+	currentSteer agent.SteerableSession
+	cancelled    bool
+	steered      bool
+
+	result  agent.Result
+	waitErr error
+}
+
+type steerableResumeFallback struct {
+	*resumeFallbackSession
+}
+
+var (
+	_ agent.SteerableSession = (*steerableResumeFallback)(nil)
+	_ agent.DeferredSteerAck = (*steerableResumeFallback)(nil)
+)
+
+func (s *resumeFallbackSession) Events() <-chan agent.Event           { return s.events }
+func (s *resumeFallbackSession) Usage() <-chan protocol.UsageSnapshot { return s.usage }
+func (s *resumeFallbackSession) SessionID() <-chan string             { return s.ids }
+
+func (s *resumeFallbackSession) Cancel() {
+	s.mu.Lock()
+	s.cancelled = true
+	cur := s.current
+	s.mu.Unlock()
+	s.readyOnce.Do(func() { close(s.ready) })
+	s.settledOnce.Do(func() { close(s.settled) })
+	if cur != nil {
+		cur.Cancel()
+	}
+}
+
+func (s *resumeFallbackSession) Wait() (agent.Result, error) {
+	<-s.done
+	return s.result, s.waitErr
+}
+
+func (s *steerableResumeFallback) Ready() <-chan struct{}   { return s.ready }
+func (s *steerableResumeFallback) Settled() <-chan struct{} { return s.settled }
+
+func (s *steerableResumeFallback) AcksSteerOnTakeUp() bool {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	d, ok := cs.(agent.DeferredSteerAck)
+	return ok && d.AcksSteerOnTakeUp()
+}
+
+func (s *steerableResumeFallback) IsSteerable() bool {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	return cs != nil && cs.IsSteerable()
+}
+
+func (s *steerableResumeFallback) Steer(ctx context.Context, inputID, message string) (agent.SteerOutcome, error) {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	if cs == nil {
+		return agent.SteerFailed, errors.New("session is not steerable")
+	}
+	outcome, err := cs.Steer(ctx, inputID, message)
+	if outcome == agent.SteerDelivered || outcome == agent.SteerUncertain {
+		s.mu.Lock()
+		s.steered = true
+		s.mu.Unlock()
+	}
+	return outcome, err
+}
+
+func isReplyOrToolEvent(kind string) bool {
+	switch kind {
+	case protocol.EventKindMessage, protocol.EventKindToolStart, protocol.EventKindToolUpdate, protocol.EventKindToolEnd:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *resumeFallbackSession) run(
+	ctx context.Context,
+	opts agent.RunOptions,
+	first agent.Session,
+	firstSteer agent.SteerableSession,
+	start func(context.Context, agent.RunOptions) (agent.Session, error),
+) {
+	defer func() {
+		s.readyOnce.Do(func() { close(s.ready) })
+		s.settledOnce.Do(func() { close(s.settled) })
+		close(s.ids)
+		close(s.usage)
+		close(s.events)
+		close(s.done)
+	}()
+
+	attempt1Done := make(chan struct{})
+	if firstSteer != nil {
+		go func() {
+			select {
+			case <-firstSteer.Ready():
+				if firstSteer.IsSteerable() {
+					s.readyOnce.Do(func() { close(s.ready) })
+				}
+			case <-attempt1Done:
+			}
+		}()
+	}
+
+	var pendingEvents []agent.Event
+	var pendingUsage []protocol.UsageSnapshot
+	committed := false
+	flush := func() {
+		for _, ev := range pendingEvents {
+			s.events <- ev
+		}
+		pendingEvents = nil
+		for _, u := range pendingUsage {
+			s.usage <- u
+		}
+		pendingUsage = nil
+	}
+
+	evCh, usCh, idCh := first.Events(), first.Usage(), first.SessionID()
+	for evCh != nil || usCh != nil || idCh != nil {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil
+				continue
+			}
+			if !committed && isReplyOrToolEvent(ev.Kind) {
+				committed = true
+				flush()
+			}
+			if committed {
+				s.events <- ev
+			} else {
+				pendingEvents = append(pendingEvents, ev)
+			}
+		case u, ok := <-usCh:
+			if !ok {
+				usCh = nil
+				continue
+			}
+			if committed {
+				s.usage <- u
+			} else {
+				pendingUsage = append(pendingUsage, u)
+			}
+		case id, ok := <-idCh:
+			if !ok {
+				idCh = nil
+				continue
+			}
+			s.ids <- id
+		}
+	}
+	res1, waitErr1 := first.Wait()
+	close(attempt1Done)
+
+	s.mu.Lock()
+	cancelled := s.cancelled
+	steered := s.steered
+	s.mu.Unlock()
+
+	if committed || steered || cancelled || ctx.Err() != nil || (waitErr1 == nil && res1.Outcome != "failed") {
+		flush()
+		s.result, s.waitErr = res1, waitErr1
+		return
+	}
+
+	freshOpts := opts
+	freshOpts.SessionID = ""
+	if opts.FreshPrompt != nil {
+		freshOpts.Prompt = opts.FreshPrompt()
+	}
+	freshOpts.FreshPrompt = nil
+
+	second, err := start(ctx, freshOpts)
+	if err != nil {
+		msg := err.Error()
+		s.result = agent.Result{
+			Outcome:        "failed",
+			FailureKind:    agent.ClassifyFailure(msg),
+			FailureMessage: msg,
+		}
+		s.events <- agent.Event{
+			Kind:      protocol.EventKindError,
+			Payload:   mustErrorPayload(msg),
+			CreatedAt: time.Now().UTC(),
+		}
+		return
+	}
+
+	secondSteer, _ := second.(agent.SteerableSession)
+	s.mu.Lock()
+	s.current = second
+	s.currentSteer = secondSteer
+	wasCancelled := s.cancelled
+	s.mu.Unlock()
+	if wasCancelled {
+		second.Cancel()
+	}
+	if secondSteer != nil {
+		go func() {
+			<-secondSteer.Ready()
+			s.readyOnce.Do(func() { close(s.ready) })
+		}()
+		go func() {
+			<-secondSteer.Settled()
+			s.settledOnce.Do(func() { close(s.settled) })
+		}()
+	}
+
+	evCh, usCh, idCh = second.Events(), second.Usage(), second.SessionID()
+	for evCh != nil || usCh != nil || idCh != nil {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil
+				continue
+			}
+			s.events <- ev
+		case u, ok := <-usCh:
+			if !ok {
+				usCh = nil
+				continue
+			}
+			s.usage <- u
+		case id, ok := <-idCh:
+			if !ok {
+				idCh = nil
+				continue
+			}
+			s.ids <- id
+		}
+	}
+	s.result, s.waitErr = second.Wait()
+}
+
+func mustErrorPayload(message string) json.RawMessage {
+	raw, err := json.Marshal(protocol.ErrorEvent(message))
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}
+
+// WriteWarmConfigFingerprint hashes all shared agent configuration inputs that
+// govern whether a parked warm CLI session can be reused: runtime profile/kind,
+// executable path, canonical working directory, system prompt, skills, MCP
+// servers, plugins, environment variables, and custom arguments.
+func WriteWarmConfigFingerprint(h hash.Hash, runtimeKind, binary string, opts agent.RunOptions) {
+	writeField := func(s string) {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(s), s)
+	}
+	writeBytes := func(b []byte) {
+		_, _ = fmt.Fprintf(h, "%d:", len(b))
+		_, _ = h.Write(b)
+		_, _ = h.Write([]byte{'|'})
+	}
+	hashPathContents := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return
+		}
+		if !info.IsDir() {
+			if data, readErr := os.ReadFile(p); readErr == nil {
+				sum := sha256.Sum256(data)
+				writeBytes(sum[:])
+			}
+			return
+		}
+		var rels []string
+		_ = filepath.WalkDir(p, func(cur string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || !d.Type().IsRegular() {
+				return nil
+			}
+			if rel, relErr := filepath.Rel(p, cur); relErr == nil {
+				rels = append(rels, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		slices.Sort(rels)
+		writeField(fmt.Sprintf("files:%d", len(rels)))
+		for _, rel := range rels {
+			writeField(rel)
+			if data, readErr := os.ReadFile(filepath.Join(p, filepath.FromSlash(rel))); readErr == nil {
+				sum := sha256.Sum256(data)
+				writeBytes(sum[:])
+			}
+		}
+	}
+	hashMCPList := func(label string, servers []protocol.MCPServerConfig) {
+		writeField(fmt.Sprintf("%s:%d", label, len(servers)))
+		for _, srv := range servers {
+			writeField(srv.Name)
+			writeField(srv.Transport)
+			writeField(srv.Command)
+			writeField(fmt.Sprintf("args:%d", len(srv.Args)))
+			for _, arg := range srv.Args {
+				writeField(arg)
+			}
+			writeField(srv.Cwd)
+			writeField(srv.URL)
+			envKeys := make([]string, 0, len(srv.Env))
+			for k := range srv.Env {
+				envKeys = append(envKeys, k)
+			}
+			slices.Sort(envKeys)
+			writeField(fmt.Sprintf("env:%d", len(envKeys)))
+			for _, k := range envKeys {
+				writeField(k)
+				writeField(srv.Env[k])
+			}
+			hdrKeys := make([]string, 0, len(srv.Headers))
+			for k := range srv.Headers {
+				hdrKeys = append(hdrKeys, k)
+			}
+			slices.Sort(hdrKeys)
+			writeField(fmt.Sprintf("headers:%d", len(hdrKeys)))
+			for _, k := range hdrKeys {
+				writeField(k)
+				writeField(srv.Headers[k])
+			}
+		}
+	}
+
+	workDir := strings.TrimSpace(opts.WorkDir)
+	if workDir != "" {
+		if abs, err := filepath.Abs(workDir); err == nil {
+			if real, symErr := filepath.EvalSymlinks(abs); symErr == nil {
+				workDir = real
+			} else {
+				workDir = abs
+			}
+		}
+	}
+
+	writeField(runtimeKind)
+	writeField(binary)
+	writeField(workDir)
+	writeField(opts.SystemPrompt)
+
+	seenSkillDirs := make(map[string]bool, len(opts.Skills))
+	writeField(fmt.Sprintf("skills:%d", len(opts.Skills)))
+	for _, s := range opts.Skills {
+		writeField(s.Name)
+		writeField(s.Description)
+		writeField(s.Source)
+		writeField(s.DirPath)
+		hashPathContents(s.DirPath)
+		if trimmed := strings.TrimSpace(s.DirPath); trimmed != "" {
+			seenSkillDirs[trimmed] = true
+		}
+	}
+	var extraPaths []string
+	for _, p := range opts.SkillPaths {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" && !seenSkillDirs[trimmed] {
+			seenSkillDirs[trimmed] = true
+			extraPaths = append(extraPaths, trimmed)
+		}
+	}
+	writeField(fmt.Sprintf("skill_paths:%d", len(extraPaths)))
+	for _, p := range extraPaths {
+		writeField(p)
+		hashPathContents(p)
+	}
+
+	hashMCPList("workspace_mcp", opts.WorkspaceMCP)
+	hashMCPList("private_mcp", opts.AgentPrivateMCP)
+
+	writeField(fmt.Sprintf("plugins:%d", len(opts.Plugins)))
+	for _, p := range opts.Plugins {
+		writeField(p.ID)
+		writeField(p.Name)
+		writeField(p.Version)
+		writeField(strings.TrimSpace(p.DirPath))
+		writeBytes(p.HooksJSON)
+		writeBytes(p.MCPJSON)
+		hashPathContents(p.DirPath)
+	}
+
+	envKeys := make([]string, 0, len(opts.EnvVars))
+	for k := range opts.EnvVars {
+		envKeys = append(envKeys, k)
+	}
+	slices.Sort(envKeys)
+	writeField(fmt.Sprintf("env:%d", len(envKeys)))
+	for _, k := range envKeys {
+		writeField(k)
+		writeField(opts.EnvVars[k])
+	}
+
+	writeField(fmt.Sprintf("args:%d", len(opts.CustomArgs)))
+	for _, arg := range opts.CustomArgs {
+		writeField(arg)
+	}
 }

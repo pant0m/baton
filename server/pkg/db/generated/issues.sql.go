@@ -1067,7 +1067,7 @@ func (q *Queries) ListIssuesAssignedToSquad(ctx context.Context, arg ListIssuesA
 }
 
 const listIssuesForWorkflowRemap = `-- name: ListIssuesForWorkflowRemap :many
-SELECT i.id, i.status_key FROM issues i
+SELECT i.id, i.parent_id, i.status_key FROM issues i
 LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_type_key
 LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
 LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
@@ -1090,8 +1090,9 @@ type ListIssuesForWorkflowRemapParams struct {
 }
 
 type ListIssuesForWorkflowRemapRow struct {
-	ID        uuid.UUID `json:"id"`
-	StatusKey string    `json:"status_key"`
+	ID        uuid.UUID   `json:"id"`
+	ParentID  pgtype.UUID `json:"parent_id"`
+	StatusKey string      `json:"status_key"`
 }
 
 func (q *Queries) ListIssuesForWorkflowRemap(ctx context.Context, arg ListIssuesForWorkflowRemapParams) ([]ListIssuesForWorkflowRemapRow, error) {
@@ -1109,7 +1110,7 @@ func (q *Queries) ListIssuesForWorkflowRemap(ctx context.Context, arg ListIssues
 	items := []ListIssuesForWorkflowRemapRow{}
 	for rows.Next() {
 		var i ListIssuesForWorkflowRemapRow
-		if err := rows.Scan(&i.ID, &i.StatusKey); err != nil {
+		if err := rows.Scan(&i.ID, &i.ParentID, &i.StatusKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

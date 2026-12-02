@@ -113,7 +113,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 				case "/api/daemon/register":
 					in := readRequest[protocol.RegisterRequest](t, r)
 					machineID.Store(in.MachineID)
-					if in.BootID == uuid.Nil || len(in.DaemonSecret) != 64 || !slices.Equal(in.Runtimes, []protocol.RegisterRuntimeSpec{{CLIKind: "pi", CLIVersion: "1.6.1", MaxConcurrency: 2, Capabilities: protocol.RuntimeCapabilities{ProvisionalSynthesis: true, LocalWorktree: true, MidRunInput: true}}}) {
+					if in.BootID == uuid.Nil || len(in.DaemonSecret) != 64 || !slices.Equal(in.Runtimes, []protocol.RegisterRuntimeSpec{{CLIKind: "pi", CLIVersion: "1.6.1", MaxConcurrency: 2, Capabilities: protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: true}}}) {
 						t.Error("incorrect daemon registration")
 					}
 					respond(t, w, protocol.RegisterResponse{Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, Generation: 1}}})

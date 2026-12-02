@@ -290,8 +290,12 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 		if err != nil {
 			return err
 		}
-		affected := squadAgentsWithChangedEligibility(previous, members, oldLeader, row.LeaderAgentID)
-		if err := lockSquadRoster(ctx, q, wsID, row.LeaderAgentID, members, affected); err != nil {
+		removed := squadRemovedAgents(previous, members, oldLeader)
+		lockIDs := removed
+		if oldLeader != row.LeaderAgentID && !slices.Contains(lockIDs, oldLeader) {
+			lockIDs = append(slices.Clone(lockIDs), oldLeader)
+		}
+		if err := lockSquadRoster(ctx, q, wsID, row.LeaderAgentID, members, lockIDs); err != nil {
 			return err
 		}
 		now := s.now()
@@ -309,20 +313,28 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 				return err
 			}
 		}
-		if len(affected) > 0 {
+		if oldLeader != row.LeaderAgentID || len(removed) > 0 {
 			queued, err := lockQueuedSquadRuns(ctx, q, wsID, id)
 			if err != nil {
 				return err
 			}
 			var ids []uuid.UUID
 			for _, run := range queued {
-				if run.AgentID != row.LeaderAgentID && childTakeover(run) {
-					saved, err := q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: wsID, ID: run.ID, AgentID: row.LeaderAgentID, UpdatedAt: now})
+				if oldLeader != row.LeaderAgentID && run.AgentID != row.LeaderAgentID && (run.AgentID == oldLeader || childTakeover(run)) {
+					leaderRole, err := isSquadLeaderRoleRun(ctx, q, wsID, run)
 					if err != nil {
 						return err
 					}
-					transferred = append(transferred, saved)
-				} else if slices.Contains(affected, run.AgentID) && !isJoinedRun(run.TriggerKind, run.TriggerContext) {
+					if leaderRole {
+						saved, err := q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: wsID, ID: run.ID, AgentID: row.LeaderAgentID, UpdatedAt: now})
+						if err != nil {
+							return err
+						}
+						transferred = append(transferred, saved)
+						continue
+					}
+				}
+				if slices.Contains(removed, run.AgentID) && !isJoinedRun(run.TriggerKind, run.TriggerContext) {
 					ids = append(ids, run.ID)
 				}
 			}
@@ -703,23 +715,23 @@ func squadRoster(input *[]SquadMemberInput, previous []db.SquadMember, oldLeader
 	return members, nil
 }
 
-func squadAgentsWithChangedEligibility(previous []db.SquadMember, members []SquadMemberInput, oldLeader, leader uuid.UUID) []uuid.UUID {
+func squadRemovedAgents(previous []db.SquadMember, members []SquadMemberInput, oldLeader uuid.UUID) []uuid.UUID {
 	retained := make(map[uuid.UUID]bool, len(members))
 	for _, member := range members {
 		if member.MemberType == ActorAgent {
 			retained[member.MemberID] = true
 		}
 	}
-	var affected []uuid.UUID
-	if oldLeader != leader {
-		affected = append(affected, oldLeader, leader)
+	var removed []uuid.UUID
+	if oldLeader != uuid.Nil && !retained[oldLeader] {
+		removed = append(removed, oldLeader)
 	}
 	for _, member := range previous {
-		if member.MemberType == ActorAgent && !retained[member.MemberID] && member.MemberID != oldLeader {
-			affected = append(affected, member.MemberID)
+		if member.MemberType == ActorAgent && !retained[member.MemberID] && !slices.Contains(removed, member.MemberID) {
+			removed = append(removed, member.MemberID)
 		}
 	}
-	return affected
+	return removed
 }
 
 func lockSquadRoster(ctx context.Context, q *db.Queries, wsID, leader uuid.UUID, members []SquadMemberInput, affected []uuid.UUID) error {

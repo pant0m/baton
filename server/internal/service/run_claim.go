@@ -268,7 +268,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		return db.Run{}, errSkipRunCandidate
 	}
 	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
-		if _, err := loadSynthesis(ctx, q, run, now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis); err != nil {
+		if _, err := loadSynthesis(ctx, q, run, now()); err != nil {
 			return run, err
 		}
 	}
@@ -291,6 +291,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 
 func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
 	var saved, escalation db.Run
+	var parentID uuid.UUID
 	var rootCreator uuid.UUID
 	var audience *uuid.UUID
 	var inputs []db.RunInput
@@ -309,6 +310,7 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 			if err != nil {
 				return err
 			}
+			parentID = issue.ParentID.Bytes
 		}
 		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -355,6 +357,7 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 		return err
 	})
 	if err == nil && saved.ID != uuid.Nil {
+		s.reconcileParent(ctx, saved.WorkspaceID, parentID, actor)
 		s.publishQueued(actor, escalation)
 		if s.Inbox != nil && saved.IssueID.Valid {
 			s.notifyRunFinishedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
@@ -422,6 +425,14 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			return nil
 		}
 		squadID, guest := row.SquadID, row.IsGuest
+		leaderRole := false
+		if squadID.Valid && squad.ID != uuid.Nil && !squad.ArchivedAt.Valid && row.AgentID != squad.LeaderAgentID {
+			var lrErr error
+			leaderRole, lrErr = isSquadLeaderRoleRun(ctx, q, claim.WorkspaceID, row)
+			if lrErr != nil {
+				return lrErr
+			}
+		}
 		var reason string
 		switch {
 		case row.SquadID.Valid && (squad.ID == uuid.Nil || squad.ArchivedAt.Valid):
@@ -430,7 +441,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			} else {
 				reason = "squad_archived"
 			}
-		case childTakeover(row) && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
+		case leaderRole && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
 		// Requeue and retarget the undelivered claim below.
 		case !active[row.AgentID]:
 			reason = "agent_archived"
@@ -475,7 +486,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		if err != nil {
 			return fmt.Errorf("requeue undelivered run: %w", err)
 		}
-		if childTakeover(row) && squadID.Valid && row.AgentID != squad.LeaderAgentID {
+		if leaderRole && squadID.Valid && row.AgentID != squad.LeaderAgentID {
 			saved, err = q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID, AgentID: squad.LeaderAgentID, UpdatedAt: now})
 			if err != nil {
 				return err
@@ -485,6 +496,9 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 	})
 	if err == nil && saved.ID != uuid.Nil {
 		if saved.Status == "cancelled" {
+			if saved.IssueID.Valid {
+				s.reconcileIssueParent(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor)
+			}
 			s.publishCancelled(actor, saved, audience)
 			for _, input := range inputs {
 				s.publishRunInput(actor, saved, input, audience)
@@ -693,13 +707,13 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			return loadChatExecution(ctx, q, row, out)
 		}
 		if isJoinedRun(row.TriggerKind, row.TriggerContext) {
-			children, err := loadSynthesis(ctx, q, row, s.now(), parseRuntimeCapabilities(runtime.Capabilities).ProvisionalSynthesis)
+			children, err := loadSynthesis(ctx, q, row, s.now())
 			if err != nil {
 				return err
 			}
 			out.SynthesisSequence = children[0].Sequence
 			for _, c := range children {
-				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: c.Outstanding})
+				out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(c.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category})
 				out.ChildDeliveries = append(out.ChildDeliveries, c.Deliveries...)
 			}
 		}
@@ -715,7 +729,23 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err := loadReturnedReviewFeedback(ctx, q, row, covered, &out.Issue); err != nil {
 			return fmt.Errorf("read delivery feedback: %w", err)
 		}
-		if err == nil && session.SessionID != "" {
+		upToSeq := max(row.ContextSeq, issueRow.ActivitySeq)
+		commentRows, cErr := q.ListIssueDeltaCommentsInternal(ctx, db.ListIssueDeltaCommentsInternalParams{
+			WorkspaceID:   wsID,
+			IssueID:       issueRow.ID,
+			AfterIssueSeq: 0,
+			UpToIssueSeq:  upToSeq,
+			RuntimeID:     uuid.Nil,
+			AgentID:       uuid.Nil,
+		})
+		if cErr != nil {
+			return fmt.Errorf("list issue comments: %w", cErr)
+		}
+		out.Issue.Comments, err = buildBoundedIssueComments(ctx, q, wsID, commentRows, bundledCommentIDs)
+		if err != nil {
+			return err
+		}
+		if session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
 			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
 				out.Issue.SessionSynced = true
@@ -723,7 +753,6 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
 					out.Issue.PreviousStatusKey = session.SyncedStatusKey
 				}
-				upToSeq := max(row.ContextSeq, issueRow.ActivitySeq)
 				deltaRows, dErr := q.ListIssueDeltaCommentsInternal(ctx, db.ListIssueDeltaCommentsInternalParams{
 					WorkspaceID:   wsID,
 					IssueID:       issueRow.ID,
@@ -735,39 +764,48 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				if dErr != nil {
 					return fmt.Errorf("list issue delta comments: %w", dErr)
 				}
-				const deltaBudget = 64 * 1024
-				deltaRemaining := deltaBudget
-				for _, c := range slices.Backward(deltaRows) {
-					if bundledCommentIDs[c.ID] {
-						continue
-					}
-					if deltaRemaining == 0 {
-						break
-					}
-					c.Body = NeutralDocMentions(c.Body)
-					body := runTextTail(c.Body, deltaRemaining)
-					deltaRemaining -= len(body)
-					name, nErr := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
-					if nErr != nil {
-						return nErr
-					}
-					out.Issue.DeltaComments = append(out.Issue.DeltaComments, protocol.IssueDeltaComment{
-						IssueSeq:   c.IssueSeq,
-						AuthorType: c.AuthorType,
-						AuthorName: name,
-						Body:       body,
-						CreatedAt:  c.CreatedAt,
-					})
-					if body != c.Body {
-						break
-					}
+				out.Issue.DeltaComments, err = buildBoundedIssueComments(ctx, q, wsID, deltaRows, bundledCommentIDs)
+				if err != nil {
+					return err
 				}
-				slices.Reverse(out.Issue.DeltaComments)
 			}
 		}
 		return nil
 	})
 	return out, err
+}
+
+func buildBoundedIssueComments(ctx context.Context, q *db.Queries, wsID uuid.UUID, rows []db.Comment, bundledCommentIDs map[uuid.UUID]bool) ([]protocol.IssueDeltaComment, error) {
+	const budget = 64 * 1024
+	remaining := budget
+	var out []protocol.IssueDeltaComment
+	for _, c := range slices.Backward(rows) {
+		if bundledCommentIDs[c.ID] {
+			continue
+		}
+		if remaining == 0 {
+			break
+		}
+		text := NeutralDocMentions(c.Body)
+		body := runTextTail(text, remaining)
+		remaining -= len(body)
+		name, err := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, protocol.IssueDeltaComment{
+			IssueSeq:   c.IssueSeq,
+			AuthorType: c.AuthorType,
+			AuthorName: name,
+			Body:       body,
+			CreatedAt:  c.CreatedAt,
+		})
+		if body != text {
+			break
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 func loadRunProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID) (*protocol.ProjectSnapshot, error) {
@@ -1020,6 +1058,15 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if (childTakeover(run) && run.AgentID != squad.LeaderAgentID) || !squadHasAgent(squad, members, run.AgentID) {
 		return nil, errClaimSquadChanged
 	}
+	if run.AgentID != squad.LeaderAgentID && squad.UpdatedAt.After(run.CreatedAt) {
+		leaderRole, err := isSquadLeaderRoleRun(ctx, q, ws, run)
+		if err != nil {
+			return nil, err
+		}
+		if leaderRole {
+			return nil, errClaimSquadChanged
+		}
+	}
 	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
 	if run.AgentID == squad.LeaderAgentID {
 		brief.Role = SquadRoleLeader
@@ -1059,6 +1106,13 @@ func childTakeover(run db.Run) bool {
 	}
 	var failure protocol.ChildFailure
 	return json.Unmarshal(run.TriggerContext, &failure) == nil && failure.RunID != uuid.Nil && failure.Identifier != ""
+}
+
+func isSquadLeaderRoleRun(ctx context.Context, q *db.Queries, wsID uuid.UUID, run db.Run) (bool, error) {
+	if childTakeover(run) || isJoinedRun(run.TriggerKind, run.TriggerContext) {
+		return true, nil
+	}
+	return q.IsSquadLeaderRoleRun(ctx, db.IsSquadLeaderRoleRunParams{WorkspaceID: wsID, ID: run.ID})
 }
 
 func loadIssuePeerContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {

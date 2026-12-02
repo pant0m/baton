@@ -743,7 +743,7 @@ func registerAll(ctx context.Context, client *Client, cfg Config, id identity, p
 		specs[i] = protocol.RegisterRuntimeSpec{
 			CLIKind: probe.CLIKind, CLIVersion: probe.Version, MaxConcurrency: cfg.MaxConcurrency,
 			ProviderStatus: probe.ProviderStatus,
-			Capabilities:   protocol.RuntimeCapabilities{ProvisionalSynthesis: true, LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
+			Capabilities:   protocol.RuntimeCapabilities{LocalWorktree: true, MidRunInput: probe.MidRunInput, DockerSandbox: dockerSandbox},
 		}
 	}
 	expectedGen := id.LastGeneration
@@ -1293,7 +1293,12 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		defer close(heartbeatsDone)
 		d.renewLease(heartbeatCtx, runID, leaseDeadline, stopRun, fail)
 	}()
-	result, release := d.runSession(parent, ctx, ar, bundle, fail)
+	var hold *warmpool.Hold
+	if pool := d.getWarmPool(); pool != nil {
+		hold = pool.NewHold()
+		defer hold.Release(false)
+	}
+	result, release := d.runSession(parent, ctx, ar, bundle, hold, fail)
 	if release != nil {
 		defer release()
 	}
@@ -1313,14 +1318,14 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		d.log(errors.New(result.FailureMessage))
 	}
 	in := protocol.FinishRunRequest{
-		RuntimeID:      d.runtime.ID,
-		Generation:     d.runtime.Generation,
-		Outcome:        result.Outcome,
-		FailureKind:    result.FailureKind,
-		FailureCode:    result.FailureCode,
-		FailureMessage: result.FailureMessage,
-		SessionID:      result.SessionID,
-		PromptAccepted: result.PromptAccepted, SessionChanged: result.SessionChanged,
+		RuntimeID:       d.runtime.ID,
+		Generation:      d.runtime.Generation,
+		Outcome:         result.Outcome,
+		FailureKind:     result.FailureKind,
+		FailureCode:     result.FailureCode,
+		FailureMessage:  result.FailureMessage,
+		SessionID:       result.SessionID,
+		PromptAccepted:  result.PromptAccepted,
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
@@ -1338,6 +1343,9 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		}
 		return err
 	})
+	if hold != nil {
+		hold.Release(err == nil && accepted.Status == "completed" && accepted.KeepSession)
+	}
 	if err == nil && result.deliveredObject != "" && result.Outcome == "completed" && accepted.RunID == runID && accepted.Status == "completed" {
 		err = result.worktree.publishDelivery(parent, result.deliveredObject, accepted)
 	}
@@ -1417,7 +1425,6 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 type runExecutionOutcome struct {
 	worktree            *localWorktreeSession
 	deliveredObject     string
-	SessionChanged      bool
 	PromptAccepted      bool
 	UndeterminedSources []string
 	UnmergedSources     []string
@@ -1464,7 +1471,7 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 	return instructions + chatModeInstructions(bundle)
 }
 
-func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
+func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, hold *warmpool.Hold, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
 	runRedactor := buildRunRedactor(d.client, bundle, adapterSecretValues(d.adapter)...)
@@ -1631,15 +1638,21 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		chatIDStr = bundle.Run.ChatID.String()
 	}
 	options := agent.RunOptions{
-		WorkDir: work.Name(), SessionDir: dir, SessionID: sessionID,
+		RuntimeKind: d.adapter.Kind(),
+		WorkDir:     work.Name(), SessionDir: dir, SessionID: sessionID,
 		Prompt: buildRunPromptWithWorktree(bundle, resumed, work.localWorktree), SystemPrompt: instructions, Model: bundle.Agent.Model, ThinkingLevel: bundle.Agent.ThinkingLevel,
 		WorkspaceMCP: workspaceMCP, AgentPrivateMCP: bundle.AgentPrivateMCPServers,
 		EnvVars: bundle.Agent.EnvVars, CustomArgs: bundle.Agent.CustomArgs,
 		SkillPaths: skills, Skills: stagedSkills, Plugins: stagedPlugins,
 		LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode:               mode,
-		WarmPool:           d.getWarmPool(),
-		EphemeralWorkDir:   work.localWorktree != nil,
+		// The pool comes from the hold taken when the run began. Reading the
+		// daemon's pool again here could find one that appeared since (the
+		// socket connected meanwhile), and a run with a pool but no hold parks
+		// its process without waiting for the reply to FinishRun.
+		WarmPool:         hold.Pool(),
+		WarmHold:         hold,
+		EphemeralWorkDir: work.localWorktree != nil,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(),
 			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
@@ -1946,7 +1959,6 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	outcome.SessionID = ""
 	if validSessionID(update.id) {
 		outcome.SessionID = update.id
-		outcome.SessionChanged = bundle.Run.SessionID != "" && update.id != bundle.Run.SessionID
 		outcome.PromptAccepted = guardrails.promptAccepted
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
