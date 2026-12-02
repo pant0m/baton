@@ -65,12 +65,18 @@ type discussionTurn struct {
 	run     db.Run
 }
 
+func discussionQuote(text string) string {
+	text = strings.ReplaceAll(NeutralDocMentions(text), "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	return "> " + strings.ReplaceAll(text, "\n", "\n> ")
+}
+
 func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root, comment db.DocComment, ids []uuid.UUID, now time.Time) ([]discussionTurn, []uuid.UUID, error) {
 	author, err := runAuthorName(ctx, q, doc.WorkspaceID, comment.AuthorType, comment.AuthorID)
 	if err != nil {
 		return nil, nil, err
 	}
-	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nQuoted passage (may have changed): %s\nNew comment from %s: %s\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.", doc.Title, doc.ID, doc.Revision, NeutralDocMentions(root.AnchorQuote), author, NeutralDocMentions(comment.Body), doc.ID, doc.ID, root.ID)
+	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.\n\nQuoted passage (may have changed):\n%s\n\n[%q (member) | new comment]\n%s", doc.Title, doc.ID, doc.Revision, doc.ID, doc.ID, root.ID, discussionQuote(root.AnchorQuote), author, discussionQuote(comment.Body))
 	var turns []discussionTurn
 	var unavailable []uuid.UUID
 	for _, id := range ids {
