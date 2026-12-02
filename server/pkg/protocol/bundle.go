@@ -449,10 +449,11 @@ type FinishRunRequest struct {
 }
 
 type FinishRunResponse struct {
-	FinishedAt time.Time  `json:"finished_at,omitzero"`
-	RunID      uuid.UUID  `json:"run_id"`
-	Status     string     `json:"status"`
-	RetryRunID *uuid.UUID `json:"retry_run_id"`
+	FinishedAt  time.Time  `json:"finished_at,omitzero"`
+	RunID       uuid.UUID  `json:"run_id"`
+	Status      string     `json:"status"`
+	RetryRunID  *uuid.UUID `json:"retry_run_id"`
+	KeepSession bool       `json:"keep_session,omitempty"`
 }
 
 type RunEventItem struct {

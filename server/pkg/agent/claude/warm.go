@@ -412,11 +412,11 @@ func startWarmTurn(
 		}
 	}()
 
-	go ws.supervise(opts.WarmPool, p, redactor)
+	go ws.supervise(opts.WarmPool, opts.WarmHold, p, redactor)
 	return ws
 }
 
-func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.Redactor) {
+func (s *warmSession) supervise(pool *warmpool.Pool, hold *warmpool.Hold, p *parser, redactor *agent.Redactor) {
 	completedTurn := false
 	select {
 	case <-s.turnDone:
@@ -475,7 +475,9 @@ func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.
 		s.entry.mu.Unlock()
 		// Scrub active run token while parked idle so background tools fail closed between turns.
 		_ = runenv.WriteAtomic(s.entry.runEnvPath, map[string]string{"BATON_RUN_TOKEN": ""})
-		if pool == nil || !pool.Put(s.entry) {
+		if hold != nil {
+			hold.Stage(s.entry)
+		} else if pool == nil || !pool.Put(s.entry) {
 			_ = s.entry.Close()
 		}
 	} else {

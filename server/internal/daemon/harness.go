@@ -329,6 +329,10 @@ func (d *daemon) runFollowUpTurn(
 	turnOpts.Mode = "json"
 	turnOpts.Prompt = prompt
 	turnOpts.WarmPool = nil
+	turnOpts.WarmHold = nil
+	if base.WarmHold != nil {
+		base.WarmHold.Release(false)
+	}
 
 	sid := ""
 	if outcome != nil {

@@ -859,7 +859,9 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			}
 			s.entry.mu.Unlock()
 			_ = s.entry.envFile.Clear()
-			if opts.WarmPool == nil || !opts.WarmPool.Put(s.entry) {
+			if opts.WarmHold != nil {
+				opts.WarmHold.Stage(s.entry)
+			} else if opts.WarmPool == nil || !opts.WarmPool.Put(s.entry) {
 				_ = s.entry.Close()
 			}
 		} else {

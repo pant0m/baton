@@ -430,6 +430,13 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("read existing run retry: %w", err)
 			}
+			if owner != uuid.Nil && row.Status == "completed" && row.SessionID != "" {
+				if chat.ID != uuid.Nil {
+					out.KeepSession = !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID && s.agentSessionStillWanted(ctx, q, wsID, row, agent)
+				} else if issue.ID != uuid.Nil && !(strings.TrimSpace(row.ContinuationSummary) != "" && row.ContinuationFreshSession) {
+					out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, row, issue, squad, agent)
+				}
+			}
 			return nil
 		}
 		now := s.now()
@@ -534,6 +541,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 					inputChanges[i] = saved
 					fallbacks = append(fallbacks, fallback)
 				}
+			}
+			if owner != uuid.Nil && finished.Status == "completed" && sessionID != "" && !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID {
+				out.KeepSession = s.agentSessionStillWanted(ctx, q, wsID, row, agent)
 			}
 			return nil
 		}
@@ -747,6 +757,10 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 		if err := finishIssueTail(); err != nil {
 			return err
+		}
+		if owner != uuid.Nil && finished.Status == "completed" && sessionID != "" && saveIssueSession &&
+			!(hasContinuation && row.ContinuationFreshSession) && escalated.ID == uuid.Nil {
+			out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, row, issue, squad, agent)
 		}
 
 		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
@@ -1664,4 +1678,73 @@ func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run
 		status = "committed"
 	}
 	return saveAssistantMessage(ctx, q, row, body, status, now)
+}
+
+func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries, wsID uuid.UUID, row db.Run, agent db.Agent) bool {
+	if agent.ID != row.AgentID || agent.ArchivedAt.Valid || !row.RuntimeID.Valid || !agent.RuntimeID.Valid || agent.RuntimeID != row.RuntimeID {
+		return false
+	}
+	if !row.ClaimedAt.Valid || agent.UpdatedAt.After(row.ClaimedAt.Time) {
+		return false
+	}
+	var receipt protocol.RunContextReceipt
+	if len(row.ContextReceipt) > 0 && json.Unmarshal(row.ContextReceipt, &receipt) == nil {
+		wantModel := agent.Model
+		if row.EffectiveModel != "" {
+			wantModel = row.EffectiveModel
+		}
+		wantThinking := agent.ThinkingLevel
+		if row.EffectiveThinkingLevel != "" {
+			wantThinking = row.EffectiveThinkingLevel
+		}
+		var customArgs []string
+		if json.Unmarshal(agent.CustomArgs, &customArgs) != nil || len(customArgs) != receipt.Execution.CustomArgsCount {
+			return false
+		}
+		if wantModel != receipt.Execution.Model ||
+			wantThinking != receipt.Execution.ThinkingLevel ||
+			(strings.TrimSpace(agent.Instructions) != "") != receipt.Execution.HasInstructions {
+			return false
+		}
+		if resolvedEnv, err := resolveAgentEnvVarsTx(ctx, q, wsID, agent.ID, agent.EnvVars, s.masterKey); err != nil || !slices.Equal(sortedKeys(resolvedEnv), receipt.Execution.EnvVarKeys) {
+			return false
+		}
+	}
+	changed, err := q.HasAgentConfigChangedAfter(ctx, db.HasAgentConfigChangedAfterParams{
+		WorkspaceID: wsID,
+		AgentID:     agent.ID,
+		ClaimedAt:   row.ClaimedAt.Time,
+		RuntimeID:   row.RuntimeID.Bytes,
+	})
+	return err == nil && !changed
+}
+
+func (s *RunService) issueSessionStillWanted(ctx context.Context, q *db.Queries, wsID uuid.UUID, row db.Run, issue db.Issue, squad db.Squad, agent db.Agent) bool {
+	if row.IsGuest || !s.agentSessionStillWanted(ctx, q, wsID, row, agent) {
+		return false
+	}
+	if !row.SquadID.Valid {
+		if issue.AssigneeType.String != ActorAgent || !issue.AssigneeID.Valid || issue.AssigneeID.Bytes != row.AgentID {
+			return false
+		}
+	} else {
+		if issue.AssigneeType.String != ActorSquad || !issue.AssigneeID.Valid || issue.AssigneeID.Bytes != row.SquadID.Bytes ||
+			squad.ID != row.SquadID.Bytes || squad.ArchivedAt.Valid {
+			return false
+		}
+		if squad.LeaderAgentID != row.AgentID {
+			members, err := listSquadMembers(ctx, q, wsID, []uuid.UUID{squad.ID})
+			if err != nil || !squadHasAgent(squad, members, row.AgentID) {
+				return false
+			}
+		}
+	}
+	keep, err := q.ShouldKeepIssueSession(ctx, db.ShouldKeepIssueSessionParams{
+		WorkspaceID: wsID,
+		IssueID:     issue.ID,
+		AgentID:     row.AgentID,
+		RunID:       row.ID,
+		ClaimedAt:   row.ClaimedAt.Time,
+	})
+	return err == nil && keep
 }

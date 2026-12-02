@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
@@ -274,5 +275,83 @@ func TestFreshFallbackSessionPreservesCommentsAndNextTurnDeltaSync(t *testing.T)
 	}
 	if len(b3.Issue.DeltaComments) != 1 || !strings.Contains(b3.Issue.DeltaComments[0].Body, "Comment 3 after fallback") {
 		t.Fatalf("Turn 3 delta comments = %+v, want Comment 3 after fallback", b3.Issue.DeltaComments)
+	}
+}
+
+func TestFinishRunKeepSessionDecision(t *testing.T) {
+	runCase := func(t *testing.T, mutate func(t *testing.T, f runFixture, issue service.Issue)) bool {
+		t.Helper()
+		f := newRunFixture(t)
+		ctx := t.Context()
+		assignee := service.Actor{Type: service.ActorAgent, ID: f.agent}
+		status := "backlog"
+		issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+			Title: new("Warm keep check"), StatusKey: &status, Assignee: &assignee,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runID := f.seedRun(t, issue.ID)
+		f.mustClaim(t, runID)
+		if _, err := f.runs.StartRun(ctx, f.ws, f.owner, runID, protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.runs.UpdateSession(ctx, f.ws, f.owner, runID, protocol.SessionUpdateRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, MainTurn: new(true), SessionID: "warm-sess"}); err != nil {
+			t.Fatal(err)
+		}
+		if mutate != nil {
+			mutate(t, f, issue)
+		}
+		fin := f.finishRequest("completed", "")
+		fin.SessionID, fin.PromptAccepted = "warm-sess", true
+		resp, err := f.runs.FinishRun(ctx, f.ws, f.owner, runID, fin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.KeepSession
+	}
+
+	if !runCase(t, nil) {
+		t.Errorf("open task still assigned to unchanged agent/runtime: KeepSession=false, want true")
+	}
+	if runCase(t, func(t *testing.T, f runFixture, issue service.Issue) {
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Errorf("task moved to done during turn: KeepSession=true, want false")
+	}
+	if runCase(t, func(t *testing.T, f runFixture, issue service.Issue) {
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Errorf("task moved to cancelled during turn: KeepSession=true, want false")
+	}
+	if runCase(t, func(t *testing.T, f runFixture, issue service.Issue) {
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		other := service.Actor{Type: service.ActorMember, ID: f.owner}
+		if _, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Assignee: &other}); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Errorf("task handed over to another assignee during turn: KeepSession=true, want false")
+	}
+	if runCase(t, func(t *testing.T, f runFixture, issue service.Issue) {
+		if _, err := f.agents.Update(t.Context(), f.ws, f.agent, service.AgentInput{Model: new("claude-opus-4-6")}); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Errorf("agent configuration changed since claim: KeepSession=true, want false")
+	}
+	if runCase(t, func(t *testing.T, f runFixture, issue service.Issue) {
+		var unbound pgtype.UUID
+		if _, err := f.agents.Update(t.Context(), f.ws, f.agent, service.AgentInput{RuntimeID: &unbound}); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.Errorf("agent runtime changed since claim: KeepSession=true, want false")
 	}
 }

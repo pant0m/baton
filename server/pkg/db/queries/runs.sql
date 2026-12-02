@@ -579,6 +579,62 @@ UNION
 SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
 WHERE c.workspace_id = @workspace_id AND c.agent_id=sqlc.narg(agent_id)::uuid;
 
+-- name: ShouldKeepIssueSession :one
+SELECT (
+    st.category NOT IN ('done', 'closed')
+    AND NOT EXISTS (
+        SELECT 1 FROM issue_activities a
+        WHERE a.workspace_id = i.workspace_id AND a.issue_id = i.id
+          AND (a.action = 'assignee_changed' OR (a.action = 'status_changed' AND a.details ? 'handoff'))
+          AND a.created_at > @claimed_at
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM squad_handoffs sh
+        LEFT JOIN comments c ON c.workspace_id = sh.workspace_id AND c.id = sh.comment_id
+        WHERE sh.workspace_id = i.workspace_id AND sh.issue_id = i.id
+          AND sh.from_agent_id = @agent_id
+          AND (sh.to_type <> 'agent' OR sh.to_id <> @agent_id)
+          AND (sh.run_id = sqlc.arg('run_id')::uuid OR c.source_run_id = sqlc.arg('run_id')::uuid OR sh.created_at > @claimed_at)
+    )
+)::boolean AS keep
+FROM issues i
+JOIN issue_statuses st ON st.workspace_id = i.workspace_id AND st.key = i.status_key
+WHERE i.workspace_id = @workspace_id AND i.id = @issue_id;
+
+-- name: HasAgentConfigChangedAfter :one
+SELECT (
+    EXISTS (
+        SELECT 1 FROM agent_skills ask
+        LEFT JOIN skills sk ON sk.workspace_id = ask.workspace_id AND sk.id = ask.skill_id
+        LEFT JOIN skill_files sf ON sf.workspace_id = ask.workspace_id AND sf.skill_id = ask.skill_id
+        WHERE ask.workspace_id = @workspace_id AND ask.agent_id = @agent_id
+          AND (ask.updated_at > @claimed_at OR (ask.enabled AND (sk.updated_at > @claimed_at OR sf.updated_at > @claimed_at)))
+    )
+    OR EXISTS (
+        SELECT 1 FROM agent_plugins apl
+        LEFT JOIN plugins pl ON pl.workspace_id = apl.workspace_id AND pl.id = apl.plugin_id
+        WHERE apl.workspace_id = @workspace_id AND apl.agent_id = @agent_id
+          AND (apl.updated_at > @claimed_at OR (apl.enabled AND pl.updated_at > @claimed_at))
+    )
+    OR EXISTS (
+        SELECT 1 FROM agent_mcp_servers ams
+        LEFT JOIN mcp_servers ms ON ms.workspace_id = ams.workspace_id AND ms.id = ams.mcp_server_id
+        WHERE ams.workspace_id = @workspace_id AND ams.agent_id = @agent_id
+          AND (ams.updated_at > @claimed_at OR (ams.enabled AND ms.updated_at > @claimed_at))
+    )
+    OR EXISTS (
+        SELECT 1 FROM agent_private_mcp_servers pms
+        WHERE pms.workspace_id = @workspace_id AND pms.agent_id = @agent_id
+          AND pms.updated_at > @claimed_at
+    )
+    OR EXISTS (
+        SELECT 1 FROM runtimes rt
+        JOIN runtime_profiles rp ON rp.workspace_id = rt.workspace_id AND ('prof_' || rp.slug) = rt.cli_kind AND rp.machine_id = rt.machine_id
+        WHERE rt.workspace_id = @workspace_id AND rt.id = @runtime_id
+          AND rp.updated_at > @claimed_at
+    )
+)::boolean AS changed;
+
 -- name: LatestTaskDeliveries :many
 SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
  (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,

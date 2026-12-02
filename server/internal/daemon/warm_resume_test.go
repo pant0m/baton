@@ -149,7 +149,7 @@ done
 			w.WriteHeader(http.StatusNoContent)
 		case runRoute(run1ID, "finish"), runRoute(run2ID, "finish"):
 			in := readRequest[protocol.FinishRunRequest](t, r)
-			respond(t, w, protocol.FinishRunResponse{Status: in.Outcome})
+			respond(t, w, protocol.FinishRunResponse{Status: in.Outcome, KeepSession: true})
 			finished <- in
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -222,4 +222,159 @@ done
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("parked warm PID %d survived daemon shutdown", pid)
+}
+
+func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
+	recordDir := t.TempDir()
+	runtimeID := uuid.New()
+	workspaceID := uuid.New()
+	agentID := uuid.New()
+	issueID := uuid.New()
+	runID := uuid.New()
+	tok := "bat_run_3333333333333333333333333333333333333333"
+
+	wsOutgoing := make(chan protocol.Envelope, 4)
+	finished := make(chan protocol.FinishRunRequest, 1)
+	var claimed atomic.Bool
+
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/register":
+			respond(t, w, protocol.RegisterResponse{
+				Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, CLIKind: agent.KindClaude, Generation: 1}},
+			})
+		case "/api/daemon/ws":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			doneWrite := make(chan struct{})
+			defer close(doneWrite)
+			go func() {
+				for {
+					select {
+					case <-doneWrite:
+						return
+					case msg := <-wsOutgoing:
+						_ = conn.WriteJSON(msg)
+					}
+				}
+			}()
+			for {
+				var msg protocol.Envelope
+				if conn.ReadJSON(&msg) != nil {
+					return
+				}
+				if msg.Type == protocol.TypeHeartbeat {
+					wsOutgoing <- frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true})
+				}
+			}
+		case "/api/daemon/runs/claim":
+			if !claimed.CompareAndSwap(false, true) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			respond(t, w, protocol.RunExecutionBundle{
+				Run:      protocol.RunDescriptor{ID: runID, AgentID: agentID, WorkspaceID: workspaceID, IssueID: issueID},
+				RunToken: tok,
+				Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "WARM-6", Title: "Move to done mid-turn", StatusKey: "in_progress", Priority: "high"},
+			})
+		case "/agent/move-done":
+			// Simulates the agent moving its task to done during its own turn:
+			// CloseSession arrives while the session is still in use and Evict finds nothing.
+			wsOutgoing <- frame(protocol.TypeCloseSession, "", "daemon-done-sess")
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(runID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(runID, "heartbeat"):
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case runRoute(runID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(runID, "usage"), runRoute(runID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(runID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+			finished <- in
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	serverURL = server.URL
+
+	script := `
+if [ "${1-}" = --version ]; then printf '2.1.332 (Claude Code)\n'; exit; fi
+if [ "${1-} ${2-}" = "auth status" ]; then printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'; exit; fi
+printf '%s\n' "$$" >> "` + recordDir + `/pids.txt"
+field() { printf '%s' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+printf '{"type":"system","subtype":"init","session_id":"daemon-done-sess","model":"claude-sonnet-4-6"}\n'
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  case "$line" in
+    *'"type":"user"'*) ;;
+    *) continue ;;
+  esac
+  uuid=$(field "$line" uuid)
+  printf '{"type":"user","uuid":"%s","isReplay":true,"session_id":"daemon-done-sess","message":{"role":"user","content":[{"type":"text","text":"replayed"}]}}\n' "$uuid"
+  curl -fsS -X POST "` + serverURL + `/agent/move-done" >/dev/null
+  sleep 0.15
+  printf '{"type":"assistant","session_id":"daemon-done-sess","message":{"model":"claude-sonnet-4-6","content":[{"type":"text","text":"moved to done"}]}}\n'
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"moved to done","session_id":"daemon-done-sess","total_cost_usd":0.1,"usage":{"input_tokens":5,"output_tokens":3}}\n'
+done
+`
+
+	cfg := Config{
+		APIURL:               server.URL,
+		PAT:                  testPAT,
+		WorkspaceID:          workspaceID.String(),
+		DataDir:              t.TempDir(),
+		BrowseRoot:           t.TempDir(),
+		MachineName:          "warm-done-test",
+		MaxConcurrency:       1,
+		SkillScanDirs:        []string{},
+		LocalUserConfigDir:   t.TempDir(),
+		CLIs:                 []string{agent.KindClaude},
+		Binaries:             map[string]string{agent.KindClaude: fakeCLI(t, agent.KindClaude, script)},
+		PollInterval:         40 * time.Millisecond,
+		WSHeartbeatInterval:  80 * time.Millisecond,
+		RunHeartbeatInterval: 40 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	fin := receive(t, finished)
+	if fin.Outcome != "completed" || fin.SessionID != "daemon-done-sess" {
+		t.Fatalf("fin = %+v", fin)
+	}
+
+	pidsRaw, err := os.ReadFile(filepath.Join(recordDir, "pids.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidsRaw)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid pid %q: %v", string(pidsRaw), err)
+	}
+
+	// Without shutting down the daemon, the warm launch must be closed immediately
+	// rather than parked for 15 minutes because FinishRun did not keep the session.
+	deadline := time.Now().Add(800 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("warm process PID %d stayed parked after task completed during its own turn", pid)
 }

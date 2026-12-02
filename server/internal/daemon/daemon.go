@@ -1293,7 +1293,12 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		defer close(heartbeatsDone)
 		d.renewLease(heartbeatCtx, runID, leaseDeadline, stopRun, fail)
 	}()
-	result, release := d.runSession(parent, ctx, ar, bundle, fail)
+	var hold *warmpool.Hold
+	if pool := d.getWarmPool(); pool != nil {
+		hold = pool.NewHold()
+		defer hold.Release(false)
+	}
+	result, release := d.runSession(parent, ctx, ar, bundle, hold, fail)
 	if release != nil {
 		defer release()
 	}
@@ -1338,6 +1343,9 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		}
 		return err
 	})
+	if hold != nil {
+		hold.Release(err == nil && accepted.Status == "completed" && accepted.KeepSession)
+	}
 	if err == nil && result.deliveredObject != "" && result.Outcome == "completed" && accepted.RunID == runID && accepted.Status == "completed" {
 		err = result.worktree.publishDelivery(parent, result.deliveredObject, accepted)
 	}
@@ -1463,7 +1471,7 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 	return instructions + chatModeInstructions(bundle)
 }
 
-func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, fail func(error)) (runExecutionOutcome, func()) {
+func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, hold *warmpool.Hold, fail func(error)) (runExecutionOutcome, func()) {
 	defer ar.closeSessionReady()
 	runID := bundle.Run.ID
 	runRedactor := buildRunRedactor(d.client, bundle, adapterSecretValues(d.adapter)...)
@@ -1638,6 +1646,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode:               mode,
 		WarmPool:           d.getWarmPool(),
+		WarmHold:           hold,
 		EphemeralWorkDir:   work.localWorktree != nil,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(),
