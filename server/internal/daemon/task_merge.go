@@ -109,12 +109,12 @@ func (s *taskSource) resolveDelivery(ctx context.Context, cfg WorkspaceConfig, r
 	case s.issue.DeliveryRunID != uuid.Nil && s.issue.DeliveredBranch == "" && (s.issue.EmptyDelivery || hasLegacyEmptyDelivery(ctx, g, root, legacy)):
 		// An accepted empty task result can be restored even after a failed checkpoint.
 		target = empty
-	case s.issue.DeliveryRunID != uuid.Nil && s.issue.Uncertain:
+	case s.issue.DeliveryRunID != uuid.Nil && (s.issue.Uncertain || s.issue.DeliveredBranch == ""):
 		s.status = uncertainDelivery
 		return nil
 	case s.issue.DeliveryRunID != uuid.Nil:
 		s.branch, target = ownedTaskTip(ctx, cfg, root, ws, s.issue)
-		if target == "" || (s.issue.DeliveredBranch != "" && s.branch != s.issue.DeliveredBranch) {
+		if target == "" || s.branch != s.issue.DeliveredBranch {
 			return nil
 		}
 	}

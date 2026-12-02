@@ -105,12 +105,13 @@ func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
 	git(dir, "add", "delivery")
 	git(dir, "commit", "-m", "finish child")
 	tip := git(dir, "rev-parse", "HEAD")
-	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil {
+	childBranch := git(dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, BranchName: childBranch}); err != nil {
 		t.Fatal(err)
 	}
 	release()
 	f.claimByRunID(t, followup.ID)
-	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, followup.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil {
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, followup.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, BranchName: childBranch}); err != nil {
 		t.Fatal(err)
 	}
 	wake := f.claimByRunID(t, uuid.Nil)
@@ -953,4 +954,28 @@ func TestLegacyDeliveryWithUnreportedLaterWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true, head)
+}
+
+func TestLegacyDeliveryWithoutBranchOrDaemonAckIsUncertain(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	issue := f.createRunIssue(t, "todo")
+	branch := "baton/" + strings.ToLower(issue.Identifier)
+
+	earlier := f.seedRun(t, issue.ID)
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET status='failed',branch_name=$3,claimed_at=now()-interval '2 minutes',finished_at=now()-interval '2 minutes',updated_at=now()-interval '2 minutes' WHERE workspace_id=$1 AND id=$2`, f.ws, earlier, branch); err != nil {
+		t.Fatal(err)
+	}
+	success := f.seedRun(t, issue.ID)
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET status='completed',branch_name='',context_receipt='{}'::jsonb,finished_at=now(),updated_at=now() WHERE workspace_id=$1 AND id=$2`, f.ws, success); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := f.q.LatestTaskDeliveries(ctx, db.LatestTaskDeliveriesParams{WorkspaceID: f.ws, IssueIds: []uuid.UUID{issue.ID}})
+	if err != nil || len(rows) != 1 || rows[0].ID != success {
+		t.Fatalf("LatestTaskDeliveries = %+v, %v", rows, err)
+	}
+	if rows[0].EmptyDelivery || !rows[0].Uncertain {
+		t.Fatalf("pre-upgrade completed run with empty head_sha, empty branch_name and no daemon_ack: EmptyDelivery=%v Uncertain=%v, want EmptyDelivery=false Uncertain=true", rows[0].EmptyDelivery, rows[0].Uncertain)
+	}
 }
