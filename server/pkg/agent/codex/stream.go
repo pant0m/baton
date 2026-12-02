@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"baton/server/pkg/agent"
 	"encoding/json"
 
 	"baton/server/pkg/agent/internal/cliproc"
@@ -96,11 +97,41 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 }
 
 func errorText(raw json.RawMessage, fallback string) string {
-	var nested struct {
-		Message string `json:"message"`
+	var detail struct {
+		agent.ProviderError
+		Info       json.RawMessage `json:"codexErrorInfo"`
+		HTTPStatus int             `json:"httpStatusCode"`
 	}
-	if json.Unmarshal(raw, &nested) == nil && nested.Message != "" {
-		return nested.Message
+	if json.Unmarshal(raw, &detail) == nil {
+		nested := detail.ProviderError
+		if nested.StatusCode == 0 {
+			nested.StatusCode = detail.HTTPStatus
+		}
+		if len(detail.Info) > 0 && nested.Code == "" {
+			var variants map[string]struct {
+				HTTPStatus int `json:"httpStatusCode"`
+			}
+			if json.Unmarshal(detail.Info, &variants) == nil && len(variants) == 1 {
+				for variant, reason := range variants {
+					nested.Code = variant
+					if nested.StatusCode == 0 {
+						nested.StatusCode = reason.HTTPStatus
+					}
+				}
+			} else {
+				_ = json.Unmarshal(detail.Info, &nested.Code)
+			}
+		}
+		if nested.Type != "" || nested.Code != "" || nested.Status != 0 || nested.StatusCode != 0 {
+			if nested.Message == "" {
+				nested.Message = fallback
+			}
+			encoded, _ := json.Marshal(nested)
+			return string(encoded)
+		}
+		if nested.Message != "" {
+			return nested.Message
+		}
 	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil && text != "" {

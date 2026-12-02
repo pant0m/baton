@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"baton/server/internal/service"
+	"baton/server/pkg/agent"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -448,6 +449,38 @@ func testRateLimitedRetry(t *testing.T, route string) {
 		t.Fatalf("exhausted retry: %+v %v", result, err)
 	}
 }
+
+func TestProviderFailureRetryDecision(t *testing.T) {
+	for _, tc := range []struct {
+		msg   string
+		retry bool
+	}{
+		{"HTTP 403: concurrency limit reached", true},
+		{"HTTP 429: quota window is temporarily full", true},
+		{"HTTP 403: invalid authentication; too many requests", false},
+		{"Error 429:稍后再试", true},
+	} {
+		t.Run(tc.msg, func(t *testing.T) {
+			f := newRunFixture(t)
+			issue := f.createRunIssue(t, "todo")
+			id := f.seedRun(t, issue.ID)
+			f.mustClaim(t, id)
+			req := f.finishRequest("failed", agent.ClassifyFailure(tc.msg))
+			req.FailureCode = agent.ClassifyFailureCode(tc.msg)
+			req.FailureMessage = tc.msg
+			res, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req)
+			if err != nil || (res.RetryRunID != nil) != tc.retry {
+				t.Fatalf("retry=%v want=%v err=%v", res.RetryRunID != nil, tc.retry, err)
+			}
+			if tc.retry {
+				if b, err := f.runs.Claim(t.Context(), f.ws, f.owner, f.claim); err != nil || b != nil {
+					t.Fatal("rate-limited retry was not delayed")
+				}
+			}
+		})
+	}
+}
+
 func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")

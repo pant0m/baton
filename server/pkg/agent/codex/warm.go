@@ -1175,7 +1175,7 @@ func (p *codexWarmParser) handleNotification(e *cliproc.Emitter, method string, 
 	case "error":
 		willRetry := string(bytes.TrimSpace(params["willRetry"])) == "true"
 		if !willRetry {
-			msg := extractCodexErrText(params["error"], rawJSONStr(params, "message"))
+			msg := errorText(params["error"], rawJSONStr(params, "message"))
 			if msg == "" {
 				msg = "Codex reported an error"
 			}
@@ -1394,7 +1394,7 @@ func (p *codexWarmParser) handleTurnCompletedLocked(e *cliproc.Emitter, rawParam
 	aborted := status == "cancelled" || status == "canceled" || status == "aborted" || status == "interrupted"
 
 	if status == "failed" {
-		msg := extractCodexErrText(payload.Turn.Error, "")
+		msg := errorText(payload.Turn.Error, "")
 		if msg == "" {
 			msg = "Codex turn failed"
 		}
@@ -1596,22 +1596,6 @@ func rawOrNull(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage("null")
 	}
 	return trimmed
-}
-
-func extractCodexErrText(raw json.RawMessage, fallback string) string {
-	if len(raw) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(raw, &nested) == nil && nested.Message != "" {
-			return nested.Message
-		}
-		var s string
-		if json.Unmarshal(raw, &s) == nil && s != "" {
-			return s
-		}
-	}
-	return fallback
 }
 
 func firstNonEmptyStr(values ...string) string {

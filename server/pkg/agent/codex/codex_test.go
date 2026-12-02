@@ -419,3 +419,23 @@ printf '%s\n' '{"type":"thread.started","thread_id":"t-xml"}' '{"type":"item.com
 		t.Fatal("SSE secret leaked into Codex argv")
 	}
 }
+
+func TestStructuredProviderFailureSurvivesAdapter(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"status":403,"code":"rate_limit_exceeded","message":"forbidden"}`, agent.FailureTransient},
+		{`{"status_code":429,"type":"insufficient_quota","message":"稍后再试"}`, agent.FailurePermanent},
+		{`{"status":403,"code":"invalid_api_key","message":"too many requests"}`, agent.FailurePermanent},
+		{`{"status":503,"message":"unknown model"}`, agent.FailureTransient},
+		{`{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}},"message":"insufficient quota"}`, agent.FailureTransient},
+	} {
+		a := fakeCodex(t, "cat >/dev/null\nprintf '%s\\n' '{\"type\":\"turn.failed\",\"error\":"+tc.raw+"}'")
+		s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Prompt: "fixture"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, res := collect(s)
+		if res.FailureKind != tc.want {
+			t.Fatalf("result: %+v", res)
+		}
+	}
+}

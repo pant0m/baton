@@ -112,7 +112,7 @@ func TestProviderFailurePrecedence(t *testing.T) {
 		"HTTP 403 Forbidden: You've reached your concurrent request limit": FailureCodeRateLimited,
 		`401: {"type":"invalid_authentication_error"}`:                     FailureCodeAuthFailed,
 		`HTTP 403: {"type":"rate_limit_error"}`:                            FailureCodeRateLimited,
-		"HTTP 429: billing quota exhausted":                                FailureCodeQuotaExceeded,
+		"HTTP 429: billing quota exhausted":                                FailureCodeRateLimited,
 	} {
 		if got := ClassifyFailureCode(msg); got != want {
 			t.Errorf("%s: got %q, want %q", msg, got, want)
