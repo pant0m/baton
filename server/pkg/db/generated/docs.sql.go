@@ -74,6 +74,36 @@ func (q *Queries) ClearDocsProject(ctx context.Context, arg ClearDocsProjectPara
 	return err
 }
 
+const connectedDocReaders = `-- name: ConnectedDocReaders :many
+SELECT user_id FROM doc_readers WHERE workspace_id = $1 AND doc_id = $2 AND user_id = ANY($3::uuid[])
+`
+
+type ConnectedDocReadersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       uuid.UUID   `json:"doc_id"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+func (q *Queries) ConnectedDocReaders(ctx context.Context, arg ConnectedDocReadersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, connectedDocReaders, arg.WorkspaceID, arg.DocID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createDoc = `-- name: CreateDoc :one
 INSERT INTO docs (
     workspace_id, project_id, parent_id, title, content, icon, position, revision,

@@ -426,6 +426,7 @@ func listChatTurnPage(ctx context.Context, q *db.Queries, ws, userID, id uuid.UU
 				turns++
 				last = row.TurnSeq
 			}
+			row.Body = NeutralDocMentions(row.Body)
 			messages = append(messages, db.ChatMessage(row))
 		}
 		before = pgconv.Int8(last)
@@ -440,6 +441,9 @@ func readDraftRecovery(chat db.Chat) (*ChatDraftRecovery, error) {
 	}
 	var draft *ChatDraftRecovery
 	err := json.Unmarshal(chat.PendingDraftRecovery, &draft)
+	if draft != nil {
+		draft.Body = NeutralDocMentions(draft.Body)
+	}
 	return draft, err
 }
 
@@ -562,6 +566,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		if op.Valid {
 			prior, err := q.GetChatMessageByClientOpID(ctx, db.GetChatMessageByClientOpIDParams{WorkspaceID: ws, ChatID: id, AuthorID: userID, ClientOpID: op})
 			if err == nil {
+				prior.Body = NeutralDocMentions(prior.Body)
 				if prior.Body != body {
 					return ErrClientOpConflict
 				}
@@ -918,7 +923,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 			parts = append(parts, draft.Body)
 		}
 		for _, msg := range messages {
-			parts = append(parts, msg.Body)
+			parts = append(parts, NeutralDocMentions(msg.Body))
 		}
 		restored := strings.Join(parts, "\n\n")
 		out.RestoredDraft = &restored
@@ -960,7 +965,7 @@ func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
 func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, status string, now time.Time) (db.ChatMessage, error) {
 	return q.UpsertAssistantChatMessage(ctx, db.UpsertAssistantChatMessageParams{
 		WorkspaceID: run.WorkspaceID, ChatID: run.ChatID.Bytes, TurnSeq: run.ChatTurnSeq.Int64, AuthorID: run.AgentID,
-		Body: strings.ReplaceAll(body, "\x00", ""), RunID: pgconv.UUID(run.ID), Status: status, CreatedAt: now,
+		Body: strings.ReplaceAll(NeutralDocMentions(body), "\x00", ""), RunID: pgconv.UUID(run.ID), Status: status, CreatedAt: now,
 	})
 }
 

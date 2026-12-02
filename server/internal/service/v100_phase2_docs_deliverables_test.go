@@ -471,6 +471,20 @@ func TestV100Phase2DeliverablesConcurrencySignoffFreezeAndOrphanProtection(t *te
 		t.Fatalf("frozen_deliverables len = %d, want 2: %+v", len(frozen), frozen)
 	}
 
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = docs.Update(ctx, f.ws, specDoc.ID, ownerActor, service.UpdateDocInput{ExpectedRevision: 2, SetProject: true, ProjectID: &project.ID}); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := issues.Reviews(reviewerCtx, f.ws, issue.Identifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(visible[0].FrozenDeliverables, []byte(specDoc.ID.String())) {
+		t.Error("review returns inaccessible frozen document")
+	}
 	// Deleting a frozen deliverable must return ErrDeliverableFrozen!
 	if err := deliverables.Delete(ctx, f.ws, issue.Identifier, reportDeliv.ID, ownerActor); !errors.Is(err, service.ErrDeliverableFrozen) {
 		t.Fatalf("delete frozen deliverable = %v, want ErrDeliverableFrozen", err)

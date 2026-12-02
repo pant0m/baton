@@ -45,7 +45,7 @@ func toCommentResponse(row service.Comment) commentResponse {
 	}
 	return commentResponse{
 		ID: row.ID, IssueID: row.IssueID, RootID: pgconv.PtrUUID(row.RootID), ReplyToID: pgconv.PtrUUID(row.ReplyToID),
-		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: row.Body, IsNote: row.IsNote,
+		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: service.NeutralDocMentions(row.Body), IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid,
 		ResolvedAt: pgconv.PtrTimestamptz(row.ResolvedAt), ResolvedBy: pgconv.PtrUUID(row.ResolvedBy),
 		Reactions: reactions, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,

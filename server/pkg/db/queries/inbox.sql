@@ -8,7 +8,13 @@ RETURNING *;
 
 -- name: ListInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -39,7 +45,13 @@ LIMIT @page_size;
 
 -- name: ListSnoozedInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -70,7 +82,13 @@ LIMIT @page_size;
 
 -- name: ListArchivedInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -111,7 +129,13 @@ WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXIST
 
 -- name: GetInboxItemEnriched :one
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,

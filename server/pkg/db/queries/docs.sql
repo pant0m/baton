@@ -237,3 +237,6 @@ AND (dr.user_id=ANY(@mentions::uuid[]) OR (d.created_by_type='member' AND dr.use
  OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
  AND coalesce(earlier.parent_id,earlier.id) = @root_id::uuid AND earlier.author_type='member' AND earlier.author_id=dr.user_id))
 RETURNING *;
+
+-- name: ConnectedDocReaders :many
+SELECT user_id FROM doc_readers WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND user_id = ANY(@user_ids::uuid[]);

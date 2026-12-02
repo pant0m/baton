@@ -76,7 +76,7 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 			}
 			if m.Role == "assistant" {
 				if m.Status == "committed" {
-					latestAssistantBody = m.Body
+					latestAssistantBody = NeutralDocMentions(m.Body)
 					hasAssistant = true
 				}
 				break

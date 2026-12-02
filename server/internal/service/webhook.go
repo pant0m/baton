@@ -498,8 +498,13 @@ func summarizeEventForWebhook(event Event) (string, any) {
 				"title":       issue.Title,
 				"status_key":  issue.StatusKey,
 				"priority":    issue.Priority,
-				"description": issue.Description,
+				"description": NeutralDocMentions(issue.Description),
 			}
+		}
+	case EventCommentCreated, EventCommentUpdated:
+		if c, ok := event.Value.(Comment); ok {
+			c.Body = NeutralDocMentions(c.Body)
+			event.Value = c
 		}
 	case EventRunChanged:
 		if run, ok := event.Value.(RunChanged); ok {

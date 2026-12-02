@@ -42,6 +42,33 @@ type Mention struct {
 // list can contain a mention that does not render as a link, and in these
 // cases it can also miss a mention that does.
 func ParseMentions(body string) []Mention {
+	return scanMentions(body, nil)
+}
+
+// NeutralDocMentions removes stored titles from real document references. The
+// UI resolves the stable reference with the current reader's credentials.
+func NeutralDocMentions(body string) string {
+	if !strings.Contains(body, "](mention://doc/") {
+		return body
+	}
+	var out strings.Builder
+	from := 0
+	scanMentions(body, func(start, end int) {
+		if body[start:end] == "doc" {
+			return
+		}
+		out.WriteString(body[from:start])
+		out.WriteString("doc")
+		from = end
+	})
+	if from == 0 {
+		return body
+	}
+	out.WriteString(body[from:])
+	return out.String()
+}
+
+func scanMentions(body string, docLabel func(int, int)) []Mention {
 	mentions := make([]Mention, 0)
 	if !strings.Contains(body, "mention://") {
 		return mentions
@@ -95,14 +122,14 @@ func ParseMentions(body string) []Mention {
 			}
 			paragraph = next
 		case indent <= 3 && strings.HasPrefix(block, "<!--"), listComment:
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen, paragraph, docLabel)
 			if !strings.Contains(block, "-->") {
 				commentDepth, commentIndent = depth, itemIndent
 			}
 			paragraph = next
 		case run >= 3 && (char != '`' || strings.IndexByte(tail, '`') < 0),
 			block == "":
-			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen)
+			mentions = scanMentionParagraph(body[paragraph:start], mentions, seen, paragraph, docLabel)
 			fence, fenceDepth, marker = run, lineFenceDepth, char
 			paragraph = next
 		default:
@@ -112,7 +139,7 @@ func ParseMentions(body string) []Mention {
 		}
 		start = next
 	}
-	return scanMentionParagraph(body[paragraph:], mentions, seen)
+	return scanMentionParagraph(body[paragraph:], mentions, seen, paragraph, docLabel)
 }
 
 func mentionLineEnd(body string, start int) (int, int) {
@@ -238,7 +265,7 @@ func mentionFence(line string) (marker byte, run int, tail string) {
 	return marker, run, line[run:]
 }
 
-func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}) []Mention {
+func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]struct{}, offset int, docLabel func(int, int)) []Mention {
 	// Index the next compatible closer for each run so unmatched runs
 	// never have to search ahead through the paragraph.
 	last := make(map[int]int)
@@ -261,6 +288,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 	}
 
 	label := false
+	labelStart := 0
 	escaped := false
 	imageOpener := false
 	noCommentClose := false
@@ -297,6 +325,7 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 		case '[':
 			if !escaped {
 				label = !imageOpener
+				labelStart = i + 1
 			}
 		case '\r', '\n':
 			label = false
@@ -306,6 +335,9 @@ func scanMentionParagraph(body string, mentions []Mention, seen map[Mention]stru
 			}
 			if label {
 				if mention, ok := inlineMention(body[i+1:]); ok {
+					if mention.Type == "doc" && docLabel != nil {
+						docLabel(offset+labelStart, offset+i)
+					}
 					if _, found := seen[mention]; !found {
 						seen[mention] = struct{}{}
 						mentions = append(mentions, mention)

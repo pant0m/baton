@@ -129,7 +129,36 @@ func (s *IssueService) Reviews(ctx context.Context, ws uuid.UUID, ref string) ([
 	if err != nil {
 		return nil, err
 	}
-	return s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	reviews, err := s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	if err != nil {
+		return nil, err
+	}
+	for i := range reviews {
+		var snapshots []FrozenDeliverableSnapshot
+		if err = json.Unmarshal(reviews[i].FrozenDeliverables, &snapshots); err != nil {
+			return nil, err
+		}
+		visible := snapshots[:0]
+		for _, snap := range snapshots {
+			if snap.DocID != nil {
+				_, err := visibleDoc(ctx, s.queries, ws, *snap.DocID, false)
+				if errors.Is(err, ErrDocNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+			}
+			visible = append(visible, snap)
+		}
+		if len(visible) != len(snapshots) {
+			reviews[i].FrozenDeliverables, err = json.Marshal(visible)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return reviews, nil
 }
 
 func (s *IssueService) MyReviews(ctx context.Context, ws, member uuid.UUID) ([]db.ListMyPendingReviewsRow, error) {

@@ -145,3 +145,7 @@ WHERE c.workspace_id = @workspace_id
     )
 ORDER BY c.updated_at DESC, c.id DESC
 LIMIT @page_size;
+
+-- name: SearchMatchesVisibleText :one
+SELECT (to_tsvector('simple', @body::text) @@ plainto_tsquery('simple', @query::text)
+    OR @body::text ILIKE '%' || @escaped_query::text || '%' ESCAPE '\')::boolean;

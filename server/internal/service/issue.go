@@ -526,7 +526,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		if in.Revision != nil && *in.Revision != row.Revision &&
 			(in.DescriptionAttachmentIDs != nil || (in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
-			return ErrStaleRevision{Title: row.Title, Description: row.Description, Revision: row.Revision}
+			return ErrStaleRevision{Title: row.Title, Description: NeutralDocMentions(row.Description), Revision: row.Revision}
 		}
 		changed := lockWorkspace && target != row.StatusKey
 		statusChanged = changed
@@ -1025,6 +1025,7 @@ func validateIssueInput(in *IssueInput) error {
 		if utf8.RuneCountInString(desc) > 100_000 {
 			return ErrValidation{Field: "description", Message: "description must be at most 100000 characters"}
 		}
+		desc = NeutralDocMentions(desc)
 		in.Description = &desc
 	}
 	if in.Priority != nil && !ValidPriority(*in.Priority) {

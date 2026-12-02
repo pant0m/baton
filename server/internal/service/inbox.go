@@ -107,7 +107,7 @@ func toInboxItemView(row enrichedInboxFields) InboxItemView {
 		IssueTitle:      row.IssueTitle,
 		Kind:            row.Kind,
 		Title:           row.Title,
-		Body:            row.Body,
+		Body:            truncateInboxText(NeutralDocMentions(row.Body), 500),
 		ActorType:       row.ActorType,
 		ActorID:         pgconv.PtrUUID(row.ActorID),
 		ActorName:       row.ActorName,
@@ -152,7 +152,7 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	if title == "" {
 		title = kind
 	}
-	body := truncateInboxText(in.Body, 500)
+	body := truncateInboxText(NeutralDocMentions(in.Body), 500)
 	actorType := strings.TrimSpace(in.ActorType)
 	if actorType == "" {
 		actorType = "system"

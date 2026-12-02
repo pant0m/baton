@@ -18,11 +18,15 @@ import (
 
 type chatResponse struct {
 	db.Chat
-	PendingDraftRecovery json.RawMessage `json:"pending_draft_recovery"`
+	PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
 }
 
 func toChatResponse(row db.Chat) chatResponse {
-	return chatResponse{row, row.PendingDraftRecovery}
+	var draft *service.ChatDraftRecovery
+	if len(row.PendingDraftRecovery) > 0 && json.Unmarshal(row.PendingDraftRecovery, &draft) == nil && draft != nil {
+		draft.Body = service.NeutralDocMentions(draft.Body)
+	}
+	return chatResponse{row, draft}
 }
 
 type chatEnvelope struct {

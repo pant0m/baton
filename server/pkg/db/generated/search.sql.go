@@ -13,6 +13,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const searchMatchesVisibleText = `-- name: SearchMatchesVisibleText :one
+SELECT (to_tsvector('simple', $1::text) @@ plainto_tsquery('simple', $2::text)
+    OR $1::text ILIKE '%' || $3::text || '%' ESCAPE '\')::boolean
+`
+
+type SearchMatchesVisibleTextParams struct {
+	Body         string `json:"body"`
+	Query        string `json:"query"`
+	EscapedQuery string `json:"escaped_query"`
+}
+
+func (q *Queries) SearchMatchesVisibleText(ctx context.Context, arg SearchMatchesVisibleTextParams) (bool, error) {
+	row := q.db.QueryRow(ctx, searchMatchesVisibleText, arg.Body, arg.Query, arg.EscapedQuery)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const searchWorkspaceChatMessages = `-- name: SearchWorkspaceChatMessages :many
 SELECT m.id AS message_id, c.id AS chat_id, c.title AS chat_title, c.visibility, m.body, m.updated_at
 FROM chat_messages m

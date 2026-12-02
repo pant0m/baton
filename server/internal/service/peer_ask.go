@@ -110,7 +110,7 @@ func validatePeerAskBody(raw string) (string, error) {
 	if cleaned == "" || !utf8.ValidString(cleaned) || len(cleaned) > maxPeerAskBodyBytes {
 		return "", ErrValidation{Field: "body", Message: "body must be 1 to 65536 bytes of valid UTF-8 text"}
 	}
-	return cleaned, nil
+	return NeutralDocMentions(cleaned), nil
 }
 
 func resolvePeerAskTTL(ttl *int) (int, error) {
@@ -182,8 +182,8 @@ func hydratePeerAsks(ctx context.Context, q *db.Queries, wsID uuid.UUID, rows []
 			ReplyCommentID: pgconv.PtrUUID(row.ReplyCommentID),
 			ResumeState:    row.ResumeState,
 			ResumeRunID:    pgconv.PtrUUID(row.ResumeRunID),
-			QuestionBody:   qBody,
-			ReplyBody:      rBody,
+			QuestionBody:   NeutralDocMentions(qBody),
+			ReplyBody:      NeutralDocMentions(rBody),
 			ExpiresAt:      row.ExpiresAt,
 			ResolvedAt:     pgconv.PtrTimestamptz(row.ResolvedAt),
 			CreatedAt:      row.CreatedAt,
@@ -1104,7 +1104,7 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 		actor Actor
 	}
 
-	var createdComments [] struct {
+	var createdComments []struct {
 		comment Comment
 		actor   Actor
 	}

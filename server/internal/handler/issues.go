@@ -77,7 +77,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		dupID = pgconv.PtrUUID(row.Issue.DuplicateOfID)
 	}
 	out := issueResponse{
-		ID: row.ID, Number: row.Number, Identifier: row.Identifier, Title: row.Title, Description: row.Description,
+		ID: row.ID, Number: row.Number, Identifier: row.Identifier, Title: row.Title, Description: service.NeutralDocMentions(row.Description),
 		StatusKey: row.StatusKey, Priority: row.Priority, Creator: projectPerson{Type: row.CreatorType, ID: row.CreatorID},
 		ProjectID: pgconv.PtrUUID(row.ProjectID), ParentID: pgconv.PtrUUID(row.ParentID),
 		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate),

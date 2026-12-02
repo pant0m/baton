@@ -472,7 +472,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				DirectAssignee:     issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(claim.AgentID),
 				AcceptanceCriteria: issue.AcceptanceCriteria,
 				ID:                 issue.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, issue.Number),
-				Title: issue.Title, Description: issue.Description, StatusKey: issue.StatusKey, Priority: issue.Priority,
+				Title: issue.Title, Description: NeutralDocMentions(issue.Description), StatusKey: issue.StatusKey, Priority: issue.Priority,
 				ProjectID: pgconv.PtrUUID(issue.ProjectID), ParentID: pgconv.PtrUUID(issue.ParentID),
 			}
 			steps, err := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID, issue.IssueTypeKey)
@@ -658,6 +658,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 					if deltaRemaining == 0 {
 						break
 					}
+					c.Body = NeutralDocMentions(c.Body)
 					body := runTextTail(c.Body, deltaRemaining)
 					deltaRemaining -= len(body)
 					name, nErr := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
@@ -859,6 +860,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		if !isBundledRunInput(input) {
 			continue
 		}
+		input.Body = NeutralDocMentions(input.Body)
 		body := input.Body
 		if len(body) > remaining {
 			if len(out.Inputs) != 0 {
@@ -1091,7 +1093,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	if msg.Role != "user" || msg.TurnSeq != run.ChatTurnSeq.Int64 || trigger.TurnSeq != msg.TurnSeq {
 		return errors.New("chat run trigger does not match its turn")
 	}
-	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: msg.Body}
+	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body)}
 	contextItems, err := loadChatContextItems(docRunViewer(ctx, run), q, ws, msg.Body, trigger.ContextProjectID)
 	if err != nil {
 		return err
@@ -1121,6 +1123,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		if remaining == 0 {
 			break
 		}
+		row.Body = NeutralDocMentions(row.Body)
 		body := runTextTail(row.Body, remaining)
 		remaining -= len(body)
 		name, err := runAuthorName(ctx, q, ws, row.AuthorType, row.AuthorID)
@@ -1157,6 +1160,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 			if deltaRemaining == 0 {
 				break
 			}
+			row.Body = NeutralDocMentions(row.Body)
 			body := runTextTail(row.Body, deltaRemaining)
 			deltaRemaining -= len(body)
 			name, nErr := runAuthorName(ctx, q, ws, row.AuthorType, row.AuthorID)
@@ -1287,7 +1291,7 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 			if issue.Priority != "" && issue.Priority != PriorityNone {
 				summaryParts = append(summaryParts, "priority="+issue.Priority)
 			}
-			if desc := summarizeContextText(issue.Description, 200); desc != "" {
+			if desc := summarizeContextText(NeutralDocMentions(issue.Description), 200); desc != "" {
 				summaryParts = append(summaryParts, desc)
 			}
 			items = append(items, protocol.ChatContextItem{

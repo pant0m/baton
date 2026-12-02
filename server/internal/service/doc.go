@@ -224,7 +224,7 @@ func toDocDetail(row db.Doc) DocDetail {
 			CreatedAt:     row.CreatedAt,
 			UpdatedAt:     row.UpdatedAt,
 		},
-		Content: row.Content,
+		Content: NeutralDocMentions(row.Content),
 	}
 }
 
@@ -236,8 +236,8 @@ func toDocRevision(row db.DocRevision) DocRevision {
 		DocID:       row.DocID,
 		Revision:    row.Revision,
 		Title:       row.Title,
-		Content:     row.Content,
-		Summary:     row.Summary,
+		Content:     NeutralDocMentions(row.Content),
+		Summary:     NeutralDocMentions(row.Summary),
 		AuthorType:  row.AuthorType,
 		AuthorID:    row.AuthorID,
 		CreatedAt:   row.CreatedAt,
@@ -251,10 +251,10 @@ func toDocComment(row db.DocComment) DocComment {
 		WorkspaceID:  row.WorkspaceID,
 		DocID:        row.DocID,
 		ParentID:     pgconv.PtrUUID(row.ParentID),
-		AnchorQuote:  row.AnchorQuote,
-		AnchorPrefix: row.AnchorPrefix,
-		AnchorSuffix: row.AnchorSuffix,
-		Body:         row.Body,
+		AnchorQuote:  NeutralDocMentions(row.AnchorQuote),
+		AnchorPrefix: NeutralDocMentions(row.AnchorPrefix),
+		AnchorSuffix: NeutralDocMentions(row.AnchorSuffix),
+		Body:         NeutralDocMentions(row.Body),
 		AuthorType:   row.AuthorType,
 		AuthorID:     row.AuthorID,
 		ResolvedAt:   pgconv.PtrTimestamptz(row.ResolvedAt),
@@ -289,7 +289,7 @@ func validateDocContent(raw string) (string, error) {
 	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) || len(raw) > maxDocContentSize {
 		return "", ErrValidation{Field: "content", Message: "content must be valid UTF-8 up to 2 MiB without null bytes"}
 	}
-	return raw, nil
+	return NeutralDocMentions(raw), nil
 }
 
 func validateDocSummary(raw string) (string, error) {
@@ -297,14 +297,14 @@ func validateDocSummary(raw string) (string, error) {
 	if !utf8.ValidString(summary) || strings.ContainsRune(summary, 0) || utf8.RuneCountInString(summary) > maxDocSummarySize {
 		return "", ErrValidation{Field: "summary", Message: "summary must be at most 500 characters"}
 	}
-	return summary, nil
+	return NeutralDocMentions(summary), nil
 }
 
 func validateDocAnchor(raw, field string) (string, error) {
 	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) || utf8.RuneCountInString(raw) > maxDocAnchorRunes {
 		return "", ErrValidation{Field: field, Message: "anchor text must be at most 10000 characters"}
 	}
-	return raw, nil
+	return NeutralDocMentions(raw), nil
 }
 
 func checkDocWorkspaceActor(ctx context.Context, wsID uuid.UUID, actor Actor) error {
@@ -439,6 +439,7 @@ func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool)
 	if err != nil {
 		return row, err
 	}
+	row.Content = NeutralDocMentions(row.Content)
 	return row, visibleDocProject(ctx, q, ws, row.ProjectID)
 }
 
@@ -647,6 +648,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 	}
 
+	var accessChanged bool
 	var out DocDetail
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -719,7 +721,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 					return conflict
 				}
 			}
-			merged, ok := docmerge.Merge(base.Content, current.Content, *newContent)
+			merged, ok := docmerge.Merge(NeutralDocMentions(base.Content), current.Content, *newContent)
 			if !ok {
 				return conflict
 			}
@@ -740,7 +742,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 		content := current.Content
 		if newContent != nil {
-			content = *newContent
+			content = NeutralDocMentions(*newContent)
 		}
 		icon := current.Icon
 		if newIcon != nil {
@@ -749,6 +751,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		projectID := current.ProjectID
 		if in.SetProject {
 			projectID = pgconv.UUIDPtr(in.ProjectID)
+			accessChanged = projectID != current.ProjectID
 		}
 		now := s.now()
 		archivedAt := current.ArchivedAt
@@ -813,6 +816,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	}
 	if in.live == nil || out.Revision != in.live.Revision {
 		s.publish(wsID, actor, EventDocChanged, out.ID)
+	}
+	if accessChanged {
+		s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
 	}
 	return out, nil
 }
@@ -964,7 +970,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	if err != nil {
 		return err
 	}
-	s.publish(wsID, actor, EventDocDeleted, id)
+	s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
 	return nil
 }
 
@@ -1026,7 +1032,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		now := s.now()
 		updated, err := q.UpdateDocOptimistic(ctx, db.UpdateDocOptimisticParams{
 			Title:            targetRev.Title,
-			Content:          targetRev.Content,
+			Content:          NeutralDocMentions(targetRev.Content),
 			Icon:             current.Icon,
 			ProjectID:        current.ProjectID,
 			ArchivedAt:       current.ArchivedAt,
@@ -1391,7 +1397,7 @@ type DocReference struct {
 func (s *DocService) Reference(ctx context.Context, ws, id uuid.UUID) (DocReference, error) {
 	row, err := s.queries.GetDoc(ctx, db.GetDocParams{WorkspaceID: ws, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return DocReference{Status: "deleted"}, nil
+		return DocReference{Status: "forbidden"}, nil
 	}
 	if err != nil {
 		return DocReference{}, err
@@ -1403,4 +1409,8 @@ func (s *DocService) Reference(ctx context.Context, ws, id uuid.UUID) (DocRefere
 		return DocReference{}, err
 	}
 	return DocReference{Status: "visible", Title: row.Title}, nil
+}
+
+func (s *DocService) ConnectedReaders(ctx context.Context, ws, id uuid.UUID, users []uuid.UUID) ([]uuid.UUID, error) {
+	return s.queries.ConnectedDocReaders(ctx, db.ConnectedDocReadersParams{WorkspaceID: ws, DocID: id, UserIds: users})
 }

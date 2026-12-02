@@ -136,7 +136,13 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 
 const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -218,7 +224,13 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 
 const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -315,7 +327,13 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 
 const listInboxItems = `-- name: ListInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
@@ -419,7 +437,13 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 
 const listSnoozedInboxItems = `-- name: ListSnoozedInboxItems :many
 SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title, i.body,
+    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
+    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
+        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
+            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
+            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
+        ELSE i.body END::text AS body,
     i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,

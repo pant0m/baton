@@ -53,6 +53,7 @@ const (
 	EventIssuePRChanged          = "issue_pr:changed"
 	EventRuntimeProfileChanged   = "runtime_profile:changed"
 	EventIssueEnvironmentChanged = "issue_environment:changed"
+	EventDocAccessChanged        = "doc:access_changed"
 	EventDocChanged              = "doc:changed"
 	EventDocDeleted              = "doc:deleted"
 	EventDocCommentChanged       = "doc_comment:changed"
