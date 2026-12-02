@@ -1,0 +1,29 @@
+{
+  "name": "@baton/editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tiptap/core": "catalog:",
+    "@tiptap/starter-kit": "catalog:",
+    "@tiptap/extension-image": "catalog:",
+    "@tiptap/extension-list": "catalog:",
+    "@tiptap/extension-table": "catalog:",
+    "@tiptap/pm": "catalog:",
+    "unified": "catalog:",
+    "remark-parse": "catalog:",
+    "remark-stringify": "catalog:",
+    "@types/mdast": "catalog:",
+    "remark-gfm": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

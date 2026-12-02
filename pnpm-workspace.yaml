@@ -27,3 +27,13 @@ catalog:
   react-markdown: 10.1.0
   remark-gfm: 4.0.1
   rehype-sanitize: 6.0.0
+  '@tiptap/core': 3.35.1
+  '@tiptap/starter-kit': 3.35.1
+  '@tiptap/extension-image': 3.35.1
+  '@tiptap/extension-list': 3.35.1
+  '@tiptap/extension-table': 3.35.1
+  '@tiptap/pm': 3.35.1
+  'unified': 11.0.5
+  'remark-parse': 11.0.0
+  'remark-stringify': 11.0.0
+  '@types/mdast': 4.0.4

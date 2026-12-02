@@ -30,6 +30,7 @@
 | `server/pkg/db/generated` | sqlc 生成，不手改 |
 | `server/pkg/db/pgconv` | pgx 类型和 Go 类型之间的转换 |
 | `server/migrations` | 迁移文件和迁移守卫测试 |
+| `packages/editor/` | 文档编辑器结构、Markdown 转换和按块合并。在浏览器和 Node 中共用，不依赖界面包 |
 | `packages/core/` | 无界面的逻辑：接口客户端、类型、查询、状态。不引入界面库、`react-dom`、`next/*`，不读 `process.env` |
 | `packages/ui/` | 基础组件和样式。不含业务逻辑，不引用 `core` |
 | `packages/views/` | 业务页面和业务组件，按功能分目录。不定义状态仓库，不引入 `next/*` |
@@ -40,7 +41,7 @@
 | `apps/desktop/` | Electron 桌面客户端。Vite 单页渲染层复用 `@baton/views`；Electron 主进程负责本机回环桥接代理、内置零命令行 `baton daemon` 守护进程生命周期、原生系统通知、系统托盘与 `electron-updater` 自动更新 |
 | `deploy/` | 一键生产环境容器编排（`docker-compose.prod.yml`、`Caddyfile` 与 `.env.prod.example`，配合根级多阶段 `Dockerfile`） |
 
-- 依赖方向：`views → core + ui`。`core` 和 `ui` 互不依赖。
+- 依赖方向：`views → core + ui + editor`。`core` 和 `ui` 互不依赖。
 - `packages/views` 内：功能目录可以引用 `shared`、`platform`、`i18n`。这三层只能按 `shared → platform → i18n` 向下引用，不得引用功能目录或包入口 `index.ts`。两个功能都要用的代码移进 `shared`，功能目录之间不得互相循环引用。
 - 请求方向：`router → middleware → handler → service → sqlc 查询 → PostgreSQL`，不跨层调用。
 - 执行端的代码不得直接访问数据库。它只通过 `pkg/protocol` 的消息和带令牌的 HTTP 接口与服务端交互，哪怕两者跑在同一台机器上。

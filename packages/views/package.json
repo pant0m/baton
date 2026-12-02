@@ -20,7 +20,10 @@
     "@tanstack/react-query": "catalog:",
     "react-markdown": "catalog:",
     "rehype-sanitize": "catalog:",
-    "remark-gfm": "catalog:"
+    "remark-gfm": "catalog:",
+    "@baton/editor": "workspace:*",
+    "@tiptap/core": "catalog:",
+    "@tiptap/pm": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",
