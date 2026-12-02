@@ -246,7 +246,7 @@ test("QuickNewChatPopover filters agents and creates a private chat in one click
 });
 
 test("non-owner member cannot see rename, archive, visibility, or delete buttons on shared chats, and only sees member-safe Chief starters", async () => {
-  const chiefAgent = { ...activeAgent, id: "chief-1", name: "领航狐", runtime_id: runtime.id, is_chief_of_staff: true };
+  const chiefAgent = { ...activeAgent, id: "chief-1", name: "总管", runtime_id: runtime.id, is_chief_of_staff: true };
   const sharedChiefChat = {
     id: "chat-chief-shared",
     workspace_id: workspace.id,
@@ -292,7 +292,7 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
   }
 
   // Role B P1: admin-only Chief starters are hidden for regular members.
-  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel") });
+  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
   expect(within(starters).getByText(t("chatChiefStarterSplitTitle"))).toBeTruthy();
   expect(within(starters).queryByText(t("chatChiefStarterImportTitle"))).toBeNull();
   expect(within(starters).queryByText(t("chatChiefStarterReviewTitle"))).toBeNull();

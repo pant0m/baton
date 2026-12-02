@@ -238,7 +238,7 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
                   <span className="font-semibold text-ink wrap-anywhere">{chiefOfStaff.name}</span>
                   <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>
                 </div>
-                <span className="text-caption font-medium text-info-ink">{t("quickChatChiefHeading")}</span>
+                <span className="text-caption font-medium text-info-ink">{t("quickChatChiefHeading", { name: chiefOfStaff.name.trim() || t("chiefDefaultName") })}</span>
               </div>
             </div>
             <Button

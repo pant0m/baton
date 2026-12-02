@@ -934,7 +934,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   <p className="max-w-md text-caption text-muted">{agent?.description || t("chatMessagesEmpty")}</p>
                 </div>
                 {!hasDraft && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
-                  <div role="group" aria-label={t(agent?.isChiefOfStaff ? "chatChiefStartersLabel" : "chatSuggestionsLabel")} className="grid w-full max-w-sm gap-2">
+                  <div role="group" aria-label={agent?.isChiefOfStaff
+                    ? t("chatChiefStartersLabel", { name: agent.name.trim() || t("chiefDefaultName") })
+                    : t("chatSuggestionsLabel")} className="grid w-full max-w-sm gap-2">
                     {(agent?.isChiefOfStaff
                       ? CHIEF_OF_STAFF_STARTERS.filter(item => !item.adminOnly || workspace.role !== "member")
                       : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map(item => (

@@ -11,7 +11,7 @@ import { issue, mountIssues } from "./issue-test-support";
 import { IssuesPage } from "./issues-page";
 
 const time = "2026-11-30T00:00:00Z";
-const chiefAgent = { ...activeAgent, id: "chief-1", name: "领航狐", is_chief_of_staff: true };
+const chiefAgent = { ...activeAgent, id: "chief-1", name: "总管", is_chief_of_staff: true };
 
 test("Kanban columns collapse into narrow vertical strips and expand back", async () => {
   const onboardingGuideStorage = createMemoryStorage();
@@ -117,7 +117,7 @@ test.each([
 ] as const)("empty state on %s offers Chief of Staff shortcut that opens QuickChat with prefilled prompt", async (_name, page, pathname, promptKey) => {
   const chiefChat = {
     id: "chat-chief-empty", workspace_id: workspace.id, owner_user_id: "alice", agent_id: chiefAgent.id,
-    title: "领航狐", visibility: "private", auto_mode: false, next_turn_seq: 0,
+    title: "总管", visibility: "private", auto_mode: false, next_turn_seq: 0,
     pending_draft_recovery: null, archived_at: null, created_at: time, updated_at: time,
   };
 
@@ -138,7 +138,7 @@ test.each([
     },
   });
 
-  const cta = await screen.findByRole("button", { name: t("emptyAskChiefCreate") });
+  const cta = await screen.findByRole("button", { name: "让总管帮你创建" });
   fireEvent.click(cta);
 
   const drawer = await screen.findByRole("region", { name: t("quickChatTitle") });
@@ -146,4 +146,15 @@ test.each([
     const composer = within(drawer).getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
     expect(composer.value).toBe(t(promptKey));
   });
+});
+
+test("project shortcut uses the default name when the agent list has no chief", async () => {
+  mountIssues(<AppShell><ProjectsPage /></AppShell>, {
+    navigation: { pathname: paths.projects(workspace.slug) },
+    respond: url => {
+      if (url.pathname === "/api/projects") return Response.json({ projects: [] });
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+    },
+  });
+  expect(await screen.findByRole("button", { name: "让接力官帮你创建" })).toBeTruthy();
 });

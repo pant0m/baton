@@ -561,7 +561,7 @@ test("SquadsPage hides admin-only Chief-of-Staff empty-state shortcut from regul
     "member",
   );
   expect(await screen.findByText(t("squadActiveEmpty"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate") })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^让.+帮你创建$/u })).toBeNull();
 });
 
 test("SquadDetailPage renders active task DAG swimlane section when orchestrated graphs exist", async () => {

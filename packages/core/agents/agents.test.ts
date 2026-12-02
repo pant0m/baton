@@ -324,3 +324,8 @@ test("AgentSchema and AgentFallbackRouteSchema parse fallback routes with unknow
     }],
   });
 });
+
+test("AgentSchema exposes optional built-in instructions", () => {
+  expect(AgentSchema.parse({ ...baseAgent, builtin_instructions: "x" }).builtinInstructions).toBe("x");
+  expect(AgentSchema.parse(baseAgent).builtinInstructions).toBeUndefined();
+});

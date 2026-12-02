@@ -1274,7 +1274,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   const chiefAgent = {
     ...boundAgent,
     id: "12345678-1111-4111-8111-123456789001",
-    name: "Chief Bot",
+    name: "总控",
     is_chief_of_staff: true,
   };
   const projectId = "12345678-2222-4222-8222-123456789002";
@@ -1359,7 +1359,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   );
 
   // Chief of Staff empty state displays 3 rich clickable starter cards.
-  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel") });
+  const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
   expect(within(starters).getAllByRole("button")).toHaveLength(3);
   fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterImportTitle"), "u") }));
   const composer = screen.getByLabelText(t("chatComposerLabel"));
@@ -1369,7 +1369,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   fireEvent.change(composer, { target: { value: "Review @", selectionStart: 8, selectionEnd: 8 } });
   const mentionList = await screen.findByRole("listbox", { name: t("mentionActors") });
   await within(mentionList).findByText("Baton Web");
-  expect(within(mentionList).getByText("Chief Bot")).toBeTruthy();
+  expect(within(mentionList).getAllByText("总控")).toHaveLength(2);
   expect(within(mentionList).getByText("Core Squad")).toBeTruthy();
   expect(within(mentionList).getByText("ACM-42")).toBeTruthy();
   expect(within(mentionList).getByText("Ship Flow")).toBeTruthy();

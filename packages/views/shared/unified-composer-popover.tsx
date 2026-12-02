@@ -244,7 +244,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
                         <span className="shrink-0 font-mono text-caption text-muted">{option.secondary}</span>
                       )}
                       <span className="min-w-0 truncate text-body text-ink">{option.name}</span>
-                      {option.isChiefOfStaff && option.name !== t("mentionChiefOfStaffBadge") && (
+                      {option.isChiefOfStaff && (
                         <Badge tone="info">{t("mentionChiefOfStaffBadge")}</Badge>
                       )}
                     </span>

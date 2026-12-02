@@ -459,5 +459,5 @@ test("SkillsPage hides admin-only Chief-of-Staff empty-state shortcut from regul
     "member",
   );
   expect(await screen.findByText(t("skillsEmptyTitle"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate") })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^让.+帮你创建$/u })).toBeNull();
 });

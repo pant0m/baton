@@ -269,7 +269,7 @@ test("QuickChatDrawer shows a direct /agents CTA when no active agents exist", a
 });
 
 test("QuickChatDrawer highlights the Chief of Staff quick-start card at the top", async () => {
-  const chief = { ...coder, id: "agent-chief", name: "Coordinator Bot", is_chief_of_staff: true };
+  const chief = { ...coder, id: "agent-chief", name: "总管", is_chief_of_staff: true };
   const chiefChat = wireChat({ id: "chat-chief", agent_id: chief.id, title: "" });
   const { writes } = mountShell(paths.issues(workspace.slug), {
     details: {
@@ -283,8 +283,8 @@ test("QuickChatDrawer highlights the Chief of Staff quick-start card at the top"
   await screen.findByText("content");
   fireEvent.click(launcher()!);
   const panel = drawer()!;
-  expect(await within(panel).findByText(t("quickChatChiefHeading"))).toBeTruthy();
-  expect(within(panel).getByText(t("chatChiefOfStaffBadge"))).toBeTruthy();
+  expect(await within(panel).findByText("与总管快速对话")).toBeTruthy();
+  expect(within(panel).getByText("总控")).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button", { name: t("quickChatChiefStart") }));
   await waitFor(() => expect(writes.some(write => write.path === "/api/chats" && write.method === "POST")).toBe(true));
   expect(writes.find(write => write.path === "/api/chats")?.body).toMatchObject({ agent_id: chief.id });
