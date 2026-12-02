@@ -365,6 +365,9 @@ func (h *Handler) Routes() http.Handler {
 	router.MethodNotAllowed(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	})).ServeHTTP)
+	if h.deps.Config.CollabEnabled() {
+		router.Get("/api/collab", h.collabSocket)
+	}
 	router.With(rejectRun).Get("/health", h.health)
 	router.With(rejectRun).Get("/api/cli/version", h.cliVersion)
 	router.With(rejectRun).Get("/api/cli/install.sh", h.cliInstallScript)
