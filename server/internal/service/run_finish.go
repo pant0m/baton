@@ -35,6 +35,7 @@ const (
 	runWorktreeNoCommits        = "run failed (git repository has no commits)"
 	runWorktreeUntrackedLimit   = "run failed (untracked files exceed worktree replay limit)"
 	runWorktreeReplayFailed     = "run failed (could not replay uncommitted local changes)"
+	runWorktreeBranchCheckedOut = "run failed (the task branch is checked out elsewhere; switch that checkout to another branch and retry)"
 	runWorktreeUnresolvedMerge  = "run failed (unresolved merge conflicts remain; worktree preserved on disk)"
 	runWorktreeDeliveryRefused  = "run failed (worktree could not be finalized; changes preserved on disk)"
 	runBudgetExceeded           = "run failed (single-run budget exceeded)"
@@ -66,6 +67,8 @@ func failureMessageForCode(code string) string {
 		return runWorktreeUntrackedLimit
 	case "worktree_replay_failed":
 		return runWorktreeReplayFailed
+	case "worktree_branch_checked_out":
+		return runWorktreeBranchCheckedOut
 	case "worktree_unresolved_conflict":
 		return runWorktreeUnresolvedMerge
 	case "worktree_delivery_refused":
@@ -97,7 +100,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 	case runInvalidPath, runMachineMismatch, runInvalidRepository, runIncompatibleWorktree, runInvalidRef,
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
-		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused,
+		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
 		runAuthFailed, runQuotaExceeded, runVerificationFailed:
 		return stored

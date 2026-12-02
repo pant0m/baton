@@ -135,7 +135,7 @@ func CategorizeRunFailure(failureKind, failureMessage string) string {
 		return "timeout"
 	case runWorktreeUnsupported, runDockerSandboxUnsupported, runWorktreeNotGitRepo,
 		runWorktreeNoCommits, runWorktreeUntrackedLimit, runWorktreeReplayFailed,
-		runWorktreeUnresolvedMerge, runWorktreeDeliveryRefused, runIncompatibleWorktree,
+		runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused, runIncompatibleWorktree,
 		runInvalidPath, runMachineMismatch, runInvalidRepository, runInvalidRef:
 		return "worktree_error"
 	}
@@ -185,10 +185,10 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 
 	var (
-		totalsRow   db.DashboardTotalsRow
-		dailyRows   []db.DashboardDailyRow
-		leaderRows  []db.DashboardLeaderboardRow
-		failedRows  []db.DashboardFailedRunsRow
+		totalsRow  db.DashboardTotalsRow
+		dailyRows  []db.DashboardDailyRow
+		leaderRows []db.DashboardLeaderboardRow
+		failedRows []db.DashboardFailedRunsRow
 	)
 
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {

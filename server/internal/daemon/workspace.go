@@ -278,6 +278,9 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		root, err := os.OpenRoot(session.workDir)
 		if err != nil {
 			session.discard(context.WithoutCancel(ctx))
+			if session.releaseTaskLock != nil {
+				session.releaseTaskLock()
+			}
 			return nil, nil, err
 		}
 		strategy := "local_worktree"
@@ -286,7 +289,12 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		}
 		resCopy := res
 		wtWork := &workspace{Root: root, intended: filepath.Clean(session.workDir), localWorktree: session, resource: &resCopy, strategy: strategy}
-		return wtWork, func() { root.Close() }, nil
+		return wtWork, func() {
+			root.Close()
+			if session.releaseTaskLock != nil {
+				session.releaseTaskLock()
+			}
+		}, nil
 	default:
 		work.close()
 		return nil, nil, &PreparationError{"invalid_path", "unsupported local directory mode"}

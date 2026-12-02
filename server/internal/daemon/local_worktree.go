@@ -82,6 +82,8 @@ func (p localBranchPlan) altName(runID string) string {
 // localWorktreeSession manages a single isolated git worktree created for a
 // local_directory project resource configured with mode="worktree".
 type localWorktreeSession struct {
+	readOnly          bool
+	releaseTaskLock   func()
 	taskModel         bool
 	cfg               WorkspaceConfig
 	locks             *DirLocks
@@ -216,6 +218,30 @@ func prepareLocalWorktreeSession(
 	if err != nil {
 		return nil, err
 	}
+	taskModel := bundle != nil && bundle.BranchModel == protocol.BranchModelTask
+	readOnly := taskModel && bundle.Run.TriggerKind == "squad_parallel"
+	var releaseTaskLock func()
+	if taskModel {
+		commonDir, err := runGitSource("rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return nil, err
+		}
+		commonKey, err := directoryKey(commonDir)
+		if err != nil {
+			return nil, err
+		}
+		if !readOnly {
+			releaseTaskLock, err = locks.acquire(ctx, taskLockKey(commonKey, bundle.Run.IssueID.String()))
+			if err != nil {
+				return nil, err
+			}
+			defer func() {
+				if releaseTaskLock != nil {
+					releaseTaskLock()
+				}
+			}()
+		}
+	}
 	unlockRepo, err := locks.acquire(ctx, gitRootLockKey)
 	if err != nil {
 		return nil, err
@@ -226,6 +252,9 @@ func prepareLocalWorktreeSession(
 		return nil, err
 	}
 	if _, statErr := os.Stat(worktreePath); statErr == nil {
+		if taskModel {
+			return nil, &PreparationError{"worktree_replay_failed", "earlier worktree for this run is preserved on disk"}
+		}
 		_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
 	}
 	_ = os.RemoveAll(runEnvDir)
@@ -247,6 +276,28 @@ func prepareLocalWorktreeSession(
 		return nil, &PreparationError{"worktree_no_commits", "git repository has no commits; create an initial commit or switch to in_place mode"}
 	}
 
+	workDir := filepath.Join(worktreePath, relSubdir)
+	plan := resolveLocalBranchPlan(ctx, cfg, gitRoot, bundle, headSHA)
+	if readOnly {
+		branch := ""
+		start := headSHA
+		if plan.continues || plan.reset {
+			branch = plan.name
+			start, err = localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--verify", "refs/heads/"+branch)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if _, err := localGit(cfg).Combined(ctx, gitRoot, "worktree", "add", "--detach", "--", worktreePath, start); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(workDir); err != nil {
+			_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
+			return nil, &PreparationError{"invalid_path", "configured subdirectory does not exist in prepared worktree"}
+		}
+		cleanupEnvOnErr = false
+		return &localWorktreeSession{cfg: cfg, locks: locks, gitRoot: gitRoot, gitRootLockKey: gitRootLockKey, runEnvDir: runEnvDir, worktreePath: worktreePath, workDir: workDir, branch: branch, baseCommit: start, taskModel: true, readOnly: true, runID: runSegment}, nil
+	}
 	if err := checkUntrackedReplayLimits(ctx, cfg, gitRoot); err != nil {
 		return nil, err
 	}
@@ -256,15 +307,13 @@ func prepareLocalWorktreeSession(
 		return nil, &PreparationError{"worktree_replay_failed", fmt.Sprintf("could not capture uncommitted changes: %v", err)}
 	}
 
-	plan := resolveLocalBranchPlan(ctx, cfg, gitRoot, bundle, headSHA)
 	actualBranch, createdBranch, err := addLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan, runSegment)
 	if err != nil {
+		var prep *PreparationError
+		if errors.As(err, &prep) {
+			return nil, prep
+		}
 		return nil, &PreparationError{"worktree_replay_failed", err.Error()}
-	}
-
-	workDir := worktreePath
-	if relSubdir != "." && relSubdir != "" {
-		workDir = filepath.Join(worktreePath, relSubdir)
 	}
 
 	wt := &localWorktreeSession{
@@ -329,6 +378,8 @@ func prepareLocalWorktreeSession(
 		return nil, &PreparationError{"invalid_path", "configured subdirectory does not exist in prepared worktree"}
 	}
 
+	wt.releaseTaskLock = releaseTaskLock
+	releaseTaskLock = nil
 	cleanupEnvOnErr = false
 	return wt, nil
 }
@@ -362,6 +413,9 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 		return outcome, fmt.Errorf("lock repository %q to finalize branch %s: %w (worktree preserved at %s)", w.gitRoot, w.branch, err, w.worktreePath)
 	}
 	defer unlock()
+	if w.readOnly {
+		return w.finalizeReview(ctx, outcome)
+	}
 
 	if w.aborted != nil {
 		outcome.Branch = ""
@@ -453,7 +507,52 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 	return outcome, nil
 }
 
+func (w *localWorktreeSession) finalizeReview(ctx context.Context, out localWorktreeOutcome) (localWorktreeOutcome, error) {
+	preserve := func(err error) (localWorktreeOutcome, error) {
+		out.PreservedPath = w.worktreePath
+		out.FailureCode = "worktree_delivery_refused"
+		return out, err
+	}
+	g := localGit(w.cfg)
+	head, err := g.Output(ctx, w.workDir, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return preserve(err)
+	}
+	dirty, err := isWorktreeDirty(ctx, w.cfg, w.worktreePath)
+	if err != nil {
+		return preserve(err)
+	}
+	if dirty || head != w.baseCommit {
+		tree, err := stageWorktreeToTempTree(ctx, w.cfg, w.worktreePath)
+		if err != nil {
+			return preserve(err)
+		}
+		args := append(gitCommitIdentityArgs(ctx, w.cfg, w.worktreePath), "commit-tree", tree, "-p", w.baseCommit)
+		// Keep the reviewer's own commits reachable, including intermediate edits.
+		if head != w.baseCommit {
+			args = append(args, "-p", head)
+		}
+		commit, err := g.Output(ctx, w.worktreePath, append(args, "-m", "baton: read-only review leftovers")...)
+		if err != nil {
+			return preserve(err)
+		}
+		ref := "refs/baton/review-leftovers/" + w.runID
+		if _, err := g.Combined(ctx, w.gitRoot, "update-ref", ref, commit, ""); err != nil {
+			return preserve(err)
+		}
+		out.LeftoverRef = ref
+	}
+	if err := removeLocalWorktreeDir(ctx, w.cfg, w.gitRoot, w.worktreePath); err != nil {
+		return preserve(err)
+	}
+	_ = os.RemoveAll(w.runEnvDir)
+	return out, nil
+}
+
 func (w *localWorktreeSession) checkDelivery(ctx context.Context) *deliveryRepairPlan {
+	if w != nil && w.readOnly {
+		return nil
+	}
 	if w == nil || w.aborted != nil || !w.tracksState || w.baseCommit == "" {
 		return nil
 	}
@@ -942,6 +1041,37 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 }
 
 func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, wtPath string, plan localBranchPlan, runID string) (string, bool, error) {
+	if plan.taskModel {
+		raw, err := localGit(cfg).Output(ctx, gitRoot, "worktree", "list", "--porcelain", "-z")
+		if err != nil {
+			return "", false, err
+		}
+		managed, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees"))
+		if err != nil {
+			return "", false, err
+		}
+		var checkout, tip string
+		for field := range strings.SplitSeq(raw, "\x00") {
+			key, value, _ := strings.Cut(field, " ")
+			switch key {
+			case "worktree":
+				checkout = value
+				tip = ""
+			case "HEAD":
+				tip = value
+			case "branch":
+				if value != "refs/heads/"+plan.name {
+					continue
+				}
+				if !insideManagedDirectory(managed, checkout) {
+					return "", false, &PreparationError{"worktree_branch_checked_out", fmt.Sprintf("task branch %s is checked out in %s; switch that checkout to another branch and retry", plan.name, checkout)}
+				}
+				if _, err := localGit(cfg).Combined(ctx, checkout, "update-ref", "--no-deref", "HEAD", tip, tip); err != nil {
+					return "", false, err
+				}
+			}
+		}
+	}
 	var args []string
 	switch {
 	case plan.continues:
@@ -953,9 +1083,9 @@ func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, 
 	}
 	out, err := localGit(cfg).Combined(ctx, gitRoot, args...)
 	if err == nil {
-		return plan.name, !plan.continues, nil
+		return plan.name, !plan.continues && !(plan.taskModel && plan.reset), nil
 	}
-	if !isBranchUnavailableError(out) {
+	if plan.taskModel || !isBranchUnavailableError(out) {
 		return "", false, fmt.Errorf("git worktree add failed: %s: %w", redactGitDiagnostic(out), err)
 	}
 	alt := plan.altName(runID)

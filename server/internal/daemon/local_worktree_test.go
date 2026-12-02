@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
@@ -494,5 +497,205 @@ func TestTaskBranchDoesNotAdoptLegacyOrForeignBranch(t *testing.T) {
 	defer release()
 	if w.branch != "baton/bat-7-"+w.owner.fingerprint() || f.git(t, f.repo, "rev-parse", "baton/bat-7") != before {
 		t.Fatal(w.branch)
+	}
+}
+
+func TestTaskRunsOnSameIssueQueue(t *testing.T) {
+	f := newTaskRepo(t)
+	w, release := f.prepare(t)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	blocked := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	b := *f.b
+	b.Run.ID = uuid.New()
+	go func() {
+		work, unlock, err := prepareWorkspace(withDirectoryWait(ctx, b.Run.ID, func(wait bool, _ uuid.UUID) {
+			if wait {
+				blocked <- struct{}{}
+			}
+		}), f.cfg, &f.locks, &b)
+		if err == nil {
+			defer unlock()
+			_, err = os.Stat(filepath.Join(work.Name(), "a.txt"))
+		}
+		done <- err
+	}()
+	select {
+	case <-blocked:
+	case err := <-done:
+		t.Fatalf("did not wait: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	writeTestFile(t, filepath.Join(w.workDir, "a.txt"), "first")
+	if _, err := w.finalize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTaskRunsOnDifferentIssuesDoNotQueue(t *testing.T) {
+	f := newTaskRepo(t)
+	_, release := f.prepare(t)
+	defer release()
+	f.b.Run.IssueID = uuid.New()
+	f.b.Issue.Identifier = "BAT-8"
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	f.b.Run.ID = uuid.New()
+	w, unlock, err := prepareWorkspace(ctx, f.cfg, &f.locks, f.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if w.localWorktree.branch != "baton/bat-8" {
+		t.Fatal(w.localWorktree.branch)
+	}
+}
+
+func TestTaskLockReleasedWhenPreparationFails(t *testing.T) {
+	f := newTaskRepo(t)
+	f.deliver(t)
+	f.git(t, f.repo, "checkout", "baton/bat-7")
+	f.b.Run.ID = uuid.New()
+	if _, unlock, err := prepareWorkspace(t.Context(), f.cfg, &f.locks, f.b); err == nil {
+		unlock()
+		t.Fatal("expected preparation failure")
+	}
+	f.git(t, f.repo, "checkout", "main")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, unlock, err := prepareWorkspace(ctx, f.cfg, &f.locks, f.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}
+
+func TestParallelReviewRunIsReadOnly(t *testing.T) {
+	f := newTaskRepo(t)
+	w, release := f.prepare(t)
+	defer release()
+	tip := f.git(t, f.repo, "rev-parse", w.branch)
+	f.b.Run.TriggerKind = "squad_parallel"
+	f.b.Run.ID = uuid.New()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	work, unlock, err := prepareWorkspace(ctx, f.cfg, &f.locks, f.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	r := work.localWorktree
+	if _, err := localGit(f.cfg).Output(ctx, r.workDir, "symbolic-ref", "HEAD"); err == nil || f.git(t, r.workDir, "rev-parse", "HEAD") != tip {
+		t.Fatal("expected detached snapshot at task tip")
+	}
+	writeTestFile(t, filepath.Join(r.workDir, "review"), "notes")
+	out, err := r.finalize(ctx)
+	if err != nil || out.Branch != w.branch || f.git(t, f.repo, "rev-parse", w.branch) != tip || f.git(t, f.repo, "show", out.LeftoverRef+":review") != "notes" {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestParallelReviewRunWithoutTaskBranch(t *testing.T) {
+	f := newTaskRepo(t)
+	f.b.Run.TriggerKind = "squad_parallel"
+	w, release := f.prepare(t)
+	writeTestFile(t, filepath.Join(w.workDir, "review"), "notes")
+	out, err := w.finalize(t.Context())
+	release()
+	if err != nil || out.Branch != "" || out.LeftoverRef == "" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	f.b.Run.TriggerKind = ""
+	f.b.Run.IssueID = uuid.New()
+	f.b.Issue.Identifier = "BAT-8"
+	_, release = f.prepare(t)
+	defer release()
+	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", "refs/heads/baton/bat-7"); err == nil {
+		t.Fatal("created task branch")
+	}
+	if got := f.git(t, f.repo, "show", out.LeftoverRef+":review"); got != "notes" {
+		t.Fatal(got)
+	}
+}
+
+func TestTaskBranchCheckedOutByUserFails(t *testing.T) {
+	f := newTaskRepo(t)
+	holder, release := f.prepare(t)
+	defer release()
+	writeTestFile(t, filepath.Join(holder.workDir, "maker"), "first")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	waiting := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	f.b.Run.ID = uuid.New()
+	go func() {
+		_, unlock, err := prepareWorkspace(withDirectoryWait(ctx, f.b.Run.ID, func(wait bool, _ uuid.UUID) {
+			if wait {
+				waiting <- struct{}{}
+			}
+		}), f.cfg, &f.locks, f.b)
+		if unlock != nil {
+			unlock()
+		}
+		done <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("did not queue: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := holder.finalize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.git(t, f.repo, "checkout", "baton/bat-7")
+	before := f.git(t, f.repo, "rev-parse", "HEAD")
+	release()
+	err := <-done
+	var pe *PreparationError
+	if !errors.As(err, &pe) || pe.FailureKind != "worktree_branch_checked_out" || f.git(t, f.repo, "rev-parse", "HEAD") != before {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestTaskBranchHeldByPreservedRunWorktree(t *testing.T) {
+	f := newTaskRepo(t)
+	w, release := f.prepare(t)
+	writeTestFile(t, filepath.Join(w.workDir, "initial"), "maker")
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	writeTestFile(t, filepath.Join(f.repo, "initial"), "user")
+	old, release := f.prepare(t)
+	out, err := old.finalize(t.Context())
+	release()
+	if err == nil || out.FailureCode != "worktree_unresolved_conflict" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	before := f.git(t, old.workDir, "ls-files", "-u")
+	data, err := os.ReadFile(filepath.Join(old.workDir, "initial"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, release := f.prepare(t)
+	defer release()
+	after, err := os.ReadFile(filepath.Join(old.workDir, "initial"))
+	if err != nil || string(after) != string(data) || before != f.git(t, old.workDir, "ls-files", "-u") || next.branch != "baton/bat-7" {
+		t.Fatal("preserved worktree changed or wrong branch")
+	}
+}
+
+func TestSafePreparationFailureCodeAllowsBranchCheckedOut(t *testing.T) {
+	if got := safePreparationFailureCode("worktree_branch_checked_out"); got != "worktree_branch_checked_out" {
+		t.Fatal(got)
 	}
 }
