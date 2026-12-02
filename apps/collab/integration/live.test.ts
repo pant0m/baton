@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createHmac } from "node:crypto";
 import {
   HocuspocusProvider,
@@ -110,11 +112,12 @@ function resign(
     createHmac("sha256", secret).update(payload).digest("base64url")
   );
 }
-async function start() {
+async function start(internalURL = process.env.BATON_COLLAB_INTERNAL_URL) {
   sidecar = spawn(process.execPath, ["dist/collab.cjs"], {
     stdio: "inherit",
     env: {
       ...process.env,
+      BATON_COLLAB_INTERNAL_URL: internalURL,
       BATON_COLLAB_MAX_CONNECTIONS: "2",
       BATON_COLLAB_MAX_DOCS: "1",
     },
@@ -183,6 +186,12 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       process.env.LIVE_AGENT!,
     );
     expect(updated.revision).toBe(3);
+    await eventually(() =>
+      [...(a.awareness?.getStates().values() ?? [])].some(
+        (state) =>
+          state.user?.type === "agent" && state.user?.name === "Runner",
+      ),
+    );
     await eventually(() => markdown(a.document).endsWith("agent"));
     expect(a.document.getXmlFragment("body").get(0)).toBe(first);
     expect(
@@ -223,8 +232,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     text(b, 1).insert(0, "pending ");
     await eventually(() => markdown(a.document).includes("pending"));
     await stop("SIGKILL");
-    drop(a);
-    drop(b);
+    await eventually(() => !a.synced && !b.synced);
     const direct = await apiCall("POST", "/api/docs/" + id + "/edit", {
       old: "last",
       new: "direct",
@@ -234,13 +242,65 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       "saved first\n\npending second\n\ndirect",
     );
-    const c = await connect(id);
-    expect(markdown(c.document)).toBe(
+    await eventually(
+      () =>
+        a.synced &&
+        b.synced &&
+        markdown(a.document).endsWith("direct") &&
+        markdown(b.document).endsWith("direct"),
+    );
+    expect(markdown(a.document)).toBe(
       "saved first\n\npending second\n\ndirect",
     );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
-      markdown(c.document),
+      markdown(b.document),
     );
+  });
+  test("cold API read retries a checkpoint when Go was unavailable at restart", async () => {
+    const id = await create(),
+      a = await connect(id),
+      b = await connect(id, other);
+    text(a, 0).insert(0, "pending ");
+    await eventually(() => markdown(b.document).startsWith("pending"));
+    await stop("SIGKILL");
+    drop(a);
+    drop(b);
+    let unavailable = true;
+    const proxy = createServer(async (req, res) => {
+      if (unavailable) {
+        res.writeHead(503).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const reply = await fetch(
+        new URL(req.url!, process.env.BATON_COLLAB_INTERNAL_URL!),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Collab-Secret": String(req.headers["x-collab-secret"]),
+            "X-Workspace-ID": String(req.headers["x-workspace-id"]),
+            "X-Member-ID": String(req.headers["x-member-id"]),
+          },
+          body: Buffer.concat(chunks).toString(),
+        },
+      );
+      res.writeHead(reply.status).end(await reply.text());
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    try {
+      await start("http://127.0.0.1:" + (proxy.address() as AddressInfo).port);
+      unavailable = false;
+      expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+        "pending first\n\nsecond\n\nlast",
+      );
+    } finally {
+      await stop("SIGTERM");
+      proxy.close();
+      await start();
+    }
   });
   test("stale epoch is refused and a fresh document synchronizes once", async () => {
     const id = await create(),
@@ -373,6 +433,60 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       undefined,
       "workspace_limit",
     );
+  });
+  test("continuous typing saves within 30 seconds and the last disconnect flushes", async () => {
+    const id = await create(),
+      p = await connect(id);
+    const history = async () =>
+      (await apiCall("GET", "/api/docs/" + id + "/revisions")).revisions[0];
+    text(p, 0).insert(0, "X");
+    const typing = setInterval(() => text(p, 0).insert(0, "X"), 1000);
+    try {
+      await delay(6000);
+      expect((await history()).revision).toBe(1);
+      await delay(25500);
+      expect((await history()).revision).toBe(2);
+    } finally {
+      clearInterval(typing);
+    }
+    text(p, 2).insert(0, "flush ");
+    const expected = markdown(p.document);
+    await eventually(() => p.unsyncedChanges === 0);
+    drop(p);
+    await eventually(async () => (await history()).content === expected);
+  }, 45000);
+  test("idle typing and graceful termination flush to history", async () => {
+    const id = await create(),
+      a = await connect(id),
+      b = await connect(id, other);
+    const history = async () =>
+      (await apiCall("GET", "/api/docs/" + id + "/revisions")).revisions[0];
+    text(a, 0).insert(0, "idle ");
+    await eventually(() => markdown(b.document).startsWith("idle"));
+    await delay(2000);
+    expect((await history()).revision).toBe(1);
+    await eventually(async () => (await history()).revision === 2);
+    text(b, 2).insert(0, "stop ");
+    await eventually(() => markdown(a.document).includes("stop"));
+    await stop("SIGTERM");
+    expect((await history()).content).toContain("stop last");
+    drop(a);
+    drop(b);
+    await start();
+  });
+  test("API update and restore are visible on the live connection", async () => {
+    const id = await create(),
+      a = await connect(id);
+    const updated = await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: 1,
+      content: "changed",
+    });
+    await eventually(() => markdown(a.document) === "changed");
+    await apiCall("POST", "/api/docs/" + id + "/rollback", {
+      target_revision: 1,
+      expected_revision: updated.revision,
+    });
+    await eventually(() => markdown(a.document) === "first\n\nsecond\n\nlast");
   });
   test("opening without editing creates no revision", async () => {
     const id = await create(),

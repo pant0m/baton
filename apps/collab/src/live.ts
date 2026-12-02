@@ -39,27 +39,55 @@ function journalFiles(prefix = "") {
   );
 }
 
-// Replay before accepting traffic so an API reader can recover the last
-// acknowledged keystrokes without waiting for a browser to reconnect.
+type Pending = { ticket: Ticket; attempt?: Promise<void> };
+const pending = new Map<string, Pending>();
+
+export async function retryPending(
+  workspace: string,
+  id: string,
+  viewer: string | null,
+) {
+  const key = workspace + "/" + id;
+  const entry = pending.get(key);
+  if (!entry) return;
+  if (!entry.attempt) {
+    entry.attempt = (async () => {
+      const t = { ...entry.ticket, id: viewer ?? entry.ticket.id };
+      const snapshot: Snapshot = await (await internal(t, "load")).json();
+      const doc = new Y.Doc();
+      try {
+        await new Live(doc, { ...t, epoch: snapshot.epoch }, snapshot).flush();
+        pending.delete(key);
+      } finally {
+        doc.destroy();
+      }
+    })().finally(() => {
+      delete entry.attempt;
+    });
+  }
+  await entry.attempt;
+}
+
+// A subsequent authenticated read can retry if Go starts after the sidecar.
 export async function restorePending() {
   for (const file of journalFiles()) {
-    const doc = new Y.Doc();
     try {
       const log: Journal = JSON.parse(
         readFileSync(join(directory, file), "utf8"),
       );
-      const snapshot: Snapshot = await (
-        await internal(log.ticket, "load")
-      ).json();
-      await new Live(
-        doc,
-        { ...log.ticket, epoch: snapshot.epoch },
-        snapshot,
-      ).flush();
+      pending.set(log.ticket.workspace + "/" + log.ticket.doc, {
+        ticket: log.ticket,
+      });
     } catch {
-      console.error("Pending document checkpoint retained for retry", file);
-    } finally {
-      doc.destroy();
+      console.error("Unreadable document checkpoint retained", file);
+    }
+  }
+  for (const entry of pending.values()) {
+    const t = entry.ticket;
+    try {
+      await retryPending(t.workspace, t.doc, t.id);
+    } catch {
+      console.error("Pending document checkpoint retained for retry", t.doc);
     }
   }
 }
@@ -111,6 +139,7 @@ export class Live {
   private writers = new Map<Y.XmlElement | Y.XmlText | Y.XmlHook, Change>();
   private contributors = new Map<string, Change>();
   private sequence: Promise<void> = Promise.resolve();
+  private retrySave = false;
   private needsSnapshot: boolean;
   private version = 0;
 
@@ -130,6 +159,13 @@ export class Live {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (existsSync(this.path)) {
       const log: Journal = JSON.parse(readFileSync(this.path, "utf8"));
+      let base = log.base;
+      if (snapshot.state) {
+        // If an acknowledgement was lost, the database may already include
+        // some journaled operations. Yjs recognizes their original item IDs.
+        Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
+        if (snapshot.state_revision > log.revision) base = markdown(doc);
+      }
       Y.applyUpdate(doc, Buffer.from(log.state, "base64"));
 
       for (const actor of log.contributors)
@@ -138,7 +174,7 @@ export class Live {
         const node = this.fragment.get(Number(key));
         if (node) this.writers.set(node, { actor });
       }
-      patch(doc, recover(log.base, snapshot.content, markdown(doc)));
+      patch(doc, recover(base, snapshot.content, markdown(doc)));
       this.needsSnapshot = true;
     } else if (snapshot.state) {
       Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
@@ -265,6 +301,7 @@ export class Live {
       this.revision = (await response.json()).revision;
       this.base = content;
       this.needsSnapshot = false;
+      this.retrySave = false;
       for (const [key, v] of contributors)
         if (this.contributors.get(key) === v) this.contributors.delete(key);
       for (const [key, v] of writers)
@@ -276,6 +313,13 @@ export class Live {
       this.obsoletePaths = [];
       return;
     }
+  }
+  checkRemote() {
+    return this.enqueue(async () => {
+      if (this.retired) return;
+      await this.reconcile();
+      if (this.needsSnapshot || this.retrySave) await this.persist(false);
+    });
   }
   flush(refresh = false) {
     return this.enqueue(() => this.persist(refresh));
@@ -289,7 +333,9 @@ export class Live {
   }
   private enqueue(work: () => Promise<void>) {
     const run = this.sequence.then(work);
-    this.sequence = run.catch(() => {});
+    this.sequence = run.catch(() => {
+      this.retrySave = true;
+    });
     return run;
   }
 }

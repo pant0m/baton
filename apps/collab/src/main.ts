@@ -2,7 +2,13 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
 import { WebSocketServer } from "ws";
-import { Live, internal, restorePending, type Snapshot } from "./live";
+import {
+  Live,
+  internal,
+  restorePending,
+  retryPending,
+  type Snapshot,
+} from "./live";
 import { reject, verify, type Ticket } from "./ticket";
 
 const secret = process.env.BATON_COLLAB_SECRET;
@@ -63,6 +69,7 @@ const engine = new Hocuspocus<Session>({
     slot.ticket = ticket;
     slots.add(slot);
     try {
+      await retryPending(ticket.workspace, ticket.doc, ticket.id);
       const snapshot: Snapshot = await (await internal(ticket, "load")).json();
       if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       if (Buffer.byteLength(snapshot.content) > 2 << 20)
@@ -82,7 +89,7 @@ const engine = new Hocuspocus<Session>({
       const live = lives.get(documentName);
       if (live) {
         live.useViewer(ticket.id);
-        await live.flush(true);
+        await live.checkRemote();
       }
       return { ticket, snapshot };
     } catch (error) {
@@ -165,7 +172,7 @@ const engine = new Hocuspocus<Session>({
 const poll = setInterval(async () => {
   for (const [name, live] of lives) {
     try {
-      await live.flush(true);
+      await live.checkRemote();
       const doc = engine.documents.get(name);
       if (doc && engine.shouldUnloadDocument(doc))
         await engine.unloadDocument(doc);
@@ -259,7 +266,10 @@ const server = createServer(async (req, res) => {
             await live.flush(true);
           }
         }
-      if (operation && !handled) await commitWrite(operation);
+      if (!handled && workspace && id) {
+        await retryPending(workspace, id, url.searchParams.get("viewer"));
+        if (operation) await commitWrite(operation);
+      }
     } else {
       res.writeHead(404).end();
       return;
