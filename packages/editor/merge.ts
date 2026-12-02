@@ -1,4 +1,4 @@
-import { splitBlocks } from "./blocks.ts";
+import { splitChunks } from "./chunks.ts";
 
 // In a large body, certify blank-separated, single-line blocks with the
 // actual Markdown parser. Each adjacent pair must open two distinct blocks.
@@ -7,7 +7,7 @@ export function splitForMerge(source: string): string[] | null {
   const utf8 = new TextEncoder();
   const budget = 65536;
   if (source.length < budget && utf8.encode(source).length < budget)
-    return splitBlocks(source);
+    return splitChunks(source);
   const lines = source.split("\n\n");
   const checked = new Set<string>();
   let remaining = budget;
@@ -22,7 +22,7 @@ export function splitForMerge(source: string): string[] | null {
     if (checked.size === 256 || pair.length > remaining) return null;
     remaining -= utf8.encode(pair).length;
     if (remaining < 0) return null;
-    const blocks = splitBlocks(pair);
+    const blocks = splitChunks(pair);
     if (blocks.length !== 2 || blocks[0] !== previous + "\n\n") return null;
     checked.add(pair);
   }

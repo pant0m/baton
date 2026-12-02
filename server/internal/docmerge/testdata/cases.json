@@ -242,5 +242,72 @@
       "﻿ONE\n\ntwo",
       "﻿new\n\nONE\n\ntwo"
     ]
+  ],
+  "chunks": [
+    [
+      "",
+      []
+    ],
+    [
+      " \t\r\n\n",
+      [
+        " \t\r\n\n"
+      ]
+    ],
+    [
+      "\r\na\n\t\nb",
+      [
+        "\r\na\n\t\n",
+        "b"
+      ]
+    ],
+    [
+      "a\r\r\n\n\u0000😀﻿",
+      [
+        "a\r\r\n\n",
+        "\u0000😀﻿"
+      ]
+    ],
+    [
+      " > quote\n- list\n# head\n\ntail",
+      [
+        " > quote\n- list\n# head\n\n",
+        "tail"
+      ]
+    ],
+    [
+      "   ~~~js\r\n\r\n ~~\r\n\r\n   ~~~~\t\r\n\r\nz",
+      [
+        "   ~~~js\r\n\r\n ~~\r\n\r\n   ~~~~\t\r\n\r\n",
+        "z"
+      ]
+    ],
+    [
+      "    ~~~\n\nx",
+      [
+        "    ~~~\n\n",
+        "x"
+      ]
+    ],
+    [
+      "```info\n\n﻿~~\n\n",
+      [
+        "```info\n\n﻿~~\n\n"
+      ]
+    ],
+    [
+      "﻿~~~\n\nx",
+      [
+        "﻿~~~\n\n",
+        "x"
+      ]
+    ],
+    [
+      "a\n\r \n\nb",
+      [
+        "a\n\r \n\n",
+        "b"
+      ]
+    ]
   ]
 }

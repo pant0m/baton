@@ -73,32 +73,9 @@ func storedAuthors(r db.DocRevision) ([]BlockAuthor, error) {
 	for i, entry := range stored {
 		authors[i] = entry.BlockAuthor
 	}
-	if len(stored) == 0 || stored[0].End != 0 || (!strings.HasPrefix(r.Content, "\uFEFF") && !strings.ContainsAny(r.Content, "|:")) {
-		return authors, nil
-	}
-	legacy := docmerge.LegacyBlocks(r.Content)
-	if len(legacy) != len(authors) {
-		return nil, fmt.Errorf("invalid authors on revision %d", r.Revision)
-	}
-	blocks := docmerge.Blocks(r.Content)
-	if slices.Equal(legacy, blocks) {
-		return authors, nil
-	}
-	// Match byte ranges, not text or indices: identical paragraphs can have
-	// different authors. Keep changed ranges unknown until somebody edits them.
-	byRange := make(map[[2]int]BlockAuthor, len(legacy))
-	start := 0
-	for i, block := range legacy {
-		end := start + len(block)
-		byRange[[2]int{start, end}] = authors[i]
-		start = end
-	}
-	authors = make([]BlockAuthor, len(blocks))
-	start = 0
-	for i, block := range blocks {
-		end := start + len(block)
-		authors[i] = byRange[[2]int{start, end}]
-		start = end
+	// Older revisions lack source boundaries. Keep their text editable.
+	if len(stored) > 0 && stored[0].End == 0 {
+		return nil, nil
 	}
 	return authors, nil
 }
@@ -122,7 +99,7 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 	}
 	old := docmerge.Blocks(previous.Content)
 	if len(old) != len(prior) {
-		return nil, fmt.Errorf("invalid authors on revision %d", previous.Revision)
+		prior = make([]BlockAuthor, len(old))
 	}
 	byText := make(map[string][]BlockAuthor, len(old))
 	for i, b := range old {
