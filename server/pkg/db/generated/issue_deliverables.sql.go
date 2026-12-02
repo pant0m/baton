@@ -465,8 +465,7 @@ func (q *Queries) GetIssueDeliverableVersion(ctx context.Context, arg GetIssueDe
 const listIssueDeliverableVersions = `-- name: ListIssueDeliverableVersions :many
 SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
 WHERE d.workspace_id = $1 AND deliverable_id = $2
-AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, $4::uuid))
 ORDER BY version DESC
 `
 
@@ -522,8 +521,7 @@ func (q *Queries) ListIssueDeliverableVersions(ctx context.Context, arg ListIssu
 const listIssueDeliverableVersionsByIssue = `-- name: ListIssueDeliverableVersionsByIssue :many
 SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
 WHERE d.workspace_id = $1 AND issue_id = $2
-AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, $4::uuid))
 ORDER BY deliverable_id, version DESC
 `
 
@@ -579,8 +577,7 @@ func (q *Queries) ListIssueDeliverableVersionsByIssue(ctx context.Context, arg L
 const listIssueDeliverables = `-- name: ListIssueDeliverables :many
 SELECT d.id, d.workspace_id, d.issue_id, d.slot_key, d.title, d.kind, d.current_version, d.current_attachment_id, d.current_doc_id, d.current_doc_revision, d.current_url, d.current_filename, d.current_content_type, d.current_size, d.accepted_version, d.accepted_review_id, d.accepted_at, d.created_by_type, d.created_by_id, d.created_at, d.updated_at FROM issue_deliverables d
 WHERE d.workspace_id = $1 AND issue_id = $2
-AND (NOT $3::boolean OR d.current_doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.current_doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.current_doc_id IS NULL OR doc_readable_by(d.workspace_id, d.current_doc_id, $4::uuid))
 ORDER BY created_at ASC, id ASC
 `
 

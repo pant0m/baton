@@ -193,12 +193,12 @@ WITH document_refs AS (
 SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at, a.used_in_document FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1::uuid
 WHERE a.id = $2 AND a.size > 0
-  AND (m.user_id IS NOT NULL OR a.workspace_id = $3::uuid)
+  AND ($3::uuid IS NULL OR a.workspace_id = $3)
+  AND (m.user_id IS NOT NULL OR a.workspace_id = $3)
   AND (
-    NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    ($3::uuid IS NULL OR (m.user_id IS NOT NULL AND a.issue_id IS NULL)) AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
-        SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
-        WHERE r.workspace_id = a.workspace_id AND dr.user_id = $1
+        SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,$1::uuid)
     )
     OR EXISTS (
         SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id

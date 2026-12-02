@@ -18,3 +18,12 @@ LEFT JOIN projects p ON p.workspace_id=d.workspace_id AND p.id=d.project_id
 WHERE d.project_id IS NULL OR p.visibility='workspace' OR (p.creator_type='member' AND p.creator_id=m.user_id)
  OR (p.lead_type='member' AND p.lead_id=m.user_id) OR EXISTS (
  SELECT 1 FROM project_members pm WHERE pm.workspace_id=d.workspace_id AND pm.project_id=d.project_id AND pm.user_id=m.user_id);
+
+-- A run without a triggering member has only the workspace-visible audience.
+CREATE FUNCTION doc_readable_by(ws uuid, document uuid, viewer uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN viewer = '00000000-0000-0000-0000-000000000000'::uuid THEN EXISTS (
+        SELECT FROM docs d LEFT JOIN projects p ON p.workspace_id=d.workspace_id AND p.id=d.project_id
+        WHERE d.workspace_id=ws AND d.id=document AND (d.project_id IS NULL OR p.visibility='workspace')
+    ) ELSE EXISTS (SELECT FROM doc_readers dr WHERE dr.workspace_id=ws AND dr.doc_id=document AND dr.user_id=viewer) END
+$$;

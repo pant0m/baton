@@ -1,22 +1,19 @@
 -- name: ListIssueDeliverables :many
 SELECT d.* FROM issue_deliverables d
 WHERE d.workspace_id = @workspace_id AND issue_id = @issue_id
-AND (NOT @filter_viewer::boolean OR d.current_doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.current_doc_id AND dr.user_id = @viewer_id::uuid))
+AND (NOT @filter_viewer::boolean OR d.current_doc_id IS NULL OR doc_readable_by(d.workspace_id, d.current_doc_id, @viewer_id::uuid))
 ORDER BY created_at ASC, id ASC;
 
 -- name: ListIssueDeliverableVersionsByIssue :many
 SELECT d.* FROM issue_deliverable_versions d
 WHERE d.workspace_id = @workspace_id AND issue_id = @issue_id
-AND (NOT @filter_viewer::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = @viewer_id::uuid))
+AND (NOT @filter_viewer::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, @viewer_id::uuid))
 ORDER BY deliverable_id, version DESC;
 
 -- name: ListIssueDeliverableVersions :many
 SELECT d.* FROM issue_deliverable_versions d
 WHERE d.workspace_id = @workspace_id AND deliverable_id = @deliverable_id
-AND (NOT @filter_viewer::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = @viewer_id::uuid))
+AND (NOT @filter_viewer::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, @viewer_id::uuid))
 ORDER BY version DESC;
 
 -- name: GetIssueDeliverable :one

@@ -34,12 +34,12 @@ WITH document_refs AS (
 SELECT a.* FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
 WHERE a.id = @id AND a.size > 0
-  AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id)::uuid)
+  AND (sqlc.narg(run_workspace_id)::uuid IS NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
+  AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (
-    NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    (sqlc.narg(run_workspace_id)::uuid IS NULL OR (m.user_id IS NOT NULL AND a.issue_id IS NULL)) AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
-        SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
-        WHERE r.workspace_id = a.workspace_id AND dr.user_id = @user_id
+        SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,@user_id::uuid)
     )
     OR EXISTS (
         SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
