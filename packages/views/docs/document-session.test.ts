@@ -1,20 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { DocumentSession } from "./document-session";
 
-const initial = { revision: 1, title: "Doc", content: "a\n\nb" };
+const initial = { revision: 1, title: "Doc", content: "a\n\nanchor\n\nb" };
 it("opens clean, debounces for 1500 ms and pauses saves and refreshes during composition", async () => {
   vi.useFakeTimers();
   const save = vi.fn(async () => ({
     ...initial,
     revision: 3,
-    content: "A\n\nB",
+    content: "A\n\nanchor\n\nB",
   }));
   const state = new DocumentSession(initial, save, () => {});
   await vi.advanceTimersByTimeAsync(2000);
   expect(save).not.toHaveBeenCalled();
   state.compose(true);
-  state.remote({ ...initial, revision: 2, content: "a\n\nB" });
-  state.edit({ content: "A\n\nb" });
+  state.remote({ ...initial, revision: 2, content: "a\n\nanchor\n\nB" });
+  state.edit({ content: "A\n\nanchor\n\nb" });
   await vi.advanceTimersByTimeAsync(2000);
   expect(save).not.toHaveBeenCalled();
   expect(state.base.revision).toBe(1);
@@ -24,7 +24,7 @@ it("opens clean, debounces for 1500 ms and pauses saves and refreshes during com
   expect(state.status).toBe("saving");
   await vi.advanceTimersByTimeAsync(1);
   expect(save).toHaveBeenCalledOnce();
-  expect(state.draft.content).toBe("A\n\nB");
+  expect(state.draft.content).toBe("A\n\nanchor\n\nB");
   expect(state.status).toBe("saved");
   state.remote({ ...initial, revision: 4, content: "latest" });
   expect(state.draft.content).toBe("latest");
@@ -41,20 +41,42 @@ it("keeps edits typed while an acknowledgement is pending and recovers a conflic
       }),
     () => {},
   );
-  state.edit({ content: "A\n\nb" });
+  state.edit({ content: "A\n\nanchor\n\nb" });
   await vi.advanceTimersByTimeAsync(1500);
-  state.edit({ content: "AA\n\nb" });
-  resolve({ ...initial, revision: 2, content: "A\n\nB" });
+  state.edit({ content: "AA\n\nanchor\n\nb" });
+  resolve({ ...initial, revision: 2, content: "A\n\nanchor\n\nB" });
   await vi.advanceTimersByTimeAsync(0);
-  expect(state.draft.content).toBe("AA\n\nB");
+  expect(state.draft.content).toBe("AA\n\nanchor\n\nB");
   await vi.advanceTimersByTimeAsync(1500);
-  state.edit({ content: "AA\n\nC" });
-  resolve({ ...initial, revision: 3, content: "AA\n\nD" });
+  state.edit({ content: "AA\n\nanchor\n\nC" });
+  resolve({ ...initial, revision: 3, content: "AA\n\nanchor\n\nD" });
   await vi.advanceTimersByTimeAsync(0);
   expect(state.status).toBe("conflict");
   state.loadLatest();
-  expect(state.retained[0]?.content).toBe("AA\n\nC");
-  expect(state.draft.content).toBe("AA\n\nD");
+  expect(state.retained[0]?.content).toBe("AA\n\nanchor\n\nC");
+  expect(state.draft.content).toBe("AA\n\nanchor\n\nD");
+  vi.useRealTimers();
+});
+
+it("flags unanchored adjacent edits as a conflict instead of overwriting typed text", async () => {
+  vi.useFakeTimers();
+  const base = { revision: 1, title: "Doc", content: "a\n\nb" };
+  let resolve!: (doc: typeof base) => void;
+  const state = new DocumentSession(
+    base,
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+    () => {},
+  );
+  state.edit({ content: "A\n\nb" });
+  await vi.advanceTimersByTimeAsync(1500);
+  state.edit({ content: "AA\n\nb" });
+  resolve({ ...base, revision: 2, content: "A\n\nB" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.status).toBe("conflict");
+  expect(state.draft.content).toBe("AA\n\nb");
   vi.useRealTimers();
 });
 
@@ -74,9 +96,9 @@ it("keeps the disconnect base when a direct write lands and saves the offline bo
     ) => ({ ...draft, revision: 3 }),
   );
   const session = new DocumentSession(initial, save, () => {});
-  session.remote({ ...initial, content: "a\n\nB", revision: 2 });
-  session.recoverBody(initial, "A\n\nb");
+  session.remote({ ...initial, content: "a\n\nanchor\n\nB", revision: 2 });
+  session.recoverBody(initial, "A\n\nanchor\n\nb");
   await session.flush();
   expect(save).toHaveBeenCalledTimes(1);
-  expect(session.draft.content).toBe("A\n\nB");
+  expect(session.draft.content).toBe("A\n\nanchor\n\nB");
 });

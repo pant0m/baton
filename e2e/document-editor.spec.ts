@@ -66,7 +66,7 @@ test("large rich document opens, accepts typing and refreshes a clean body", asy
 test("Chromium composition defers autosave and concurrent refresh", async ({
   page,
 }) => {
-  const { ws, doc, body } = await openDoc(page, "first\n\nsecond");
+  const { ws, doc, body } = await openDoc(page, "first\n\nanchor\n\nsecond");
   const writes: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "PATCH" && r.url().endsWith("/api/docs/" + doc.id))
@@ -82,14 +82,14 @@ test("Chromium composition defers autosave and concurrent refresh", async ({
   });
   const concurrent = await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
     expected_revision: 1,
-    content: "first\n\nremote",
+    content: "first\n\nanchor\n\nremote",
   });
   expect(concurrent.ok()).toBe(true);
   await page.waitForTimeout(1650);
   expect(writes).toHaveLength(0);
   await expect(body).toContainText("second");
   await ime.send("Input.insertText", { text: "输入" });
-  await expect(body).toHaveText("first输入remote");
+  await expect(body).toHaveText("first输入anchorremote");
   await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
 });
@@ -292,22 +292,22 @@ test("solo conflict copies survive closing the tab and can be discarded", async 
 });
 
 test("solo body refresh maps cursor and local undo across a merged save", async ({ page }) => {
-  const { ws, doc, body } = await openDoc(page, "first\n\nmiddle\n\nlast");
+  const { ws, doc, body } = await openDoc(page, "first\n\na\n\nmiddle\n\nb\n\nlast");
   await body.getByText("middle").click();
   await page.keyboard.press("Home");
   await page.keyboard.insertText("local ");
   expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
-    expected_revision: 1, content: "first changed\n\nmiddle\n\nlast",
+    expected_revision: 1, content: "first changed\n\na\n\nmiddle\n\nb\n\nlast",
   })).ok()).toBe(true);
-  await expect(body).toHaveText("first changedlocal middlelast");
+  await expect(body).toHaveText("first changedalocal middleblast");
   expect(await page.evaluate(() => [getSelection()?.focusNode?.textContent, getSelection()?.focusOffset])).toEqual(["local middle", 6]);
   expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
-    expected_revision: 3, content: "first changed\n\nlocal middle\n\nlast changed",
+    expected_revision: 3, content: "first changed\n\na\n\nlocal middle\n\nb\n\nlast changed",
   })).ok()).toBe(true);
-  await expect(body).toHaveText("first changedlocal middlelast changed");
+  await expect(body).toHaveText("first changedalocal middleblast changed");
   expect(await page.evaluate(() => [getSelection()?.focusNode?.textContent, getSelection()?.focusOffset])).toEqual(["local middle", 6]);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(body).toHaveText("first changedmiddlelast changed");
+  await expect(body).toHaveText("first changedamiddleblast changed");
 });
 
 test("solo trailing title whitespace creates no revision", async ({ page }) => {

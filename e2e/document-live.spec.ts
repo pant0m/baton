@@ -156,7 +156,7 @@ test("service death, solo saves and a concurrent direct write recover exactly on
   baseURL,
 }) => {
   test.setTimeout(60000);
-  const d = await documentFixture(page);
+  const d = await documentFixture(page, "First\n\nAnchor\n\nSecond");
   const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
@@ -194,12 +194,12 @@ test("service death, solo saves and a concurrent direct write recover exactly on
       await append(page, 0, " solo");
       await expect
         .poll(async () => (await d.read()).content)
-        .toBe("First before gap solo\n\nDirect");
+        .toBe("First before gap solo\n\nAnchor\n\nDirect");
     } finally {
       await controlStack("start-live");
     }
     await expect(live(page)).toBeVisible({ timeout: 20000 });
-    expect((await d.read()).content).toBe("First before gap solo\n\nDirect");
+    expect((await d.read()).content).toBe("First before gap solo\n\nAnchor\n\nDirect");
     await expect(body(peer)).toContainText("First before gap solo");
     expect(passiveWrites).toHaveLength(0);
   } finally {
