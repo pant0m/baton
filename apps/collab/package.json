@@ -13,7 +13,6 @@
     "@baton/editor": "workspace:*",
     "@hocuspocus/server": "catalog:",
     "@tiptap/y-tiptap": "catalog:",
-    "lib0": "catalog:",
     "node-diff3": "catalog:",
     "ws": "catalog:",
     "y-protocols": "catalog:",
