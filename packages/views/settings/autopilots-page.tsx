@@ -47,6 +47,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
@@ -103,10 +104,6 @@ function maskWebhookToken(token: string): string {
   if (!token) return "****";
   if (token.length <= 8) return `${token.slice(0, 2)}••••`;
   return `${token.slice(0, 6)}••••${token.slice(-4)}`;
-}
-
-function webhookOrigin(): string {
-  return typeof window === "undefined" ? "" : window.location.origin;
 }
 
 function triggerKindMeta(kind: AutopilotTriggerKind): { labelKey: MessageKey; tone: BadgeTone } {
@@ -194,7 +191,7 @@ export function AutopilotsPage() {
   const statusByKey = new Map((statuses ?? []).map(status => [status.key, status]));
   const agents = agentsQuery.data?.agents;
   const squads = squadsQuery.data?.squads;
-  const origin = webhookOrigin();
+  const origin = usePublicServerUrl();
 
   async function handleToggle(autopilot: Autopilot, enabled: boolean) {
     if (!canManage || updateAutopilot.isPending) return;
@@ -270,10 +267,10 @@ export function AutopilotsPage() {
             const project = findById(projects, autopilot.projectId);
             const assignee = assigneeLabel(autopilot, agents, squads);
             const runsExpanded = expandedRunsId === autopilot.id;
-            const fullWebhookUrl = autopilot.webhookToken
+            const fullWebhookUrl = origin && autopilot.webhookToken
               ? `${origin}/api/webhooks/autopilots/${autopilot.webhookToken}`
               : "";
-            const maskedWebhookUrl = autopilot.webhookToken
+            const maskedWebhookUrl = origin && autopilot.webhookToken
               ? `${origin}/api/webhooks/autopilots/${maskWebhookToken(autopilot.webhookToken)}`
               : "";
 

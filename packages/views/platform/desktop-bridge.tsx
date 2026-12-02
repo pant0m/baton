@@ -143,3 +143,10 @@ export function useDesktopState(bridge: DesktopBridge | null): DesktopState | nu
 
   return state;
 }
+
+export function usePublicServerUrl(): string {
+  const bridge = useDesktopBridge();
+  const desktop = useDesktopState(bridge);
+  if (bridge) return desktop?.serverUrl.replace(/\/+$/u, "") ?? "";
+  return typeof window === "undefined" ? "" : window.location.origin;
+}

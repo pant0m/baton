@@ -90,7 +90,7 @@ flowchart LR
   - `packages/ui`（`@baton/ui`）：通用基础视觉组件、弹窗生命周期与复制反馈原语；不含业务逻辑，与 `@baton/core` 互不依赖。
   - `packages/views`（`@baton/views`）：按业务领域拆分的页面与复合视图组件；内部共享层严格遵守 `shared → platform → i18n` 单向依赖，所有用户可见中文文案集中于 `i18n/catalog` 并通过类型安全的 `t()` 读取。
   - `apps/web`：Next.js 16 App Router 路由壳层、静态资源与 `/api/*` 反向代理，所有 Next.js 框架相关代码仅保留在此包。
-  - `apps/desktop`（`@baton/desktop`）：跨平台 Electron 桌面客户端，100% 复用 `@baton/views`，提供本机回环反向代理桥、多服务端动态切换、系统原生通知、系统托盘、`safeStorage` 加密令牌托管与零命令行内置 `baton daemon` 守护监管。
+  - `apps/desktop`（`@baton/desktop`）：跨平台 Electron 桌面客户端，100% 复用 `@baton/views`，提供本机回环反向代理桥、多服务端动态切换、系统原生通知、系统托盘、`safeStorage` 加密令牌托管与零命令行内置 `baton daemon` 守护监管。代码托管和自动驾驶的入站 Webhook 以及工作区分享链接使用当前登录的服务器地址。
 - **状态职责分离**：服务端状态统一交由 TanStack Query 管理，`/api/realtime` WebSocket 事件仅在 `@baton/core` 配方层触发缓存更新或失效，断线重连后自动重新查询校准；Zustand 仅管理筛选条件、未发送草稿、抽屉开关与布局折叠等纯客户端状态。
 
 ---

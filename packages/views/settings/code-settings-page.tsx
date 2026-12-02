@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage, validationField } from "../shared/error-message";
@@ -108,7 +109,8 @@ export function CodeSettingsPage() {
   const settings = settingsQuery.data;
   const repositories = reposQuery.data?.repositories;
   const orderedStatuses = useMemo(() => sortStatuses(statusesQuery.data?.statuses), [statusesQuery.data?.statuses]);
-  const vcsWebhookUrl = `${typeof window === "undefined" ? "" : window.location.origin}/api/vcs/webhooks/${workspace.slug}`;
+  const serverUrl = usePublicServerUrl();
+  const vcsWebhookUrl = serverUrl ? `${serverUrl}/api/vcs/webhooks/${workspace.slug}` : "";
 
   async function saveWebhookSecret(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -215,6 +217,7 @@ export function CodeSettingsPage() {
                 <CopyButton
                   variant="secondary"
                   size="sm"
+                  disabled={!vcsWebhookUrl}
                   value={vcsWebhookUrl}
                   copyLabel={t("codeVcsWebhookCopyUrl")}
                   copiedLabel={t("codeVcsWebhookUrlCopied")}

@@ -1,6 +1,6 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { click, fill, workspace } from "../test-support";
 import { CodeSettingsPage } from "./code-settings-page";
@@ -214,4 +214,31 @@ test("CodeSettingsPage shows inbound VCS webhook URL and lets admins set and rot
       body: { vcs_webhook_secret: "whsec_top_secret" },
     },
   ]);
+});
+
+test("desktop uses the signed-in server for the inbound VCS webhook", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.stubGlobal("batonDesktop", {
+    getState: async () => ({ serverUrl: "https://baton.example.test/" }),
+    subscribe: () => () => {},
+  });
+  try {
+    mountSettings(<CodeSettingsPage />, path => {
+      if (path === "/api/workspace/code-settings") return Response.json({ code_settings: makeCodeSettings() });
+      if (path === "/api/workspace/repositories") return Response.json({ repositories: [] });
+      if (path === "/api/statuses") return Response.json({ statuses: library });
+      if (path === "/api/projects") return Response.json({ projects: [] });
+      return failure("not_found", 404);
+    });
+    const url = `https://baton.example.test/api/vcs/webhooks/${workspace.slug}`;
+    expect(await screen.findByText(url)).toBeTruthy();
+    click(t("codeVcsWebhookCopyUrl"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(url));
+  } finally {
+    vi.unstubAllGlobals();
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
