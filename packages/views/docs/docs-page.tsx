@@ -3,13 +3,11 @@
 import {
   adoptDocDetail,
   ApiError,
-  computeSelectionAnchorContext,
   getDocAncestors,
   membersQueryOptions,
   parseDocRevisionConflict,
   paths,
   projectsQueryOptions,
-  useCreateDocCommentMutation,
   useDeleteDocMutation,
   useDoc,
   useDocs,
@@ -43,6 +41,7 @@ import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options"
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { Markdown } from "../shared/markdown";
+import { DocCommentComposer } from "./doc-comment-composer";
 import { CreateDocDialog, MoveDocDialog } from "./doc-dialogs";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { displayDocIcon, DocTreeSidebar } from "./doc-tree-sidebar";
@@ -51,139 +50,6 @@ interface ConflictState {
   message: string;
   latestDoc: DocDetail | null;
   inspectingLatest: boolean;
-}
-
-function InlineCommentComposer({
-  doc,
-  agents,
-  initialQuote,
-  onSubmitted,
-  onClose,
-}: {
-  doc: DocDetail;
-  agents: readonly Agent[];
-  initialQuote: string;
-  onSubmitted: () => void;
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const createComment = useCreateDocCommentMutation(api, workspace.id);
-  const [quote, setQuote] = useState(initialQuote);
-  const [mentionAgentId, setMentionAgentId] = useState("");
-  const [body, setBody] = useState("");
-  const [bodyError, setBodyError] = useState<string>();
-
-  const activeAgents = useMemo(
-    () => agents.filter((agent) => agent.archivedAt === null),
-    [agents],
-  );
-
-  return (
-    <section
-      role="dialog"
-      aria-label={t("docCommentPopoverTitle")}
-      className="grid gap-3 rounded-panel border border-action/40 bg-surface-subtle/60 p-4 shadow-(--shadow-card)"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-control font-semibold text-ink">{t("docCommentPopoverTitle")}</h3>
-      </div>
-
-      <form
-        className="grid gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmedBody = body.trim();
-          if (!trimmedBody) {
-            setBodyError(t("docCommentBodyRequired"));
-            return;
-          }
-          setBodyError(undefined);
-          const anchor = computeSelectionAnchorContext(doc.content, quote);
-          createComment.mutate(
-            {
-              docId: doc.id,
-              input: {
-                body: trimmedBody,
-                ...(anchor.anchorQuote
-                  ? {
-                      anchorQuote: anchor.anchorQuote,
-                      anchorPrefix: anchor.anchorPrefix,
-                      anchorSuffix: anchor.anchorSuffix,
-                    }
-                  : {}),
-                ...(mentionAgentId ? { mentionAgentId } : {}),
-              },
-            },
-            {
-              onSuccess: () => {
-                onSubmitted();
-              },
-            },
-          );
-        }}
-      >
-        <Field label={t("docCommentQuoteLabel")}>
-          {(control) => (
-            <Input
-              {...control}
-              value={quote}
-              placeholder={t("docCommentQuotePlaceholder")}
-              onChange={(event) => setQuote(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-
-        <Field label={t("docCommentAgentLabel")}>
-          {(control) => (
-            <Select
-              {...control}
-              value={mentionAgentId}
-              onChange={(event) => setMentionAgentId(event.currentTarget.value)}
-            >
-              <option value="">{t("docCommentAgentNone")}</option>
-              {activeAgents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  @{agent.name}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-
-        <Field label={t("docCommentBodyLabel")} error={bodyError}>
-          {(control) => (
-            <Textarea
-              {...control}
-              autoFocus
-              rows={3}
-              value={body}
-              placeholder={t("docCommentBodyPlaceholder")}
-              onChange={(event) => {
-                setBody(event.currentTarget.value);
-                if (bodyError) setBodyError(undefined);
-              }}
-            />
-          )}
-        </Field>
-
-        {createComment.isError && (
-          <Callout tone="warning" role="alert">
-            {errorMessage(createComment.error)}
-          </Callout>
-        )}
-
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          <Button type="submit" size="sm" loading={createComment.isPending}>
-            {t("docCommentSubmit")}
-          </Button>
-        </div>
-      </form>
-    </section>
-  );
 }
 
 function DocCenterWorkspace({
@@ -627,10 +493,10 @@ function DocCenterWorkspace({
           )}
 
           {commentPopoverOpen && (
-            <InlineCommentComposer
+            <DocCommentComposer
               key={commentInitialQuote}
               doc={doc}
-              agents={agents}
+              members={members}
               initialQuote={commentInitialQuote}
               onSubmitted={() => {
                 setCommentPopoverOpen(false);
@@ -702,7 +568,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const [projectFilter, setProjectFilter] = useState("");
   const [includeArchived, setIncludeArchived] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | undefined>(selectedDocId);
-  const [inspectorTab, setInspectorTab] = useState<DocInspectorTab>("outline");
+  const [inspectorTab, setInspectorTab] = useState<DocInspectorTab>(new URLSearchParams(useNavigation().search).has("thread") ? "comments" : "outline");
   const [draftPreviewContent, setDraftPreviewContent] = useState<string>();
   const [createTarget, setCreateTarget] = useState<{ open: boolean; parent?: DocSummary }>({ open: false });
 

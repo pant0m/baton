@@ -52,9 +52,12 @@ function mapDocSummary<T extends z.infer<z.ZodObject<typeof docSummaryFields>>>(
 
 export const DocSummarySchema = z.object(docSummaryFields).transform(mapDocSummary);
 
+const blockAuthors = z.array(z.object({ type: DocActorTypeSchema, id: z.string(), updated_at: timestamp })).nullish();
+
 export const DocDetailSchema = z
   .object({
     ...docSummaryFields,
+    block_authors: blockAuthors,
     content: z.string().nullish().transform((value) => value ?? ""),
   })
   .transform(({ content, ...summary }) => ({
@@ -71,6 +74,10 @@ export const DocRevisionSchema = z
     id: z.string(),
     workspace_id: z.string(),
     doc_id: z.string(),
+    source: z.object({ kind: z.enum(["chat", "discussion", "issue"]).catch("chat"), id: z.string(), label: z.string().optional() }).nullish(),
+    run_id: z.string().nullish(),
+    group_revision: z.number().int().optional(),
+    block_authors: blockAuthors,
     revision: z.number().int(),
     title: z.string(),
     content: z.string().nullish().transform((value) => value ?? ""),
@@ -97,6 +104,7 @@ export const DocCommentSchema = z
     id: z.string(),
     workspace_id: z.string(),
     doc_id: z.string(),
+    unavailable_agents: z.array(z.string()).optional(),
     parent_id: z.string().nullish().transform((value) => value ?? null),
     anchor_quote: z.string().nullish().transform((value) => value ?? ""),
     anchor_prefix: z.string().nullish().transform((value) => value ?? ""),

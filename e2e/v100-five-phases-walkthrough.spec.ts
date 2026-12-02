@@ -175,7 +175,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
   try {
     const bob = await joinAsMember(bobPage, owner);
 
-    const agent = await apiWrite<{ id: string }>(page, "POST", owner.id, "/api/agents", {
+    await apiWrite<{ id: string }>(page, "POST", owner.id, "/api/agents", {
       name: "文档架构师",
       max_concurrency: 1,
     });
@@ -212,6 +212,8 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
       summary: "Bob 补充高可用说明",
     });
 
+    const editor = page.getByLabel(t("docContentLabel"));
+    await editor.fill((await editor.inputValue()).replace("纯净架构。", "架构（Owner 修改）。"));
     await page.getByLabel(t("docSummaryLabel")).fill("Owner 尝试基于旧版本保存");
     await page.getByRole("button", { name: t("docSaveRevision", { from: 1, to: 2 }), exact: true }).click();
     // Conflict banner must appear!
@@ -236,14 +238,16 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.getByRole("button", { name: t("docAddCommentAction"), exact: true }).click();
     const commentDialog = page.getByRole("dialog", { name: t("docCommentPopoverTitle") });
     await commentDialog.getByLabel(t("docCommentQuoteLabel")).fill("AES-256-GCM 信封加密落盘");
-    await commentDialog.getByLabel(t("docCommentAgentLabel")).selectOption(agent.id);
-    await commentDialog.getByLabel(t("docCommentBodyLabel")).fill("请补充密钥在线轮换（DEK Rotation）的详细时序说明。");
+    await commentDialog.getByLabel(t("docCommentBodyLabel")).fill("请补充密钥在线轮换（DEK Rotation）的详细时序说明。 @文档架构师");
+    await commentDialog.getByRole("option", {name: /文档架构师/u}).click();
     await commentDialog.getByRole("button", { name: t("docCommentSubmit"), exact: true }).click();
+    await expect(commentDialog.getByText(t("docCommentAgentUnavailable"))).toBeVisible();
+    await commentDialog.getByRole("button", {name: t("docTabComments")}).click();
     await expect(commentDialog).toBeHidden();
 
     // Comments tab shows the quote, body, and linked @Agent run receipt!
     await expect(inspector.getByText("请补充密钥在线轮换（DEK Rotation）的详细时序说明。")).toBeVisible();
-    await expect(inspector.getByRole("link", { name: t("docCommentRunReceipt") })).toBeVisible();
+    await expect(inspector.getByRole("link", { name: t("docCommentRunReceipt") })).toHaveCount(0);
     await shot(page, "03_phase2_docs_tree_editor_outline_comments.png");
 
     // Switch to History tab & rollback to v2!

@@ -935,7 +935,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                     ? t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })
                     : agent?.description || t("chatMessagesEmpty")}</p>
                 </div>
-                {!hasDraft && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
+                {!hasDraft && !chat.docThreadId && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
                   <div role="group" aria-label={agent?.isChiefOfStaff
                     ? t("chatChiefStartersLabel", { name: agent.name.trim() || t("chiefDefaultName") })
                     : t("chatSuggestionsLabel")} className="grid w-full max-w-sm gap-2">
@@ -984,7 +984,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
               );
             })}
 
-            {!chat.archivedAt && (agent === undefined || agent.archivedAt === null) && executor.canProceed && (
+            {!chat.docThreadId && !chat.archivedAt && (agent === undefined || agent.archivedAt === null) && executor.canProceed && (
               <ChatFollowUpChips
                 workspaceId={workspace.id}
                 chatId={chat.id}
@@ -1087,8 +1087,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
         )}
       </div>
 
-      <div className="shrink-0 border-t border-divider bg-surface">
-        {!chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
+      {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
+        {!chat.docThreadId && !chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
         <ChatComposer
           draftScope={draftScope}
           composerRef={composerRef}
@@ -1113,7 +1113,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
           onSend={send}
           onRestoreChat={() => restoreChat.mutate(chat.id)}
         />
-      </div>
+      </div>}
       {inspectedRun && (
         <RunLogModal
           runId={inspectedRun.runId}

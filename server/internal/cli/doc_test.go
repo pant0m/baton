@@ -179,3 +179,22 @@ func TestV100Phase2DocCLIAndMCPTools(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCollaborativeDocCommandsAndTools(t *testing.T) {
+	for _, name := range []string{"edit", "history", "comment list", "comment add", "search"} {
+		cmd, rest, err := docCommand(Deps{}).Find(strings.Fields(name))
+		if err != nil || len(rest) != 0 || cmd.Name() != strings.Fields(name)[len(strings.Fields(name))-1] {
+			t.Errorf("missing doc %s", name)
+		}
+		found := false
+		for _, tool := range batonMCPTools() {
+			if tool.Name == "baton_doc_"+strings.ReplaceAll(name, " ", "_") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing tool %s", name)
+		}
+	}
+}

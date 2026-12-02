@@ -517,7 +517,7 @@ func isReadOnlyChatScope() bool {
 
 func isReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update",
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel":
 		return true
 	default:
@@ -942,6 +942,11 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{Name: "baton_doc_edit", Description: "Replace a quoted passage in current Markdown", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id", "old", "new"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "old": map[string]any{"type": "string"}, "new": map[string]any{"type": "string"}, "replace_all": map[string]any{"type": "boolean"}, "summary": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
+		{Name: "baton_doc_history", Description: "List grouped revisions or read a retained revision", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
+		{Name: "baton_doc_search", Description: "Search workspace documents", InputSchema: map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
+		{Name: "baton_doc_comment_list", Description: "Read a document discussion", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "thread": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
+		{Name: "baton_doc_comment_add", Description: "Post a document comment or reply", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id", "body"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}, "parent": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
 		{
 			Name:        "baton_doc_get",
 			Description: "Read a workspace document (including its Markdown content and current revision) by document UUID.",
@@ -1286,6 +1291,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callAddComment(ctx, params.Arguments)
 	case "baton_list_roster":
 		result = s.callListRoster(ctx, params.Arguments)
+	case "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add":
+		result = s.callDocOperation(ctx, params.Name, params.Arguments)
 	case "baton_doc_get":
 		result = s.callDocGet(ctx, params.Arguments)
 	case "baton_doc_update":

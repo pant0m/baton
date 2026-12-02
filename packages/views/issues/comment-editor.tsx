@@ -42,7 +42,7 @@ type Props = {
   membersTruncated?: boolean;
   required?: boolean;
   autoFocus?: boolean;
-  comment?: "create" | "edit";
+  comment?: "create" | "edit" | "discussion";
   compact?: boolean;
 };
 
@@ -113,7 +113,7 @@ export function CommentEditor({
       }
       const activeAgentIds = new Set(activeAgents.map(agent => agent.id));
       for (const squad of squads.data?.squads ?? []) {
-        if (!squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
+        if (comment !== "discussion" && !squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
           rawSuggestions.push({ type: "squad", id: squad.id, name: squad.name });
         }
       }

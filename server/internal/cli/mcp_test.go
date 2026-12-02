@@ -420,6 +420,7 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		"baton_assign_issue",
 		"baton_add_comment",
 		"baton_list_roster",
+		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get",
 		"baton_doc_update",
 		"baton_wakeup_schedule",
@@ -1173,6 +1174,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	}
 	wantReadOnly := []string{
 		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster",
+		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get", "baton_doc_update",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
 	}

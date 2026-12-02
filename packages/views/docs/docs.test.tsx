@@ -202,7 +202,7 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
           };
           return Response.json(
             {
-              error: { code: "revision_conflict", message: "Stale revision" },
+              error: { code: "doc_merge_conflict", message: "Stale revision" },
               current_doc: currentRootDetail,
             },
             { status: 409 },
@@ -249,8 +249,8 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
           author_id: "alice",
           resolved_at: null,
           resolved_by: null,
-          chat_id: input.mention_agent_id ? "chat-42" : null,
-          run_id: input.mention_agent_id ? "run-99" : null,
+          chat_id: input.body.includes("mention://agent/") ? "chat-42" : null,
+          run_id: input.body.includes("mention://agent/") ? "run-99" : null,
           created_at: timestamp,
           updated_at: timestamp,
         };
@@ -299,12 +299,10 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
   fireEvent.change(within(popover).getByLabelText(t("docCommentQuoteLabel")), {
     target: { value: "Typed contracts govern all layers." },
   });
-  fireEvent.change(within(popover).getByLabelText(t("docCommentAgentLabel")), {
-    target: { value: activeAgent.id },
-  });
   fireEvent.change(within(popover).getByLabelText(t("docCommentBodyLabel")), {
-    target: { value: "Expand examples for this rule" },
+    target: { value: "Expand examples @Disp" },
   });
+  fireEvent.click(await within(popover).findByRole("option", { name: /Dispatch Bot/u }));
   fireEvent.click(within(popover).getByRole("button", { name: t("docCommentSubmit") }));
 
   await waitFor(() =>
@@ -312,11 +310,10 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
       path: "/api/docs/doc-root/comments",
       method: "POST",
       body: {
-        body: "Expand examples for this rule",
+        body: `Expand examples [@${activeAgent.name}](mention://agent/${activeAgent.id})`,
         anchor_quote: "Typed contracts govern all layers.",
         anchor_prefix: "# Architecture Overview\n\n",
         anchor_suffix: "\n\n## Realtime Sync\n\nEvents invalidate sc",
-        mention_agent_id: activeAgent.id,
       },
     }),
   );

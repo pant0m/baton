@@ -48,6 +48,9 @@ func docCommand(deps Deps) *cobra.Command {
 		Short: "Manage workspace documents",
 	}
 	addOutputFlag(cmd)
+	comments := &cobra.Command{Use: "comment", Short: "Read and reply to discussions"}
+	comments.AddCommand(docOperationCommand(deps, "comment_list", "list <id>", "Read document comments"), docOperationCommand(deps, "comment_add", "add <id>", "Post a document comment"))
+	cmd.AddCommand(comments, docOperationCommand(deps, "edit", "edit <id>", "Replace a quoted passage"), docOperationCommand(deps, "history", "history <id>", "Read document history"), docOperationCommand(deps, "search", "search <query>", "Search document titles and content"))
 	cmd.AddCommand(
 		docListCommand(deps),
 		docGetCommand(deps),

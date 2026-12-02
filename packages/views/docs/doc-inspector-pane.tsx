@@ -23,6 +23,8 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { Markdown } from "../shared/markdown";
+import { DocCommentComposer } from "./doc-comment-composer";
 import { DocRevisionPreviewDialog } from "./doc-dialogs";
 
 export type DocInspectorTab = "outline" | "comments" | "history";
@@ -58,6 +60,7 @@ export function DocInspectorPane({
   const deleteComment = useDeleteDocCommentMutation(api, workspace.id);
   const rollbackDoc = useRollbackDocMutation(api, workspace.id);
 
+  const [replyTo, setReplyTo] = useState<string>();
   const [previewRevision, setPreviewRevision] = useState<DocRevision>();
 
   const outline = useMemo(() => extractDocOutline(activeContent), [activeContent]);
@@ -172,7 +175,12 @@ export function DocInspectorPane({
           )}
           {comments.length > 0 ? (
             <ul className="grid gap-2.5">
-              {comments.map((comment) => {
+              {[false, true].map(closed => {
+                const roots = comments.filter(c => !c.parentId && Boolean(c.resolvedAt) === closed);
+                if (!roots.length) return null;
+                return <li key={String(closed)}><h3 className="mb-2 font-medium">{t(closed ? "docThreadClosed" : "docThreadOpen")}</h3>
+                <ul className="grid gap-2">{roots.map(root => <li key={root.id} id={`thread-${root.id}`}>
+                <ul className="grid gap-1">{[root, ...comments.filter(c => c.parentId === root.id)].map((comment) => {
                 const detached = isCommentAnchorDetached(doc.content, comment.anchorQuote);
                 const resolved = comment.resolvedAt !== null;
                 const author = actorLabel(
@@ -207,7 +215,7 @@ export function DocInspectorPane({
                       </div>
                     )}
 
-                    <p className="whitespace-pre-wrap wrap-anywhere text-ink">{comment.body}</p>
+                    <Markdown source={comment.body} slug={slug} members={members} agents={agents} />
 
                     {comment.chatId && comment.runId && (
                       <div>
@@ -221,7 +229,8 @@ export function DocInspectorPane({
                     )}
 
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <Button
+                      <Button size="sm" variant="ghost" onClick={() => setReplyTo(comment.id)}>{t("docCommentReply")}</Button>
+                      {comment.id === root.id && <Button
                         variant="secondary"
                         size="sm"
                         disabled={updateComment.isPending}
@@ -235,7 +244,7 @@ export function DocInspectorPane({
                         }}
                       >
                         {t(resolved ? "docCommentReopenAction" : "docCommentResolveAction")}
-                      </Button>
+                      </Button>}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -249,8 +258,11 @@ export function DocInspectorPane({
                         {t("docCommentDeleteAction")}
                       </Button>
                     </div>
+                    {replyTo === comment.id && <DocCommentComposer doc={doc} members={members} parentId={comment.id}
+                      onSubmitted={() => setReplyTo(undefined)} onClose={() => setReplyTo(undefined)} />}
                   </li>
                 );
+              })}</ul></li>)}</ul></li>;
               })}
             </ul>
           ) : (
@@ -294,6 +306,10 @@ export function DocInspectorPane({
                         <Badge tone={isCurrent ? "success" : "info"}>
                           {t("docRevisionBadge", { revision: rev.revision })}
                         </Badge>
+                        {rev.group_revision && rev.group_revision !== rev.revision && <span>{t("docGroupRange", { first: rev.group_revision, last: rev.revision })}</span>}
+                        {rev.source && <NavigationLink href={rev.source.kind === "issue" ? paths.issue(slug, rev.source.id) : paths.chat(slug, rev.source.id, rev.run_id ? {runId: rev.run_id} : undefined)}>
+                          {t(rev.source.kind === "issue" ? "docSourceIssue" : rev.source.kind === "discussion" ? "docSourceDiscussion" : "docSourceChat")} {rev.source.label}
+                        </NavigationLink>}
                         {isCurrent && <Badge tone="neutral">{t("docHistoryCurrentBadge")}</Badge>}
                       </div>
                       <span className="text-dense text-muted">{formatDateTimeShort(rev.createdAt)}</span>

@@ -122,7 +122,7 @@ export function ChatDetailPage({ id }: { id: string }) {
       isChiefOfStaff={agent?.isChiefOfStaff} badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
     <span className="truncate text-control font-medium">{agentLabel}</span>
   </>;
-  const canManageChat = chat.ownerUserId === me.user.id || workspace.role !== "member";
+  const canManageChat = !chat.docThreadId && (chat.ownerUserId === me.user.id || workspace.role !== "member");
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -177,7 +177,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 </div>
               )}
         </div>
-        <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!"
+        {!chat.docThreadId && <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!"
           panelClassName={canManageChat ? "w-48 [&>button:last-child]:border-t [&>button:last-child]:border-divider [&>button:last-child]:text-danger-ink" : "w-48"}
           items={[
             ...(canManageChat ? [{ id: "rename", label: t("chatRename"), onSelect: openTitleEdit }] : []),
@@ -191,7 +191,7 @@ export function ChatDetailPage({ id }: { id: string }) {
                 onSelect: () => chat.archivedAt ? restoreChat.mutate(id) : archiveChat.mutate(id) },
               { id: "delete", label: t("chatDelete"), onSelect: () => { deleteChat.reset(); setConfirmingDelete(true); } },
             ] : []),
-          ]} />
+          ]} />}
       </header>
       {editingTitle && (titleError || updateChat.isError) && <p role="alert" className="px-4 text-caption text-error">{titleError ?? chatErrorMessage(updateChat.error)}</p>}
         {headerError && <Callout tone="warning" role="alert">{headerError}</Callout>}

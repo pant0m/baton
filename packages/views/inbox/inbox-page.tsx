@@ -43,6 +43,8 @@ const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emp
 };
 
 const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
+  doc_mentioned: { label: "docInboxMention", tone: "info" },
+  doc_comment: { label: "docTabComments", tone: "neutral" },
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
   comment_mention: { label: "inboxKindCommentMention", tone: "accent" },
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },
@@ -253,6 +255,7 @@ function InboxRow({
   const unread = !item.readAt;
   const kind = kindMeta[item.kind] ?? { label: "inboxKindDefault" as const, tone: "neutral" as const };
   const issueRef = item.issueIdentifier || item.issueId;
+  const target = item.details?.doc_id ? paths.doc(slug, item.details.doc_id) + "?thread=" + encodeURIComponent(item.details.root_id ?? "") : issueRef ? paths.issue(slug, issueRef) : undefined;
   const displayTitle = item.issueTitle || item.title || item.issueIdentifier || t(kind.label);
 
   return (
@@ -272,10 +275,10 @@ function InboxRow({
         <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Badge tone={kind.tone}>{t(kind.label)}</Badge>
-            {issueRef ? (
+            {target ? (
               <NavigationLink
                 variant="title"
-                href={paths.issue(slug, issueRef)}
+                href={target}
                 onClick={() => {
                   if (unread) onMarkRead();
                 }}
