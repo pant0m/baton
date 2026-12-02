@@ -286,6 +286,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 	}
 	var finished, retry, escalated, failoverRun, continuationRun db.Run
+	var parentEscalation db.Run
+	var rootCreator uuid.UUID
 	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
@@ -364,19 +366,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			lockedRuntimes[rtID] = rt
 		}
-		var squad db.Squad
-		agentIDs := []uuid.UUID{initial.AgentID}
-		if initial.SquadID.Valid {
-			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}})
-			if err != nil {
-				return err
-			}
-			if len(squads) != 0 {
-				squad = squads[0]
-				agentIDs = append(agentIDs, squad.LeaderAgentID)
-			}
-		}
-		agents, err := lockCollaborationAgents(ctx, q, wsID, agentIDs, true)
+		root, squad, rootSquad, agents, err := lockFinishAgents(ctx, q, initial, issue, req.Outcome == "failed")
 		if err != nil {
 			return err
 		}
@@ -722,6 +712,15 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 
+		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
+			if root.CreatorType == ActorMember {
+				rootCreator = root.CreatorID
+			}
+			parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			if err != nil {
+				return err
+			}
+		}
 		// Rank 15: peer_asks
 		var nextTargetRunID uuid.UUID
 		switch {
@@ -744,6 +743,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	if finished.ID != uuid.Nil {
 		s.publishRun(actor, finished, audience)
 	}
+	s.publishQueued(actor, parentEscalation)
 	s.publishQueued(actor, retry, audience)
 	s.publishQueued(actor, escalated)
 	s.publishQueued(actor, continuationRun)
@@ -786,7 +786,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if failoverRun.ID != uuid.Nil {
 				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
 			} else if (finished.Status == "completed" && continuationRun.ID == uuid.Nil) || (finished.Status == "failed" && retry.ID == uuid.Nil) {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
 			}
 		}
 	}
@@ -826,6 +826,8 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		}
 	}
 	var finished, retry, escalated, failoverRun db.Run
+	var parentEscalation db.Run
+	var rootCreator uuid.UUID
 	var failoverReason string
 	var audience *uuid.UUID
 	var inputChanges, retryInputs []db.RunInput
@@ -886,19 +888,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			}
 			lockedRuntimes[rtID] = rt
 		}
-		var squad db.Squad
-		agentIDs := []uuid.UUID{initial.AgentID}
-		if initial.SquadID.Valid {
-			squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}})
-			if err != nil {
-				return err
-			}
-			if len(squads) != 0 {
-				squad = squads[0]
-				agentIDs = append(agentIDs, squad.LeaderAgentID)
-			}
-		}
-		agents, err := lockCollaborationAgents(ctx, q, wsID, agentIDs, true)
+		root, squad, rootSquad, agents, err := lockFinishAgents(ctx, q, initial, issue, true)
 		if err != nil {
 			return err
 		}
@@ -1051,6 +1041,15 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		if postErr != nil {
 			return postErr
 		}
+		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
+			if root.CreatorType == ActorMember {
+				rootCreator = root.CreatorID
+			}
+			parentEscalation, err = enqueueChildFailure(ctx, q, root, issue, finished, rootSquad, agents[rootSquad.LeaderAgentID], now)
+			if err != nil {
+				return err
+			}
+		}
 		changedPeerAsks, wakePeerAskers, err = resolveRunPeerAsksTx(ctx, q, wsID, row.ID, "failed", "", retry.ID, now)
 		return err
 	})
@@ -1060,6 +1059,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	if finished.ID != uuid.Nil {
 		s.publishRun(actor, finished, audience)
 	}
+	s.publishQueued(actor, parentEscalation)
 	s.publishQueued(actor, retry, audience)
 	s.publishQueued(actor, escalated)
 	for _, input := range inputChanges {
@@ -1092,7 +1092,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if failoverRun.ID != uuid.Nil {
 				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
 			} else if finished.Status == "failed" && retry.ID == uuid.Nil {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
+				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
 			}
 		}
 	}
@@ -1203,7 +1203,7 @@ func (s *RunService) notifyRunFailoverInbox(ctx context.Context, wsID, issueID u
 	}
 }
 
-func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run) {
+func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
 	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
 	if err != nil {
 		return
@@ -1213,6 +1213,9 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 		return
 	}
 	recipients := make(map[uuid.UUID]bool)
+	if rootCreator != uuid.Nil {
+		recipients[rootCreator] = true
+	}
 	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
 		recipients[issue.AssigneeID.Bytes] = true
 	}
@@ -1307,6 +1310,68 @@ func lockRunIssue(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, f
 		return db.Issue{}, 0, nil, issueLookupError("lock run issue", err)
 	}
 	return issue, position, nil, nil
+}
+
+// The workspace lock held by finish protects task hierarchy and assignment.
+func lockFinishAgents(ctx context.Context, q *db.Queries, run db.Run, issue db.Issue, failed bool) (root db.Issue, squad db.Squad, rootSquad db.Squad, agents map[uuid.UUID]db.Agent, err error) {
+	var squadIDs []uuid.UUID
+	if run.SquadID.Valid {
+		squadIDs = append(squadIDs, run.SquadID.Bytes)
+	}
+	if failed && issue.ParentID.Valid {
+		root = issue
+		for root.ParentID.Valid {
+			root, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: run.WorkspaceID, ID: root.ParentID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				root = db.Issue{}
+				break
+			}
+			if err != nil {
+				return
+			}
+		}
+		if root.AssigneeType.String == ActorSquad && root.AssigneeID.Valid {
+			squadIDs = append(squadIDs, root.AssigneeID.Bytes)
+		}
+	}
+	agentIDs := []uuid.UUID{run.AgentID}
+	if len(squadIDs) > 0 {
+		var squads []db.Squad
+		squads, err = q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: run.WorkspaceID, Ids: squadIDs})
+		if err != nil {
+			return
+		}
+		for _, sq := range squads {
+			if run.SquadID == pgconv.UUID(sq.ID) {
+				squad = sq
+			}
+			if root.AssigneeType.String == ActorSquad && root.AssigneeID == pgconv.UUID(sq.ID) {
+				rootSquad = sq
+			}
+			agentIDs = append(agentIDs, sq.LeaderAgentID)
+		}
+	}
+	agents, err = lockCollaborationAgents(ctx, q, run.WorkspaceID, agentIDs, true)
+	return
+}
+
+func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issue, failed db.Run, squad db.Squad, leader db.Agent, now time.Time) (db.Run, error) {
+	if leader.ID == uuid.Nil {
+		return db.Run{}, nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: root.WorkspaceID, Key: root.StatusKey})
+	if err != nil || category == "closed" || category == "done" {
+		return db.Run{}, err
+	}
+	ws, err := issueWorkspace(ctx, q, root.WorkspaceID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	payload, err := json.Marshal(protocol.ChildFailure{Identifier: FormatIssueIdentifier(ws.IssuePrefix, child.Number), RunID: failed.ID, Reason: PublicRunFailureMessage(failed.Status, failed.FailureKind, failed.FailureMessage)})
+	if err != nil {
+		return db.Run{}, err
+	}
+	return enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 }
 
 func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, actor Actor, now time.Time) (db.Run, error) {

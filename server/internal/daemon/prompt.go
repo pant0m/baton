@@ -223,6 +223,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		prompt.WriteString(protocol.FormatSquadDeliveryBrief(sq, bundle.Run.TriggerKind, integratesChildren, issue.DeliveryStatus))
 	}
 
+	if failure := bundle.ChildFailure; failure != nil {
+		fmt.Fprintf(&prompt, "\n## Sub-Issue Run Failed\n%s, run %s: %s\nInspect the failed sub-issue and coordinate recovery before closing the parent.\n", failure.Identifier, failure.RunID, failure.Reason)
+	}
 	if len(bundle.JoinedChildren) > 0 {
 		prompt.WriteString("\n## All Sub-Issues Completed\n")
 		for _, child := range bundle.JoinedChildren {

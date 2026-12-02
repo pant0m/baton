@@ -236,3 +236,42 @@ func TestLocalDeliveryAcceptancePreservesUserDirectoryAndRefs(t *testing.T) {
 		t.Fatal("acceptance changed the user's checkout, index or refs")
 	}
 }
+
+func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := t.Context()
+	leader := f.createBoundAgent(t, "Leader")
+	qa := f.createBoundAgent(t, "QA")
+	sq, err := f.squads.Create(ctx, f.ws, f.owner, service.SquadInput{Name: new("Team"), LeaderAgentID: &leader.ID, Members: &[]service.SquadMemberInput{{MemberType: "agent", MemberID: leader.ID}, {MemberType: "agent", MemberID: qa.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Root"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "squad", ID: sq.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.issues.Create(ctx, f.ws, service.Actor{Type: "agent", ID: leader.ID}, service.IssueInput{Title: new("QA check"), StatusKey: new("in_progress"), ParentID: new(pgconv.UUID(root.ID)), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: qa.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), AgentID: qa.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "assign", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.claimByRunID(t, run.ID)
+	f.runs.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	req := protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "failed", FailureKind: "permanent", FailureCode: "auth_failed"}
+	for range 2 {
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inbox, err := f.runs.Inbox.List(ctx, f.ws, f.owner, "inbox", 20)
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Kind != "run_failed" || !strings.Contains(inbox.Items[0].Body, "authentication") {
+		t.Errorf("root creator inbox = %+v, %v", inbox, err)
+	}
+	wake := f.claimByRunID(t, uuid.Nil)
+	if wake.Run.AgentID != leader.ID || wake.Run.IssueID != root.ID || wake.Run.TriggerKind != "squad_escalation" || wake.ChildFailure == nil || wake.ChildFailure.RunID != run.ID || wake.ChildFailure.Identifier != child.Identifier {
+		t.Fatalf("wrong escalation: %+v", wake.Run)
+	}
+}

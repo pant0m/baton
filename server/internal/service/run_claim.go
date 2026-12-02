@@ -238,10 +238,25 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 }
 
 func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Actor, claim db.Run, runFailureMessage, inputFailureReason string) error {
-	var saved db.Run
+	var saved, escalation db.Run
+	var rootCreator uuid.UUID
 	var inputs []db.RunInput
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		var issue db.Issue
+		if claim.IssueID.Valid {
+			if err := lockIssueWorkspace(ctx, q, claim.WorkspaceID); err != nil {
+				return err
+			}
+			var err error
+			issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: claim.WorkspaceID, ID: claim.IssueID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
 		runtime, err := q.LockRuntimeForRun(ctx, db.LockRuntimeForRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.RuntimeID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -251,6 +266,10 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 		}
 		if runtime.Generation != claim.Generation {
 			return nil
+		}
+		root, _, rootSquad, agents, err := lockFinishAgents(ctx, q, claim, issue, true)
+		if err != nil {
+			return err
 		}
 		row, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -269,9 +288,20 @@ func (s *RunService) failUnsupportedWorktreeClaim(ctx context.Context, actor Act
 			return err
 		}
 		inputs, err = terminalizeRunInputs(ctx, q, row, "failed", inputFailureReason, now)
+		if err != nil {
+			return err
+		}
+		if root.CreatorType == ActorMember {
+			rootCreator = root.CreatorID
+		}
+		escalation, err = enqueueChildFailure(ctx, q, root, issue, saved, rootSquad, agents[rootSquad.LeaderAgentID], now)
 		return err
 	})
 	if err == nil && saved.ID != uuid.Nil {
+		s.publishQueued(actor, escalation)
+		if s.Inbox != nil && saved.IssueID.Valid {
+			s.notifyRunFinishedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
+		}
 		s.publishRun(actor, saved, nil)
 		for _, input := range inputs {
 			s.publishRunInput(actor, saved, input, nil)
@@ -786,6 +816,15 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		}
 		if snapshot.BackStatusKey != nil {
 			out.WorkflowStep.BackStatusKey = *snapshot.BackStatusKey
+		}
+	}
+	if (run.TriggerKind == "squad_escalation" || run.TriggerKind == "retry" || run.TriggerKind == "failover") && len(run.TriggerContext) > 0 {
+		var failure protocol.ChildFailure
+		if err := json.Unmarshal(run.TriggerContext, &failure); err != nil {
+			return nil, err
+		}
+		if failure.RunID != uuid.Nil && failure.Identifier != "" {
+			out.ChildFailure = &failure
 		}
 	}
 	if run.TriggerKind == "children_completed" && len(run.TriggerContext) > 0 {

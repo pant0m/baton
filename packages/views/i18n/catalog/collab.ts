@@ -66,6 +66,8 @@ export const collabMessages = {
   runFailedDoomLoop: "运行失败：检测到工具调用死循环，已自动熔断",
   runFailedSecretDetected: "运行失败：改动中检测到疑似密钥，已阻止推送",
   runFailedRateLimited: "运行失败：模型服务暂时限制请求频率或并发数",
+  runFailedVerificationChecks: "运行失败：验证检查未通过",
+  runFailedTargetOffline: "运行失败：目标运行时离线",
   runFailedAuth: "运行失败：CLI 凭据无效或已过期，请检查登录状态或 API Key",
   runFailedQuota: "运行失败：上游模型额度不足或账单受限",
   runFailedInvalidPath: "运行失败：项目本地目录不可用、路径已变更或超出了执行端允许访问范围（需位于执行端用户主目录或配置的浏览根目录下）。",

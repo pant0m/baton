@@ -22,6 +22,7 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { runFailureMessage } from "../shared/run-failure-message";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 
 const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc: MessageKey }> = {
@@ -299,7 +300,7 @@ function InboxRow({
 
           {item.body && (
             <p className="line-clamp-2 text-caption leading-5 text-muted wrap-anywhere">
-              {stripMarkdownPreview(item.body)}
+              {item.kind === "run_failed" ? runFailureMessage(item.body) : stripMarkdownPreview(item.body)}
             </p>
           )}
 

@@ -62,6 +62,12 @@ const MaxClaimBundleBytes = 64 << 20
 const BranchModelTask = "task"
 
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
+type ChildFailure struct {
+	Identifier string    `json:"identifier"`
+	RunID      uuid.UUID `json:"run_id"`
+	Reason     string    `json:"reason"`
+}
+
 type RelatedIssue struct {
 	ID         uuid.UUID `json:"id"`
 	Identifier string    `json:"identifier"`
@@ -93,6 +99,7 @@ type RunExecutionBundle struct {
 	Inputs                 []RunInputSnapshot     `json:"inputs,omitempty"`
 	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
 	UserAboutMe            string                 `json:"user_about_me,omitempty"`
+	ChildFailure           *ChildFailure          `json:"child_failure,omitempty"`
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
 	Verification           *VerificationPolicy    `json:"verification,omitempty"`
 	AddCoAuthoredBy        bool                   `json:"add_co_authored_by,omitempty"`
