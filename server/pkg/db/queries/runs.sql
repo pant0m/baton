@@ -550,3 +550,16 @@ FROM issues child JOIN runs pending ON pending.workspace_id = child.workspace_id
 WHERE child.workspace_id = @workspace_id AND child.parent_id = @parent_id
     AND pending.status IN ('queued', 'claimed', 'running')
 ORDER BY child.id, pending.created_at, pending.id;
+
+-- name: HasChildFailureTakeover :one
+SELECT EXISTS (
+    SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
+        AND failed.id::text = wake.trigger_context->>'run_id'
+    WHERE wake.workspace_id = @workspace_id AND wake.issue_id = @root_id
+        AND wake.agent_id = @agent_id AND wake.trigger_kind = 'squad_escalation'
+        AND failed.issue_id = @child_id AND NOT EXISTS (
+            SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
+                AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
+                AND recovery.finished_at > failed.finished_at
+        )
+);

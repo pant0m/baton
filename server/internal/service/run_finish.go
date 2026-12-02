@@ -665,6 +665,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 					return err
 				}
 				if err == nil {
+					if leader.ID == rootSquad.LeaderAgentID {
+						category, e := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: root.StatusKey})
+						if e != nil || (category != "closed" && category != "done") {
+							return e
+						}
+					}
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
 						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
@@ -992,6 +998,12 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 					return err
 				}
 				if err == nil {
+					if leader.ID == rootSquad.LeaderAgentID {
+						category, e := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: root.StatusKey})
+						if e != nil || (category != "closed" && category != "done") {
+							return e
+						}
+					}
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{
 						WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation",
@@ -1360,6 +1372,10 @@ func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issu
 	}
 	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: root.WorkspaceID, Key: root.StatusKey})
 	if err != nil || category == "closed" || category == "done" {
+		return db.Run{}, err
+	}
+	alreadyWoken, err := q.HasChildFailureTakeover(ctx, db.HasChildFailureTakeoverParams{WorkspaceID: root.WorkspaceID, RootID: pgconv.UUID(root.ID), ChildID: pgconv.UUID(child.ID), AgentID: leader.ID})
+	if alreadyWoken || err != nil {
 		return db.Run{}, err
 	}
 	ws, err := issueWorkspace(ctx, q, root.WorkspaceID)

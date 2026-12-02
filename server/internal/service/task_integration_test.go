@@ -255,7 +255,7 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), AgentID: qa.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "assign", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
+	run, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), SquadID: pgconv.UUID(sq.ID), IsGuest: true, AgentID: qa.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "assign", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,10 +271,29 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Kind != "run_failed" || !strings.Contains(inbox.Items[0].Body, "authentication") {
 		t.Errorf("root creator inbox = %+v, %v", inbox, err)
 	}
+	var count int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE workspace_id=$1 AND agent_id=$2 AND trigger_kind='squad_escalation'", f.ws, leader.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("leader received %d takeovers: %v", count, err)
+	}
 	wake := f.claimByRunID(t, uuid.Nil)
 	if wake.Run.AgentID != leader.ID || wake.Run.IssueID != root.ID || wake.Run.TriggerKind != "squad_escalation" || wake.ChildFailure == nil || wake.ChildFailure.RunID != run.ID || wake.ChildFailure.Identifier != child.Identifier {
 		t.Fatalf("wrong escalation: %+v", wake.Run)
 	}
+	redispatch, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), SquadID: pgconv.UUID(sq.ID), IsGuest: true, AgentID: qa.ID, RuntimeID: pgconv.UUID(f.runtime.ID), TriggerKind: "assign", TriggerContext: []byte("{}"), TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, RunMode: "rpc", CreatedAt: statusClock()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, wake.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	f.claimByRunID(t, redispatch.ID)
+	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, redispatch.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}); err != nil || next != nil {
+		t.Fatal("re-dispatch failure woke leader again", err)
+	}
+
 }
 
 func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {

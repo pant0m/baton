@@ -1096,6 +1096,39 @@ func (q *Queries) HasActiveOrQueuedSquadSynthesisRun(ctx context.Context, arg Ha
 	return exists, err
 }
 
+const hasChildFailureTakeover = `-- name: HasChildFailureTakeover :one
+SELECT EXISTS (
+    SELECT 1 FROM runs wake JOIN runs failed ON failed.workspace_id = wake.workspace_id
+        AND failed.id::text = wake.trigger_context->>'run_id'
+    WHERE wake.workspace_id = $1 AND wake.issue_id = $2
+        AND wake.agent_id = $3 AND wake.trigger_kind = 'squad_escalation'
+        AND failed.issue_id = $4 AND NOT EXISTS (
+            SELECT 1 FROM runs recovery WHERE recovery.workspace_id = failed.workspace_id
+                AND recovery.issue_id = failed.issue_id AND recovery.status = 'completed'
+                AND recovery.finished_at > failed.finished_at
+        )
+)
+`
+
+type HasChildFailureTakeoverParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RootID      pgtype.UUID `json:"root_id"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	ChildID     pgtype.UUID `json:"child_id"`
+}
+
+func (q *Queries) HasChildFailureTakeover(ctx context.Context, arg HasChildFailureTakeoverParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasChildFailureTakeover,
+		arg.WorkspaceID,
+		arg.RootID,
+		arg.AgentID,
+		arg.ChildID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasEarlierQueuedChatRun = `-- name: HasEarlierQueuedChatRun :one
 SELECT EXISTS (
     SELECT 1 FROM runs r JOIN runs earlier ON earlier.workspace_id = r.workspace_id AND earlier.chat_id = r.chat_id
