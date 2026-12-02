@@ -509,3 +509,33 @@ func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
 		t.Fatal(err, writes.Load())
 	}
 }
+
+func TestReadyGitLabMergeRequestPreservesTitleOnRetry(t *testing.T) {
+	var draft atomic.Bool
+	draft.Store(true)
+	var updates atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/projects/team%2Fsub%2Frepo/merge_requests/3" || r.Header.Get("PRIVATE-TOKEN") != "fixture" {
+			t.Error(r.URL.EscapedPath())
+		}
+		if r.Method == http.MethodPut {
+			var change struct{ Title string }
+			if err := json.NewDecoder(r.Body).Decode(&change); err != nil || change.Title != "Fix acceptance" {
+				t.Error(change, err)
+			}
+			updates.Add(1)
+			draft.Store(false)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"draft": draft.Load(), "title": "Draft: Fix acceptance"})
+	}))
+	defer host.Close()
+	in := protocol.ReadyPullRequestRequest{Provider: "gitlab", Repo: "team/sub/repo", Number: 3, Env: map[string]string{"GITLAB_API_URL": host.URL, "GITLAB_TOKEN": "fixture"}}
+	for range 2 {
+		if err := markPullRequestReady(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if updates.Load() != 1 {
+		t.Fatal(updates.Load())
+	}
+}

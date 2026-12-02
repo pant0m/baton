@@ -27,6 +27,7 @@ type ReviewDelivery struct {
 }
 
 type ReviewDecision struct {
+	readyPRs                     []int32
 	ApproveOnly                  bool
 	merged                       bool
 	ID                           uuid.UUID
@@ -45,8 +46,14 @@ func validatedReviewText(text, field string, required bool) (string, error) {
 	return text, nil
 }
 
-func reviewActivity(ctx context.Context, q *db.Queries, actor Actor, round db.IssueReview, action string, now time.Time) error {
+func reviewActivity(ctx context.Context, q *db.Queries, actor Actor, round db.IssueReview, action string, now time.Time, readyPRs ...int32) error {
 	details := map[string]any{"review_id": round.ID, "round_no": round.RoundNo, "reviewer_id": round.ReviewerID, "reason": round.DecisionReason}
+	if len(readyPRs) > 0 {
+		details["ready_prs"] = readyPRs
+	}
+	if action == "approved" && round.Automatic && actor.Type == "system" {
+		details["merged_prs"] = true
+	}
 	changes, err := json.Marshal([]IssueActivityChange{{Action: "review_" + action, Details: details}})
 	if err != nil {
 		return err
@@ -224,7 +231,7 @@ func canCancelReview(ctx context.Context, q *db.Queries, wsID uuid.UUID, actor A
 	if actor.ID == round.ReviewerID {
 		return true, nil
 	}
-	if issue.CreatorType == ActorMember && issue.CreatorID == actor.ID {
+	if !round.Automatic && issue.CreatorType == ActorMember && issue.CreatorID == actor.ID {
 		return true, nil
 	}
 	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: actor.ID})
@@ -403,7 +410,7 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	if decision.merged {
 		actor = Actor{Type: "system"}
 	}
-	return r, reviewActivity(ctx, q, actor, r, decision.State, now)
+	return r, reviewActivity(ctx, q, actor, r, decision.State, now, decision.readyPRs...)
 }
 
 func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, step Step, workflowID uuid.UUID, delivery ReviewDelivery, latest *db.IssueReview, forwardApproval, automatic bool, now time.Time) error {

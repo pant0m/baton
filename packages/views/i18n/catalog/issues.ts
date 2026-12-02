@@ -1,5 +1,7 @@
 /** Issue board, issue detail, comments, reviews, labels and My Issues. */
 export const issueMessages = {
+  deliveryMergedApproval: "PR 已合并，视为通过验收",
+  deliveryMarkedReady: "PR {numbers} 已标为可评审",
   deliveryProcessing: "正在通过验收",
   deliveryCopyMerge: "复制合并命令",
   deliveryMergeLocation: "在 {machine} 的 {directory} 中切换到 {target} 后执行",

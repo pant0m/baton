@@ -9,7 +9,7 @@ const difference = <T extends z.ZodType>(value: T) => z.object({ from: value, to
 const entry = <const Action extends string, Details extends z.ZodType>(action: Action, details: Details) =>
   z.object({ action: z.literal(action), details });
 
-const reviewDetails = z.object({ review_id:z.string(), round_no:z.number().int(), reviewer_id:z.string(), reason:z.string() });
+const reviewDetails = z.object({ ready_prs:z.array(z.number().int()).optional(), merged_prs:z.boolean().optional(), review_id:z.string(), round_no:z.number().int(), reviewer_id:z.string(), reason:z.string() });
 const known = z.discriminatedUnion("action", [
   entry("sources_pending", z.object({ run_id: z.uuid(), identifiers: z.array(z.string()) })),
   entry("created", z.object({})),

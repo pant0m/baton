@@ -52,6 +52,8 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
       } as const;
       const text = t("reviewActivity", { actor, round: activity.details.round_no, decision: t(labels[activity.action]) });
       return <><a href={`#review-${activity.details.review_id}`} className="text-info-ink underline">{text}</a>
+        {activity.details.merged_prs && ` · ${t("deliveryMergedApproval")}`}
+        {activity.details.ready_prs?.length ? ` · ${t("deliveryMarkedReady",{numbers:activity.details.ready_prs.map(n=>`#${n}`).join(", ")})}` : null}
         {activity.details.reason && ` · ${activity.details.reason}`}</>;
     }
     case "description_changed": return t("issueActivityDescription", { actor });

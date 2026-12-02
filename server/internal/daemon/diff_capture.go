@@ -237,7 +237,11 @@ func captureDeliveryDiff(ctx context.Context, runner gitRunner, repoDir, target,
 	if err != nil {
 		return protocol.UploadRunDiffRequest{}, err
 	}
-	base, err := runner.Output(ctx, repoDir, "merge-base", "refs/heads/"+target, head)
+	targetRef := "refs/heads/" + target
+	if rawCommitSHAPattern.MatchString(target) {
+		targetRef = target
+	}
+	base, err := runner.Output(ctx, repoDir, "merge-base", targetRef, head)
 	if err != nil {
 		return protocol.UploadRunDiffRequest{}, err
 	}
@@ -384,22 +388,34 @@ func (d *daemon) captureAndUploadRunDiff(
 				defer unlock()
 			}
 		}
-		if wt := work.localWorktree; wt != nil && work.resource != nil && bundle != nil && bundle.Issue.DeliveryStatus != "" && wt.taskModel {
-			target := work.resource.BaseBranch
-			if target == "" {
-				target = wt.targetBranch
+		if work.resource != nil && bundle != nil && bundle.Issue.DeliveryStatus != "" && branch != "" {
+			target := ""
+			switch {
+			case work.localWorktree != nil && work.localWorktree.taskModel:
+				target = work.localWorktree.targetBranch
+				if work.resource.BaseBranch != "" {
+					target = work.resource.BaseBranch
+				}
+			case work.strategy == "repo_worktree":
+				target = work.initialCommit
+				if work.resource.BaseBranch != "" {
+					target = work.resource.BaseBranch
+				}
 			}
 			if target != "" {
 				diff, err := captureDeliveryDiff(diffCtx, runner, repoDir, target, branch, redact)
 				if err != nil {
 					logWarn(fmt.Errorf("capture delivery diff: %w", err))
 				} else {
-					diff.MachineID = work.resource.MachineID
-					diff.Directory = work.resource.Path
+					if work.localWorktree != nil {
+						diff.MachineID = work.resource.MachineID
+						diff.Directory = work.resource.Path
+					}
 					delivery = &diff
 				}
 			}
 		}
+
 		req, hasDiff, capErr = captureWorktreeRunDiffWithRedactor(diffCtx, runner, repoDir, baseCommit, branch, redact)
 	}()
 	if delivery != nil {

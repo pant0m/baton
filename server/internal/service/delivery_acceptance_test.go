@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -297,10 +298,28 @@ func TestDeliveryApprovalRaceTimeoutAndAllPRsMerged(t *testing.T) {
 	if err != nil || rounds[0].State != "pending" || rounds[0].ProcessingID.Valid {
 		t.Fatal(rounds, err)
 	}
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	var once sync.Once
 	f.issues.DaemonRPC = service.NewDaemonRPCService(f.q, acceptanceHub{func(protocol.ReadyPullRequestRequest) (protocol.RPCResponsePayload, error) {
+		once.Do(func() { close(started); <-finish })
 		return protocol.RPCResponsePayload{OK: true, Result: json.RawMessage(`{"ready":true}`)}, nil
 	}}, nil, statusClock)
-	if err := decide("approved"); err != nil {
+	go func() { first <- decide("approved") }()
+	select {
+	case <-started:
+	case err := <-first:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry did not start")
+	}
+	for _, state := range []string{"approved", "returned"} {
+		if err := decide(state); !errors.Is(err, service.ErrReviewConflict) {
+			t.Fatal(state, err)
+		}
+	}
+	close(finish)
+	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
 	rounds, err = f.issues.Reviews(ctx, f.ws, issue.Identifier)
@@ -386,5 +405,69 @@ func TestHandledReviewStepRetainsExistingAgentCompletionRule(t *testing.T) {
 	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
 	if err != nil || len(rounds) != 0 {
 		t.Fatal(rounds, err)
+	}
+}
+
+func TestDepartingDeliveryReviewerFallsBackToWorkspaceOwner(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	reviewer := createWorkspaceUser(t, f.q, "departed@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, "member")
+	agent := service.Actor{Type: "agent", ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, agent, service.IssueInput{Title: new("Agent-created"), OwnerID: new(pgconv.UUID(reviewer))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Assignee: &agent, SetAssignee: true}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimCollaborationRun(t)
+	principal, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := service.WithRunPrincipal(ctx, principal, b.RunToken)
+	cs := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	if _, err = cs.Create(rc, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: "Review me"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Move(rc, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
+	if err = ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(rounds) != 1 || rounds[0].ReviewerID != f.owner {
+		t.Fatal(rounds, err)
+	}
+}
+
+func TestHumanAssignedParentRequiresChildDeliveryButAllowsBlockedAndCancelled(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Human parent"), SetAssignee: true, Assignee: &f.actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := service.Actor{Type: "agent", ID: f.agent}
+	child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), SetAssignee: true, Assignee: &agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimCollaborationRun(t)
+	principal, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := service.WithRunPrincipal(ctx, principal, b.RunToken)
+	if _, err = f.issues.Move(rc, f.ws, child.Identifier, service.IssueMoveInput{StatusKey: "done"}); !errors.Is(err, service.ErrDeliveryRequired) {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"blocked", "cancelled"} {
+		if _, err = f.issues.Move(rc, f.ws, child.Identifier, service.IssueMoveInput{StatusKey: key}); err != nil {
+			t.Fatal(key, err)
+		}
 	}
 }

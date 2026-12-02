@@ -167,6 +167,7 @@ function RoundDetails({
           <RunPrLink url={prUrl} />
         </div>
       )}
+      {round.automatic && round.state === "approved" && !round.decidedBy && <p>{t("deliveryMergedApproval")}</p>}
       {round.decidedBy && (
         <p className="text-caption">{t("reviewSigned", { reviewer: memberName(round.decidedBy, members) })}</p>
       )}
@@ -213,7 +214,7 @@ function ReviewActions({
   const [back, setBack] = useState(round.backStatusKey ?? earlier[0]?.statusKey ?? "");
   const canSign = round.reviewerId === me.user.id || (round.automatic && (role === "admin" || role === "owner"));
   const isCreator = issue.creator.type === "member" && issue.creator.id === me.user.id;
-  const canCancel = canSign || role === "admin" || role === "owner" || isCreator;
+  const canCancel = canSign || role === "admin" || role === "owner" || (!round.automatic && isCreator);
   const eligibleReviewers = members.filter((member) =>
     member.userId === round.reviewerId || round.submittedBy.type !== "member" || member.userId !== round.submittedBy.id);
   const hasReason = reason.trim().length > 0;

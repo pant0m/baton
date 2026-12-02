@@ -326,7 +326,7 @@ func prepareLocalWorktreeSession(
 	integration := taskModel && bundle.TaskRelationships != nil
 	parentStarted := plan.parentStarted
 	plan.parentStarted = integration && parentStarted
-	if plan.targetBranch == "" || plan.reset {
+	if !plan.continues || plan.reset {
 		plan.targetBranch, _ = localGit(cfg).Output(ctx, gitRoot, "symbolic-ref", "--short", "--quiet", "HEAD")
 	}
 	var userState string

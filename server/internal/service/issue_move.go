@@ -79,7 +79,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				return ErrReviewConflict
 			}
 			if history[0].State == "pending" {
-				in.decision = &ReviewDecision{ID: history[0].ID, State: "approved", Reason: "PR 已合并，视为通过验收", merged: true}
+				in.decision = &ReviewDecision{ID: history[0].ID, State: "approved", merged: true}
 			} else if !history[0].WaitingForMerge {
 				return ErrReviewConflict
 			}

@@ -524,3 +524,39 @@ test.each(["board", "list"])("waiting badge appears in the %s layout", async vie
   if (view === "list") fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
   expect(await screen.findByText(t("issueWaitingCount", { count: 2 }))).toBeTruthy();
 });
+
+test.each([
+  { target: "done", label: "statusDone", action: "reviewApprove", state: "approved" },
+  { target: "todo", label: "statusTodo", action: "reviewReturn", state: "returned" },
+] as const)("board confirms a pending delivery before moving toward $target", async ({ target, label, action, state }) => {
+  const row = issue(12, "in_review");
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [row], defaultKeys: ["todo", "in_review", "done", "cancelled"],
+    respond: (url, method) => {
+      if (url.pathname === "/api/statuses") return Response.json({ statuses: [
+        ["todo","unstarted"],["in_review","started"],["done","done"],["cancelled","closed"],
+      ].map(([key,category],position) => ({ key, name:key, category,position,is_builtin:true,color:"#123456" })) });
+      if (url.pathname === "/api/issues/id-12/reviews") return Response.json({ reviews: [{
+        id:"round12", issue_id:row.id, workflow_id:"default", round_no:1, status_key:"in_review",
+        state:"pending", automatic:true, reviewer_id:"bob", submitted_by_type:"agent", submitted_by_id:"worker",
+        return_to_type:"agent", return_to_id:"worker", step_criteria:"", issue_criteria:"", delivery:"Finished",
+        source_comment_id:null, comment_revision:null, source_run_id:null, next_status_key:"done", back_status_key:"todo",
+        decision_by:null, decision_reason:"", submitted_at:row.created_at, decided_at:null, invalidated_at:null,
+      }] });
+      if (method === "POST") return Response.json({ ...row, status_key:target, attachments:[] });
+    },
+  });
+  await screen.findByRole("link", { name:"Task 12" });
+  fireEvent.click(moves(12).getByRole("menuitem",{name:movedTo(t(label))}));
+  const dialog = within(await screen.findByRole("dialog",{name:t(action)}));
+  expect(writes).toHaveLength(0);
+  if (state === "returned") {
+    expect(dialog.getByRole("button",{name:t(action)}).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(dialog.getByLabelText(t("reviewReason")),{target:{value:"Revise the report"}});
+  }
+  fireEvent.click(dialog.getByRole("button",{name:t(action)}));
+  await waitFor(() => expect(writes).toEqual([{
+    method:"POST",path:"/api/issues/id-12/reviews/round12/decision",
+    body:state === "returned" ? {state,reason:"Revise the report",back_status_key:"todo"} : {state,reason:""},
+  }]));
+});

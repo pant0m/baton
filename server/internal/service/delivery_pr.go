@@ -49,10 +49,21 @@ func (s *IssueService) claimReviewPR(ctx context.Context, q *db.Queries, row db.
 	if err != nil {
 		return nil, err
 	}
-	if len(prs) == 0 {
-		if !terminalRun(run.Status) || run.PrUrl != "" {
-			return nil, ErrDeliveryRunning
+	if !terminalRun(run.Status) {
+		return nil, ErrDeliveryRunning
+	}
+	if run.PrUrl != "" && !slices.ContainsFunc(prs, func(pr db.IssuePullRequest) bool { return pr.Url == run.PrUrl }) {
+		parsed, err := ParsePullRequestURL(run.PrUrl)
+		if err != nil {
+			return nil, err
 		}
+		pr, err := q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{WorkspaceID: row.WorkspaceID, IssueID: row.ID, Provider: parsed.Provider, Number: parsed.Number, RepoFullName: parsed.RepoFullName, Url: parsed.URL, Title: fmt.Sprintf("PR #%d", parsed.Number), HeadBranch: run.BranchName, State: "draft", LinkSource: "ship", CiStatus: "unknown", CreatedAt: s.now()})
+		if err != nil {
+			return nil, err
+		}
+		prs = append(prs, pr)
+	}
+	if len(prs) == 0 {
 		return nil, nil
 	}
 	claim := &reviewPRClaim{round: r, token: uuid.New(), runtimeID: run.RuntimeID.Bytes}
@@ -128,6 +139,17 @@ func (s *IssueService) finishReviewPR(ctx context.Context, actor Actor, claim *r
 		if current.ProcessingID != pgconv.UUID(claim.token) || current.State != "pending" || row.StatusKey != r.StatusKey {
 			return ErrReviewConflict
 		}
+		if remoteErr == nil && !d.ApproveOnly {
+			linked, err := q.ListIssuePullRequests(finalize, db.ListIssuePullRequestsParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID})
+			if err != nil {
+				return err
+			}
+			if len(linked) == 0 || slices.ContainsFunc(linked, func(pr db.IssuePullRequest) bool {
+				return (pr.State == "open" || pr.State == "draft") && !slices.Contains(claim.ids, pr.ID)
+			}) {
+				remoteErr = ErrReviewConflict
+			}
+		}
 		if err := q.SetReviewProcessing(finalize, db.SetReviewProcessingParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, WaitingForMerge: remoteErr == nil}); err != nil {
 			return err
 		}
@@ -138,6 +160,9 @@ func (s *IssueService) finishReviewPR(ctx context.Context, actor Actor, claim *r
 			if err := q.MarkLinkedPullRequestReady(finalize, db.MarkLinkedPullRequestReadyParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: id, UpdatedAt: s.now()}); err != nil {
 				return err
 			}
+		}
+		for _, req := range claim.requests {
+			d.readyPRs = append(d.readyPRs, req.Number)
 		}
 		if _, err := signReview(finalize, q, actor, row, current, Step{}, nil, d, s.now()); err != nil {
 			return err

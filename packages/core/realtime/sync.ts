@@ -14,6 +14,7 @@ const issueChangeSchema = deleteSchema.extend({ identifier: z.string().optional(
 const issueRefSchema = z.object({ issue_id: z.string() });
 const chatRefSchema = z.object({ chat_id: z.string() });
 const runChangeSchema = z.object({
+  status: z.string().optional(),
   id: z.string(),
   scope: z.string().optional(),
   issue_id: z.string().nullish(),
@@ -391,6 +392,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           break;
         }
         waitReasonsChanged = true;
+        if (change.status === "completed") include(workPrefixes.issueReviews(wsId), false);
         include(workKeys.run(wsId, change.id));
         include(workKeys.runUsage(wsId, change.id));
         include(workKeys.runInputs(wsId, change.id));
