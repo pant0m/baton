@@ -122,6 +122,8 @@ function fromMarkdown(
     case "strong":
     case "emphasis":
     case "delete": {
+      // ProseMirror cannot attach a link mark to zero characters.
+      if (n.type === "link" && n.children.length === 0) break;
       if (
         n.type === "link" &&
         /^mention:\/\/(agent|member|squad|issue|project|workflow|doc)\//.test(
@@ -150,7 +152,7 @@ function fromMarkdown(
     case "linkReference":
     case "imageReference": {
       const def = definitions.get(n.identifier);
-      if (!def) break;
+      if (!def || (n.type === "linkReference" && !n.children.length)) break;
       return n.type === "linkReference"
         ? children(true, [
             ...marks,
@@ -169,8 +171,14 @@ function fromMarkdown(
       return node("paragraph", null, children(true));
     case "heading":
       return node("heading", { level: n.depth }, children(true));
-    case "blockquote":
-      return node("blockquote", null, children());
+    case "blockquote": {
+      const blocks = children();
+      return node(
+        "blockquote",
+        null,
+        blocks.length ? blocks : [schema.node("paragraph")],
+      );
+    }
     case "code":
       return node(
         "codeBlock",

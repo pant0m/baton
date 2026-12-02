@@ -142,3 +142,22 @@ it("preserves paragraph boundaries when a heading with a single newline becomes 
   expect(decode(encode(changed)).childCount).toBe(2);
   expect(decode(encode(changed)).textContent).toBe("firstsecond");
 });
+
+it("opens empty blockquotes including quotes nested in lists", () => {
+  const source = ">\n\n- >\n\nend";
+  const doc = decode(source);
+  doc.check();
+  expect(encode(doc)).toBe(source);
+});
+
+it("preserves a link with an empty label when its paragraph changes", () => {
+  const source = "[](/kept) some text";
+  const doc = decode(source);
+  const pos = doc.content.size - 1;
+  const edited = doc.replace(
+    pos,
+    pos,
+    schema.node("paragraph", null, schema.text("!")).slice(0),
+  );
+  expect(encode(edited)).toBe(source + "!");
+});
