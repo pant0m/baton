@@ -642,24 +642,24 @@ func (s *IssueService) notifyReviewRequestedInbox(ctx context.Context, wsID, rev
 	issueID := issue.ID
 	actorID := actor.ID
 	details := map[string]any{"status_key": issue.StatusKey}
-	var supersedeCommentID, supersedeRunID *uuid.UUID
+	var deliveryCommentID, deliveryRunID *uuid.UUID
 	if submitted != nil {
 		details["review_id"] = submitted.ID
-		supersedeCommentID = pgconv.PtrUUID(submitted.SourceCommentID)
-		supersedeRunID = pgconv.PtrUUID(submitted.SourceRunID)
+		deliveryCommentID = pgconv.PtrUUID(submitted.SourceCommentID)
+		deliveryRunID = pgconv.PtrUUID(submitted.SourceRunID)
 	}
 	s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-		WorkspaceID:        wsID,
-		UserID:             reviewerID,
-		IssueID:            &issueID,
-		Kind:               "review_requested",
-		Title:              fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
-		Body:               summary,
-		ActorType:          actor.Type,
-		ActorID:            &actorID,
-		Details:            details,
-		SupersedeCommentID: supersedeCommentID,
-		SupersedeRunID:     supersedeRunID,
+		WorkspaceID:       wsID,
+		UserID:            reviewerID,
+		IssueID:           &issueID,
+		Kind:              "review_requested",
+		Title:             fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
+		Body:              summary,
+		ActorType:         actor.Type,
+		ActorID:           &actorID,
+		Details:           details,
+		DeliveryCommentID: deliveryCommentID,
+		DeliveryRunID:     deliveryRunID,
 	})
 }
 

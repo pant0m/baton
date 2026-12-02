@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	f := newRunFixture(t)
 	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	f.runs.Inbox = f.issues.Inbox
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	agent := service.Actor{Type: "agent", ID: f.agent}
 	reviewer := createWorkspaceUser(t, f.q, "delivery-owner@example.test")
@@ -99,6 +101,10 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	}
 	if !early {
 		finish()
+		items, err := f.runs.Inbox.List(ctx, f.ws, creator, "inbox", 50)
+		if err != nil || !slices.ContainsFunc(items.Items, func(item service.InboxItemView) bool { return item.Kind == "run_completed" }) {
+			t.Errorf("creator missing run_completed, err=%v", err)
+		}
 	}
 	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	if err := ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
@@ -204,12 +210,17 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCtx := service.WithRunPrincipal(ownerCtx, principal, bundle.RunToken)
-	if _, err = comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{
-		Body: fmt.Sprintf("Delivered feature, FYI [@Colleague](mention://member/%s)", colleague),
-	}); err != nil {
+	runMention, err := comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: fmt.Sprintf("Confirm release [@Creator](mention://member/%s)", creator)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+	delivery, err := comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{
+		Body: fmt.Sprintf("Delivered feature, FYI [@Colleague](mention://member/%s)", colleague),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review", Delivery: service.ReviewDelivery{CommentID: &delivery.Comment.ID}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = f.runs.FinishRun(ownerCtx, f.ws, f.owner, bundle.Run.ID, f.finishRequest("completed", "")); err != nil {
@@ -221,6 +232,7 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	var deliveryItems []service.InboxItemView
+	foundRunMention := false
 	foundEarlierMention := false
 	for _, item := range creatorInbox.Items {
 		if item.IssueID == nil || *item.IssueID != issue.ID {
@@ -230,7 +242,14 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 			foundEarlierMention = true
 			continue
 		}
+		if item.Kind == "comment_mention" && strings.Contains(string(item.Details), runMention.Comment.ID.String()) {
+			foundRunMention = true
+			continue
+		}
 		deliveryItems = append(deliveryItems, item)
+	}
+	if !foundRunMention {
+		t.Error("explicit mention from delivering run disappeared")
 	}
 	if !foundEarlierMention {
 		t.Fatalf("expected earlier unrelated comment_mention to be preserved, got %+v", creatorInbox.Items)
@@ -290,6 +309,103 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 	})
 	if !hasPlainComment || !hasPlainRunCompleted {
 		t.Fatalf("expected non-delivery comment_mention (%v) and run_completed (%v) to remain, got %+v", hasPlainComment, hasPlainRunCompleted, afterPlainInbox.Items)
+	}
+}
+
+func TestDeliveryInboxWriteOrder(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	for _, reviewFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reviewFirst=%t", reviewFirst), func(t *testing.T) {
+			issue := f.createRunIssue(t, "todo")
+			run := f.seedRun(t, issue.ID)
+			completed := service.CreateInboxItemInput{WorkspaceID: f.ws, IssueID: &issue.ID, UserID: f.owner, Kind: "run_completed", Details: map[string]any{"run_id": run}, DeliveryRunID: &run}
+			review := service.CreateInboxItemInput{WorkspaceID: f.ws, IssueID: &issue.ID, UserID: f.owner, Kind: "review_requested", DeliveryRunID: &run}
+			commentID := uuid.New()
+			round, err := f.q.CreateIssueReview(ctx, db.CreateIssueReviewParams{WorkspaceID: f.ws, IssueID: issue.ID, ReviewerID: f.owner, SubmittedByType: "agent", SubmittedByID: f.agent, SourceRunID: pgconv.UUID(run), SourceCommentID: pgconv.UUID(commentID), SubmittedAt: statusClock()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			review.Details = map[string]any{"review_id": round.ID}
+			review.DeliveryCommentID = &commentID
+			comment := service.CreateInboxItemInput{WorkspaceID: f.ws, IssueID: &issue.ID, UserID: f.owner, Kind: "comment_mention", Details: map[string]any{"comment_id": commentID, "passive": true}, DeliveryCommentID: &commentID}
+			// A persisted round alone suppresses nothing. Keep notices the recipient already handled.
+			readItem, err := inbox.CreateInboxItem(ctx, completed)
+			if err != nil || readItem.ID == uuid.Nil {
+				t.Fatalf("completion without delivered request: %v, %v", readItem.ID, err)
+			}
+			if _, err := inbox.MarkRead(ctx, f.ws, f.owner, readItem.ID); err != nil {
+				t.Fatal(err)
+			}
+			unreadItem, err := inbox.CreateInboxItem(ctx, comment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inbox.MarkRead(ctx, f.ws, f.owner, unreadItem.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inbox.MarkUnread(ctx, f.ws, f.owner, unreadItem.ID); err != nil {
+				t.Fatal(err)
+			}
+			snoozed, err := inbox.CreateInboxItem(ctx, comment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inbox.Snooze(ctx, f.ws, f.owner, snoozed.ID, statusClock().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			items := []service.CreateInboxItemInput{completed, comment, review}
+			if reviewFirst {
+				items = []service.CreateInboxItemInput{review, comment, completed}
+			}
+			// Hold the recipient row until every writer is waiting, in the chosen order.
+			lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			tx, pid := f.lockRunTestRow(t, lockCtx, "SELECT pg_backend_pid() FROM members WHERE workspace_id=$1 AND user_id=$2 FOR UPDATE", f.owner)
+			done := make(chan error, len(items))
+			for i, item := range items {
+				go func() {
+					_, err := inbox.CreateInboxItem(lockCtx, item)
+					done <- err
+				}()
+				f.waitRunLock(t, lockCtx, pid, i+1)
+			}
+			if err := tx.Commit(lockCtx); err != nil {
+				t.Fatal(err)
+			}
+			for range items {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			list, err := inbox.List(ctx, f.ws, f.owner, "inbox", 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snoozedList, err := inbox.List(ctx, f.ws, f.owner, "snoozed", 50)
+			if err != nil || !slices.ContainsFunc(snoozedList.Items, func(item service.InboxItemView) bool { return item.ID == snoozed.ID }) {
+				t.Fatal("lost snoozed delivery notice", err)
+			}
+			if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool { return item.ID == readItem.ID && item.ReadAt != nil }) {
+				t.Fatal("lost read completion notice")
+			}
+			if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool { return item.ID == unreadItem.ID && item.ReadAt == nil }) {
+				t.Fatal("lost delivery notice explicitly marked unread")
+			}
+			count := 0
+			for _, item := range list.Items {
+				if item.IssueID != nil && *item.IssueID == issue.ID && item.Kind == "review_requested" {
+					count++
+				}
+				if item.IssueID != nil && *item.IssueID == issue.ID && item.Kind != "review_requested" && item.ID != readItem.ID && item.ID != unreadItem.ID {
+					t.Errorf("extra %s", item.Kind)
+				}
+			}
+			if count != 1 {
+				t.Errorf("review requests=%d, want 1", count)
+			}
+		})
 	}
 }
 

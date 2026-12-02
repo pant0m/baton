@@ -439,19 +439,6 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 			}
 		}
 	}
-	if comment.SourceRunID.Valid {
-		if reviewers, err := s.queries.ListRunReviewers(ctx, db.ListRunReviewersParams{
-			WorkspaceID: wsID,
-			IssueID:     issue.ID,
-			SourceRunID: comment.SourceRunID,
-		}); err == nil {
-			for _, reviewerID := range reviewers {
-				if !explicitMentions[reviewerID] && (parentAuthor == nil || parentAuthor.Type != ActorMember || parentAuthor.ID != reviewerID) {
-					delete(recipients, reviewerID)
-				}
-			}
-		}
-	}
 	if actor.Type == ActorMember {
 		delete(recipients, actor.ID)
 	}
@@ -462,16 +449,23 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 	issueID := issue.ID
 	actorID := actor.ID
 	for userID := range recipients {
+		details := map[string]any{"comment_id": comment.ID}
+		var deliveryCommentID *uuid.UUID
+		if !explicitMentions[userID] && (parentAuthor == nil || parentAuthor.Type != ActorMember || parentAuthor.ID != userID) {
+			details["passive"] = true
+			deliveryCommentID = &comment.ID
+		}
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &issueID,
-			Kind:        "comment_mention",
-			Title:       fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
-			Body:        comment.Body,
-			ActorType:   actor.Type,
-			ActorID:     &actorID,
-			Details:     map[string]any{"comment_id": comment.ID},
+			WorkspaceID:       wsID,
+			UserID:            userID,
+			IssueID:           &issueID,
+			Kind:              "comment_mention",
+			Title:             fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
+			Body:              comment.Body,
+			ActorType:         actor.Type,
+			ActorID:           &actorID,
+			Details:           details,
+			DeliveryCommentID: deliveryCommentID,
 		})
 	}
 }

@@ -142,29 +142,17 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 	return err
 }
 
-const deleteSupersededCommentInboxItems = `-- name: DeleteSupersededCommentInboxItems :exec
+const deletePassiveDeliveryNotices = `-- name: DeletePassiveDeliveryNotices :exec
 DELETE FROM inbox_items i
-WHERE i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.issue_id = $3
-    AND i.kind = 'comment_mention'
-    AND i.archived_at IS NULL
-    AND (
-        ($4::uuid IS NOT NULL AND i.details->>'comment_id' = $4::text)
-        OR (
-            $5::uuid IS NOT NULL
-            AND EXISTS (
-                SELECT 1 FROM comments c
-                WHERE c.workspace_id = i.workspace_id
-                    AND c.issue_id = i.issue_id
-                    AND c.source_run_id = $5
-                    AND c.id::text = i.details->>'comment_id'
-            )
-        )
-    )
+WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
+    AND i.read_at IS NULL AND i.archived_at IS NULL AND i.snoozed_until IS NULL AND i.returned_at IS NULL
+    AND NOT (i.details ? 'marked_unread')
+    AND ((i.kind = 'comment_mention' AND i.details->>'passive' = 'true'
+          AND i.details->>'comment_id' = $4::uuid::text)
+         OR (i.kind = 'run_completed' AND i.details->>'run_id' = $5::uuid::text))
 `
 
-type DeleteSupersededCommentInboxItemsParams struct {
+type DeletePassiveDeliveryNoticesParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	UserID      uuid.UUID   `json:"user_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
@@ -172,8 +160,8 @@ type DeleteSupersededCommentInboxItemsParams struct {
 	SourceRunID pgtype.UUID `json:"source_run_id"`
 }
 
-func (q *Queries) DeleteSupersededCommentInboxItems(ctx context.Context, arg DeleteSupersededCommentInboxItemsParams) error {
-	_, err := q.db.Exec(ctx, deleteSupersededCommentInboxItems,
+func (q *Queries) DeletePassiveDeliveryNotices(ctx context.Context, arg DeletePassiveDeliveryNoticesParams) error {
+	_, err := q.db.Exec(ctx, deletePassiveDeliveryNotices,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.IssueID,
@@ -261,6 +249,37 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 		&i.ActorName,
 	)
 	return i, err
+}
+
+const hasMatchingReviewRequest = `-- name: HasMatchingReviewRequest :one
+SELECT EXISTS (
+    SELECT 1 FROM inbox_items i JOIN issue_reviews r
+        ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
+    WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
+        AND i.kind = 'review_requested'
+        AND (r.source_comment_id = $4::uuid OR r.source_run_id = $5::uuid)
+)
+`
+
+type HasMatchingReviewRequestParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
+}
+
+func (q *Queries) HasMatchingReviewRequest(ctx context.Context, arg HasMatchingReviewRequestParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasMatchingReviewRequest,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.SourceRunID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
@@ -614,7 +633,9 @@ func (q *Queries) MarkInboxItemRead(ctx context.Context, arg MarkInboxItemReadPa
 
 const markInboxItemUnread = `-- name: MarkInboxItemUnread :execrows
 UPDATE inbox_items
-SET read_at = NULL
+SET read_at = NULL,
+    details = CASE WHEN kind = 'run_completed' OR details->>'passive' = 'true'
+                   THEN details || '{"marked_unread": true}'::jsonb ELSE details END
 WHERE workspace_id = $1 AND user_id = $2 AND id = $3
 `
 

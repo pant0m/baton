@@ -47,17 +47,17 @@ type InboxListResult struct {
 }
 
 type CreateInboxItemInput struct {
-	WorkspaceID        uuid.UUID
-	UserID             uuid.UUID
-	IssueID            *uuid.UUID
-	Kind               string
-	Title              string
-	Body               string
-	ActorType          string
-	ActorID            *uuid.UUID
-	Details            map[string]any
-	SupersedeCommentID *uuid.UUID
-	SupersedeRunID     *uuid.UUID
+	WorkspaceID       uuid.UUID
+	UserID            uuid.UUID
+	IssueID           *uuid.UUID
+	Kind              string
+	Title             string
+	Body              string
+	ActorType         string
+	ActorID           *uuid.UUID
+	Details           map[string]any
+	DeliveryCommentID *uuid.UUID
+	DeliveryRunID     *uuid.UUID
 }
 
 type InboxService struct {
@@ -179,17 +179,25 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	}
 	var row db.InboxItem
 	var err error
-	if in.IssueID != nil && (in.SupersedeCommentID != nil || in.SupersedeRunID != nil) && s.pool != nil {
+	if in.IssueID != nil && (in.DeliveryCommentID != nil || in.DeliveryRunID != nil) && s.pool != nil {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.q.WithTx(tx)
-			if err := q.DeleteSupersededCommentInboxItems(ctx, db.DeleteSupersededCommentInboxItemsParams{
-				WorkspaceID: in.WorkspaceID,
-				UserID:      in.UserID,
-				IssueID:     pgconv.UUID(*in.IssueID),
-				CommentID:   pgconv.UUIDPtr(in.SupersedeCommentID),
-				SourceRunID: pgconv.UUIDPtr(in.SupersedeRunID),
-			}); err != nil {
+			if _, err := q.LockPinMember(ctx, db.LockPinMemberParams{WorkspaceID: in.WorkspaceID, UserID: in.UserID}); err != nil {
 				return err
+			}
+			match := db.HasMatchingReviewRequestParams{
+				WorkspaceID: in.WorkspaceID, UserID: in.UserID, IssueID: pgconv.UUID(*in.IssueID),
+				CommentID: pgconv.UUIDPtr(in.DeliveryCommentID), SourceRunID: pgconv.UUIDPtr(in.DeliveryRunID),
+			}
+			if kind == "review_requested" {
+				if err := q.DeletePassiveDeliveryNotices(ctx, db.DeletePassiveDeliveryNoticesParams(match)); err != nil {
+					return err
+				}
+			} else {
+				exists, err := q.HasMatchingReviewRequest(ctx, match)
+				if err != nil || exists {
+					return err
+				}
 			}
 			var createErr error
 			row, createErr = q.CreateInboxItem(ctx, params)
@@ -200,6 +208,9 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	}
 	if err != nil {
 		return db.InboxItem{}, fmt.Errorf("create inbox item: %w", err)
+	}
+	if row.ID == uuid.Nil {
+		return row, nil
 	}
 	var actor Actor
 	if in.ActorID != nil {

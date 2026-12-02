@@ -144,7 +144,9 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 
 -- name: MarkInboxItemUnread :execrows
 UPDATE inbox_items
-SET read_at = NULL
+SET read_at = NULL,
+    details = CASE WHEN kind = 'run_completed' OR details->>'passive' = 'true'
+                   THEN details || '{"marked_unread": true}'::jsonb ELSE details END
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 
 -- name: ArchiveInboxItem :execrows
@@ -179,23 +181,20 @@ WHERE workspace_id = @workspace_id
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
 
--- name: DeleteSupersededCommentInboxItems :exec
+-- name: DeletePassiveDeliveryNotices :exec
 DELETE FROM inbox_items i
-WHERE i.workspace_id = @workspace_id
-    AND i.user_id = @user_id
-    AND i.issue_id = @issue_id
-    AND i.kind = 'comment_mention'
-    AND i.archived_at IS NULL
-    AND (
-        (sqlc.narg(comment_id)::uuid IS NOT NULL AND i.details->>'comment_id' = sqlc.narg(comment_id)::text)
-        OR (
-            sqlc.narg(source_run_id)::uuid IS NOT NULL
-            AND EXISTS (
-                SELECT 1 FROM comments c
-                WHERE c.workspace_id = i.workspace_id
-                    AND c.issue_id = i.issue_id
-                    AND c.source_run_id = sqlc.narg(source_run_id)
-                    AND c.id::text = i.details->>'comment_id'
-            )
-        )
-    );
+WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @issue_id
+    AND i.read_at IS NULL AND i.archived_at IS NULL AND i.snoozed_until IS NULL AND i.returned_at IS NULL
+    AND NOT (i.details ? 'marked_unread')
+    AND ((i.kind = 'comment_mention' AND i.details->>'passive' = 'true'
+          AND i.details->>'comment_id' = sqlc.narg(comment_id)::uuid::text)
+         OR (i.kind = 'run_completed' AND i.details->>'run_id' = sqlc.narg(source_run_id)::uuid::text));
+
+-- name: HasMatchingReviewRequest :one
+SELECT EXISTS (
+    SELECT 1 FROM inbox_items i JOIN issue_reviews r
+        ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
+    WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @issue_id
+        AND i.kind = 'review_requested'
+        AND (r.source_comment_id = sqlc.narg(comment_id)::uuid OR r.source_run_id = sqlc.narg(source_run_id)::uuid)
+);
