@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -327,16 +326,32 @@ func parseRemoteRepoInfo(remoteURL string, bundle *protocol.RunExecutionBundle) 
 	hostLower := strings.ToLower(host)
 
 	var provider, apiBase string
+	// API overrides identify an enterprise host. A project URL alone must never
+	// select a token merely by containing the provider name.
+	matchesAPI := func(api string) bool {
+		if api == "" {
+			return false
+		}
+		if host == "" {
+			return true
+		} // Local file remotes used with a custom API.
+		u, err := url.Parse(api)
+		if err != nil || !strings.EqualFold(u.Hostname(), host) {
+			return false
+		}
+		if remote, err := url.Parse(remoteURL); err == nil && (remote.Scheme == "http" || remote.Scheme == "https") {
+			return strings.EqualFold(remote.Host, u.Host) && remote.Scheme == u.Scheme
+		}
+		return true
+	}
 	switch {
-	case glAPI != "" || strings.Contains(hostLower, "gitlab"):
-		provider = "gitlab"
-		apiBase = glAPI
+	case matchesAPI(glAPI) || hostLower == "gitlab.com":
+		provider, apiBase = "gitlab", glAPI
 		if apiBase == "" {
 			apiBase = defaultGitLabAPIURL
 		}
-	case ghAPI != "" || hostLower == "github.com" || strings.Contains(hostLower, "github"):
-		provider = "github"
-		apiBase = ghAPI
+	case matchesAPI(ghAPI) || hostLower == "github.com":
+		provider, apiBase = "github", ghAPI
 		if apiBase == "" {
 			apiBase = defaultGitHubAPIURL
 		}
@@ -535,14 +550,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	info := parseRemoteRepoInfo(remoteURL, bundle)
 
 	pushArgs := []string{"push", "--force-with-lease", "origin", pushSource + ":refs/heads/" + branch}
-	if info.Token != "" && (strings.HasPrefix(remoteURL, "https://") || strings.HasPrefix(remoteURL, "http://")) && !urlCredentials.MatchString(remoteURL) {
-		user := "x-access-token"
-		if info.Provider == "gitlab" {
-			user = "oauth2"
-		}
-		basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
-		pushArgs = append([]string{"-c", "http.extraHeader=Authorization: Basic " + basic}, pushArgs...)
-	}
+	runner = runner.withRemoteAuth(remoteURL, info)
 	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
 		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
 		return

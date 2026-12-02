@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -813,5 +816,83 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(extStale, "precious.txt")); err != nil {
 		t.Fatalf("pinned sweep followed replaced parent symlink and deleted outside data: %v", err)
+	}
+}
+
+func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
+	cfg := WorkspaceConfig{DataDir: t.TempDir(), AllowFileGitURLs: true}
+	root := t.TempDir()
+	repo := filepath.Join(root, "team", "repo.git")
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git := workspaceGit(cfg)
+	run := func(args ...string) {
+		_, err := git.Output(t.Context(), repo, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-b", "main")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first")
+	bare := t.TempDir()
+	if _, err := git.Output(t.Context(), "", "clone", "--bare", repo, filepath.Join(bare, "team", "repo.git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Output(t.Context(), filepath.Join(bare, "team", "repo.git"), "update-server-info"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "fixture-agent-token"
+	files := http.FileServer(http.Dir(bare))
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "x-access-token" || (p != token && p != "machine-fixture") {
+			w.Header().Set("WWW-Authenticate", `Basic realm="repo"`)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer host.Close()
+	// Do not invoke a real host credential helper in the unauthenticated case.
+	t.Setenv("HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[credential]\nhelper =\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_API_URL"} {
+		t.Setenv(key, "")
+	}
+	remote := host.URL + "/team/repo.git"
+	bundle := protocol.RunExecutionBundle{Project: &protocol.ProjectSnapshot{ID: uuid.New(), Resources: []protocol.ProjectResourceSnapshot{{Kind: "repository", URL: remote}}}}
+	bundle.Agent.EnvVars = map[string]string{"GITHUB_API_URL": host.URL}
+	var locks DirLocks
+	bundle.Run.IssueID = uuid.New()
+	_, _, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+	var failure *PreparationError
+	if !errors.As(err, &failure) || failure.FailureKind != "repository_auth_required" {
+		t.Errorf("missing credential guidance: %v", err)
+	}
+	bundle.Agent.EnvVars["GH_TOKEN"] = token
+	for pass := 0; pass < 3; pass++ {
+		if pass == 2 {
+			delete(bundle.Agent.EnvVars, "GH_TOKEN")
+			// The machine helper supplies a different credential from the agent.
+			helper := filepath.Join(os.Getenv("HOME"), "credential-fixture")
+			if err := os.WriteFile(helper, []byte("#!/bin/sh\n[ \"$1\" = get ] && printf 'username=x-access-token\npassword=%s\n' machine-fixture\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := git.Output(t.Context(), "", "config", "--global", "--add", "credential.helper", helper); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bundle.Run.IssueID = uuid.New()
+		path, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+		config, err := git.Output(t.Context(), path, "config", "--local", "--list")
+		if err != nil || strings.Contains(config, token) || strings.Contains(config, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))) || !strings.Contains(config, "remote.origin.url="+remote) {
+			t.Fatal("unexpected persisted repository configuration", err)
+		}
 	}
 }

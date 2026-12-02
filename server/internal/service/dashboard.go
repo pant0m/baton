@@ -136,7 +136,7 @@ func CategorizeRunFailure(failureKind, failureMessage string) string {
 	case runWorktreeUnsupported, runDockerSandboxUnsupported, runWorktreeNotGitRepo,
 		runWorktreeNoCommits, runWorktreeUntrackedLimit, runWorktreeReplayFailed,
 		runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused, runIncompatibleWorktree,
-		runInvalidPath, runMachineMismatch, runInvalidRepository, runInvalidRef:
+		runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runInvalidRef:
 		return "worktree_error"
 	}
 	lower := strings.ToLower(failureMessage)

@@ -72,6 +72,7 @@ export const collabMessages = {
   runFailedQuota: "运行失败：上游模型额度不足或账单受限",
   runFailedInvalidPath: "运行失败：项目本地目录不可用、路径已变更或超出了执行端允许访问范围（需位于执行端用户主目录或配置的浏览根目录下）。",
   runFailedMachineMismatch: "运行失败：项目绑定的本地目录属于另一台机器，无法在当前执行端运行。",
+  runFailedRepositoryAuth: "无法读取项目仓库。请核对仓库地址，并在智能体设置的环境变量中填写有读取权限的令牌。GitHub 使用 GITHUB_TOKEN 或 GH_TOKEN，GitLab 使用 GITLAB_TOKEN。",
   runFailedInvalidRepository: "运行失败：项目关联的 Git 仓库地址或分支引用不受允许。",
   runFailedIncompatibleWorktree: "运行失败：当前任务已有本地 worktree 且与所选仓库不匹配，请清理旧工作树或重新配置目录。",
   runFailedInvalidRef: "运行失败：项目指定的 Git 分支或提交引用不存在。",

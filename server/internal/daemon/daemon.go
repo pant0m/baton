@@ -1421,7 +1421,7 @@ type runExecutionOutcome struct {
 
 func safePreparationFailureCode(kind string) string {
 	switch kind {
-	case "invalid_path", "machine_mismatch", "invalid_repository", "incompatible_worktree", "invalid_ref",
+	case "invalid_path", "machine_mismatch", "invalid_repository", "repository_auth_required", "incompatible_worktree", "invalid_ref",
 		"worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
 		"worktree_branch_checked_out", "worktree_replay_failed", "worktree_unresolved_conflict", "worktree_delivery_refused":
 		return kind

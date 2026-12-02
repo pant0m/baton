@@ -21,11 +21,12 @@ import (
 )
 
 const (
-	runInvalidPath          = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
-	runMachineMismatch      = "run failed (local directory belongs to another machine)"
-	runInvalidRepository    = "run failed (repository URL or ref is not allowed)"
-	runIncompatibleWorktree = "run failed (existing issue worktree does not match the selected repository)"
-	runInvalidRef           = "run failed (repository ref does not identify a commit)"
+	runInvalidPath            = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
+	runMachineMismatch        = "run failed (local directory belongs to another machine)"
+	runRepositoryAuthRequired = "run failed (repository access requires a token)"
+	runInvalidRepository      = "run failed (repository URL or ref is not allowed)"
+	runIncompatibleWorktree   = "run failed (existing issue worktree does not match the selected repository)"
+	runInvalidRef             = "run failed (repository ref does not identify a commit)"
 
 	runHeartbeatExpired         = "run failed (runtime heartbeat expired)"
 	runGenerationReplaced       = "run failed (runtime generation replaced)"
@@ -54,6 +55,8 @@ func failureMessageForCode(code string) string {
 		return runInvalidPath
 	case "machine_mismatch":
 		return runMachineMismatch
+	case "repository_auth_required":
+		return runRepositoryAuthRequired
 	case "invalid_repository":
 		return runInvalidRepository
 	case "incompatible_worktree":
@@ -101,7 +104,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		return ""
 	}
 	switch stored {
-	case runInvalidPath, runMachineMismatch, runInvalidRepository, runIncompatibleWorktree, runInvalidRef,
+	case runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runIncompatibleWorktree, runInvalidRef,
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,

@@ -23,6 +23,7 @@ export function runFailureMessage(message: string) {
     case "run failed (upstream model quota or billing limit reached)": return t("runFailedQuota");
     case "run failed (local directory is outside the daemon browse root, unavailable, or changed)": return t("runFailedInvalidPath");
     case "run failed (local directory belongs to another machine)": return t("runFailedMachineMismatch");
+    case "run failed (repository access requires a token)": return t("runFailedRepositoryAuth");
     case "run failed (repository URL or ref is not allowed)": return t("runFailedInvalidRepository");
     case "run failed (existing issue worktree does not match the selected repository)": return t("runFailedIncompatibleWorktree");
     case "run failed (repository ref does not identify a commit)": return t("runFailedInvalidRef");

@@ -92,7 +92,7 @@ func prepareWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks,
 	path := filepath.Join(cfg.DataDir, "worktrees", bundle.Project.ID.String(), issueID)
 	mirror := filepath.Join(cfg.DataDir, "repos", fmt.Sprintf("%x.git", sha256.Sum256([]byte(repo.URL))))
 	work, release, err := withStrategy("repo_worktree")(lockWorkspace(ctx, locks, path, mirror, func() error {
-		return prepareWorktree(ctx, cfg, path, mirror, *repo)
+		return prepareWorktree(ctx, cfg, path, mirror, *repo, bundle)
 	}))
 	if err == nil && work != nil {
 		work.resource = repo
@@ -491,7 +491,7 @@ func validGitRef(ref string) bool {
 	return true
 }
 
-func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror string, repo protocol.ProjectResourceSnapshot) error {
+func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror string, repo protocol.ProjectResourceSnapshot, bundle *protocol.RunExecutionBundle) error {
 	runGit := func(args ...string) (string, error) { return workspaceGit(cfg).Output(ctx, "", args...) }
 
 	ref := repo.GitRef
@@ -504,6 +504,17 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	info := parseRemoteRepoInfo(repo.URL, bundle)
+	remoteGit := workspaceGit(cfg).withRemoteAuth(repo.URL, info).Env("LC_ALL=C")
+	remoteError := func(err error) error {
+		message := strings.ToLower(err.Error())
+		if info.Provider != "" && (strings.HasPrefix(repo.URL, "https://") || strings.HasPrefix(repo.URL, "http://")) &&
+			(strings.Contains(message, "authentication failed") || strings.Contains(message, "terminal prompts disabled") ||
+				strings.Contains(message, "returned error: 401") || strings.Contains(message, "returned error: 403") || strings.Contains(message, "repository not found")) {
+			return &PreparationError{"repository_auth_required", "repository access requires a token with read permission in the agent environment"}
+		}
+		return err
+	}
 	if _, err := os.Stat(mirror); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(mirror), 0700); err != nil {
 			return err
@@ -513,16 +524,16 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 			return err
 		}
 		defer os.RemoveAll(temp)
-		if _, err := workspaceGit(cfg).Output(ctx, "", "clone", "--mirror", "--", repo.URL, temp); err != nil {
-			return err
+		if _, err := remoteGit.Output(ctx, "", "clone", "--mirror", "--", repo.URL, temp); err != nil {
+			return remoteError(err)
 		}
 		if err := os.Rename(temp, mirror); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
-	} else if _, err := workspaceGit(cfg).Output(ctx, "", "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
-		return err
+	} else if _, err := remoteGit.Output(ctx, "", "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
+		return remoteError(err)
 	}
 	return addWorktree(runGit, path, mirror, ref)
 }

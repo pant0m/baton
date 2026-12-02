@@ -245,14 +245,15 @@ func TestAgentGuardrailFieldsAndPublicFailureCodes(t *testing.T) {
 
 	// Verify failure codes are preserved in stored and public messages.
 	for code, wantMsg := range map[string]string{
-		"invalid_path":          "run failed (local directory is outside the daemon browse root, unavailable, or changed)",
-		"machine_mismatch":      "run failed (local directory belongs to another machine)",
-		"invalid_repository":    "run failed (repository URL or ref is not allowed)",
-		"incompatible_worktree": "run failed (existing issue worktree does not match the selected repository)",
-		"invalid_ref":           "run failed (repository ref does not identify a commit)",
-		"run_budget_exceeded":   "run failed (single-run budget exceeded)",
-		"run_doom_loop":         "run failed (doom-loop detected: repeated tool calls)",
-		"ship_secret_detected":  "run failed (potential secret detected in diff; push blocked)",
+		"invalid_path":             "run failed (local directory is outside the daemon browse root, unavailable, or changed)",
+		"machine_mismatch":         "run failed (local directory belongs to another machine)",
+		"repository_auth_required": "run failed (repository access requires a token)",
+		"invalid_repository":       "run failed (repository URL or ref is not allowed)",
+		"incompatible_worktree":    "run failed (existing issue worktree does not match the selected repository)",
+		"invalid_ref":              "run failed (repository ref does not identify a commit)",
+		"run_budget_exceeded":      "run failed (single-run budget exceeded)",
+		"run_doom_loop":            "run failed (doom-loop detected: repeated tool calls)",
+		"ship_secret_detected":     "run failed (potential secret detected in diff; push blocked)",
 	} {
 		iss := f.createRunIssue(t, "in_progress")
 		rID := f.seedRun(t, iss.ID)

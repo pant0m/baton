@@ -3,13 +3,17 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
+
+	"baton/server/pkg/agent"
 )
 
 const maxGitDiagnosticBytes = 2048
@@ -25,6 +29,7 @@ type gitRunner struct {
 	allowFileURLs bool
 	timeout       time.Duration
 	env           []string
+	redactor      *agent.Redactor
 }
 
 // workspaceGit prepares and fetches repositories; the caller's context bounds
@@ -47,6 +52,28 @@ func localGit(cfg WorkspaceConfig) gitRunner {
 func (g gitRunner) Env(env ...string) gitRunner {
 	g.env = append(append([]string(nil), g.env...), env...)
 	return g
+}
+
+// Scope the header to the repository and the lifetime of this git process.
+func (g gitRunner) withRemoteAuth(remote string, info remoteRepoInfo) gitRunner {
+	u, err := url.Parse(remote)
+	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || info.Token == "" {
+		return g
+	}
+	user := "x-access-token"
+	if info.Provider == "gitlab" {
+		user = "oauth2"
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
+	g.redactor = agent.NewRedactor(info.Token, basic)
+	return g.Env("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+remote+".extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
+}
+
+func (g gitRunner) redact(s string) string {
+	if g.redactor != nil {
+		return g.redactor.RedactString(s)
+	}
+	return s
 }
 
 // scrubGitEnv returns the allowlisted host environment with Git's
@@ -93,7 +120,7 @@ func (g gitRunner) Raw(ctx context.Context, dir string, args ...string) ([]byte,
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if diagnostic := redactGitDiagnostic(stderr.String()); diagnostic != "" {
+		if diagnostic := redactGitDiagnostic(g.redact(stderr.String())); diagnostic != "" {
 			return out, fmt.Errorf("git command failed: %w: %s", err, diagnostic)
 		}
 		return out, fmt.Errorf("git command failed: %w", err)
@@ -113,7 +140,7 @@ func (g gitRunner) Combined(ctx context.Context, dir string, args ...string) (st
 	ctx, cancel := g.context(ctx)
 	defer cancel()
 	out, err := g.command(ctx, dir, args).CombinedOutput()
-	return string(out), err
+	return g.redact(string(out)), err
 }
 
 var (

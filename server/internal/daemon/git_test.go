@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/base64"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"baton/server/pkg/protocol"
 )
 
 func TestGitRunnerHardening(t *testing.T) {
@@ -124,5 +127,27 @@ func TestCombinedGitOutputIsRedactedInErrors(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no redacted Combined output found; update this test")
+	}
+}
+
+func TestRemoteGitCredentialsAreScopedAndRedacted(t *testing.T) {
+	const token = "example-agent-token"
+	var bundle protocol.RunExecutionBundle
+	bundle.Agent.EnvVars = map[string]string{"GITLAB_API_URL": "https://code.example.test/api/v4", "GITLAB_TOKEN": token}
+	remote := "https://code.example.test/team/repo.git"
+	info := parseRemoteRepoInfo(remote, &bundle)
+	runner := gitRunner{}.withRemoteAuth(remote, info)
+	basic := base64.StdEncoding.EncodeToString([]byte("oauth2:" + token))
+	if !strings.Contains(strings.Join(runner.env, "\n"), "Authorization: Basic "+basic) {
+		t.Fatal("missing GitLab authorization")
+	}
+	diagnostic := runner.redact("remote: " + basic + " " + token)
+	if strings.Contains(diagnostic, token) || strings.Contains(diagnostic, basic) {
+		t.Fatal("credential escaped redaction")
+	}
+	for _, url := range []string{"https://gitlab.example.invalid/team/repo.git", "https://code.example.test:9000/team/repo.git", "http://code.example.test/team/repo.git", "ssh://git@code.example.test/team/repo.git"} {
+		if git := (gitRunner{}).withRemoteAuth(url, parseRemoteRepoInfo(url, &bundle)); len(git.env) != 0 {
+			t.Errorf("unexpected HTTP credentials for %s", url)
+		}
 	}
 }
