@@ -13,12 +13,7 @@ import (
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
-	"baton/server/pkg/protocol"
 )
-
-type joinedChildrenTriggerContext struct {
-	JoinedChildren []protocol.JoinedChildSnapshot `json:"joined_children"`
-}
 
 func (s *RunService) checkJoinedParentWakeup(ctx context.Context, wsID uuid.UUID, actor Actor, child Issue) {
 	if s == nil || !child.ParentID.Valid {
@@ -125,29 +120,11 @@ func (s *RunService) enqueueJoinedParentWakeup(ctx context.Context, wsID, parent
 			return fmt.Errorf("lock unfinished parent runs: %w", err)
 		}
 		for _, r := range unfinished {
-			if r.TriggerKind == "children_completed" {
+			if isJoinedRun(r.TriggerKind, r.TriggerContext) {
 				return nil
 			}
 		}
 
-		workspace, err := issueWorkspace(ctx, q, wsID)
-		if err != nil {
-			return err
-		}
-		snapshots := make([]protocol.JoinedChildSnapshot, 0, len(children))
-		for _, c := range children {
-			snapshots = append(snapshots, protocol.JoinedChildSnapshot{
-				ID:         c.ID,
-				Identifier: FormatIssueIdentifier(workspace.IssuePrefix, c.Number),
-				Title:      c.Title,
-				StatusKey:  c.StatusKey,
-				Category:   c.Category,
-			})
-		}
-		payload, err := json.Marshal(joinedChildrenTriggerContext{JoinedChildren: snapshots})
-		if err != nil {
-			return fmt.Errorf("encode joined children context: %w", err)
-		}
 		if actor.ID == uuid.Nil {
 			actor = Actor{Type: parent.CreatorType, ID: parent.CreatorID}
 		}
@@ -158,7 +135,7 @@ func (s *RunService) enqueueJoinedParentWakeup(ctx context.Context, wsID, parent
 			SquadID:         squadID,
 			RuntimeID:       agent.RuntimeID,
 			TriggerKind:     "children_completed",
-			TriggerContext:  payload,
+			TriggerContext:  []byte(`{"joined_children":[]}`),
 			TriggeredByType: actor.Type,
 			TriggeredByID:   actor.ID,
 			RunMode:         "rpc",
@@ -182,4 +159,17 @@ func (s *RunService) logParentWakeupError(ctx context.Context, wsID, parentID uu
 		logger = slog.Default()
 	}
 	logger.WarnContext(ctx, "check joined parent wakeup", "workspace_id", wsID, "parent_id", parentID, "error", err)
+}
+
+func isJoinedRun(kind string, payload []byte) bool {
+	if kind == "children_completed" {
+		return true
+	}
+	if kind != "retry" && kind != "failover" {
+		return false
+	}
+	var ctx struct {
+		JoinedChildren json.RawMessage `json:"joined_children"`
+	}
+	return json.Unmarshal(payload, &ctx) == nil && ctx.JoinedChildren != nil
 }

@@ -377,7 +377,7 @@ func TestJoinedParentWakeup(t *testing.T) {
 		t.Fatalf("bundle.JoinedChildren = %+v, want 2 children", bundle.JoinedChildren)
 	}
 	if bundle.JoinedChildren[0].ID != child1.ID || bundle.JoinedChildren[0].Category != "done" ||
-		bundle.JoinedChildren[1].ID != child2.ID || bundle.JoinedChildren[1].Category != "done" {
+		bundle.JoinedChildren[1].ID != child2.ID || bundle.JoinedChildren[1].Category != "closed" {
 		t.Fatalf("unexpected JoinedChildren = %+v", bundle.JoinedChildren)
 	}
 

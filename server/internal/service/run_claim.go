@@ -36,7 +36,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), JoinCutoff: s.now().Add(-2 * time.Minute), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
+	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), OnlineSince: s.now().Add(-runtimeOnlineWindow), JoinCutoff: s.now().Add(-2 * time.Minute), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
 	if err != nil {
 		return nil, fmt.Errorf("list run claim candidates: %w", err)
 	}
@@ -227,6 +227,9 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		WorkspaceID: wsID, ID: run.ID, RuntimeID: runtimeID,
 		Generation: req.Generation, ClaimedAt: pgconv.Timestamptz(now()),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Run{}, errSkipRunCandidate
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "runs_active_issue_session_unique" || pgErr.ConstraintName == "runs_active_chat_unique") {
 		return db.Run{}, errSkipRunCandidate
@@ -827,10 +830,14 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 			out.ChildFailure = &failure
 		}
 	}
-	if run.TriggerKind == "children_completed" && len(run.TriggerContext) > 0 {
-		var joined joinedChildrenTriggerContext
-		if err := json.Unmarshal(run.TriggerContext, &joined); err != nil {
-			return nil, fmt.Errorf("decode joined children trigger context: %w", err)
+	if isJoinedRun(run.TriggerKind, run.TriggerContext) {
+		children, err := q.ListIssueChildrenWithStatusCategory(ctx, db.ListIssueChildrenWithStatusCategoryParams{WorkspaceID: ws, ParentID: run.IssueID})
+		if err != nil {
+			return nil, err
+		}
+		workspace, err := issueWorkspace(ctx, q, ws)
+		if err != nil {
+			return nil, err
 		}
 		pending, err := q.ListOutstandingChildRuns(ctx, db.ListOutstandingChildRunsParams{WorkspaceID: ws, ParentID: run.IssueID})
 		if err != nil {
@@ -840,10 +847,16 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		for _, r := range pending {
 			byChild[r.ChildID] = append(byChild[r.ChildID], r.ID)
 		}
-		out.JoinedChildren = joined.JoinedChildren
-		for i := range out.JoinedChildren {
-			child := &out.JoinedChildren[i]
-			child.OutstandingRuns = byChild[child.ID]
+		hasDone := false
+		for _, c := range children {
+			if c.Category != "closed" && c.Category != "done" {
+				break
+			}
+			hasDone = hasDone || c.Category == "done"
+			out.JoinedChildren = append(out.JoinedChildren, protocol.JoinedChildSnapshot{ID: c.ID, Identifier: FormatIssueIdentifier(workspace.IssuePrefix, c.Number), Title: c.Title, StatusKey: c.StatusKey, Category: c.Category, OutstandingRuns: byChild[c.ID]})
+		}
+		if !hasDone || len(out.JoinedChildren) != len(children) {
+			out.JoinedChildren = nil
 		}
 	}
 	if run.TriggerKind == "checkpoint_continue" {

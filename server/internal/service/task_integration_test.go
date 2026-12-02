@@ -316,3 +316,38 @@ func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
 		t.Fatal("outstanding run missing from synthesis")
 	}
 }
+
+func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	leader := f.createBoundAgent(t, "leader")
+
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, child.Identifier, service.IssueInput{StatusKey: new("done")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE runs SET trigger_kind='retry' WHERE workspace_id=$1 AND issue_id=$2", f.ws, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, child.Identifier, service.IssueInput{StatusKey: new("backlog")}); err != nil {
+		t.Fatal(err)
+	}
+	req := protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}
+	if b, err := f.runs.Claim(ctx, f.ws, f.owner, req); b != nil || err != nil {
+		t.Fatalf("reopened child allowed synthesis retry: claimed=%v err=%v", b != nil, err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, child.Identifier, service.IssueInput{StatusKey: new("done"), Title: new("Updated child")}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimByRunID(t, uuid.Nil)
+	if b.Run.TriggerKind != "retry" || len(b.JoinedChildren) != 1 || b.JoinedChildren[0].Title != "Updated child" {
+		t.Fatal("stale joined snapshot", b.JoinedChildren)
+	}
+}

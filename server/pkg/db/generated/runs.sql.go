@@ -138,6 +138,37 @@ UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
         ELSE 0
     END
 WHERE runs.workspace_id = $1 AND runs.id = $2
+        AND (NOT (runs.trigger_kind = 'children_completed' OR
+            (runs.trigger_kind IN ('retry', 'failover') AND runs.trigger_context ? 'joined_children'))
+            OR (EXISTS (
+                SELECT 1 FROM issues parent
+                JOIN issue_statuses st ON st.workspace_id = parent.workspace_id AND st.key = parent.status_key
+                WHERE parent.workspace_id = runs.workspace_id AND parent.id = runs.issue_id
+                    AND st.category NOT IN ('done', 'closed') AND (
+                        (parent.assignee_type = 'agent' AND parent.assignee_id = runs.agent_id) OR
+                        (parent.assignee_type = 'squad' AND parent.assignee_id = runs.squad_id AND EXISTS (
+                            SELECT 1 FROM squads squad WHERE squad.workspace_id = parent.workspace_id
+                                AND squad.id = parent.assignee_id AND squad.leader_agent_id = runs.agent_id
+                                AND squad.archived_at IS NULL
+                        ))
+                    )
+            ) AND EXISTS (
+                SELECT 1 FROM issues c JOIN issue_statuses st ON st.workspace_id = c.workspace_id AND st.key = c.status_key
+                WHERE c.workspace_id = runs.workspace_id AND c.parent_id = runs.issue_id
+                HAVING bool_and(st.category IN ('done', 'closed')) AND bool_or(st.category = 'done')
+            ) AND NOT EXISTS (
+                SELECT 1 FROM issues child JOIN runs pending
+                    ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
+                WHERE child.workspace_id = runs.workspace_id AND child.parent_id = runs.issue_id
+                    AND (pending.status IN ('claimed', 'running') OR (pending.status = 'queued' AND (
+                        runs.created_at > ($5::timestamptz - interval '2 minutes') OR EXISTS (
+                            SELECT 1 FROM agents worker JOIN runtimes rt ON rt.workspace_id = worker.workspace_id
+                                AND rt.id = CASE WHEN pending.route_index > 0 THEN pending.runtime_id ELSE worker.runtime_id END
+                            WHERE worker.workspace_id = child.workspace_id AND worker.id = pending.agent_id
+                                AND worker.archived_at IS NULL AND rt.last_heartbeat_at >= ($5::timestamptz - interval '1 minute')
+                        )
+                    )))
+            )))
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop
 `
 
@@ -1192,13 +1223,37 @@ WITH eligible AS NOT MATERIALIZED (
             SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
                 AND prior.id = r.retry_of_run_id AND prior.failure_message = $4::text
         ))
-        AND (r.trigger_kind <> 'children_completed' OR NOT EXISTS (
-            SELECT 1 FROM issues child JOIN runs pending
-                ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
-            WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
-                AND (pending.status IN ('claimed', 'running') OR
-                    (pending.status = 'queued' AND r.created_at > $5::timestamptz))
-        ))
+        AND (NOT (r.trigger_kind = 'children_completed' OR
+            (r.trigger_kind IN ('retry', 'failover') AND r.trigger_context ? 'joined_children'))
+            OR (EXISTS (
+                SELECT 1 FROM issues parent
+                JOIN issue_statuses st ON st.workspace_id = parent.workspace_id AND st.key = parent.status_key
+                WHERE parent.workspace_id = r.workspace_id AND parent.id = r.issue_id
+                    AND st.category NOT IN ('done', 'closed') AND (
+                        (parent.assignee_type = 'agent' AND parent.assignee_id = r.agent_id) OR
+                        (parent.assignee_type = 'squad' AND parent.assignee_id = r.squad_id AND EXISTS (
+                            SELECT 1 FROM squads squad WHERE squad.workspace_id = parent.workspace_id
+                                AND squad.id = parent.assignee_id AND squad.leader_agent_id = r.agent_id
+                                AND squad.archived_at IS NULL
+                        ))
+                    )
+            ) AND EXISTS (
+                SELECT 1 FROM issues c JOIN issue_statuses st ON st.workspace_id = c.workspace_id AND st.key = c.status_key
+                WHERE c.workspace_id = r.workspace_id AND c.parent_id = r.issue_id
+                HAVING bool_and(st.category IN ('done', 'closed')) AND bool_or(st.category = 'done')
+            ) AND NOT EXISTS (
+                SELECT 1 FROM issues child JOIN runs pending
+                    ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
+                WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
+                    AND (pending.status IN ('claimed', 'running') OR (pending.status = 'queued' AND (
+                        r.created_at > $5::timestamptz OR EXISTS (
+                            SELECT 1 FROM agents worker JOIN runtimes rt ON rt.workspace_id = worker.workspace_id
+                                AND rt.id = CASE WHEN pending.route_index > 0 THEN pending.runtime_id ELSE worker.runtime_id END
+                            WHERE worker.workspace_id = child.workspace_id AND worker.id = pending.agent_id
+                                AND worker.archived_at IS NULL AND rt.last_heartbeat_at >= $6::timestamptz
+                        )
+                    )))
+            )))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
         AND (SELECT count(*) FROM runs active WHERE active.workspace_id = r.workspace_id
@@ -1242,6 +1297,7 @@ type ListClaimCandidatesParams struct {
 	RetryCutoff      time.Time   `json:"retry_cutoff"`
 	RateLimitMessage string      `json:"rate_limit_message"`
 	JoinCutoff       time.Time   `json:"join_cutoff"`
+	OnlineSince      time.Time   `json:"online_since"`
 }
 
 type ListClaimCandidatesRow struct {
@@ -1256,6 +1312,7 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 		arg.RetryCutoff,
 		arg.RateLimitMessage,
 		arg.JoinCutoff,
+		arg.OnlineSince,
 	)
 	if err != nil {
 		return nil, err
