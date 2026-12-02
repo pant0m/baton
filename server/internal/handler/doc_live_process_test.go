@@ -1,0 +1,59 @@
+package handler_test
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func collabPort(t *testing.T) string {
+	l, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	return fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
+}
+
+// This opt-in suite launches the same two entry points as the release, with
+// credentials issued by the standard run fixture and its private database.
+func TestLiveDocumentProcesses(t *testing.T) {
+	binary := os.Getenv("BATON_COLLAB_TEST_SERVER")
+	if binary == "" {
+		t.Skip("set BATON_COLLAB_TEST_SERVER to the built server binary for headless integration")
+	}
+	f := newRunAuthFixture(t)
+	other, otherID := f.member(t, f.ws, "live-contributor@example.test", "member")
+	second := createAccessToken(t, other.server, other.client, other.csrf, tokenPayload).Token
+	oversized := fieldID(t, collaborationFields(t, f.projectFixture, "POST", "/api/docs", `{"title":"Legacy large"}`, 201)["id"])
+	if _, e := f.server.Pool.Exec(t.Context(), "UPDATE docs SET content=$1 WHERE workspace_id=$2 AND id=$3", strings.Repeat("x", (2<<20)+1), f.ws, oversized); e != nil {
+		t.Fatal(e)
+	}
+	uri, e := url.Parse(os.Getenv("BATON_TEST_DATABASE_URL"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	uri.Path = "/" + f.server.Pool.Config().ConnConfig.Database
+	public, internal, collab := collabPort(t), collabPort(t), collabPort(t)
+	shared := []string{"BATON_COLLAB_SECRET=test-only-secret", "BATON_COLLAB_URL=http://127.0.0.1:" + collab, "BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:" + internal, "BATON_COLLAB_INTERNAL_ADDR=127.0.0.1:" + internal, "BATON_COLLAB_PORT=" + collab, "BATON_COLLAB_STATE_DIR=" + t.TempDir()}
+	goServer := exec.Command(binary)
+	goServer.Env = append(append(os.Environ(), shared...), "BATON_DATABASE_URL="+uri.String(), "BATON_JWT_SECRET=0123456789abcdef0123456789abcdef", "BATON_HOST=127.0.0.1", "BATON_PORT="+public, "BATON_STORAGE_DIR="+t.TempDir())
+	goServer.Stderr = os.Stderr
+	if e := goServer.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() { goServer.Process.Kill(); goServer.Wait() }()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "integration/live.test.ts", "--reporter=verbose")
+	cmd.Dir = filepath.Join("..", "..", "..", "apps", "collab")
+	cmd.Env = append(append(os.Environ(), shared...), "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
+	output, err := cmd.CombinedOutput()
+	t.Logf("%s", output)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
