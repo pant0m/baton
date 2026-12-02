@@ -233,3 +233,15 @@ it("keeps appended paragraphs outside EOF fences", () => {
       expect(reopened.lastChild!.textContent).toBe("My paragraph");
     }
 });
+
+it("closes an open HTML comment only when a new seam follows", () => {
+  const source = "<!-- pending",
+    original = decode(source);
+  expect(encode(original)).toBe(source);
+  const added = schema.node("paragraph", null, schema.text("After"));
+  const saved = encode(
+    schema.node("doc", null, [...original.content.content, added]),
+  );
+  expect(saved).toBe("<!-- pending\n-->\n\nAfter");
+  expect(decode(saved).childCount).toBe(2);
+});

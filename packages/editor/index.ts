@@ -607,6 +607,12 @@ export function encodeParts(doc: PMNode): string[] {
       return spans.length === 2 && spans[0] === x;
     };
     if (separated(a, b)) continue;
+    if (
+      left.type.name === "rawBlock" &&
+      /^\s*<!--/.test(a) &&
+      !a.includes("-->")
+    )
+      a += (a.endsWith("\n") ? "" : "\n") + "-->";
     if (left.type.name === "codeBlock") {
       const fence = a.match(/^(?:[ \t]*\r?\n)* {0,3}(`{3,}|~{3,})/)?.[1];
       if (
