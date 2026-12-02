@@ -170,3 +170,43 @@ func TestDocHistoryRunSources(t *testing.T) {
 		}
 	}
 }
+
+func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	now := statusNow
+	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return now })
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Window"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, delta := range []time.Duration{0, 20 * time.Minute, 30 * time.Minute, 31 * time.Minute, 32 * time.Minute, 33 * time.Minute, 24 * time.Hour, 24*time.Hour + time.Second} {
+		now = statusNow.Add(delta)
+		var summary *string
+		if i == 4 {
+			summary = new("Label")
+		}
+		d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new(now.String()), Summary: summary})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+		want := []int32{2, 2, 2, 5, 6, 7, 8, 8}[i]
+		if err != nil || rev.GroupRevision != want {
+			t.Fatalf("revision %d group %d want %d: %v", d.Revision, rev.GroupRevision, want, err)
+		}
+		if i == 6 {
+			if _, err := docs.Revision(ctx, f.ws, d.ID, 2); err != nil {
+				t.Fatal("24 hour base missing", err)
+			}
+		}
+	}
+	if _, err := docs.Revision(ctx, f.ws, d.ID, 2); !errors.Is(err, service.ErrDocNotFound) {
+		t.Fatal("expired intermediate", err)
+	}
+	for _, n := range []int32{4, 5, 6, 7, 9} {
+		if _, err := docs.Revision(ctx, f.ws, d.ID, n); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+}
