@@ -48,6 +48,10 @@ func validatedReviewText(text, field string, required bool) (string, error) {
 
 func reviewActivity(ctx context.Context, q *db.Queries, actor Actor, round db.IssueReview, action string, now time.Time, readyPRs ...int32) error {
 	details := map[string]any{"review_id": round.ID, "round_no": round.RoundNo, "reviewer_id": round.ReviewerID, "reason": round.DecisionReason}
+	if action == "returned" {
+		details["structured_reason"] = true
+		details["reason"] = strings.TrimPrefix(round.DecisionReason, structuredReturnPrefix)
+	}
 	if len(readyPRs) > 0 {
 		details["ready_prs"] = readyPRs
 	}
@@ -144,7 +148,7 @@ func (s *IssueService) ReviewHistory(ctx context.Context, ws uuid.UUID, ref stri
 	}
 	var ids []uuid.UUID
 	for _, r := range rounds {
-		if r.State == "returned" && (!lean || legacyReviewStart.MatchString(r.DecisionReason)) {
+		if r.State == "returned" && (!lean || !strings.HasPrefix(r.DecisionReason, structuredReturnPrefix) && legacyReviewStart.MatchString(r.DecisionReason)) {
 			ids = append(ids, r.ID)
 		}
 	}
@@ -377,6 +381,7 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 		if reason == "" && len(comments) == 0 {
 			return r, ErrValidation{Field: "reason", Message: "expected text of up to 8000 characters"}
 		}
+		reason = structuredReturnPrefix + reason
 	}
 	frozenDeliverables := []byte("[]")
 	if decision.State == "approved" {

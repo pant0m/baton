@@ -176,6 +176,9 @@ func (s *IssueService) Activities(ctx context.Context, wsID uuid.UUID, ref strin
 			if err := json.Unmarshal(row.Details, &details); err != nil {
 				return err
 			}
+			if string(details["structured_reason"]) == "true" {
+				continue
+			}
 			var reason string
 			if err := json.Unmarshal(details["reason"], &reason); err != nil || !legacyReviewStart.MatchString(reason) {
 				continue

@@ -332,27 +332,77 @@ const legacyReviewHeading = "### Inline Code Review Comments\n"
 
 var legacyReviewStart = regexp.MustCompile("(?:^|\\n\\n)### Inline Code Review Comments\\n- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")
 
+// Stored human reasons were always trimmed. A leading newline makes the
+// structured format distinguishable even when the author quotes this marker.
+const structuredReturnPrefix = "\n<!-- baton:structured-return -->\n"
+
+var legacyEntryStart = regexp.MustCompile("(?m)^- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")
+
 func normalizeReviewReason(reason string, comments []db.ReviewLineComment) string {
-	match := legacyReviewStart.FindStringIndex(reason)
-	if match == nil {
+	if authored, ok := strings.CutPrefix(reason, structuredReturnPrefix); ok {
+		return authored
+	}
+	if len(comments) == 0 {
 		return reason
 	}
-	prefix := strings.TrimRight(reason[:match[0]], "\n")
-	block := strings.TrimPrefix(strings.TrimLeft(reason[match[0]:], "\n"), legacyReviewHeading)
-	if section := formatReviewLineCommentsMarkdown(comments); section == legacyReviewHeading+block {
-		return prefix
+	matches := legacyReviewStart.FindAllStringIndex(reason, -1)
+	if len(matches) == 0 {
+		return reason
 	}
-	// Deleted anchors survive only in the old text. Remove only complete entries
-	// for which a structured copy still exists.
-	block = "\n" + block + "\n"
-	for _, comment := range comments {
-		entry := strings.TrimPrefix(formatReviewLineCommentsMarkdown([]db.ReviewLineComment{comment}), legacyReviewHeading)
-		block = strings.Replace(block, "\n"+entry+"\n", "\n", 1)
+	match := matches[len(matches)-1]
+	headingStart := match[0] + strings.Index(reason[match[0]:match[1]], legacyReviewHeading)
+	section := reason[headingStart:]
+	if formatLegacyReviewLineComments(comments) == section {
+		return reason[:match[0]]
 	}
-	return strings.TrimSpace(prefix + "\n\n" + strings.TrimSpace(block))
+	entries := section[len(legacyReviewHeading):]
+	starts := legacyEntryStart.FindAllStringIndex(entries, -1)
+	copies := make(map[string]int, len(comments))
+	for _, c := range comments {
+		entry := strings.TrimPrefix(formatReviewLineCommentsMarkdown([]db.ReviewLineComment{c}), legacyReviewHeading)
+		copies[entry]++
+	}
+	var remaining []string
+	for i, start := range starts {
+		end := len(entries)
+		if i+1 < len(starts) {
+			end = starts[i+1][0] - 1
+		}
+		entry := entries[start[0]:end]
+		if copies[entry] > 0 {
+			copies[entry]--
+			continue
+		}
+		if i == len(starts)-1 && len(section) >= legacyReviewSectionLimit-utf8.UTFMax+1 && len(section) <= legacyReviewSectionLimit {
+			matches := 0
+			for full, count := range copies {
+				if count == 0 || !strings.HasPrefix(full, entry) {
+					continue
+				}
+				clipped, cut := truncateUTF8Bytes(section[:len(section)-len(entry)]+full, legacyReviewSectionLimit)
+				if cut && clipped == section {
+					matches += count
+				}
+			}
+			if matches == 1 {
+				continue
+			}
+		}
+		remaining = append(remaining, entry)
+	}
+	if len(remaining) == len(starts) {
+		return reason
+	}
+	if len(remaining) == 0 {
+		return reason[:match[0]]
+	}
+	return reason[:headingStart] + legacyReviewHeading + strings.Join(remaining, "\n")
 }
 
 func readReviewReason(ctx context.Context, q *db.Queries, ws, id uuid.UUID, reason string) (string, error) {
+	if authored, ok := strings.CutPrefix(reason, structuredReturnPrefix); ok {
+		return authored, nil
+	}
 	if !legacyReviewStart.MatchString(reason) {
 		return reason, nil
 	}
@@ -448,9 +498,12 @@ func formatReviewLineCommentsMarkdown(comments []db.ReviewLineComment) string {
 			fmt.Fprintf(&b, "  > `%s`\n", strings.ReplaceAll(snippet, "\n", " "))
 		}
 	}
-	out := strings.TrimSpace(b.String())
-	if len(out) > 24<<10 {
-		out, _ = truncateUTF8Bytes(out, 24<<10)
-	}
-	return out
+	return strings.TrimSpace(b.String())
+}
+
+const legacyReviewSectionLimit = 24 << 10
+
+func formatLegacyReviewLineComments(comments []db.ReviewLineComment) string {
+	section, _ := truncateUTF8Bytes(formatReviewLineCommentsMarkdown(comments), legacyReviewSectionLimit)
+	return section
 }

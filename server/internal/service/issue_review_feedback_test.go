@@ -24,3 +24,35 @@ func TestLegacyReturnRetainsDeletedLineComments(t *testing.T) {
 		t.Fatalf("changed authored text: %q", got)
 	}
 }
+
+func TestAuthoredMarkdownRoundTrip(t *testing.T) {
+	authored := "### Inline Code Review Comments\n- `[file.go:L3]` (new): This heading is part of my rationale."
+	copy := db.ReviewLineComment{FilePath: "file.go", LineSide: "new", LineNumber: 3, Body: "This heading is part of my rationale."}
+	if got := normalizeReviewReason(structuredReturnPrefix+authored, []db.ReviewLineComment{copy}); got != authored {
+		t.Errorf("structured reason changed to %q", got)
+	}
+	if got := normalizeReviewReason(authored, nil); got != authored {
+		t.Errorf("reason changed to %q", got)
+	}
+}
+func TestTruncatedLegacyTail(t *testing.T) {
+	var all []db.ReviewLineComment
+	for i := range 12 {
+		body := strings.Repeat("x", 2100)
+		if i == 11 {
+			body = "unique marker for tail comment " + body + strings.Repeat("y", 2000) + "end of tail"
+		}
+		all = append(all, db.ReviewLineComment{FilePath: "file.go", LineSide: "new", LineNumber: int32(i + 1), Body: body})
+	}
+	old := formatLegacyReviewLineComments(all)
+	if !strings.Contains(old, "unique marker for tail comment") || len(old) != 24<<10 {
+		t.Fatalf("wrong fixture, length=%d", len(old))
+	}
+	got := composeReviewFeedback(old, all[1:])
+	if !strings.Contains(got, "end of tail") {
+		t.Error("missing the full surviving tail")
+	}
+	if n := strings.Count(got, "unique marker for tail comment"); n != 1 {
+		t.Errorf("truncated surviving comment appears %d times", n)
+	}
+}

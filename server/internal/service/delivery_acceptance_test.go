@@ -143,7 +143,7 @@ func testDeliveryReturn(t *testing.T, early, reuse bool, retry func(*runFixture,
 		if _, err := f.pool.Exec(ctx, "UPDATE issue_reviews SET decision_reason=$1 WHERE id=$2", legacy, rounds[0].ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.pool.Exec(ctx, "UPDATE issue_activities SET details=jsonb_set(details,'{reason}',to_jsonb($1::text)) WHERE issue_id=$2 AND action='review_returned'", legacy, issue.ID); err != nil {
+		if _, err := f.pool.Exec(ctx, "UPDATE issue_activities SET details=jsonb_set(details-'structured_reason','{reason}',to_jsonb($1::text)) WHERE issue_id=$2 AND action='review_returned'", legacy, issue.ID); err != nil {
 			t.Fatal(err)
 		}
 		activities, _, err := f.issues.Activities(ctx, f.ws, issue.Identifier)
