@@ -16,6 +16,7 @@ LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_
     WHERE workspace_id = r.workspace_id AND run_id = r.source_run_id AND (r.automatic OR NOT cumulative)
     ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
+JOIN member_visible_issues v ON v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = r.reviewer_id
 JOIN workspaces w ON w.id = r.workspace_id
 WHERE r.workspace_id = @workspace_id AND r.reviewer_id = @reviewer_id AND r.state = 'pending'
 ORDER BY r.submitted_at, r.id;
@@ -88,8 +89,8 @@ WITH replacements AS (
            COALESCE(o.user_id, c.user_id, (SELECT m.user_id FROM members m
                WHERE m.workspace_id = @workspace_id AND m.role = 'owner' ORDER BY m.created_at, m.user_id LIMIT 1)) AS replacement
     FROM issue_reviews r JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
-    LEFT JOIN members o ON o.workspace_id = i.workspace_id AND o.user_id = i.owner_id
-    LEFT JOIN members c ON c.workspace_id = i.workspace_id AND i.creator_type = 'member' AND c.user_id = i.creator_id
+    LEFT JOIN member_visible_issues o ON o.workspace_id = i.workspace_id AND o.issue_id = i.id AND o.user_id = i.owner_id
+    LEFT JOIN member_visible_issues c ON c.workspace_id = i.workspace_id AND c.issue_id = i.id AND i.creator_type = 'member' AND c.user_id = i.creator_id
     WHERE r.workspace_id = @workspace_id AND r.automatic AND r.state = 'pending' AND r.reviewer_id = @departed
 ), reassigned AS (
     UPDATE issue_reviews r SET reviewer_id = x.replacement, processing_id = NULL, processing_until = NULL
@@ -102,3 +103,7 @@ FROM reassigned r WHERE i.workspace_id = @workspace_id AND i.id = r.issue_id RET
 UPDATE issue_reviews SET processing_id = sqlc.narg(processing_id), processing_until = sqlc.narg(processing_until),
     waiting_for_merge = @waiting_for_merge
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
+
+-- name: MemberCanOpenIssue :one
+SELECT EXISTS (SELECT 1 FROM member_visible_issues
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND user_id = @user_id);

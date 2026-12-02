@@ -3,16 +3,9 @@ INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
 )
 SELECT @workspace_id, @user_id, sqlc.narg(issue_id)::uuid, @kind, @title, @body, @actor_type, sqlc.narg(actor_id)::uuid, @details, @created_at
-WHERE @kind::text <> 'review_requested' OR EXISTS (
-    SELECT 1 FROM issues task
-    JOIN members m ON m.workspace_id = task.workspace_id AND m.user_id = @user_id
-    LEFT JOIN projects p ON p.workspace_id = task.workspace_id AND p.id = task.project_id
-    WHERE task.workspace_id = @workspace_id AND task.id = sqlc.narg(issue_id)
-      AND (task.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
-           OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
-           OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
-           OR EXISTS (SELECT 1 FROM project_members pm
-                      WHERE pm.workspace_id = task.workspace_id AND pm.project_id = task.project_id AND pm.user_id = m.user_id))
+WHERE sqlc.narg(issue_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_visible_issues v
+    WHERE v.workspace_id = @workspace_id AND v.issue_id = sqlc.narg(issue_id) AND v.user_id = @user_id
 )
 RETURNING *;
 
@@ -32,7 +25,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -61,7 +54,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -90,7 +83,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -104,7 +97,7 @@ LIMIT @page_size;
 
 -- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items
+FROM visible_inbox_items
 WHERE workspace_id = @workspace_id
     AND user_id = @user_id
     AND read_at IS NULL
@@ -127,7 +120,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -172,7 +165,8 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id;
 -- name: MarkAllInboxItemsRead :execrows
 UPDATE inbox_items
 SET read_at = @now
-WHERE workspace_id = @workspace_id
+WHERE id IN (SELECT v.id FROM visible_inbox_items v WHERE v.workspace_id = @workspace_id AND v.user_id = @user_id)
+    AND workspace_id = @workspace_id
     AND user_id = @user_id
     AND read_at IS NULL
     AND archived_at IS NULL

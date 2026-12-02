@@ -41,7 +41,7 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 
 const countUnreadInboxItems = `-- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items
+FROM visible_inbox_items
 WHERE workspace_id = $1
     AND user_id = $2
     AND read_at IS NULL
@@ -67,16 +67,9 @@ INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
 )
 SELECT $1, $2, $3::uuid, $4, $5, $6, $7, $8::uuid, $9, $10
-WHERE $4::text <> 'review_requested' OR EXISTS (
-    SELECT 1 FROM issues task
-    JOIN members m ON m.workspace_id = task.workspace_id AND m.user_id = $2
-    LEFT JOIN projects p ON p.workspace_id = task.workspace_id AND p.id = task.project_id
-    WHERE task.workspace_id = $1 AND task.id = $3
-      AND (task.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
-           OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
-           OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
-           OR EXISTS (SELECT 1 FROM project_members pm
-                      WHERE pm.workspace_id = task.workspace_id AND pm.project_id = task.project_id AND pm.user_id = m.user_id))
+WHERE $3::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_visible_issues v
+    WHERE v.workspace_id = $1 AND v.issue_id = $3 AND v.user_id = $2
 )
 RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
 `
@@ -187,7 +180,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -298,7 +291,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -393,7 +386,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -495,7 +488,7 @@ SELECT
         END,
         ''
     )::text AS actor_name
-FROM inbox_items i
+FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
@@ -584,7 +577,8 @@ func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInbo
 const markAllInboxItemsRead = `-- name: MarkAllInboxItemsRead :execrows
 UPDATE inbox_items
 SET read_at = $1
-WHERE workspace_id = $2
+WHERE id IN (SELECT v.id FROM visible_inbox_items v WHERE v.workspace_id = $2 AND v.user_id = $3)
+    AND workspace_id = $2
     AND user_id = $3
     AND read_at IS NULL
     AND archived_at IS NULL

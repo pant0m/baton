@@ -532,18 +532,7 @@ func deliveryReviewer(ctx context.Context, q *db.Queries, issue db.Issue, steps 
 }
 
 func reviewerCanOpenIssue(ctx context.Context, q *db.Queries, issue db.Issue, id uuid.UUID) (bool, error) {
-	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: issue.WorkspaceID, UserID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	err = ensureOptionalProjectIDVisible(WithViewer(ctx, id, member.Role), q, issue.WorkspaceID, issue.ProjectID, ErrIssueNotFound)
-	if errors.Is(err, ErrIssueNotFound) {
-		return false, nil
-	}
-	return err == nil, err
+	return q.MemberCanOpenIssue(ctx, db.MemberCanOpenIssueParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, UserID: id})
 }
 
 // Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
