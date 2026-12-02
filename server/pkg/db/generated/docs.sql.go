@@ -975,7 +975,8 @@ func (q *Queries) NotifyDocThread(ctx context.Context, arg NotifyDocThreadParams
 }
 
 const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
-DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.doc_id = $2
+DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.group_revision > 0
+ AND ($2::uuid IS NULL OR r.doc_id = $2::uuid)
  AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
     AND n.group_revision = r.group_revision AND n.revision > r.revision)
@@ -986,9 +987,9 @@ DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.doc_id = $2
 `
 
 type PruneDocIntermediateRevisionsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	DocID       uuid.UUID `json:"doc_id"`
-	Cutoff      time.Time `json:"cutoff"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	Cutoff      time.Time   `json:"cutoff"`
 }
 
 func (q *Queries) PruneDocIntermediateRevisions(ctx context.Context, arg PruneDocIntermediateRevisionsParams) error {
@@ -1016,32 +1017,6 @@ func (q *Queries) ReparentDocChildren(ctx context.Context, arg ReparentDocChildr
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.DocID,
-	)
-	return err
-}
-
-const reparentDocCommentReplies = `-- name: ReparentDocCommentReplies :exec
-UPDATE doc_comments
-SET parent_id = $1,
-    updated_at = $2
-WHERE workspace_id = $3 AND doc_id = $4 AND parent_id = $5::uuid
-`
-
-type ReparentDocCommentRepliesParams struct {
-	NewParentID pgtype.UUID `json:"new_parent_id"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	DocID       uuid.UUID   `json:"doc_id"`
-	CommentID   uuid.UUID   `json:"comment_id"`
-}
-
-func (q *Queries) ReparentDocCommentReplies(ctx context.Context, arg ReparentDocCommentRepliesParams) error {
-	_, err := q.db.Exec(ctx, reparentDocCommentReplies,
-		arg.NewParentID,
-		arg.UpdatedAt,
-		arg.WorkspaceID,
-		arg.DocID,
-		arg.CommentID,
 	)
 	return err
 }

@@ -1220,8 +1220,8 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	chief := startMCPServeHarness(t, Deps{Version: "1.5.0"})
 	chief.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	chiefTools := chief.readLineJSON(t)["result"].(map[string]any)["tools"].([]any)
-	if len(chiefTools) != 16 {
-		t.Fatalf("chief chat scope tools/list count = %d, want 16", len(chiefTools))
+	if len(chiefTools) != 21 {
+		t.Fatalf("chief chat scope tools/list count = %d, want 21", len(chiefTools))
 	}
 	chief.sendLineJSON(t, map[string]any{
 		"jsonrpc": "2.0",

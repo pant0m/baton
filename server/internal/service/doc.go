@@ -664,6 +664,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 		if in.edit != nil {
 			replacement, reason := applyDocEdit(current.Content, *in.edit)
+			if reason == "too_large" {
+				return ErrValidation{Field: "new", Message: "replacement exceeds the 2 MiB document limit"}
+			}
 			if reason != "" {
 				return &DocRevisionConflictError{Code: "doc_edit_failed", Reason: reason, CurrentDoc: toDocDetail(current)}
 			}
@@ -1069,34 +1072,7 @@ func (s *DocService) ListComments(ctx context.Context, wsID, docID uuid.UUID) ([
 	return out, nil
 }
 
-func resolveDocMentionAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, explicitID *uuid.UUID, body string) (*db.Agent, error) {
-	if explicitID != nil {
-		if *explicitID == uuid.Nil {
-			return nil, ErrValidation{Field: "mention_agent_id", Message: "agent must be active in this workspace"}
-		}
-		ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: *explicitID})
-		if errors.Is(err, pgx.ErrNoRows) || ag.ArchivedAt.Valid {
-			return nil, ErrValidation{Field: "mention_agent_id", Message: "agent must be active in this workspace"}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("load mentioned agent: %w", err)
-		}
-		return &ag, nil
-	}
-
-	for _, m := range ParseMentions(body) {
-		if m.Type == ActorAgent {
-			ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: m.ID})
-			if errors.Is(err, pgx.ErrNoRows) || ag.ArchivedAt.Valid {
-				return nil, ErrValidation{Field: "body", Message: "mentioned agent must be active in this workspace"}
-			}
-			if err != nil {
-				return nil, fmt.Errorf("load inline mentioned agent: %w", err)
-			}
-			return &ag, nil
-		}
-	}
-
+func resolveDocMentionAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, body string) (*db.Agent, error) {
 	if !strings.Contains(body, "@") {
 		return nil, nil
 	}

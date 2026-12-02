@@ -61,6 +61,18 @@
       "x\n\na",
       "y\n\na",
       null
+    ],
+    [
+      "last",
+      "LAST",
+      "last\n\nnew",
+      "LAST\n\nnew"
+    ],
+    [
+      "one\r\n\r\ntwo",
+      "ONE\r\n\r\ntwo",
+      "one\n\ntwo",
+      "ONE\n\ntwo"
     ]
   ]
 }

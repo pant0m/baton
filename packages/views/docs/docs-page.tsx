@@ -563,12 +563,14 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const api = useApi();
   const workspace = useWorkspace();
   const queryClient = useQueryClient();
-  const { push } = useNavigation();
+  const { push, search } = useNavigation();
 
   const [projectFilter, setProjectFilter] = useState("");
   const [includeArchived, setIncludeArchived] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | undefined>(selectedDocId);
-  const [inspectorTab, setInspectorTab] = useState<DocInspectorTab>(new URLSearchParams(useNavigation().search).has("thread") ? "comments" : "outline");
+  const threadId = new URLSearchParams(search).get("thread");
+  const [inspectorTab, setInspectorTab] = useState<DocInspectorTab>(threadId ? "comments" : "outline");
+  useEffect(() => { if (threadId) setInspectorTab("comments"); }, [threadId]);
   const [draftPreviewContent, setDraftPreviewContent] = useState<string>();
   const [createTarget, setCreateTarget] = useState<{ open: boolean; parent?: DocSummary }>({ open: false });
 
@@ -674,6 +676,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
           members={members}
           membersTruncated={membersQuery.data?.truncated}
           agents={agents}
+          threadId={threadId}
           activeTab={inspectorTab}
           onChangeTab={setInspectorTab}
           onAdoptedDoc={(updated) => adoptDocDetail(queryClient, workspace.id, updated)}

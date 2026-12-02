@@ -193,17 +193,29 @@ func loadAccessibleWakeupChat(ctx context.Context, q *db.Queries, wsID, chatID u
 		if principal.Scope == "chat" && principal.ChatID == chatID {
 			if lock {
 				chat, err := q.LockChatInternal(ctx, db.LockChatInternalParams{WorkspaceID: wsID, ID: chatID})
+				if chat.DocID.Valid {
+					return db.Chat{}, ErrChatForbidden
+				}
 				return chat, chatLookupError(err)
 			}
 			chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: chatID})
+			if chat.DocID.Valid {
+				return db.Chat{}, ErrChatForbidden
+			}
 			return chat, chatLookupError(err)
 		}
 		if principal.IsChiefOfStaff && principal.TriggerUserID != uuid.Nil {
 			if lock {
 				chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: principal.TriggerUserID, ID: chatID})
+				if chat.DocID.Valid {
+					return db.Chat{}, ErrChatForbidden
+				}
 				return chat, chatLookupError(err)
 			}
 			chat, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: wsID, OwnerUserID: principal.TriggerUserID, ID: chatID})
+			if chat.DocID.Valid {
+				return db.Chat{}, ErrChatForbidden
+			}
 			return chat, chatLookupError(err)
 		}
 		return db.Chat{}, ErrRunForbidden
@@ -218,9 +230,15 @@ func loadAccessibleWakeupChat(ctx context.Context, q *db.Queries, wsID, chatID u
 	}
 	if lock {
 		chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: chatID})
+		if chat.DocID.Valid {
+			return db.Chat{}, ErrChatForbidden
+		}
 		return chat, chatLookupError(err)
 	}
 	chat, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: chatID})
+	if chat.DocID.Valid {
+		return db.Chat{}, ErrChatForbidden
+	}
 	return chat, chatLookupError(err)
 }
 
@@ -603,15 +621,15 @@ func (s *WakeupService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Ac
 }
 
 type wakeupFireEffect struct {
-	wakeup          Wakeup
-	actor           Actor
-	audience        *uuid.UUID
-	suppressWakeup  bool
-	comment         *Comment
-	chat            *db.Chat
-	chatMessage     *db.ChatMessage
-	queuedRun       *db.Run
-	queuedRunInput  *db.RunInput
+	wakeup         Wakeup
+	actor          Actor
+	audience       *uuid.UUID
+	suppressWakeup bool
+	comment        *Comment
+	chat           *db.Chat
+	chatMessage    *db.ChatMessage
+	queuedRun      *db.Run
+	queuedRunInput *db.RunInput
 }
 
 func (s *WakeupService) RunDueOnce(ctx context.Context) {

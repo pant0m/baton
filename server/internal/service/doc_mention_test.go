@@ -30,6 +30,10 @@ func TestChatDocReferenceContextAndVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var extraRuns, notifications int
+	if err := f.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM runs WHERE workspace_id=$1 AND chat_id=$2 AND id<>$3),(SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND details->>'doc_id'=$4)", f.ws, chat.ID, sent.Run.ID, d.ID.String()).Scan(&extraRuns, &notifications); err != nil || extraRuns != 0 || notifications != 0 {
+		t.Fatal(extraRuns, notifications, err)
+	}
 	b := f.claimByRunID(t, sent.Run.ID)
 	if len(b.Chat.ContextItems) != 1 {
 		t.Fatal(b.Chat.ContextItems)

@@ -309,10 +309,10 @@ func TestV100Phase5SecurityEncryptionPrivateProjectsAndInvitesHTTP(t *testing.T)
 		t.Fatalf("expected 2 project members, got %s", membersResp["members"])
 	}
 
-	// Workspace owner always sees private project and all 4 search items.
+	// The workspace owner can see the private project, issue and issue comment.
 	ownerSearch := collaborationFields(t, f.projectFixture, "GET", "/api/search?q=ProjectCodenameOmega", "", http.StatusOK)
-	if len(attachmentRows(t, ownerSearch["results"])) != 4 {
-		t.Fatalf("owner expected 4 search results, got %s", ownerSearch["results"])
+	if len(attachmentRows(t, ownerSearch["results"])) != 3 || strings.Contains(string(ownerSearch["results"]), privDocID) {
+		t.Fatalf("owner expected only 3 non-document search results, got %s", ownerSearch["results"])
 	}
 
 	// Remove teammate -> 204 No Content, access revoked!

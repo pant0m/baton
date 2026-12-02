@@ -44,7 +44,7 @@ func discussionAgents(ctx context.Context, q *db.Queries, doc db.Doc, c db.DocCo
 	}
 	if len(ids) == 0 && len(memberMentions(mentions)) == 0 {
 		if len(mentions) == 0 {
-			agent, err := resolveDocMentionAgent(ctx, q, doc.WorkspaceID, nil, c.Body)
+			agent, err := resolveDocMentionAgent(ctx, q, doc.WorkspaceID, c.Body)
 			if err != nil {
 				return nil, err
 			}

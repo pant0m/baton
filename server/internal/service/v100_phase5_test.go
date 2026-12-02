@@ -507,9 +507,9 @@ func TestV100Phase5PrivateProjectsAndMultiUseInvites(t *testing.T) {
 		t.Fatalf("outsider search leaked private items: %+v, %v", res, err)
 	}
 
-	// Owner sees everything even without being in project_members!
-	if res, err := search.Search(ownerCtx, f.ws, f.owner, service.SearchInput{Query: "StealthQuantumToken"}); err != nil || len(res.Results) != 4 {
-		t.Fatalf("owner search expected 4 matches (project, issue, comment, doc), got %d (%+v), err=%v", len(res.Results), res.Results, err)
+	// Document access requires project membership even for the workspace owner.
+	if res, err := search.Search(ownerCtx, f.ws, f.owner, service.SearchInput{Query: "StealthQuantumToken"}); err != nil || len(res.Results) != 3 {
+		t.Fatalf("owner search expected 3 matches (project, issue, comment), got %d (%+v), err=%v", len(res.Results), res.Results, err)
 	}
 
 	// Creator adds teammate -> teammate gains access to all 4 surfaces; removing teammate revokes access.

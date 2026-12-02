@@ -903,3 +903,20 @@ test("Phase 5 UI Walkthrough (Modules 17-18): Operations Dashboard (Throughput +
     await inviteeContext.close();
   }
 });
+
+test("document page save merges independent blocks from its opening revision", async ({ page }) => {
+  const owner = await workspace(page);
+  const doc = await apiWrite<{ id: string }>(page, "POST", owner.id, "/api/docs", {
+    title: "Shared draft", content: "First block\n\nSecond block",
+  });
+  await page.goto(`/${owner.slug}/docs/${doc.id}`);
+  await page.getByRole("button", {name: t("docEditAction"), exact: true}).click();
+  await page.getByLabel(t("docContentLabel")).fill("Member edit\n\nSecond block");
+  await apiWrite(page, "PATCH", owner.id, "/api/docs/" + doc.id, {expected_revision: 1, content: "First block\n\nConcurrent edit"});
+  await page.getByRole("button", {name: t("docSaveRevision", {from: 1, to: 2}), exact: true}).click();
+  await expect(page.getByText("Member edit", {exact: true})).toBeVisible();
+  await expect(page.getByText("Concurrent edit", {exact: true})).toBeVisible();
+  const merged = await apiGet<{revision: number; content: string}>(page, owner.id, "/api/docs/" + doc.id);
+  expect(merged.revision).toBe(3);
+  expect(merged.content).toBe("Member edit\n\nConcurrent edit");
+});

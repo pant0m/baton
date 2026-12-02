@@ -41,9 +41,11 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 
 const countUnreadInboxItems = `-- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items
-WHERE workspace_id = $1
-    AND user_id = $2
+FROM inbox_items i
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = $1
+    AND i.user_id = $2
     AND read_at IS NULL
     AND archived_at IS NULL
     AND (snoozed_until IS NULL OR snoozed_until <= $3)

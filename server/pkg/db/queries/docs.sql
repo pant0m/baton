@@ -147,12 +147,6 @@ SET body = @body,
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND id = @id
 RETURNING *;
 
--- name: ReparentDocCommentReplies :exec
-UPDATE doc_comments
-SET parent_id = sqlc.narg(new_parent_id),
-    updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND parent_id = @comment_id::uuid;
-
 -- name: DeleteDocComment :exec
 DELETE FROM doc_comments
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND id = @id;
@@ -179,7 +173,8 @@ WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision
 SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id;
 
 -- name: PruneDocIntermediateRevisions :exec
-DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id
+DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_revision > 0
+ AND (sqlc.narg(doc_id)::uuid IS NULL OR r.doc_id = sqlc.narg(doc_id)::uuid)
  AND r.created_at < @cutoff AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
     AND n.group_revision = r.group_revision AND n.revision > r.revision)

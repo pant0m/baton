@@ -19,11 +19,12 @@ type runtimeReplacement struct {
 }
 
 type RunSweeper struct {
-	runs     *RunService
-	runtimes *RuntimeService
-	logger   *slog.Logger
-	interval time.Duration
-	timeout  time.Duration
+	runs         *RunService
+	runtimes     *RuntimeService
+	logger       *slog.Logger
+	interval     time.Duration
+	timeout      time.Duration
+	nextDocPrune time.Time
 
 	mu      sync.Mutex
 	pending map[runtimeReplacement]int64
@@ -105,7 +106,16 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 		s.logError(ctx, "list workspaces for run sweep", err)
 		return
 	}
+	pruneDocs := !now.Before(s.nextDocPrune)
+	if pruneDocs {
+		s.nextDocPrune = now.Add(time.Hour)
+	}
 	for _, wsID := range workspaces {
+		if pruneDocs {
+			if err := s.runs.queries.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: wsID, Cutoff: now.Add(-24 * time.Hour)}); err != nil {
+				s.logError(ctx, "prune intermediate document revisions", err)
+			}
+		}
 		s.runs.checkHeldIssues(ctx, wsID, Actor{}, nil)
 		start, found := lastSweep[wsID]
 		if !found {

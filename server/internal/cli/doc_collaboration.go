@@ -77,8 +77,12 @@ func requestDocOperation(ctx context.Context, client *Client, operation string, 
 	default:
 		return nil, usageError("unknown document operation")
 	}
+	var body any
+	if payload != nil {
+		body = payload
+	}
 	var result json.RawMessage
-	if err := client.Do(ctx, method, path, payload, &result); err != nil {
+	if err := client.Do(ctx, method, path, body, &result); err != nil {
 		var api *APIError
 		if errors.As(err, &api) && (api.Status == 404 || api.Status == 405) {
 			return nil, fmt.Errorf("%w. Check the document ID and access. If this endpoint is unavailable, upgrade the Baton server", err)

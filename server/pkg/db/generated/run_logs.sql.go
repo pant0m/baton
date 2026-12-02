@@ -108,7 +108,7 @@ SELECT e.seq, e.kind, e.payload, e.created_at FROM run_events e
 JOIN runs r ON r.workspace_id = e.workspace_id AND r.id = e.run_id
 JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
 WHERE e.workspace_id = $1 AND e.run_id = $2 AND r.chat_id = $3
-    AND (c.visibility = 'workspace' OR c.owner_user_id = $4) AND e.seq > $5
+    AND (c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $4) OR c.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr WHERE dr.workspace_id = c.workspace_id AND dr.doc_id = c.doc_id AND dr.user_id = $4)) AND e.seq > $5
 ORDER BY e.seq LIMIT $6
 `
 

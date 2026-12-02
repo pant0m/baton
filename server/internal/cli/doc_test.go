@@ -198,3 +198,37 @@ func TestCollaborativeDocCommandsAndTools(t *testing.T) {
 		}
 	}
 }
+
+func TestDocEditCLIWireAndOldServer(t *testing.T) {
+	cfg := testHome(t)
+	const id = "99999999-1111-2222-3333-444444444444"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/docs/"+id+"/edit" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.Method != http.MethodPost || body["old"] != "quote" || body["new"] != "" || body["replace_all"] != true || body["summary"] != "cleanup" {
+			t.Errorf("request: %s %+v", r.Method, body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"revision":3}`)
+	}))
+	defer srv.Close()
+	writeTestConfig(t, cfg, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+	file := filepath.Join(t.TempDir(), "quote")
+	if err := os.WriteFile(file, []byte("quote"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCLI(t.Context(), Deps{}, "", "doc", "edit", id, "--old-file", file, "--new", "", "--replace-all", "--summary", "cleanup")
+	if err != nil || !strings.Contains(out, "revision") {
+		t.Fatal(out, err)
+	}
+	_, err = runCLI(t.Context(), Deps{}, "", "doc", "history", id, "--revision", "1")
+	if err == nil || !strings.Contains(err.Error(), "upgrade the Baton server") {
+		t.Fatal(err)
+	}
+}

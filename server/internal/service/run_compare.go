@@ -88,16 +88,14 @@ func (s *RunService) CompareRuns(ctx context.Context, wsID, userID, leftID, righ
 			if !r.ChatID.Valid {
 				continue
 			}
-			chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: r.ChatID.Bytes})
+			_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: r.ChatID.Bytes})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrRunNotFound
 			}
 			if err != nil {
 				return fmt.Errorf("verify chat run visibility: %w", err)
 			}
-			if chat.Visibility != ChatVisibilityWorkspace && chat.OwnerUserID != userID {
-				return ErrRunNotFound
-			}
+
 		}
 
 		ids := []uuid.UUID{leftID}

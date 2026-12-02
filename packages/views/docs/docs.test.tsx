@@ -6,6 +6,7 @@ import { mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
+import { Markdown } from "../shared/markdown";
 
 const timestamp = "2026-12-01T10:00:00Z";
 
@@ -382,4 +383,23 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
       body: { target_revision: 1, expected_revision: 4 },
     }),
   );
+});
+
+test("document chips resolve pasted workspace links and hide inaccessible titles", async () => {
+  const visible = "12345678-aaaa-4aaa-aaaa-123456789abc";
+  const hidden = "22345678-aaaa-4aaa-aaaa-123456789abc";
+  const deleted = "32345678-aaaa-4aaa-aaaa-123456789abc";
+  mountIssues(<Markdown slug={workspace.slug} members={[]} apiBase="https://baton.test" source={[
+    "https://baton.test/" + workspace.slug + "/docs/" + visible,
+    "[Hidden title](mention://doc/" + hidden + ")",
+    "[Old title](mention://doc/" + deleted + ")",
+  ].join("\n\n")} />, {respond: url => {
+    if (!url.pathname.endsWith("/reference")) return;
+    return Response.json(url.pathname.includes(visible) ? {status: "visible", title: "Current title"}
+      : {status: url.pathname.includes(hidden) ? "forbidden" : "deleted"});
+  }});
+  expect((await screen.findByRole("link", {name: "Current title"})).getAttribute("href")).toBe(paths.doc(workspace.slug, visible));
+  expect(await screen.findByText(t("docRefHidden"))).toBeTruthy();
+  expect(await screen.findByText(t("docRefDeleted"))).toBeTruthy();
+  expect(screen.queryByText("Hidden title")).toBeNull();
 });

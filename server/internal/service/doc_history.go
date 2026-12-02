@@ -46,6 +46,9 @@ func applyDocEdit(content string, in EditDocInput) (string, string) {
 	if !in.ReplaceAll && strings.Contains(content[first+1:], in.Old) {
 		return "", "ambiguous"
 	}
+	if growth := len(in.New) - len(in.Old); growth > 0 && strings.Count(content, in.Old) > (maxDocContentSize-len(content))/growth {
+		return "", "too_large"
+	}
 	return strings.ReplaceAll(content, in.Old, in.New), ""
 }
 func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
@@ -157,7 +160,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 	if err = setRevisionMetadata(ctx, q, &r, prev, authors); err != nil {
 		return DocDetail{}, err
 	}
-	if err = q.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Cutoff: r.CreatedAt.Add(-24 * time.Hour)}); err != nil {
+	if err = q.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: d.WorkspaceID, DocID: pgconv.UUID(d.ID), Cutoff: r.CreatedAt.Add(-24 * time.Hour)}); err != nil {
 		return DocDetail{}, err
 	}
 	out := toDocDetail(d)

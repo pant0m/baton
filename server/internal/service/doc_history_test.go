@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"baton/server/internal/service"
+	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"testing"
@@ -120,5 +121,52 @@ func TestDocHistoryBackfillAndPinRetention(t *testing.T) {
 	pinned, err := docs.Revision(ctx, f.ws, d.ID, 2)
 	if err != nil || pinned.Content != "first\n\nchanged" {
 		t.Fatal(pinned, err)
+	}
+}
+
+func TestDocHistoryRunSources(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	docs := service.NewDocService(f.pool, f.q, chats, nil, statusClock)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Sources", Content: "quote"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: f.agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment, err := docs.CreateComment(ctx, f.ws, d.ID, f.actor, service.CreateDocCommentInput{Body: "Review", MentionAgentID: &f.agent, AnchorQuote: "quote"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := f.createRunIssue(t, "backlog")
+	for _, src := range []struct {
+		kind  string
+		id    uuid.UUID
+		label string
+	}{{"chat", chat.ID, ""}, {"discussion", *comment.ChatID, "quote"}, {"issue", issue.ID, issue.Identifier}} {
+		run := service.RunPrincipal{WorkspaceID: f.ws, AgentID: f.agent, RunID: uuid.New(), TriggerUserID: f.owner}
+		if src.kind == "issue" {
+			run.IssueID = src.id
+		} else {
+			run.ChatID = src.id
+		}
+		d, err = docs.Edit(service.WithRunPrincipal(ctx, run, "test"), f.ws, d.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: d.Content, New: src.kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var source service.DocSource
+		if err := json.Unmarshal(rev.Source, &source); err != nil {
+			t.Fatal(err)
+		}
+		if source.Kind != src.kind || source.ID != src.id || source.Label != src.label || rev.RunID == nil || *rev.RunID != run.RunID {
+			t.Fatal(source, rev)
+		}
 	}
 }

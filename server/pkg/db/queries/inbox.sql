@@ -100,9 +100,11 @@ LIMIT @page_size;
 
 -- name: CountUnreadInboxItems :one
 SELECT count(*)::bigint
-FROM inbox_items
-WHERE workspace_id = @workspace_id
-    AND user_id = @user_id
+FROM inbox_items i
+WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+ WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
+ AND i.workspace_id = @workspace_id
+    AND i.user_id = @user_id
     AND read_at IS NULL
     AND archived_at IS NULL
     AND (snoozed_until IS NULL OR snoozed_until <= @now);

@@ -484,7 +484,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workPrefixes.docs(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
-          include(workKeys.doc(wsId, parsed.data.id));
+          include(workKeys.doc(wsId, parsed.data.id), false);
           include(workKeys.docRevisions(wsId, parsed.data.id));
         } else {
           include(workPrefixes.doc(wsId), false);
@@ -500,7 +500,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           const filter = { queryKey: detail, exact: true };
           deletedFilters.push(filter);
           removeIdleDetail(filter);
-          include(detail);
+          include(detail, false);
           include(workKeys.docRevisions(wsId, parsed.data.id));
           include(workKeys.docComments(wsId, parsed.data.id));
         } else {

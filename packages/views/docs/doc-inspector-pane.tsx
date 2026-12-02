@@ -15,7 +15,7 @@ import {
   type Member,
 } from "@baton/core";
 import { Badge, Button, Callout } from "@baton/ui";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -36,7 +36,7 @@ export function DocInspectorPane({
   members,
   membersTruncated,
   agents,
-  activeTab,
+  activeTab, threadId,
   onChangeTab,
   onAdoptedDoc,
 }: {
@@ -47,6 +47,7 @@ export function DocInspectorPane({
   membersTruncated?: boolean;
   agents?: readonly Agent[];
   activeTab: DocInspectorTab;
+  threadId?: string | null;
   onChangeTab: (tab: DocInspectorTab) => void;
   onAdoptedDoc?: (updated: DocDetail) => void;
 }) {
@@ -65,6 +66,11 @@ export function DocInspectorPane({
 
   const outline = useMemo(() => extractDocOutline(activeContent), [activeContent]);
   const comments = commentsQuery.data?.comments ?? [];
+  useEffect(() => {
+    if (threadId && activeTab === "comments" && commentsQuery.isSuccess) {
+      document.getElementById(`thread-${threadId}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [activeTab, commentsQuery.isSuccess, threadId]);
   const revisions = useMemo(
     () => [...(revisionsQuery.data?.revisions ?? [])].sort((a, b) => b.revision - a.revision),
     [revisionsQuery.data?.revisions],
