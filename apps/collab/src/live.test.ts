@@ -99,7 +99,7 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       const block = peer.getXmlFragment("body").get(index) as Y.XmlElement;
       (block.get(0) as Y.XmlText).insert(0, author.name + " ");
       live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
-        context: { ticket: author },
+        context: { socket: { ticket: author } },
       } as Parameters<(typeof live)["acceptUpdate"]>[1]);
       peer.destroy();
     }
@@ -226,7 +226,7 @@ test("oversize reconciliation retains the draft and skips the same rejected head
     ) as Y.XmlText;
     doc.transact(() => node.insert(0, "a".repeat(1100000)), {
       source: "connection",
-      connection: { context: { ticket } },
+      connection: { context: { socket: { ticket } } },
     });
     const draft = markdown(doc),
       head = { ...snapshot, revision: 2, content: "b".repeat(1100000) };
@@ -303,7 +303,7 @@ test.each([200 * 1024, (2 << 20) - 64])(
         const vector = Y.encodeStateVector(peer);
         text.insert(0, "x");
         live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
-          context: { ticket: t },
+          context: { socket: { ticket: t } },
         } as Parameters<typeof live.acceptUpdate>[1]);
       }
       const cold = samples[0]!;

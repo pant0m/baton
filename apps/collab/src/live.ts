@@ -429,7 +429,7 @@ export class Live {
         return;
       this.limitHead = undefined;
       this.refused = false;
-      const t: Ticket = tr.origin.connection.context.ticket;
+      const t: Ticket = tr.origin.connection.context.socket.ticket;
       const change = {
         actor: { id: t.id, type: t.type },
         order: ++this.version,
@@ -455,9 +455,8 @@ export class Live {
       if (candidate.store.pendingStructs || candidate.store.pendingDs)
         reject("rejected");
       if (!changed) return false;
-      this.checkSize(candidate, this.base, connection.context.ticket);
-
-      const ticket: Ticket = connection.context.ticket;
+      const ticket: Ticket = connection.context.socket.ticket;
+      this.checkSize(candidate, this.base, ticket);
       this.journalInput(update, ticket);
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.

@@ -1010,6 +1010,43 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       markdown(p.document),
     );
   });
+  test("a session edits past renewal expiries after at least three ticket renewals", async () => {
+    const id = await create("hello"),
+      grant = await ticket(id);
+    let issued = 0;
+    let firstRenewalExp = 0;
+    let closeReason = "";
+    const baseExp = Math.floor(Date.now() / 1000);
+    const p = new HocuspocusProvider({
+      url: api!.replace("http", "ws") + "/api/collab",
+      name: id + "/" + grant.epoch,
+      token: async () => {
+        issued++;
+        if (issued === 1) return resign(grant.ticket, { exp: baseExp + 2 });
+        const fresh = (await ticket(id)).ticket;
+        if (issued === 2) {
+          firstRenewalExp = baseExp + 3;
+          return resign(fresh, { exp: firstRenewalExp });
+        }
+        if (issued === 3) return resign(fresh, { exp: baseExp + 4 });
+        return resign(fresh, { exp: Math.floor(Date.now() / 1000) + 120 });
+      },
+      onClose: ({ event }) => {
+        closeReason = event.reason;
+      },
+    });
+    clients.add(p);
+    // Initial token (1) + three renewals (2, 3, 4) -> issued === 4.
+    await eventually(() => p.synced && issued >= 4);
+    const waitMs = Math.max(0, (firstRenewalExp + 1) * 1000 - Date.now());
+    await delay(waitMs);
+    expect(closeReason).toBe("");
+    text(p, 0).insert(0, "after three renewals ");
+    await eventually(() => p.unsyncedChanges === 0 && closeReason === "");
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+      "after three renewals hello",
+    );
+  });
   test("the WebSocket transport closes messages over eight MiB", async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const ws = new WebSocket(api!.replace("http", "ws") + "/api/collab");

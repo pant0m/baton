@@ -31,7 +31,7 @@ const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
 if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
   throw new Error("invalid collaboration limits");
 
-type Session = { ticket: Ticket; socket: Slot; snapshot?: Snapshot };
+type Session = { socket: Slot; snapshot?: Snapshot };
 type Slot = {
   proxyId?: string;
   ticket?: Ticket;
@@ -112,7 +112,7 @@ const engine = new Hocuspocus<Session>({
         live.reopen();
         await live.checkRemote();
       }
-      return { ticket, snapshot };
+      return { snapshot };
     } catch (error) {
       clear(slot);
       delete slot.ticket;
@@ -126,7 +126,7 @@ const engine = new Hocuspocus<Session>({
     try {
       const live = new Live(
         document,
-        context.ticket,
+        context.socket.ticket!,
         context.snapshot!,
         (reason, code) => {
           for (const connection of document.getConnections())
@@ -145,19 +145,20 @@ const engine = new Hocuspocus<Session>({
   async connected({ connection, context }) {
     delete context.snapshot;
     context.socket.connection = connection;
-    schedule(context.socket, context.ticket);
+    schedule(context.socket, context.socket.ticket!);
   },
   async onTokenSync({ context, documentName, token }) {
+    const slot = context.socket;
+    const current = slot.ticket;
+    if (!current) reject("rejected");
     const t = verify(token, documentName, secret);
-    if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
+    if (t.id !== current.id || t.workspace !== current.workspace)
       reject("rejected");
     const snapshot: { epoch: string } = await (
-      await internal(t, "check", undefined, context.socket.proxyId)
+      await internal(t, "check", undefined, slot.proxyId)
     ).json();
     if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
-    if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
-    context.ticket = t;
-    return { ticket: t };
+    if (t.exp > current.exp) schedule(slot, t);
   },
   async beforeHandleMessage({ context }) {
     if (context.socket.closed || !context.socket.ticket) reject("rejected");
