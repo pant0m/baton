@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { Hocuspocus, type Connection, type Document } from "@hocuspocus/server";
+import { Hocuspocus, type Connection } from "@hocuspocus/server";
 import { WebSocketServer } from "ws";
 import {
   Live,
@@ -9,6 +9,7 @@ import {
   retryPending,
   type Snapshot,
 } from "./live";
+import { showAgent } from "./presence";
 import { reject, verify, type Ticket } from "./ticket";
 
 const secret = process.env.BATON_COLLAB_SECRET;
@@ -169,20 +170,28 @@ const engine = new Hocuspocus<Session>({
 });
 
 // A direct API commit can succeed while the reverse control path is down.
+let polling = false;
 const poll = setInterval(async () => {
-  for (const [name, live] of lives) {
-    try {
-      await live.checkRemote();
-      const doc = engine.documents.get(name);
-      if (doc && engine.shouldUnloadDocument(doc))
-        await engine.unloadDocument(doc);
-    } catch (error) {
-      if (error instanceof Error && error.message === "stale_epoch") {
-        for (const connection of engine.documents.get(name)?.getConnections() ??
-          [])
-          connection.close({ code: 4409, reason: "stale_epoch" });
+  if (polling) return;
+  polling = true;
+  try {
+    for (const [name, live] of lives) {
+      try {
+        await live.checkRemote();
+        const doc = engine.documents.get(name);
+        if (doc && engine.shouldUnloadDocument(doc))
+          await engine.unloadDocument(doc);
+      } catch (error) {
+        if (error instanceof Error && error.message === "stale_epoch") {
+          for (const connection of engine.documents
+            .get(name)
+            ?.getConnections() ?? [])
+            connection.close({ code: 4409, reason: "stale_epoch" });
+        }
       }
     }
+  } finally {
+    polling = false;
   }
 }, 30000);
 poll.unref();
@@ -204,7 +213,6 @@ async function commitWrite(operation: string) {
   if (reply.status !== 204) throw new Error("document commit unavailable");
   return true;
 }
-const agentTimers = new WeakMap<Document, NodeJS.Timeout>();
 const server = createServer(async (req, res) => {
   res.setHeader("X-Baton-Collab", "1");
   const received = Buffer.from(String(req.headers["x-collab-secret"] || ""));
@@ -246,19 +254,12 @@ const server = createServer(async (req, res) => {
           const agent = url.searchParams.get("agent");
           const doc = engine.documents.get(name);
           if (agent && doc) {
-            clearTimeout(agentTimers.get(doc));
-            doc.awareness.setLocalState({
-              user: {
-                id: agent,
-                type: "agent",
-                name: url.searchParams.get("name"),
-                avatar: url.searchParams.get("avatar"),
-              },
+            showAgent(doc.awareness, {
+              id: agent,
+              type: "agent",
+              name: url.searchParams.get("name") ?? "",
+              avatar: url.searchParams.get("avatar") ?? "",
             });
-            agentTimers.set(
-              doc,
-              setTimeout(() => doc.awareness.setLocalState(null), 3000),
-            );
           }
           if (operation) await live.apply(viewer, () => commitWrite(operation));
           else {
