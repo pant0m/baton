@@ -75,6 +75,15 @@ function patchBody(doc: Y.Doc, content: string) {
       if (added > shared)
         insertBlocks(start + shared, offset + shared, added - shared);
     }
+    // A preserved CRDT node may have shifted. Its source coordinate must
+    // refer to this patch before a later move is classified by the encoder.
+    fragment.toArray().forEach((node, i) => {
+      if (node instanceof Y.XmlElement) {
+        const offset = target.child(i).attrs.sourceStart;
+        if (node.getAttribute("sourceStart") !== offset)
+          node.setAttribute("sourceStart", offset);
+      }
+    });
   });
   function insertBlocks(index: number, offset: number, count: number) {
     const scratch = new Y.Doc();

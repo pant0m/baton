@@ -11,6 +11,7 @@ import { TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
 import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode, Mark, Schema } from "@tiptap/pm/model";
 import type { RootContent, Definition } from "mdast";
+import { anchors } from "./merge.ts";
 import { markdown, sourceBlocks } from "./blocks.ts";
 export { splitBlocks, authorColor, authorsForBlocks } from "./blocks.ts";
 export { merge, compose, anchors, splitForMerge } from "./merge.ts";
@@ -567,11 +568,21 @@ export function encodeParts(doc: PMNode): string[] {
   const parts = nodes.map(encodeBlock);
   // A reversal of source order creates a new seam. Regenerate the moved
   // node while leaving siblings shifted by insertion or deletion untouched.
-  let lastStart = -1;
+  const order = nodes.flatMap((n) =>
+    typeof n.attrs.sourceStart === "number"
+      ? [String(n.attrs.sourceStart)]
+      : [],
+  );
+  const movedOffsets = new Set<string>();
+  if (order.some((v, i) => i > 0 && Number(v) <= Number(order[i - 1]))) {
+    const original = order.slice().sort((a, b) => Number(a) - Number(b));
+    const kept = new Set(
+      anchors(original, order, order).map(([, i]) => order[i]),
+    );
+    for (const offset of order) if (!kept.has(offset)) movedOffsets.add(offset);
+  }
   const preserved = nodes.map((node, i) => {
-    const offset = node.attrs.sourceStart;
-    const moved = typeof offset === "number" && offset < lastStart;
-    if (typeof offset === "number" && !moved) lastStart = offset;
+    const moved = movedOffsets.has(String(node.attrs.sourceStart));
     if (moved) parts[i] = serialize(node);
     if (node.attrs.leadingBom && parts[i]!.startsWith("\uFEFF"))
       parts[i] = parts[i]!.slice(1);
@@ -600,15 +611,10 @@ export function encodeParts(doc: PMNode): string[] {
       if (
         fence &&
         !a
-          .trimStart()
-          .split(/\r?\n/)
+          .split(/\r\n|\r|\n/)
           .slice(1)
-          .some(
-            (line) =>
-              line
-                .trimEnd()
-                .replace(/^ {0,3}/, "")
-                .startsWith(fence) && /^[`]+$|^[~]+$/.test(line.trim()),
+          .some((line) =>
+            line.match(/^ {0,3}(`+|~+)[ \t]*$/)?.[1]?.startsWith(fence),
           )
       )
         a += (a.endsWith("\n") ? "" : "\n") + fence;

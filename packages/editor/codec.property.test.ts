@@ -89,11 +89,37 @@ it("preserves source on decode and checkpoint reconstruction", () => {
     ]),
   ];
   expect(split.length).toBe(8479);
+  let edits = 0;
   for (const source of split) {
     const doc = decode(source);
     expect(encode(doc)).toBe(source);
     expect(encode(schema.nodeFromJSON(doc.toJSON()))).toBe(source);
+    const candidates = doc.content.content.filter(
+      (n) => n.isTextblock && n.textContent.length,
+    );
+    if (!candidates.length) continue;
+    const node = candidates[rand(candidates.length)]!,
+      start: number = node.attrs.sourceStart;
+    const edited = node.copy(
+      node.content.append(
+        schema.node("paragraph", null, schema.text("!")).content,
+      ),
+    );
+    const result = encode(
+      schema.node(
+        "doc",
+        doc.attrs,
+        doc.content.content.map((n) => (n === node ? edited : n)),
+      ),
+    );
+    expect(result.startsWith(source.slice(0, start)), source).toBe(true);
+    expect(
+      result.endsWith(source.slice(start + node.attrs.source.length)),
+      source,
+    ).toBe(true);
+    edits++;
   }
+  console.info({ edits });
 }, 30000);
 it("retains surrounding source and escaped mention labels on a paragraph edit", () => {
   const link = "[a\\]b](mention://doc/example)",
@@ -115,4 +141,13 @@ it("retains surrounding source and escaped mention labels on a paragraph edit", 
       ]),
     ),
   ).toBe(before + link + " edited!" + after);
+});
+
+it("moving the final paragraph to the front preserves the stationary source", () => {
+  const doc = decode("## Heading ##\n\n+ item\n\nescaped \\*");
+  const moved = schema.node("doc", doc.attrs, [
+    doc.lastChild!,
+    ...doc.content.content.slice(0, -1),
+  ]);
+  expect(encode(moved)).toContain("## Heading ##\n\n+ item\n\n");
 });
