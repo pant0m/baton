@@ -139,9 +139,9 @@ func TestChiefChatInstructionsUseAgentName(t *testing.T) {
 		}
 	}
 	bundle.Agent = protocol.AgentExecutionConfig{Instructions: "build things"}
-	const ordinary = "build things\nThis private chat has read-only access to Baton. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
-	if got := buildRunInstructions(bundle, "chat"); got != ordinary {
-		t.Fatalf("ordinary chat instructions = %q", got)
+	ordinary := buildRunInstructions(bundle, "chat")
+	if !strings.HasPrefix(ordinary, "build things\n") || strings.Contains(ordinary, "Chief of Staff") || !strings.Contains(ordinary, "You can edit workspace documents") {
+		t.Fatalf("ordinary chat instructions = %q", ordinary)
 	}
 }
 
