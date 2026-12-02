@@ -99,3 +99,23 @@ func TestProviderConcurrencyLimitOverridesHTTP403(t *testing.T) {
 		t.Errorf("code = %s", got)
 	}
 }
+
+func TestProviderFailurePrecedence(t *testing.T) {
+	for msg, want := range map[string]string{
+		"HTTP 401 Unauthorized: invalid API key for rate limits endpoint": FailureCodeAuthFailed,
+		"rate limit 429": FailureCodeRateLimited, // e2e/support/fake-pi.mjs
+		`403: {"type":"invalid_authentication_error"}`: FailureCodeAuthFailed,
+		`{"status_code":429}`:                          FailureCodeRateLimited,
+		"429":                                          "",
+		"failed to parse line 429":                     "",
+		"HTTP 403: maximum number of concurrent requests reached":          FailureCodeRateLimited,
+		"HTTP 403 Forbidden: You've reached your concurrent request limit": FailureCodeRateLimited,
+		`401: {"type":"invalid_authentication_error"}`:                     FailureCodeAuthFailed,
+		`HTTP 403: {"type":"rate_limit_error"}`:                            FailureCodeRateLimited,
+		"HTTP 429: billing quota exhausted":                                FailureCodeQuotaExceeded,
+	} {
+		if got := ClassifyFailureCode(msg); got != want {
+			t.Errorf("%s: got %q, want %q", msg, got, want)
+		}
+	}
+}

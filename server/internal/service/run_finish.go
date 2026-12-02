@@ -197,11 +197,7 @@ func isQuotaOrRateLimitFailure(code, rawMessage, mappedMessage string) bool {
 	if code == "quota_exceeded" || mappedMessage == runQuotaExceeded {
 		return true
 	}
-	lower := strings.ToLower(rawMessage)
-	return strings.Contains(lower, "quota") ||
-		strings.Contains(lower, "rate limit") ||
-		strings.Contains(lower, "rate_limit") ||
-		strings.Contains(lower, "429")
+	return code == "" && agent.ClassifyFailureCode(rawMessage) == agent.FailureCodeQuotaExceeded
 }
 
 func (s *RunService) recordQuotaExceededRateLimitBestEffort(ctx context.Context, wsID, runID uuid.UUID) {
