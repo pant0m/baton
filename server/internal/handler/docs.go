@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -63,6 +64,8 @@ func (h *Handler) docRoutes(actor chi.Router) {
 	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
 	actor.Post("/api/docs/{id}/move", h.moveDoc)
 	actor.Delete("/api/docs/{id}", h.deleteDoc)
+	actor.With(allowUnknownJSONFields).Post("/api/docs/{id}/edit", h.editDoc)
+	actor.Get("/api/docs/{id}/revisions/{revision}", h.docRevision)
 	actor.Get("/api/docs/{id}/revisions", h.listDocRevisions)
 	actor.Post("/api/docs/{id}/rollback", h.rollbackDoc)
 	actor.Get("/api/docs/{id}/comments", h.listDocComments)
@@ -74,22 +77,15 @@ func (h *Handler) docRoutes(actor chi.Router) {
 func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error) {
 	var revConflict *service.DocRevisionConflictError
 	if errors.As(err, &revConflict) {
-		writeJSON(w, http.StatusConflict, struct {
-			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-			CurrentDoc service.DocDetail `json:"current_doc"`
-		}{
-			Error: struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			}{
-				Code:    "revision_conflict",
-				Message: "document has been updated by another actor",
-			},
-			CurrentDoc: revConflict.CurrentDoc,
-		})
+		code := revConflict.Code
+		if code == "" {
+			code = "revision_conflict"
+		}
+		message := revConflict.Error()
+		if code == "doc_edit_failed" {
+			message = "Read the document again and quote more context before retrying."
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": code, "message": message, "reason": revConflict.Reason}, "reason": revConflict.Reason, "current_doc": revConflict.CurrentDoc})
 		return
 	}
 	if writeCollaborationError(w, err) {
@@ -430,4 +426,54 @@ func (h *Handler) deleteDocComment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Deleted bool `json:"deleted"`
 	}{Deleted: true})
+}
+
+func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	var body struct {
+		Old        string  `json:"old"`
+		New        *string `json:"new"`
+		ReplaceAll bool    `json:"replace_all"`
+		Summary    *string `json:"summary"`
+	}
+	if !h.readCollaborationJSON(w, r, &body, maxDocRequestBodyBytes) {
+		return
+	}
+	if body.New == nil {
+		writeValidationError(w, "new", "new text is required")
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "edit doc", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	d, err := h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
+	if err != nil {
+		h.writeDocError(w, "edit doc", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	n, err := strconv.ParseInt(chi.URLParam(r, "revision"), 10, 32)
+	if err != nil || n < 1 {
+		writeValidationError(w, "revision", "expected a positive revision")
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rev, err := h.docs.Revision(r.Context(), ws.ID, id, int32(n))
+	if err != nil {
+		h.writeDocError(w, "read revision", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rev)
 }

@@ -133,7 +133,7 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 	if err := json.Unmarshal([]byte(conflictBody), &conflictPayload); err != nil {
 		t.Fatalf("decode 409 revision_conflict: %v (%s)", err, conflictBody)
 	}
-	if conflictPayload.Error.Code != "revision_conflict" || conflictPayload.CurrentDoc.ID != parentID || conflictPayload.CurrentDoc.Revision != 2 {
+	if conflictPayload.Error.Code != "doc_merge_conflict" || conflictPayload.CurrentDoc.ID != parentID || conflictPayload.CurrentDoc.Revision != 2 {
 		t.Fatalf("unexpected 409 conflict payload: %+v", conflictPayload)
 	}
 

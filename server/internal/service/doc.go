@@ -1,8 +1,10 @@
 package service
 
 import (
+	"baton/server/internal/docmerge"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -38,6 +40,8 @@ var (
 )
 
 type DocRevisionConflictError struct {
+	Code       string
+	Reason     string
 	CurrentDoc DocDetail
 }
 
@@ -65,20 +69,25 @@ type DocSummary struct {
 
 type DocDetail struct {
 	DocSummary
-	Content string `json:"content"`
+	BlockAuthors []BlockAuthor `json:"block_authors"`
+	Content      string        `json:"content"`
 }
 
 type DocRevision struct {
-	ID          uuid.UUID `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	DocID       uuid.UUID `json:"doc_id"`
-	Revision    int32     `json:"revision"`
-	Title       string    `json:"title"`
-	Content     string    `json:"content"`
-	Summary     string    `json:"summary"`
-	AuthorType  string    `json:"author_type"`
-	AuthorID    uuid.UUID `json:"author_id"`
-	CreatedAt   time.Time `json:"created_at"`
+	BlockAuthors  json.RawMessage `json:"block_authors"`
+	RunID         *uuid.UUID      `json:"run_id"`
+	Source        json.RawMessage `json:"source"`
+	GroupRevision int32           `json:"group_revision"`
+	ID            uuid.UUID       `json:"id"`
+	WorkspaceID   uuid.UUID       `json:"workspace_id"`
+	DocID         uuid.UUID       `json:"doc_id"`
+	Revision      int32           `json:"revision"`
+	Title         string          `json:"title"`
+	Content       string          `json:"content"`
+	Summary       string          `json:"summary"`
+	AuthorType    string          `json:"author_type"`
+	AuthorID      uuid.UUID       `json:"author_id"`
+	CreatedAt     time.Time       `json:"created_at"`
 }
 
 type DocComment struct {
@@ -114,6 +123,7 @@ type CreateDocInput struct {
 }
 
 type UpdateDocInput struct {
+	edit             *EditDocInput
 	ExpectedRevision int32
 	Title            *string
 	Content          *string
@@ -218,6 +228,7 @@ func toDocDetail(row db.Doc) DocDetail {
 
 func toDocRevision(row db.DocRevision) DocRevision {
 	return DocRevision{
+		BlockAuthors: row.BlockAuthors, RunID: pgconv.PtrUUID(row.RunID), Source: row.Source, GroupRevision: row.GroupRevision,
 		ID:          row.ID,
 		WorkspaceID: row.WorkspaceID,
 		DocID:       row.DocID,
@@ -471,7 +482,13 @@ func (s *DocService) Get(ctx context.Context, wsID, id uuid.UUID) (DocDetail, er
 	if err := visibleDocProject(ctx, s.queries, wsID, row.ProjectID); err != nil {
 		return DocDetail{}, err
 	}
-	return toDocDetail(row), nil
+	rev, err := s.queries.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: row.Revision})
+	if err != nil {
+		return DocDetail{}, err
+	}
+	out := toDocDetail(row)
+	out.BlockAuthors, err = revisionAuthors(rev)
+	return out, err
 }
 
 func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in CreateDocInput) (DocDetail, error) {
@@ -552,7 +569,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		if err != nil {
 			return fmt.Errorf("create doc: %w", err)
 		}
-		if _, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
+		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
 			WorkspaceID: wsID,
 			DocID:       created.ID,
 			Revision:    1,
@@ -562,11 +579,12 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			AuthorType:  actor.Type,
 			AuthorID:    actor.ID,
 			CreatedAt:   now,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("create initial doc revision: %w", err)
 		}
-		out = toDocDetail(created)
-		return nil
+		out, err = finishDocRevision(ctx, q, created, rev, nil)
+		return err
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -579,7 +597,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return DocDetail{}, err
 	}
-	if in.ExpectedRevision < 1 {
+	if in.edit == nil && in.ExpectedRevision < 1 {
 		return DocDetail{}, ErrValidation{Field: "expected_revision", Message: "expected_revision must be a positive integer"}
 	}
 	var newTitle *string
@@ -640,8 +658,51 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("load doc for update: %w", err)
 		}
-		if current.Revision != in.ExpectedRevision {
-			return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
+		if in.edit != nil {
+			replacement, reason := applyDocEdit(current.Content, *in.edit)
+			if reason != "" {
+				return &DocRevisionConflictError{Code: "doc_edit_failed", Reason: reason, CurrentDoc: toDocDetail(current)}
+			}
+			if replacement == current.Content {
+				out = toDocDetail(current)
+				rev, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: current.Revision})
+				if err != nil {
+					return err
+				}
+				out.BlockAuthors, err = revisionAuthors(rev)
+				return err
+			}
+			newContent = &replacement
+		} else if current.Revision != in.ExpectedRevision {
+			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
+			if newContent == nil || newIcon != nil && *newIcon != current.Icon || in.SetProject || in.Archived != nil {
+				return conflict
+			}
+			base, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: in.ExpectedRevision})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return conflict
+			}
+			if err != nil {
+				return err
+			}
+			conflict.Code = "doc_merge_conflict"
+			if newTitle != nil && *newTitle != current.Title {
+				if *newTitle == base.Title {
+					newTitle = nil
+				} else if current.Title != base.Title {
+					return conflict
+				}
+			}
+			merged, ok := docmerge.Merge(base.Content, current.Content, *newContent)
+			if !ok {
+				return conflict
+			}
+			newContent = &merged
+		}
+		if newContent != nil {
+			if _, err := validateDocContent(*newContent); err != nil {
+				return err
+			}
 		}
 
 		title := current.Title
@@ -683,7 +744,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			UpdatedAt:        now,
 			WorkspaceID:      wsID,
 			ID:               id,
-			ExpectedRevision: in.ExpectedRevision,
+			ExpectedRevision: current.Revision,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			latest, latestErr := visibleDoc(ctx, q, wsID, id, true)
@@ -698,7 +759,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("update doc optimistic: %w", err)
 		}
-		if _, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
+		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
 			WorkspaceID: wsID,
 			DocID:       updated.ID,
 			Revision:    updated.Revision,
@@ -708,11 +769,12 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			AuthorType:  actor.Type,
 			AuthorID:    actor.ID,
 			CreatedAt:   now,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("create doc revision: %w", err)
 		}
-		out = toDocDetail(updated)
-		return nil
+		out, err = finishDocRevision(ctx, q, updated, rev, nil)
+		return err
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -877,7 +939,9 @@ func (s *DocService) ListRevisions(ctx context.Context, wsID, docID uuid.UUID) (
 	}
 	out := make([]DocRevision, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toDocRevision(r))
+		if len(out) == 0 || out[len(out)-1].GroupRevision != r.GroupRevision || r.GroupRevision == 0 {
+			out = append(out, toDocRevision(r))
+		}
 	}
 	return out, nil
 }
@@ -945,7 +1009,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		if err != nil {
 			return fmt.Errorf("rollback doc optimistic: %w", err)
 		}
-		if _, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
+		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
 			WorkspaceID: wsID,
 			DocID:       updated.ID,
 			Revision:    updated.Revision,
@@ -955,11 +1019,12 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 			AuthorType:  actor.Type,
 			AuthorID:    actor.ID,
 			CreatedAt:   now,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("create rollback doc revision: %w", err)
 		}
-		out = toDocDetail(updated)
-		return nil
+		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev)
+		return err
 	})
 	if err != nil {
 		return DocDetail{}, err

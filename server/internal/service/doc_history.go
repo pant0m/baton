@@ -1,0 +1,216 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"baton/server/internal/docmerge"
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type BlockAuthor struct {
+	Actor
+	UpdatedAt time.Time `json:"updated_at"`
+}
+type DocSource struct {
+	Kind  string    `json:"kind"`
+	ID    uuid.UUID `json:"id"`
+	Label string    `json:"label,omitempty"`
+}
+type EditDocInput struct {
+	Old        string  `json:"old"`
+	New        string  `json:"new"`
+	ReplaceAll bool    `json:"replace_all"`
+	Summary    *string `json:"summary"`
+}
+
+func (s *DocService) Edit(ctx context.Context, ws, id uuid.UUID, actor Actor, in EditDocInput) (DocDetail, error) {
+	if in.Old == "" {
+		return DocDetail{}, ErrValidation{Field: "old", Message: "old text must not be empty"}
+	}
+	return s.Update(ctx, ws, id, actor, UpdateDocInput{edit: &in, Summary: in.Summary})
+}
+func applyDocEdit(content string, in EditDocInput) (string, string) {
+	first := strings.Index(content, in.Old)
+	if first < 0 {
+		return "", "not_found"
+	}
+	if !in.ReplaceAll && strings.Contains(content[first+1:], in.Old) {
+		return "", "ambiguous"
+	}
+	return strings.ReplaceAll(content, in.Old, in.New), ""
+}
+func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
+	if r.BlockAuthors == nil {
+		return nil, nil
+	}
+	var authors []BlockAuthor
+	err := json.Unmarshal(r.BlockAuthors, &authors)
+	return authors, err
+}
+func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor) ([]BlockAuthor, error) {
+	prior, err := revisionAuthors(previous)
+	if err != nil {
+		return nil, err
+	}
+	old := docmerge.Blocks(previous.Content)
+	if len(old) != len(prior) {
+		return nil, fmt.Errorf("invalid authors on revision %d", previous.Revision)
+	}
+	byText := make(map[string][]BlockAuthor, len(old))
+	for i, b := range old {
+		key := strings.TrimRight(b, "\r\n")
+		byText[key] = append(byText[key], prior[i])
+	}
+	blocks := docmerge.Blocks(content)
+	authors := make([]BlockAuthor, len(blocks))
+	for i, b := range blocks {
+		key := strings.TrimRight(b, "\r\n")
+		authors[i] = writer
+		if candidates := byText[key]; len(candidates) > 0 {
+			authors[i] = candidates[0]
+			byText[key] = candidates[1:]
+		}
+	}
+	return authors, nil
+}
+
+func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, prev db.DocRevision, authors []BlockAuthor) error {
+	var err error
+	r.BlockAuthors, err = json.Marshal(authors)
+	if err != nil {
+		return err
+	}
+	r.GroupRevision = r.Revision
+	r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
+	if r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID && r.Summary == "" && prev.Summary == "" && !prev.RunID.Valid && !r.RunID.Valid && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
+		r.GroupRevision = prev.GroupRevision
+		r.GroupStartedAt = prev.GroupStartedAt
+	}
+	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
+}
+
+func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRevision, restore *db.DocRevision) (DocDetail, error) {
+	var prev db.DocRevision
+	var err error
+	if r.Revision > 1 {
+		prev, err = q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Revision: r.Revision - 1})
+		if err != nil {
+			return DocDetail{}, err
+		}
+	}
+	writer := BlockAuthor{Actor: Actor{Type: r.AuthorType, ID: r.AuthorID}, UpdatedAt: r.CreatedAt}
+	var authors []BlockAuthor
+	if restore != nil {
+		authors, err = revisionAuthors(*restore)
+	} else {
+		authors, err = blockAuthors(prev, r.Content, writer)
+	}
+	if err != nil {
+		return DocDetail{}, err
+	}
+	if run, ok := RunPrincipalFrom(ctx); ok && run.RunID != uuid.Nil {
+		r.RunID = pgconv.UUID(run.RunID)
+		var source DocSource
+		if run.ChatID != uuid.Nil {
+			source = DocSource{Kind: "chat", ID: run.ChatID}
+		} else if run.IssueID != uuid.Nil {
+			source = DocSource{Kind: "issue", ID: run.IssueID}
+		}
+		if source.Kind != "" {
+			r.Source, err = json.Marshal(source)
+			if err != nil {
+				return DocDetail{}, err
+			}
+		}
+	}
+	if err = setRevisionMetadata(ctx, q, &r, prev, authors); err != nil {
+		return DocDetail{}, err
+	}
+	if err = q.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Cutoff: r.CreatedAt.Add(-24 * time.Hour)}); err != nil {
+		return DocDetail{}, err
+	}
+	out := toDocDetail(d)
+	out.BlockAuthors = authors
+	return out, nil
+}
+
+func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
+	q := db.New(pool)
+	ids, err := q.DocsNeedingHistoryBackfill(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			qt := q.WithTx(tx)
+			d, err := qt.LockDocForWrite(ctx, db.LockDocForWriteParams{WorkspaceID: id.WorkspaceID, ID: id.DocID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			rows, err := qt.ListDocRevisions(ctx, db.ListDocRevisionsParams{WorkspaceID: id.WorkspaceID, DocID: id.DocID})
+			if err != nil {
+				return err
+			}
+			var prev db.DocRevision
+			restored := make(map[int32]db.DocRevision, len(rows))
+			for i := len(rows) - 1; i >= 0; i-- {
+				r := rows[i]
+				if r.BlockAuthors == nil {
+					writer := BlockAuthor{Actor: Actor{Type: r.AuthorType, ID: r.AuthorID}, UpdatedAt: r.CreatedAt}
+					if prev.Revision == 0 && r.Revision != 1 {
+						writer.Actor = Actor{Type: d.CreatedByType, ID: d.CreatedByID}
+					}
+					authors, err := blockAuthors(prev, r.Content, writer)
+					if err != nil {
+						return err
+					}
+					var target int32
+					if _, scanErr := fmt.Sscanf(r.Summary, "Rollback to v%d", &target); scanErr == nil {
+						if old, ok := restored[target]; ok && old.Content == r.Content {
+							authors, err = revisionAuthors(old)
+							if err != nil {
+								return err
+							}
+						}
+					}
+					if err = setRevisionMetadata(ctx, qt, &r, prev, authors); err != nil {
+						return err
+					}
+				}
+				prev = r
+				restored[r.Revision] = r
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision int32) (DocRevision, error) {
+	if _, err := visibleDoc(ctx, s.queries, ws, id, false); err != nil {
+		return DocRevision{}, err
+	}
+	r, err := s.queries.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: ws, DocID: id, Revision: revision})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DocRevision{}, ErrDocNotFound
+	}
+	if err != nil {
+		return DocRevision{}, err
+	}
+	return toDocRevision(r), nil
+}

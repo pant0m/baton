@@ -1,0 +1,124 @@
+package service_test
+
+import (
+	"baton/server/internal/service"
+	"errors"
+	"github.com/google/uuid"
+	"testing"
+	"time"
+)
+
+func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
+	agent := service.Actor{Type: service.ActorAgent, ID: uuid.New()}
+	runID := uuid.New()
+	run := service.WithRunPrincipal(ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: runID, TriggerUserID: f.owner}, "test")
+	now := statusNow
+	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return now })
+	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Draft", Content: "a\n\nb b\n\nc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(base int32, body string) service.DocDetail {
+		t.Helper()
+		v, e := docs.Update(ctx, f.ws, d.ID, owner, service.UpdateDocInput{ExpectedRevision: base, Content: &body})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	save(1, "A\n\nb b\n\nc")
+	v := save(1, "a\n\nb b\n\nC")
+	if v.Content != "A\n\nb b\n\nC" {
+		t.Fatal(v)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, owner, service.UpdateDocInput{ExpectedRevision: 1, Content: new("other\n\nb b\n\nc")})
+	var conflict *service.DocRevisionConflictError
+	if !errors.As(err, &conflict) || conflict.CurrentDoc.Revision != 3 || conflict.Code != "doc_merge_conflict" {
+		t.Fatal(err)
+	}
+	edit := func(old, next string, all bool) (service.DocDetail, error) {
+		return docs.Edit(run, f.ws, d.ID, agent, service.EditDocInput{Old: old, New: next, ReplaceAll: all})
+	}
+	for old, reason := range map[string]string{"missing": "not_found", "b": "ambiguous"} {
+		_, err := edit(old, "x", false)
+		if !errors.As(err, &conflict) || conflict.Reason != reason || conflict.CurrentDoc.Revision != 3 {
+			t.Fatal(err)
+		}
+	}
+	v, err = edit("A", "A", false)
+	if err != nil || v.Revision != 3 {
+		t.Fatal(v, err)
+	}
+	v, err = edit("b", "B", true)
+	if err != nil || v.Content != "A\n\nB B\n\nC" || v.BlockAuthors[1].ID != agent.ID || v.BlockAuthors[0].ID != owner.ID {
+		t.Fatal(v, err)
+	}
+	v = save(4, "B B\n\nA\n\nC")
+	if v.BlockAuthors[0].ID != agent.ID {
+		t.Fatal(v)
+	}
+	v, err = docs.Rollback(ctx, f.ws, d.ID, owner, service.RollbackDocInput{TargetRevision: 4, ExpectedRevision: 5})
+	if err != nil || v.BlockAuthors[1].ID != agent.ID {
+		t.Fatal(v, err)
+	}
+	history, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil || len(history) != 5 || history[2].RunID == nil || *history[2].RunID != runID {
+		t.Fatal(history, err)
+	}
+	now = now.Add(25 * time.Hour)
+	save(6, "later")
+	_, err = docs.Revision(ctx, f.ws, d.ID, 2)
+	if !errors.Is(err, service.ErrDocNotFound) {
+		t.Fatal(err)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, owner, service.UpdateDocInput{ExpectedRevision: 2, Content: new("retry")})
+	if !errors.As(err, &conflict) || conflict.Code != "" {
+		t.Fatal(err)
+	}
+}
+
+func TestDocHistoryBackfillAndPinRetention(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	owner := service.Actor{Type: "member", ID: f.owner}
+	writer := service.Actor{Type: "member", ID: uuid.New()}
+	now := statusNow
+	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return now })
+	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Retained", Content: "first\n\nsecond"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"first\n\nchanged", "first\n\nfinal"} {
+		d, err = docs.Update(ctx, f.ws, d.ID, writer, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: &content})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = f.pool.Exec(ctx, "UPDATE doc_revisions SET block_authors=NULL, group_revision=0 WHERE workspace_id=$1 AND doc_id=$2", f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = service.BackfillDocHistory(ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	d, err = docs.Get(ctx, f.ws, d.ID)
+	if err != nil || d.BlockAuthors[0].ID != owner.ID || d.BlockAuthors[1].ID != writer.ID {
+		t.Fatal(d, err)
+	}
+	_, err = f.pool.Exec(ctx, "INSERT INTO issue_deliverable_versions(workspace_id,deliverable_id,issue_id,version,doc_id,doc_revision,author_type,author_id,created_at) VALUES($1,$2,$3,1,$4,2,'member',$5,$6)", f.ws, uuid.New(), uuid.New(), d.ID, f.owner, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	_, err = docs.Update(ctx, f.ws, d.ID, owner, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new("latest"), Summary: new("Published")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := docs.Revision(ctx, f.ws, d.ID, 2)
+	if err != nil || pinned.Content != "first\n\nchanged" {
+		t.Fatal(pinned, err)
+	}
+}

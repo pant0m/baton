@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/migrations"
+	"baton/server/internal/service"
 	schema "baton/server/migrations"
 )
 
@@ -59,6 +60,9 @@ func run(ctx context.Context, args []string) error {
 		applied, err := migrations.Up(ctx, pool, schema.FS)
 		for _, version := range applied {
 			fmt.Println("applied", version)
+		}
+		if err == nil {
+			err = service.BackfillDocHistory(ctx, pool)
 		}
 		if err == nil && len(applied) == 0 {
 			fmt.Println("no pending migrations")

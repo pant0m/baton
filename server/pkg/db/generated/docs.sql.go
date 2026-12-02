@@ -159,7 +159,7 @@ INSERT INTO doc_revisions (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
-RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at
+RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at
 `
 
 type CreateDocRevisionParams struct {
@@ -198,6 +198,11 @@ func (q *Queries) CreateDocRevision(ctx context.Context, arg CreateDocRevisionPa
 		&i.AuthorType,
 		&i.AuthorID,
 		&i.CreatedAt,
+		&i.BlockAuthors,
+		&i.RunID,
+		&i.Source,
+		&i.GroupRevision,
+		&i.GroupStartedAt,
 	)
 	return i, err
 }
@@ -261,6 +266,35 @@ type DeleteDocRevisionsByDocParams struct {
 func (q *Queries) DeleteDocRevisionsByDoc(ctx context.Context, arg DeleteDocRevisionsByDocParams) error {
 	_, err := q.db.Exec(ctx, deleteDocRevisionsByDoc, arg.WorkspaceID, arg.DocID)
 	return err
+}
+
+const docsNeedingHistoryBackfill = `-- name: DocsNeedingHistoryBackfill :many
+SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id
+`
+
+type DocsNeedingHistoryBackfillRow struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) DocsNeedingHistoryBackfill(ctx context.Context) ([]DocsNeedingHistoryBackfillRow, error) {
+	rows, err := q.db.Query(ctx, docsNeedingHistoryBackfill)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DocsNeedingHistoryBackfillRow{}
+	for rows.Next() {
+		var i DocsNeedingHistoryBackfillRow
+		if err := rows.Scan(&i.WorkspaceID, &i.DocID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getDoc = `-- name: GetDoc :one
@@ -333,7 +367,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 }
 
 const getDocRevision = `-- name: GetDocRevision :one
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2 AND revision = $3
 `
 
@@ -357,6 +391,11 @@ func (q *Queries) GetDocRevision(ctx context.Context, arg GetDocRevisionParams) 
 		&i.AuthorType,
 		&i.AuthorID,
 		&i.CreatedAt,
+		&i.BlockAuthors,
+		&i.RunID,
+		&i.Source,
+		&i.GroupRevision,
+		&i.GroupStartedAt,
 	)
 	return i, err
 }
@@ -432,7 +471,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 }
 
 const listDocRevisions = `-- name: ListDocRevisions :many
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2
 ORDER BY revision DESC
 `
@@ -462,6 +501,11 @@ func (q *Queries) ListDocRevisions(ctx context.Context, arg ListDocRevisionsPara
 			&i.AuthorType,
 			&i.AuthorID,
 			&i.CreatedAt,
+			&i.BlockAuthors,
+			&i.RunID,
+			&i.Source,
+			&i.GroupRevision,
+			&i.GroupStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -714,6 +758,28 @@ func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams
 	return column_1, err
 }
 
+const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
+DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.doc_id = $2
+ AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
+ AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
+    AND n.group_revision = r.group_revision AND n.revision > r.revision)
+ AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = r.workspace_id
+    AND v.doc_id = r.doc_id AND v.doc_revision = r.revision)
+ AND NOT EXISTS (SELECT 1 FROM issue_deliverables d WHERE d.workspace_id = r.workspace_id
+    AND d.current_doc_id = r.doc_id AND d.current_doc_revision = r.revision)
+`
+
+type PruneDocIntermediateRevisionsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Cutoff      time.Time `json:"cutoff"`
+}
+
+func (q *Queries) PruneDocIntermediateRevisions(ctx context.Context, arg PruneDocIntermediateRevisionsParams) error {
+	_, err := q.db.Exec(ctx, pruneDocIntermediateRevisions, arg.WorkspaceID, arg.DocID, arg.Cutoff)
+	return err
+}
+
 const reparentDocChildren = `-- name: ReparentDocChildren :exec
 UPDATE docs
 SET parent_id = $1,
@@ -760,6 +826,37 @@ func (q *Queries) ReparentDocCommentReplies(ctx context.Context, arg ReparentDoc
 		arg.WorkspaceID,
 		arg.DocID,
 		arg.CommentID,
+	)
+	return err
+}
+
+const setDocRevisionMetadata = `-- name: SetDocRevisionMetadata :exec
+UPDATE doc_revisions SET block_authors = $1, run_id = $2,
+    source = $3, group_revision = $4, group_started_at = $5
+WHERE workspace_id = $6 AND doc_id = $7 AND revision = $8
+`
+
+type SetDocRevisionMetadataParams struct {
+	BlockAuthors   []byte             `json:"block_authors"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	Source         []byte             `json:"source"`
+	GroupRevision  int32              `json:"group_revision"`
+	GroupStartedAt pgtype.Timestamptz `json:"group_started_at"`
+	WorkspaceID    uuid.UUID          `json:"workspace_id"`
+	DocID          uuid.UUID          `json:"doc_id"`
+	Revision       int32              `json:"revision"`
+}
+
+func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevisionMetadataParams) error {
+	_, err := q.db.Exec(ctx, setDocRevisionMetadata,
+		arg.BlockAuthors,
+		arg.RunID,
+		arg.Source,
+		arg.GroupRevision,
+		arg.GroupStartedAt,
+		arg.WorkspaceID,
+		arg.DocID,
+		arg.Revision,
 	)
 	return err
 }

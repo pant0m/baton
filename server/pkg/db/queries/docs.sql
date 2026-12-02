@@ -169,3 +169,21 @@ SELECT EXISTS (
     SELECT 1 FROM issue_deliverable_versions v
     WHERE v.workspace_id = @workspace_id AND v.doc_id = @doc_id::uuid
 );
+
+-- name: SetDocRevisionMetadata :exec
+UPDATE doc_revisions SET block_authors = @block_authors, run_id = sqlc.narg(run_id),
+    source = @source, group_revision = @group_revision, group_started_at = @group_started_at
+WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision;
+
+-- name: DocsNeedingHistoryBackfill :many
+SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id;
+
+-- name: PruneDocIntermediateRevisions :exec
+DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id
+ AND r.created_at < @cutoff AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
+ AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
+    AND n.group_revision = r.group_revision AND n.revision > r.revision)
+ AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = r.workspace_id
+    AND v.doc_id = r.doc_id AND v.doc_revision = r.revision)
+ AND NOT EXISTS (SELECT 1 FROM issue_deliverables d WHERE d.workspace_id = r.workspace_id
+    AND d.current_doc_id = r.doc_id AND d.current_doc_revision = r.revision);

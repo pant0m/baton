@@ -367,7 +367,7 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID
 		if *docID == uuid.Nil {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "doc_id", Message: "document must belong to this workspace"}
 		}
-		doc, err := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: *docID})
+		doc, err := visibleDoc(ctx, q, wsID, *docID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "doc_id", Message: "document must belong to this workspace"}
 		}
@@ -850,6 +850,9 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 		}, nil
 
 	case ver.DocID.Valid:
+		if _, err := visibleDoc(ctx, s.queries, deliverable.WorkspaceID, ver.DocID.Bytes, false); err != nil {
+			return DeliverableDownload{}, err
+		}
 		docRev := int32(1)
 		if ver.DocRevision.Valid && ver.DocRevision.Int32 > 0 {
 			docRev = ver.DocRevision.Int32
