@@ -170,6 +170,10 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	if err != nil || len(latest) != 2 || latest[0].Delivery != latest[1].Delivery || latest[0].SourceRunID == latest[1].SourceRunID {
 		t.Fatal(latest, err)
 	}
+	newest, err := f.issues.ReviewHistory(ctx, f.ws, issue.Identifier, true)
+	if err != nil || len(newest) != 1 || newest[0].ID != latest[0].ID {
+		t.Fatalf("latest history = %v, err=%v", newest, err)
+	}
 	for i, want := range []string{"second", "first"} {
 		view, err := f.issues.GetReviewDiff(ctx, f.ws, issue.Identifier, latest[i].ID)
 		if err != nil || view.Diff == nil || view.Diff.PatchText != want || len(view.LineComments) != i {

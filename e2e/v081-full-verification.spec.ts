@@ -278,13 +278,17 @@ test("real daemon + server + UI: v0.8.1 universal plugin hooks (Codex & Claude) 
       reviews: Array<{
         state: string;
         decision_reason: string;
-        line_comments: Array<{ file_path: string; line_number: number; body: string }>;
+        id: string;
       }>;
     };
     const returnedRound = reviewsRes.reviews.find(r => r.state === "returned");
     expect(returnedRound).toBeTruthy();
     expect(returnedRound!.decision_reason).toBe("");
-    expect(returnedRound!.line_comments).toEqual([
+    const roundDiff = await page.request.get(`/api/issues/${codexIssue.id}/reviews/${returnedRound!.id}/diff`, {
+      headers: { "X-Workspace-ID": owner.id },
+    });
+    expect(roundDiff.ok()).toBeTruthy();
+    expect((await roundDiff.json()).line_comments).toEqual([
       expect.objectContaining({
         file_path: "feature.go",
         line_number: 4,

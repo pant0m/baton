@@ -125,11 +125,20 @@ func (s *IssueService) reviewIssue(ctx context.Context, ws uuid.UUID, ref string
 }
 
 func (s *IssueService) Reviews(ctx context.Context, ws uuid.UUID, ref string) ([]db.IssueReview, error) {
+	return s.ReviewHistory(ctx, ws, ref, false)
+}
+
+func (s *IssueService) ReviewHistory(ctx context.Context, ws uuid.UUID, ref string, latestOnly bool) ([]db.IssueReview, error) {
 	row, err := s.reviewIssue(ctx, ws, ref)
 	if err != nil {
 		return nil, err
 	}
-	rounds, err := s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	var rounds []db.IssueReview
+	if latestOnly {
+		rounds, err = s.queries.ListLatestIssueReview(ctx, db.ListLatestIssueReviewParams{WorkspaceID: ws, IssueID: row.ID})
+	} else {
+		rounds, err = s.queries.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: ws, IssueID: row.ID})
+	}
 	if err != nil {
 		return nil, err
 	}

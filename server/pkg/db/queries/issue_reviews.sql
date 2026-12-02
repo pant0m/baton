@@ -1,6 +1,9 @@
 -- name: ListIssueReviews :many
 SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id ORDER BY round_no DESC;
 
+-- name: ListLatestIssueReview :many
+SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id ORDER BY round_no DESC LIMIT 1;
+
 -- name: GetIssueReview :one
 SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id;
 

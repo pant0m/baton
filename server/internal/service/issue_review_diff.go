@@ -326,31 +326,6 @@ func (s *IssueService) DeleteReviewLineComment(ctx context.Context, wsID uuid.UU
 	return nil
 }
 
-func (s *IssueService) ReviewLineCommentsByIssue(ctx context.Context, wsID, issueID uuid.UUID) (map[uuid.UUID][]ReviewLineCommentView, error) {
-	rows, err := s.queries.ListIssueReviewLineComments(ctx, db.ListIssueReviewLineCommentsParams{
-		WorkspaceID: wsID,
-		IssueID:     issueID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list issue review line comments: %w", err)
-	}
-	out := make(map[uuid.UUID][]ReviewLineCommentView)
-	nameCache := make(map[Actor]string)
-	for _, c := range rows {
-		key := Actor{Type: c.AuthorType, ID: c.AuthorID}
-		authorName, cached := nameCache[key]
-		if !cached {
-			authorName, err = runAuthorName(ctx, s.queries, wsID, c.AuthorType, c.AuthorID)
-			if err != nil {
-				return nil, err
-			}
-			nameCache[key] = authorName
-		}
-		out[c.ReviewID] = append(out[c.ReviewID], toReviewLineCommentView(c, authorName))
-	}
-	return out, nil
-}
-
 const legacyReviewHeading = "### Inline Code Review Comments\n"
 
 var legacyReviewStart = regexp.MustCompile("(?:^|\\n\\n)### Inline Code Review Comments\\n- `\\[[^\\n]+:L[0-9]+(?:-L[0-9]+)?\\]` \\((?:old|new)\\): ")

@@ -159,53 +159,6 @@ func (q *Queries) GetReviewLineComment(ctx context.Context, arg GetReviewLineCom
 	return i, err
 }
 
-const listIssueReviewLineComments = `-- name: ListIssueReviewLineComments :many
-SELECT id, workspace_id, issue_id, review_id, run_id, file_path, line_side, line_number, end_line_number, code_snippet, body, author_type, author_id, resolved_at, created_at FROM review_line_comments
-WHERE workspace_id = $1 AND issue_id = $2
-ORDER BY review_id, file_path ASC, line_number ASC, created_at ASC, id ASC
-`
-
-type ListIssueReviewLineCommentsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-}
-
-func (q *Queries) ListIssueReviewLineComments(ctx context.Context, arg ListIssueReviewLineCommentsParams) ([]ReviewLineComment, error) {
-	rows, err := q.db.Query(ctx, listIssueReviewLineComments, arg.WorkspaceID, arg.IssueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ReviewLineComment{}
-	for rows.Next() {
-		var i ReviewLineComment
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.ReviewID,
-			&i.RunID,
-			&i.FilePath,
-			&i.LineSide,
-			&i.LineNumber,
-			&i.EndLineNumber,
-			&i.CodeSnippet,
-			&i.Body,
-			&i.AuthorType,
-			&i.AuthorID,
-			&i.ResolvedAt,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listReviewLineComments = `-- name: ListReviewLineComments :many
 SELECT id, workspace_id, issue_id, review_id, run_id, file_path, line_side, line_number, end_line_number, code_snippet, body, author_type, author_id, resolved_at, created_at FROM review_line_comments
 WHERE workspace_id = $1 AND review_id = $2

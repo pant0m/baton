@@ -93,6 +93,7 @@ function RoundDetails({
   squads,
   prUrl,
   apiBase,
+  expanded = false,
 }: {
   round: Round;
   members: readonly Member[];
@@ -100,8 +101,16 @@ function RoundDetails({
   squads?: readonly Squad[];
   prUrl?: string;
   apiBase: string;
+  expanded?: boolean;
 }) {
-  const { slug } = useWorkspace();
+  const { slug, id: workspaceId } = useWorkspace();
+  const api = useApi();
+  const diff = useQuery({
+    ...reviewDiffQueryOptions(api, workspaceId, round.issueId, round.id),
+    enabled: expanded,
+    retry: false,
+  });
+  const comments = expanded ? diff.data?.lineComments ?? round.lineComments : [];
   const submitter =
     round.submittedBy.type === "member"
       ? memberName(round.submittedBy.id, members)
@@ -133,10 +142,10 @@ function RoundDetails({
             <Markdown source={text} slug={slug} members={members} agents={agents} squads={squads} />
           </div>
         ))}
-      {round.state !== "pending" && round.lineComments.length > 0 && (
+      {comments.length > 0 && (
         <div className="grid gap-1">
           <p className="text-caption font-medium text-muted">{t("reviewDiffCommentLabel")}</p>
-          <RoundLineComments comments={round.lineComments} />
+          <RoundLineComments comments={comments} />
         </div>
       )}
       {frozenDeliverables.length > 0 && (
@@ -388,7 +397,14 @@ export function IssueReviewPanel({
   const linkedPRs = linked.data?.pullRequests ?? [];
   const usesPR = linkedPRs.some(pr => pr.linkSource === "ship") || (linkedPRs.length>0 && resourceProject.data?.resources.some(r => "autoPr" in r.ref && r.ref.autoPr));
   const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
-  const latestHistoricalId = !pending ? rounds[0]?.id : undefined;
+  const previous = pending && rounds[1]?.state === "returned" ? rounds[1] : undefined;
+  const previousDiff = useQuery({
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, previous?.id ?? ""),
+    enabled: Boolean(previous),
+    retry: false,
+  });
+  const previousComments = previousDiff.data?.lineComments ?? previous?.lineComments ?? [];
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const squads = useQuery({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
     enabled: rounds.some((round) => round.squadId),
@@ -510,14 +526,14 @@ export function IssueReviewPanel({
             currentUserId={me.user.id}
             canAdmin={canAdmin}
           />
-          {rounds[1]?.state === "returned" && (Boolean(rounds[1].reason) || rounds[1].lineComments.length > 0) && (
+          {previous && (Boolean(previous.reason) || previousComments.length > 0) && (
             <Callout tone="warning">
               <div className="grid gap-2">
                 <p className="font-medium">{t("reviewPrior")}</p>
-                {rounds[1].reason && (
-                  <Markdown source={rounds[1].reason} slug={ws.slug} members={members} agents={agents} squads={squads.data?.squads} />
+                {previous.reason && (
+                  <Markdown source={previous.reason} slug={ws.slug} members={members} agents={agents} squads={squads.data?.squads} />
                 )}
-                {rounds[1].lineComments.length > 0 && <RoundLineComments comments={rounds[1].lineComments} />}
+                {previousComments.length > 0 && <RoundLineComments comments={previousComments} />}
               </div>
             </Callout>
           )}
@@ -576,13 +592,22 @@ export function IssueReviewPanel({
       {rounds
         .filter((r) => r.state !== "pending")
         .map((r) => (
-          <details key={r.id} className="border-t border-divider pt-2">
+          <details key={r.id} className="border-t border-divider pt-2" onToggle={event => {
+            const open = event.currentTarget.open;
+            setExpanded(current => {
+              if (current.has(r.id) === open) return current;
+              const next = new Set(current);
+              if (open) next.add(r.id);
+              else next.delete(r.id);
+              return next;
+            });
+          }}>
             <summary className="cursor-pointer font-medium">
               {t("reviewVersion", { round: r.round })} · {t(r.waitingForMerge && issue.statusKey===r.statusKey && rounds[0]?.id===r.id ? "deliveryWaitingMerge" : stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
-            {(r.automatic || r.id === latestHistoricalId) && (
+            <RoundDetails round={r} expanded={expanded.has(r.id)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
+            {expanded.has(r.id) && (r.automatic || !pending && rounds[0]?.id === r.id) && (
               <div className="mt-2">
                 <ReviewDiffPanel
                   issueId={issue.id}

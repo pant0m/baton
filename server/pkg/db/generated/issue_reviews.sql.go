@@ -392,6 +392,66 @@ func (q *Queries) ListIssueReviews(ctx context.Context, arg ListIssueReviewsPara
 	return items, nil
 }
 
+const listLatestIssueReview = `-- name: ListLatestIssueReview :many
+SELECT id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge FROM issue_reviews WHERE workspace_id = $1 AND issue_id = $2 ORDER BY round_no DESC LIMIT 1
+`
+
+type ListLatestIssueReviewParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListLatestIssueReview(ctx context.Context, arg ListLatestIssueReviewParams) ([]IssueReview, error) {
+	rows, err := q.db.Query(ctx, listLatestIssueReview, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueReview{}
+	for rows.Next() {
+		var i IssueReview
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.WorkflowID,
+			&i.StatusKey,
+			&i.RoundNo,
+			&i.ReviewerID,
+			&i.SubmittedByType,
+			&i.SubmittedByID,
+			&i.ReturnToType,
+			&i.ReturnToID,
+			&i.StepCriteria,
+			&i.IssueCriteria,
+			&i.Delivery,
+			&i.SourceCommentID,
+			&i.CommentRevision,
+			&i.SourceRunID,
+			&i.NextStatusKey,
+			&i.BackStatusKey,
+			&i.SubmittedAt,
+			&i.State,
+			&i.DecisionBy,
+			&i.DecisionReason,
+			&i.DecidedAt,
+			&i.InvalidatedAt,
+			&i.FrozenDeliverables,
+			&i.Automatic,
+			&i.ProcessingID,
+			&i.ProcessingUntil,
+			&i.WaitingForMerge,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMyPendingReviews = `-- name: ListMyPendingReviews :many
 SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
     COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,

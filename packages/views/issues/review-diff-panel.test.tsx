@@ -765,6 +765,7 @@ test("IssueReviewPanel shows the return reason as written and renders line comme
     invalidated_at: null,
   };
 
+  const diffRequests: string[] = [];
   mountIssues(
     <IssueReviewPanel
       issue={round2Issue}
@@ -775,7 +776,8 @@ test("IssueReviewPanel shows the return reason as written and renders line comme
       defaultKeys: ["todo", "in_progress", "in_review", "done"],
       respond: (url) => {
         if (url.pathname === `/api/issues/${issueId}/reviews`) {
-          return Response.json({ reviews: [round2Pending, round1Returned] });
+          return Response.json({ reviews: [round2Pending, { ...round1Returned, line_comments: undefined },
+            { ...round1Returned, line_comments: undefined, id: "rev-older", round_no: 0 }] });
         }
         if (url.pathname === `/api/issues/${issueId}/pull-requests`) {
           return Response.json({ pull_requests: [] });
@@ -785,6 +787,10 @@ test("IssueReviewPanel shows the return reason as written and renders line comme
         }
         if (url.pathname === `/api/issues/${issueId}/runs`) {
           return Response.json({ runs: [], next_cursor: null });
+        }
+        if (url.pathname.endsWith("/diff")) diffRequests.push(url.pathname);
+        if (url.pathname.endsWith("/rev-round-1/diff")) {
+          return Response.json({ review_id: "rev-round-1", run_id: "run-diff-1", diff: null, line_comments: round1Returned.line_comments });
         }
         if (url.pathname.endsWith("/diff")) {
           return Response.json({ review_id: "rev-round-2", run_id: "run-diff-2", diff: null, line_comments: [] });
@@ -796,7 +802,10 @@ test("IssueReviewPanel shows the return reason as written and renders line comme
   const panel = await screen.findByRole("region", { name: t("reviewTitle") });
   expect(await within(panel).findAllByText("请补齐空字符串校验。")).not.toHaveLength(0);
   const expectedAnchor = t("reviewDiffCommentAnchor", { file: "src/auth.ts", line: 11 });
-  expect(within(panel).getAllByText(expectedAnchor).length).toBeGreaterThanOrEqual(2);
+  expect(await within(panel).findAllByText(expectedAnchor)).toHaveLength(1);
+  expect(diffRequests.some(path => path.endsWith("/rev-older/diff"))).toBe(false);
+  panel.querySelector("details")!.open = true;
+  await waitFor(() => expect(within(panel).getAllByText(expectedAnchor)).toHaveLength(2));
   expect(within(panel).getAllByText("这里需要先过滤空白字符再判断长度。").length).toBeGreaterThanOrEqual(2);
   expect(within(panel).queryByText(/Inline Code Review Comments/u)).toBeNull();
 });
