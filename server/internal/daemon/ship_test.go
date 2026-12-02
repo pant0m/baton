@@ -110,6 +110,13 @@ func initBareAndCloneRepo(t *testing.T, owner, repo string) (bareDir, cloneDir s
 func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 	ctx := t.Context()
 	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "widgets")
+	fixtureGit := workspaceGit(WorkspaceConfig{AllowFileGitURLs: true})
+	if _, err := fixtureGit.Output(ctx, cloneDir, "remote", "set-url", "--push", "origin", bareDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureGit.Output(ctx, cloneDir, "remote", "set-url", "origin", filepath.Join(filepath.Dir(bareDir), "fetch-only.git")); err != nil {
+		t.Fatal(err)
+	}
 	browseRoot := filepath.Dir(cloneDir)
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {

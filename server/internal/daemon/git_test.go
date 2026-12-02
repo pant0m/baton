@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -168,5 +169,51 @@ func TestTokenTransportPolicy(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(https.command(t.Context(), "", []string{"version"}).Env, " "), "fixture-trace") {
 		t.Error("trace target inherited")
+	}
+}
+
+func TestAuthenticatedMirrorMaterialization(t *testing.T) {
+	// The checkout stand-in asks Git for the headers applicable to each LFS
+	// URL. All transport operations are intercepted before reaching a network.
+	dir := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := "https://code.example.test/team/project.git"
+	script := `#!/bin/sh
+case " $* " in
+ *" fetch "*) exit 0;;
+ *" rev-parse "*) echo deadbeef;exit 0;;
+ *" worktree add "*)
+  "$REALGIT" config --get-urlmatch http.extraHeader https://code.example.test/team/project.git/info/lfs >/dev/null || { echo "LFS checkout has no repository credential" >&2; exit 1; }
+  "$REALGIT" config --get-urlmatch http.extraHeader https://other.example.test/lfs >/dev/null && exit 2
+  exit 0;;
+ *" remote get-url "*|*" ls-remote --get-url "*) echo https://code.example.test/team/project.git;exit 0;;
+esac
+exit 3
+`
+	if err = os.WriteFile(filepath.Join(dir, "git"), []byte(strings.ReplaceAll(script, "$REALGIT", realGit)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	var b protocol.RunExecutionBundle
+	b.Agent.EnvVars = map[string]string{"GITLAB_API_URL": "https://code.example.test/api/v4", "GITLAB_TOKEN": "fixture"}
+	if err = prepareWorktree(t.Context(), WorkspaceConfig{}, filepath.Join(dir, "checkout"), dir, protocol.ProjectResourceSnapshot{URL: remote}, &b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMultiplePushCredentialsAreIndependent(t *testing.T) {
+	first, second := "https://one.example.test/team/repo", "https://two.example.test/team/repo"
+	runner := gitRunner{}.withRemoteAuth(first, remoteRepoInfo{Token: "fixture-one"}).withRemoteAuth(second, remoteRepoInfo{Token: "fixture-two", Provider: "gitlab"})
+	for remote, userToken := range map[string]string{first: "x-access-token:fixture-one", second: "oauth2:fixture-two"} {
+		header, err := runner.Output(t.Context(), "", "config", "--get-urlmatch", "http.extraHeader", remote)
+		if err != nil || header != "Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte(userToken)) {
+			t.Error("incorrect credential scope", remote)
+		}
+	}
+	if strings.Contains(runner.redact("fixture-one fixture-two"), "fixture-") {
+		t.Error("multi-remote diagnostic was not redacted")
 	}
 }

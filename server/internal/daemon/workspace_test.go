@@ -2,17 +2,21 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -820,7 +824,20 @@ func TestSweepStaleChatWorkdirs(t *testing.T) {
 	}
 }
 
-func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
+func TestPrivateRepositoryCloneAndFetch(t *testing.T) { privateRepository(t, false) }
+
+func TestPrivateLFSCheckout(t *testing.T) {
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		t.Skip("git-lfs required for real smudge filter")
+	}
+	privateRepository(t, true)
+}
+
+func privateRepository(t *testing.T, lfs bool) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	const object = "materialized fixture\n"
+	oid := fmt.Sprintf("%x", sha256.Sum256([]byte(object)))
 	cfg := WorkspaceConfig{DataDir: t.TempDir(), AllowFileGitURLs: true}
 	root := t.TempDir()
 	repo := filepath.Join(root, "team", "repo.git")
@@ -836,6 +853,12 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 	}
 	run("init", "-b", "main")
 	run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "first")
+	if lfs {
+		writeTestFile(t, filepath.Join(repo, ".gitattributes"), "payload filter=lfs diff=lfs merge=lfs -text\n")
+		writeTestFile(t, filepath.Join(repo, "payload"), fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", oid, len(object)))
+		run("add", ".gitattributes", "payload")
+		run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "LFS pointer")
+	}
 	bare := t.TempDir()
 	if _, err := git.Output(t.Context(), "", "clone", "--bare", repo, filepath.Join(bare, "team", "repo.git")); err != nil {
 		t.Fatal(err)
@@ -851,11 +874,19 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
+		if lfs && r.URL.Path == "/team/repo.git/info/lfs/objects/batch" {
+			w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+			fmt.Fprintf(w, `{"transfer":"basic","objects":[{"oid":%q,"size":%d,"actions":{"download":{"href":%q}}}]}`, oid, len(object), "https://"+r.Host+"/team/repo.git/info/lfs/object")
+			return
+		}
+		if lfs && r.URL.Path == "/team/repo.git/info/lfs/object" {
+			fmt.Fprint(w, object)
+			return
+		}
 		files.ServeHTTP(w, r)
 	}))
 	defer host.Close()
 	// Do not invoke a real host credential helper in the unauthenticated case.
-	t.Setenv("HOME", t.TempDir())
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[credential]\nhelper =\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -865,6 +896,11 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 	}
 	if _, err := git.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", certFile); err != nil {
 		t.Fatal(err)
+	}
+	if lfs {
+		if _, err := git.Output(t.Context(), repo, "lfs", "install", "--skip-repo", "--force"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_API_URL"} {
 		t.Setenv(key, "")
@@ -897,12 +933,51 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if lfs {
+			got, err := os.ReadFile(filepath.Join(path, "payload"))
+			if err != nil || string(got) != object {
+				release()
+				t.Fatalf("LFS payload=%q, err=%v", got, err)
+			}
+		}
 		release()
 		config, err := git.Output(t.Context(), path, "config", "--local", "--list")
 		if err != nil || strings.Contains(config, token) || strings.Contains(config, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))) || !strings.Contains(config, "remote.origin.url="+remote) {
 			t.Fatal("unexpected persisted repository configuration", err)
 		}
 	}
+	if lfs {
+		var contacted atomic.Bool
+		foreign := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			contacted.Store(true)
+			if r.Header.Get("Authorization") != "" {
+				t.Error("foreign LFS endpoint received repository authentication")
+			}
+			http.Error(w, "LFS access denied", http.StatusForbidden)
+		}))
+		defer foreign.Close()
+		// Remove the machine fixture so only the agent's repository credential is in scope.
+		if _, err := git.Output(t.Context(), "", "config", "--global", "--unset-all", "credential.helper"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git.Output(t.Context(), "", "config", "--global", "credential.helper", ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := git.Output(t.Context(), "", "config", "--global", "lfs.url", foreign.URL+"/lfs"); err != nil {
+			t.Fatal(err)
+		}
+		cfg.DataDir = t.TempDir()
+		bundle.Run.IssueID = uuid.New()
+		bundle.Agent.EnvVars["GH_TOKEN"] = token
+		_, release, err := PrepareWorkspace(t.Context(), cfg, &locks, &bundle)
+		if release != nil {
+			release()
+		}
+		if !contacted.Load() || err == nil || !strings.Contains(err.Error(), "LFS checkout failed") {
+			t.Fatalf("expected LFS guidance, got %v", err)
+		}
+	}
+
 }
 
 func TestAuthenticatedGitRequiresFinalURL(t *testing.T) {

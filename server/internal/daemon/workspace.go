@@ -504,8 +504,17 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	info := parseRemoteRepoInfo(repo.URL, bundle)
-	remoteGit := workspaceGit(cfg).withRemoteAuth(repo.URL, info).Env("LC_ALL=C")
+	// Resolve insteadOf using the same configuration as this transport.
+	resolveDir := ""
+	if _, err := os.Stat(mirror); err == nil {
+		resolveDir = mirror
+	}
+	fetchURL, err := workspaceGit(cfg).Output(ctx, resolveDir, "ls-remote", "--get-url", "--", repo.URL)
+	if err != nil {
+		return err
+	}
+	info := parseRemoteRepoInfo(fetchURL, bundle)
+	remoteGit := workspaceGit(cfg).withRemoteAuth(fetchURL, info).Env("LC_ALL=C")
 	remoteError := func(err error) error {
 		message := strings.ToLower(err.Error())
 		if info.Provider != "" && (strings.HasPrefix(repo.URL, "https://") || strings.HasPrefix(repo.URL, "http://")) &&
@@ -539,7 +548,16 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 	} else if _, err := remoteGit.Output(ctx, "", "-C", mirror, "fetch", "--prune", "--", repo.URL, "+refs/*:refs/*"); err != nil {
 		return remoteError(err)
 	}
-	return addWorktree(runGit, path, mirror, ref)
+	checkoutURL, err := workspaceGit(cfg).Output(ctx, mirror, "remote", "get-url", "origin")
+	if err != nil {
+		return err
+	}
+	checkout := workspaceGit(cfg).withRemoteAuth(checkoutURL, parseRemoteRepoInfo(checkoutURL, bundle))
+	err = addWorktree(func(args ...string) (string, error) { return checkout.Output(ctx, "", args...) }, path, mirror, ref)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "lfs") {
+		return &PreparationError{"repository_lfs_failed", fmt.Sprintf("LFS checkout failed; repository credentials are scoped to the HTTPS repository URL: %v", err)}
+	}
+	return err
 }
 
 func gitPreparationError(err error, kind, detail string) error {

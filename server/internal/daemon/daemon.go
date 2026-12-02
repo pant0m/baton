@@ -1421,7 +1421,7 @@ type runExecutionOutcome struct {
 
 func safePreparationFailureCode(kind string) string {
 	switch kind {
-	case "invalid_path", "machine_mismatch", "invalid_repository", "repository_auth_required", "incompatible_worktree", "invalid_ref",
+	case "invalid_path", "machine_mismatch", "invalid_repository", "repository_auth_required", "repository_lfs_failed", "incompatible_worktree", "invalid_ref",
 		"worktree_not_git_repo", "worktree_no_commits", "worktree_untracked_limit",
 		"worktree_branch_checked_out", "worktree_replay_failed", "worktree_unresolved_conflict", "worktree_delivery_refused":
 		return kind
@@ -1480,6 +1480,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		if errors.As(err, &preparation) {
 			kind = agent.FailurePermanent
 			code = safePreparationFailureCode(preparation.FailureKind)
+			if code == "repository_lfs_failed" {
+				kind = agent.FailureTransient
+			}
 		}
 		return failed(err, kind, code), nil
 	}

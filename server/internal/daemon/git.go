@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -29,7 +31,7 @@ type gitRunner struct {
 	allowFileURLs bool
 	timeout       time.Duration
 	env           []string
-	redactor      *agent.Redactor
+	redactors     []*agent.Redactor
 	authHint      string
 }
 
@@ -69,14 +71,22 @@ func (g gitRunner) withRemoteAuth(remote string, info remoteRepoInfo) gitRunner 
 		user = "oauth2"
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
-	g.redactor = agent.NewRedactor(info.Token, basic)
+	index := 2 * len(g.redactors)
+	g.redactors = append(slices.Clone(g.redactors), agent.NewRedactor(info.Token, basic))
 	g.authHint = "authenticated Git redirects are disabled; use the final HTTPS repository URL"
-	return g.Env("GIT_TRACE2=0", "GIT_TRACE2_EVENT=0", "GIT_TRACE2_PERF=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=http."+remote+".followRedirects", "GIT_CONFIG_VALUE_1=false", "GIT_CONFIG_KEY_0=http."+remote+".extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
+	return g.Env(
+		"GIT_TRACE2=0", "GIT_TRACE2_EVENT=0", "GIT_TRACE2_PERF=0",
+		"GIT_CONFIG_COUNT="+strconv.Itoa(index+2),
+		"GIT_CONFIG_KEY_"+strconv.Itoa(index)+"=http."+remote+".extraHeader",
+		"GIT_CONFIG_VALUE_"+strconv.Itoa(index)+"=Authorization: Basic "+basic,
+		"GIT_CONFIG_KEY_"+strconv.Itoa(index+1)+"=http."+remote+".followRedirects",
+		"GIT_CONFIG_VALUE_"+strconv.Itoa(index+1)+"=false",
+	)
 }
 
 func (g gitRunner) redact(s string) string {
-	if g.redactor != nil {
-		return g.redactor.RedactString(s)
+	for _, redactor := range g.redactors {
+		s = redactor.RedactString(s)
 	}
 	return s
 }

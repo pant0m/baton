@@ -23,6 +23,7 @@ import (
 const (
 	runInvalidPath            = "run failed (local directory is outside the daemon browse root, unavailable, or changed)"
 	runMachineMismatch        = "run failed (local directory belongs to another machine)"
+	runRepositoryLFSFailed    = "run failed (repository LFS checkout failed)"
 	runRepositoryAuthRequired = "run failed (repository access requires a token)"
 	runInvalidRepository      = "run failed (repository URL or ref is not allowed)"
 	runIncompatibleWorktree   = "run failed (existing issue worktree does not match the selected repository)"
@@ -55,6 +56,8 @@ func failureMessageForCode(code string) string {
 		return runInvalidPath
 	case "machine_mismatch":
 		return runMachineMismatch
+	case "repository_lfs_failed":
+		return runRepositoryLFSFailed
 	case "repository_auth_required":
 		return runRepositoryAuthRequired
 	case "invalid_repository":
@@ -104,7 +107,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		return ""
 	}
 	switch stored {
-	case runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runIncompatibleWorktree, runInvalidRef,
+	case runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runRepositoryLFSFailed, runIncompatibleWorktree, runInvalidRef,
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,

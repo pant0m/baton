@@ -543,14 +543,18 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	}
 
 	// Step 2: Push branch to origin and open/reuse Draft PR.
-	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "origin")
+	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "--push", "--all", "origin")
 	if err != nil || remoteURL == "" {
-		remoteURL = res.URL
+		logWarn(fmt.Errorf("cannot determine push URL for origin: %v", err))
+		return
 	}
-	info := parseRemoteRepoInfo(remoteURL, bundle)
-
+	pushURLs := strings.Split(remoteURL, "\n")
+	for _, target := range pushURLs {
+		runner = runner.withRemoteAuth(target, parseRemoteRepoInfo(target, bundle))
+	}
+	// Git pushes to every configured destination; the first hosts the draft PR.
+	info := parseRemoteRepoInfo(pushURLs[0], bundle)
 	pushArgs := []string{"push", "--force-with-lease", "origin", pushSource + ":refs/heads/" + branch}
-	runner = runner.withRemoteAuth(remoteURL, info)
 	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
 		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
 		return
