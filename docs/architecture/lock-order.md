@@ -1,0 +1,32 @@
+# 行锁顺序
+
+改任何会加行锁的事务前先读这份文档。改了某个操作的加锁序列，在同一次改动里更新对应的条目。
+
+表之间的顺序以 `server/internal/testutil/lockorder.go` 的 `lockRanks` 为准，这里的第一条和它保持一致。用数据库的测试会检查表一级的顺序、同级互斥表不同时加锁、`members` 只在任何有序表之前加锁。同一张表内的行顺序、同表重复加锁、同一事务刚 `INSERT` 的表随后 `UPDATE` / `DELETE`，测试查不到，靠这份文档和代码评审。
+
+## 总顺序和通用规则
+
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `projects (4, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
+- 取得后序锁后不得回头取得前序锁。`issues (5a)` 与 `chats (5b)` 互斥，每个运行和运行令牌只能绑定其中一种范围，由数据库 CHECK 保证。校验小队及其队长、成员时，先按 ID 升序锁定所有涉及的小队，再按 ID 升序锁定所有涉及的智能体。
+
+## 各操作的加锁序列
+
+- 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
+- 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
+- 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
+- `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
+- `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
+- `Agent.Archive` 只按 `agents → runs → run_inputs` 加锁，取消未完成的任务和聊天运行，撤销令牌，并将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`）。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
+- `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
+- 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
+- `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
+- `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。
+- `Run.FinishRun` 与 `RunSweeper` 共用按范围处理的终结逻辑。任务运行按 `workspaces → issue_statuses (todo) → issues → runtimes → squads → agents → runs → run_inputs` 加锁。若可能重排 `todo` 列，按 ID 将该列任务纳入任务锁集合。存在小队时锁定小队，并将失败智能体和小队队长纳入智能体锁集合。聊天运行按 `chats → runtimes → agents → runs → run_inputs` 加锁。
+- 聊天发送、停止、归档、恢复和删除按 `chats → agents (发送时) → runs → run_inputs` 加锁。聊天删除在同一事务中清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。
+- 成员从私聊发布任务时，在已有的工作区与状态锁之后锁定来源对话，再绑定标签、执行者并创建任务。来源消息的回执和新任务在同一事务中提交，公开任务事件只携带任务字段。
+- 人工验收沿用任务移动的工作区锁，轮次、交付快照、决定与交接在同一事务内写入。流程批量变更也要校验未决轮次，使失效的审批留在历史中。任务删除时同时清理审核轮次。交付验收人使用无锁成员查询。将草稿 PR 标为可评审时，先在工作区锁内认领轮次并提交，再调用执行端，最后重新取得工作区锁核对认领标识和 PR 集合。执行端在验收中只读本机目录和引用。
+- 任务删除钩子按 `comments → attachments → runs → run_inputs → pins` 执行，并删除任务的小队交接记录。删除时在事务内收集待取消的运行 ID，提交后通知执行端。
+- 创建、增删任务依赖先锁 `workspaces`。依赖编辑随后锁等待方任务，并在工作区锁内校验依赖图。任务删除在同一事务清理两端的依赖。状态变更、删除及解除依赖提交后检查暂缓启动，按等待方任务 ID 升序逐个开启事务，按 `workspaces → issues → squads → agents → runs` 加锁，重新校验条件后消费暂缓标记并入队。运行清扫按同一顺序补做。
+- 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。评论事务内运行的 `CommentHooks.BindAttachments`、`CommentHooks.OnDeleted` 钩子也只能在同一个事务内执行数据库操作。
+- 写入置顶时先锁定请求者在该工作区的成员行（`members`）。创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）。已经取得顺序 1–12 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
+- 创建保存视图（`issue_views`）时先锁定请求者的成员行（`members`），项目页视图随后用 `FOR SHARE` 锁定该项目行，再统计数量并写入。这条路径和置顶一样，不得在已取得顺序 1–12 中任何行锁之后再锁 `members`。更新视图只锁该视图行。项目删除钩子在删除事务内移除该项目的视图，不锁 `members` 行。

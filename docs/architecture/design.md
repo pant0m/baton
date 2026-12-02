@@ -51,7 +51,7 @@ flowchart LR
   subgraph Server["Baton 服务端 (Go 1.27)"]
     API["Chi HTTP Router + Strict JSON + SSO / Session"]
     WS["双通道 WebSocket (Realtime / DaemonWS)"]
-    Svc["Service 业务编排与 14 级事务锁"]
+    Svc["Service 业务编排与 按序加锁的事务"]
     Notify["SMTP / Resend 邮件 · Slack / 飞书 / TG / HMAC Webhook"]
     DB[("PostgreSQL 17 (sqlc / pgx)")]
     Dist["多平台 CLI 托管 (/api/cli/*)"]

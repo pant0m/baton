@@ -346,7 +346,7 @@ Scripts and coding agents can branch reliably on `baton` exit codes:
 
 | Path | Responsibility |
 | --- | --- |
-| `server/` | Go 1.27 backend (`cmd/server`, `cmd/baton`, `cmd/migrate`), Chi handlers, 14-rank lock-ordered services, `sqlc` PostgreSQL queries, dual WebSockets, `pkg/protocol`, `baton mcp` IDE bridge, and `pkg/agent` CLI adapters (`pi`, `claude`, `codex`, `grok`, `praisonai`). |
+| `server/` | Go 1.27 backend (`cmd/server`, `cmd/baton`, `cmd/migrate`), Chi handlers, lock-ordered services, `sqlc` PostgreSQL queries, dual WebSockets, `pkg/protocol`, `baton mcp` IDE bridge, and `pkg/agent` CLI adapters (`pi`, `claude`, `codex`, `grok`, `praisonai`). |
 | `packages/core/` | Headless TypeScript SDK (`@baton/core`): Zod-validated API client, TanStack Query keys & invalidation recipes, Zustand UI stores, and canonical `RunEvent` stream reconstruction. |
 | `packages/ui/` | Reusable UI primitives and styling (`@baton/ui`), zero business or API coupling. |
 | `packages/views/` | Domain feature modules (`@baton/views`), `shared → platform → i18n` boundaries, and unified `t()` localization catalog. |

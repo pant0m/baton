@@ -13,6 +13,6 @@
 
 ## Documentation & Architecture Checklist
 
-- [ ] Preserved package/server boundaries, canonical `RunEvent` contracts, and 14-rank transaction lock ordering (`AGENTS.md`)
+- [ ] Preserved package/server boundaries, canonical `RunEvent` contracts, and transaction lock ordering (`docs/architecture/lock-order.md`)
 - [ ] Kept all user-facing UI copy inside `packages/views/i18n/catalog` via `t()`
 - [ ] Updated `README.md`, `AGENTS.md`, or architecture docs if user-visible behavior, CLI flags/exit codes, or settings changed

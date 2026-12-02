@@ -60,4 +60,4 @@
   - `project_resources.verification_policy` 归属既有 `projects` 级（Rank 4）；
   - `issue_pull_requests` 在 `issues` 之后加锁；
   - `plugins` / `agent_plugins` 归属 Rank 12（与 `skills` / `mcp_servers` 并列）；
-  - `inbox_items`、`quick_actions`、`autopilots` / `autopilot_runs` 在独立路径或后置写入，不破坏既有 14 级严格单调锁序。
+  - `inbox_items`、`quick_actions`、`autopilots` / `autopilot_runs` 在独立路径或后置写入，不破坏既有严格单调锁序。

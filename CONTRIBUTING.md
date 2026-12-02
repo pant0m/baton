@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **Baton (接力)**! Baton is a wo
 
 Before making non-trivial or cross-layer changes, please review the repository's engineering specifications and architecture decision records:
 
-- **[AGENTS.md](AGENTS.md)** — Authoritative repository conventions, directory boundaries, transaction lock ordering, wire contracts, and testing rules.
+- **[AGENTS.md](AGENTS.md)** — Authoritative repository conventions: boundaries, data rules, wire contracts, and testing rules. Row lock sequences live in [docs/architecture/lock-order.md](docs/architecture/lock-order.md).
 - **[docs/architecture/governance-ledger.md](docs/architecture/governance-ledger.md)** — Architecture governance principles and ADRs enforced across the codebase.
 
 ---
@@ -70,7 +70,7 @@ Baton enforces strict architectural invariants via automated Go `archtest`, SQL 
 
 - **Append-only SQL migrations**: Files in `server/migrations` are immutable once merged (enforced by a SHA-256 checksum manifest). Always add a new numbered migration pair rather than editing historical migrations.
 - **Zero foreign keys**: Referential integrity and cascading cleanups are enforced explicitly inside application transactions rather than PostgreSQL foreign key constraints.
-- **14-rank row lock ordering**: Every multi-statement transaction must acquire table locks monotonically across the 14-rank order verified at runtime by `internal/testutil/lockorder.go` (with `members` locked only before ranks 1–14). See [AGENTS.md](AGENTS.md) for exact per-operation lock sequences.
+- **Row lock ordering**: Every multi-statement transaction must acquire table locks monotonically in the `lockRanks` order verified at runtime by `internal/testutil/lockorder.go` (with `members` locked only before any ranked table). See [docs/architecture/lock-order.md](docs/architecture/lock-order.md) for exact per-operation lock sequences.
 - **Generated SQL code**: After editing hand-written SQL in `server/pkg/db/queries`, regenerate type-safe Go code with:
 
   ```sh

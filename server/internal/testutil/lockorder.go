@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// lockRanks is the row lock order of AGENTS.md ("锁的顺序"). Tables sharing a
+// lockRanks is the row lock order between tables and its source of truth;
+// docs/architecture/lock-order.md lists the sequence each operation takes.
+// Tables sharing a
 // rank (issues/chats, skills/mcp_servers) are mutually exclusive: one
 // transaction locks rows of at most one of them, which the tracer reports.
 var lockRanks = map[string]int{
@@ -39,7 +41,7 @@ var lockRanks = map[string]int{
 // membersTable may only be locked before any ranked table (pins, saved views).
 const membersTable = "members"
 
-// LockOrderViolation describes one row lock taken out of AGENTS.md order.
+// LockOrderViolation describes one row lock taken out of lockRanks order.
 type LockOrderViolation struct {
 	// Held is the highest ranked table already locked in the transaction.
 	Held, HeldQuery string
@@ -88,7 +90,7 @@ type txLocks struct {
 //
 // Code review still owns what SQL text cannot show:
 //
-//   - row order within a table (the "id asc" / "key asc" of AGENTS.md), since
+//   - row order within a table (the "id asc" / "key asc" of AGENTS.md "行锁"), since
 //     the tracer never sees row identity;
 //   - re-locking a table the transaction already holds after a later rank
 //     (chat delete re-locks its runs after the run inputs): the tracer accepts
@@ -219,7 +221,7 @@ func (l *lockOrderTracer) report(t *testing.T) {
 			continue
 		}
 		seen[v] = true
-		t.Errorf("row lock order violation (AGENTS.md 锁的顺序): %s", v)
+		t.Errorf("row lock order violation (docs/architecture/lock-order.md): %s", v)
 	}
 }
 
