@@ -166,6 +166,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		return ErrReviewForbidden
 	}
 	var issueID uuid.UUID
+	var formerReviewer uuid.UUID
 	var reassigned db.IssueReview
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -220,11 +221,13 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 			return err
 		}
 		issueID = row.ID
+		formerReviewer = round.ReviewerID
 		round.ReviewerID = reviewer
 		reassigned = round
 		return reviewActivity(ctx, q, actor, round, "reassigned", now)
 	})
 	if err == nil && issueID != uuid.Nil {
+		s.Inbox.publishInboxChanged(ws, formerReviewer, actor)
 		s.publish(ws, actor, EventActivityCreated, issueID)
 		if row, readErr := s.Get(ctx, ws, issueID.String()); readErr == nil {
 			s.publish(ws, actor, EventIssueUpdated, row)

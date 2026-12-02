@@ -67,10 +67,15 @@ INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
 )
 SELECT $1, $2, $3::uuid, $4, $5, $6, $7, $8::uuid, $9, $10
-WHERE $3::uuid IS NULL OR EXISTS (
+WHERE ($3::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_visible_issues v
     WHERE v.workspace_id = $1 AND v.issue_id = $3 AND v.user_id = $2
-)
+))
+AND ($4::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issue_reviews r
+    WHERE r.workspace_id = $1 AND r.issue_id = $3
+        AND r.reviewer_id = $2 AND r.id::text = $9::jsonb->>'review_id'
+))
 RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
 `
 
@@ -249,7 +254,7 @@ SELECT EXISTS (
     SELECT 1 FROM inbox_items i JOIN issue_reviews r
         ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
     WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
-        AND i.kind = 'review_requested'
+        AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
         AND (r.source_comment_id = $4::uuid OR r.source_run_id = $5::uuid)
 )
 `

@@ -3,10 +3,15 @@ INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
 )
 SELECT @workspace_id, @user_id, sqlc.narg(issue_id)::uuid, @kind, @title, @body, @actor_type, sqlc.narg(actor_id)::uuid, @details, @created_at
-WHERE sqlc.narg(issue_id)::uuid IS NULL OR EXISTS (
+WHERE (sqlc.narg(issue_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_visible_issues v
     WHERE v.workspace_id = @workspace_id AND v.issue_id = sqlc.narg(issue_id) AND v.user_id = @user_id
-)
+))
+AND (@kind::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issue_reviews r
+    WHERE r.workspace_id = @workspace_id AND r.issue_id = sqlc.narg(issue_id)
+        AND r.reviewer_id = @user_id AND r.id::text = @details::jsonb->>'review_id'
+))
 RETURNING *;
 
 -- name: ListInboxItems :many
@@ -189,6 +194,6 @@ SELECT EXISTS (
     SELECT 1 FROM inbox_items i JOIN issue_reviews r
         ON r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id AND r.id::text = i.details->>'review_id'
     WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @issue_id
-        AND i.kind = 'review_requested'
+        AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
         AND (r.source_comment_id = sqlc.narg(comment_id)::uuid OR r.source_run_id = sqlc.narg(source_run_id)::uuid)
 );
