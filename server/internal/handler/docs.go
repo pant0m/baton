@@ -212,6 +212,13 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if body.ProjectID.Set || body.Archived != nil {
+		release := h.drainLive(w, r, ws.ID)
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	updated, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
 		return h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
 			ExpectedRevision: *body.ExpectedRevision,
@@ -271,6 +278,11 @@ func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	release := h.drainLive(w, r, ws.ID)
+	if release == nil {
+		return
+	}
+	defer release()
 	if err := h.docs.Delete(r.Context(), ws.ID, id, actor); err != nil {
 		h.writeDocError(w, "delete doc", err)
 		return

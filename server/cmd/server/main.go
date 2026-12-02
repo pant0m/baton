@@ -72,6 +72,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	defer server.Close()
+	if cfg.CollabURL != "" && len(cfg.CollabSecret) < config.MinCollabSecretBytes {
+		logger.Warn("live editing disabled: set BATON_COLLAB_SECRET to at least 32 bytes (openssl rand -hex 32)")
+	}
 	if cfg.CollabEnabled() {
 		internalListener, e := net.Listen("tcp", cfg.CollabInternalAddr)
 		if e != nil {

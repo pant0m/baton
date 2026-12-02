@@ -29,6 +29,7 @@ coverage
 # Local runtime state, logs & test artifacts
 data
 server/data
+**/.baton-collab/
 .baton-dev
 .baton-e2e
 .superpowers

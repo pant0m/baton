@@ -256,7 +256,9 @@ func parseTokenTTL(value string) (time.Duration, error) {
 	return max(ttl, time.Minute), nil
 }
 
+const MinCollabSecretBytes = 32
+
 func (cfg Config) CollabEnabled() bool {
 	u, err := url.Parse(cfg.CollabURL)
-	return cfg.CollabSecret != "" && err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
+	return len(cfg.CollabSecret) >= MinCollabSecretBytes && err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -26,6 +27,9 @@ func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (Coll
 		if err != nil {
 			return err
 		}
+		if d.ArchivedAt.Valid {
+			return ErrDocNotFound
+		}
 		if err = q.InitDocCollab(ctx, db.InitDocCollabParams{WorkspaceID: ws, DocID: id}); err != nil {
 			return err
 		}
@@ -36,16 +40,26 @@ func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (Coll
 	return snapshot, err
 }
 
+// WriterRange addresses half-open UTF-8 byte offsets in Content.
+type WriterRange struct {
+	Start int   `json:"start"`
+	End   int   `json:"end"`
+	Actor Actor `json:"actor"`
+	Order int   `json:"order"`
+}
 type LiveSave struct {
 	Epoch        uuid.UUID     `json:"epoch"`
 	Revision     int32         `json:"revision"`
 	Content      string        `json:"content"`
 	State        []byte        `json:"state"`
 	Contributors []Actor       `json:"contributors"`
-	Writers      map[int]Actor `json:"writers"`
+	Writers      []WriterRange `json:"writers"`
 }
 
 func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor, in LiveSave) (DocDetail, error) {
+	if len(in.State) > 8<<20 {
+		return DocDetail{}, ErrValidation{Field: "state", Message: "snapshot exceeds 8 MiB"}
+	}
 	if len(in.State) == 0 || in.Epoch == uuid.Nil {
 		return DocDetail{}, ErrValidation{Field: "state", Message: "missing snapshot"}
 	}
@@ -55,11 +69,25 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 				return DocDetail{}, ErrValidation{Field: "contributors", Message: "invalid contributor"}
 			}
 		}
-		actor = in.Contributors[len(in.Contributors)-1]
+		if actor != in.Contributors[len(in.Contributors)-1] {
+			return DocDetail{}, ErrValidation{Field: "contributors", Message: "save identity must match the last writer"}
+		}
 	}
 	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
 }
 func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) error {
+	for _, writer := range in.Contributors {
+		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: d.WorkspaceID, UserID: writer.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := visibleDocProject(WithViewer(ctx, writer.ID, member.Role), q, d.WorkspaceID, pgconv.UUIDPtr(d.ProjectID)); err != nil {
+			return err
+		}
+	}
 	count, err := q.SaveDocCollab(ctx, db.SaveDocCollabParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Revision: d.Revision, Epoch: in.Epoch, State: in.State})
 	if err != nil {
 		return err
@@ -79,6 +107,7 @@ func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (cont
 }
 
 type CollabHead struct {
+	Archived     bool      `json:"archived"`
 	Epoch        uuid.UUID `json:"epoch"`
 	Revision     int32     `json:"revision"`
 	ContentBytes int32     `json:"content_bytes"`
@@ -98,7 +127,7 @@ func (s *DocService) CollabHead(ctx context.Context, ws, id uuid.UUID) (CollabHe
 		if e = visibleDocProject(ctx, q, ws, row.ProjectID); e != nil {
 			return e
 		}
-		head = CollabHead{Epoch: row.Epoch, Revision: row.Revision, ContentBytes: row.ContentBytes}
+		head = CollabHead{Archived: row.Archived, Epoch: row.Epoch, Revision: row.Revision, ContentBytes: row.ContentBytes}
 		return nil
 	})
 	return head, err

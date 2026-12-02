@@ -18,8 +18,12 @@ const api = process.env.LIVE_API,
 const clients = new Set<HocuspocusProvider>();
 let sidecar: ChildProcess;
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function eventually(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 120; i++) {
+async function eventually(
+  check: () => boolean | Promise<boolean>,
+  timeout = 4800,
+) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     if (await check()) return;
     await delay(40);
   }
@@ -81,7 +85,7 @@ async function connect(
     },
   });
   clients.add(p);
-  await eventually(() => p.synced || Boolean(failure));
+  await eventually(() => p.synced || Boolean(failure), 8000);
   if (refuse) expect(failure).toBe(refuse);
   else expect(failure).toBe("");
   return p;
@@ -155,6 +159,309 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   afterAll(async () => {
     await stop("SIGTERM");
   });
+  test("sidecar refuses a short shared secret at startup", async () => {
+    const child = spawn(process.execPath, ["dist/collab.cjs"], {
+      env: {
+        ...process.env,
+        BATON_COLLAB_PORT: "0",
+        BATON_COLLAB_SECRET: "a".repeat(31),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let message = "";
+    child.stderr.on("data", (bytes) => {
+      message += bytes;
+    });
+    try {
+      await eventually(() => child.exitCode !== null);
+      expect(message).toContain("BATON_COLLAB_SECRET");
+      expect(message).toContain("32");
+    } finally {
+      if (child.exitCode === null) {
+        const done = once(child, "exit");
+        child.kill();
+        await done;
+      }
+    }
+  });
+  test("table followed by a noninitial ordered list saves its live writer", async () => {
+    const id = await create("a\n| --- |\n2. item"),
+      writer = await connect(id, other);
+    const list = writer.document.getXmlFragment("body").get(1) as Y.XmlElement;
+    const item = list.get(0) as Y.XmlElement;
+    const paragraph = item.get(0) as Y.XmlElement;
+    const value = paragraph.get(0) as Y.XmlText;
+    writer.document.transact(() => {
+      value.delete(0, value.length);
+      value.insert(0, "revised");
+    });
+    await eventually(() => writer.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe(markdown(writer.document));
+    expect(d.block_authors.at(-1).id).toBe(process.env.LIVE_OTHER_ID);
+  });
+  test("inserted paragraph separator preserves both live writers", async () => {
+    const id = await create("first\n\nsecond"),
+      a = await connect(id),
+      b = await connect(id, other);
+    const first = a.document.getXmlFragment("body").get(0) as Y.XmlElement;
+    a.document.transact(() => {
+      first.setAttribute("source", "first\n");
+      text(a, 0).insert(0, "测");
+    });
+    await eventually(() => markdown(b.document).startsWith("测"));
+    text(b, 1).insert(0, "B");
+    await eventually(() => markdown(a.document).includes("Bsecond"));
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("测first\n\nBsecond");
+    expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1].id).toBe(process.env.LIVE_OTHER_ID);
+  });
+  test.each([524288, 1048576, 1572864, 2097150])(
+    "first sync of %i bytes fits the browser deadline",
+    async (size) => {
+      const content = "a".repeat(size);
+      const id = await create(content);
+      const start = performance.now();
+      const client = await connect(id);
+      const elapsed = Math.round(performance.now() - start);
+      console.log("first sync", size, elapsed, "ms");
+      expect(elapsed).toBeLessThan(8000);
+      expect(markdown(client.document) === content).toBe(true);
+    },
+  );
+  test("oversized paste keeps the last savable body", async () => {
+    const original = "a".repeat((2 << 20) - 2);
+    const id = await create(original),
+      writer = await connect(id),
+      reader = await connect(id, other);
+    let reason = "",
+      leaked = false;
+    reader.document.on("update", () => {
+      leaked ||= markdown(reader.document) !== original;
+    });
+    writer.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    text(writer, 0).insert(0, "paste");
+    await eventually(() => reason === "document_limit" || leaked);
+    expect(leaked).toBe(false);
+    expect(reason).toBe("document_limit");
+    expect(markdown(writer.document).startsWith("paste")).toBe(true);
+    expect((await apiCall("GET", "/api/docs/" + id)).content === original).toBe(
+      true,
+    );
+  });
+  test("retired dirty epoch yields control to the current epoch", async () => {
+    const id = await create(),
+      old = await connect(id);
+    text(old, 0).insert(0, "pending ");
+    await eventually(() => old.unsyncedChanges === 0);
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "?id=" + id, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    // No fresh slot exists when the old epoch tries to save.
+    let reason = "";
+    old.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    for (let n = 0; n < 350 && !reason; n++) await delay(100);
+    expect(reason).toBe("stale_epoch");
+    drop(old);
+    const fresh = await connect(id, other);
+    await apiCall("POST", "/api/docs/" + id + "/edit", {
+      old: "last",
+      new: "direct",
+    });
+    await eventually(() => markdown(fresh.document).endsWith("direct"));
+    expect(markdown(fresh.document)).toBe("pending first\n\nsecond\n\ndirect");
+  }, 45000);
+  test("moving a live document closes its former viewer", async () => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      { name: "Restricted", visibility: "private" },
+      pat,
+      201,
+    );
+    const id = await create();
+    const former = await connect(id, other);
+    const owner = await connect(id);
+    let closed = "";
+    former.on("close", ({ event }: onCloseParameters) => {
+      closed = event.reason;
+    });
+    await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: 1,
+      project_id: project.id,
+    });
+    await eventually(() => closed === "rejected");
+    // Input kept in the disconnected editor remains a local draft.
+    text(former, 0).insert(0, "private draft ");
+    text(owner, 0).insert(0, "authorized ");
+    await eventually(() => owner.unsyncedChanges === 0);
+    const saved = await apiCall("GET", "/api/docs/" + id);
+    expect(saved.content).toBe("authorized first\n\nsecond\n\nlast");
+    expect(markdown(former.document)).toBe(
+      "private draft first\n\nsecond\n\nlast",
+    );
+    const revision = await apiCall(
+      "GET",
+      "/api/docs/" + id + "/revisions/" + saved.revision,
+    );
+    expect(revision.contributors).toEqual([
+      { type: "member", id: saved.block_authors[0].id },
+    ]);
+  });
+  test.each([
+    "private",
+    "remove",
+    "replace lead",
+    "archive",
+    "delete",
+  ] as const)("%s change closes affected live viewers", async (change) => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      {
+        name: "Access change",
+        visibility: change === "private" ? "workspace" : "private",
+        ...(change === "replace lead"
+          ? { lead: { type: "member", id: process.env.LIVE_OTHER_ID } }
+          : {}),
+      },
+      pat,
+      201,
+    );
+    if (change !== "private" && change !== "replace lead") {
+      await apiCall(
+        "POST",
+        "/api/projects/" + project.id + "/members",
+        { user_id: process.env.LIVE_OTHER_ID, role: "member" },
+        pat,
+        201,
+      );
+    }
+    const d = await apiCall(
+      "POST",
+      "/api/docs",
+      { title: "Visibility", content: "body", project_id: project.id },
+      pat,
+      201,
+    );
+    const reader = await connect(d.id, other),
+      owner = await connect(d.id);
+    let reason = "";
+    reader.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    const projectPath = "/api/projects/" + project.id;
+    if (change === "private") {
+      await apiCall("PATCH", projectPath, { visibility: "private" });
+    } else if (change === "archive" || change === "delete") {
+      if (change === "archive")
+        await apiCall("PATCH", "/api/docs/" + d.id, {
+          expected_revision: 1,
+          archived: true,
+        });
+      else await apiCall("DELETE", "/api/docs/" + d.id);
+    } else {
+      if (change === "replace lead") {
+        await apiCall("PATCH", projectPath, { lead: null });
+        // Private-project leads are also explicit members. Clearing the lead
+        // alone preserves access until this independent membership is removed.
+        expect((await ticket(d.id, other)).enabled).toBe(true);
+      }
+      await apiCall(
+        "DELETE",
+        projectPath + "/members/" + process.env.LIVE_OTHER_ID,
+        undefined,
+        pat,
+        204,
+      );
+    }
+    await eventually(() => reason === "rejected");
+    if (change !== "archive" && change !== "delete") {
+      text(owner, 0).insert(0, "owner ");
+      await eventually(() => owner.unsyncedChanges === 0);
+      const stored = await apiCall("GET", "/api/docs/" + d.id);
+      expect(stored.content).toBe("owner body");
+      expect(stored.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+      expect(markdown(reader.document)).toBe("body");
+    }
+  });
+  test.each([true, false])(
+    "last writer removed, control available %s",
+    async (available) => {
+      const project = await apiCall(
+        "POST",
+        "/api/projects",
+        { name: "Shared", visibility: "private" },
+        pat,
+        201,
+      );
+      const members = "/api/projects/" + project.id + "/members";
+      await apiCall(
+        "POST",
+        members,
+        { user_id: process.env.LIVE_OTHER_ID, role: "member" },
+        pat,
+        201,
+      );
+      const doc = await apiCall(
+        "POST",
+        "/api/docs",
+        { title: "Drain", content: "one\n\ntwo", project_id: project.id },
+        pat,
+        201,
+      );
+      const a = await connect(doc.id),
+        b = await connect(doc.id, other);
+      let closed = "";
+      b.on("close", ({ event }: onCloseParameters) => {
+        closed = event.reason;
+      });
+      text(a, 0).insert(0, "A ");
+      await eventually(() => markdown(b.document).startsWith("A "));
+      text(b, 1).insert(0, "B ");
+      await eventually(
+        () => markdown(a.document).endsWith("B two") && b.unsyncedChanges === 0,
+      );
+      const control = (off: boolean) =>
+        fetch(process.env.LIVE_RESET + "/control?off=" + Number(off), {
+          method: "POST",
+        });
+      try {
+        if (!available) expect((await control(true)).status).toBe(204);
+        await apiCall(
+          "DELETE",
+          members + "/" + process.env.LIVE_OTHER_ID,
+          undefined,
+          pat,
+          204,
+        );
+        drop(a);
+        const history = async () =>
+          (await apiCall("GET", "/api/docs/" + doc.id + "/revisions"))
+            .revisions[0];
+        await eventually(
+          async () => (await history()).content === "A one\n\nB two",
+        );
+        expect((await history()).contributors.at(-1).id).toBe(
+          process.env.LIVE_OTHER_ID,
+        );
+        for (let i = 0; i < 350 && closed !== "rejected"; i++) await delay(100);
+        expect(closed).toBe("rejected");
+      } finally {
+        if (!available) await control(false);
+      }
+    },
+    45000,
+  );
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),
@@ -197,6 +504,24 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(
       (await apiCall("GET", "/api/docs/" + id + "/revisions/2")).content,
     ).toBe("typing first\n\nsecond\n\nlast");
+  });
+  test("run without a triggering member updates an idle live viewer", async () => {
+    const id = await create(),
+      viewer = await connect(id);
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "automation" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() => markdown(viewer.document).endsWith("automation"));
   });
   test("block authors and contributors match separate writers", async () => {
     const id = await create(),
@@ -534,8 +859,8 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   test("removed member loses presence and access", async () => {
     const id = await create(),
-      a = await connect(id, other);
-    const owner = await connect(id);
+      owner = await connect(id);
+    const a = await connect(id, other);
     text(a, 0).insert(0, "before removal ");
     await eventually(() =>
       markdown(owner.document).startsWith("before removal "),
@@ -552,6 +877,22 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       204,
     );
     await eventually(() => reason === "rejected");
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "/agent-trigger", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    await apiCall(
+      "POST",
+      "/api/docs/" + id + "/edit",
+      { old: "last", new: "agent after removal" },
+      process.env.LIVE_AGENT!,
+    );
+    await eventually(() =>
+      markdown(owner.document).endsWith("agent after removal"),
+    );
     expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
       markdown(owner.document),
     );

@@ -34,13 +34,15 @@ Check transaction races, unsaved typing during I/O, overlapping recovery edits, 
 - Start with an empty `Y.Doc` and bind the editor to `doc.getXmlFragment("body")`. Go stores the title separately. A reconnect to the same epoch can reuse the existing Y.Doc. On `stale_epoch`, retain the local Markdown draft and its original base, destroy the old provider and Y.Doc, obtain a new grant and synchronize a fresh Y.Doc. Use the retained draft for reconciliation of input that had not reached the server.
 - Clients may set `cursor`, including the relative anchor and head used by the Yjs cursor binding. The sidecar replaces all identity fields with `user: {type, id, name, avatar}` from the ticket. Derive color locally from the actor ID. Temporary agent presence uses the same user shape, with `type: "agent"`, and lasts three seconds. A client gets one awareness identity per socket.
 - Read `reason` in the `onAuthenticationFailed({reason})` callback on join, and `event.reason` in `onClose({event})` on an established connection. The stable reasons are `rejected`, `ticket_expired`, `stale_epoch`, `visitor_limit`, `workspace_limit` and `document_limit`. Hocuspocus 4 delivers a logical document close with code 1000 and the application reason. Use the reason to choose the UI state. A transport frame over 8 MiB closes the physical WebSocket with code 1009. When Go already knows the Markdown exceeds the live limit, the ticket response is simply `{"enabled":false}`.
+- Losing workspace membership or document visibility closes the affected provider with `rejected`. Archiving or deleting the document closes all its providers. An archived document returns `enabled: false` for a visible member. Keep unsent local text available for copying on disconnect.
+- An established connection also receives `document_limit` when its edit would exceed 2 MiB of UTF-8 Markdown, 8 MiB of encoded Yjs state, or the 32 MiB recovery checkpoint budget. The update is refused before broadcast. Stop reconnecting that draft automatically, keep its local Markdown for copying or shortening, and display “文档过大”. Rejoin with a fresh provider and document.
 - History entries can include `contributors: [{type, id}, ...]`. Block author IDs remain in `block_authors`, in stored Markdown block order. The shared core parser preserves the contributor list.
 
 ### Operations
 
 | Process | Setting | Value or default |
 | --- | --- | --- |
-| Go | BATON_COLLAB_URL, BATON_COLLAB_SECRET | Both required to enable live collaboration. URL is the private HTTP(S) origin of Node. |
+| Go | BATON_COLLAB_URL, BATON_COLLAB_SECRET | Both required to enable live collaboration. Generate the shared secret (at least 32 bytes) with `openssl rand -hex 32`. URL is the private HTTP(S) origin of Node. |
 | Go | BATON_COLLAB_INTERNAL_ADDR | 127.0.0.1:8082 locally. Production Compose example uses 0.0.0.0:8082 inside its private network. |
 | Node | BATON_COLLAB_INTERNAL_URL, BATON_COLLAB_SECRET | Required private Go origin and identical shared secret. |
 | Node | BATON_COLLAB_HOST, BATON_COLLAB_PORT | 127.0.0.1 and 8081 locally. Compose listens inside its network and publishes no port. |
