@@ -118,11 +118,8 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 			delete(known, pid)
 			continue
 		}
-		if keepLeader {
-			r, live := relation(pid)
-			if !live || r.parent != 1 {
-				continue
-			}
+		if keepLeader && (!o.outsideTree(pid) || !pidfdRunning(fd)) {
+			continue
 		}
 		found = true
 		if sig != 0 {
@@ -131,3 +128,5 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 	}
 	return found
 }
+
+func processParent(pid int) int { r, _ := relation(pid); return r.parent }

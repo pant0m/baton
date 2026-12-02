@@ -437,3 +437,28 @@ while [ ! -e "$RECORD_DIR/helper.ready" ] || [ ! -e "$RECORD_DIR/orphan.ready" ]
 		})
 	}
 }
+
+func TestColdResumeAfterWrappedHelperPreservesResult(t *testing.T) {
+	dir := t.TempDir()
+	// Force a nonzero exit on stdin close so retirement cannot pass by luck.
+	adapter := fakeClaude(t, `sh -c 'sleep 20 </dev/null >/dev/null 2>&1 &'
+`+multiTurnHelperScript+"\nexit 19\n")
+	pool := warmpool.New(warmpool.Config{MaxIdle: 2, IdleTTL: time.Minute})
+	defer pool.Close()
+	opts := agent.RunOptions{WorkDir: t.TempDir(), Prompt: "fixture turn", Mode: "rpc", WarmPool: pool, EnvVars: map[string]string{"RECORD_DIR": dir}, BatonEnv: agent.BatonRunEnv{RunID: "run-1", RunToken: warmTok1, WorkspaceID: "ws-1"}, Timeout: 5 * time.Second}
+	for range 2 {
+		s, err := adapter.Start(t.Context(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, result := collect(s)
+		if result.Outcome != "completed" || result.SessionID != "warm-sess-1" || pool.Len() != 0 {
+			t.Fatalf("retired turn: outcome=%s session=%s idle=%d", result.Outcome, result.SessionID, pool.Len())
+		}
+		opts.SessionID = result.SessionID
+	}
+	pids := strings.Fields(readFile(t, dir, "pids.txt"))
+	if len(pids) != 2 || pids[0] == pids[1] {
+		t.Fatal("expected two cold launches", pids)
+	}
+}

@@ -9,7 +9,7 @@ import (
 
 type processOwner struct{ cmd *exec.Cmd }
 
-func (*processOwner) endTurn() {}
+func (*processOwner) needsRetirement() bool { return false }
 func (o *processOwner) wait(ctx context.Context) (processErr, ctxErr error) {
 	exited := make(chan struct{})
 	done := make(chan struct{})

@@ -112,8 +112,16 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		known[t.id.uniqueID] = true
 		owned = append(owned, children[t.id.uniqueID]...)
 		if keepLeader {
+			if !o.outsideTree(t.pid) {
+				continue
+			}
+			// A short-lived child may have exited during the ancestry walk.
+			current, ok := readDarwinProcessID(t.pid)
+			if !ok || current.uniqueID != t.id.uniqueID {
+				continue
+			}
 			proc, err := unix.SysctlKinfoProc("kern.proc.pid", t.pid)
-			if err != nil || proc.Eproc.Ppid != 1 {
+			if err != nil || proc.Proc.P_stat == zombieState {
 				continue
 			}
 		}
@@ -126,4 +134,12 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		_, _, _ = syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoSignalAuditToken, 0, uintptr(sig), 0, uintptr(unsafe.Pointer(&token)), unsafe.Sizeof(token))
 	}
 	return found
+}
+
+func processParent(pid int) int {
+	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0
+	}
+	return int(proc.Eproc.Ppid)
 }

@@ -212,8 +212,8 @@ func TestConcurrentPersistentTurnsOwnDetachedServers(t *testing.T) {
 	second, b := launch()
 	first.SetTurnHandlers(nil, nil)
 	assertPortReleased(t, a)
-	if !first.Alive() {
-		t.Fatal("warm CLI was terminated")
+	if first.Alive() {
+		t.Fatal("CLI with detached server was reused")
 	}
 	conn, err := net.DialTimeout("tcp4", portAddress(t, b), time.Second)
 	if err != nil {
@@ -308,5 +308,31 @@ let lazy;
 		if _, err := os.Stat(filepath.Join(dir, name+".terminated")); err != nil {
 			t.Errorf("helper %s did not receive TERM on close: %v", name, err)
 		}
+	}
+}
+
+func TestWrappedToolRetiresWarmSession(t *testing.T) {
+	p, err := StartPersistent(PersistentSpec{Binary: "/bin/sh", Args: []string{"-c",
+		`mkfifo input output; sh -c 'cat <input >output &'; exec 3>input 4<output; while read x; do echo "$x" >&3; read y <&4; echo "$y"; done`}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	reply := make(chan string, 1)
+	p.SetTurnHandlers(func(line []byte) { reply <- string(line) }, nil)
+	if _, err := p.Stdin().WriteJSON(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-reply:
+		if got != "1" {
+			t.Fatal(got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tool did not reply")
+	}
+	p.SetTurnHandlers(nil, nil)
+	if p.Alive() {
+		t.Fatal("session with wrapped tool returned to warm pool")
 	}
 }

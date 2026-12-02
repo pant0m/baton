@@ -433,7 +433,7 @@ func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.
 		// Unblock any pending Emitter channel send before detaching the stdout handler.
 		s.turn.Cancel()
 	}
-	s.entry.proc.SetTurnHandlers(nil, nil)
+	retired := s.entry.proc.SetTurnHandlers(nil, nil)
 
 	s.mu.Lock()
 	s.phase = inputClosed
@@ -446,7 +446,7 @@ func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.
 
 	var waitErr error
 	var stderr string
-	if !s.entry.proc.Alive() {
+	if !s.entry.proc.Alive() && !(retired && completedTurn) {
 		select {
 		case <-s.entry.proc.Exited():
 			waitErr = s.entry.proc.WaitErr()

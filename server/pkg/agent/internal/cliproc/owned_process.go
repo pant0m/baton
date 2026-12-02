@@ -57,14 +57,29 @@ func (o *processOwner) wait(ctx context.Context) (processErr, ctxErr error) {
 	return errors.Join(waitErr, o.cmd.Wait()), ctxErr
 }
 
-// A warm turn only reaps proven launch members now parented by PID 1.
-// A still-parented command may be a CLI helper, so leave it until session close.
-func (o *processOwner) endTurn() {
+// Never signal a launch member while keeping the CLI warm.
+// If an owned process has left the CLI tree, retire the entire session at turn end.
+func (o *processOwner) needsRetirement() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.reaped {
-		o.stop(true)
+	if o.reaped {
+		return false
 	}
+	known := make(ownedTargets)
+	defer known.close()
+	return o.signalOwned(true, 0, known)
+}
+
+func (o *processOwner) outsideTree(pid int) bool {
+	seen := map[int]bool{}
+	for pid > 1 && !seen[pid] {
+		if pid == o.cmd.Process.Pid {
+			return false
+		}
+		seen[pid] = true
+		pid = processParent(pid)
+	}
+	return true
 }
 
 func (o *processOwner) eligible(pid int, keepLeader bool) bool {
