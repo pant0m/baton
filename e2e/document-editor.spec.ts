@@ -254,3 +254,39 @@ test("solo doc chips save the canonical reference without a display title", asyn
   await expect(body.getByText("Editor checks")).toBeVisible();
   expect((await patch).postDataJSON().content).toContain("[doc](mention://doc/" + doc.id + ")");
 });
+
+test("solo drafts survive navigation and reload while saves are unavailable", async ({ page }) => {
+  const { ws, doc, body, path } = await openDoc(page, "original");
+  await write(page, "POST", "/api/docs", ws.id, { title: "Neighbour", content: "other" });
+  await page.route("**/api/docs/" + doc.id, route => route.request().method() === "PATCH" ? route.abort() : route.continue());
+  await body.fill("unsaved device text");
+  await page.getByRole("link", { name: "Neighbour" }).click();
+  await expect(body).toHaveText("other");
+  expect(await page.evaluate(() => !dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
+  await page.reload();
+  await page.goto(path);
+  await expect(page.getByText("unsaved device text", { exact: true })).toBeVisible();
+  await page.unroute("**/api/docs/" + doc.id);
+  await body.fill("unsaved device text");
+  await expect(page.getByText(t("docSaved"), {exact: true})).toBeVisible();
+  await expect(page.locator("details pre")).toHaveCount(0);
+  await page.reload();
+  await expect(body).toHaveText("unsaved device text");
+  await expect(page.locator("details pre")).toHaveCount(0);
+});
+
+test("solo conflict copies survive closing the tab and can be discarded", async ({ page, context }) => {
+  const { doc, ws, body, path } = await openDoc(page, "original");
+  await body.fill("local conflict draft");
+  expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {expected_revision: 1, content: "remote version"})).ok()).toBe(true);
+  await page.getByRole("button", { name: t("docConflictReloadLatest") }).click();
+  await expect(body).toHaveText("remote version");
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(path);
+  await expect(reopened.getByText("local conflict draft", {exact: true})).toBeVisible();
+  await reopened.getByRole("button", {name: /丢弃草稿|Discard draft/u}).click();
+  await reopened.reload();
+  await expect(reopened.getByLabel(t("docContentLabel"))).toHaveText("remote version");
+  await expect(reopened.getByText("local conflict draft")).toHaveCount(0);
+});

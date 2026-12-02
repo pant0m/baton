@@ -42,6 +42,8 @@ export const docMessages = {
   docReconnecting: "重新连接中…",
   docSaved: "已保存",
   docSaving: "保存中…",
+  docDiscardDraft: "丢弃草稿",
+  docDraftStorageFailed: "无法在本机保存草稿。请在关闭页面前复制未保存的文字。",
   docUnsaved: "未保存",
   docMore: "更多操作",
   docCopyLink: "复制链接",
@@ -99,4 +101,10 @@ export const docMessages = {
   docHistoryDiffHeading: "与当前版本（v{current}）的行级差异",
   docHistorySnapshotHeading: "v{revision} 完整正文快照",
   docHistoryNoSummary: "无变更摘要",
+} as const;
+
+export const englishDocMessages = {
+  docMentionSearch: "Search mentions",
+  docDiscardDraft: "Discard draft",
+  docDraftStorageFailed: "This device could not store the draft. Copy your unsaved text before closing the page.",
 } as const;

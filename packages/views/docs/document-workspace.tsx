@@ -1,6 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   adoptDocDetail,
+  readDocDrafts,
+  removeDocDraft,
+  writeDocDrafts,
   getDocAncestors,
   parseDocRevisionConflict,
   paths,
@@ -33,6 +36,12 @@ import { RichBody, type BodyInfo } from "./rich-body";
 import type { Presence } from "./live-binding";
 
 const sessions = new Map<string, DocumentSession<DocDetail>>();
+function guardUnsaved(event: BeforeUnloadEvent) {
+  if ([...sessions.values()].some(s => s.livePending || s.hasUnsaved)) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+}
 export default function DocumentWorkspace({
   doc,
   allDocs,
@@ -66,9 +75,10 @@ export default function DocumentWorkspace({
   const [, render] = useReducer((n) => n + 1, 0);
   const key = [ws.id, user.id, doc.id].join("/");
   const [session] = useState<DocumentSession<DocDetail>>(
-    () =>
-      sessions.get(key) ??
-      new DocumentSession(
+    () => {
+      const previous = sessions.get(key);
+      if (previous) return previous;
+      const created = new DocumentSession(
         doc,
         async (base, draft) => {
           if (!draft.title.trim()) throw new Error(t("docTitleRequired"));
@@ -97,25 +107,45 @@ export default function DocumentWorkspace({
           }
         },
         render,
-      ),
+      );
+      try {
+        created.restored = readDocDrafts(localStorage, key);
+        created.retained = [...created.restored];
+      } catch {
+        created.storageFailed = true;
+      }
+      return created;
+    },
   );
   useEffect(() => {
-    session.subscribe(render);
-    sessions.set(key, session);
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (session.livePending || session.status !== "saved" || session.retained.length)
-        event.preventDefault();
+    let mounted = true;
+    const sync = () => {
+      try {
+        for (const old of session.restored) {
+          if (!session.retained.includes(old)) removeDocDraft(localStorage, key, old);
+        }
+        session.restored = session.restored.filter(d => session.retained.includes(d));
+        writeDocDrafts(localStorage, key, session.storageId, session.draftsToKeep());
+        session.storageFailed = false;
+      } catch {
+        session.storageFailed = true;
+      }
+      if (mounted) render();
+      else if (session.hasUnsaved) {
+        sessions.set(key, session);
+        window.addEventListener("beforeunload", guardUnsaved);
+      } else if (sessions.get(key) === session) sessions.delete(key);
+      if (!sessions.size) window.removeEventListener("beforeunload", guardUnsaved);
     };
-    window.addEventListener("beforeunload", beforeUnload);
+    sessions.set(key, session);
+    session.subscribe(sync);
+    session.resume();
+    window.addEventListener("beforeunload", guardUnsaved);
+    sync();
     return () => {
-      window.removeEventListener("beforeunload", beforeUnload);
-      session.subscribe(() => {
-        if (session.status === "saved" && !session.retained.length)
-          sessions.delete(key);
-        else sessions.set(key, session);
-      });
-      if (session.status === "saved" && !session.retained.length)
-        sessions.delete(key);
+      mounted = false;
+      session.suspend();
+      sync();
     };
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
@@ -309,6 +339,7 @@ export default function DocumentWorkspace({
               </Button>
             </Callout>
           )}
+          {session.storageFailed && <Callout tone="warning" role="alert">{t("docDraftStorageFailed")}</Callout>}
           {session.retained.map((draft, i) => (
             <details open key={i}>
               <summary>
@@ -318,6 +349,7 @@ export default function DocumentWorkspace({
               <pre className="max-h-52 overflow-auto whitespace-pre-wrap">
                 {draft.content}
               </pre>
+              <Button size="sm" onClick={() => session.discardRetained(i)}>{t("docDiscardDraft")}</Button>
             </details>
           ))}
           {session.status === "error" && (

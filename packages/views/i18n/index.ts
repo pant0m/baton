@@ -3,7 +3,7 @@ import { agentMessages } from "./catalog/agents";
 import { chatMessages } from "./catalog/chats";
 import { collabMessages } from "./catalog/collab";
 import { commonMessages } from "./catalog/common";
-import { docMessages } from "./catalog/docs";
+import { docMessages, englishDocMessages } from "./catalog/docs";
 import { issueMessages } from "./catalog/issues";
 import { projectMessages } from "./catalog/projects";
 import { richMediaMessages } from "./catalog/rich-media";
@@ -64,7 +64,8 @@ function interpolate(template: string, values: MessageValues): string {
 }
 
 export function t(key: MessageKey, values?: MessageValues): string {
-  const template: string = zh[key];
+  const english: Partial<Record<MessageKey, string>> = englishDocMessages;
+  const template = globalThis.document?.documentElement.lang.startsWith("en") ? english[key] ?? zh[key] : zh[key];
   return values ? interpolate(template, values) : template;
 }
 

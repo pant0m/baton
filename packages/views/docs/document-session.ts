@@ -1,3 +1,4 @@
+import { generateClientOpId } from "@baton/core";
 import { merge } from "@baton/editor";
 
 type Draft = { title: string; content: string };
@@ -8,6 +9,31 @@ export class DocumentConflict<T extends Revision> extends Error {
   }
 }
 export class DocumentSession<T extends Revision> {
+  readonly storageId = generateClientOpId();
+  restored: Revision[] = [];
+  storageFailed = false;
+  private suspended = false;
+  get hasUnsaved() {
+    return this.dirty || this.pending || this.retained.length > 0;
+  }
+  draftsToKeep() {
+    const own = this.retained.filter(d => !this.restored.includes(d));
+    return this.dirty || this.pending
+      ? [...own, { title: this.draft.title, content: this.draft.content, revision: this.base.revision }]
+      : own;
+  }
+  discardRetained(index: number) {
+    this.retained.splice(index, 1);
+    this.changed();
+  }
+  suspend() {
+    this.suspended = true;
+    clearTimeout(this.timer);
+  }
+  resume() {
+    this.suspended = false;
+    this.schedule();
+  }
   liveBody = false;
   livePending = false;
   base: T;
@@ -111,6 +137,7 @@ export class DocumentSession<T extends Revision> {
   private schedule() {
     clearTimeout(this.timer);
     if (
+      !this.suspended &&
       this.status === "saving" &&
       this.dirty &&
       !this.pending &&
@@ -150,6 +177,7 @@ export class DocumentSession<T extends Revision> {
             title:
               this.draft.title === sent.title ? saved.title : this.draft.title,
           };
+          this.retained = this.retained.filter(d => d.content !== saved.content || d.title !== saved.title);
           this.base = saved;
           this.status = this.dirty ? "saving" : "saved";
           this.adoptClean();

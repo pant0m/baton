@@ -4,6 +4,7 @@ import { EmptyState } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { t } from "../i18n";
+import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -15,6 +16,7 @@ const DocumentWorkspace = lazy(() => import("./document-workspace"));
 
 export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const api = useApi();
+  const account = useAuth().me.user.id;
   const workspace = useWorkspace();
   const { push, search } = useNavigation();
 
@@ -91,7 +93,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
           <LoadFeedback queries={[detailQuery]} />
         ) : (
           <Suspense fallback={<LoadFeedback queries={[detailQuery]} />}><DocumentWorkspace
-            key={detailQuery.data.id}
+            key={[workspace.id, account, detailQuery.data.id].join("/")}
             doc={detailQuery.data}
             allDocs={allDocs}
             slug={workspace.slug}
