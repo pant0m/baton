@@ -239,13 +239,24 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(issueLink(column(page, t("statusInReview")), title)).toBeVisible();
       expect(navigations).toEqual([]);
 
+      const { user } = await (await page.request.get("/api/me")).json() as { user: { id: string } };
+      const reviewer = `member:${user.id}`;
+      await expect(field(issuePage, "issueAssignee")).toHaveValue(reviewer);
       await field(page, "issueAssignee").selectOption(assignee);
+      await expect(issueLink(page, title)).toBeHidden();
+      await field(page, "issueAssignee").selectOption(reviewer);
       await expect(issueLink(page, title)).toBeVisible();
       await expect(issueLink(page, unrelated)).toBeHidden();
       await button(page, "issueListView").click();
-      await expect(field(page, "issueAssignee")).toHaveValue(assignee);
+      await expect(field(page, "issueAssignee")).toHaveValue(reviewer);
       await expect(issueLink(page, title)).toBeVisible();
       await expect(issueLink(page, unrelated)).toBeHidden();
+      await field(page, "issueAssignee").selectOption("");
+      await expect(issueLink(page, unrelated)).toBeVisible();
+      await issuePage.goto(`/${owner.slug}/reviews`);
+      const queue = issuePage.getByRole("list", { name: t("myReviews"), exact: true });
+      await expect(issueLink(queue, title)).toBeVisible();
+      await expect(queue.getByText(t("myReviewsSubmittedBy", { name: agentName }), { exact: true })).toBeVisible();
       await logs.close();
       await issuePage.close();
     });
