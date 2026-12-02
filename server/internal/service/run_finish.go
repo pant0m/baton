@@ -429,6 +429,19 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if req.SessionID != "" && req.Outcome != "cancelled" {
 			sessionID = req.SessionID
 		}
+		saveIssueSession := sessionID != ""
+		if saveIssueSession && issue.ID != uuid.Nil && row.RuntimeID.Valid && sessionID != row.SessionID {
+			existing, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// A finish without a matching main-turn update cannot transfer the
+			// claim receipt from an existing continuation to a different session.
+			if existing.SessionID != "" && existing.SessionID != sessionID {
+				saveIssueSession = false
+				sessionID = row.SessionID
+			}
+		}
 		finished, err = terminateRunTx(ctx, q, row, req.Outcome, req.FailureKind, PublicRunFailureMessage(req.Outcome, req.FailureKind, req.FailureMessage), sessionID, req.BranchName, req.LeftoverRef, req.PRURL, now)
 		if err != nil {
 			return err
@@ -514,7 +527,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}); err != nil {
 				return fmt.Errorf("delete failed issue session: %w", err)
 			}
-		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
+		} else if saveIssueSession && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
 			if req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "" {

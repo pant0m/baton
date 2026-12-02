@@ -384,19 +384,9 @@ func (d *daemon) runFollowUpTurn(
 	}()
 	go func() {
 		defer drain.Done()
-		for id := range session.SessionID() {
-			if validSessionID(id) && (runRedactor == nil || runRedactor.RedactString(id) == id) {
-				if outcome != nil {
-					outcome.SessionID = id
-				}
-				if d.client != nil {
-					_ = retryRunDelivery(parent, func(reqCtx context.Context) error {
-						return d.client.PutSession(reqCtx, runID, protocol.SessionUpdateRequest{
-							RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id,
-						})
-					})
-				}
-			}
+		// Follow-up prompts contain only repair instructions. Only the main turn
+		// may publish the session used to continue the issue.
+		for range session.SessionID() {
 		}
 	}()
 

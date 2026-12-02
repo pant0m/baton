@@ -254,6 +254,21 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 	}
 	return s.withActiveDaemonRun(ctx, wsID, owner, runID, req.RuntimeID, req.Generation, func(q *db.Queries, run db.Run) error {
 		now := s.now()
+		var existing db.AgentIssueSession
+		if run.IssueID.Valid {
+			var err error
+			existing, err = q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes, RuntimeID: req.RuntimeID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if existing.SessionID != req.SessionID {
+				// Older daemons also publish verification-only sessions here.
+				if existing.SessionID != "" && !req.MainTurn {
+					return nil
+				}
+				existing = db.AgentIssueSession{}
+			}
+		}
 		if err := q.SetRunSession(ctx, db.SetRunSessionParams{WorkspaceID: wsID, ID: runID, SessionID: req.SessionID, UpdatedAt: now}); err != nil {
 			return fmt.Errorf("update run session: %w", err)
 		}
@@ -270,19 +285,10 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 				RuntimeID: req.RuntimeID, SessionID: req.SessionID, SyncedTurnSeq: 0, UpdatedAt: now,
 			})
 		}
-		var syncedIssueSeq int64
-		var syncedStatusKey, syncedDescSHA string
-		if existing, getErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
-			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes, RuntimeID: req.RuntimeID,
-		}); getErr == nil && existing.SessionID == req.SessionID {
-			syncedIssueSeq = existing.SyncedIssueSeq
-			syncedStatusKey = existing.SyncedStatusKey
-			syncedDescSHA = existing.SyncedDescriptionSha
-		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
 			RuntimeID: req.RuntimeID, SessionID: req.SessionID,
-			SyncedIssueSeq: syncedIssueSeq, SyncedStatusKey: syncedStatusKey, SyncedDescriptionSha: syncedDescSHA,
+			SyncedIssueSeq: existing.SyncedIssueSeq, SyncedStatusKey: existing.SyncedStatusKey, SyncedDescriptionSha: existing.SyncedDescriptionSha,
 			UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("save session continuation: %w", err)

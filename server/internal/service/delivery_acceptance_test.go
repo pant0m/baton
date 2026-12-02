@@ -30,6 +30,28 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	}
 }
 
+func TestLegacyRepairSessionCannotReplaceContinuation(t *testing.T) {
+	testDeliveryReturn(t, false, true, func(f *runFixture, b *protocol.RunExecutionBundle) {
+		ctx := t.Context()
+		req := f.finishRequest("completed", "")
+		req.SessionID = "verification-only"
+		if err := f.runs.UpdateSession(ctx, f.ws, f.owner, b.Run.ID, protocol.SessionUpdateRequest{RuntimeID: req.RuntimeID, Generation: req.Generation, SessionID: req.SessionID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+		next, err := service.EnqueueIssueRunTx(ctx, f.q, f.ws, b.Issue.ID, f.agent, "assign", service.Actor{Type: service.ActorMember, ID: f.owner}, statusClock())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := f.mustClaim(t, next.ID)
+		if got.Run.SessionID != b.Run.SessionID || got.Issue.ReviewFeedbackSynced || !got.Issue.DescriptionChanged {
+			t.Fatalf("continuation=%q synced=%t changed=%t", got.Run.SessionID, got.Issue.ReviewFeedbackSynced, got.Issue.DescriptionChanged)
+		}
+	})
+}
+
 func TestRetrySavesOnlyConfirmedReviewFeedback(t *testing.T) {
 	for _, accepted := range []bool{true, false} {
 		t.Run(fmt.Sprintf("confirmed=%t", accepted), func(t *testing.T) {
