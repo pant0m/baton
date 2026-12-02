@@ -51,6 +51,25 @@ test("a settings link opens a dialog over the current page instead of navigating
   expect(navigation.replace).not.toHaveBeenCalled();
 });
 
+test("the navigation groups sections by what they configure, with headings only on the middle groups", async () => {
+  mount(board);
+  fireEvent.click(await screen.findByRole("link", { name: "open settings" }));
+
+  const nav = within(dialog()).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+  const groups = Array.from(nav.children, group => ({
+    heading: group.querySelector("p")?.textContent,
+    links: within(group as HTMLElement).getAllByRole("link").map(link => link.textContent),
+  }));
+  expect(groups).toEqual([
+    { heading: undefined, links: [t("settingsGeneral"), t("settingsProfile"), t("appearance"), t("settingsNotifications")] },
+    { heading: t("settingsGroupIssues"), links: [t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows")] },
+    { heading: t("settingsGroupAgents"), links: [t("settingsPlugins"), t("mcpSettings"), t("settingsQuickActions"), t("settingsAutopilots")] },
+    { heading: t("settingsGroupConnections"), links: [t("settingsCode"), t("settingsWebhooks"), t("tokens")] },
+    { heading: t("settingsGroupAccess"), links: [t("settingsNavMembers"), t("settingsSecurity")] },
+    { heading: undefined, links: [t("usage")] },
+  ]);
+});
+
 test("sections switch inside the dialog, and the close button and Escape dismiss it", async () => {
   const { navigation } = mount(board);
   fireEvent.click(await screen.findByRole("button", { name: "open tokens" }));

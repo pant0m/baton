@@ -3,21 +3,26 @@
 import { matchesSection, paths } from "@baton/core";
 import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useQuickChat } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import {
-  getSettingsSections, settingsSection, type SettingsSection, type SettingsSectionKey, type SettingsView,
+  getSettingsSections, settingsSection, type SettingsGroup, type SettingsSection, type SettingsSectionKey, type SettingsView,
 } from "./settings-sections";
 
 // The settings root has always opened on the status library.
 const defaultSection: SettingsSectionKey = "statuses";
-const groups = [
-  { group: "workspace", title: "settingsGroupWorkspace" },
-  { group: "personal", title: "settingsGroupPersonal" },
-] as const;
+// The navigation's groups, in order. The first and the last carry no heading.
+const groups: readonly { group: SettingsGroup; title?: MessageKey }[] = [
+  { group: "basics" },
+  { group: "issues", title: "settingsGroupIssues" },
+  { group: "agents", title: "settingsGroupAgents" },
+  { group: "connections", title: "settingsGroupConnections" },
+  { group: "access", title: "settingsGroupAccess" },
+  { group: "system" },
+];
 
 /** Maps a settings path to what the dialog shows; undefined when the path is outside settings. Unknown pages fall back to the default section. */
 export function settingsViewOf(slug: string, pathname: string, hasDesktop = false): SettingsView | undefined {
@@ -38,10 +43,10 @@ export function settingsViewOf(slug: string, pathname: string, hasDesktop = fals
   return { section: defaultSection };
 }
 
-function SectionGroup({ title, items, slug }: { title: string; items: readonly SettingsSection[]; slug: string }) {
+function SectionGroup({ title, items, slug }: { title?: string; items: readonly SettingsSection[]; slug: string }) {
   return (
     <div className="grid gap-1">
-      <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">{title}</p>
+      {title !== undefined && <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">{title}</p>}
       <ul className="grid gap-0.5">
         {items.map(({ key, href, labelKey, icon: Glyph }) => (
           <li key={key}>
@@ -91,7 +96,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
         <h2 className="px-2.5 pt-1.5 text-heading font-semibold tracking-tight">{t("settings")}</h2>
         <nav aria-label={t("settingsNav")} className="grid gap-4">
           {groups.map(({ group, title }) => (
-            <SectionGroup key={group} title={t(title)} slug={slug}
+            <SectionGroup key={group} title={title && t(title)} slug={slug}
               items={sections.filter(section => section.group === group)} />
           ))}
         </nav>

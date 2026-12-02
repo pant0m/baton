@@ -80,18 +80,21 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const dialog = await openWithShortcut();
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
-    t("settingsGeneral"), t("settingsNavMembers"), t("settingsSecurity"), t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows"), t("settingsCode"), t("mcpSettings"),
-    t("settingsPlugins"), t("settingsQuickActions"), t("settingsAutopilots"),
-    t("settingsWebhooks"), t("usage"), t("settingsProfile"), t("settingsNotifications"), t("tokens"), t("appearance"),
+    t("settingsGeneral"), t("settingsProfile"), t("appearance"), t("settingsNotifications"),
+    t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows"),
+    t("settingsPlugins"), t("mcpSettings"), t("settingsQuickActions"), t("settingsAutopilots"),
+    t("settingsCode"), t("settingsWebhooks"), t("tokens"),
+    t("settingsNavMembers"), t("settingsSecurity"), t("usage"),
   ]);
   const selected = () => within(dialog).getAllByRole("option").find(option => option.getAttribute("aria-selected") === "true");
   expect(selected()?.textContent).toBe(t("settingsGeneral"));
   expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
 
   fireEvent.keyDown(input, { key: "ArrowUp" });
-  expect(selected()?.textContent).toBe(t("appearance"));
+  expect(selected()?.textContent).toBe(t("usage"));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected()?.textContent).toBe(t("settingsGeneral"));
+  fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
