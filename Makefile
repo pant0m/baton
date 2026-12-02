@@ -1,6 +1,12 @@
+# .env supplies defaults. A variable already set in the environment keeps its
+# value, so `BATON_TEST_DATABASE_URL=... make test` uses the given database.
 ifneq (,$(wildcard .env))
+dotenv_kept := $(foreach v,$(shell sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' .env),$(if $(filter environment,$(origin $(v))),$(v)))
+$(foreach v,$(dotenv_kept),$(eval dotenv_env_$(v) := $$(value $(v))))
 include .env
+$(foreach v,$(dotenv_kept),$(eval $(v) = $$(dotenv_env_$(v))))
 export
+unexport dotenv_kept $(addprefix dotenv_env_,$(dotenv_kept))
 endif
 
 GO ?= go
