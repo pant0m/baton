@@ -568,3 +568,20 @@ WHERE s.workspace_id = @workspace_id AND (s.agent_id=sqlc.narg(agent_id)::uuid O
 UNION
 SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
 WHERE c.workspace_id = @workspace_id AND c.agent_id=sqlc.narg(agent_id)::uuid;
+
+-- name: LatestTaskDeliveries :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
+ (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,
+ COALESCE((SELECT d.head_sha FROM run_diffs d WHERE d.workspace_id=r.workspace_id AND d.run_id=r.id
+ AND d.head_sha <> '' ORDER BY d.cumulative LIMIT 1),'')::text AS head_sha,
+ EXISTS (SELECT 1 FROM runs later WHERE later.workspace_id=r.workspace_id AND later.issue_id=r.issue_id
+ AND later.status<>'completed' AND later.trigger_kind<>'squad_parallel'
+ AND COALESCE(later.finished_at,later.updated_at)>=r.finished_at
+ AND (later.branch_name=r.branch_name AND later.branch_name<>'' OR
+ later.context_receipt->'daemon_ack'->>'worktree_branch'=r.branch_name OR
+ (r.branch_name='' AND COALESCE(later.context_receipt->'daemon_ack'->>'worktree_branch','')<>'') OR
+ (later.claimed_at IS NOT NULL AND later.context_receipt->'daemon_ack'->>'worktree_branch' IS NULL))) AS uncertain
+FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id = ANY(@issue_ids::uuid[]) AND r.status='completed'
+AND r.trigger_kind<>'squad_parallel'
+AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
+ORDER BY r.issue_id,r.finished_at DESC,r.id DESC;

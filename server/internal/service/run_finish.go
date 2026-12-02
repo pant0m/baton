@@ -43,6 +43,7 @@ const (
 	runWorktreeDeliveryRefused  = "run failed (worktree could not be finalized; changes preserved on disk)"
 	runBudgetExceeded           = "run failed (single-run budget exceeded)"
 	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
+	runDiffUploadFailed         = "run failed (Git diff was not delivered)"
 	runShipFailed               = "run failed (Git delivery did not complete)"
 	runShipLFSUploadFailed      = "run failed (Git LFS objects were not uploaded)"
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
@@ -87,6 +88,8 @@ func failureMessageForCode(code string) string {
 		return runBudgetExceeded
 	case "run_doom_loop":
 		return runDoomLoopDetected
+	case "diff_upload_failed":
+		return runDiffUploadFailed
 	case "ship_failed":
 		return runShipFailed
 	case "ship_lfs_upload_failed":
@@ -117,7 +120,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
-		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
+		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
 		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed:
 		return stored
 	}
@@ -153,6 +156,11 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	}
 	if !utf8.ValidString(req.FinalText) || len(req.FinalText) > 256*1024 {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "final_text", Message: "expected at most 256 KiB of UTF-8 text"}
+	}
+	for _, id := range req.UndeterminedSources {
+		if !slices.Contains(req.UnmergedSources, id) {
+			return protocol.FinishRunResponse{}, ErrValidation{Field: "undetermined_sources", Message: "expected unmerged issue identifiers"}
+		}
 	}
 	for _, id := range req.UnmergedSources {
 		prefix, _, _ := strings.Cut(id, "-")
@@ -391,7 +399,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		if len(req.UnmergedSources) > 0 && row.IssueID.Valid && (activeRun(row.Status) || row.Status == "cancelled") {
-			details, err := json.Marshal(map[string]any{"run_id": row.ID, "identifiers": req.UnmergedSources, "count": len(req.UnmergedSources)})
+			details, err := json.Marshal(map[string]any{"run_id": row.ID, "identifiers": req.UnmergedSources, "undetermined": req.UndeterminedSources, "count": len(req.UnmergedSources)})
 			if err != nil {
 				return err
 			}
@@ -402,6 +410,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			recordedPendingSources = n > 0
 		}
 		out.Status = row.Status
+		out.FinishedAt = row.FinishedAt.Time
 		if terminalRun(row.Status) {
 			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "" || req.PRURL != "") &&
 				(row.BranchName == "" || row.LeftoverRef == "" || row.PrUrl == "") {
@@ -481,6 +490,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		out.Status = finished.Status
+		out.FinishedAt = finished.FinishedAt.Time
 		if chat.ID != uuid.Nil && (!row.ChatID.Valid || row.ChatID.Bytes != chat.ID) {
 			return ErrRunForbidden
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -1447,6 +1448,26 @@ func loadTaskRelationships(ctx context.Context, q *db.Queries, issue db.Issue, p
 	for _, l := range links {
 		if l.IssueID == issue.ID && l.Category == "done" {
 			r.FinishedPrerequisites = append(r.FinishedPrerequisites, related(l.BlockerID, l.Number))
+		}
+	}
+	sourcesByID := map[uuid.UUID][]*protocol.RelatedIssue{}
+	for _, sources := range [][]protocol.RelatedIssue{r.FinishedChildren, r.FinishedPrerequisites} {
+		for n := range sources {
+			i := &sources[n]
+			sourcesByID[i.ID] = append(sourcesByID[i.ID], i)
+		}
+	}
+	if len(sourcesByID) > 0 {
+		rows, err := q.LatestTaskDeliveries(ctx, db.LatestTaskDeliveriesParams{WorkspaceID: issue.WorkspaceID, IssueIds: slices.Collect(maps.Keys(sourcesByID))})
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range rows {
+			for _, i := range sourcesByID[d.IssueID.Bytes] {
+				i.EmptyDelivery = d.EmptyDelivery
+				i.DeliveredAt = d.FinishedAt.Time
+				i.DeliveryRunID, i.HeadSHA, i.DeliveredBranch, i.Uncertain = d.ID, d.HeadSha, d.BranchName, d.Uncertain
+			}
 		}
 	}
 	return r, nil

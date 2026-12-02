@@ -234,6 +234,7 @@ printf '%s\n' '{"type":"agent_settled"}'
 			}
 			respond(t, w, protocol.EventsBatchResponse{Inserted: len(in.Events), AckedSeq: last})
 		case "/api/daemon/runs/" + runID.String() + "/usage",
+			"/api/daemon/runs/" + runID.String() + "/diff",
 			"/api/daemon/runs/" + runID.String() + "/session",
 			"/api/daemon/runs/" + runID.String() + "/directory-wait":
 			w.WriteHeader(http.StatusNoContent)

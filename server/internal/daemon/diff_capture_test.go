@@ -498,15 +498,17 @@ func TestClientUploadRunDiffHTTPContract(t *testing.T) {
 	}
 }
 
-func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T) {
+func TestDaemonPublishesTaskDeliveryAfterSuccessfulFinish(t *testing.T) {
 	cases := []struct {
-		name       string
-		diffStatus int
-		wantWarn   bool
+		name        string
+		diffStatus  int
+		wantFailure bool
+		refused     bool
 	}{
-		{name: "200 ok uploads before finish", diffStatus: http.StatusOK, wantWarn: false},
-		{name: "404 older server is non-fatal", diffStatus: http.StatusNotFound, wantWarn: true},
-		{name: "500 server error is non-fatal", diffStatus: http.StatusInternalServerError, wantWarn: true},
+		{name: "cancelled by server after upload", diffStatus: http.StatusOK, refused: true},
+		{name: "200 ok uploads before finish", diffStatus: http.StatusOK, wantFailure: false},
+		{name: "404 rejects delivery", diffStatus: http.StatusNotFound, wantFailure: true},
+		{name: "500 rejects delivery", diffStatus: http.StatusInternalServerError, wantFailure: true},
 	}
 
 	var engineKind string
@@ -576,7 +578,14 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 					mu.Lock()
 					callOrder = append(callOrder, "finish")
 					mu.Unlock()
-					respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: in.Outcome})
+					if _, err := localGit(WorkspaceConfig{}).Output(t.Context(), cloneDir, "rev-parse", "--verify", deliveredTaskRef(wsID.String(), issueID.String())); err == nil {
+						t.Error("published before FinishRun acknowledgement")
+					}
+					accepted := in.Outcome
+					if tc.refused {
+						accepted = "cancelled"
+					}
+					respond(t, w, protocol.FinishRunResponse{RunID: runID, Status: accepted})
 					finishedCh <- in
 				default:
 					w.WriteHeader(http.StatusNotFound)
@@ -615,6 +624,7 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 			}
 
 			bundle := &protocol.RunExecutionBundle{
+				BranchModel: protocol.BranchModelTask,
 				Run: protocol.RunDescriptor{
 					ID: runID, WorkspaceID: wsID, Scope: "issue", IssueID: issueID,
 					AgentID: agentID, RuntimeID: runtimeID, Generation: 2, RunMode: "json", TriggerKind: "assign",
@@ -636,8 +646,12 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 			})
 
 			fin := receive(t, finishedCh)
-			if fin.Outcome != "completed" {
-				t.Fatalf("FinishRun outcome = %+v, want completed", fin)
+			want := "completed"
+			if tc.wantFailure {
+				want = "failed"
+			}
+			if fin.Outcome != want {
+				t.Fatalf("FinishRun outcome = %+v, want %s", fin, want)
 			}
 
 			mu.Lock()
@@ -654,6 +668,14 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 			if diff.RuntimeID != runtimeID || diff.Generation != 2 {
 				t.Fatalf("diff runtime fence = (%s, %d), want (%s, 2)", diff.RuntimeID, diff.Generation, runtimeID)
 			}
+			oid, refErr := localGit(WorkspaceConfig{}).Output(t.Context(), cloneDir, "rev-parse", "--verify", deliveredTaskRef(wsID.String(), issueID.String()))
+			if tc.refused || tc.wantFailure {
+				if refErr == nil {
+					t.Fatal("rejected delivery was published")
+				}
+			} else if refErr != nil || oid != diff.HeadSHA {
+				t.Fatalf("delivered reference = %s, %v; uploaded %s", oid, refErr, diff.HeadSHA)
+			}
 			if diff.BranchName != fin.BranchName || diff.BaseSHA == "" || diff.HeadSHA == "" || diff.BaseSHA == diff.HeadSHA {
 				t.Fatalf("diff git metadata = %+v, finish branch=%q", diff, fin.BranchName)
 			}
@@ -665,10 +687,10 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 			}
 
 			gotLog := logBuf.String()
-			if tc.wantWarn && !strings.Contains(gotLog, "upload run diff") {
+			if tc.wantFailure && !strings.Contains(gotLog, "upload run diff") {
 				t.Fatalf("expected warning in daemon log on HTTP %d, got %q", tc.diffStatus, gotLog)
 			}
-			if !tc.wantWarn && strings.Contains(gotLog, "upload run diff") {
+			if !tc.wantFailure && strings.Contains(gotLog, "upload run diff") {
 				t.Fatalf("unexpected diff upload warning on HTTP 200: %q", gotLog)
 			}
 		})

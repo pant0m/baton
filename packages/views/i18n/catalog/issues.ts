@@ -95,6 +95,7 @@ export const issueMessages = {
   issueDependencyRemoveNamed: "解除 {issue}",
   issueDependencyCancelled: "前置已取消",
   issueDependencyCancelledHelp: "解除这条依赖后，此任务才会停止等待该前置。",
+  issueActivityUndeterminedSource: "{id}：升级前已交付，无法确定结果，请重新运行子任务",
   issueActivitySourcesPending: "本次运行还有 {count} 个来源任务未合入（{sources}）。下次符合条件的运行会再次尝试。",
   issueDependencyActivityAdded: "{actor} 添加了前置任务",
   issueDependencyActivityRemoved: "{actor} 解除了前置任务",

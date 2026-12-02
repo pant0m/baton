@@ -368,7 +368,7 @@ func TestFinishedChildWithoutEditsHasNothingToMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if got := f.git(t, f.repo, "cat-file", "-s", emptyTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())); got != "0" {
+	if got := f.git(t, f.repo, "ls-tree", deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())); got != "" {
 		t.Fatalf("empty task marker retained %s bytes", got)
 	}
 	f.selectIssue(newRelated("BAT-7"), &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
@@ -389,7 +389,7 @@ func TestFailedFollowupPreservesEmptyDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	marker := emptyTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
+	marker := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
 	w, release = f.prepare(t)
 	w.discard(t.Context())
 	release()
@@ -406,8 +406,79 @@ func TestFailedFollowupPreservesEmptyDelivery(t *testing.T) {
 	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", marker); err != nil {
 		t.Fatal("failed run replaced the last completed delivery")
 	}
+	f.selectIssue(newRelated("BAT-7"), &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+	parent, releaseParent := f.prepare(t)
+	if _, err := os.Stat(filepath.Join(parent.workDir, "partial")); !os.IsNotExist(err) {
+		t.Fatal("parent merged the failed follow-up checkpoint")
+	}
+	parent.discard(t.Context())
+	releaseParent()
+	f.selectIssue(child, &protocol.TaskRelationships{})
 	f.deliver(t)
-	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", marker); err == nil {
-		t.Fatal("new delivery retained old empty marker")
+	if got := f.git(t, f.repo, "cat-file", "-t", marker); got != "commit" {
+		t.Fatal("new delivery did not supersede empty result", got)
+	}
+}
+
+func TestLegacyDeliveryResolution(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-2", "first", "accepted")
+	child.DeliveryRunID = uuid.New()
+	child.DeliveredBranch = "baton/bat-2"
+	ref := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
+	accepted := f.git(t, f.repo, "rev-parse", ref)
+	f.git(t, f.repo, "update-ref", "-d", ref)
+	resolve := func() (taskSource, error) {
+		s := taskSource{issue: child}
+		err := s.resolveDelivery(t.Context(), f.cfg, f.repo, f.b.Run.WorkspaceID.String())
+		return s, err
+	}
+	s, err := resolve()
+	if err != nil || s.tip != accepted {
+		t.Fatalf("latest successful branch: %+v %v", s, err)
+	}
+	f.git(t, f.repo, "update-ref", "-d", ref)
+	child.Uncertain = true
+	s, err = resolve()
+	if err != nil || s.tip != "" || s.status != uncertainDelivery {
+		t.Fatalf("unreported checkpoint: %+v %v", s, err)
+	}
+	child.HeadSHA = accepted
+	s, err = resolve()
+	if err != nil || s.tip != accepted {
+		t.Fatalf("immutable head: %+v %v", s, err)
+	}
+	f.git(t, f.repo, "update-ref", "-d", ref)
+	child.HeadSHA = ""
+	child.DeliveredBranch = ""
+	legacy := "refs/baton/empty-tasks/" + f.b.Run.WorkspaceID.String() + "/" + child.ID.String()
+	empty, err := localGit(f.cfg).Output(t.Context(), f.repo, "hash-object", "-w", "--stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.git(t, f.repo, "update-ref", legacy, empty)
+	s, err = resolve()
+	if err != nil || s.tip != "" || s.status != "no changes" || f.git(t, f.repo, "ls-tree", ref) != "" {
+		t.Fatalf("legacy empty: %+v %v", s, err)
+	}
+	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", legacy); err == nil {
+		t.Fatal("obsolete empty marker remains")
+	}
+}
+
+func TestNewDeliveryWinsOverWaitingParentClaim(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-2", "child", "accepted")
+	ref := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
+	latest := f.git(t, f.repo, "rev-parse", ref)
+	child.DeliveryRunID = uuid.New()
+	child.DeliveredAt = time.Now().Add(-time.Minute)
+	child.HeadSHA = f.git(t, f.repo, "rev-parse", "HEAD")
+	source := taskSource{issue: child}
+	if err := source.resolveDelivery(t.Context(), f.cfg, f.repo, f.b.Run.WorkspaceID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if source.tip != latest || f.git(t, f.repo, "rev-parse", ref) != latest {
+		t.Fatal("older claim replaced newer delivery")
 	}
 }

@@ -1210,6 +1210,67 @@ func (q *Queries) IsSquadParallelDescendant(ctx context.Context, arg IsSquadPara
 	return exists, err
 }
 
+const latestTaskDeliveries = `-- name: LatestTaskDeliveries :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
+ (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,
+ COALESCE((SELECT d.head_sha FROM run_diffs d WHERE d.workspace_id=r.workspace_id AND d.run_id=r.id
+ AND d.head_sha <> '' ORDER BY d.cumulative LIMIT 1),'')::text AS head_sha,
+ EXISTS (SELECT 1 FROM runs later WHERE later.workspace_id=r.workspace_id AND later.issue_id=r.issue_id
+ AND later.status<>'completed' AND later.trigger_kind<>'squad_parallel'
+ AND COALESCE(later.finished_at,later.updated_at)>=r.finished_at
+ AND (later.branch_name=r.branch_name AND later.branch_name<>'' OR
+ later.context_receipt->'daemon_ack'->>'worktree_branch'=r.branch_name OR
+ (r.branch_name='' AND COALESCE(later.context_receipt->'daemon_ack'->>'worktree_branch','')<>'') OR
+ (later.claimed_at IS NOT NULL AND later.context_receipt->'daemon_ack'->>'worktree_branch' IS NULL))) AS uncertain
+FROM runs r WHERE r.workspace_id = $1 AND r.issue_id = ANY($2::uuid[]) AND r.status='completed'
+AND r.trigger_kind<>'squad_parallel'
+AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
+ORDER BY r.issue_id,r.finished_at DESC,r.id DESC
+`
+
+type LatestTaskDeliveriesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type LatestTaskDeliveriesRow struct {
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ID            uuid.UUID          `json:"id"`
+	FinishedAt    pgtype.Timestamptz `json:"finished_at"`
+	BranchName    string             `json:"branch_name"`
+	EmptyDelivery bool               `json:"empty_delivery"`
+	HeadSha       string             `json:"head_sha"`
+	Uncertain     bool               `json:"uncertain"`
+}
+
+func (q *Queries) LatestTaskDeliveries(ctx context.Context, arg LatestTaskDeliveriesParams) ([]LatestTaskDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, latestTaskDeliveries, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LatestTaskDeliveriesRow{}
+	for rows.Next() {
+		var i LatestTaskDeliveriesRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.ID,
+			&i.FinishedAt,
+			&i.BranchName,
+			&i.EmptyDelivery,
+			&i.HeadSha,
+			&i.Uncertain,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop FROM runs r

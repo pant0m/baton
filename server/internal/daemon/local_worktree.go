@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"os"
 	"os/exec"
@@ -48,8 +49,8 @@ func (o worktreeOwner) valid() bool {
 	return o.WorkspaceID != "" && ((o.AgentID == "") == o.taskModel) && o.IssueID != ""
 }
 
-func emptyTaskRef(workspaceID, issueID string) string {
-	return "refs/baton/empty-tasks/" + workspaceID + "/" + issueID
+func deliveredTaskRef(workspaceID, issueID string) string {
+	return "refs/baton/delivered/" + workspaceID + "/" + issueID
 }
 
 func (o worktreeOwner) fingerprint() string {
@@ -125,6 +126,7 @@ type localWorktreeSession struct {
 }
 
 type localWorktreeOutcome struct {
+	deliveredObject string
 	UnmergedSources []string
 	Branch          string
 	AutoCommitted   bool
@@ -566,6 +568,17 @@ func (w *localWorktreeSession) finalizeGit(ctx context.Context) (localWorktreeOu
 	}
 	_ = os.RemoveAll(w.runEnvDir)
 
+	if w.taskModel && w.tracksState {
+		outcome.deliveredObject = tip
+		if dropped {
+			empty, err := emptyDelivery(ctx, localGit(w.cfg), w.gitRoot)
+			if err != nil {
+				outcome.FailureCode = "worktree_delivery_refused"
+				return outcome, err
+			}
+			outcome.deliveredObject = empty
+		}
+	}
 	if dropped {
 		dropBranchAndRefs(ctx, w.cfg, w.gitRoot, w.branch)
 		outcome.Branch = ""
@@ -573,29 +586,43 @@ func (w *localWorktreeSession) finalizeGit(ctx context.Context) (localWorktreeOu
 	return outcome, nil
 }
 
-// The caller still holds the issue's task lock. Only publish an empty result
-// (or supersede it) after verification, local delivery and shipping succeeded.
-func (w *localWorktreeSession) recordDeliveryMarker(ctx context.Context, branch string) error {
-	if w == nil || !w.taskModel || !w.tracksState {
-		return nil
-	}
-	g := localGit(w.cfg)
-	ref := emptyTaskRef(w.owner.WorkspaceID, w.owner.IssueID)
-	if branch != "" {
-		if _, err := g.Combined(ctx, w.gitRoot, "update-ref", "-d", ref); err != nil {
-			return fmt.Errorf("clear superseded empty task result: %w", err)
-		}
-		return nil
-	}
-	// An empty blob cannot pin the discarded baseline or private local edits.
-	empty, err := g.Output(ctx, w.gitRoot, "hash-object", "-w", "--stdin")
+// An empty root commit contains no user tree or history. A commit also lets Git
+// retain the accepted finish order in the delivered ref's normal reflog.
+func emptyDelivery(ctx context.Context, g gitRunner, root string) (string, error) {
+	tree, err := g.Output(ctx, root, "mktree")
 	if err != nil {
-		return fmt.Errorf("create empty task marker: %w", err)
+		return "", err
 	}
-	if _, err = g.Combined(ctx, w.gitRoot, "update-ref", ref, empty); err != nil {
-		return fmt.Errorf("record empty task result: %w", err)
+	g = g.Env("GIT_AUTHOR_NAME=Baton", "GIT_COMMITTER_NAME=Baton", "GIT_AUTHOR_EMAIL=baton@localhost", "GIT_COMMITTER_EMAIL=baton@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+	return g.Output(ctx, root, "-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "baton: empty delivery")
+}
+
+func deliveryStamp(at time.Time, id uuid.UUID) string {
+	return at.UTC().Format("20060102150405.000000") + "/" + id.String()
+}
+
+// A child may have published another successful finish while the parent was
+// waiting for its task lock. Never move that reference back to the claim snapshot.
+func publishTaskDelivery(ctx context.Context, g gitRunner, root, ref, object string, at time.Time, id uuid.UUID) (string, error) {
+	old, _ := g.Output(ctx, root, "rev-parse", "--verify", "--quiet", ref)
+	stamp := deliveryStamp(at, id)
+	if old != "" {
+		last, _ := g.Output(ctx, root, "reflog", "show", "-1", "--format=%gs", ref)
+		if !at.IsZero() && last >= stamp {
+			return old, nil
+		}
 	}
-	return nil
+	_, err := g.Combined(ctx, root, "-c", "user.name=Baton", "-c", "user.email=baton@localhost", "update-ref", "--create-reflog", "-m", stamp, ref, object, old)
+	if err == nil {
+		legacy := strings.Replace(ref, "refs/baton/delivered/", "refs/baton/empty-tasks/", 1)
+		_, err = g.Combined(ctx, root, "update-ref", "-d", legacy)
+	}
+	return object, err
+}
+
+func (w *localWorktreeSession) publishDelivery(ctx context.Context, object string, ack protocol.FinishRunResponse) error {
+	_, err := publishTaskDelivery(ctx, localGit(w.cfg), w.gitRoot, deliveredTaskRef(w.owner.WorkspaceID, w.owner.IssueID), object, ack.FinishedAt, ack.RunID)
+	return err
 }
 
 func (w *localWorktreeSession) finalizeReview(ctx context.Context, out localWorktreeOutcome) (localWorktreeOutcome, error) {

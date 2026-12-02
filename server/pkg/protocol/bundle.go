@@ -70,8 +70,14 @@ type ChildFailure struct {
 }
 
 type RelatedIssue struct {
-	ID         uuid.UUID `json:"id"`
-	Identifier string    `json:"identifier"`
+	DeliveredAt     time.Time `json:"delivered_at,omitzero"`
+	DeliveryRunID   uuid.UUID `json:"delivery_run_id,omitzero"`
+	HeadSHA         string    `json:"head_sha,omitempty"`
+	DeliveredBranch string    `json:"delivered_branch,omitempty"`
+	EmptyDelivery   bool      `json:"empty_delivery,omitempty"`
+	Uncertain       bool      `json:"uncertain,omitempty"`
+	ID              uuid.UUID `json:"id"`
+	Identifier      string    `json:"identifier"`
 }
 
 type TaskRelationships struct {
@@ -426,24 +432,26 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
-	SessionChanged  bool                      `json:"session_changed,omitempty"`
-	PromptAccepted  bool                      `json:"prompt_accepted,omitempty"`
-	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
-	RuntimeID       uuid.UUID                 `json:"runtime_id"`
-	Generation      int64                     `json:"generation"`
-	Outcome         string                    `json:"outcome"`                // completed, failed, or cancelled
-	FailureKind     string                    `json:"failure_kind,omitempty"` // transient or permanent
-	FailureCode     string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
-	FailureMessage  string                    `json:"failure_message,omitempty"`
-	SessionID       string                    `json:"session_id,omitempty"`
-	FinalText       string                    `json:"final_text,omitempty"`
-	BranchName      string                    `json:"branch_name,omitempty"`
-	LeftoverRef     string                    `json:"leftover_ref,omitempty"`
-	PRURL           string                    `json:"pr_url,omitempty"`
-	Verification    []VerificationCheckResult `json:"verification,omitempty"`
+	UndeterminedSources []string                  `json:"undetermined_sources,omitempty"`
+	SessionChanged      bool                      `json:"session_changed,omitempty"`
+	PromptAccepted      bool                      `json:"prompt_accepted,omitempty"`
+	UnmergedSources     []string                  `json:"unmerged_sources,omitempty"`
+	RuntimeID           uuid.UUID                 `json:"runtime_id"`
+	Generation          int64                     `json:"generation"`
+	Outcome             string                    `json:"outcome"`                // completed, failed, or cancelled
+	FailureKind         string                    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureCode         string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
+	FailureMessage      string                    `json:"failure_message,omitempty"`
+	SessionID           string                    `json:"session_id,omitempty"`
+	FinalText           string                    `json:"final_text,omitempty"`
+	BranchName          string                    `json:"branch_name,omitempty"`
+	LeftoverRef         string                    `json:"leftover_ref,omitempty"`
+	PRURL               string                    `json:"pr_url,omitempty"`
+	Verification        []VerificationCheckResult `json:"verification,omitempty"`
 }
 
 type FinishRunResponse struct {
+	FinishedAt time.Time  `json:"finished_at,omitzero"`
 	RunID      uuid.UUID  `json:"run_id"`
 	Status     string     `json:"status"`
 	RetryRunID *uuid.UUID `json:"retry_run_id"`

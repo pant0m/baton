@@ -80,16 +80,78 @@ func snapshotTaskSources(ctx context.Context, cfg WorkspaceConfig, locks *DirLoc
 			s.status = "still finishing"
 			continue
 		}
-		s.branch, s.tip = ownedTaskTip(ctx, cfg, root, b.Run.WorkspaceID.String(), s.issue)
-		if s.tip == "" {
-			s.status = "missing on this machine"
-			if _, err := localGit(cfg).Output(ctx, root, "rev-parse", "--verify", "--quiet", emptyTaskRef(b.Run.WorkspaceID.String(), s.issue.ID.String())); err == nil {
-				s.status = "no changes"
-			}
+		err := s.resolveDelivery(ctx, cfg, root, b.Run.WorkspaceID.String())
+		if err != nil {
+			release()
+			return nil, err
 		}
 		release()
 	}
 	return sources, nil
+}
+
+const uncertainDelivery = "delivered before the upgrade, result cannot be identified, rerun the sub-task"
+
+func (s *taskSource) resolveDelivery(ctx context.Context, cfg WorkspaceConfig, root, ws string) error {
+	g := localGit(cfg)
+	ref := deliveredTaskRef(ws, s.issue.ID.String())
+	legacy := "refs/baton/empty-tasks/" + ws + "/" + s.issue.ID.String()
+	oid, _ := g.Output(ctx, root, "rev-parse", "--verify", "--quiet", ref)
+	s.status = "missing on this machine"
+	empty, err := emptyDelivery(ctx, g, root)
+	if err != nil {
+		return err
+	}
+	target := oid
+	switch {
+	case oid != "" && (s.issue.DeliveryRunID == uuid.Nil || localDeliveryCurrent(ctx, g, root, ref, s.issue)):
+		// The local publication may postdate this parent claim.
+	case s.issue.HeadSHA != "":
+		if (len(s.issue.HeadSHA) != 40 && len(s.issue.HeadSHA) != 64) || strings.Trim(s.issue.HeadSHA, "0123456789abcdefABCDEF") != "" {
+			return nil
+		}
+		target, _ = g.Output(ctx, root, "rev-parse", "--verify", "--quiet", s.issue.HeadSHA+"^{commit}")
+		if target == "" {
+			return nil
+		}
+	case s.issue.DeliveryRunID != uuid.Nil && s.issue.DeliveredBranch == "" && (s.issue.EmptyDelivery || hasLegacyEmptyDelivery(ctx, g, root, legacy)):
+		// An accepted empty task result can be restored even after a failed checkpoint.
+		target = empty
+	case s.issue.DeliveryRunID != uuid.Nil && s.issue.Uncertain:
+		s.status = uncertainDelivery
+		return nil
+	case s.issue.DeliveryRunID != uuid.Nil:
+		s.branch, target = ownedTaskTip(ctx, cfg, root, ws, s.issue)
+		if target == "" || (s.issue.DeliveredBranch != "" && s.branch != s.issue.DeliveredBranch) {
+			return nil
+		}
+	}
+	if target == "" {
+		return nil
+	}
+	if target != oid {
+		target, err = publishTaskDelivery(ctx, g, root, ref, target, s.issue.DeliveredAt, s.issue.DeliveryRunID)
+		if err != nil {
+			return err
+		}
+	}
+	if target == empty {
+		s.status = "no changes"
+	} else {
+		s.tip = target
+		s.status = ""
+	}
+	return nil
+}
+
+func hasLegacyEmptyDelivery(ctx context.Context, g gitRunner, root, ref string) bool {
+	size, err := g.Output(ctx, root, "cat-file", "-s", ref)
+	return err == nil && size == "0"
+}
+
+func localDeliveryCurrent(ctx context.Context, g gitRunner, root, ref string, issue protocol.RelatedIssue) bool {
+	last, err := g.Output(ctx, root, "reflog", "show", "-1", "--format=%gs", ref)
+	return err == nil && last >= deliveryStamp(issue.DeliveredAt, issue.DeliveryRunID)
 }
 
 func (w *localWorktreeSession) deliveryBase() string {

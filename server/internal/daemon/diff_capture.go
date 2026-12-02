@@ -286,7 +286,7 @@ func collectDiff(ctx context.Context, runner gitRunner, repoDir, baseSHA, headSH
 		totalDeletions += stat.deletions
 	}
 	if len(files) == 0 {
-		return protocol.UploadRunDiffRequest{}, false, nil
+		return protocol.UploadRunDiffRequest{BaseSHA: baseSHA, HeadSHA: headSHA, BranchName: branchName}, false, nil
 	}
 
 	rawPatch, err := runner.Raw(ctx, repoDir, buildDiffArgs(diffSpec, "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M")...)
@@ -341,10 +341,11 @@ func (d *daemon) captureAndUploadRunDiff(
 	if redact == nil {
 		redact = func(s string) string { return s }
 	}
-	logWarn := func(err error) {
-		if err != nil {
-			d.log(errors.New(redact(err.Error())))
-		}
+	fail := func(err error) {
+		out.Outcome = "failed"
+		out.FailureKind = "transient"
+		out.FailureCode = "diff_upload_failed"
+		out.FailureMessage = redact(err.Error())
 	}
 
 	var repoDir, baseCommit, branch, lockKey string
@@ -405,7 +406,8 @@ func (d *daemon) captureAndUploadRunDiff(
 			if target != "" {
 				diff, err := captureDeliveryDiff(diffCtx, runner, repoDir, target, branch, redact)
 				if err != nil {
-					logWarn(fmt.Errorf("capture delivery diff: %w", err))
+					capErr = fmt.Errorf("capture delivery diff: %w", err)
+					return
 				} else {
 					if work.localWorktree != nil {
 						diff.MachineID = work.resource.MachineID
@@ -419,21 +421,33 @@ func (d *daemon) captureAndUploadRunDiff(
 		req, hasDiff, capErr = captureWorktreeRunDiffWithRedactor(diffCtx, runner, repoDir, baseCommit, branch, redact)
 	}()
 	if delivery != nil {
+		if out.deliveredObject != "" && delivery.HeadSHA != out.deliveredObject {
+			fail(errors.New("work branch moved before delivery diff upload"))
+			return
+		}
 		delivery.RuntimeID = d.runtime.ID
 		delivery.Generation = d.runtime.Generation
-		logWarn(d.client.UploadRunDiff(diffCtx, runID, *delivery))
+		if err := d.client.UploadRunDiff(diffCtx, runID, *delivery); err != nil {
+			fail(fmt.Errorf("upload delivery diff: %w", err))
+			return
+		}
 	}
 	if capErr != nil {
-		logWarn(fmt.Errorf("capture run diff for %s failed: %w", runID, capErr))
+		fail(fmt.Errorf("capture run diff for %s failed: %w", runID, capErr))
 		return
 	}
-	if !hasDiff {
+	if !hasDiff && (out.deliveredObject == "" || branch == "") {
+		return
+	}
+
+	if out.deliveredObject != "" && req.HeadSHA != out.deliveredObject {
+		fail(errors.New("work branch moved before diff upload"))
 		return
 	}
 
 	req.RuntimeID = d.runtime.ID
 	req.Generation = d.runtime.Generation
 	if err := d.client.UploadRunDiff(diffCtx, runID, req); err != nil {
-		logWarn(fmt.Errorf("upload run diff for %s failed: %w", runID, err))
+		fail(fmt.Errorf("upload run diff for %s failed: %w", runID, err))
 	}
 }

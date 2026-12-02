@@ -48,6 +48,7 @@ func newHarnessMockServer(t *testing.T, runID uuid.UUID) *harnessMockServer {
 			m.mu.Unlock()
 			respond(t, w, protocol.EventsBatchResponse{Inserted: len(in.Events), AckedSeq: last})
 		case strings.HasSuffix(r.URL.Path, "/usage"),
+			strings.HasSuffix(r.URL.Path, "/diff"),
 			strings.HasSuffix(r.URL.Path, "/session"),
 			strings.HasSuffix(r.URL.Path, "/directory-wait"):
 			w.WriteHeader(http.StatusNoContent)

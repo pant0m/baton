@@ -769,8 +769,8 @@ func TestCleanTaskStartsAtExistingCommit(t *testing.T) {
 
 func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutcome, error) {
 	out, err := w.finalizeGit(ctx)
-	if err == nil {
-		err = w.recordDeliveryMarker(ctx, out.Branch)
+	if err == nil && out.deliveredObject != "" {
+		err = w.publishDelivery(ctx, out.deliveredObject, protocol.FinishRunResponse{RunID: uuid.New(), FinishedAt: time.Now()})
 	}
 	return out, err
 }

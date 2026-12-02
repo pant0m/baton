@@ -539,3 +539,33 @@ func TestLostSquadEligibilityDoesNotHoldSynthesis(t *testing.T) {
 		t.Error("queued run with an archived squad leader held the parent")
 	}
 }
+
+func TestLegacyDeliveryWithUnreportedLaterWorktree(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	issue := f.createRunIssue(t, "todo")
+	success := f.seedRun(t, issue.ID)
+	branch := "baton/" + strings.ToLower(issue.Identifier)
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET status='completed',branch_name=$3,finished_at=now(),updated_at=now() WHERE workspace_id=$1 AND id=$2`, f.ws, success, branch); err != nil {
+		t.Fatal(err)
+	}
+	check := func(uncertain bool, head string) {
+		t.Helper()
+		rows, err := f.q.LatestTaskDeliveries(ctx, db.LatestTaskDeliveriesParams{WorkspaceID: f.ws, IssueIds: []uuid.UUID{issue.ID}})
+		if err != nil || len(rows) != 1 || rows[0].ID != success || rows[0].Uncertain != uncertain || rows[0].HeadSha != head {
+			t.Fatalf("delivery evidence = %+v, %v", rows, err)
+		}
+	}
+	check(false, "")
+	later := f.seedRun(t, issue.ID)
+	check(false, "")
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET status='cancelled',claimed_at=now(),finished_at=now(),updated_at=now(),context_receipt=jsonb_build_object('daemon_ack',jsonb_build_object('worktree_branch',$3::text)) WHERE workspace_id=$1 AND id=$2`, f.ws, later, branch); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
+	head := strings.Repeat("3", 40)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO run_diffs(workspace_id,issue_id,run_id,head_sha) VALUES($1,$2,$3,$4)`, f.ws, issue.ID, success, head); err != nil {
+		t.Fatal(err)
+	}
+	check(true, head)
+}

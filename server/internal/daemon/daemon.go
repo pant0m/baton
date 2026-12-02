@@ -1324,18 +1324,24 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
-		UnmergedSources: result.UnmergedSources,
-		PRURL:           result.PRURL,
-		Verification:    result.Verification,
+		UnmergedSources: result.UnmergedSources, UndeterminedSources: result.UndeterminedSources,
+		PRURL:        result.PRURL,
+		Verification: result.Verification,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
-	d.log(retryDelivery(finishCtx, func() error {
-		_, err := d.client.FinishRun(finishCtx, runID, in)
+	var accepted protocol.FinishRunResponse
+	err := retryDelivery(finishCtx, func() error {
+		var err error
+		accepted, err = d.client.FinishRun(finishCtx, runID, in)
 		if terminalRuntimeError(err) {
 			fail(err)
 		}
 		return err
-	}))
+	})
+	if err == nil && result.deliveredObject != "" && result.Outcome == "completed" && accepted.RunID == runID && accepted.Status == "completed" {
+		err = result.worktree.publishDelivery(parent, result.deliveredObject, accepted)
+	}
+	d.log(err)
 }
 
 func fitFinishRunRequest(in protocol.FinishRunRequest, maxDecodedFinalText, maxEncodedBytes int) protocol.FinishRunRequest {
@@ -1409,9 +1415,12 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 }
 
 type runExecutionOutcome struct {
-	SessionChanged  bool
-	PromptAccepted  bool
-	UnmergedSources []string
+	worktree            *localWorktreeSession
+	deliveredObject     string
+	SessionChanged      bool
+	PromptAccepted      bool
+	UndeterminedSources []string
+	UnmergedSources     []string
 	agent.Result
 	FailureCode  string
 	BranchName   string
@@ -1877,6 +1886,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
 		defer cancelFin()
 		wtOut, wtErr := work.localWorktree.finalizeGit(withDirectoryWait(finCtx, runID, nil))
+		out.worktree, out.deliveredObject = work.localWorktree, wtOut.deliveredObject
 		out.BranchName = wtOut.Branch
 		out.LeftoverRef = wtOut.LeftoverRef
 		out.UnmergedSources = wtOut.UnmergedSources
@@ -1964,7 +1974,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		}
 	}
 	finalizeWorktree(&outcome)
-	deliveredBranch := outcome.BranchName
+	if work.localWorktree != nil {
+		for _, s := range work.localWorktree.sources {
+			if s.status == uncertainDelivery && slices.Contains(outcome.UnmergedSources, s.issue.Identifier) {
+				outcome.UndeterminedSources = append(outcome.UndeterminedSources, s.issue.Identifier)
+			}
+		}
+	}
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
 		cleanupSkills()
 		shipCompletedRun(ctx, d.dirLocks(), work, bundle, &outcome, ShipOptions{
@@ -1974,9 +1990,6 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		})
 	}
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
-		if err := work.localWorktree.recordDeliveryMarker(ctx, deliveredBranch); err != nil {
-			return failed(err, agent.FailurePermanent, "worktree_delivery_refused"), release
-		}
 		d.captureAndUploadRunDiff(ctx, runID, work, bundle, &outcome, redact)
 	}
 	return outcome, release
