@@ -1,174 +1,128 @@
 package docmerge
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 )
 
-type edit struct {
-	start, end int
-	blocks     []string
+type Anchor struct{ Base, Current, Submitted int }
+
+func positions(chunks []string) map[string]int {
+	indices := make(map[string]int, len(chunks))
+	for i, chunk := range chunks {
+		if _, seen := indices[chunk]; seen {
+			indices[chunk] = -1
+		} else {
+			indices[chunk] = i
+		}
+	}
+	return indices
 }
 
-// Certify each distinct adjacent pair using the canonical parser. For large
-// bodies, cap parsing work and preserve only proven single-line boundaries.
-func mergeBlocks(source string) ([]string, bool) {
-	const budget = 65536
-	if len(source) < budget {
-		return Blocks(source), true
-	}
-	lines := strings.Split(source, "\n\n")
-	checked := map[string]bool{}
-	remaining := budget
-	for i, line := range lines {
-		if line == "" || strings.ContainsAny(line, "\r\n") || strings.HasPrefix(line, "\uFEFF") {
-			return nil, false
-		}
-		if i == 0 {
+// Anchors is a longest chain in all three coordinate orders. Among equal
+// lengths, prefer the predecessor (and end) earliest in the base.
+func Anchors(base, current, submitted []string) []Anchor {
+	b, c, s := positions(base), positions(current), positions(submitted)
+	points := make([]Anchor, 0, len(base))
+	ordered := true
+	for i, text := range base {
+		j, okC := c[text]
+		k, okS := s[text]
+		if b[text] < 0 || !okC || !okS || j < 0 || k < 0 {
 			continue
 		}
-		previous := lines[i-1]
-		pair := previous + "\n\n" + line
-		if checked[pair] {
-			continue
+		if n := len(points); n > 0 && (points[n-1].Current >= j || points[n-1].Submitted >= k) {
+			ordered = false
 		}
-		remaining -= len(pair)
-		if len(checked) == 256 || remaining < 0 {
-			return nil, false
+		points = append(points, Anchor{i, j, k})
+	}
+	if ordered {
+		return points
+	}
+	// Divide in base order. Sweep current order across the split, querying
+	// prefix maxima in submitted order. Reset only touched Fenwick entries.
+	length, prev := make([]int, len(points)), make([]int, len(points))
+	tree := make([]int, len(submitted)+1) // one-based point IDs; zero means absent
+	better := func(a, b int) int {
+		if a == 0 || b != 0 && (length[b-1] > length[a-1] || length[b-1] == length[a-1] && b < a) {
+			return b
 		}
-		blocks := Blocks(pair)
-		if len(blocks) != 2 || blocks[0] != previous+"\n\n" {
-			return nil, false
+		return a
+	}
+	var solve func(int, int)
+	solve = func(lo, hi int) {
+		if hi-lo <= 1 {
+			return
 		}
-		checked[pair] = true
-	}
-	for i := 0; i+1 < len(lines); i++ {
-		lines[i] += "\n\n"
-	}
-	return lines, true
-}
-func sequence(blocks []string) []string {
-	parts := make([]string, 0, 2*len(blocks))
-	for _, block := range blocks {
-		key := strings.TrimRight(block, "\r\n")
-		parts = append(parts, key, block[len(key):])
-	}
-	return parts
-}
-
-func edits(base, side []string) ([]edit, bool) {
-	var out []edit
-	compare := func(i, j int) {
-		for k := range 2 {
-			if base[i+k] != side[j+k] {
-				out = append(out, edit{i + k, i + k + 1, side[j+k : j+k+1]})
-			}
+		mid := (lo + hi) / 2
+		solve(lo, mid)
+		order := make([]int, hi-lo)
+		for i := range order {
+			order[i] = lo + i
 		}
-	}
-	start, end, right := 0, len(base), len(side)
-	for start < end && start < right && base[start] == side[start] {
-		compare(start, start)
-		start += 2
-	}
-	for start < end && start < right && base[end-2] == side[right-2] {
-		end -= 2
-		right -= 2
-		compare(end, right)
-	}
-	if max(end, right)-start > 8192 {
-		return nil, false
-	}
-	removed := map[string]bool{}
-	for i := start; i < end; i += 2 {
-		if end != right || base[i] != side[i] {
-			removed[base[i]] = true
-		}
-	}
-	for j := start; j < right; j += 2 {
-		if (end != right || base[j] != side[j]) && removed[side[j]] {
-			return nil, false
-		}
-	}
-	if end == right {
-		for i := start; i < end; i += 2 {
-			compare(i, i)
-		}
-	} else {
-		for _, parts := range [][]string{base[start:end], side[start:right]} {
-			for i := 0; i < len(parts); i += 2 {
-				if (start > 0 && parts[i] == base[start-2]) || (end < len(base) && parts[i] == base[end]) {
-					return nil, false
+		sort.Slice(order, func(i, j int) bool { return points[order[i]].Current < points[order[j]].Current })
+		for _, i := range order {
+			k := points[i].Submitted
+			if i < mid {
+				for j := k + 1; j < len(tree); j += j & -j {
+					tree[j] = better(tree[j], i+1)
+				}
+			} else {
+				id := prev[i]
+				for j := k; j > 0; j -= j & -j {
+					id = better(id, tree[j])
+				}
+				if id != 0 {
+					prev[i] = id
+					length[i] = length[id-1] + 1
 				}
 			}
 		}
-		out = append(out, edit{start, end, side[start:right]})
-	}
-	return out, true
-}
-func Merge(base, current, submitted string) (string, bool) {
-	if base == current || current == submitted {
-		return submitted, true
-	}
-	if base == submitted {
-		return current, true
-	}
-	base, bom := strings.CutPrefix(base, "\uFEFF")
-	current, currentBom := strings.CutPrefix(current, "\uFEFF")
-	submitted, submittedBom := strings.CutPrefix(submitted, "\uFEFF")
-	if bom == currentBom {
-		bom = submittedBom
-	} else {
-		bom = currentBom
-	}
-	baseBlocks, ok := mergeBlocks(base)
-	if !ok {
-		return "", false
-	}
-	leftBlocks, ok := mergeBlocks(current)
-	if !ok {
-		return "", false
-	}
-	rightBlocks, ok := mergeBlocks(submitted)
-	if !ok {
-		return "", false
-	}
-	blocks := sequence(baseBlocks)
-	left, ok := edits(blocks, sequence(leftBlocks))
-	if !ok {
-		return "", false
-	}
-	right, ok := edits(blocks, sequence(rightBlocks))
-	if !ok {
-		return "", false
-	}
-	changes := append(left, right...)
-	slices.SortFunc(changes, func(a, b edit) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end)) })
-	var b strings.Builder
-	if bom {
-		b.WriteString("\uFEFF")
-	}
-	cursor := 0
-	for i, e := range changes {
-		if i > 0 && e.start == changes[i-1].start && e.end == changes[i-1].end {
-			if slices.Equal(e.blocks, changes[i-1].blocks) {
-				continue
+		for i := lo; i < mid; i++ {
+			for j := points[i].Submitted + 1; j < len(tree); j += j & -j {
+				tree[j] = 0
 			}
+		}
+		solve(mid, hi)
+	}
+	solve(0, len(points))
+	id := 0
+	for i := range points {
+		id = better(id, i+1)
+	}
+	var chain []Anchor
+	for id != 0 {
+		chain = append(chain, points[id-1])
+		id = prev[id-1]
+	}
+	slices.Reverse(chain)
+	return chain
+}
+
+func Merge(base, current, submitted string) (string, bool) {
+	b, c, s := Blocks(base), Blocks(current), Blocks(submitted)
+	anchors := Anchors(b, c, s)
+	var pieces []string
+	start := Anchor{}
+	for _, end := range append(anchors, Anchor{len(b), len(c), len(s)}) {
+		bg, cg, sg := b[start.Base:end.Base], c[start.Current:end.Current], s[start.Submitted:end.Submitted]
+		switch {
+		case slices.Equal(cg, bg):
+			pieces = append(pieces, sg...)
+		case slices.Equal(sg, bg), slices.Equal(cg, sg):
+			pieces = append(pieces, cg...)
+		default:
 			return "", false
 		}
-		if e.start < cursor {
-			return "", false
+		if end.Base < len(b) {
+			pieces = append(pieces, b[end.Base])
 		}
-		for _, block := range blocks[cursor:e.start] {
-			b.WriteString(block)
-		}
-		for _, block := range e.blocks {
-			b.WriteString(block)
-		}
-		cursor = e.end
+		start = Anchor{end.Base + 1, end.Current + 1, end.Submitted + 1}
 	}
-	for _, block := range blocks[cursor:] {
-		b.WriteString(block)
+	result := strings.Join(pieces, "")
+	if !slices.Equal(Blocks(result), pieces) {
+		return "", false
 	}
-	return b.String(), true
+	return result, true
 }

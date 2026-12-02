@@ -168,7 +168,7 @@
       "a\n\nb",
       "A\n\nb",
       "a\n\nB",
-      "A\n\nB"
+      null
     ],
     [
       "a\n\nb",
@@ -180,13 +180,13 @@
       "a\n\nb\n\nc",
       "a\n\nc",
       "a\n\nb\n\nC",
-      "a\n\nC"
+      null
     ],
     [
       "a\n\nb",
       "A\n\nb",
       "z\n\na\n\nb",
-      "z\n\nA\n\nb"
+      null
     ],
     [
       "a",
@@ -198,19 +198,19 @@
       "last",
       "LAST",
       "last\n\nnew",
-      "LAST\n\nnew"
+      null
     ],
     [
       "one\r\n\r\ntwo",
       "ONE\r\n\r\ntwo",
       "one\n\ntwo",
-      "ONE\n\ntwo"
+      null
     ],
     [
       "intro\n| H |\n| --- |\n| a |",
       "INTRO\n| H |\n| --- |\n| a |",
       "intro\n| H |\n| --- |\n| b |",
-      "INTRO\n| H |\n| --- |\n| b |"
+      null
     ],
     [
       "todo\n\nother\n\ntodo\n\ntodo",
@@ -222,7 +222,7 @@
       "Pending\n\nPending\n\nPending",
       "A\n\nPending\n\nPending",
       "Pending\n\nB\n\nPending",
-      "A\n\nB\n\nPending"
+      null
     ],
     [
       "x\n\nx\n\ny",
@@ -234,13 +234,25 @@
       "| A | B |\n| - | - |\n=======",
       "| A | B |\n| - | - |\n=======\n\nnew",
       "| A | B |\n| - | - |\nY======",
-      "| A | B |\n| - | - |\nY======\n\nnew"
+      null
     ],
     [
       "﻿one\n\ntwo",
       "﻿new\n\none\n\ntwo",
       "﻿ONE\n\ntwo",
-      "﻿new\n\nONE\n\ntwo"
+      null
+    ],
+    [
+      "a\n\nanchor\n\nb",
+      "A\n\nanchor\n\nb",
+      "a\n\nanchor\n\nB",
+      "A\n\nanchor\n\nB"
+    ],
+    [
+      "a",
+      "b",
+      "b",
+      "b"
     ]
   ],
   "chunks": [

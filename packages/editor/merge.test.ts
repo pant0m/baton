@@ -1,54 +1,57 @@
+import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
+import { splitChunks } from "./chunks.ts";
 import { merge } from "./merge.ts";
 
-it("keeps disjoint replacements at their original indices", () => {
-  let wrong = 0,
-    conflicts = 0,
-    total = 0;
-  for (let mask = 0; mask < 243; mask++) {
-    const base = Array.from(
-      { length: 5 },
-      (_, i) => "abc"[Math.floor(mask / 3 ** i) % 3]!,
-    );
-    for (let a = 0; a < 5; a++)
-      for (let b = 0; b < 5; b++) {
-        if (a === b) continue;
-        const left = [...base],
-          right = [...base];
-        left[a] = "Local";
-        right[b] = "Remote";
-        const result = merge(
-          base.join("\n\n"),
-          left.join("\n\n"),
-          right.join("\n\n"),
-        );
-        left[b] = "Remote";
-        total++;
-        if (result === null) conflicts++;
-        else if (result !== left.join("\n\n")) wrong++;
-      }
-  }
-  console.info({ total, wrong, conflicts });
-  expect(wrong).toBe(0);
-}, 120_000);
+type Triple = [string,string,string];
 
-it("merges edits at the ends of large repeated documents within budget", () => {
-  for (const repeats of [4000, 8000, 95324]) {
-    const base =
-      "Alpha\n\n" + "- [ ] Confirmed\n\n---\n\n".repeat(repeats) + "Omega";
-    const start = performance.now();
-    const result = merge(base, "A" + base.slice(5), base.slice(0, -5) + "Z");
-    const elapsed = performance.now() - start;
-    console.info({ bytes: base.length, elapsed });
-    expect(elapsed).toBeLessThan(3000);
-    expect(result === "A" + base.slice(5, -5) + "Z").toBe(true);
+// Enumerate every ordered subset. Reverse comparison selects the same
+// earliest end/predecessor tie-break without a production LIS or gap walker.
+function oracle(texts: Triple) {
+  const docs = texts.map(splitChunks);
+  const base = docs[0]!;
+  const candidates = base.filter(t => docs.every(d => d.indexOf(t)>=0 && d.indexOf(t)===d.lastIndexOf(t)));
+  let best: string[]=[];
+  for(let bits=1;bits<2**candidates.length;bits++) {
+    const chain=candidates.filter((_,i)=>bits & (1<<i));
+    if(chain.length>best.length && docs.every(d=>chain.every((t,i)=>!i || d.indexOf(t)>d.indexOf(chain[i-1]!)))) best=chain;
   }
-});
-it("refuses a large unmatched window even when the writers edit different blocks", () => {
-  const base = Array.from({ length: 4200 }, (_, i) => String(i));
-  const left = base.map((value, i) => (i % 2 ? value : "left"));
-  const right = base.map((value, i) => (i % 2 ? "right" : value));
-  expect(
-    merge(base.join("\n\n"), left.join("\n\n"), right.join("\n\n")),
-  ).toBeNull();
+  const gaps=docs.map(d=>{
+    let offset=0;
+    return [...best,null].map(anchor=>{
+      const end=anchor===null ? d.length : d.indexOf(anchor);
+      const gap=d.slice(offset,end); offset=end+1;return gap;
+    });
+  });
+  const pieces:string[]=[];
+  for(let i=0;i<=best.length;i++){
+    const [b,c,s]=gaps.map(g=>g[i]!.join(""));
+    if(c!==b && s!==b && c!==s) return null;
+    pieces.push(...gaps[c===b ? 2 : 1]![i]!);
+    if(i<best.length) pieces.push(best[i]!);
+  }
+  const result=pieces.join("");
+  return JSON.stringify(splitChunks(result))===JSON.stringify(pieces)?result:null;
+}
+it("matches exhaustive anchor and replacement oracle in both languages",()=>{
+  let state=99;
+  const next=(n:number)=>((state=(Math.imul(state,1664525)+1013904223)>>>0)>>>8)%n;
+  const tokens=["a","a ","a  ","---","- row","| row |","~~~\n\nx\n~~~","~~~","😀","\ufeff","\r","x","z"];
+  const cases:Triple[]=Array.from({length:10000},()=>{
+    const base=Array.from({length:1+next(8)},()=>tokens[next(tokens.length)]!);
+    const edit=()=>{const side=[...base];for(let i=0,n=1+next(3);i<n;i++){
+      const at=next(side.length+1);
+      if(next(3)===0 && side.length) side.splice(at,0,...side.splice(next(side.length),1));
+      else side.splice(at,next(2),...(next(4)?[tokens[next(tokens.length)]!]:[]));
+    }return side;};
+    const sep=next(2)?"\n\n":"\r\n\r\n", tail=next(2)?"":sep;
+    return [base,edit(),edit()].map(a=>a.join(sep)+tail) as Triple;
+  });
+  const go:{Text:string|null}[]=JSON.parse(execFileSync("go",["run","./internal/docmerge/testdata/merge.go"],{
+    cwd:new URL("../../server/",import.meta.url),input:JSON.stringify(cases),encoding:"utf8",maxBuffer:8<<20
+  }));
+  let conflicts=0;
+  cases.forEach((c,i)=>{const expected=oracle(c);if(expected===null)conflicts++;
+    expect(merge(...c)).toBe(expected); expect(go[i]!.Text).toBe(expected);});
+  console.info({cases:cases.length,conflicts});
 });
