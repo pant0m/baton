@@ -302,7 +302,7 @@ function InboxRow({
 
           {item.body && (
             <p className="line-clamp-2 text-caption leading-5 text-muted wrap-anywhere">
-              {stripMarkdownPreview(item.body)}
+              {item.details?.reply_notice === "failed" ? t("docReplyFailed") : item.details?.reply_notice === "empty" ? t("docReplyEmpty") : stripMarkdownPreview(item.body)}
             </p>
           )}
 

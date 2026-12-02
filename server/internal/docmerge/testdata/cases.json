@@ -29,6 +29,47 @@
         "one\n\n",
         "one"
       ]
+    ],
+    [
+      "intro\n| first | second |\n| --- | --- |\n| a | b |\n\n# after",
+      [
+        "intro\n",
+        "| first | second |\n| --- | --- |\n| a | b |\n\n",
+        "# after"
+      ]
+    ],
+    [
+      "> one\n>\n> two\n\n    code\n    still code\n\n---\n",
+      [
+        "> one\n>\n> two\n\n",
+        "    code\n    still code\n\n",
+        "---\n"
+      ]
+    ],
+    [
+      "<div>\n# not a heading\n</div>\n\nlast\n",
+      [
+        "<div>\n# not a heading\n</div>\n\n",
+        "last\n"
+      ]
+    ],
+    [
+      "\r\n\t\r\n",
+      [
+        "\r\n\t\r\n"
+      ]
+    ],
+    [
+      "",
+      []
+    ],
+    [
+      "first\n\n- a\n  continuation\n\n  - nested\n\nlast",
+      [
+        "first\n\n",
+        "- a\n  continuation\n\n  - nested\n\n",
+        "last"
+      ]
     ]
   ],
   "merge": [
@@ -73,6 +114,12 @@
       "ONE\r\n\r\ntwo",
       "one\n\ntwo",
       "ONE\n\ntwo"
+    ],
+    [
+      "intro\n| H |\n| --- |\n| a |",
+      "INTRO\n| H |\n| --- |\n| a |",
+      "intro\n| H |\n| --- |\n| b |",
+      "INTRO\n| H |\n| --- |\n| b |"
     ]
   ]
 }

@@ -91,6 +91,7 @@ type DocRevision struct {
 }
 
 type DocComment struct {
+	ReplyNotice       string      `json:"reply_notice,omitempty"`
 	UnavailableAgents []uuid.UUID `json:"unavailable_agents,omitempty"`
 	ID                uuid.UUID   `json:"id"`
 	WorkspaceID       uuid.UUID   `json:"workspace_id"`
@@ -245,6 +246,7 @@ func toDocRevision(row db.DocRevision) DocRevision {
 
 func toDocComment(row db.DocComment) DocComment {
 	return DocComment{
+		ReplyNotice:  row.ReplyNotice,
 		ID:           row.ID,
 		WorkspaceID:  row.WorkspaceID,
 		DocID:        row.DocID,
@@ -472,24 +474,32 @@ func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput)
 	return out, nil
 }
 
+// Use one snapshot so that moving a document into a private project cannot
+// expose its new comments or revisions after an earlier visibility check.
+func readDocSnapshot[T any](ctx context.Context, s *DocService, ws, id uuid.UUID, read func(*db.Queries, db.Doc) (T, error)) (T, error) {
+	var result T
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		d, err := visibleDoc(ctx, q, ws, id, false)
+		if err != nil {
+			return err
+		}
+		result, err = read(q, d)
+		return err
+	})
+	return result, err
+}
+
 func (s *DocService) Get(ctx context.Context, wsID, id uuid.UUID) (DocDetail, error) {
-	row, err := s.queries.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return DocDetail{}, ErrDocNotFound
-	}
-	if err != nil {
-		return DocDetail{}, fmt.Errorf("get doc: %w", err)
-	}
-	if err := visibleDocProject(ctx, s.queries, wsID, row.ProjectID); err != nil {
-		return DocDetail{}, err
-	}
-	rev, err := s.queries.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: row.Revision})
-	if err != nil {
-		return DocDetail{}, err
-	}
-	out := toDocDetail(row)
-	out.BlockAuthors, err = revisionAuthors(rev)
-	return out, err
+	return readDocSnapshot(ctx, s, wsID, id, func(q *db.Queries, row db.Doc) (DocDetail, error) {
+		rev, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: row.Revision})
+		if err != nil {
+			return DocDetail{}, err
+		}
+		out := toDocDetail(row)
+		out.BlockAuthors, err = revisionAuthors(rev)
+		return out, err
+	})
 }
 
 func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in CreateDocInput) (DocDetail, error) {
@@ -942,26 +952,17 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 }
 
 func (s *DocService) ListRevisions(ctx context.Context, wsID, docID uuid.UUID) ([]DocRevision, error) {
-	if _, err := visibleDoc(ctx, s.queries, wsID, docID, false); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrDocNotFound
+	return readDocSnapshot(ctx, s, wsID, docID, func(q *db.Queries, _ db.Doc) ([]DocRevision, error) {
+		rows, err := q.ListDocHistoryGroups(ctx, db.ListDocHistoryGroupsParams{WorkspaceID: wsID, DocID: docID})
+		if err != nil {
+			return nil, fmt.Errorf("list doc revisions: %w", err)
 		}
-		return nil, fmt.Errorf("load doc for revisions: %w", err)
-	}
-	rows, err := s.queries.ListDocRevisions(ctx, db.ListDocRevisionsParams{
-		WorkspaceID: wsID,
-		DocID:       docID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list doc revisions: %w", err)
-	}
-	out := make([]DocRevision, 0, len(rows))
-	for _, r := range rows {
-		if len(out) == 0 || out[len(out)-1].GroupRevision != r.GroupRevision || r.GroupRevision == 0 {
+		out := make([]DocRevision, 0, len(rows))
+		for _, r := range rows {
 			out = append(out, toDocRevision(r))
 		}
-	}
-	return out, nil
+		return out, nil
+	})
 }
 
 func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor Actor, in RollbackDocInput) (DocDetail, error) {
@@ -1052,24 +1053,17 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 }
 
 func (s *DocService) ListComments(ctx context.Context, wsID, docID uuid.UUID) ([]DocComment, error) {
-	if _, err := visibleDoc(ctx, s.queries, wsID, docID, false); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrDocNotFound
+	return readDocSnapshot(ctx, s, wsID, docID, func(q *db.Queries, _ db.Doc) ([]DocComment, error) {
+		rows, err := q.ListDocComments(ctx, db.ListDocCommentsParams{WorkspaceID: wsID, DocID: docID})
+		if err != nil {
+			return nil, fmt.Errorf("list doc comments: %w", err)
 		}
-		return nil, fmt.Errorf("load doc for comments: %w", err)
-	}
-	rows, err := s.queries.ListDocComments(ctx, db.ListDocCommentsParams{
-		WorkspaceID: wsID,
-		DocID:       docID,
+		out := make([]DocComment, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, toDocComment(r))
+		}
+		return out, nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("list doc comments: %w", err)
-	}
-	out := make([]DocComment, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toDocComment(r))
-	}
-	return out, nil
 }
 
 func resolveDocMentionAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, body string) (*db.Agent, error) {
@@ -1166,9 +1160,6 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		}
 		if err != nil {
 			return fmt.Errorf("load doc for comment: %w", err)
-		}
-		if err := validateDocMentions(ctx, q, wsID, ParseMentions(body)); err != nil {
-			return err
 		}
 		mentions := ParseMentions(body)
 		if err := validateMentionTargets(ctx, q, wsID, mentions, nil, false); err != nil {

@@ -14,7 +14,7 @@ import (
 )
 
 const attachDocCommentRun = `-- name: AttachDocCommentRun :one
-UPDATE doc_comments SET chat_id = $1,run_id = $2 WHERE workspace_id = $3 AND doc_id = $4 AND id = $5 RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at
+UPDATE doc_comments SET chat_id = $1,run_id = $2 WHERE workspace_id = $3 AND doc_id = $4 AND id = $5 RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at, reply_notice
 `
 
 type AttachDocCommentRunParams struct {
@@ -51,6 +51,7 @@ func (q *Queries) AttachDocCommentRun(ctx context.Context, arg AttachDocCommentR
 		&i.RunID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplyNotice,
 	)
 	return i, err
 }
@@ -135,12 +136,12 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 const createDocComment = `-- name: CreateDocComment :one
 INSERT INTO doc_comments (
     workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix,
-    body, author_type, author_id, chat_id, run_id, created_at, updated_at
+    body, author_type, author_id, chat_id, run_id, reply_notice, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12, $12
+    $7, $8, $9, $10, $11, $12, $13, $13
 )
-RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at
+RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at, reply_notice
 `
 
 type CreateDocCommentParams struct {
@@ -155,6 +156,7 @@ type CreateDocCommentParams struct {
 	AuthorID     uuid.UUID   `json:"author_id"`
 	ChatID       pgtype.UUID `json:"chat_id"`
 	RunID        pgtype.UUID `json:"run_id"`
+	ReplyNotice  string      `json:"reply_notice"`
 	Now          time.Time   `json:"now"`
 }
 
@@ -171,6 +173,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		arg.AuthorID,
 		arg.ChatID,
 		arg.RunID,
+		arg.ReplyNotice,
 		arg.Now,
 	)
 	var i DocComment
@@ -191,6 +194,7 @@ func (q *Queries) CreateDocComment(ctx context.Context, arg CreateDocCommentPara
 		&i.RunID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplyNotice,
 	)
 	return i, err
 }
@@ -434,7 +438,7 @@ func (q *Queries) GetDoc(ctx context.Context, arg GetDocParams) (Doc, error) {
 }
 
 const getDocComment = `-- name: GetDocComment :one
-SELECT id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at FROM doc_comments
+SELECT id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at, reply_notice FROM doc_comments
 WHERE workspace_id = $1 AND doc_id = $2 AND id = $3
 `
 
@@ -464,6 +468,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 		&i.RunID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplyNotice,
 	)
 	return i, err
 }
@@ -558,8 +563,13 @@ func (q *Queries) IsDocReferencedByDeliverable(ctx context.Context, arg IsDocRef
 }
 
 const latestDocThreadAgent = `-- name: LatestDocThreadAgent :one
-SELECT agent_id FROM chats WHERE workspace_id = $1 AND doc_thread_id = $2::uuid
-ORDER BY updated_at DESC,id DESC LIMIT 1
+SELECT participant.agent_id FROM (
+    SELECT author_id AS agent_id, created_at AS participated_at, id, true AS wrote
+    FROM doc_comments dc WHERE dc.workspace_id = $1 AND coalesce(dc.parent_id,dc.id) = $2::uuid AND dc.author_type = 'agent'
+    UNION ALL
+    SELECT ch.agent_id, ch.updated_at, ch.id, false FROM chats ch
+    WHERE ch.workspace_id = $1 AND ch.doc_thread_id = $2::uuid
+) participant ORDER BY participated_at DESC, wrote DESC, id DESC LIMIT 1
 `
 
 type LatestDocThreadAgentParams struct {
@@ -575,7 +585,7 @@ func (q *Queries) LatestDocThreadAgent(ctx context.Context, arg LatestDocThreadA
 }
 
 const listDocComments = `-- name: ListDocComments :many
-SELECT id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at FROM doc_comments
+SELECT id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at, reply_notice FROM doc_comments
 WHERE workspace_id = $1 AND doc_id = $2
 ORDER BY created_at ASC, id ASC
 `
@@ -611,6 +621,57 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 			&i.RunID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ReplyNotice,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocHistoryGroups = `-- name: ListDocHistoryGroups :many
+SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at FROM doc_revisions r
+WHERE r.workspace_id = $1 AND r.doc_id = $2
+  AND (r.group_revision=0 OR NOT EXISTS (
+    SELECT 1 FROM doc_revisions newer WHERE newer.workspace_id=r.workspace_id AND newer.doc_id=r.doc_id
+      AND newer.group_revision=r.group_revision AND newer.revision>r.revision))
+ORDER BY r.revision DESC
+`
+
+type ListDocHistoryGroupsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGroupsParams) ([]DocRevision, error) {
+	rows, err := q.db.Query(ctx, listDocHistoryGroups, arg.WorkspaceID, arg.DocID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DocRevision{}
+	for rows.Next() {
+		var i DocRevision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DocID,
+			&i.Revision,
+			&i.Title,
+			&i.Content,
+			&i.Summary,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.CreatedAt,
+			&i.BlockAuthors,
+			&i.RunID,
+			&i.Source,
+			&i.GroupRevision,
+			&i.GroupStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -913,7 +974,7 @@ func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams
 const notifyDocThread = `-- name: NotifyDocThread :many
 INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,actor_id,details,created_at)
 SELECT d.workspace_id,dr.user_id,CASE WHEN dr.user_id=ANY($1::uuid[]) THEN 'doc_mentioned' ELSE 'doc_comment' END,
- d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',$2::uuid),c.created_at
+ d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',$2::uuid,'reply_notice',c.reply_notice),c.created_at
 FROM docs d JOIN doc_readers dr ON dr.workspace_id=d.workspace_id AND dr.doc_id=d.id
 JOIN doc_comments c ON c.workspace_id=d.workspace_id AND c.doc_id=d.id AND c.id = $3
 WHERE d.workspace_id = $4 AND d.id = $5
@@ -1075,7 +1136,7 @@ SET body = $1,
     resolved_by = $3,
     updated_at = $4
 WHERE workspace_id = $5 AND doc_id = $6 AND id = $7
-RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at
+RETURNING id, workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix, body, author_type, author_id, resolved_at, resolved_by, chat_id, run_id, created_at, updated_at, reply_notice
 `
 
 type UpdateDocCommentParams struct {
@@ -1116,6 +1177,7 @@ func (q *Queries) UpdateDocComment(ctx context.Context, arg UpdateDocCommentPara
 		&i.RunID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ReplyNotice,
 	)
 	return i, err
 }

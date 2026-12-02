@@ -227,15 +227,14 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 func (s *DocService) Revision(ctx context.Context, ws, id uuid.UUID, revision int32) (DocRevision, error) {
-	if _, err := visibleDoc(ctx, s.queries, ws, id, false); err != nil {
-		return DocRevision{}, err
-	}
-	r, err := s.queries.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: ws, DocID: id, Revision: revision})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return DocRevision{}, ErrDocNotFound
-	}
-	if err != nil {
-		return DocRevision{}, err
-	}
-	return toDocRevision(r), nil
+	return readDocSnapshot(ctx, s, ws, id, func(q *db.Queries, _ db.Doc) (DocRevision, error) {
+		r, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: ws, DocID: id, Revision: revision})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DocRevision{}, ErrDocNotFound
+		}
+		if err != nil {
+			return DocRevision{}, err
+		}
+		return toDocRevision(r), nil
+	})
 }

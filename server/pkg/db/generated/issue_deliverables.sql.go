@@ -466,18 +466,27 @@ func (q *Queries) IsAttachmentReferencedByDeliverable(ctx context.Context, arg I
 }
 
 const listIssueDeliverableVersions = `-- name: ListIssueDeliverableVersions :many
-SELECT id, workspace_id, deliverable_id, issue_id, version, attachment_id, doc_id, doc_revision, external_url, filename, content_type, size, change_note, author_type, author_id, created_at FROM issue_deliverable_versions
-WHERE workspace_id = $1 AND deliverable_id = $2
+SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
+WHERE d.workspace_id = $1 AND deliverable_id = $2
+AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
+    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
 ORDER BY version DESC
 `
 
 type ListIssueDeliverableVersionsParams struct {
 	WorkspaceID   uuid.UUID `json:"workspace_id"`
 	DeliverableID uuid.UUID `json:"deliverable_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerID      uuid.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) ListIssueDeliverableVersions(ctx context.Context, arg ListIssueDeliverableVersionsParams) ([]IssueDeliverableVersion, error) {
-	rows, err := q.db.Query(ctx, listIssueDeliverableVersions, arg.WorkspaceID, arg.DeliverableID)
+	rows, err := q.db.Query(ctx, listIssueDeliverableVersions,
+		arg.WorkspaceID,
+		arg.DeliverableID,
+		arg.FilterViewer,
+		arg.ViewerID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -514,18 +523,27 @@ func (q *Queries) ListIssueDeliverableVersions(ctx context.Context, arg ListIssu
 }
 
 const listIssueDeliverableVersionsByIssue = `-- name: ListIssueDeliverableVersionsByIssue :many
-SELECT id, workspace_id, deliverable_id, issue_id, version, attachment_id, doc_id, doc_revision, external_url, filename, content_type, size, change_note, author_type, author_id, created_at FROM issue_deliverable_versions
-WHERE workspace_id = $1 AND issue_id = $2
+SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
+WHERE d.workspace_id = $1 AND issue_id = $2
+AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
+    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
 ORDER BY deliverable_id, version DESC
 `
 
 type ListIssueDeliverableVersionsByIssueParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IssueID      uuid.UUID `json:"issue_id"`
+	FilterViewer bool      `json:"filter_viewer"`
+	ViewerID     uuid.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) ListIssueDeliverableVersionsByIssue(ctx context.Context, arg ListIssueDeliverableVersionsByIssueParams) ([]IssueDeliverableVersion, error) {
-	rows, err := q.db.Query(ctx, listIssueDeliverableVersionsByIssue, arg.WorkspaceID, arg.IssueID)
+	rows, err := q.db.Query(ctx, listIssueDeliverableVersionsByIssue,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.FilterViewer,
+		arg.ViewerID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -562,18 +580,27 @@ func (q *Queries) ListIssueDeliverableVersionsByIssue(ctx context.Context, arg L
 }
 
 const listIssueDeliverables = `-- name: ListIssueDeliverables :many
-SELECT id, workspace_id, issue_id, slot_key, title, kind, current_version, current_attachment_id, current_doc_id, current_doc_revision, current_url, current_filename, current_content_type, current_size, accepted_version, accepted_review_id, accepted_at, created_by_type, created_by_id, created_at, updated_at FROM issue_deliverables
-WHERE workspace_id = $1 AND issue_id = $2
+SELECT d.id, d.workspace_id, d.issue_id, d.slot_key, d.title, d.kind, d.current_version, d.current_attachment_id, d.current_doc_id, d.current_doc_revision, d.current_url, d.current_filename, d.current_content_type, d.current_size, d.accepted_version, d.accepted_review_id, d.accepted_at, d.created_by_type, d.created_by_id, d.created_at, d.updated_at FROM issue_deliverables d
+WHERE d.workspace_id = $1 AND issue_id = $2
+AND (NOT $3::boolean OR d.current_doc_id IS NULL OR EXISTS (
+    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.current_doc_id AND dr.user_id = $4::uuid))
 ORDER BY created_at ASC, id ASC
 `
 
 type ListIssueDeliverablesParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IssueID      uuid.UUID `json:"issue_id"`
+	FilterViewer bool      `json:"filter_viewer"`
+	ViewerID     uuid.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) ListIssueDeliverables(ctx context.Context, arg ListIssueDeliverablesParams) ([]IssueDeliverable, error) {
-	rows, err := q.db.Query(ctx, listIssueDeliverables, arg.WorkspaceID, arg.IssueID)
+	rows, err := q.db.Query(ctx, listIssueDeliverables,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.FilterViewer,
+		arg.ViewerID,
+	)
 	if err != nil {
 		return nil, err
 	}

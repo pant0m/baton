@@ -23,6 +23,7 @@ import (
 var (
 	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
 	errRuntimeFull                   = errors.New("runtime at capacity")
+	errClaimDocRevoked               = errors.New("triggering member no longer has access to the document discussion")
 	errClaimEnded                    = errors.New("claim ended before bundle assembly")
 	errClaimBindingChanged           = errors.New("agent binding changed before bundle assembly")
 	errClaimPeerAskClosed            = errors.New("peer ask no longer pending before bundle assembly")
@@ -103,6 +104,15 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			// An undelivered claim needs compensation even if the request disconnected.
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
+			if errors.Is(err, errClaimDocRevoked) {
+				_, finishErr := s.FinishRun(recovery, wsID, ownerUserID, claim.ID, protocol.FinishRunRequest{
+					RuntimeID: req.RuntimeID, Generation: req.Generation, Outcome: "failed", FailureKind: "permanent",
+				})
+				if finishErr != nil {
+					return nil, finishErr
+				}
+				continue
+			}
 			if errors.Is(err, errClaimWorktreeUnsupported) {
 				if failErr := s.failUnsupportedWorktreeClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
 					return nil, failErr
@@ -1052,6 +1062,15 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	}
 	if chat.ArchivedAt.Valid {
 		return errClaimBindingChanged
+	}
+	if chat.DocID.Valid {
+		_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, ID: id, OwnerUserID: run.TriggeredByID})
+		if errors.Is(err, pgx.ErrNoRows) || run.TriggeredByType != ActorMember {
+			return errClaimDocRevoked
+		}
+		if err != nil {
+			return err
+		}
 	}
 	var trigger chatTriggerContext
 	if err := json.Unmarshal(run.TriggerContext, &trigger); err != nil {

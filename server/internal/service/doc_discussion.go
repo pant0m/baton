@@ -96,6 +96,14 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 			unavailable = append(unavailable, id)
 			continue
 		}
+		runtime, err := q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: doc.WorkspaceID, ID: ag.RuntimeID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && !IsRuntimeOnline(now, runtime.LastHeartbeatAt) {
+			unavailable = append(unavailable, id)
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 		chat, err := q.GetDocThreadChat(ctx, db.GetDocThreadChatParams{WorkspaceID: doc.WorkspaceID, RootID: root.ID, AgentID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
 			chat, err = q.CreateDocThreadChat(ctx, db.CreateDocThreadChatParams{WorkspaceID: doc.WorkspaceID, DocID: pgconv.UUID(doc.ID), RootID: root.ID, OwnerUserID: comment.AuthorID, AgentID: id, Title: buildDocWakeupTitle(doc.Title), Now: now})
@@ -138,12 +146,15 @@ func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run d
 	if !chat.DocThreadID.Valid {
 		return db.DocComment{}, nil, nil
 	}
+	notice := ""
 	if outcome != "completed" {
+		notice = "failed"
 		text = "Agent run failed (" + outcome + ")."
 	} else if strings.TrimSpace(text) == "" {
+		notice = "empty"
 		text = "Agent run completed without a final reply."
 	}
-	c, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{WorkspaceID: chat.WorkspaceID, DocID: chat.DocID.Bytes, ParentID: chat.DocThreadID, Body: text, AuthorType: ActorAgent, AuthorID: run.AgentID, ChatID: pgconv.UUID(chat.ID), RunID: pgconv.UUID(run.ID), Now: now})
+	c, err := q.CreateDocComment(ctx, db.CreateDocCommentParams{WorkspaceID: chat.WorkspaceID, DocID: chat.DocID.Bytes, ParentID: chat.DocThreadID, Body: text, AuthorType: ActorAgent, AuthorID: run.AgentID, ChatID: pgconv.UUID(chat.ID), RunID: pgconv.UUID(run.ID), ReplyNotice: notice, Now: now})
 	if err != nil {
 		return c, nil, err
 	}

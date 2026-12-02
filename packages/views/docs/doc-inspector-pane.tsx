@@ -221,7 +221,7 @@ export function DocInspectorPane({
                       </div>
                     )}
 
-                    <Markdown source={comment.body} slug={slug} members={members} agents={agents} />
+                    <Markdown source={comment.reply_notice === "failed" ? t("docReplyFailed") : comment.reply_notice === "empty" ? t("docReplyEmpty") : comment.body} slug={slug} members={members} agents={agents} />
 
                     {comment.chatId && comment.runId && (
                       <div>

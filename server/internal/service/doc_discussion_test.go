@@ -61,7 +61,7 @@ func TestDocDiscussionRoutingQueueAndLifecycle(t *testing.T) {
 			if c.Body == "First reply" {
 				answer = c
 			}
-			if strings.Contains(c.Body, "failed") {
+			if strings.Contains(c.Body, "failed") && c.ReplyNotice == "failed" {
 				failed = true
 			}
 		}
@@ -137,5 +137,78 @@ func TestDocThreadNotificationPrecedence(t *testing.T) {
 		if strings.Join(kinds, ",") != want {
 			t.Fatalf("member %s got %v, want %s", member, kinds, want)
 		}
+	}
+}
+
+func TestDocDiscussionUsesLastAgentCommentAndChecksRuntime(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	docs := service.NewDocService(f.pool, f.q, chats, nil, statusClock)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := docs.CreateComment(ctx, f.ws, d.ID, f.actor, service.CreateDocCommentInput{Body: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.createBoundAgent(t, "Reviewer").ID
+	agent := service.Actor{Type: "agent", ID: a}
+	posted, err := docs.CreateComment(ctx, f.ws, d.ID, agent, service.CreateDocCommentInput{ParentID: &root.ID, Body: "I reviewed it"})
+	if err != nil || posted.RunID != nil {
+		t.Fatal(posted, err)
+	}
+	next, err := docs.CreateComment(ctx, f.ws, d.ID, f.actor, service.CreateDocCommentInput{ParentID: &root.ID, Body: "Continue"})
+	if err != nil || next.RunID == nil {
+		t.Fatal(next, err)
+	}
+	bundle := f.claimByRunID(t, *next.RunID)
+	if bundle.Agent.ID != a || !strings.Contains(bundle.Chat.TriggerBody, "upgrade the Baton CLI") {
+		t.Fatal(bundle.Agent.ID, bundle.Chat.TriggerBody)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE runtimes SET last_heartbeat_at=last_heartbeat_at-interval '5 minutes' WHERE workspace_id=$1 AND id=$2", f.ws, f.runtime.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := docs.CreateComment(ctx, f.ws, d.ID, f.actor, service.CreateDocCommentInput{Body: "When available", MentionAgentID: &a})
+	if err != nil || saved.RunID != nil || len(saved.UnavailableAgents) != 1 || saved.UnavailableAgents[0] != a {
+		t.Fatal(saved, err)
+	}
+}
+
+func TestDocCarrierRechecksTriggerVisibilityAtClaim(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := createWorkspaceUser(t, f.q, "temporary-doc-member@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, service.RoleMember)
+	if _, err = projects.AddMember(ctx, f.ws, project.ID, f.owner, service.RoleOwner, service.AddProjectMemberInput{UserID: member, Role: "member"}); err != nil {
+		t.Fatal(err)
+	}
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	docs := service.NewDocService(f.pool, f.q, chats, nil, statusClock)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Private", ProjectID: &project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := service.Actor{Type: "member", ID: member}
+	root, err := docs.CreateComment(service.WithMemberActor(t.Context(), member), f.ws, d.ID, user, service.CreateDocCommentInput{Body: "Read", MentionAgentID: &f.agent})
+	if err != nil || root.RunID == nil {
+		t.Fatal(root, err)
+	}
+	if err = projects.RemoveMember(ctx, f.ws, project.ID, member, f.owner, service.RoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := f.runs.Claim(ctx, f.ws, f.owner, f.claim)
+	if err != nil || bundle != nil {
+		t.Fatalf("revoked member's bundle delivered: %t, %v", bundle != nil, err)
+	}
+	comments, err := docs.ListComments(ctx, f.ws, d.ID)
+	if err != nil || len(comments) != 2 {
+		t.Fatal(comments, err)
 	}
 }

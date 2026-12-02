@@ -423,7 +423,9 @@ func (s *IssueDeliverableService) List(ctx context.Context, wsID uuid.UUID, issu
 		if err != nil {
 			return err
 		}
+		filter, viewer := docViewer(ctx)
 		rows, err := q.ListIssueDeliverables(ctx, db.ListIssueDeliverablesParams{
+			FilterViewer: filter, ViewerID: viewer,
 			WorkspaceID: wsID,
 			IssueID:     issue.ID,
 		})
@@ -431,6 +433,7 @@ func (s *IssueDeliverableService) List(ctx context.Context, wsID uuid.UUID, issu
 			return fmt.Errorf("list issue deliverables: %w", err)
 		}
 		versions, err := q.ListIssueDeliverableVersionsByIssue(ctx, db.ListIssueDeliverableVersionsByIssueParams{
+			FilterViewer: filter, ViewerID: viewer,
 			WorkspaceID: wsID,
 			IssueID:     issue.ID,
 		})
@@ -567,7 +570,9 @@ func (s *IssueDeliverableService) Upsert(ctx context.Context, wsID uuid.UUID, is
 			return fmt.Errorf("create issue deliverable version: %w", err)
 		}
 
+		filter, viewer := docViewer(ctx)
 		vRows, err := q.ListIssueDeliverableVersions(ctx, db.ListIssueDeliverableVersionsParams{
+			FilterViewer: filter, ViewerID: viewer,
 			WorkspaceID:   wsID,
 			DeliverableID: deliverable.ID,
 		})
@@ -690,7 +695,9 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 		}); err != nil {
 			return fmt.Errorf("create deliverable version: %w", err)
 		}
+		filter, viewer := docViewer(ctx)
 		vRows, err := q.ListIssueDeliverableVersions(ctx, db.ListIssueDeliverableVersionsParams{
+			FilterViewer: filter, ViewerID: viewer,
 			WorkspaceID:   wsID,
 			DeliverableID: updated.ID,
 		})

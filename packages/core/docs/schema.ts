@@ -105,6 +105,7 @@ export const DocCommentSchema = z
     workspace_id: z.string(),
     doc_id: z.string(),
     unavailable_agents: z.array(z.string()).optional(),
+    reply_notice: z.string().optional(),
     parent_id: z.string().nullish().transform((value) => value ?? null),
     anchor_quote: z.string().nullish().transform((value) => value ?? ""),
     anchor_prefix: z.string().nullish().transform((value) => value ?? ""),

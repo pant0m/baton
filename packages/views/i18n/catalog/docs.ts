@@ -62,6 +62,8 @@ export const docMessages = {
   docCommentPopoverTitle: "添加文档批注",
   docCommentQuoteLabel: "锚定原文片段（可选）",
   docCommentQuotePlaceholder: "在正文中划词选中文字可自动填入，也可留空作为全文批注…",
+  docReplyFailed: "智能体运行未成功。可以查看过程了解详情。",
+  docReplyEmpty: "智能体已完成运行，未留下最终回复。",
   docCommentReply: "回复",
   docThreadOpen: "未解决",
   docThreadClosed: "已解决的讨论",

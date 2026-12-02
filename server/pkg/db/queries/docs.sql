@@ -111,6 +111,14 @@ SELECT * FROM doc_revisions
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id
 ORDER BY revision DESC;
 
+-- name: ListDocHistoryGroups :many
+SELECT r.* FROM doc_revisions r
+WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id
+  AND (r.group_revision=0 OR NOT EXISTS (
+    SELECT 1 FROM doc_revisions newer WHERE newer.workspace_id=r.workspace_id AND newer.doc_id=r.doc_id
+      AND newer.group_revision=r.group_revision AND newer.revision>r.revision))
+ORDER BY r.revision DESC;
+
 -- name: GetDocRevision :one
 SELECT * FROM doc_revisions
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision;
@@ -131,10 +139,10 @@ WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND id = @id;
 -- name: CreateDocComment :one
 INSERT INTO doc_comments (
     workspace_id, doc_id, parent_id, anchor_quote, anchor_prefix, anchor_suffix,
-    body, author_type, author_id, chat_id, run_id, created_at, updated_at
+    body, author_type, author_id, chat_id, run_id, reply_notice, created_at, updated_at
 ) VALUES (
     @workspace_id, @doc_id, sqlc.narg(parent_id), @anchor_quote, @anchor_prefix, @anchor_suffix,
-    @body, @author_type, @author_id, sqlc.narg(chat_id), sqlc.narg(run_id), @now, @now
+    @body, @author_type, @author_id, sqlc.narg(chat_id), sqlc.narg(run_id), @reply_notice, @now, @now
 )
 RETURNING *;
 
@@ -202,13 +210,18 @@ UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = @workspace_id AND doc_i
 AND (sqlc.narg(root_id)::uuid IS NULL OR doc_thread_id=sqlc.narg(root_id)::uuid);
 
 -- name: LatestDocThreadAgent :one
-SELECT agent_id FROM chats WHERE workspace_id = @workspace_id AND doc_thread_id = @root_id::uuid
-ORDER BY updated_at DESC,id DESC LIMIT 1;
+SELECT participant.agent_id FROM (
+    SELECT author_id AS agent_id, created_at AS participated_at, id, true AS wrote
+    FROM doc_comments dc WHERE dc.workspace_id = @workspace_id AND coalesce(dc.parent_id,dc.id) = @root_id::uuid AND dc.author_type = 'agent'
+    UNION ALL
+    SELECT ch.agent_id, ch.updated_at, ch.id, false FROM chats ch
+    WHERE ch.workspace_id = @workspace_id AND ch.doc_thread_id = @root_id::uuid
+) participant ORDER BY participated_at DESC, wrote DESC, id DESC LIMIT 1;
 
 -- name: NotifyDocThread :many
 INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,actor_id,details,created_at)
 SELECT d.workspace_id,dr.user_id,CASE WHEN dr.user_id=ANY(@mentions::uuid[]) THEN 'doc_mentioned' ELSE 'doc_comment' END,
- d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',@root_id::uuid),c.created_at
+ d.title,left(c.body,500),c.author_type,c.author_id,jsonb_build_object('doc_id',d.id,'comment_id',c.id,'root_id',@root_id::uuid,'reply_notice',c.reply_notice),c.created_at
 FROM docs d JOIN doc_readers dr ON dr.workspace_id=d.workspace_id AND dr.doc_id=d.id
 JOIN doc_comments c ON c.workspace_id=d.workspace_id AND c.doc_id=d.id AND c.id = @comment_id
 WHERE d.workspace_id = @workspace_id AND d.id = @doc_id

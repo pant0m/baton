@@ -30,6 +30,14 @@ func TestPrivateDocPathsAndAgentDeletion(t *testing.T) {
 	outsider := service.Actor{Type: service.ActorMember, ID: createWorkspaceUser(t, f.q, "private-doc-outsider@example.test")}
 	testutil.AddWorkspaceMember(t, f.pool, f.ws, outsider.ID, service.RoleMember)
 	hidden := service.WithViewer(ctx, outsider.ID, service.RoleOwner)
+	issue := f.createRunIssue(t, "backlog")
+	deliverables := service.NewIssueDeliverableService(f.pool, f.q, nil, statusClock)
+	if _, err := deliverables.Upsert(ctx, f.ws, issue.Identifier, owner, service.UpsertIssueDeliverableInput{Title: "Private file", DocID: &d.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := deliverables.List(hidden, f.ws, issue.Identifier); err != nil || len(rows) != 0 {
+		t.Fatalf("private deliverable metadata visible: %d, %v", len(rows), err)
+	}
 	tests := map[string]func() error{
 		"read": func() error { _, e := docs.Get(hidden, f.ws, d.ID); return e },
 		"update": func() error {

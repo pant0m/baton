@@ -464,7 +464,8 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	if latest != nil && latest.State == "returned" && latest.WorkflowID == workflowID && latest.StatusKey == step.StatusKey &&
 		latest.Delivery == p.Delivery && latest.SourceCommentID == p.SourceCommentID && latest.CommentRevision == p.CommentRevision &&
 		latest.IssueCriteria == p.IssueCriteria && latest.StepCriteria == p.StepCriteria {
-		deliverables, dErr := q.ListIssueDeliverables(ctx, db.ListIssueDeliverablesParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
+		filter, viewer := docViewer(ctx)
+		deliverables, dErr := q.ListIssueDeliverables(ctx, db.ListIssueDeliverablesParams{FilterViewer: filter, ViewerID: viewer, WorkspaceID: after.WorkspaceID, IssueID: after.ID})
 		if dErr != nil {
 			return dErr
 		}
