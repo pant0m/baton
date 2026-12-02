@@ -243,7 +243,7 @@ func (p collabAccessPublisher) Publish(event service.Event) {
 	switch event.Type {
 	case service.EventDocChanged, service.EventDocDeleted:
 		doc, _ = event.Value.(uuid.UUID)
-	case service.EventProjectUpdated, service.EventProjectDeleted, service.EventMemberChanged:
+	case service.EventDocAccessChanged, service.EventProjectUpdated, service.EventProjectDeleted, service.EventMemberChanged:
 	default:
 		p.Publisher.Publish(event)
 		return
