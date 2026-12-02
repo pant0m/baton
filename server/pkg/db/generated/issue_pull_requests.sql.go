@@ -134,6 +134,36 @@ func (q *Queries) ListIssuePullRequests(ctx context.Context, arg ListIssuePullRe
 	return items, nil
 }
 
+const listIssuesLinkedToPullRequest = `-- name: ListIssuesLinkedToPullRequest :many
+SELECT i.number FROM issue_pull_requests p JOIN issues i ON i.id = p.issue_id AND i.workspace_id = p.workspace_id
+WHERE p.workspace_id = $1 AND p.url = $2 ORDER BY i.number
+`
+
+type ListIssuesLinkedToPullRequestParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Url         string    `json:"url"`
+}
+
+func (q *Queries) ListIssuesLinkedToPullRequest(ctx context.Context, arg ListIssuesLinkedToPullRequestParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listIssuesLinkedToPullRequest, arg.WorkspaceID, arg.Url)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var number int32
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		items = append(items, number)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markLinkedPullRequestReady = `-- name: MarkLinkedPullRequestReady :exec
 UPDATE issue_pull_requests SET state = 'open', updated_at = $1
 WHERE workspace_id = $2 AND issue_id = $3 AND id = $4 AND state = 'draft'
@@ -170,7 +200,7 @@ ON CONFLICT (workspace_id, issue_id, url) DO UPDATE SET
     number = CASE WHEN EXCLUDED.number > 0 THEN EXCLUDED.number ELSE issue_pull_requests.number END,
     title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE issue_pull_requests.title END,
     head_branch = CASE WHEN EXCLUDED.head_branch <> '' THEN EXCLUDED.head_branch ELSE issue_pull_requests.head_branch END,
-    state = EXCLUDED.state,
+    state = CASE WHEN issue_pull_requests.state = 'merged' OR EXCLUDED.link_source = 'ship' THEN issue_pull_requests.state ELSE EXCLUDED.state END,
     ci_status = CASE WHEN EXCLUDED.ci_status <> 'unknown' THEN EXCLUDED.ci_status ELSE issue_pull_requests.ci_status END,
     additions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.additions ELSE issue_pull_requests.additions END,
     deletions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.deletions ELSE issue_pull_requests.deletions END,

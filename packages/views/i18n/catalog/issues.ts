@@ -1,5 +1,6 @@
 /** Issue board, issue detail, comments, reviews, labels and My Issues. */
 export const issueMessages = {
+  deliveryProcessing: "正在通过验收",
   deliveryCopyMerge: "复制合并命令",
   deliveryMergeLocation: "在 {machine} 的 {directory} 中切换到 {target} 后执行",
   deliveryWaitingMerge: "已通过，等待 PR 合并",

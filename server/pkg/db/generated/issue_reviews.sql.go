@@ -105,7 +105,7 @@ func (q *Queries) CreateIssueReview(ctx context.Context, arg CreateIssueReviewPa
 }
 
 const decideIssueReview = `-- name: DecideIssueReview :one
-UPDATE issue_reviews SET state = $1, decision_by = $2, decision_reason = $3, decided_at = $4, frozen_deliverables = $5
+UPDATE issue_reviews SET processing_id = NULL, processing_until = NULL, state = $1, decision_by = $2, decision_reason = $3, decided_at = $4, frozen_deliverables = $5
 WHERE workspace_id = $6 AND issue_id = $7 AND id = $8 AND state = 'pending'
 RETURNING id, workspace_id, issue_id, workflow_id, status_key, round_no, reviewer_id, submitted_by_type, submitted_by_id, return_to_type, return_to_id, step_criteria, issue_criteria, delivery, source_comment_id, comment_revision, source_run_id, next_status_key, back_status_key, submitted_at, state, decision_by, decision_reason, decided_at, invalidated_at, frozen_deliverables, automatic, processing_id, processing_until, waiting_for_merge
 `

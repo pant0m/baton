@@ -1231,7 +1231,11 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 	}
 
 	actorCtx := withAutopilotExecution(WithMemberActor(ctx, ap.CreatedBy))
-	created, createErr := s.issues.Create(actorCtx, ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, in)
+	creator := Actor{Type: ActorMember, ID: ap.CreatedBy}
+	if triggerSource == "schedule" {
+		creator = Actor{Type: "system", ID: ap.ID}
+	}
+	created, createErr := s.issues.Create(actorCtx, ap.WorkspaceID, creator, in)
 	if createErr != nil {
 		errMsg := truncateInboxText(createErr.Error(), 500)
 		runRow, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{

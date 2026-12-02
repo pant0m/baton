@@ -21,7 +21,7 @@ ON CONFLICT (workspace_id, issue_id, url) DO UPDATE SET
     number = CASE WHEN EXCLUDED.number > 0 THEN EXCLUDED.number ELSE issue_pull_requests.number END,
     title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE issue_pull_requests.title END,
     head_branch = CASE WHEN EXCLUDED.head_branch <> '' THEN EXCLUDED.head_branch ELSE issue_pull_requests.head_branch END,
-    state = EXCLUDED.state,
+    state = CASE WHEN issue_pull_requests.state = 'merged' OR EXCLUDED.link_source = 'ship' THEN issue_pull_requests.state ELSE EXCLUDED.state END,
     ci_status = CASE WHEN EXCLUDED.ci_status <> 'unknown' THEN EXCLUDED.ci_status ELSE issue_pull_requests.ci_status END,
     additions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.additions ELSE issue_pull_requests.additions END,
     deletions = CASE WHEN EXCLUDED.additions > 0 OR EXCLUDED.deletions > 0 OR EXCLUDED.changed_files > 0 THEN EXCLUDED.deletions ELSE issue_pull_requests.deletions END,
@@ -41,3 +41,7 @@ WHERE workspace_id = $1 AND issue_id = $2;
 -- name: MarkLinkedPullRequestReady :exec
 UPDATE issue_pull_requests SET state = 'open', updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND state = 'draft';
+
+-- name: ListIssuesLinkedToPullRequest :many
+SELECT i.number FROM issue_pull_requests p JOIN issues i ON i.id = p.issue_id AND i.workspace_id = p.workspace_id
+WHERE p.workspace_id = @workspace_id AND p.url = @url ORDER BY i.number;

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -668,10 +669,17 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 	if ignored {
 		return VCSWebhookResult{OK: true, Ignored: true, Provider: pr.Provider, LinkedIssues: []string{}}, nil
 	}
-	if !stored.AutoLinkPR {
-		return VCSWebhookResult{OK: true, Provider: pr.Provider, LinkedIssues: []string{}}, nil
+	numbers, err := s.q.ListIssuesLinkedToPullRequest(ctx, db.ListIssuesLinkedToPullRequestParams{WorkspaceID: ws.ID, Url: pr.URL})
+	if err != nil {
+		return VCSWebhookResult{}, err
 	}
-	numbers := extractIssueNumbers(ws.IssuePrefix, pr.HeadBranch, pr.Title, pr.Body)
+	if stored.AutoLinkPR {
+		for _, num := range extractIssueNumbers(ws.IssuePrefix, pr.HeadBranch, pr.Title, pr.Body) {
+			if !slices.Contains(numbers, num) {
+				numbers = append(numbers, num)
+			}
+		}
+	}
 	res := VCSWebhookResult{
 		OK:           true,
 		Provider:     pr.Provider,
@@ -744,7 +752,7 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 				}
 				if len(rounds) > 0 && rounds[0].Automatic && rounds[0].StatusKey == issue.StatusKey {
 					target = ""
-					if rounds[0].State == "pending" || rounds[0].WaitingForMerge {
+					if secret != "" && (rounds[0].State == "pending" || rounds[0].WaitingForMerge) {
 						merged, err := allPRsMerged(ctx, s.q, issue)
 						if err != nil {
 							return res, err

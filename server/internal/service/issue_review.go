@@ -391,8 +391,12 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 			}
 		}
 	}
+	decisionBy := pgconv.UUID(actor.ID)
+	if decision.merged {
+		decisionBy.Valid = false
+	}
 	r, err = q.DecideIssueReview(ctx, db.DecideIssueReviewParams{WorkspaceID: r.WorkspaceID, IssueID: r.IssueID, ID: r.ID, State: decision.State,
-		DecisionBy: pgconv.UUID(actor.ID), DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
+		DecisionBy: decisionBy, DecisionReason: reason, DecidedAt: pgconv.Timestamptz(now), FrozenDeliverables: frozenDeliverables})
 	if err != nil {
 		return r, err
 	}
@@ -571,7 +575,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		if err != nil {
 			return nil, err
 		}
-		if decision.State == "returned" && target.Handler.Type == "none" {
+		if decision.State == "returned" && (prior.Automatic || target.Handler.Type == "none") {
 			fallback = &Actor{Type: prior.ReturnToType, ID: prior.ReturnToID}
 		}
 	} else if decision != nil {

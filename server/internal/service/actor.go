@@ -18,6 +18,7 @@ type Viewer struct {
 }
 
 type RunPrincipal struct {
+	WorkflowStep                                          string
 	RunID, AgentID, IssueID, ChatID, WorkspaceID, SquadID uuid.UUID
 	Scope                                                 string
 	IsGuest                                               bool

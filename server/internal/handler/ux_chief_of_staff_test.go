@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,7 +154,7 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/projects/"+memberProjID+"/resources", `{"kind":"repository","ref":{"url":"https://github.com/baton/member-repo"}}`)
 	projectFields(t, r, b, 201)
 
-	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/issues", fmt.Sprintf(`{"title":"MemberCos Issue","project_id":%q}`, memberProjID))
+	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/issues", fmt.Sprintf(`{"title":"MemberCos Issue","project_id":%q,"assignee":{"type":"agent","id":%q}}`, memberProjID, ordinaryAgent))
 	memberIssue := projectFields(t, r, b, 201)
 	if got := fieldID(t, memberIssue["owner_id"]); got != memberID.String() {
 		t.Fatalf("chat-created issue owner = %s", got)
@@ -177,6 +178,32 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 		assertStatusError(t, r, b, 403, "forbidden", "")
 	}
 	finishRun(memberCosBundle.Run.ID)
+	var worker protocol.RunExecutionBundle
+	for range 8 {
+		r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+		if r.StatusCode != 200 || json.Unmarshal([]byte(b), &worker) != nil {
+			t.Fatalf("claim delivery: %d %s", r.StatusCode, b)
+		}
+		if worker.Issue.ID.String() == memberIssueID {
+			break
+		}
+		finishRun(worker.Run.ID)
+	}
+	if worker.Issue.ID.String() != memberIssueID || worker.Issue.DeliveryStatus != "in_review" {
+		t.Fatal("missing member delivery run")
+	}
+	r, b = f.bearer(t, worker.RunToken, http.MethodPost, "/api/issues/"+memberIssueID+"/comments", `{"body":"Member task delivery"}`)
+	projectFields(t, r, b, 201)
+	r, b = f.bearer(t, worker.RunToken, http.MethodPost, "/api/issues/"+memberIssueID+"/move", `{"status_key":"in_review"}`)
+	projectFields(t, r, b, 200)
+	r, b = v070Request(t, member, http.MethodGet, "/api/inbox?tab=inbox", "")
+	var inbox service.InboxListResult
+	if r.StatusCode != 200 || json.Unmarshal([]byte(b), &inbox) != nil || !slices.ContainsFunc(inbox.Items, func(item service.InboxItemView) bool {
+		return item.Kind == "review_requested" && item.IssueID != nil && item.IssueID.String() == memberIssueID
+	}) {
+		t.Fatalf("missing member review request: %d %s", r.StatusCode, b)
+	}
+
 }
 
 func TestSquadBriefPreviewAndMeAboutMeHTTP(t *testing.T) {

@@ -355,6 +355,7 @@ export function IssueReviewPanel({
     enabled: Boolean(pending),
     retry: false,
   });
+  const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
   const pendingLineCommentCount = pending ? (pendingDiff.data?.lineComments.length ?? 0) : 0;
   const latestHistoricalId = !pending ? rounds[0]?.id : undefined;
   const squads = useQuery({
@@ -446,7 +447,7 @@ export function IssueReviewPanel({
       {pending && (
         <div className="grid gap-3">
           <h3 className="font-medium">
-            {t("reviewVersion", { round: pending.round })} · {t("reviewPending")}
+            {t("reviewVersion", { round: pending.round })} · {t(processing ? "deliveryProcessing" : "reviewPending")}
           </h3>
           {pending.automatic && <p>{t(usesPR || roundPrUrl(pending) ? "deliveryPREffect" : "deliveryAdvanceEffect")}</p>}
           <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} apiBase={effectiveApiBase} />
@@ -471,7 +472,7 @@ export function IssueReviewPanel({
             steps={steps}
             statuses={statuses}
             members={members}
-            busy={busy}
+            busy={busy || processing}
             act={act}
             hasPR={Boolean(pending.automatic && (usesPR || roundPrUrl(pending)))}
             lineCommentCount={pendingLineCommentCount}

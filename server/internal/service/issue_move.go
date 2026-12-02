@@ -43,7 +43,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var prClaim *reviewPRClaim
 	var result IssueMoveResult
 	var queued []db.Run
-	var moved, statusChanged bool
+	var moved, statusChanged, automaticApproval bool
 	var beforeStatus string
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
@@ -123,7 +123,8 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				result.Issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 				return err
 			}
-			if r.Automatic && in.decision.State == "approved" && !in.decision.merged {
+			automaticApproval = r.Automatic && in.decision.State == "approved"
+			if automaticApproval && !in.decision.merged {
 				prClaim, err = s.claimReviewPR(ctx, q, row, r, in.decision.ApproveOnly)
 				if err != nil || prClaim != nil {
 					return err
@@ -131,6 +132,27 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
+		if run && !principal.IsChiefOfStaff && !row.ParentID.Valid && row.StatusKey != in.StatusKey {
+			if errors.Is(statusErr, ErrStatusNotInWorkflow) {
+				category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
+				if err != nil {
+					return err
+				}
+				if category == "done" {
+					return ErrRunForbidden
+				}
+			}
+			if statusErr == nil && step.Category == "done" {
+				steps, err := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID, row.IssueTypeKey)
+				if err != nil {
+					return err
+				}
+				gate, ok := findIssueStep(steps, "in_review")
+				if !ok || gate.RequiresReview || gate.Handler.Type != "none" {
+					return ErrRunForbidden
+				}
+			}
+		}
 		if statusErr != nil {
 			return statusErr
 		}
@@ -177,6 +199,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return issueLookupError("read locked issue for move", err)
 		}
+		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey {
+			return ErrWorkflowStepMoved
+		}
 		if current != slot || target != row.StatusKey {
 			if rebalance {
 				position, err = rebalanceIssueColumn(ctx, q, wsID, target, column, row.ID, slot)
@@ -206,7 +231,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					reviewReviewerID = &rid
 				}
 			}
-			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, fallback != nil, statusChanged, s.now)
+			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil, statusChanged, s.now)
 			if err != nil {
 				return err
 			}

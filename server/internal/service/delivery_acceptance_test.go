@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	f := newRunFixture(t)
+	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	agent := service.Actor{Type: "agent", ID: f.agent}
 	reviewer := createWorkspaceUser(t, f.q, "delivery-owner@example.test")
@@ -56,6 +58,26 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if _, err = f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"}); err == nil {
 		t.Fatal("pending round was bypassed")
 	}
+	inbox, err := f.issues.Inbox.List(ctx, f.ws, reviewer, "inbox", 50)
+	if err != nil || !slices.ContainsFunc(inbox.Items, func(item service.InboxItemView) bool {
+		return item.Kind == "review_requested" && item.IssueID != nil && *item.IssueID == issue.ID
+	}) {
+		t.Fatal(inbox, err)
+	}
+	upload := func(b *protocol.RunExecutionBundle, body string) {
+		_, err := f.runs.UploadDiff(ctx, f.ws, f.owner, b.Run.ID, protocol.UploadRunDiffRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, Cumulative: true, BaseSHA: "abc", HeadSHA: "def", BranchName: "baton/task", Directory: "/work", TargetBranch: "main", Files: []protocol.RunDiffFile{{Path: "file.go", Status: "M", Additions: 1}}, PatchText: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload(bundle, "first")
+	line, err := f.issues.CreateReviewLineComment(service.WithMemberActor(ctx, reviewer), f.ws, issue.Identifier, rounds[0].ID, service.CreateReviewLineCommentInput{FilePath: "file.go", LineSide: "new", LineNumber: 1, Body: "Use the new value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, bundle.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
 	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	if err := ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
 		t.Fatal(err)
@@ -68,6 +90,38 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	if err != nil || returned.Issue.AssigneeID.Bytes != f.agent {
 		t.Fatalf("return = %+v, %v", returned, err)
 	}
+	second := f.claimCollaborationRun(t)
+	if !strings.Contains(second.Issue.ReviewFeedback, line.Body) || !strings.Contains(second.Issue.ReviewFeedback, "Fix tests") {
+		t.Fatal(second.Issue.ReviewFeedback)
+	}
+	f.startSteerable(t, second.Run.ID)
+	principal, err = f.runs.AuthenticateRunToken(ctx, second.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := service.WithRunPrincipal(ctx, principal, second.RunToken)
+	if _, err = comments.Create(rc, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: "Signed delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Move(rc, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	upload(second, "second")
+	latest, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(latest) != 2 || latest[0].Delivery != latest[1].Delivery || latest[0].SourceRunID == latest[1].SourceRunID {
+		t.Fatal(latest, err)
+	}
+	for i, want := range []string{"second", "first"} {
+		view, err := f.issues.GetReviewDiff(ctx, f.ws, issue.Identifier, latest[i].ID)
+		if err != nil || view.Diff == nil || view.Diff.PatchText != want || len(view.LineComments) != i {
+			t.Fatal(view, err)
+		}
+	}
+	result, err := f.issues.DecideReview(ctx, f.ws, issue.Identifier, service.ReviewDecision{ID: latest[0].ID, State: "approved"})
+	if err != nil || result.Issue.StatusKey != "done" {
+		t.Fatal(result, err)
+	}
+
 }
 
 func TestHumanMovesWithoutDeliveryRound(t *testing.T) {
@@ -91,13 +145,25 @@ func TestHumanMovesWithoutDeliveryRound(t *testing.T) {
 func TestUnownedAutomatedIssueCompletesWithoutReview(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
-	agent := service.Actor{Type: "agent", ID: f.agent}
-	issue, err := f.issues.Create(ctx, f.ws, agent, service.IssueInput{Title: new("Scheduled work")})
+	now := statusClock()
+	ap := service.NewAutopilotService(f.pool, f.q, f.issues, func() time.Time { return now }, nil)
+	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	schedule, err := ap.Create(ctx, f.ws, f.owner, service.CreateAutopilotInput{Name: "Scheduled work", TriggerKind: "schedule", CronExpression: "* * * * *", Timezone: "UTC", IssueTitleTemplate: "Scheduled task", AssigneeType: "agent", AssigneeID: &f.agent})
+	if err != nil || schedule.NextRunAt == nil {
+		t.Fatal(schedule, err)
+	}
+	now = *schedule.NextRunAt
+	ap.RunDueOnce(ctx)
+	runs, err := ap.ListRuns(ctx, f.ws, schedule.ID, 10)
+	if err != nil || len(runs) != 1 {
+		t.Fatal(runs, err)
+	}
+	issue, err := f.issues.Get(ctx, f.ws, runs[0].IssueIdentifier)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{SetAssignee: true, Assignee: &agent}); err != nil {
-		t.Fatal(err)
+	if issue.OwnerID.Valid || issue.CreatorType == "member" {
+		t.Fatalf("scheduled creator = %s, owner = %v", issue.CreatorType, issue.OwnerID)
 	}
 	bundle := f.claimCollaborationRun(t)
 	if bundle.Issue.DeliveryStatus != "done" {
@@ -115,6 +181,11 @@ func TestUnownedAutomatedIssueCompletesWithoutReview(t *testing.T) {
 	if err != nil || len(rounds) != 0 {
 		t.Fatal(rounds, err)
 	}
+	var requests int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND issue_id=$2 AND kind='review_requested'", f.ws, issue.ID).Scan(&requests); err != nil || requests != 0 {
+		t.Fatal(requests, err)
+	}
+
 }
 
 type acceptanceHub struct {
@@ -175,7 +246,7 @@ func mergeDeliveryPR(t *testing.T, f runFixture, issue service.Issue, vcs *servi
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := []byte(fmt.Sprintf(`{"action":"closed","repository":{"full_name":"acme/demo"},"pull_request":{"number":%d,"title":"%s","html_url":"https://github.com/acme/demo/pull/%d","state":"closed","merged":true,"head":{"ref":"baton/task"}}}`, n, issue.Identifier, n))
+	payload := []byte(fmt.Sprintf(`{"action":"closed","repository":{"full_name":"acme/demo"},"pull_request":{"number":%d,"title":"Ready","html_url":"https://github.com/acme/demo/pull/%d","state":"closed","merged":true,"head":{"ref":"baton/task"}}}`, n, n))
 	mac := hmac.New(sha256.New, []byte("hook-key"))
 	mac.Write(payload)
 	headers := http.Header{}
@@ -273,5 +344,47 @@ func TestDeliveryOfflineApproveOnlyAndEarlyMerge(t *testing.T) {
 		if err != nil || rounds[0].State != "approved" {
 			t.Fatal(rounds, err)
 		}
+	}
+}
+
+func TestHandledReviewStepRetainsExistingAgentCompletionRule(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	flow := workflowInput("Handled delivery", "in_progress", "in_review")
+	for i := range flow.Steps {
+		if flow.Steps[i].StatusKey == "in_review" {
+			flow.Steps[i].Handler = service.StepHandler{Type: "member", ID: &f.owner}
+		}
+	}
+	wf := f.create(t, flow)
+	ps := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	proj, err := ps.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Handled")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.SwitchProjectWorkflow(ctx, f.ws, proj.ID, "owner", &wf.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	agent := service.Actor{Type: "agent", ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Existing rule"), ProjectID: new(pgconv.UUID(proj.ID)), SetAssignee: true, Assignee: &agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimCollaborationRun(t)
+	f.startSteerable(t, b.Run.ID)
+	principal, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := service.WithRunPrincipal(ctx, principal, b.RunToken)
+	if _, err = f.issues.Move(rc, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"}); !errors.Is(err, service.ErrRunForbidden) {
+		t.Fatalf("existing top-level guard = %v", err)
+	}
+	if _, err = f.issues.Move(rc, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(rounds) != 0 {
+		t.Fatal(rounds, err)
 	}
 }

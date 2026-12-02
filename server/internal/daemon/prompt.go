@@ -219,7 +219,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		rel := bundle.TaskRelationships
 		integratesChildren := worktree != nil && worktree.integration && rel != nil && (!rel.SquadAssigned || rel.Responsible)
 		prompt.WriteByte('\n')
-		prompt.WriteString(protocol.FormatSquadRunBrief(sq, bundle.Run.TriggerKind, integratesChildren))
+		prompt.WriteString(protocol.FormatSquadDeliveryBrief(sq, bundle.Run.TriggerKind, integratesChildren, issue.DeliveryStatus))
 	}
 
 	if len(bundle.JoinedChildren) > 0 {

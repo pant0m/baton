@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -119,5 +120,120 @@ func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
 	defer p.release()
 	if git(p.dir, "rev-parse", "HEAD^2") != tip || git(p.dir, "show", "HEAD:delivery") != "final edit" {
 		t.Fatal("parent missed the finishing commit")
+	}
+}
+
+func TestLocalDeliveryAcceptancePreservesUserDirectoryAndRefs(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@example.test"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(args, string(out), err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "track"), []byte("base"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "track")
+	git("commit", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	git("switch", "-c", "baton/task")
+	if err := os.WriteFile(filepath.Join(repo, "track"), []byte("task"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "track")
+	git("commit", "-m", "delivery")
+	tip := git("rev-parse", "HEAD")
+	git("switch", "main")
+	if err := os.WriteFile(filepath.Join(repo, "track"), []byte("staged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "track")
+	if err := os.WriteFile(filepath.Join(repo, "track"), []byte("unstaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "untracked"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() map[string]string {
+		out := map[string]string{}
+		err := filepath.WalkDir(repo, func(path string, e os.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			out[path] = string(raw)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	reg := runtimeInput()
+	reg.ExpectedGeneration = new(f.runtime.Generation)
+	reg.Runtimes[0].Capabilities = protocol.RuntimeCapabilities{LocalWorktree: true}
+	rt, err := f.runtimes.Register(ctx, f.ws, f.owner, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runtime = rt.Runtimes[0]
+	ps := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := ps.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Local delivery")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ps.AddResource(ctx, f.ws, project.ID, f.owner, service.AddProjectResourceInput{Kind: "local_directory", Ref: service.ResourceRefInput{MachineID: &reg.MachineID, Path: &repo, Mode: new("worktree")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := service.Actor{Type: "agent", ID: f.createBoundAgent(t, "Delivery worker").ID}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Local acceptance"), ProjectID: new(pgconv.UUID(project.ID)), SetAssignee: true, Assignee: &agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimByRunID(t, uuid.Nil)
+	principal, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ctx, principal, b.RunToken)
+	before := snapshot()
+	cs := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	if _, err = cs.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: "Local task branch"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.runs.UploadDiff(ctx, f.ws, f.owner, b.Run.ID, protocol.UploadRunDiffRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Cumulative: true, Directory: repo, MachineID: reg.MachineID, TargetBranch: "main", BranchName: "baton/task", HeadSHA: tip, BaseSHA: base, PatchText: git("diff", base, tip)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{Outcome: "completed", RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, BranchName: "baton/task"}); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(rounds) != 1 {
+		t.Fatal(rounds, err)
+	}
+	res, err := f.issues.DecideReview(ctx, f.ws, issue.Identifier, service.ReviewDecision{ID: rounds[0].ID, State: "approved"})
+	if err != nil || res.Issue.StatusKey != "done" {
+		t.Fatal(res, err)
+	}
+	evidence, err := f.issues.GetReviewDiff(ctx, f.ws, issue.Identifier, rounds[0].ID)
+	if err != nil || evidence.Diff == nil || evidence.Diff.Directory != repo || evidence.Diff.TargetBranch != "main" || evidence.Diff.BranchName != "baton/task" {
+		t.Fatal(evidence, err)
+	}
+	if !maps.Equal(before, snapshot()) {
+		t.Fatal("acceptance changed the user's checkout, index or refs")
 	}
 }

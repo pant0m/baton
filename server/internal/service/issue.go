@@ -293,7 +293,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				row.ProjectID = parent.ProjectID
 			}
 		}
-		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.TriggerUserID != uuid.Nil {
+		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.TriggerUserID != uuid.Nil && run.TriggerUserRole != "" {
 			owner := pgconv.UUID(run.TriggerUserID)
 			in.OwnerID = &owner
 		}
