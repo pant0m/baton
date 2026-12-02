@@ -1402,6 +1402,95 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       await start();
     }
   });
+  test("merging live text with an API write preserves each paragraph author and drops overwritten live writers", async () => {
+    const otherID = process.env.LIVE_OTHER_ID!;
+    const id = await create("base");
+    const ownerID = (await apiCall("GET", "/api/docs/" + id)).block_authors[0]
+      .id as string;
+    const b = await connect(id, other),
+      a = await connect(id, pat);
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      const t0 = text(b, 0);
+      t0.delete(0, 4);
+      t0.insert(0, "live");
+      await eventually(() => markdown(a.document) === "live");
+      const p1 = new Y.XmlElement("paragraph"),
+        t1 = new Y.XmlText();
+      t1.insert(0, "pat end");
+      p1.insert(0, [t1]);
+      a.document.getXmlFragment("body").insert(1, [p1]);
+      await eventually(() => markdown(b.document) === "live\n\npat end");
+      await apiCall("PATCH", "/api/docs/" + id, {
+        expected_revision: 1,
+        content: "direct\n\nmore",
+      });
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const merged = await apiCall("GET", "/api/docs/" + id);
+    expect(merged.content).toBe("direct\n\nmore\n\nlive\n\npat end");
+    const authorAt = (
+      doc: {
+        content: string;
+        block_authors: Array<{ start: number; end: number; id: string }>;
+      },
+      needle: string,
+    ) => {
+      const offset = Buffer.from(doc.content).indexOf(needle);
+      return doc.block_authors.find(
+        (entry) => entry.start <= offset && offset < entry.end,
+      )?.id;
+    };
+    expect(authorAt(merged, "direct")).toBe(ownerID);
+    expect(authorAt(merged, "live")).toBe(otherID);
+    expect(authorAt(merged, "pat end")).toBe(ownerID);
+  });
+  test("replacing a live-touched block with stored API text drops its live writer", async () => {
+    const otherID = process.env.LIVE_OTHER_ID!;
+    const id2 = await create("one\n\nmiddle\n\ntwo");
+    const ownerID = (await apiCall("GET", "/api/docs/" + id2)).block_authors[0]
+      .id as string;
+    const c = await connect(id2, other);
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      text(c, 0).insert(0, "X");
+      await eventually(() => c.unsyncedChanges === 0);
+      text(c, 0).delete(0, 1);
+      text(c, 2).insert(0, "other ");
+      await eventually(
+        () =>
+          c.unsyncedChanges === 0 &&
+          markdown(c.document) === "one\n\nmiddle\n\nother two",
+      );
+      await apiCall("PATCH", "/api/docs/" + id2, {
+        expected_revision: 1,
+        content: "pat one\n\nmiddle\n\ntwo",
+      });
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const overwritten = await apiCall("GET", "/api/docs/" + id2);
+    expect(overwritten.content).toBe("pat one\n\nmiddle\n\nother two");
+    const authorAt = (
+      doc: {
+        content: string;
+        block_authors: Array<{ start: number; end: number; id: string }>;
+      },
+      needle: string,
+    ) => {
+      const offset = Buffer.from(doc.content).indexOf(needle);
+      return doc.block_authors.find(
+        (entry) => entry.start <= offset && offset < entry.end,
+      )?.id;
+    };
+    expect(authorAt(overwritten, "pat one")).toBe(ownerID);
+    expect(authorAt(overwritten, "other two")).toBe(otherID);
+  });
   test("removed member loses presence and access", async () => {
     const id = await create(),
       owner = await connect(id);

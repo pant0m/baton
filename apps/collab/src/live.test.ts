@@ -328,3 +328,182 @@ test.each([200 * 1024, (2 << 20) - 64])(
   },
   30000,
 );
+
+test("reconcile preserves live block writers across separator shifts and drops overwritten writers", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-authors-"));
+  const doc1 = new Y.Doc(),
+    doc2 = new Y.Doc();
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.resetModules();
+    const { Live } = await import("./live");
+    const liveA: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      type: "member",
+      id: crypto.randomUUID(),
+      name: "A",
+      token: "ticket-a",
+      avatar: "",
+      exp: Date.now() / 1000 + 300,
+    };
+    const liveB: Ticket = {
+      ...liveA,
+      id: crypto.randomUUID(),
+      name: "B",
+      token: "ticket-b",
+    };
+
+    const mergeLive = new Live(doc1, liveA, {
+      revision: 1,
+      epoch: liveA.epoch,
+      content: "base",
+      state: null,
+      state_revision: 0,
+    });
+    {
+      const peerA = new Y.Doc();
+      Y.applyUpdate(peerA, Y.encodeStateAsUpdate(doc1));
+      const vecA = Y.encodeStateVector(doc1);
+      const t0 = (peerA.getXmlFragment("body").get(0) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+      t0.delete(0, 4);
+      t0.insert(0, "live");
+      mergeLive.acceptUpdate(Y.encodeStateAsUpdate(peerA, vecA), {
+        context: { socket: { ticket: liveA } },
+      } as Parameters<(typeof mergeLive)["acceptUpdate"]>[1]);
+      peerA.destroy();
+
+      const peerB = new Y.Doc();
+      Y.applyUpdate(peerB, Y.encodeStateAsUpdate(doc1));
+      const vecB = Y.encodeStateVector(doc1);
+      const p1 = new Y.XmlElement("paragraph"),
+        t1 = new Y.XmlText();
+      t1.insert(0, "tail");
+      p1.insert(0, [t1]);
+      peerB.getXmlFragment("body").insert(1, [p1]);
+      mergeLive.acceptUpdate(Y.encodeStateAsUpdate(peerB, vecB), {
+        context: { socket: { ticket: liveB } },
+      } as Parameters<(typeof mergeLive)["acceptUpdate"]>[1]);
+      peerB.destroy();
+    }
+
+    const mergedContent = "direct\n\nmore\n\nlive\n\ntail";
+    const fetch1 = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ epoch: liveA.epoch, revision: 2 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          epoch: liveA.epoch,
+          revision: 2,
+          content: "direct\n\nmore",
+          state: null,
+          state_revision: 0,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ revision: 3, content: mergedContent }),
+      );
+    vi.stubGlobal("fetch", fetch1);
+    await mergeLive.flush(true);
+    const save1 = JSON.parse(String(fetch1.mock.calls[2]?.[1]?.body));
+    expect(save1.content).toBe(mergedContent);
+    expect(
+      save1.writers.map(
+        (w: { start: number; end: number; actor: { id: string } }) => ({
+          text: Buffer.from(mergedContent)
+            .subarray(w.start, w.end)
+            .toString("utf8"),
+          id: w.actor.id,
+        }),
+      ),
+    ).toEqual([
+      { text: "live\n\n", id: liveA.id },
+      { text: "tail", id: liveB.id },
+    ]);
+
+    const doc2Ticket = { ...liveA, doc: crypto.randomUUID() };
+    const doc2Other = { ...liveB, doc: doc2Ticket.doc };
+    const overwriteLive = new Live(doc2, doc2Ticket, {
+      revision: 1,
+      epoch: doc2Ticket.epoch,
+      content: "one\n\nmiddle\n\ntwo",
+      state: null,
+      state_revision: 0,
+    });
+    {
+      const peerA = new Y.Doc();
+      Y.applyUpdate(peerA, Y.encodeStateAsUpdate(doc2));
+      const vecA1 = Y.encodeStateVector(doc2);
+      const t0 = (peerA.getXmlFragment("body").get(0) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+      t0.insert(0, "X");
+      overwriteLive.acceptUpdate(Y.encodeStateAsUpdate(peerA, vecA1), {
+        context: { socket: { ticket: doc2Ticket } },
+      } as Parameters<(typeof overwriteLive)["acceptUpdate"]>[1]);
+      const vecA2 = Y.encodeStateVector(doc2);
+      t0.delete(0, 1);
+      overwriteLive.acceptUpdate(Y.encodeStateAsUpdate(peerA, vecA2), {
+        context: { socket: { ticket: doc2Ticket } },
+      } as Parameters<(typeof overwriteLive)["acceptUpdate"]>[1]);
+      peerA.destroy();
+
+      const peerB = new Y.Doc();
+      Y.applyUpdate(peerB, Y.encodeStateAsUpdate(doc2));
+      const vecB = Y.encodeStateVector(doc2);
+      const t2 = (peerB.getXmlFragment("body").get(2) as Y.XmlElement).get(
+        0,
+      ) as Y.XmlText;
+      t2.insert(0, "B ");
+      overwriteLive.acceptUpdate(Y.encodeStateAsUpdate(peerB, vecB), {
+        context: { socket: { ticket: doc2Other } },
+      } as Parameters<(typeof overwriteLive)["acceptUpdate"]>[1]);
+      peerB.destroy();
+    }
+
+    const overwrittenContent = "direct\n\nmiddle\n\nB two";
+    const fetch2 = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ epoch: doc2Ticket.epoch, revision: 2 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          epoch: doc2Ticket.epoch,
+          revision: 2,
+          content: "direct\n\nmiddle\n\ntwo",
+          state: null,
+          state_revision: 0,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ revision: 3, content: overwrittenContent }),
+      );
+    vi.stubGlobal("fetch", fetch2);
+    await overwriteLive.flush(true);
+    const save2 = JSON.parse(String(fetch2.mock.calls[2]?.[1]?.body));
+    expect(save2.content).toBe(overwrittenContent);
+    expect(
+      save2.writers.map(
+        (w: { start: number; end: number; actor: { id: string } }) => ({
+          text: Buffer.from(overwrittenContent)
+            .subarray(w.start, w.end)
+            .toString("utf8"),
+          id: w.actor.id,
+        }),
+      ),
+    ).toEqual([{ text: "B two", id: doc2Other.id }]);
+  } finally {
+    doc1.destroy();
+    doc2.destroy();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -208,7 +208,12 @@ const engine = new Hocuspocus<Session>({
     const live = documentLives.get(document);
     await live?.flush();
     for (const s of slots) {
-      if (!s.closed && s.ticket && s.ticket.doc + "/" + s.ticket.epoch === documentName)
+      if (
+        !s.closed &&
+        !s.connection &&
+        s.ticket &&
+        s.ticket.doc + "/" + s.ticket.epoch === documentName
+      )
         throw new Error("active_slot");
     }
     if (live) unloading.set(documentName, live);

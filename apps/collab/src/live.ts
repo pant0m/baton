@@ -400,9 +400,11 @@ export class Live {
         this.version = Math.max(this.version, order);
         if (node) this.writers.set(node, { actor, order });
       }
-      patch(
-        doc,
-        recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
+      this.dropWriters(
+        patch(
+          doc,
+          recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
+        ),
       );
       this.needsSnapshot = true;
     } else if (snapshot.state) {
@@ -527,10 +529,19 @@ export class Live {
     if (stateBytes > maxStateBytes || checkpointBytes > maxCheckpointBytes)
       reject("document_limit", 4429);
   }
+  private dropWriters(replaced: ReadonlySet<string>) {
+    if (!replaced.size) return;
+    for (const [node] of this.writers) {
+      const id = node._item?.id;
+      if (!id || node._item?.deleted || replaced.has(id.client + "/" + id.clock))
+        this.writers.delete(node);
+    }
+  }
   private image(
     doc = this.doc,
     base = this.base,
     revision = this.revision,
+    replaced?: ReadonlySet<string>,
   ): Journal {
     const writers: Record<number, Actor> = {};
     const order: Record<number, number> = {};
@@ -545,7 +556,8 @@ export class Live {
       .toArray()
       .forEach((node, i) => {
         const id = node._item!.id;
-        const change = changes.get(id.client + "/" + id.clock);
+        const key = id.client + "/" + id.clock;
+        const change = replaced?.has(key) ? undefined : changes.get(key);
         if (change) {
           writers[i] = change.actor;
           order[i] = change.order;
@@ -594,16 +606,17 @@ export class Live {
     // A direct API write can race offline typing. Validate the merged snapshot
     // before publishing its diff, keeping the original checkpoint on failure.
     const candidate = new Y.Doc();
+    let replaced: Set<string>;
     try {
       const vector = Y.encodeStateVector(this.doc);
       Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
       if (Buffer.byteLength(content) > maxMarkdownBytes)
         reject("document_limit", 4429);
-      patch(candidate, content);
+      replaced = patch(candidate, content);
       this.checkSize(candidate, snapshot.content, this.ticket);
       this.writeCheckpoint(
         JSON.stringify(
-          this.image(candidate, snapshot.content, snapshot.revision),
+          this.image(candidate, snapshot.content, snapshot.revision, replaced),
         ),
       );
       Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
@@ -617,6 +630,7 @@ export class Live {
     } finally {
       candidate.destroy();
     }
+    this.dropWriters(replaced);
     this.base = snapshot.content;
     this.revision = snapshot.revision;
     this.needsSnapshot = true;
