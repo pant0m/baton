@@ -156,19 +156,25 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     await stop("SIGTERM");
   });
   test("table followed by a noninitial ordered list saves its live writer", async () => {
-    const id = await create("a\n| --- |\n2. item"), writer = await connect(id, other);
+    const id = await create("a\n| --- |\n2. item"),
+      writer = await connect(id, other);
     const list = writer.document.getXmlFragment("body").get(1) as Y.XmlElement;
     const item = list.get(0) as Y.XmlElement;
     const paragraph = item.get(0) as Y.XmlElement;
     const value = paragraph.get(0) as Y.XmlText;
-    writer.document.transact(() => { value.delete(0, value.length); value.insert(0, "revised"); });
+    writer.document.transact(() => {
+      value.delete(0, value.length);
+      value.insert(0, "revised");
+    });
     await eventually(() => writer.unsyncedChanges === 0);
     const d = await apiCall("GET", "/api/docs/" + id);
     expect(d.content).toBe(markdown(writer.document));
     expect(d.block_authors.at(-1).id).toBe(process.env.LIVE_OTHER_ID);
   });
   test("inserted paragraph separator preserves both live writers", async () => {
-    const id = await create("first\n\nsecond"), a = await connect(id), b = await connect(id, other);
+    const id = await create("first\n\nsecond"),
+      a = await connect(id),
+      b = await connect(id, other);
     const first = a.document.getXmlFragment("body").get(0) as Y.XmlElement;
     a.document.transact(() => {
       first.setAttribute("source", "first\n");
@@ -184,19 +190,29 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   test("oversized paste keeps the last savable body", async () => {
     const original = "a".repeat((2 << 20) - 2);
-    const id = await create(original), writer = await connect(id), reader = await connect(id, other);
-    let reason = "", leaked = false;
-    reader.document.on("update", () => { leaked ||= markdown(reader.document) !== original; });
-    writer.on("close", ({event}: onCloseParameters) => { reason = event.reason; });
+    const id = await create(original),
+      writer = await connect(id),
+      reader = await connect(id, other);
+    let reason = "",
+      leaked = false;
+    reader.document.on("update", () => {
+      leaked ||= markdown(reader.document) !== original;
+    });
+    writer.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
     text(writer, 0).insert(0, "paste");
     await eventually(() => reason === "document_limit" || leaked);
     expect(leaked).toBe(false);
     expect(reason).toBe("document_limit");
     expect(markdown(writer.document).startsWith("paste")).toBe(true);
-    expect((await apiCall("GET", "/api/docs/" + id)).content === original).toBe(true);
+    expect((await apiCall("GET", "/api/docs/" + id)).content === original).toBe(
+      true,
+    );
   });
   test("retired dirty epoch yields control to the current epoch", async () => {
-    const id = await create(), old = await connect(id);
+    const id = await create(),
+      old = await connect(id);
     text(old, 0).insert(0, "pending ");
     await eventually(() => old.unsyncedChanges === 0);
     expect(
@@ -208,15 +224,134 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     ).toBe(204);
     // No fresh slot exists when the old epoch tries to save.
     let reason = "";
-    old.on("close", ({event}: onCloseParameters) => { reason = event.reason; });
+    old.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
     for (let n = 0; n < 350 && !reason; n++) await delay(100);
     expect(reason).toBe("stale_epoch");
     drop(old);
     const fresh = await connect(id, other);
-    await apiCall("POST", "/api/docs/" + id + "/edit", {old:"last", new:"direct"});
+    await apiCall("POST", "/api/docs/" + id + "/edit", {
+      old: "last",
+      new: "direct",
+    });
     await eventually(() => markdown(fresh.document).endsWith("direct"));
     expect(markdown(fresh.document)).toBe("pending first\n\nsecond\n\ndirect");
   }, 45000);
+  test("moving a live document closes its former viewer", async () => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      { name: "Restricted", visibility: "private" },
+      pat,
+      201,
+    );
+    const id = await create();
+    const former = await connect(id, other);
+    const owner = await connect(id);
+    let closed = "";
+    former.on("close", ({ event }: onCloseParameters) => {
+      closed = event.reason;
+    });
+    await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: 1,
+      project_id: project.id,
+    });
+    await eventually(() => closed === "rejected");
+    // Input kept in the disconnected editor remains a local draft.
+    text(former, 0).insert(0, "private draft ");
+    text(owner, 0).insert(0, "authorized ");
+    await eventually(() => owner.unsyncedChanges === 0);
+    const saved = await apiCall("GET", "/api/docs/" + id);
+    expect(saved.content).toBe("authorized first\n\nsecond\n\nlast");
+    expect(markdown(former.document)).toBe(
+      "private draft first\n\nsecond\n\nlast",
+    );
+    const revision = await apiCall(
+      "GET",
+      "/api/docs/" + id + "/revisions/" + saved.revision,
+    );
+    expect(revision.contributors).toEqual([
+      { type: "member", id: saved.block_authors[0].id },
+    ]);
+  });
+  test.each([
+    "private",
+    "remove",
+    "replace lead",
+    "archive",
+    "delete",
+  ] as const)("%s change closes affected live viewers", async (change) => {
+    const project = await apiCall(
+      "POST",
+      "/api/projects",
+      {
+        name: "Access change",
+        visibility: change === "private" ? "workspace" : "private",
+        ...(change === "replace lead"
+          ? { lead: { type: "member", id: process.env.LIVE_OTHER_ID } }
+          : {}),
+      },
+      pat,
+      201,
+    );
+    if (change !== "private" && change !== "replace lead") {
+      await apiCall(
+        "POST",
+        "/api/projects/" + project.id + "/members",
+        { user_id: process.env.LIVE_OTHER_ID, role: "member" },
+        pat,
+        201,
+      );
+    }
+    const d = await apiCall(
+      "POST",
+      "/api/docs",
+      { title: "Visibility", content: "body", project_id: project.id },
+      pat,
+      201,
+    );
+    const reader = await connect(d.id, other),
+      owner = await connect(d.id);
+    let reason = "";
+    reader.on("close", ({ event }: onCloseParameters) => {
+      reason = event.reason;
+    });
+    const projectPath = "/api/projects/" + project.id;
+    if (change === "private") {
+      await apiCall("PATCH", projectPath, { visibility: "private" });
+    } else if (change === "archive" || change === "delete") {
+      if (change === "archive")
+        await apiCall("PATCH", "/api/docs/" + d.id, {
+          expected_revision: 1,
+          archived: true,
+        });
+      else await apiCall("DELETE", "/api/docs/" + d.id);
+    } else {
+      if (change === "replace lead") {
+        await apiCall("PATCH", projectPath, { lead: null });
+        // Private-project leads are also explicit members. Clearing the lead
+        // alone preserves access until this independent membership is removed.
+        expect((await ticket(d.id, other)).enabled).toBe(true);
+      }
+      await apiCall(
+        "DELETE",
+        projectPath + "/members/" + process.env.LIVE_OTHER_ID,
+        undefined,
+        pat,
+        204,
+      );
+    }
+    await eventually(() => reason === "rejected");
+    if (change !== "archive" && change !== "delete") {
+      text(owner, 0).insert(0, "owner ");
+      await eventually(() => owner.unsyncedChanges === 0);
+      const stored = await apiCall("GET", "/api/docs/" + d.id);
+      expect(stored.content).toBe("owner body");
+      expect(stored.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+      expect(markdown(reader.document)).toBe("body");
+    }
+  });
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),

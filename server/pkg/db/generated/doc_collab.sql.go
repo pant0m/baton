@@ -27,7 +27,7 @@ func (q *Queries) DeleteDocCollab(ctx context.Context, arg DeleteDocCollabParams
 }
 
 const docCollabHead = `-- name: DocCollabHead :one
-SELECT d.project_id, d.revision, octet_length(d.content)::integer AS content_bytes,
+SELECT d.project_id, (d.archived_at IS NOT NULL)::boolean AS archived, d.revision, octet_length(d.content)::integer AS content_bytes,
        COALESCE(CASE WHEN s.state IS NULL AND s.revision > 0 THEN NULL ELSE s.epoch END,
                 '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS epoch
 FROM docs d
@@ -42,6 +42,7 @@ type DocCollabHeadParams struct {
 
 type DocCollabHeadRow struct {
 	ProjectID    pgtype.UUID `json:"project_id"`
+	Archived     bool        `json:"archived"`
 	Revision     int32       `json:"revision"`
 	ContentBytes int32       `json:"content_bytes"`
 	Epoch        uuid.UUID   `json:"epoch"`
@@ -52,6 +53,7 @@ func (q *Queries) DocCollabHead(ctx context.Context, arg DocCollabHeadParams) (D
 	var i DocCollabHeadRow
 	err := row.Scan(
 		&i.ProjectID,
+		&i.Archived,
 		&i.Revision,
 		&i.ContentBytes,
 		&i.Epoch,

@@ -254,6 +254,9 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
 	actorUserID, role := actorUserAndRole(r.Context(), member)
+	if in.Visibility != nil || in.SetLead {
+		defer h.drainLive(r.Context(), workspace.ID)()
+	}
 	project, err := h.projects.Update(r.Context(), workspace.ID, id, actorUserID, role, in)
 	if err != nil {
 		h.writeProjectError(w, "update project", err)
@@ -516,12 +519,10 @@ func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	defer h.drainLive(r.Context(), workspace.ID)()
 	if err := h.projects.RemoveMember(r.Context(), workspace.ID, id, userID, member.UserID, member.Role); err != nil {
 		h.writeProjectError(w, "remove project member", err)
 		return
-	}
-	if e := h.collabControl(r.Context(), "recheck", workspace.ID, userID, uuid.Nil, service.Actor{}); e != nil {
-		h.deps.Logger.Warn("recheck live membership", "error", e)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

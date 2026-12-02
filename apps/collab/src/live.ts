@@ -132,8 +132,9 @@ export class Live {
     return this.ticket.doc;
   }
   useViewer(id: string) {
-    this.ticket = { ...this.ticket, id };
+    this.viewer = id;
   }
+  private viewer: string;
   private readonly fragment;
   private readonly path;
   private obsoletePaths: string[] = [];
@@ -141,7 +142,8 @@ export class Live {
   async retire() {
     this.retired = true;
     await this.sequence;
-    if (existsSync(this.path)) pending.set(this.workspace + "/" + this.id, {ticket: this.ticket});
+    if (existsSync(this.path))
+      pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
   }
   private revision: number;
   private base: string;
@@ -157,6 +159,7 @@ export class Live {
     private ticket: Ticket,
     snapshot: Snapshot,
   ) {
+    this.viewer = ticket.id;
     this.fragment = doc.getXmlFragment("body");
     this.path = join(
       directory,
@@ -213,7 +216,8 @@ export class Live {
         const index = newBlocks.indexOf(oldBlocks[Number(key)]!);
         const order = log.order?.[Number(key)] ?? 0;
         this.version = Math.max(this.version, order);
-        if (index >= 0) this.writers.set(this.fragment.get(index), { actor, order });
+        if (index >= 0)
+          this.writers.set(this.fragment.get(index), { actor, order });
       }
       this.obsoletePaths.push(oldPath);
       this.needsSnapshot = true;
@@ -223,7 +227,10 @@ export class Live {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
       const t: Ticket = tr.origin.connection.context.ticket;
-      const change = { actor: { id: t.id, type: t.type }, order: ++this.version };
+      const change = {
+        actor: { id: t.id, type: t.type },
+        order: ++this.version,
+      };
       this.ticket = t;
       this.contributors.delete(t.id);
       this.contributors.set(t.id, change);
@@ -252,7 +259,7 @@ export class Live {
 
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
-      Y.applyUpdate(this.doc, update, {source: "connection", connection});
+      Y.applyUpdate(this.doc, update, { source: "connection", connection });
     } finally {
       candidate.destroy();
     }
@@ -280,13 +287,17 @@ export class Live {
     const order: Record<number, number> = {};
     this.fragment.toArray().forEach((node, i) => {
       const change = this.writers.get(node);
-      if (change) { writers[i] = change.actor; order[i] = change.order; }
+      if (change) {
+        writers[i] = change.actor;
+        order[i] = change.order;
+      }
     });
     return {
       base: this.base,
       revision: this.revision,
       ticket: this.ticket,
-      writers, order,
+      writers,
+      order,
       contributors: [...this.contributors.values()].map((c) => c.actor),
       state: Buffer.from(Y.encodeStateAsUpdate(this.doc)).toString("base64"),
     };
@@ -302,12 +313,12 @@ export class Live {
   }
   private async reconcile() {
     const head: { epoch: string; revision: number } = await (
-      await internal(this.ticket, "check")
+      await internal({ ...this.ticket, id: this.viewer }, "check")
     ).json();
     if (head.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
     if (head.revision === this.revision) return;
     const snapshot: Snapshot = await (
-      await internal(this.ticket, "load")
+      await internal({ ...this.ticket, id: this.viewer }, "load")
     ).json();
     if (snapshot.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
     if (snapshot.revision === this.revision) return;
@@ -339,10 +350,15 @@ export class Live {
         writers = new Map(this.writers);
       const image = this.image();
       const ranges = writerRanges(this.doc);
-      const storedWriters = Object.entries(image.writers).map(([key, actor]) => ({
-        ...ranges[Number(key)]!, actor, order: image.order?.[Number(key)] ?? 0,
-      }));
-      const response = await internal(this.ticket, "save", {
+      const storedWriters = Object.entries(image.writers).map(
+        ([key, actor]) => ({
+          ...ranges[Number(key)]!,
+          actor,
+          order: image.order?.[Number(key)] ?? 0,
+        }),
+      );
+      const writer = image.contributors.at(-1)?.id ?? this.viewer;
+      const response = await internal({ ...this.ticket, id: writer }, "save", {
         epoch: this.ticket.epoch,
         revision: this.revision,
         content,

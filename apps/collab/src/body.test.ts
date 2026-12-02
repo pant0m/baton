@@ -20,7 +20,11 @@ test("empty editor paragraphs do not shift stored block writers", () => {
   patch(doc, "first\n\nsecond");
   doc.getXmlFragment("body").insert(1, [new Y.XmlElement("paragraph")]);
   const bytes = Buffer.from(markdown(doc));
-  expect(writerRanges(doc).map(({start, end}) => bytes.subarray(start, end).toString())).toEqual(["first", "", "second"]);
+  expect(
+    writerRanges(doc).map(({ start, end }) =>
+      bytes.subarray(start, end).toString(),
+    ),
+  ).toEqual(["first", "", "second"]);
 });
 
 test("an interior block keeps its CRDT identity across two disjoint insertions", () => {

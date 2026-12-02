@@ -49,13 +49,16 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "move\n\nnew", State: []byte{1}, Contributors: []service.Actor{writer}, Writers: []service.WriterRange{{Start: 0, End: 9, Actor: writer}}}
-	d, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
+	if _, err := docs.SaveLive(ctx, f.ws, d.ID, owner, in); !errors.As(err, new(service.ErrValidation)) {
+		t.Fatalf("save admitted under a reader instead of its writer: %v", err)
+	}
+	d, err = docs.SaveLive(service.WithMemberActor(ctx, writer.ID), f.ws, d.ID, writer, in)
 	if err != nil || d.BlockAuthors[0].Actor != owner || d.BlockAuthors[1].Actor != writer {
 		t.Fatalf("moved and changed block authors: %v, %v", d.BlockAuthors, err)
 	}
 	in.Revision = 2
 	in.Content = "move\n\nnewer"
-	_, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
+	_, err = docs.SaveLive(service.WithMemberActor(ctx, writer.ID), f.ws, d.ID, writer, in)
 	if err != nil {
 		t.Fatal(err)
 	}

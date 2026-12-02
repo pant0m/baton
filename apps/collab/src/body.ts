@@ -105,7 +105,10 @@ export function recover(base: string, direct: string, live: string) {
 // Adjacent-node encoding includes exactly the separator emitted by the editor.
 // Switching adjacent list markers preserves their UTF-8 byte width.
 export function writerRanges(doc: Y.Doc) {
-  const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment("body"), schema);
+  const root = yXmlFragmentToProseMirrorRootNode(
+    doc.getXmlFragment("body"),
+    schema,
+  );
   let offset = 0;
   return root.content.content.map((node, i) => {
     const raw = encodeBlock(node);
@@ -113,7 +116,8 @@ export function writerRanges(doc: Y.Doc) {
     const next = root.maybeChild(i + 1);
     if (next) {
       const pair = schema.node("doc", null, [node, next]);
-      offset += Buffer.byteLength(encode(pair)) - Buffer.byteLength(encodeBlock(next));
+      offset +=
+        Buffer.byteLength(encode(pair)) - Buffer.byteLength(encodeBlock(next));
     }
     return { start, end: start + Buffer.byteLength(raw.trimEnd()) };
   });

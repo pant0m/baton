@@ -151,12 +151,10 @@ func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	defer h.drainLive(r.Context(), ws.ID)()
 	if err := h.workspaces.RemoveMember(r.Context(), ws.ID, member.UserID, id); err != nil {
 		h.writeMemberChangeError(w, err)
 		return
-	}
-	if e := h.collabControl(r.Context(), "recheck", ws.ID, id, uuid.Nil, service.Actor{}); e != nil {
-		h.deps.Logger.Warn("recheck live membership", "error", e)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
