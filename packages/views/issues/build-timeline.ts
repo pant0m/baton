@@ -47,7 +47,7 @@ function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity)
   if (previous?.kind === "activity") {
     const first = previous.activity;
     if (!(first.action === "status_changed" && first.details.reason === "run_failed") &&
-      first.action !== "issue_summoned" &&
+      first.action !== "issue_summoned" && first.action !== "sources_pending" &&
       first.action === activity.action && first.actor.id === activity.actor.id && first.actor.type === activity.actor.type &&
       (first.action !== "unknown" || (activity.action === "unknown" && first.raw.action === activity.raw.action)) &&
       withinFoldWindow(first.createdAt, activity.createdAt)) {

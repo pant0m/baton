@@ -391,3 +391,19 @@ func TestDeleteIssueCancelsRunsBetweenAttachmentsAndPins(t *testing.T) {
 		t.Fatalf("deleted issue token = %v", err)
 	}
 }
+func TestFinishOutstandingSourcesRecordedOnce(t *testing.T) {
+	f := newRunFixture(t)
+	issue := f.createRunIssue(t, "todo")
+	run := f.mustClaim(t, f.seedRun(t, issue.ID))
+	req := f.finishRequest("completed", "")
+	req.UnmergedSources = []string{"BAT-8", "BAT-9"}
+	for range 2 {
+		if _, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, run.Run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var matches int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM issue_activities WHERE workspace_id=$1 AND issue_id=$2 AND action='sources_pending' AND details->>'run_id'=$3 AND details->'identifiers'='["BAT-8","BAT-9"]'::jsonb`, f.ws, issue.ID, run.Run.ID.String()).Scan(&matches); err != nil || matches != 1 {
+		t.Fatalf("activities: %d, %v", matches, err)
+	}
+}

@@ -138,6 +138,12 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 	if !utf8.ValidString(req.FinalText) || len(req.FinalText) > 256*1024 {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "final_text", Message: "expected at most 256 KiB of UTF-8 text"}
 	}
+	for _, id := range req.UnmergedSources {
+		prefix, _, _ := strings.Cut(id, "-")
+		if _, ok := parseIssueIdentifier(prefix, id); !ok || !ValidIssuePrefix(prefix) {
+			return protocol.FinishRunResponse{}, ErrValidation{Field: "unmerged_sources", Message: "expected issue identifiers"}
+		}
+	}
 	req.BranchName = strings.TrimSpace(req.BranchName)
 	if !validRunGitRef(req.BranchName, 256) {
 		return protocol.FinishRunResponse{}, ErrValidation{Field: "branch_name", Message: "branch name must be valid UTF-8 of at most 256 bytes without control characters"}
@@ -257,6 +263,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	actor := Actor{Type: ActorAgent, ID: initial.AgentID}
 	out := protocol.FinishRunResponse{RunID: runID}
+	var recordedPendingSources bool
 	var initialFallbackRoutes []FallbackRoute
 	if !initial.ChatID.Valid && req.Outcome == "failed" && int(initial.RouteIndex) < maxFallbackRoutes {
 		if a, aErr := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: initial.AgentID}); aErr == nil {
@@ -367,6 +374,17 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if err := checkRunIdentity(row, req.RuntimeID, req.Generation); err != nil {
 				return err
 			}
+		}
+		if len(req.UnmergedSources) > 0 && row.IssueID.Valid && (activeRun(row.Status) || row.Status == "cancelled") {
+			details, err := json.Marshal(map[string]any{"run_id": row.ID, "identifiers": req.UnmergedSources, "count": len(req.UnmergedSources)})
+			if err != nil {
+				return err
+			}
+			n, err := q.RecordRunPendingSources(ctx, db.RecordRunPendingSourcesParams{WorkspaceID: wsID, IssueID: row.IssueID.Bytes, ActorID: row.AgentID, Details: details, CreatedAt: s.now()})
+			if err != nil {
+				return fmt.Errorf("record pending sources: %w", err)
+			}
+			recordedPendingSources = n > 0
 		}
 		out.Status = row.Status
 		if terminalRun(row.Status) {
@@ -704,6 +722,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	})
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
+	}
+	if recordedPendingSources && moved == nil {
+		s.publish(wsID, actor, EventActivityCreated, uuid.UUID(initial.IssueID.Bytes))
 	}
 	if finished.ID != uuid.Nil {
 		s.publishRun(actor, finished, audience)

@@ -1315,18 +1315,19 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		d.log(errors.New(result.FailureMessage))
 	}
 	in := protocol.FinishRunRequest{
-		RuntimeID:      d.runtime.ID,
-		Generation:     d.runtime.Generation,
-		Outcome:        result.Outcome,
-		FailureKind:    result.FailureKind,
-		FailureCode:    result.FailureCode,
-		FailureMessage: result.FailureMessage,
-		SessionID:      result.SessionID,
-		FinalText:      result.FinalText,
-		BranchName:     result.BranchName,
-		LeftoverRef:    result.LeftoverRef,
-		PRURL:          result.PRURL,
-		Verification:   result.Verification,
+		RuntimeID:       d.runtime.ID,
+		Generation:      d.runtime.Generation,
+		Outcome:         result.Outcome,
+		FailureKind:     result.FailureKind,
+		FailureCode:     result.FailureCode,
+		FailureMessage:  result.FailureMessage,
+		SessionID:       result.SessionID,
+		FinalText:       result.FinalText,
+		BranchName:      result.BranchName,
+		LeftoverRef:     result.LeftoverRef,
+		UnmergedSources: result.UnmergedSources,
+		PRURL:           result.PRURL,
+		Verification:    result.Verification,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	d.log(retryDelivery(finishCtx, func() error {
@@ -1409,6 +1410,7 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 }
 
 type runExecutionOutcome struct {
+	UnmergedSources []string
 	agent.Result
 	FailureCode  string
 	BranchName   string
@@ -1870,6 +1872,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		wtOut, wtErr := work.localWorktree.finalize(withDirectoryWait(finCtx, runID, nil))
 		out.BranchName = wtOut.Branch
 		out.LeftoverRef = wtOut.LeftoverRef
+		out.UnmergedSources = wtOut.UnmergedSources
 		if wtErr != nil {
 			d.log(wtErr)
 			if out.Outcome == "completed" {

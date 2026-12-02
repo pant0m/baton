@@ -410,18 +410,19 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
-	RuntimeID      uuid.UUID                 `json:"runtime_id"`
-	Generation     int64                     `json:"generation"`
-	Outcome        string                    `json:"outcome"`                // completed, failed, or cancelled
-	FailureKind    string                    `json:"failure_kind,omitempty"` // transient or permanent
-	FailureCode    string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
-	FailureMessage string                    `json:"failure_message,omitempty"`
-	SessionID      string                    `json:"session_id,omitempty"`
-	FinalText      string                    `json:"final_text,omitempty"`
-	BranchName     string                    `json:"branch_name,omitempty"`
-	LeftoverRef    string                    `json:"leftover_ref,omitempty"`
-	PRURL          string                    `json:"pr_url,omitempty"`
-	Verification   []VerificationCheckResult `json:"verification,omitempty"`
+	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
+	RuntimeID       uuid.UUID                 `json:"runtime_id"`
+	Generation      int64                     `json:"generation"`
+	Outcome         string                    `json:"outcome"`                // completed, failed, or cancelled
+	FailureKind     string                    `json:"failure_kind,omitempty"` // transient or permanent
+	FailureCode     string                    `json:"failure_code,omitempty"` // optional safe machine-readable code
+	FailureMessage  string                    `json:"failure_message,omitempty"`
+	SessionID       string                    `json:"session_id,omitempty"`
+	FinalText       string                    `json:"final_text,omitempty"`
+	BranchName      string                    `json:"branch_name,omitempty"`
+	LeftoverRef     string                    `json:"leftover_ref,omitempty"`
+	PRURL           string                    `json:"pr_url,omitempty"`
+	Verification    []VerificationCheckResult `json:"verification,omitempty"`
 }
 
 type FinishRunResponse struct {

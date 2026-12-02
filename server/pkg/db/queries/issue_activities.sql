@@ -14,3 +14,10 @@ LIMIT @page_size;
 
 -- name: DeleteIssueActivities :exec
 DELETE FROM issue_activities WHERE workspace_id = @workspace_id AND issue_id = @issue_id;
+-- name: RecordRunPendingSources :execrows
+INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+SELECT @workspace_id, @issue_id, 'agent', @actor_id, 'sources_pending', @details::jsonb, @created_at
+WHERE NOT EXISTS (
+    SELECT 1 FROM issue_activities WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+    AND action = 'sources_pending' AND details->>'run_id' = (@details::jsonb)->>'run_id'
+);

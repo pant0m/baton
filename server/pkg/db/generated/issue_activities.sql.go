@@ -98,3 +98,34 @@ func (q *Queries) ListIssueActivities(ctx context.Context, arg ListIssueActiviti
 	}
 	return items, nil
 }
+
+const recordRunPendingSources = `-- name: RecordRunPendingSources :execrows
+INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
+SELECT $1, $2, 'agent', $3, 'sources_pending', $4::jsonb, $5
+WHERE NOT EXISTS (
+    SELECT 1 FROM issue_activities WHERE workspace_id = $1 AND issue_id = $2
+    AND action = 'sources_pending' AND details->>'run_id' = ($4::jsonb)->>'run_id'
+)
+`
+
+type RecordRunPendingSourcesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	ActorID     uuid.UUID `json:"actor_id"`
+	Details     []byte    `json:"details"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (q *Queries) RecordRunPendingSources(ctx context.Context, arg RecordRunPendingSourcesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordRunPendingSources,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ActorID,
+		arg.Details,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
