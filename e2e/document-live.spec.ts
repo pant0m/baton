@@ -60,6 +60,26 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
     await expect(
       page.locator('[data-author-avatar="' + member.id + '"]'),
     ).toBeVisible();
+    for (const p of [page, peer]) {
+      await expect(body(p).locator(":scope > p").nth(0)).toHaveAttribute(
+        "data-author-id",
+        me.id,
+      );
+      await expect(body(p).locator(":scope > p").nth(1)).toHaveAttribute(
+        "data-author-id",
+        member.id,
+      );
+      await expect(
+        p.locator('[data-author-avatar="' + me.id + '"]'),
+      ).toBeVisible();
+      await expect(
+        p.locator('[data-author-avatar="' + member.id + '"]'),
+      ).toBeVisible();
+    }
+    await body(page).locator(":scope > p").first().click();
+    await expect(body(peer).locator(".ProseMirror-yjs-cursor")).toContainText(
+      me.name,
+    );
     await append(page, 1, "-local");
     await append(peer, 1, "-peer");
     await expect(body(page)).toContainText("-local-peer");
@@ -282,7 +302,7 @@ test("a renewed epoch retains a disconnected draft", async ({
     await expect
       .poll(async () => (await d.read()).content, { timeout: 15000 })
       .toBe("First initial-unacknowledged after\n\nSecond");
-    await expect(live(page)).toBeVisible({timeout: 15000});
+    await expect(live(page)).toBeVisible({ timeout: 15000 });
     expect(connections).toBeGreaterThan(1);
     await expect(body(peer)).toContainText(" after");
   } finally {
@@ -484,13 +504,37 @@ test("discussion anchors, block and mention menus and image paste reach a second
   browser,
   baseURL,
 }) => {
-  const d = await documentFixture(page, "First **bold** text\n\nLast");
+  const d = await documentFixture(
+    page,
+    [
+      "# One",
+      "# Two",
+      "# Three",
+      "```mermaid\ngraph TD\nA-->B\n```",
+      "```html\n<html><body><p>Preview</p></body></html>\n```",
+      "First **bold** text",
+      "Last",
+    ].join("\n\n"),
+  );
   const context = await browser.newContext({ baseURL });
   try {
     const peer = await context.newPage();
     await joinAsMember(peer, d.ws);
     await Promise.all([page.goto(d.route), peer.goto(d.route)]);
     for (const p of [page, peer]) await expect(live(p)).toBeVisible();
+    await peer.setViewportSize({ width: 1440, height: 950 });
+    await expect(
+      body(peer).locator('[data-rich-media="mermaid"] svg[role="img"]'),
+    ).toBeVisible();
+    await expect(
+      body(peer).locator('iframe[sandbox="allow-scripts"]'),
+    ).toBeVisible();
+    await peer.getByRole("button", { name: "H1 Three" }).click();
+    await peer.getByRole("button", { name: t("docMore") }).click();
+    await expect(
+      peer.getByRole("button", { name: t("docTabHistory") }),
+    ).toBeVisible();
+    await peer.keyboard.press("Escape");
     await body(page).getByText("bold", { exact: true }).dblclick();
     await page.getByRole("button", { name: t("docSelectionComment") }).click();
     const dialog = page.getByRole("dialog");
@@ -510,26 +554,37 @@ test("discussion anchors, block and mention menus and image paste reach a second
     await page.keyboard.insertText("@Notes");
     await page.getByRole("option").filter({ hasText: "Notes" }).first().click();
     await expect(body(peer).locator('[data-mention-kind="doc"]')).toBeVisible();
-    await body(page).evaluate((el) => {
-      const bytes = Uint8Array.from(
-        atob(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII=",
-        ),
-        (c) => c.charCodeAt(0),
-      );
-      const data = new DataTransfer();
-      data.items.add(new File([bytes], "pixel.png", { type: "image/png" }));
-      el.dispatchEvent(
-        new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: data,
-        }),
-      );
-    });
-    await expect(
-      body(peer).locator('img[src*="/api/attachments/"]'),
-    ).toBeVisible();
+    for (const [index, action] of ["paste", "drop"].entries()) {
+      await body(page).evaluate((el, action) => {
+        const bytes = Uint8Array.from(
+          atob(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmX8AAAAASUVORK5CYII=",
+          ),
+          (c) => c.charCodeAt(0),
+        );
+        const data = new DataTransfer();
+        data.items.add(new File([bytes], "pixel.png", { type: "image/png" }));
+        const bounds = el.getBoundingClientRect();
+        el.dispatchEvent(
+          action === "drop"
+            ? new DragEvent("drop", {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer: data,
+                clientX: bounds.left + 16,
+                clientY: bounds.top + 8,
+              })
+            : new ClipboardEvent("paste", {
+                bubbles: true,
+                cancelable: true,
+                clipboardData: data,
+              }),
+        );
+      }, action);
+      await expect(
+        body(peer).locator('img[src*="/api/attachments/"]'),
+      ).toHaveCount(index + 1);
+    }
   } finally {
     await context.close();
   }
