@@ -1,3 +1,6 @@
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
+
 -- Index references in immutable snapshots so orphan cleanup preserves images
 -- needed by both the current document and a historical preview or restore.
 CREATE FUNCTION doc_attachment_ids(body text) RETURNS text[]

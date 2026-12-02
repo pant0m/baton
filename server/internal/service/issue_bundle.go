@@ -142,7 +142,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		}
 		normalizedSubtasks[i] = BundleSubtaskInput{
 			Title:            stTitle,
-			Description:      stDesc,
+			Description:      NeutralDocMentions(stDesc),
 			DependsOnIndices: st.DependsOnIndices,
 		}
 	}
@@ -199,7 +199,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		parentRow := db.Issue{
 			WorkspaceID:        wsID,
 			Title:              title,
-			Description:        desc,
+			Description:        NeutralDocMentions(desc),
 			AcceptanceCriteria: ac,
 			StatusKey:          "todo",
 			Priority:           priority,

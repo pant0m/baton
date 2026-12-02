@@ -68,3 +68,9 @@ The full `make check` passed on implementation commit `97e8b88` with PostgreSQL 
 Two checks used temporary copies of the parent commit. Its daemon decoded a discussion claim produced by the new server and delivered the command and upgrade instructions in its prompt. Its migrator created a schema-057 database containing historical member and agent revisions and a deliverable reference. Upgrading the database through migration 061 reconstructed the authors and permanent pin. A second upgrade preserved the results.
 
 The first gate exposed an unused SQL query, the old MCP tool count and two obsolete document visibility assertions. A later gate found a full-string assertion for the previous daemon permissions prompt. All four behaviors were corrected or updated and passed the final gate. A separate daemon package run timed out once in `TestDaemonRunLifecycle/usage_rejected`. This test passed three subsequent targeted repetitions and the full gate.
+
+### 生产升级与回退
+
+升级前备份数据库并验证备份可恢复。暂停旧服务、执行端及协同服务的写入，执行 migrate，成功后再启动新版。058 以短事务添加列。059 在单独事务内回填讨论关系并建索引，回填期间不再持有添加 chats 列的排他锁。059 与 062 的普通索引允许查询、阻塞对应表的写入。062 的 GIN 构建读取全部历史正文。迁移器每个文件和版本记录共用一个事务，不支持 CREATE INDEX CONCURRENTLY。060 添加交付版本固定标记，061 在独立事务中回填。058–063 的升级和回退脚本设锁等待上限 3 秒、单条语句上限 30 秒。超时后该文件回滚，已提交版本保留。维持写入暂停，查明阻塞或数据量原因后重试。生产规模超过此窗口时需单独安排维护。
+
+回退 059 会删除讨论承载对话及对应的消息、运行、令牌、输入、事件、用量和会话等记录，保留普通聊天和文档评论。评论已经扁平化到根讨论，无法重建原嵌套关系。恢复完整升级前状态需要还原备份。回退应在写入暂停期间执行。

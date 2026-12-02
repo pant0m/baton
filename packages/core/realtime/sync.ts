@@ -93,6 +93,15 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     include(workPrefixes.squadActiveGraph(wsId), false);
     include(workPrefixes.activities(wsId), false);
   };
+  const includeDocAccess = () => {
+    include(workPrefixes.docs(wsId), false);
+    include(workPrefixes.doc(wsId), false);
+    include(workPrefixes.docComments(wsId), false);
+    include(workPrefixes.docRevisions(wsId), false);
+    include(workPrefixes.issueReviews(wsId), false);
+    include(workPrefixes.issueDeliverables(wsId), false);
+    include(workPrefixes.inbox(wsId), false);
+  };
   const includeProjects = () => {
     include(workKeys.projects(wsId));
     include(workPrefixes.project(wsId), false);
@@ -189,14 +198,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "project:created":
       case "project:updated": {
-        if (type === "project:updated") {
-          include(workPrefixes.issueReviews(wsId), false);
-          include(workPrefixes.docs(wsId), false);
-          include(workPrefixes.doc(wsId), false);
-          include(workPrefixes.docComments(wsId), false);
-          include(workPrefixes.docRevisions(wsId), false);
-          include(workPrefixes.inbox(wsId), false);
-        }
+        if (type === "project:updated") includeDocAccess();
         const parsed = ProjectSchema.safeParse(payload);
         if (parsed.success) {
           include(workKeys.project(wsId, parsed.data.id));
@@ -211,7 +213,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "project:deleted": {
-        include(workPrefixes.issueReviews(wsId), false);
+        includeDocAccess();
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
           const detail = workKeys.project(wsId, parsed.data.id);
@@ -487,6 +489,9 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         }
         break;
       }
+      case "doc:access_changed":
+        includeDocAccess();
+        break;
       case "doc:changed": {
         include(workPrefixes.docs(wsId), false);
         const parsed = deleteSchema.safeParse(payload);

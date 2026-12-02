@@ -69,9 +69,10 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventIssuePRChanged:          {value: id},
 		service.EventRuntimeProfileChanged:   {value: id},
 		service.EventIssueEnvironmentChanged: {value: id},
-		service.EventDocChanged:              {value: id},
-		service.EventDocDeleted:              {value: id},
-		service.EventDocCommentChanged:       {value: service.DocCommentChanged{ID: id, DocID: id}},
+		service.EventDocAccessChanged:        {anyValue: true},
+		service.EventDocChanged:              {value: id, private: true},
+		service.EventDocDeleted:              {value: id, private: true},
+		service.EventDocCommentChanged:       {value: service.DocCommentChanged{ID: id, DocID: id}, private: true},
 		service.EventIssueDeliverableChanged: {value: service.IssueDeliverableChanged{ID: id, IssueID: id}},
 		service.EventPeerAskChanged:          {value: service.PeerAskChanged{ID: id, IssueID: id}},
 		service.EventCommentReactionChanged:  {value: service.CommentReactionChanged{IssueID: id, CommentID: id}},
@@ -227,6 +228,7 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 	slices.Sort(privateTypes)
 	want := []string{
 		service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged,
+		service.EventDocChanged, service.EventDocDeleted, service.EventDocCommentChanged,
 		service.EventRunChanged, service.EventRunEventCreated, service.EventRunInputChanged,
 		service.EventWakeupChanged,
 	}
@@ -239,5 +241,14 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 func TestRealtimePayloadRejectsUnknownEvent(t *testing.T) {
 	if payload, err := realtimePayload(service.Event{Type: "nope:changed", Value: uuid.New()}); err == nil || payload != nil {
 		t.Fatalf("unknown event encoded: %v, %v", payload, err)
+	}
+}
+
+func TestDocumentEventsRequireReader(t *testing.T) {
+	id := uuid.New()
+	for _, e := range []service.Event{{Type: service.EventDocChanged, Value: id}, {Type: service.EventDocCommentChanged, Value: service.DocCommentChanged{DocID: id, ID: id}}} {
+		if _, err := realtimePayload(e); err == nil {
+			t.Errorf("%s encodes without a reader", e.Type)
+		}
 	}
 }

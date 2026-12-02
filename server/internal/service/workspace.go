@@ -66,6 +66,7 @@ type WorkspaceService struct {
 	statuses              *StatusService
 	githubOAuthConfigured bool
 	jwtSecret             []byte
+	Runs                  *RunService
 	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
 }
 

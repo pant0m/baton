@@ -238,3 +238,27 @@ func TestDocumentBodyMentionsCreateNoInboxItemOrRun(t *testing.T) {
 		t.Fatal(runs, err)
 	}
 }
+
+func TestDiscussionCodeExampleHasNoRecipients(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
+	doc, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := createWorkspaceUser(t, f.q, "example@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, service.RoleMember)
+	body := fmt.Sprintf("`@Runner [Member](mention://member/%s)`", member)
+	c, err := docs.CreateComment(ctx, f.ws, doc.ID, f.actor, service.CreateDocCommentInput{Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RunID != nil {
+		t.Error("inline code queued a run")
+	}
+	items, err := service.NewInboxService(f.pool, f.q, statusClock).List(ctx, f.ws, member, "inbox", 20)
+	if err != nil || len(items.Items) != 0 {
+		t.Fatal(items, err)
+	}
+}

@@ -892,7 +892,7 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 			Filename:        filename,
 			ContentType:     "text/markdown; charset=utf-8",
 			CreatedAt:       ver.CreatedAt,
-			MarkdownContent: []byte(revRow.Content),
+			MarkdownContent: []byte(NeutralDocMentions(revRow.Content)),
 		}, nil
 
 	case ver.ExternalUrl != "":

@@ -538,7 +538,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 				syncedIssueSeq = row.ContextSeq
 				syncedStatusKey = issue.StatusKey
-				syncedDescSHA = issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, reviewFeedback)
+				syncedDescSHA = issueSpecSHA256(NeutralDocMentions(issue.Description), issue.AcceptanceCriteria, reviewFeedback)
 			} else if req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
 					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,

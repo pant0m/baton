@@ -96,6 +96,7 @@ func (s *ChatService) SynthesizeDraft(ctx context.Context, ws, userID, chatID uu
 					return fmt.Errorf("read chat message for synthesis: %w", err)
 				}
 				if strings.TrimSpace(msg.Body) != "" {
+					msg.Body = NeutralDocMentions(msg.Body)
 					selected = append(selected, msg)
 				}
 			}

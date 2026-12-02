@@ -86,15 +86,16 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	}
 	var triggerUserID uuid.UUID
 	var triggerUserRole string
-	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
+	if run.TriggeredByType == ActorMember {
 		triggerUserID = run.TriggeredByID
 		member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: row.WorkspaceID, UserID: run.TriggeredByID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RunPrincipal{}, ErrInvalidRunToken
+		}
+		if err != nil {
 			return RunPrincipal{}, fmt.Errorf("verify run token trigger member: %w", err)
 		}
-		if err == nil {
-			triggerUserRole = member.Role
-		}
+		triggerUserRole = member.Role
 	}
 	var squadID uuid.UUID
 	var isSquadLeader bool

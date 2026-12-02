@@ -188,7 +188,7 @@ WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision
 SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id;
 
 -- name: PruneDocIntermediateRevisions :exec
-DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_revision > 0
+DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_revision > 0 AND r.revision > r.group_revision
  AND (sqlc.narg(doc_id)::uuid IS NULL OR r.doc_id = sqlc.narg(doc_id)::uuid)
  AND NOT r.deliverable_pinned AND r.created_at < @cutoff AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
@@ -237,3 +237,6 @@ AND (dr.user_id=ANY(@mentions::uuid[]) OR (d.created_by_type='member' AND dr.use
  OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
  AND coalesce(earlier.parent_id,earlier.id) = @root_id::uuid AND earlier.author_type='member' AND earlier.author_id=dr.user_id))
 RETURNING *;
+
+-- name: ConnectedDocReaders :many
+SELECT user_id FROM doc_readers WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND user_id = ANY(@user_ids::uuid[]);
