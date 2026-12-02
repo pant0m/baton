@@ -104,6 +104,41 @@ func (q *Queries) CancelQueuedSquadRuns(ctx context.Context, arg CancelQueuedSqu
 	return items, nil
 }
 
+const checkChatClaimDelivery = `-- name: CheckChatClaimDelivery :one
+SELECT (r.status = 'claimed' AND r.runtime_id = $1 AND r.generation = $2
+    AND r.claimed_at = $3 AND rt.generation = r.generation)::boolean AS same_attempt,
+    (r.triggered_by_type <> 'member' OR EXISTS (SELECT 1 FROM members m
+        WHERE m.workspace_id = r.workspace_id AND m.user_id = r.triggered_by_id))::boolean AS member_present
+FROM runs r JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+WHERE r.workspace_id = $4 AND r.id = $5
+`
+
+type CheckChatClaimDeliveryParams struct {
+	RuntimeID   pgtype.UUID        `json:"runtime_id"`
+	Generation  int64              `json:"generation"`
+	ClaimedAt   pgtype.Timestamptz `json:"claimed_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
+}
+
+type CheckChatClaimDeliveryRow struct {
+	SameAttempt   bool `json:"same_attempt"`
+	MemberPresent bool `json:"member_present"`
+}
+
+func (q *Queries) CheckChatClaimDelivery(ctx context.Context, arg CheckChatClaimDeliveryParams) (CheckChatClaimDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, checkChatClaimDelivery,
+		arg.RuntimeID,
+		arg.Generation,
+		arg.ClaimedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	var i CheckChatClaimDeliveryRow
+	err := row.Scan(&i.SameAttempt, &i.MemberPresent)
+	return i, err
+}
+
 const checkRunTokenForWrite = `-- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
     SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2

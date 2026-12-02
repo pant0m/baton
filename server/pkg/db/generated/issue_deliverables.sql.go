@@ -41,6 +41,22 @@ func (q *Queries) AcceptIssueDeliverablesForIssue(ctx context.Context, arg Accep
 	return err
 }
 
+const attachmentHasSavedReference = `-- name: AttachmentHasSavedReference :one
+SELECT attachment_has_saved_reference($1::uuid,$2::uuid)::boolean
+`
+
+type AttachmentHasSavedReferenceParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	AttachmentID uuid.UUID `json:"attachment_id"`
+}
+
+func (q *Queries) AttachmentHasSavedReference(ctx context.Context, arg AttachmentHasSavedReferenceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, attachmentHasSavedReference, arg.WorkspaceID, arg.AttachmentID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createIssueDeliverable = `-- name: CreateIssueDeliverable :one
 INSERT INTO issue_deliverables (
     workspace_id, issue_id, slot_key, title, kind, current_version,
@@ -446,30 +462,10 @@ func (q *Queries) GetIssueDeliverableVersion(ctx context.Context, arg GetIssueDe
 	return i, err
 }
 
-const isAttachmentReferencedByDeliverable = `-- name: IsAttachmentReferencedByDeliverable :one
-SELECT EXISTS (
-    SELECT 1 FROM issue_deliverable_versions v
-    WHERE v.workspace_id = $1 AND v.attachment_id = $2::uuid
-)
-`
-
-type IsAttachmentReferencedByDeliverableParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	AttachmentID uuid.UUID `json:"attachment_id"`
-}
-
-func (q *Queries) IsAttachmentReferencedByDeliverable(ctx context.Context, arg IsAttachmentReferencedByDeliverableParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isAttachmentReferencedByDeliverable, arg.WorkspaceID, arg.AttachmentID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const listIssueDeliverableVersions = `-- name: ListIssueDeliverableVersions :many
 SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
 WHERE d.workspace_id = $1 AND deliverable_id = $2
-AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, $4::uuid))
 ORDER BY version DESC
 `
 
@@ -525,8 +521,7 @@ func (q *Queries) ListIssueDeliverableVersions(ctx context.Context, arg ListIssu
 const listIssueDeliverableVersionsByIssue = `-- name: ListIssueDeliverableVersionsByIssue :many
 SELECT d.id, d.workspace_id, d.deliverable_id, d.issue_id, d.version, d.attachment_id, d.doc_id, d.doc_revision, d.external_url, d.filename, d.content_type, d.size, d.change_note, d.author_type, d.author_id, d.created_at FROM issue_deliverable_versions d
 WHERE d.workspace_id = $1 AND issue_id = $2
-AND (NOT $3::boolean OR d.doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.doc_id IS NULL OR doc_readable_by(d.workspace_id, d.doc_id, $4::uuid))
 ORDER BY deliverable_id, version DESC
 `
 
@@ -582,8 +577,7 @@ func (q *Queries) ListIssueDeliverableVersionsByIssue(ctx context.Context, arg L
 const listIssueDeliverables = `-- name: ListIssueDeliverables :many
 SELECT d.id, d.workspace_id, d.issue_id, d.slot_key, d.title, d.kind, d.current_version, d.current_attachment_id, d.current_doc_id, d.current_doc_revision, d.current_url, d.current_filename, d.current_content_type, d.current_size, d.accepted_version, d.accepted_review_id, d.accepted_at, d.created_by_type, d.created_by_id, d.created_at, d.updated_at FROM issue_deliverables d
 WHERE d.workspace_id = $1 AND issue_id = $2
-AND (NOT $3::boolean OR d.current_doc_id IS NULL OR EXISTS (
-    SELECT 1 FROM doc_readers dr WHERE dr.workspace_id=d.workspace_id AND dr.doc_id=d.current_doc_id AND dr.user_id = $4::uuid))
+AND (NOT $3::boolean OR d.current_doc_id IS NULL OR doc_readable_by(d.workspace_id, d.current_doc_id, $4::uuid))
 ORDER BY created_at ASC, id ASC
 `
 

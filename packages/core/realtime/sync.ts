@@ -499,8 +499,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workKeys.doc(wsId, parsed.data.id), false);
           include(workKeys.docRevisions(wsId, parsed.data.id));
         } else {
-          include(workPrefixes.doc(wsId), false);
-          include(workPrefixes.docRevisions(wsId), false);
+          includeDocAccess();
         }
         break;
       }

@@ -199,7 +199,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 		t.Fatalf("anonymous health = %d", resp.StatusCode)
 	}
 	for method, paths := range map[string][]string{
-		"GET": {"/health", attachment, f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
+		"GET": {"/health", f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
 			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
@@ -631,5 +631,48 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 		"SELECT agent_id::text FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND trigger_kind = 'children_completed'",
 		f.ws, parentID).Scan(&wakeupAgentID); err != nil || wakeupAgentID != leaderID {
 		t.Fatalf("expected children_completed wakeup for leader %s, got %q (err=%v)", leaderID, wakeupAgentID, err)
+	}
+}
+
+func TestMemberlessRunDocumentFilesAndDeliverables(t *testing.T) {
+	f := newRunAuthFixture(t)
+	if _, err := f.server.Pool.Exec(t.Context(), "update runs set triggered_by_type='agent',triggered_by_id=agent_id where id=$1", f.bundle.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	private, _ := f.projectFixture.create(t, `{"name":"Private","visibility":"private"}`)
+	otherIssue, _ := f.create(t, fmt.Sprintf(`{"title":"Other private issue","project_id":%q}`, private[1:]))
+	for _, tc := range []struct {
+		project string
+		visible bool
+	}{{f.projectPath[len("/api/projects/"):], true}, {private[1:], false}} {
+		att := uploadAttachment(t, f.projectFixture, "image.txt", []byte("file"))
+		doc := collaborationFields(t, f.projectFixture, "POST", "/api/docs", fmt.Sprintf(`{"title":"Picture","project_id":%q,"content":"![x](/api/attachments/%s)"}`, tc.project, att), 201)
+		id := fieldID(t, doc["id"])
+		delivery := collaborationFields(t, f.projectFixture, "POST", f.issuePath+"/deliverables", fmt.Sprintf(`{"title":%q,"doc_id":%q}`, id, id), 201)
+		delID := fieldID(t, delivery["id"])
+		resp, body := f.runRequest(t, "GET", f.issuePath+"/deliverables", "")
+		if resp.StatusCode != 200 || strings.Contains(body, delID) != tc.visible {
+			t.Errorf("deliverable list visible=%v status=%d listed=%v", tc.visible, resp.StatusCode, strings.Contains(body, delID))
+		}
+		if tc.visible {
+			otherPath := "/api/issues" + otherIssue + "/deliverables"
+			delivery := collaborationFields(t, f.projectFixture, "POST", otherPath, fmt.Sprintf(`{"title":"Shared doc in private task","doc_id":%q}`, id), 201)
+			for _, path := range []string{otherPath, "/api/deliverables/" + fieldID(t, delivery["id"]) + "/download"} {
+				resp, _ := f.runRequest(t, "GET", path, "")
+				if resp.StatusCode != 404 {
+					t.Errorf("memberless run read doc delivery on another private issue: %s returned %d", path, resp.StatusCode)
+				}
+			}
+		}
+		for _, path := range []string{"/api/docs/" + id, "/api/attachments/" + att, "/api/deliverables/" + delID + "/download"} {
+			resp, _ := f.runRequest(t, "GET", path, "")
+			want := 404
+			if tc.visible {
+				want = 200
+			}
+			if resp.StatusCode != want {
+				t.Errorf("%s returned %d want %d", path, resp.StatusCode, want)
+			}
+		}
 	}
 }

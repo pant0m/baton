@@ -104,6 +104,17 @@ func (q *Queries) ConnectedDocReaders(ctx context.Context, arg ConnectedDocReade
 	return items, nil
 }
 
+const countPendingHistoryDocs = `-- name: CountPendingHistoryDocs :one
+SELECT count(DISTINCT (workspace_id, doc_id)) FROM doc_revisions WHERE block_authors IS NULL
+`
+
+func (q *Queries) CountPendingHistoryDocs(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingHistoryDocs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createDoc = `-- name: CreateDoc :one
 INSERT INTO docs (
     workspace_id, project_id, parent_id, title, content, icon, position, revision,
@@ -406,25 +417,45 @@ func (q *Queries) DeleteDocThreadReplies(ctx context.Context, arg DeleteDocThrea
 	return err
 }
 
-const docsNeedingHistoryBackfill = `-- name: DocsNeedingHistoryBackfill :many
-SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id
+const docHistoryBatch = `-- name: DocHistoryBatch :many
+SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at, r.deliverable_pinned, r.contributors FROM doc_revisions r WHERE r.workspace_id = $1 AND r.doc_id = $2
+ AND r.revision >= (SELECT min(p.revision) FROM doc_revisions p WHERE p.workspace_id = $1 AND p.doc_id = $2 AND p.block_authors IS NULL)
+ORDER BY r.revision LIMIT 128
 `
 
-type DocsNeedingHistoryBackfillRow struct {
+type DocHistoryBatchParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	DocID       uuid.UUID `json:"doc_id"`
 }
 
-func (q *Queries) DocsNeedingHistoryBackfill(ctx context.Context) ([]DocsNeedingHistoryBackfillRow, error) {
-	rows, err := q.db.Query(ctx, docsNeedingHistoryBackfill)
+func (q *Queries) DocHistoryBatch(ctx context.Context, arg DocHistoryBatchParams) ([]DocRevision, error) {
+	rows, err := q.db.Query(ctx, docHistoryBatch, arg.WorkspaceID, arg.DocID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []DocsNeedingHistoryBackfillRow{}
+	items := []DocRevision{}
 	for rows.Next() {
-		var i DocsNeedingHistoryBackfillRow
-		if err := rows.Scan(&i.WorkspaceID, &i.DocID); err != nil {
+		var i DocRevision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DocID,
+			&i.Revision,
+			&i.Title,
+			&i.Content,
+			&i.Summary,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.CreatedAt,
+			&i.BlockAuthors,
+			&i.RunID,
+			&i.Source,
+			&i.GroupRevision,
+			&i.GroupStartedAt,
+			&i.DeliverablePinned,
+			&i.Contributors,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -433,6 +464,22 @@ func (q *Queries) DocsNeedingHistoryBackfill(ctx context.Context) ([]DocsNeeding
 		return nil, err
 	}
 	return items, nil
+}
+
+const docHistoryPending = `-- name: DocHistoryPending :one
+SELECT EXISTS (SELECT FROM doc_revisions WHERE workspace_id = $1 AND doc_id = $2 AND block_authors IS NULL)
+`
+
+type DocHistoryPendingParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) DocHistoryPending(ctx context.Context, arg DocHistoryPendingParams) (bool, error) {
+	row := q.db.QueryRow(ctx, docHistoryPending, arg.WorkspaceID, arg.DocID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const getDoc = `-- name: GetDoc :one
@@ -722,55 +769,6 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 	return items, nil
 }
 
-const listDocRevisions = `-- name: ListDocRevisions :many
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned, contributors FROM doc_revisions
-WHERE workspace_id = $1 AND doc_id = $2
-ORDER BY revision DESC
-`
-
-type ListDocRevisionsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	DocID       uuid.UUID `json:"doc_id"`
-}
-
-func (q *Queries) ListDocRevisions(ctx context.Context, arg ListDocRevisionsParams) ([]DocRevision, error) {
-	rows, err := q.db.Query(ctx, listDocRevisions, arg.WorkspaceID, arg.DocID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []DocRevision{}
-	for rows.Next() {
-		var i DocRevision
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.DocID,
-			&i.Revision,
-			&i.Title,
-			&i.Content,
-			&i.Summary,
-			&i.AuthorType,
-			&i.AuthorID,
-			&i.CreatedAt,
-			&i.BlockAuthors,
-			&i.RunID,
-			&i.Source,
-			&i.GroupRevision,
-			&i.GroupStartedAt,
-			&i.DeliverablePinned,
-			&i.Contributors,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listDocs = `-- name: ListDocs :many
 SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.icon, d.position, d.revision,
     d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
@@ -1012,6 +1010,22 @@ func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams
 	return column_1, err
 }
 
+const nextPendingHistoryDoc = `-- name: NextPendingHistoryDoc :one
+SELECT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS NULL ORDER BY workspace_id, doc_id, revision LIMIT 1
+`
+
+type NextPendingHistoryDocRow struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) NextPendingHistoryDoc(ctx context.Context) (NextPendingHistoryDocRow, error) {
+	row := q.db.QueryRow(ctx, nextPendingHistoryDoc)
+	var i NextPendingHistoryDocRow
+	err := row.Scan(&i.WorkspaceID, &i.DocID)
+	return i, err
+}
+
 const notifyDocThread = `-- name: NotifyDocThread :many
 INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,actor_id,details,created_at)
 SELECT d.workspace_id,dr.user_id,CASE WHEN dr.user_id=ANY($1::uuid[]) THEN 'doc_mentioned' ELSE 'doc_comment' END,
@@ -1090,6 +1104,42 @@ type PinDocRevisionForDeliverableParams struct {
 func (q *Queries) PinDocRevisionForDeliverable(ctx context.Context, arg PinDocRevisionForDeliverableParams) error {
 	_, err := q.db.Exec(ctx, pinDocRevisionForDeliverable, arg.WorkspaceID, arg.DocID, arg.Revision)
 	return err
+}
+
+const previousRetainedRevision = `-- name: PreviousRetainedRevision :one
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned, contributors FROM doc_revisions WHERE workspace_id = $1 AND doc_id = $2 AND revision < $3
+ORDER BY revision DESC LIMIT 1
+`
+
+type PreviousRetainedRevisionParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Revision    int32     `json:"revision"`
+}
+
+func (q *Queries) PreviousRetainedRevision(ctx context.Context, arg PreviousRetainedRevisionParams) (DocRevision, error) {
+	row := q.db.QueryRow(ctx, previousRetainedRevision, arg.WorkspaceID, arg.DocID, arg.Revision)
+	var i DocRevision
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DocID,
+		&i.Revision,
+		&i.Title,
+		&i.Content,
+		&i.Summary,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.CreatedAt,
+		&i.BlockAuthors,
+		&i.RunID,
+		&i.Source,
+		&i.GroupRevision,
+		&i.GroupStartedAt,
+		&i.DeliverablePinned,
+		&i.Contributors,
+	)
+	return i, err
 }
 
 const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
@@ -1304,4 +1354,21 @@ func (q *Queries) UpdateDocOptimistic(ctx context.Context, arg UpdateDocOptimist
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const writeDocHistoryBatch = `-- name: WriteDocHistoryBatch :exec
+UPDATE doc_revisions r SET block_authors = batch.authors, group_revision = r.revision, group_started_at = NULL
+FROM jsonb_to_recordset($3::jsonb) batch(revision integer, authors jsonb)
+WHERE r.workspace_id = $1 AND r.doc_id = $2 AND r.revision = batch.revision AND r.block_authors IS NULL
+`
+
+type WriteDocHistoryBatchParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Metadata    []byte    `json:"metadata"`
+}
+
+func (q *Queries) WriteDocHistoryBatch(ctx context.Context, arg WriteDocHistoryBatchParams) error {
+	_, err := q.db.Exec(ctx, writeDocHistoryBatch, arg.WorkspaceID, arg.DocID, arg.Metadata)
+	return err
 }

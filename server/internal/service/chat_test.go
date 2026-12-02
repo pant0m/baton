@@ -1019,3 +1019,57 @@ func TestChatGetIncludesRunSummaries(t *testing.T) {
 		t.Fatalf("summary[1] = %+v", s2)
 	}
 }
+
+func TestChatClaimChecksMemberBeforeDelivery(t *testing.T) {
+	for _, reason := range []string{"cancelled", "member removed"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			chats, chat := newRunChat(t, f)
+			msg, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "hello"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err = tx.Exec(ctx, "LOCK TABLE agent_chat_sessions IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			var pid int
+			if err = tx.QueryRow(ctx, "select pg_backend_pid()").Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			result := f.claimAsync(ctx)
+			f.waitRunLock(t, ctx, pid, 1)
+			wantStatus := "failed"
+			if reason == "cancelled" {
+				wantStatus = "cancelled"
+				_, err = chats.StopRun(ctx, f.ws, f.owner, chat.ID, msg.Run.ID)
+			} else {
+				_, err = f.pool.Exec(ctx, "delete from members where workspace_id=$1 and user_id=$2", f.ws, f.owner)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := <-result
+			if got.err != nil || got.bundle != nil {
+				t.Fatalf("delivered withdrawn chat claim: delivered=%t err=%v", got.bundle != nil, got.err)
+			}
+			row, err := f.q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: f.ws, ID: msg.Run.ID})
+			if err != nil || row.Status != wantStatus {
+				t.Fatal(row.Status, err)
+			}
+			var active int
+			if err := f.pool.QueryRow(ctx, "select count(*) from run_tokens where workspace_id=$1 and run_id=$2 and revoked_at is null", f.ws, msg.Run.ID).Scan(&active); err != nil || active != 0 {
+				t.Fatal("active tokens after withdrawal", active, err)
+			}
+		})
+	}
+}

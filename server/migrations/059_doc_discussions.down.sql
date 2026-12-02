@@ -1,6 +1,7 @@
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
 
+DROP FUNCTION doc_readable_by(uuid, uuid, uuid);
 DROP VIEW doc_readers;
 DROP INDEX chats_doc_thread_idx;
 

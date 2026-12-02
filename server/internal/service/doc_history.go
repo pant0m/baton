@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type BlockAuthor struct {
@@ -273,64 +271,6 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 	return out, nil
 }
 
-func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
-	q := db.New(pool)
-	ids, err := q.DocsNeedingHistoryBackfill(ctx)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			qt := q.WithTx(tx)
-			d, err := qt.LockDocForWrite(ctx, db.LockDocForWriteParams{WorkspaceID: id.WorkspaceID, ID: id.DocID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			rows, err := qt.ListDocRevisions(ctx, db.ListDocRevisionsParams{WorkspaceID: id.WorkspaceID, DocID: id.DocID})
-			if err != nil {
-				return err
-			}
-			var prev db.DocRevision
-			restored := make(map[int32]db.DocRevision, len(rows))
-			for i := len(rows) - 1; i >= 0; i-- {
-				r := rows[i]
-				if r.BlockAuthors == nil {
-					writer := BlockAuthor{Actor: Actor{Type: r.AuthorType, ID: r.AuthorID}, UpdatedAt: r.CreatedAt}
-					if prev.Revision == 0 && r.Revision != 1 {
-						writer.Actor = Actor{Type: d.CreatedByType, ID: d.CreatedByID}
-					}
-					authors, err := blockAuthors(prev, r.Content, writer, nil)
-					if err != nil {
-						return err
-					}
-					var target int32
-					if _, scanErr := fmt.Sscanf(r.Summary, "Rollback to v%d", &target); scanErr == nil {
-						if old, ok := restored[target]; ok && old.Content == r.Content {
-							authors, err = revisionAuthors(old)
-							if err != nil {
-								return err
-							}
-						}
-					}
-					if err = setRevisionMetadata(ctx, qt, &r, nil, authors); err != nil {
-						return err
-					}
-				}
-				prev = r
-				restored[r.Revision] = r
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // A revision can refer to a task or discussion with a narrower audience.
 type revisionSourceKey struct {
 	kind string
@@ -357,7 +297,7 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 	if err := json.Unmarshal(r.Source, &source); err != nil {
 		return DocRevision{}, err
 	}
-	if source.Kind != "discussion" && source.Kind != "issue" {
+	if source.Kind != "discussion" && source.Kind != "issue" && source.Kind != "chat" {
 		return out, nil
 	}
 	key := revisionSourceKey{source.Kind, source.ID}
@@ -374,7 +314,7 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 				ctx = WithViewer(ctx, user, role)
 			}
 			_, err = LoadIssue(ctx, q, db.Workspace{ID: r.WorkspaceID}, source.ID.String())
-		case "discussion":
+		case "discussion", "chat":
 			_, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
 		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrIssueNotFound) {

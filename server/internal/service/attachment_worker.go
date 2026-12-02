@@ -9,6 +9,7 @@ import (
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
+	"github.com/jackc/pgx/v5"
 )
 
 // Kick schedules a drain without waiting for file I/O.
@@ -63,8 +64,15 @@ func (s *AttachmentService) SweepOrphans(ctx context.Context) error {
 	}
 	for _, wsID := range workspaces {
 		for {
-			count, err := s.queries.SweepOrphanAttachments(ctx, db.SweepOrphanAttachmentsParams{
-				WorkspaceID: wsID, Cutoff: cutoff, CreatedAt: now, BatchSize: attachmentBatchSize,
+			var count int
+			err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+				q := s.queries.WithTx(tx)
+				ids, err := q.LockOrphanAttachments(ctx, db.LockOrphanAttachmentsParams{WorkspaceID: wsID, Cutoff: cutoff, BatchSize: attachmentBatchSize})
+				if err != nil {
+					return err
+				}
+				count = len(ids)
+				return q.DeleteAttachmentsAndQueueFiles(ctx, db.DeleteAttachmentsAndQueueFilesParams{WorkspaceID: wsID, Ids: ids, CreatedAt: now})
 			})
 			if err != nil {
 				return fmt.Errorf("queue orphan attachment files: %w", err)

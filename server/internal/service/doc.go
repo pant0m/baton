@@ -460,7 +460,19 @@ func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool)
 		return row, err
 	}
 	row.Content = NeutralDocMentions(row.Content)
-	return row, visibleDocProject(ctx, q, ws, row.ProjectID)
+	if err := visibleDocProject(ctx, q, ws, row.ProjectID); err != nil {
+		return row, err
+	}
+	if lock {
+		pending, err := q.DocHistoryPending(ctx, db.DocHistoryPendingParams{WorkspaceID: ws, DocID: id})
+		if err != nil {
+			return row, err
+		}
+		if pending {
+			return row, ErrDocHistoryPending
+		}
+	}
+	return row, nil
 }
 
 func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput) ([]DocSummary, error) {
@@ -1198,7 +1210,7 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		if err != nil {
 			return fmt.Errorf("load doc for comment: %w", err)
 		}
-		mentions := ParseMentions(body)
+		mentions := discussionMentions(body)
 		if err := validateMentionTargets(ctx, q, wsID, mentions, nil, false); err != nil {
 			return err
 		}
@@ -1337,7 +1349,7 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 			}
 		}
 		if validatedBody != nil {
-			if err := validateMentionTargets(ctx, q, wsID, ParseMentions(*validatedBody), nil, false); err != nil {
+			if err := validateMentionTargets(ctx, q, wsID, discussionMentions(*validatedBody), nil, false); err != nil {
 				return err
 			}
 		}

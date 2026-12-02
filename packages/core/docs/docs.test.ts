@@ -200,7 +200,7 @@ test("docs API endpoints, 409 revision_conflict parsing, mutations, and realtime
         conflictNextPatch = false;
         return Response.json(
           {
-            error: { code: "revision_conflict", message: "Document was updated" },
+            error: { code: "revision_conflict", kind: "doc_merge_conflict", message: "Document was updated" },
             current_doc: { ...wireDocDetail, revision: 5, content: "# Server v5" },
           },
           { status: 409 },
@@ -279,6 +279,7 @@ test("docs API endpoints, 409 revision_conflict parsing, mutations, and realtime
     caughtConflict = err;
   }
   const parsedConflict = parseDocRevisionConflict(caughtConflict);
+  expect(parsedConflict?.kind).toBe("doc_merge_conflict");
   expect(parsedConflict?.currentDoc?.revision).toBe(5);
   expect(parsedConflict?.currentDoc?.content).toBe("# Server v5");
 

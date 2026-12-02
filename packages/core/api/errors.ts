@@ -12,8 +12,9 @@ const staleCommentRevisionSchema = z.object({
 const docRevisionConflictSchema = z
   .object({
     current_doc: DocDetailSchema.optional(),
+    kind: z.literal("doc_merge_conflict").optional().catch(undefined),
   })
-  .transform(({ current_doc }) => ({ currentDoc: current_doc }));
+  .transform(({ current_doc, kind }) => ({ currentDoc: current_doc, kind }));
 const projectContentsSchema = z.object({ tasks: z.number().int().nonnegative(), docs: z.number().int().nonnegative() });
 export type ProjectContents = z.infer<typeof projectContentsSchema>;
 
@@ -55,6 +56,7 @@ const envelopeDetailsSchema = z.object({ details: z.unknown() });
 
 export type DocRevisionConflictDetails = {
   currentDoc?: DocDetail;
+  kind?: "doc_merge_conflict";
 };
 
 export type ApiErrorDetails =
@@ -80,12 +82,13 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
   return undefined;
 }
 
-export function parseDocRevisionConflict(err: unknown): { message: string; currentDoc: DocDetail | null } | null {
+export function parseDocRevisionConflict(err: unknown): { message: string; currentDoc: DocDetail | null; kind?: "doc_merge_conflict" } | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
   if (err.code !== "revision_conflict" && err.code !== "doc_merge_conflict" && err.code !== "stale_revision") return null;
   const currentDoc =
     err.details && "currentDoc" in err.details && err.details.currentDoc ? err.details.currentDoc : null;
-  return { message: err.message, currentDoc };
+  const kind = err.details && "kind" in err.details ? err.details.kind : undefined;
+  return { message: err.message, currentDoc, kind };
 }
 
 export function parseBusyRunConflict(err: unknown): BusyRunConflict | null {
