@@ -89,7 +89,7 @@ func TestProjectDeleteHookSharesTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	projectID = project.ID
-	if err := s.Delete(t.Context(), f.ws, projectID, f.owner, "member"); !errors.Is(err, hookFailure) {
+	if err := s.Delete(t.Context(), f.ws, projectID, f.owner, "member", nil); !errors.Is(err, hookFailure) {
 		t.Fatalf("delete = %v", err)
 	}
 	if _, err := s.Get(t.Context(), f.ws, projectID); err != nil {

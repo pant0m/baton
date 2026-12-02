@@ -7,6 +7,7 @@ export {
   BusyRunConflictDetailsSchema,
   parseBusyRunConflict,
   parseDocRevisionConflict,
+  type ProjectContents,
   type ApiErrorDetails,
   type BusyRecipient,
   type BusyRunConflict,

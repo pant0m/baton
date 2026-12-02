@@ -347,7 +347,7 @@ func TestReviewAllowsEarlyProjectChangesAndFreezesExplicitMemberDelivery(t *test
 	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, b.Bytes, "owner", &wf.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := projects.Delete(ctx, f.ws, b.Bytes, f.owner, "owner"); err != nil {
+	if err := projects.Delete(ctx, f.ws, b.Bytes, f.owner, "owner", nil); err != nil {
 		t.Fatal(err)
 	}
 	if detached, err := f.issues.Get(ctx, f.ws, ref); err != nil || detached.ProjectID.Valid || detached.StatusKey != "todo" {

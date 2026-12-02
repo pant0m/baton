@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
-  useUpdateProjectMutation, workflowsQueryOptions, type Project, type Workflow } from "@baton/core";
+  useUpdateProjectMutation, workflowsQueryOptions, type Project, type ProjectContents, type Workflow } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
@@ -28,13 +28,13 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const remove = useDeleteProjectMutation(api, workspace.id);
   const [deletingId, setDeletingId] = useState<string>();
   const deleting = deletingId === id;
-  const deleted = remove.variables === id && remove.isSuccess;
+  const deleted = remove.variables?.id === id && remove.isSuccess;
   // Suspend the detail readers as soon as the user confirms, before mutation notifications.
   const query = useQuery({ ...projectQueryOptions(api, workspace.id, id), enabled: !deleting && !deleted });
   const notFound = query.error instanceof ApiError && query.error.status === 404;
-  function confirmDelete() {
+  function confirmDelete(acknowledgement?: ProjectContents) {
     setDeletingId(id);
-    remove.mutate(id, {
+    remove.mutate({ id, acknowledgement }, {
       onError: () => setDeletingId(current => current === id ? undefined : current),
       onSuccess: () => push(paths.projects(workspace.slug)),
     });
@@ -66,7 +66,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   board?: ReactNode;
   remove: ReturnType<typeof useDeleteProjectMutation>;
   deleting: boolean;
-  onConfirmDelete: () => void;
+  onConfirmDelete: (acknowledgement?: ProjectContents) => void;
 }) {
   const api = useApi();
   const workspace = useWorkspace();
@@ -93,6 +93,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
       : workflows.data.workflows.find(workflow => workflow.id === project.workflowId)
     : undefined;
 
+  const details = remove.variables?.id === project.id && remove.error instanceof ApiError ? remove.error.details : undefined;
+  const retained = details && "tasks" in details ? details : undefined;
   const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
 
   return (
@@ -208,9 +210,10 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
         />
       )}
       {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
-        pending={deleting} error={remove.isError ? errorMessage(remove.error) : undefined}
-        onClose={() => { remove.reset(); close(); }} onConfirm={onConfirmDelete}>
-        <p className="text-muted">{t("projectDeleteWarning")}</p>
+        pending={deleting} error={remove.isError && !retained ? errorMessage(remove.error) : undefined}
+        onClose={() => { remove.reset(); close(); }} onConfirm={() => onConfirmDelete(retained)}>
+        <p className="text-muted">{retained ? t("projectDeleteVisibilityWarning", retained) : t("projectDeleteWarning")}</p>
+        {retained && <p className="text-muted" lang="en">{t("projectDeleteVisibilityWarningEn", retained)}</p>}
       </ConfirmDialog>}
     </>
   );

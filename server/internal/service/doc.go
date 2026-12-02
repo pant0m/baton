@@ -652,6 +652,12 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	var out DocDetail
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if in.SetProject {
+			// Project deletion checks the retained content counts under this same lock.
+			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+				return fmt.Errorf("lock workspace for document project change: %w", err)
+			}
+		}
 		if in.SetProject && in.ProjectID != nil {
 			if *in.ProjectID == uuid.Nil {
 				return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}

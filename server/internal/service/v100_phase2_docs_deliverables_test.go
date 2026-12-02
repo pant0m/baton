@@ -186,7 +186,7 @@ func TestV100Phase2DocsOptimisticConcurrencyTreeDepthAndLifecycle(t *testing.T) 
 	}
 
 	// Deleting project clears docs.project_id = NULL.
-	if err := projects.Delete(ctx, f.ws, proj.ID, f.owner, service.RoleOwner); err != nil {
+	if err := projects.Delete(ctx, f.ws, proj.ID, f.owner, service.RoleOwner, nil); err != nil {
 		t.Fatalf("delete project: %v", err)
 	}
 	afterProjDel, err := docs.Get(ctx, f.ws, root.ID)

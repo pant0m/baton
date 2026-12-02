@@ -198,7 +198,7 @@ export interface ApiClient {
   getProject(id: string, scope?: RequestScope): Promise<Project>;
   createProject(input: CreateProjectInput): Promise<Project>;
   updateProject(id: string, input: UpdateProjectInput): Promise<Project>;
-  deleteProject(id: string): Promise<void>;
+  deleteProject(id: string, acknowledgement?: import("./errors").ProjectContents): Promise<void>;
   previewProjectWorkflow(id: string, workflowId: string | null, scope?: RequestScope): Promise<ProjectWorkflowPreview>;
   updateProjectWorkflow(id: string, input: UpdateProjectWorkflowInput): Promise<Project>;
   listProjectResources(projectId: string, scope?: RequestScope): Promise<ProjectResourceList>;
