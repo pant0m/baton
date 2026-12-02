@@ -3,8 +3,9 @@ import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 const packageRestrictions = {
-  core: ["react-dom", "next", "@baton/ui", "@baton/views"],
-  ui: ["@baton/core", "@baton/views"],
+  editor: ["react", "react-dom", "next", "@baton/core", "@baton/ui", "@baton/views"],
+  core: ["@baton/editor", "react-dom", "next", "@baton/ui", "@baton/views"],
+  ui: ["@baton/editor", "@baton/core", "@baton/views"],
   views: ["next"],
 };
 

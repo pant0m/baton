@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import cases from "../../server/internal/docmerge/testdata/cases.json";
+import { readFileSync } from "node:fs";
+const cases: {
+  split: [string, string[]][];
+  merge: [string, string, string, string | null][];
+} = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../server/internal/docmerge/testdata/cases.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
 import {
   decode,
   encode,

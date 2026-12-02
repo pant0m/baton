@@ -11,6 +11,14 @@ const isParentPath = (path) => path === ".." || path.startsWith(`..${sep}`);
 const queryClient = "declare const client: Record<string, (...args: unknown[]) => Promise<void>>;";
 
 const forbidden = {
+  editor: [
+    'import "react";',
+    'import "react-dom/client";',
+    'import("next/navigation");',
+    'import "@baton/core";',
+    'import "@baton/ui";',
+    'import "@baton/views";',
+  ],
   core: [
     'import "react-dom";',
     'import "react-dom/client";',
