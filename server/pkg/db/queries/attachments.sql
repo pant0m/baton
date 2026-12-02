@@ -29,13 +29,14 @@ WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 WITH document_refs AS (
     SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
     WHERE doc_attachment_ids(r.content) @> ARRAY[(@id::uuid)::text]
+    UNION SELECT d.workspace_id, d.id FROM docs d WHERE doc_attachment_ids(d.content) @> ARRAY[(@id::uuid)::text]
 )
 SELECT a.* FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
 WHERE a.id = @id AND a.size > 0
   AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id)::uuid)
   AND (
-    NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
         WHERE r.workspace_id = a.workspace_id AND dr.user_id = @user_id
@@ -57,7 +58,7 @@ WHERE a.id = @id AND a.size > 0
 
 -- name: ListDocumentAttachmentReferences :many
 SELECT a.id FROM attachments a
-WHERE a.workspace_id = @workspace_id AND a.id = ANY(doc_attachment_ids(@content::text)::uuid[]);
+WHERE a.workspace_id = @workspace_id AND a.id = ANY(doc_attachment_ids(@content::text)::uuid[]) ORDER BY a.id FOR UPDATE;
 
 -- name: ListIssueAttachments :many
 SELECT * FROM attachments
@@ -71,52 +72,32 @@ SELECT * FROM attachments
 WHERE workspace_id = @workspace_id AND comment_id = ANY(@comment_ids::uuid[])
 ORDER BY created_at, id;
 
--- name: DeleteAttachmentsAndQueueFiles :exec
-WITH locked AS MATERIALIZED (
-    SELECT a.id FROM attachments a
-    WHERE a.workspace_id = @workspace_id
-      AND (a.id = ANY(@ids::uuid[]) OR a.issue_id = sqlc.narg(issue_id) OR a.comment_id = sqlc.narg(comment_id))
-    ORDER BY a.id FOR UPDATE
-), removed AS (
-    DELETE FROM attachments a
-    WHERE a.workspace_id = @workspace_id AND a.id IN (SELECT locked.id FROM locked)
-    RETURNING a.id, a.workspace_id, a.storage_key
-)
-INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
-SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
+-- name: LockAttachmentRemovalCandidates :many
+SELECT id FROM attachments WHERE workspace_id = @workspace_id
+AND (id=ANY(@ids::uuid[]) OR issue_id=sqlc.narg(issue_id) OR comment_id=sqlc.narg(comment_id))
+ORDER BY id FOR UPDATE;
 
--- name: SweepOrphanAttachments :execrows
-WITH locked AS MATERIALIZED (
-    SELECT a.id FROM attachments a
-    WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
-      AND NOT EXISTS (
-          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
-          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM issue_deliverable_versions v
-          WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
-      )
-    ORDER BY a.id LIMIT @batch_size FOR UPDATE SKIP LOCKED
-), removed AS (
-    DELETE FROM attachments a
-    WHERE a.workspace_id = @workspace_id AND a.id IN (SELECT locked.id FROM locked)
-    RETURNING a.id, a.workspace_id, a.storage_key
+-- name: DetachAttachmentBindings :exec
+UPDATE attachments SET issue_id=NULL, comment_id=NULL, bound_at=NULL
+WHERE workspace_id = @workspace_id AND id=ANY(@ids::uuid[]) AND issue_id IS NOT NULL;
+
+-- name: DeleteAttachmentsAndQueueFiles :exec
+WITH removed AS (
+    DELETE FROM attachments a WHERE a.workspace_id = @workspace_id AND a.id=ANY(@ids::uuid[])
+      AND a.issue_id IS NULL AND a.comment_id IS NULL AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
+    RETURNING a.id,a.workspace_id,a.storage_key
 )
-INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
-SELECT removed.id, removed.workspace_id, removed.storage_key, @created_at FROM removed;
+INSERT INTO attachment_file_deletions (id,workspace_id,storage_key,created_at)
+SELECT id,workspace_id,storage_key,@created_at FROM removed;
+
+-- name: LockOrphanAttachments :many
+SELECT a.id FROM attachments a WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
+AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
+ORDER BY a.id LIMIT @batch_size FOR UPDATE SKIP LOCKED;
 
 -- name: ListOrphanAttachmentWorkspaces :many
-SELECT DISTINCT a.workspace_id FROM attachments a
-WHERE a.issue_id IS NULL AND a.created_at < @cutoff
-  AND NOT EXISTS (
-          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
-          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
-      )
-      AND NOT EXISTS (
-      SELECT 1 FROM issue_deliverable_versions v
-      WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
-  )
+SELECT DISTINCT a.workspace_id FROM attachments a WHERE a.issue_id IS NULL AND a.created_at < @cutoff
+AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
 ORDER BY a.workspace_id;
 
 -- name: ListAttachmentDeletionWorkspaces :many

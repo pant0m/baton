@@ -349,6 +349,9 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID, userID u
 		if *attachmentID == uuid.Nil {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}
 		}
+		if _, err := lockAttachments(ctx, q, wsID, []uuid.UUID{*attachmentID}, pgtype.UUID{}); err != nil {
+			return resolvedDeliverableSource{}, err
+		}
 		att, err := readableAttachment(ctx, q, userID, *attachmentID)
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && att.WorkspaceID != wsID {
 			return resolvedDeliverableSource{}, ErrValidation{Field: "attachment_id", Message: "attachment must belong to this workspace"}

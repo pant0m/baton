@@ -445,3 +445,79 @@ func TestDownloadableAttachmentRequiresReadableDocument(t *testing.T) {
 	}
 	check(reader, true)
 }
+
+func TestDocumentAttachmentLifetime(t *testing.T) {
+	for _, path := range []string{"explicit", "cleanup", "last reference"} {
+		t.Run(path, func(t *testing.T) {
+			f := newRunFixture(t)
+			ctx := service.WithMemberActor(t.Context(), f.owner)
+			files, err := storage.NewLocal(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			attachments := service.NewAttachmentService(f.pool, f.q, files, statusClock, slog.Default())
+			a, err := attachments.Upload(ctx, f.ws, f.actor, "image", strings.NewReader("image"), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+			body := "![diagram](/api/attachments/" + a.ID.String() + ")"
+			d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Diagram", Content: body, ProjectID: &project.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new("plain")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch path {
+			case "explicit":
+				if err := attachments.Delete(ctx, f.ws, a.ID, f.actor, "owner"); !errors.Is(err, service.ErrAttachmentForbidden) {
+					t.Errorf("history attachment delete returned %v", err)
+				}
+			case "cleanup":
+				issue := f.createRunIssue(t, "backlog")
+				if _, err = f.pool.Exec(ctx, "update attachments set issue_id=$1,bound_at=now() where id=$2", issue.ID, a.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err = pgx.BeginFunc(ctx, f.pool, func(tx pgx.Tx) error { return attachments.OnIssueDeleted(ctx, tx, f.ws, issue.ID) }); err != nil {
+					t.Fatal(err)
+				}
+				row, err := f.q.GetAttachment(ctx, db.GetAttachmentParams{WorkspaceID: f.ws, ID: a.ID})
+				if err != nil || row.IssueID.Valid {
+					t.Fatalf("retained attachment after task cleanup: err=%v issue bound=%t", err, row.IssueID.Valid)
+				}
+			case "last reference":
+				reader := createWorkspaceUser(t, f.q, "reader@example.test")
+				testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+				if err = docs.Delete(ctx, f.ws, d.ID, f.actor); err != nil {
+					t.Fatal(err)
+				}
+				_, file, err := attachments.OpenDownload(ctx, reader, a.ID)
+				if file != nil {
+					file.Close()
+				}
+				if !errors.Is(err, service.ErrAttachmentNotFound) {
+					t.Errorf("last reference removal widened access: %v", err)
+				}
+				return
+			}
+			if err = attachments.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			restored, err := docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{TargetRevision: 1, ExpectedRevision: d.Revision})
+			if err != nil || restored.Content != body {
+				t.Fatal(restored, err)
+			}
+			_, file, err := attachments.OpenDownload(ctx, f.owner, a.ID)
+			if err != nil {
+				t.Fatal("restored image", err)
+			}
+			defer file.Close()
+		})
+	}
+}

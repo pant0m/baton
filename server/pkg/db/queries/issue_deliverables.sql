@@ -114,8 +114,5 @@ SET accepted_version = current_version,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id;
 
--- name: IsAttachmentReferencedByDeliverable :one
-SELECT EXISTS (
-    SELECT 1 FROM issue_deliverable_versions v
-    WHERE v.workspace_id = @workspace_id AND v.attachment_id = @attachment_id::uuid
-);
+-- name: AttachmentHasSavedReference :one
+SELECT attachment_has_saved_reference(@workspace_id::uuid,@attachment_id::uuid)::boolean;

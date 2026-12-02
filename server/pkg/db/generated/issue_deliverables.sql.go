@@ -41,6 +41,22 @@ func (q *Queries) AcceptIssueDeliverablesForIssue(ctx context.Context, arg Accep
 	return err
 }
 
+const attachmentHasSavedReference = `-- name: AttachmentHasSavedReference :one
+SELECT attachment_has_saved_reference($1::uuid,$2::uuid)::boolean
+`
+
+type AttachmentHasSavedReferenceParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	AttachmentID uuid.UUID `json:"attachment_id"`
+}
+
+func (q *Queries) AttachmentHasSavedReference(ctx context.Context, arg AttachmentHasSavedReferenceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, attachmentHasSavedReference, arg.WorkspaceID, arg.AttachmentID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createIssueDeliverable = `-- name: CreateIssueDeliverable :one
 INSERT INTO issue_deliverables (
     workspace_id, issue_id, slot_key, title, kind, current_version,
@@ -444,25 +460,6 @@ func (q *Queries) GetIssueDeliverableVersion(ctx context.Context, arg GetIssueDe
 		&i.CreatedAt,
 	)
 	return i, err
-}
-
-const isAttachmentReferencedByDeliverable = `-- name: IsAttachmentReferencedByDeliverable :one
-SELECT EXISTS (
-    SELECT 1 FROM issue_deliverable_versions v
-    WHERE v.workspace_id = $1 AND v.attachment_id = $2::uuid
-)
-`
-
-type IsAttachmentReferencedByDeliverableParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	AttachmentID uuid.UUID `json:"attachment_id"`
-}
-
-func (q *Queries) IsAttachmentReferencedByDeliverable(ctx context.Context, arg IsAttachmentReferencedByDeliverableParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isAttachmentReferencedByDeliverable, arg.WorkspaceID, arg.AttachmentID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const listIssueDeliverableVersions = `-- name: ListIssueDeliverableVersions :many

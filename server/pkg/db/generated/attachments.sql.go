@@ -80,43 +80,45 @@ func (q *Queries) CreateAttachment(ctx context.Context, arg CreateAttachmentPara
 }
 
 const deleteAttachmentsAndQueueFiles = `-- name: DeleteAttachmentsAndQueueFiles :exec
-WITH locked AS MATERIALIZED (
-    SELECT a.id FROM attachments a
-    WHERE a.workspace_id = $2
-      AND (a.id = ANY($3::uuid[]) OR a.issue_id = $4 OR a.comment_id = $5)
-    ORDER BY a.id FOR UPDATE
-), removed AS (
-    DELETE FROM attachments a
-    WHERE a.workspace_id = $2 AND a.id IN (SELECT locked.id FROM locked)
-    RETURNING a.id, a.workspace_id, a.storage_key
+WITH removed AS (
+    DELETE FROM attachments a WHERE a.workspace_id = $2 AND a.id=ANY($3::uuid[])
+      AND a.issue_id IS NULL AND a.comment_id IS NULL AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
+    RETURNING a.id,a.workspace_id,a.storage_key
 )
-INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
-SELECT removed.id, removed.workspace_id, removed.storage_key, $1 FROM removed
+INSERT INTO attachment_file_deletions (id,workspace_id,storage_key,created_at)
+SELECT id,workspace_id,storage_key,$1 FROM removed
 `
 
 type DeleteAttachmentsAndQueueFilesParams struct {
 	CreatedAt   time.Time   `json:"created_at"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	Ids         []uuid.UUID `json:"ids"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
 func (q *Queries) DeleteAttachmentsAndQueueFiles(ctx context.Context, arg DeleteAttachmentsAndQueueFilesParams) error {
-	_, err := q.db.Exec(ctx, deleteAttachmentsAndQueueFiles,
-		arg.CreatedAt,
-		arg.WorkspaceID,
-		arg.Ids,
-		arg.IssueID,
-		arg.CommentID,
-	)
+	_, err := q.db.Exec(ctx, deleteAttachmentsAndQueueFiles, arg.CreatedAt, arg.WorkspaceID, arg.Ids)
+	return err
+}
+
+const detachAttachmentBindings = `-- name: DetachAttachmentBindings :exec
+UPDATE attachments SET issue_id=NULL, comment_id=NULL, bound_at=NULL
+WHERE workspace_id = $1 AND id=ANY($2::uuid[]) AND issue_id IS NOT NULL
+`
+
+type DetachAttachmentBindingsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) DetachAttachmentBindings(ctx context.Context, arg DetachAttachmentBindingsParams) error {
+	_, err := q.db.Exec(ctx, detachAttachmentBindings, arg.WorkspaceID, arg.Ids)
 	return err
 }
 
 const finishAttachmentUpload = `-- name: FinishAttachmentUpload :one
 UPDATE attachments SET size = $1, content_type = $2
 WHERE workspace_id = $3 AND id = $4 AND size = 0 AND issue_id IS NULL
-RETURNING id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at
+RETURNING id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document
 `
 
 type FinishAttachmentUploadParams struct {
@@ -147,12 +149,13 @@ func (q *Queries) FinishAttachmentUpload(ctx context.Context, arg FinishAttachme
 		&i.StorageKey,
 		&i.CreatedAt,
 		&i.BoundAt,
+		&i.UsedInDocument,
 	)
 	return i, err
 }
 
 const getAttachment = `-- name: GetAttachment :one
-SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document FROM attachments WHERE workspace_id = $1 AND id = $2
 `
 
 type GetAttachmentParams struct {
@@ -176,6 +179,7 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 		&i.StorageKey,
 		&i.CreatedAt,
 		&i.BoundAt,
+		&i.UsedInDocument,
 	)
 	return i, err
 }
@@ -184,13 +188,14 @@ const getDownloadableAttachment = `-- name: GetDownloadableAttachment :one
 WITH document_refs AS (
     SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
     WHERE doc_attachment_ids(r.content) @> ARRAY[($2::uuid)::text]
+    UNION SELECT d.workspace_id, d.id FROM docs d WHERE doc_attachment_ids(d.content) @> ARRAY[($2::uuid)::text]
 )
-SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at FROM attachments a
+SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at, a.used_in_document FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1::uuid
 WHERE a.id = $2 AND a.size > 0
   AND (m.user_id IS NOT NULL OR a.workspace_id = $3::uuid)
   AND (
-    NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r JOIN doc_readers dr USING (workspace_id, doc_id)
         WHERE r.workspace_id = a.workspace_id AND dr.user_id = $1
@@ -239,6 +244,7 @@ func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownload
 		&i.StorageKey,
 		&i.CreatedAt,
 		&i.BoundAt,
+		&i.UsedInDocument,
 	)
 	return i, err
 }
@@ -305,7 +311,7 @@ func (q *Queries) ListAttachmentFileDeletions(ctx context.Context, arg ListAttac
 }
 
 const listCommentAttachments = `-- name: ListCommentAttachments :many
-SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document FROM attachments
 WHERE workspace_id = $1 AND comment_id = ANY($2::uuid[])
 ORDER BY created_at, id
 `
@@ -337,6 +343,7 @@ func (q *Queries) ListCommentAttachments(ctx context.Context, arg ListCommentAtt
 			&i.StorageKey,
 			&i.CreatedAt,
 			&i.BoundAt,
+			&i.UsedInDocument,
 		); err != nil {
 			return nil, err
 		}
@@ -349,7 +356,7 @@ func (q *Queries) ListCommentAttachments(ctx context.Context, arg ListCommentAtt
 }
 
 const listDescriptionAttachmentsForIssues = `-- name: ListDescriptionAttachmentsForIssues :many
-SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document FROM attachments
 WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[]) AND comment_id IS NULL
 ORDER BY created_at, id
 `
@@ -381,6 +388,7 @@ func (q *Queries) ListDescriptionAttachmentsForIssues(ctx context.Context, arg L
 			&i.StorageKey,
 			&i.CreatedAt,
 			&i.BoundAt,
+			&i.UsedInDocument,
 		); err != nil {
 			return nil, err
 		}
@@ -394,7 +402,7 @@ func (q *Queries) ListDescriptionAttachmentsForIssues(ctx context.Context, arg L
 
 const listDocumentAttachmentReferences = `-- name: ListDocumentAttachmentReferences :many
 SELECT a.id FROM attachments a
-WHERE a.workspace_id = $1 AND a.id = ANY(doc_attachment_ids($2::text)::uuid[])
+WHERE a.workspace_id = $1 AND a.id = ANY(doc_attachment_ids($2::text)::uuid[]) ORDER BY a.id FOR UPDATE
 `
 
 type ListDocumentAttachmentReferencesParams struct {
@@ -423,7 +431,7 @@ func (q *Queries) ListDocumentAttachmentReferences(ctx context.Context, arg List
 }
 
 const listIssueAttachments = `-- name: ListIssueAttachments :many
-SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document FROM attachments
 WHERE workspace_id = $1 AND issue_id = $2
   AND (NOT $3::boolean OR comment_id IS NULL)
 ORDER BY created_at, id
@@ -464,6 +472,7 @@ func (q *Queries) ListIssueAttachments(ctx context.Context, arg ListIssueAttachm
 			&i.StorageKey,
 			&i.CreatedAt,
 			&i.BoundAt,
+			&i.UsedInDocument,
 		); err != nil {
 			return nil, err
 		}
@@ -476,16 +485,8 @@ func (q *Queries) ListIssueAttachments(ctx context.Context, arg ListIssueAttachm
 }
 
 const listOrphanAttachmentWorkspaces = `-- name: ListOrphanAttachmentWorkspaces :many
-SELECT DISTINCT a.workspace_id FROM attachments a
-WHERE a.issue_id IS NULL AND a.created_at < $1
-  AND NOT EXISTS (
-          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
-          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
-      )
-      AND NOT EXISTS (
-      SELECT 1 FROM issue_deliverable_versions v
-      WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
-  )
+SELECT DISTINCT a.workspace_id FROM attachments a WHERE a.issue_id IS NULL AND a.created_at < $1
+AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
 ORDER BY a.workspace_id
 `
 
@@ -509,8 +510,46 @@ func (q *Queries) ListOrphanAttachmentWorkspaces(ctx context.Context, cutoff tim
 	return items, nil
 }
 
+const lockAttachmentRemovalCandidates = `-- name: LockAttachmentRemovalCandidates :many
+SELECT id FROM attachments WHERE workspace_id = $1
+AND (id=ANY($2::uuid[]) OR issue_id=$3 OR comment_id=$4)
+ORDER BY id FOR UPDATE
+`
+
+type LockAttachmentRemovalCandidatesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+func (q *Queries) LockAttachmentRemovalCandidates(ctx context.Context, arg LockAttachmentRemovalCandidatesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAttachmentRemovalCandidates,
+		arg.WorkspaceID,
+		arg.Ids,
+		arg.IssueID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAttachments = `-- name: LockAttachments :many
-SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at FROM attachments
+SELECT id, workspace_id, uploader_type, uploader_id, issue_id, comment_id, filename, content_type, size, storage_key, created_at, bound_at, used_in_document FROM attachments
 WHERE workspace_id = $1
   AND (id = ANY($2::uuid[]) OR (issue_id = $3 AND comment_id IS NULL))
 ORDER BY id FOR UPDATE
@@ -544,10 +583,43 @@ func (q *Queries) LockAttachments(ctx context.Context, arg LockAttachmentsParams
 			&i.StorageKey,
 			&i.CreatedAt,
 			&i.BoundAt,
+			&i.UsedInDocument,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockOrphanAttachments = `-- name: LockOrphanAttachments :many
+SELECT a.id FROM attachments a WHERE a.workspace_id = $1 AND a.issue_id IS NULL AND a.created_at < $2
+AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
+ORDER BY a.id LIMIT $3 FOR UPDATE SKIP LOCKED
+`
+
+type LockOrphanAttachmentsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Cutoff      time.Time `json:"cutoff"`
+	BatchSize   int32     `json:"batch_size"`
+}
+
+func (q *Queries) LockOrphanAttachments(ctx context.Context, arg LockOrphanAttachmentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockOrphanAttachments, arg.WorkspaceID, arg.Cutoff, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -576,46 +648,4 @@ func (q *Queries) QueueLateAttachmentFile(ctx context.Context, arg QueueLateAtta
 		arg.CreatedAt,
 	)
 	return err
-}
-
-const sweepOrphanAttachments = `-- name: SweepOrphanAttachments :execrows
-WITH locked AS MATERIALIZED (
-    SELECT a.id FROM attachments a
-    WHERE a.workspace_id = $2 AND a.issue_id IS NULL AND a.created_at < $3
-      AND NOT EXISTS (
-          SELECT 1 FROM doc_revisions r WHERE r.workspace_id = a.workspace_id
-          AND doc_attachment_ids(r.content) @> ARRAY[a.id::text]
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM issue_deliverable_versions v
-          WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
-      )
-    ORDER BY a.id LIMIT $4 FOR UPDATE SKIP LOCKED
-), removed AS (
-    DELETE FROM attachments a
-    WHERE a.workspace_id = $2 AND a.id IN (SELECT locked.id FROM locked)
-    RETURNING a.id, a.workspace_id, a.storage_key
-)
-INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at)
-SELECT removed.id, removed.workspace_id, removed.storage_key, $1 FROM removed
-`
-
-type SweepOrphanAttachmentsParams struct {
-	CreatedAt   time.Time `json:"created_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	Cutoff      time.Time `json:"cutoff"`
-	BatchSize   int32     `json:"batch_size"`
-}
-
-func (q *Queries) SweepOrphanAttachments(ctx context.Context, arg SweepOrphanAttachmentsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, sweepOrphanAttachments,
-		arg.CreatedAt,
-		arg.WorkspaceID,
-		arg.Cutoff,
-		arg.BatchSize,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
