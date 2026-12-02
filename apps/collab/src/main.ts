@@ -216,11 +216,19 @@ const engine = new Hocuspocus<Session>({
     if ((type === 1 || type === 2) && !connection.readOnly) {
       const live = lives.get(documentName);
       if (!live) reject("stale_epoch", 4409);
-      await withAccess(
-        connection.context.socket,
-        connection.context.ticket,
-        () => live.acceptUpdate(payload, connection),
-      );
+      const release = await live.holdInput(connection.context.ticket);
+      let dirty = false;
+      try {
+        await withAccess(
+          connection.context.socket,
+          connection.context.ticket,
+          () => {
+            dirty = live.acceptUpdate(payload, connection, release);
+          },
+        );
+      } finally {
+        if (!dirty) release();
+      }
     }
   },
   async beforeHandleAwareness({ states, removedClients, context, document }) {

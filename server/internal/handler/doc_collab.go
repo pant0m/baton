@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"golang.org/x/sync/semaphore"
 )
 
 func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +120,17 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch chi.URLParam(r, "action") {
+	case "hold":
+		// Node holds one shared lease per dirty batch until its checkpoint is saved.
+		lock := h.admissionLock(ws)
+		if err := lock.Acquire(r.Context(), 1); err != nil {
+			return
+		}
+		defer lock.Release(1)
+		w.WriteHeader(http.StatusOK)
+		if http.NewResponseController(w).Flush() == nil {
+			<-r.Context().Done()
+		}
 	case "load":
 		s, err := h.docs.CollabSnapshot(ctx, ws, id)
 		if err != nil {
@@ -254,10 +266,18 @@ func (p collabAccessPublisher) Publish(event service.Event) {
 	p.Publisher.Publish(event)
 }
 
+const allAdmissions = 1 << 60
+
+func (h *Handler) admissionLock(ws uuid.UUID) *semaphore.Weighted {
+	lock, _ := h.liveAdmissions.LoadOrStore(ws, semaphore.NewWeighted(allAdmissions))
+	return lock.(*semaphore.Weighted)
+}
+
 // Keep the sidecar barrier until the access-changing transaction and its
 // post-commit notification finish. A disconnected sidecar checks Go itself
 // before admitting or delivering data.
-func (h *Handler) drainLive(ctx context.Context, ws uuid.UUID) func() {
+func (h *Handler) drainLive(w http.ResponseWriter, r *http.Request, ws uuid.UUID) func() {
+	ctx := r.Context()
 	noop := func() {}
 	if !h.deps.Config.CollabEnabled() {
 		return noop
@@ -272,11 +292,23 @@ func (h *Handler) drainLive(ctx context.Context, ws uuid.UUID) func() {
 	client := http.Client{CheckRedirect: refuseCollabRedirect}
 	resp, err := client.Do(req)
 	timer.Stop()
-	if err != nil {
-		cancel()
-		return noop
+	if err == nil && resp.StatusCode == 200 && resp.Header.Get("X-Baton-Collab") == "1" {
+		return func() { cancel(); resp.Body.Close() }
 	}
-	return func() { cancel(); resp.Body.Close() }
+	cancel()
+	if resp != nil {
+		resp.Body.Close()
+	}
+	// The reverse link is still available to dirty editors. Wait for their
+	// ordinary debounced saves and exclude new batches through the ACL change.
+	lock := h.admissionLock(ws)
+	wait, stop := context.WithTimeout(r.Context(), 35*time.Second)
+	defer stop()
+	if err := lock.Acquire(wait, allAdmissions); err != nil {
+		http.Error(w, "pending live edits could not be saved", http.StatusServiceUnavailable)
+		return nil
+	}
+	return func() { lock.Release(allAdmissions) }
 }
 
 type docWrite func() (service.DocDetail, error)

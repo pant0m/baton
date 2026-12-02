@@ -99,7 +99,12 @@ export async function restorePending() {
     }
   }
 }
-export async function internal(ticket: Ticket, action: string, body?: unknown) {
+export async function internal(
+  ticket: Ticket,
+  action: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) {
   const response = await fetch(
     new URL(
       "/internal/docs/" + ticket.doc + "/" + action,
@@ -115,7 +120,7 @@ export async function internal(ticket: Ticket, action: string, body?: unknown) {
         "X-Member-ID": ticket.id,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(4500),
+      signal: signal ?? AbortSignal.timeout(4500),
     },
   );
   if (response.status === 403 || response.status === 404) reject("rejected");
@@ -142,6 +147,8 @@ export class Live {
   async retire() {
     this.retired = true;
     await this.sequence;
+    for (const release of this.savedAdmissions) release();
+    this.savedAdmissions.clear();
     if (existsSync(this.path))
       pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
   }
@@ -250,7 +257,45 @@ export class Live {
       this.checkpoint();
     });
   }
-  acceptUpdate(update: Uint8Array, connection: Connection) {
+  // A batch keeps its permission to finish before a workspace access change,
+  // even if Go cannot reach the sidecar to request an immediate flush.
+  private admission?: {
+    ready: Promise<Response>;
+    controller: AbortController;
+    users: number;
+  };
+  private savedAdmissions = new Set<() => void>();
+  async holdInput(ticket: Ticket) {
+    if (!this.admission) {
+      const controller = new AbortController();
+      this.admission = {
+        controller,
+        ready: internal(ticket, "hold", undefined, controller.signal),
+        users: 0,
+      };
+    }
+    const lease = this.admission;
+    lease.users++;
+    const release = () => {
+      if (--lease.users === 0) {
+        if (this.admission === lease) this.admission = undefined;
+        lease.controller.abort();
+      }
+    };
+    try {
+      await lease.ready;
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  acceptUpdate(
+    update: Uint8Array,
+    connection: Connection,
+    release: () => void,
+  ) {
+    const version = this.version;
     const candidate = new Y.Doc();
     try {
       Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
@@ -260,6 +305,9 @@ export class Live {
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
       Y.applyUpdate(this.doc, update, { source: "connection", connection });
+      if (version === this.version) return false;
+      this.savedAdmissions.add(release);
+      return true;
     } finally {
       candidate.destroy();
     }
@@ -344,6 +392,8 @@ export class Live {
     if (this.retired) return;
     if (refresh) await this.reconcile();
     while (this.contributors.size || this.needsSnapshot) {
+      const admissions = [...this.savedAdmissions];
+      this.admission = undefined;
       const content = markdown(this.doc);
       const changed = this.version;
       const contributors = new Map(this.contributors),
@@ -373,6 +423,10 @@ export class Live {
         continue;
       }
       this.revision = (await response.json()).revision;
+      for (const release of admissions) {
+        this.savedAdmissions.delete(release);
+        release();
+      }
       this.base = content;
       this.needsSnapshot = false;
       this.retrySave = false;

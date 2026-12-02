@@ -255,7 +255,11 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
 	actorUserID, role := actorUserAndRole(r.Context(), member)
 	if in.Visibility != nil || in.SetLead {
-		defer h.drainLive(r.Context(), workspace.ID)()
+		release := h.drainLive(w, r, workspace.ID)
+		if release == nil {
+			return
+		}
+		defer release()
 	}
 	project, err := h.projects.Update(r.Context(), workspace.ID, id, actorUserID, role, in)
 	if err != nil {
@@ -519,7 +523,11 @@ func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	defer h.drainLive(r.Context(), workspace.ID)()
+	release := h.drainLive(w, r, workspace.ID)
+	if release == nil {
+		return
+	}
+	defer release()
 	if err := h.projects.RemoveMember(r.Context(), workspace.ID, id, userID, member.UserID, member.Role); err != nil {
 		h.writeProjectError(w, "remove project member", err)
 		return

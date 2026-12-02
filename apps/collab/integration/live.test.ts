@@ -352,6 +352,74 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       expect(markdown(reader.document)).toBe("body");
     }
   });
+  test.each([true, false])(
+    "last writer removed, control available %s",
+    async (available) => {
+      const project = await apiCall(
+        "POST",
+        "/api/projects",
+        { name: "Shared", visibility: "private" },
+        pat,
+        201,
+      );
+      const members = "/api/projects/" + project.id + "/members";
+      await apiCall(
+        "POST",
+        members,
+        { user_id: process.env.LIVE_OTHER_ID, role: "member" },
+        pat,
+        201,
+      );
+      const doc = await apiCall(
+        "POST",
+        "/api/docs",
+        { title: "Drain", content: "one\n\ntwo", project_id: project.id },
+        pat,
+        201,
+      );
+      const a = await connect(doc.id),
+        b = await connect(doc.id, other);
+      let closed = "";
+      b.on("close", ({ event }: onCloseParameters) => {
+        closed = event.reason;
+      });
+      text(a, 0).insert(0, "A ");
+      await eventually(() => markdown(b.document).startsWith("A "));
+      text(b, 1).insert(0, "B ");
+      await eventually(
+        () => markdown(a.document).endsWith("B two") && b.unsyncedChanges === 0,
+      );
+      const control = (off: boolean) =>
+        fetch(process.env.LIVE_RESET + "/control?off=" + Number(off), {
+          method: "POST",
+        });
+      try {
+        if (!available) expect((await control(true)).status).toBe(204);
+        await apiCall(
+          "DELETE",
+          members + "/" + process.env.LIVE_OTHER_ID,
+          undefined,
+          pat,
+          204,
+        );
+        drop(a);
+        const history = async () =>
+          (await apiCall("GET", "/api/docs/" + doc.id + "/revisions"))
+            .revisions[0];
+        await eventually(
+          async () => (await history()).content === "A one\n\nB two",
+        );
+        expect((await history()).contributors.at(-1).id).toBe(
+          process.env.LIVE_OTHER_ID,
+        );
+        for (let i = 0; i < 350 && closed !== "rejected"; i++) await delay(100);
+        expect(closed).toBe("rejected");
+      } finally {
+        if (!available) await control(false);
+      }
+    },
+    45000,
+  );
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),

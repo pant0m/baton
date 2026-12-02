@@ -5,11 +5,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -41,7 +43,13 @@ func TestLiveDocumentProcesses(t *testing.T) {
 		t.Fatal(e)
 	}
 	uri.Path = "/" + f.server.Pool.Config().ConnConfig.Database
+	var blockControl atomic.Bool
 	reset := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/control" {
+			blockControl.Store(r.URL.Query().Get("off") == "1")
+			w.WriteHeader(204)
+			return
+		}
 		if r.URL.Path == "/agent-trigger" {
 			_, err := f.server.Pool.Exec(r.Context(), "UPDATE runs SET triggered_by_type='agent', triggered_by_id=agent_id WHERE workspace_id=$1 AND id=$2", f.ws, f.bundle.Run.ID)
 			if err != nil {
@@ -61,8 +69,18 @@ func TestLiveDocumentProcesses(t *testing.T) {
 	defer reset.Close()
 	public, internal, collab := collabPort(t), collabPort(t), collabPort(t)
 	shared := []string{"BATON_COLLAB_SECRET=test-only-secret", "BATON_COLLAB_URL=http://127.0.0.1:" + collab, "BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:" + internal, "BATON_COLLAB_INTERNAL_ADDR=127.0.0.1:" + internal, "BATON_COLLAB_PORT=" + collab, "BATON_COLLAB_STATE_DIR=" + t.TempDir()}
+	upstream, _ := url.Parse("http://127.0.0.1:" + collab)
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if blockControl.Load() && strings.HasPrefix(r.URL.Path, "/internal/") {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer control.Close()
 	goServer := exec.Command(binary)
-	goServer.Env = append(append(os.Environ(), shared...), "BATON_DATABASE_URL="+uri.String(), "BATON_JWT_SECRET=0123456789abcdef0123456789abcdef", "BATON_HOST=127.0.0.1", "BATON_PORT="+public, "BATON_STORAGE_DIR="+t.TempDir())
+	goServer.Env = append(append(os.Environ(), shared...), "BATON_COLLAB_URL="+control.URL, "BATON_DATABASE_URL="+uri.String(), "BATON_JWT_SECRET=0123456789abcdef0123456789abcdef", "BATON_HOST=127.0.0.1", "BATON_PORT="+public, "BATON_STORAGE_DIR="+t.TempDir())
 	goServer.Stderr = os.Stderr
 	if e := goServer.Start(); e != nil {
 		t.Fatal(e)
