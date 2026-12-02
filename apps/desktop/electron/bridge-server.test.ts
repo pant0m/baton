@@ -208,7 +208,7 @@ describe("BridgeServer", () => {
     }
   });
 
-  it("tunnels /api/realtime WebSocket upgrades with Origin rewritten to targetServerUrl", async () => {
+  for (const path of ["/api/realtime", "/api/collab"]) it(`tunnels ${path} WebSocket upgrades with Origin rewritten to targetServerUrl`, async () => {
     const staticDir = mkdtempSync(join(tmpdir(), "baton-bridge-ws-"));
     tempDirs.push(staticDir);
     writeFileSync(join(staticDir, "index.html"), "<!doctype html>");
@@ -263,7 +263,7 @@ describe("BridgeServer", () => {
         const req = httpRequest({
           hostname: bridgeUrl.hostname,
           port: Number(bridgeUrl.port),
-          path: "/api/realtime?workspace_id=ws-rt-1",
+          path: path + "?workspace_id=ws-rt-1",
           method: "GET",
           headers: {
             Connection: "Upgrade",

@@ -347,6 +347,7 @@ export interface ApiClient {
   listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
   getDocReference(id: string, scope?: RequestScope): Promise<{status: "visible" | "forbidden" | "deleted"; title?: string}>;
+  docCollabTicket(id: string, scope?: RequestScope): Promise<{enabled: false} | {enabled: true; epoch: string; ticket: string; expires_at: number}>;
   getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;
   updateDoc(id: string, input: UpdateDocInput, scope?: WriteScope): Promise<DocDetail>;
   moveDoc(id: string, input: MoveDocInput, scope?: WriteScope): Promise<DocDetail>;

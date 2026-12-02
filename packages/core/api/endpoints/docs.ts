@@ -47,6 +47,13 @@ export function docEndpoints({ request }: RequestContext) {
         status: z.enum(["visible", "forbidden", "deleted"]).catch("forbidden"), title: z.string().optional(),
       }).parse(data));
     },
+    docCollabTicket(id, scope = {}) {
+      return request(() => docPath(id) + "/collab-ticket", { ...scope, method: "POST" }, data =>
+        z.discriminatedUnion("enabled", [
+          z.object({ enabled: z.literal(false) }),
+          z.object({ enabled: z.literal(true), ticket: z.string().min(1), epoch: z.uuid(), expires_at: z.number().int() }),
+        ]).parse(data));
+    },
     getDoc(id, scope = {}) {
       return request(
         () => docPath(id),
