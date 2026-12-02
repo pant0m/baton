@@ -601,6 +601,43 @@ func (q *Queries) ListActiveSquadParentIssues(ctx context.Context, arg ListActiv
 	return items, nil
 }
 
+const listFinishedChildIssues = `-- name: ListFinishedChildIssues :many
+SELECT i.id, i.number FROM issues i
+JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
+WHERE i.workspace_id = $1 AND i.parent_id = $2 AND s.category = 'done'
+ORDER BY i.number
+`
+
+type ListFinishedChildIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+}
+
+type ListFinishedChildIssuesRow struct {
+	ID     uuid.UUID `json:"id"`
+	Number int32     `json:"number"`
+}
+
+func (q *Queries) ListFinishedChildIssues(ctx context.Context, arg ListFinishedChildIssuesParams) ([]ListFinishedChildIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listFinishedChildIssues, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFinishedChildIssuesRow{}
+	for rows.Next() {
+		var i ListFinishedChildIssuesRow
+		if err := rows.Scan(&i.ID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueChildren = `-- name: ListIssueChildren :many
 SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,

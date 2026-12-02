@@ -62,7 +62,21 @@ const MaxClaimBundleBytes = 64 << 20
 const BranchModelTask = "task"
 
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
+type RelatedIssue struct {
+	ID         uuid.UUID `json:"id"`
+	Identifier string    `json:"identifier"`
+}
+
+type TaskRelationships struct {
+	Parent                *RelatedIssue  `json:"parent,omitempty"`
+	FinishedChildren      []RelatedIssue `json:"finished_children,omitempty"`
+	FinishedPrerequisites []RelatedIssue `json:"finished_prerequisites,omitempty"`
+	SquadAssigned         bool           `json:"squad_assigned,omitempty"`
+	Responsible           bool           `json:"responsible,omitempty"`
+}
+
 type RunExecutionBundle struct {
+	TaskRelationships      *TaskRelationships     `json:"task_relationships,omitempty"`
 	BranchModel            string                 `json:"branch_model,omitempty"`
 	Run                    RunDescriptor          `json:"run"`
 	RunToken               string                 `json:"run_token"`

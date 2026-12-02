@@ -293,3 +293,8 @@ WHERE i.workspace_id = @workspace_id
   )
 ORDER BY i.updated_at DESC, i.id DESC
 LIMIT @page_size;
+-- name: ListFinishedChildIssues :many
+SELECT i.id, i.number FROM issues i
+JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
+WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id AND s.category = 'done'
+ORDER BY i.number;

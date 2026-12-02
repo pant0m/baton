@@ -571,3 +571,24 @@ func TestClaimedChatRunDeclaresNoBranchModel(t *testing.T) {
 		t.Fatalf("branch model = %q", got)
 	}
 }
+func TestClaimFinishedIssueRelationships(t *testing.T) {
+	f := newRunFixture(t)
+	issue := f.createRunIssue(t, "todo")
+	child := f.createRunIssue(t, "done")
+	open := f.createRunIssue(t, "todo")
+	for _, id := range []uuid.UUID{child.ID, open.ID} {
+		if _, err := f.pool.Exec(t.Context(), "UPDATE issues SET parent_id=$1 WHERE workspace_id=$2 AND id=$3", issue.ID, f.ws, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.pool.Exec(t.Context(), "UPDATE issues SET assignee_type='agent', assignee_id=$1 WHERE workspace_id=$2 AND id=$3", f.agent, f.ws, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), "INSERT INTO issue_dependencies(workspace_id,issue_id,blocker_id,created_by_type,created_by_id,created_at) VALUES($1,$2,$3,'member',$4,now())", f.ws, issue.ID, child.ID, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	r := f.mustClaim(t, f.seedRun(t, issue.ID)).TaskRelationships
+	if r == nil || !r.Responsible || r.SquadAssigned || r.Parent != nil || len(r.FinishedChildren) != 1 || r.FinishedChildren[0].ID != child.ID || len(r.FinishedPrerequisites) != 1 || r.FinishedPrerequisites[0] != r.FinishedChildren[0] {
+		t.Fatalf("relationships = %+v", r)
+	}
+}

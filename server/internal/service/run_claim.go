@@ -447,6 +447,10 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				return issueLookupError("read execution issue", err)
 			}
 			issueRow = issue
+			out.TaskRelationships, err = loadTaskRelationships(ctx, q, issue, workspace.IssuePrefix, claim.AgentID)
+			if err != nil {
+				return fmt.Errorf("read issue relationships: %w", err)
+			}
 			out.Issue = protocol.IssueSnapshot{
 				DirectAssignee:     issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(claim.AgentID),
 				AcceptanceCriteria: issue.AcceptanceCriteria,
@@ -1317,4 +1321,43 @@ func runAuthorName(ctx context.Context, q *db.Queries, ws uuid.UUID, kind string
 		return "", nil
 	}
 	return row.Name, err
+}
+func loadTaskRelationships(ctx context.Context, q *db.Queries, issue db.Issue, prefix string, agentID uuid.UUID) (*protocol.TaskRelationships, error) {
+	r := &protocol.TaskRelationships{SquadAssigned: issue.AssigneeType.String == ActorSquad, Responsible: issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(agentID)}
+	if r.SquadAssigned {
+		squad, err := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: issue.WorkspaceID, ID: issue.AssigneeID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		r.Responsible = err == nil && squad.LeaderAgentID == agentID
+	}
+	related := func(id uuid.UUID, number int32) protocol.RelatedIssue {
+		return protocol.RelatedIssue{ID: id, Identifier: FormatIssueIdentifier(prefix, number)}
+	}
+	if issue.ParentID.Valid && issue.ProjectID.Valid {
+		p, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: issue.WorkspaceID, ID: issue.ParentID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && p.ProjectID == issue.ProjectID && (p.AssigneeType.String == ActorAgent || p.AssigneeType.String == ActorSquad) {
+			r.Parent = new(related(p.ID, p.Number))
+		}
+	}
+	children, err := q.ListFinishedChildIssues(ctx, db.ListFinishedChildIssuesParams{WorkspaceID: issue.WorkspaceID, ParentID: pgconv.UUID(issue.ID)})
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range children {
+		r.FinishedChildren = append(r.FinishedChildren, related(i.ID, i.Number))
+	}
+	links, err := q.ListIssueDependencyLinks(ctx, db.ListIssueDependencyLinksParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID})
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range links {
+		if l.IssueID == issue.ID && l.Category == "done" {
+			r.FinishedPrerequisites = append(r.FinishedPrerequisites, related(l.BlockerID, l.Number))
+		}
+	}
+	return r, nil
 }
