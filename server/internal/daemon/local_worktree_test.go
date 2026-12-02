@@ -387,3 +387,112 @@ func TestLocalWorktreeDisambiguatesNonASCIIAgentNames(t *testing.T) {
 		t.Fatalf("nil owner plan = %q, want baton/agent/...", nilOwnerPlan.name)
 	}
 }
+
+type taskRepoFixture struct {
+	repo  string
+	cfg   WorkspaceConfig
+	locks DirLocks
+	b     *protocol.RunExecutionBundle
+}
+
+func newTaskRepo(t *testing.T) *taskRepoFixture {
+	t.Helper()
+	base, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &taskRepoFixture{repo: filepath.Join(base, "repo"), cfg: WorkspaceConfig{DataDir: filepath.Join(base, "data"), BrowseRoot: base, MachineID: "test"}}
+	initTestLocalGitRepo(t, f.repo, map[string]string{"initial": "initial"})
+	f.b = makeWorktreeBundle(uuid.New(), uuid.New(), uuid.New(), uuid.New(), "Maker", "BAT-7", "test", f.repo)
+	f.b.BranchModel = protocol.BranchModelTask
+	return f
+}
+
+func (f *taskRepoFixture) prepare(t *testing.T) (*localWorktreeSession, func()) {
+	t.Helper()
+	f.b.Run.ID = uuid.New()
+	w, release, err := prepareWorkspace(t.Context(), f.cfg, &f.locks, f.b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w.localWorktree, release
+}
+
+func (f *taskRepoFixture) git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := localGit(f.cfg).Output(t.Context(), dir, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return out
+}
+
+func (f *taskRepoFixture) deliver(t *testing.T) string {
+	t.Helper()
+	w, release := f.prepare(t)
+	defer release()
+	writeTestFile(t, filepath.Join(w.workDir, "a.txt"), "maker")
+	out, err := w.finalize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.Branch
+}
+
+func TestTaskBranchSharedAcrossAgents(t *testing.T) {
+	f := newTaskRepo(t)
+	f.deliver(t)
+	f.b.Agent.Name = "Checker"
+	f.b.Run.AgentID = uuid.New()
+	w, release := f.prepare(t)
+	defer release()
+	data, err := os.ReadFile(filepath.Join(w.workDir, "a.txt"))
+	if w.branch != "baton/bat-7" || !w.continued || string(data) != "maker" || err != nil {
+		t.Fatalf("branch=%q continued=%v file=%q err=%v", w.branch, w.continued, data, err)
+	}
+}
+
+func TestTaskBranchNameIgnoresAgentName(t *testing.T) {
+	f := newTaskRepo(t)
+	for _, name := range []string{"Maker", "Checker"} {
+		f.b.Agent.Name = name
+		if p := resolveLocalBranchPlan(t.Context(), f.cfg, f.repo, f.b, "HEAD"); p.name != "baton/bat-7" {
+			t.Fatalf("%s: %s", name, p.name)
+		}
+	}
+}
+
+func TestLegacyBranchWhenModelUnset(t *testing.T) {
+	f := newTaskRepo(t)
+	f.b.BranchModel = ""
+	if got := f.deliver(t); got != "baton/maker/bat-7" {
+		t.Fatal(got)
+	}
+}
+
+func TestTaskBranchFastForwardsAfterUserMerge(t *testing.T) {
+	f := newTaskRepo(t)
+	if got := f.deliver(t); got != "baton/bat-7" {
+		t.Fatal(got)
+	}
+	f.git(t, f.repo, "merge", "--ff-only", "baton/bat-7")
+	f.git(t, f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "user")
+	tip := f.git(t, f.repo, "rev-parse", "HEAD")
+	w, release := f.prepare(t)
+	defer release()
+	f.git(t, w.workDir, "merge-base", "--is-ancestor", tip, "HEAD")
+	if w.branch != "baton/bat-7" || w.continued {
+		t.Fatalf("branch=%q continued=%v", w.branch, w.continued)
+	}
+}
+
+func TestTaskBranchDoesNotAdoptLegacyOrForeignBranch(t *testing.T) {
+	f := newTaskRepo(t)
+	f.git(t, f.repo, "branch", "baton/bat-7")
+	before := f.git(t, f.repo, "rev-parse", "baton/bat-7")
+	w, release := f.prepare(t)
+	defer release()
+	if w.branch != "baton/bat-7-"+w.owner.fingerprint() || f.git(t, f.repo, "rev-parse", "baton/bat-7") != before {
+		t.Fatal(w.branch)
+	}
+}

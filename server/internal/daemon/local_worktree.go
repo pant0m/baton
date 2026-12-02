@@ -38,13 +38,14 @@ const (
 )
 
 type worktreeOwner struct {
+	taskModel   bool
 	WorkspaceID string
 	AgentID     string
 	IssueID     string
 }
 
 func (o worktreeOwner) valid() bool {
-	return o.WorkspaceID != "" && o.AgentID != "" && o.IssueID != ""
+	return o.WorkspaceID != "" && ((o.AgentID == "") == o.taskModel) && o.IssueID != ""
 }
 
 func (o worktreeOwner) fingerprint() string {
@@ -59,6 +60,7 @@ type localBranchRecord struct {
 }
 
 type localBranchPlan struct {
+	taskModel      bool
 	name           string
 	base           string
 	conversational bool
@@ -80,6 +82,7 @@ func (p localBranchPlan) altName(runID string) string {
 // localWorktreeSession manages a single isolated git worktree created for a
 // local_directory project resource configured with mode="worktree".
 type localWorktreeSession struct {
+	taskModel         bool
 	cfg               WorkspaceConfig
 	locks             *DirLocks
 	gitRoot           string
@@ -265,19 +268,20 @@ func prepareLocalWorktreeSession(
 	}
 
 	wt := &localWorktreeSession{
-		cfg:            cfg,
-		locks:          locks,
-		gitRoot:        gitRoot,
-		gitRootLockKey: gitRootLockKey,
-		runEnvDir:      runEnvDir,
-		worktreePath:   worktreePath,
-		workDir:        workDir,
-		branch:         actualBranch,
-		baseCommit:     plan.base,
-		createdBranch:  createdBranch,
-		continued:      plan.continues,
-		userState:      userState,
-		priorState:     plan.priorState,
+		taskModel:       plan.taskModel,
+		cfg:             cfg,
+		locks:           locks,
+		gitRoot:         gitRoot,
+		gitRootLockKey:  gitRootLockKey,
+		runEnvDir:       runEnvDir,
+		worktreePath:    worktreePath,
+		workDir:         workDir,
+		branch:          actualBranch,
+		baseCommit:      plan.base,
+		createdBranch:   createdBranch,
+		continued:       plan.continues,
+		userState:       userState,
+		priorState:      plan.priorState,
 		owner:           plan.owner,
 		tracksState:     plan.tracksState && actualBranch == plan.name,
 		addCoAuthoredBy: bundle != nil && bundle.AddCoAuthoredBy,
@@ -662,7 +666,9 @@ func (w *localWorktreeSession) recordState(ctx context.Context, checkpoint strin
 	var msg strings.Builder
 	msg.WriteString("baton: local worktree branch state\n\n")
 	fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerWorkspace, w.owner.WorkspaceID)
-	fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerAgent, w.owner.AgentID)
+	if !w.owner.taskModel {
+		fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerAgent, w.owner.AgentID)
+	}
 	fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerIssue, w.owner.IssueID)
 
 	args := append(gitCommitIdentityArgs(ctx, w.cfg, w.gitRoot),
@@ -830,6 +836,11 @@ func resolveLocalBranchPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 			}
 		}
 	}
+	taskModel := bundle != nil && bundle.BranchModel == protocol.BranchModelTask
+	if taskModel {
+		owner.taskModel = true
+		owner.AgentID = ""
+	}
 	agentSeg := sanitizeBranchSegment(agentName, "")
 	if agentSeg == "" {
 		if owner.AgentID != "" {
@@ -839,13 +850,17 @@ func resolveLocalBranchPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 		}
 	}
 	fallback := localBranchPlan{
-		name: fmt.Sprintf("baton/%s/%s", agentSeg, shortUUIDSegment(runID)),
-		base: headSHA,
+		taskModel: taskModel,
+		name:      fmt.Sprintf("baton/%s/%s", agentSeg, shortUUIDSegment(runID)),
+		base:      headSHA,
 	}
 	if issueKey == "" || !owner.valid() {
 		return fallback
 	}
 	preferred := fmt.Sprintf("baton/%s/%s", agentSeg, sanitizeBranchSegment(issueKey, shortUUIDSegment(owner.IssueID)))
+	if taskModel {
+		preferred = "baton/" + sanitizeBranchSegment(issueKey, shortUUIDSegment(owner.IssueID))
+	}
 	for _, candidate := range []string{preferred, preferred + "-" + owner.fingerprint()} {
 		if plan, ok := planConversationBranch(ctx, cfg, gitRoot, candidate, headSHA, owner); ok {
 			return plan
@@ -856,6 +871,7 @@ func resolveLocalBranchPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot st
 
 func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, name, headSHA string, owner worktreeOwner) (localBranchPlan, bool) {
 	plan := localBranchPlan{
+		taskModel:      owner.taskModel,
 		name:           name,
 		base:           headSHA,
 		conversational: true,
@@ -899,6 +915,7 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 		return localBranchRecord{}, false
 	}
 	rec := localBranchRecord{state: parents[0], checkpoint: parents[1]}
+	rec.owner.taskModel = true
 	for line := range strings.SplitSeq(body, "\n") {
 		k, v, found := strings.Cut(strings.TrimSpace(line), ":")
 		if !found {
@@ -909,6 +926,7 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 		case ownerTrailerWorkspace:
 			rec.owner.WorkspaceID = v
 		case ownerTrailerAgent:
+			rec.owner.taskModel = false
 			rec.owner.AgentID = v
 		case ownerTrailerIssue:
 			rec.owner.IssueID = v
