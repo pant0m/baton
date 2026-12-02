@@ -43,6 +43,8 @@ const (
 	runWorktreeDeliveryRefused  = "run failed (worktree could not be finalized; changes preserved on disk)"
 	runBudgetExceeded           = "run failed (single-run budget exceeded)"
 	runDoomLoopDetected         = "run failed (doom-loop detected: repeated tool calls)"
+	runShipFailed               = "run failed (Git delivery did not complete)"
+	runShipLFSUploadFailed      = "run failed (Git LFS objects were not uploaded)"
 	runShipSecretDetected       = "run failed (potential secret detected in diff; push blocked)"
 	runAuthFailed               = "run failed (CLI authentication failed or expired)"
 	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
@@ -85,6 +87,10 @@ func failureMessageForCode(code string) string {
 		return runBudgetExceeded
 	case "run_doom_loop":
 		return runDoomLoopDetected
+	case "ship_failed":
+		return runShipFailed
+	case "ship_lfs_upload_failed":
+		return runShipLFSUploadFailed
 	case "ship_secret_detected":
 		return runShipSecretDetected
 	case "auth_failed":
@@ -111,7 +117,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runHeartbeatExpired, runGenerationReplaced, runRuntimeOffline, runWorktreeUnsupported, runDockerSandboxUnsupported,
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
-		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected,
+		runBudgetExceeded, runDoomLoopDetected, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
 		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed:
 		return stored
 	}

@@ -64,6 +64,8 @@ export const collabMessages = {
   runFailedWorktreeDeliveryRefused: "运行失败：未能将本次改动提交或记录到任务分支，原 worktree 已保留在磁盘以免丢失改动。",
   runFailedSingleRunBudget: "运行失败：超出单次运行预算上限（Token 或金额）",
   runFailedDoomLoop: "运行失败：检测到工具调用死循环，已自动熔断",
+  runFailedShipLFS: "运行失败：Git LFS 对象未上传",
+  runFailedShip: "运行失败：Git 交付未完成",
   runFailedSecretDetected: "运行失败：改动中检测到疑似密钥，已阻止推送",
   runFailedRateLimited: "运行失败：模型服务暂时限制请求频率或并发数",
   runFailedVerificationChecks: "运行失败：验证检查未通过",

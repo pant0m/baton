@@ -17,6 +17,8 @@ export function runFailureMessage(message: string) {
     case "run failed (worktree could not be finalized; changes preserved on disk)": return t("runFailedWorktreeDeliveryRefused");
     case "run failed (single-run budget exceeded)": return t("runFailedSingleRunBudget");
     case "run failed (doom-loop detected: repeated tool calls)": return t("runFailedDoomLoop");
+    case "run failed (Git LFS objects were not uploaded)": return t("runFailedShipLFS");
+    case "run failed (Git delivery did not complete)": return t("runFailedShip");
     case "run failed (potential secret detected in diff; push blocked)": return t("runFailedSecretDetected");
     case "run failed (upstream request rate or concurrency limit reached)": return t("runFailedRateLimited");
     case "run failed (CLI authentication failed or expired)": return t("runFailedAuth");

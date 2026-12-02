@@ -256,7 +256,7 @@ func shipScanBase(ctx context.Context, runner gitRunner, repoDir, branch string,
 	return "", errors.New("could not resolve the target branch for secret scanning")
 }
 
-func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string, res protocol.ProjectResourceSnapshot) ([]string, error) {
+func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip, pushURL string, res protocol.ProjectResourceSnapshot) ([]string, error) {
 	base, err := shipScanBase(ctx, runner, repoDir, tip, res)
 	if err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func scanTaskHistory(ctx context.Context, runner gitRunner, repoDir, tip string,
 	if res.BaseBranch != "" {
 		target = "refs/heads/" + res.BaseBranch
 	}
-	if advertised, err := runner.Output(ctx, repoDir, "ls-remote", "origin", target); err == nil {
+	if advertised, err := runner.Output(ctx, repoDir, "ls-remote", "--", pushURL, target); err == nil {
 		fields := strings.Fields(advertised)
 		if len(fields) == 2 && rawCommitSHAPattern.MatchString(fields[0]) {
 			if _, err := runner.Output(ctx, repoDir, "merge-base", "--is-ancestor", base, fields[0]); err == nil {
@@ -487,8 +487,16 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		redact = func(s string) string { return s }
 	}
 	logWarn := func(err error) {
-		if err != nil && opts.Log != nil {
-			opts.Log(errors.New(redact(err.Error())))
+		if err != nil {
+			out.Outcome = "failed"
+			out.FailureKind = agent.FailurePermanent
+			if out.FailureCode == "" {
+				out.FailureCode = "ship_failed"
+			}
+			out.FailureMessage = redact(err.Error())
+			if opts.Log != nil {
+				opts.Log(errors.New(out.FailureMessage))
+			}
 		}
 	}
 
@@ -545,6 +553,16 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		defer unlock()
 	}
 
+	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "--push", "--all", "origin")
+	if err != nil || remoteURL == "" {
+		logWarn(fmt.Errorf("cannot determine push URL for origin: %v", err))
+		return
+	}
+	pushURLs := strings.Split(remoteURL, "\n")
+	target := pushURLs[0]
+	info := parseRemoteRepoInfo(target, bundle)
+	runner = runner.withRemoteAuth(target, info)
+
 	// Step 1: Secret scan on added diff lines before any network push.
 	pushSource := "refs/heads/" + branch
 	var findings []string
@@ -552,7 +570,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	if work.localWorktree != nil && work.localWorktree.taskModel {
 		pushSource, diffErr = runner.Output(shipCtx, repoDir, "rev-parse", "--verify", pushSource+"^{commit}")
 		if diffErr == nil {
-			findings, diffErr = scanTaskHistory(shipCtx, runner, repoDir, pushSource, *res)
+			findings, diffErr = scanTaskHistory(shipCtx, runner, repoDir, pushSource, target, *res)
 		}
 	} else {
 		findings, diffErr = scanGitDiffForSecrets(shipCtx, runner, repoDir, baseCommit, branch)
@@ -571,26 +589,41 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 		return
 	}
 
-	// Step 2: Push branch to origin and open/reuse Draft PR.
-	remoteURL, err := runner.Output(shipCtx, repoDir, "remote", "get-url", "--push", "--all", "origin")
-	if err != nil || remoteURL == "" {
-		logWarn(fmt.Errorf("cannot determine push URL for origin: %v", err))
+	if len(pushURLs) > 1 {
+		out.FinalText += fmt.Sprintf("\n\n%d additional push URL(s) on origin were not pushed to.", len(pushURLs)-1)
+	}
+	if info.Provider == "" || info.Token == "" {
+		logWarn(errors.New("missing remote hosting provider or token for PR destination"))
 		return
 	}
-	pushURLs := strings.Split(remoteURL, "\n")
-	for _, target := range pushURLs {
-		runner = runner.withRemoteAuth(target, parseRemoteRepoInfo(target, bundle))
+	// Hooks are disabled. Include historical pointers removed in a later commit.
+	pointers, err := runner.Output(shipCtx, repoDir, "log", "--format=%H", "--max-count=1", "--root", "-m", "-G", "^version https://git-lfs[.]github[.]com/spec/v1$", pushSource, "--")
+	if err != nil {
+		logWarn(fmt.Errorf("inspect Git LFS pointers: %w", err))
+		return
 	}
-	// Git pushes to every configured destination; the first hosts the draft PR.
-	info := parseRemoteRepoInfo(pushURLs[0], bundle)
-	pushArgs := []string{"-c", "remote.origin.mirror=false", "push", "origin", pushSource + ":refs/heads/" + branch}
+	if pointers == "" {
+		pointers, err = runner.Output(shipCtx, repoDir, "log", "--format=%H", "--max-count=1", "--root", "-m", "-G", "(^|[[:space:]])filter=lfs([[:space:]]|$)", pushSource, "--", ":(glob)**/.gitattributes")
+		if err != nil {
+			logWarn(fmt.Errorf("inspect Git LFS attributes: %w", err))
+			return
+		}
+	}
+	if pointers != "" {
+		// SSH remotes negotiate their LFS endpoint with git-lfs-authenticate.
+		lfsEndpoint := ""
+		if strings.HasPrefix(target, "https://") {
+			lfsEndpoint = strings.TrimRight(target, "/") + "/info/lfs"
+		}
+		if _, err := runner.Output(shipCtx, repoDir, "-c", "lfs.allowincompletepush=false", "-c", "remote.baton-delivery.url="+target, "-c", "remote.baton-delivery.pushurl="+target, "-c", "lfs.url="+lfsEndpoint, "-c", "lfs.pushurl="+lfsEndpoint, "-c", "remote.baton-delivery.lfspushurl="+lfsEndpoint, "lfs", "push", "--all", "baton-delivery", pushSource); err != nil {
+			out.FailureCode = "ship_lfs_upload_failed"
+			logWarn(fmt.Errorf("Git LFS objects were not uploaded: %w", err))
+			return
+		}
+	}
+	pushArgs := []string{"push", "--", target, pushSource + ":refs/heads/" + branch}
 	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
 		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
-		return
-	}
-
-	if info.Provider == "" || info.Token == "" || info.Owner == "" || info.Repo == "" {
-		logWarn(fmt.Errorf("baton ship pushed %s but skipped PR creation: missing remote hosting provider or token", branch))
 		return
 	}
 

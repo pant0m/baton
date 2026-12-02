@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -122,7 +125,7 @@ func deliveryTestHost(t *testing.T, bare string, api http.Handler) *httptest.Ser
 	}
 	backend := &cgi.Handler{Path: git, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(filepath.Dir(bare)), "GIT_HTTP_EXPORT_ALL=1"}}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, ".git/") {
+		if strings.Contains(r.URL.Path, ".git/") && !strings.Contains(r.URL.Path, "/info/lfs/") {
 			backend.ServeHTTP(w, r)
 			return
 		}
@@ -222,6 +225,11 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 		}
 		defer release()
 
+		if fileName == "feature.go" {
+			if _, err := fixtureGit.Output(ctx, cloneDir, "remote", "set-url", "--add", "--push", "origin", filepath.Join(dataDir, "absent.git")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := os.WriteFile(filepath.Join(work.Name(), fileName), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -245,6 +253,9 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 	first := runShipTurn("feature.go", "package widgets\n")
 	if first.Outcome != "completed" || first.PRURL != ghServer.URL+"/acme/widgets/pull/42" {
 		t.Fatalf("first ship outcome = %+v", first)
+	}
+	if !strings.Contains(first.FinalText, "1 additional push URL") {
+		t.Fatal("missing skipped destination in result")
 	}
 	if createCalls.Load() != 1 {
 		t.Fatalf("createCalls = %d, want 1", createCalls.Load())
@@ -410,10 +421,19 @@ func runTaskShipTest(t *testing.T, model, base string, review, secret, removed b
 	f := newTaskRepo(t)
 	f.b.BranchModel = model
 	f.cfg.AllowFileGitURLs = true
-	remote := filepath.Join(t.TempDir(), "remote.git")
+	remote := filepath.Join(t.TempDir(), "team", "history.git")
 	f.git(t, f.repo, "init", "--bare", remote)
 	f.git(t, f.repo, "remote", "add", "origin", remote)
 	f.git(t, f.repo, "push", "origin", "main")
+	api := deliveryTestHost(t, remote, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmt.Fprint(w, "[]")
+		} else {
+			fmt.Fprintf(w, `{"html_url":"https://%s/team/history/pull/1"}`, r.Host)
+		}
+	}))
+	f.git(t, f.repo, "remote", "set-url", "--push", "origin", api.URL+"/team/history.git")
+	f.b.Agent.EnvVars = map[string]string{"GITHUB_API_URL": api.URL, "GITHUB_TOKEN": "history-fixture-token"}
 	res := &f.b.Project.Resources[0]
 	res.BaseBranch = base
 	w, release := f.prepare(t)
@@ -445,7 +465,7 @@ func runTaskShipTest(t *testing.T, model, base string, review, secret, removed b
 		t.Fatal(err)
 	}
 	result := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}, BranchName: out.Branch}
-	shipCompletedRun(t.Context(), &f.locks, &workspace{localWorktree: w, resource: res}, f.b, &result, ShipOptions{AllowFileGitURLs: true})
+	shipCompletedRun(t.Context(), &f.locks, &workspace{localWorktree: w, resource: res}, f.b, &result, ShipOptions{AllowFileGitURLs: true, HTTPClient: api.Client()})
 	_, err = localGit(f.cfg).Output(t.Context(), remote, "rev-parse", "--verify", "refs/heads/"+first.Branch)
 	return result, err == nil
 }
@@ -460,7 +480,7 @@ func TestShipScansEarlierRunsOnTaskBranch(t *testing.T) {
 }
 func TestShipSkipsPushWhenScanBaseUnresolvable(t *testing.T) {
 	out, pushed := runTaskShipTest(t, "task", "", false, false, false)
-	if pushed || out.Outcome != "completed" {
+	if pushed || out.Outcome != "failed" {
 		t.Fatalf("%+v pushed=%v", out, pushed)
 	}
 }
@@ -472,14 +492,14 @@ func TestShipSkippedForReadOnlyRun(t *testing.T) {
 }
 func TestShipLegacyScanRangeUnchanged(t *testing.T) {
 	out, pushed := runTaskShipTest(t, "", "main", false, true, false)
-	if !pushed || out.Outcome != "completed" {
+	if !pushed || out.Outcome != "completed" || out.PRURL == "" {
 		t.Fatalf("%+v pushed=%v", out, pushed)
 	}
 }
 
 func TestShipPushesCleanTaskHistory(t *testing.T) {
 	out, pushed := runTaskShipTest(t, "task", "main", false, false, false)
-	if !pushed || out.Outcome != "completed" {
+	if !pushed || out.Outcome != "completed" || out.PRURL == "" {
 		t.Fatalf("%+v pushed=%v", out, pushed)
 	}
 }
@@ -680,5 +700,136 @@ func TestReturnedPRBelongsToRepository(t *testing.T) {
 		if got, err := info.checkedPR(raw); err == nil || got != "" {
 			t.Fatal("accepted unrelated or credential-bearing link")
 		}
+	}
+}
+
+func TestLFSUploadFailurePreventsDelivery(t *testing.T) {
+	bare, dir := initBareAndCloneRepo(t, "acme", "lfs")
+	cfg := WorkspaceConfig{AllowFileGitURLs: true}
+	g := workspaceGit(cfg)
+	api := deliveryTestHost(t, bare, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("PR API called before LFS upload") }))
+	target := api.URL + "/acme/lfs.git"
+	if _, err := g.Output(t.Context(), dir, "remote", "set-url", "--push", "origin", target); err != nil {
+		t.Fatal(err)
+	}
+	base, err := g.Output(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Output(t.Context(), dir, "switch", "-c", "delivery"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "asset"), "version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("1", 64)+"\nsize 1\n")
+	if _, err := commitWorktreeAll(t.Context(), cfg, dir, "pointer"); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git-lfs"), []byte("#!/bin/sh\necho upload-refused >&2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	out := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}, BranchName: "delivery"}
+	b := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: map[string]string{"GITHUB_API_URL": api.URL, "GH_TOKEN": "fixture"}}}
+	shipCompletedRun(t.Context(), nil, &workspace{Root: root, initialCommit: base, resource: &protocol.ProjectResourceSnapshot{AutoPR: true}}, b, &out, ShipOptions{HTTPClient: api.Client()})
+	if out.Outcome != "failed" || out.FailureCode != "ship_lfs_upload_failed" || !strings.Contains(out.FailureMessage, "objects were not uploaded") || !strings.Contains(out.FailureMessage, "upload-refused") {
+		t.Fatal(out)
+	}
+	if _, err := g.Output(t.Context(), bare, "rev-parse", "--verify", "refs/heads/delivery"); err == nil {
+		t.Error("pushed before upload")
+	}
+}
+
+func TestShipUploadsLFSObjectsBeforePR(t *testing.T) {
+	if _, err := exec.LookPath("git-lfs"); err != nil {
+		t.Skip("git-lfs required")
+	}
+	const contents = "asset fixture\n"
+	const token = "lfs-delivery-token"
+	oid := fmt.Sprintf("%x", sha256.Sum256([]byte(contents)))
+	bare, dir := initBareAndCloneRepo(t, "acme", "assets")
+	var uploaded atomic.Bool
+	api := deliveryTestHost(t, bare, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/acme/assets.git/info/lfs/objects/batch":
+			if _, pass, ok := r.BasicAuth(); !ok || pass != token {
+				t.Error("LFS batch missing scoped Git credential")
+				http.Error(w, "authentication required", 401)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"transfer": "basic", "objects": []map[string]any{{"oid": oid, "size": len(contents), "actions": map[string]any{"upload": map[string]any{"href": "https://" + r.Host + "/acme/assets.git/info/lfs/upload"}}}}})
+		case "/acme/assets.git/info/lfs/upload":
+			data, err := io.ReadAll(r.Body)
+			if err != nil || string(data) != contents {
+				t.Error("incorrect uploaded LFS object")
+			}
+			uploaded.Store(true)
+		case "/repos/acme/assets/pulls":
+			if !uploaded.Load() {
+				t.Error("PR requested before LFS object arrived")
+			}
+			if r.Method == "GET" {
+				fmt.Fprint(w, "[]")
+				return
+			}
+			fmt.Fprintf(w, `{"html_url":"https://%s/acme/assets/pull/1"}`, r.Host)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	g := workspaceGit(WorkspaceConfig{AllowFileGitURLs: true})
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := g.Output(t.Context(), dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run("remote", "set-url", "--push", "origin", api.URL+"/acme/assets.git")
+	base := run("rev-parse", "HEAD")
+	run("switch", "-c", "asset")
+	run("lfs", "install", "--local", "--skip-repo")
+	writeTestFile(t, filepath.Join(dir, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+	writeTestFile(t, filepath.Join(dir, "sample.bin"), contents)
+	run("add", ".")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "add LFS asset")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	out := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}, BranchName: "asset"}
+	b := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: map[string]string{"GITHUB_API_URL": api.URL, "GITHUB_TOKEN": token}}}
+	shipCompletedRun(t.Context(), nil, &workspace{Root: root, initialCommit: base, resource: &protocol.ProjectResourceSnapshot{AutoPR: true, BaseBranch: "main"}}, b, &out, ShipOptions{HTTPClient: api.Client()})
+	if !uploaded.Load() || out.PRURL != api.URL+"/acme/assets/pull/1" {
+		t.Fatal(out)
+	}
+}
+
+func TestShipRequiresPRDestinationBeforePush(t *testing.T) {
+	bare, dir := initBareAndCloneRepo(t, "acme", "local")
+	g := workspaceGit(WorkspaceConfig{AllowFileGitURLs: true})
+	base, err := g.Output(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Output(t.Context(), dir, "switch", "-c", "test"); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	out := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}, BranchName: "test"}
+	shipCompletedRun(t.Context(), nil, &workspace{Root: root, resource: &protocol.ProjectResourceSnapshot{AutoPR: true}, initialCommit: base}, nil, &out, ShipOptions{AllowFileGitURLs: true})
+	if _, err := g.Output(t.Context(), bare, "rev-parse", "--verify", "refs/heads/test"); err == nil {
+		t.Fatal("pushed without a PR destination")
 	}
 }

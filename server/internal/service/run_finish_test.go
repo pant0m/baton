@@ -448,3 +448,21 @@ func testRateLimitedRetry(t *testing.T, route string) {
 		t.Fatalf("exhausted retry: %+v %v", result, err)
 	}
 }
+func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
+	f := newRunFixture(t)
+	issue := f.createRunIssue(t, "todo")
+	id := f.seedRun(t, issue.ID)
+	f.mustClaim(t, id)
+	req := f.finishRequest("failed", "permanent")
+	req.FailureCode = "ship_lfs_upload_failed"
+	if _, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.q.GetRunInternal(t.Context(), db.GetRunInternalParams{WorkspaceID: f.ws, ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := service.PublicRunFailureMessage(r.Status, r.FailureKind, r.FailureMessage); !strings.Contains(got, "LFS objects were not uploaded") {
+		t.Fatalf("public run result: %s", got)
+	}
+}
