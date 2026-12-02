@@ -34,6 +34,12 @@ export class DocumentSession<T extends Revision> {
     this.suspended = false;
     this.schedule();
   }
+  limitedBodyBytes?: number;
+  holdLimitedBody(base: T, content: string) {
+    this.limitedBodyBytes = new TextEncoder().encode(content).length;
+    this.recoverBody(base, content);
+    this.changed();
+  }
   liveBody = false;
   livePending = false;
   base: T;
@@ -61,7 +67,7 @@ export class DocumentSession<T extends Revision> {
   }
   get canJoinLive() {
     return (
-      this.status === "saved" && !this.pending && !this.composing && !this.dirty
+      this.limitedBodyBytes === undefined && this.status === "saved" && !this.pending && !this.composing && !this.dirty
     );
   }
   recoverBody(base: T, content: string) {
@@ -86,6 +92,10 @@ export class DocumentSession<T extends Revision> {
   }
   edit(change: Partial<Draft>) {
     this.draft = { ...this.draft, ...change };
+    if (this.limitedBodyBytes !== undefined && change.content !== undefined) {
+      const bytes = new TextEncoder().encode(change.content).length;
+      if (bytes < this.limitedBodyBytes && bytes <= 2 * 1024 * 1024) this.limitedBodyBytes = undefined;
+    }
     this.lastEdit = Date.now();
     if (this.status !== "conflict")
       this.status = this.dirty || this.pending ? "saving" : "saved";
@@ -137,6 +147,7 @@ export class DocumentSession<T extends Revision> {
   private schedule() {
     clearTimeout(this.timer);
     if (
+      this.limitedBodyBytes === undefined &&
       !this.suspended &&
       this.status === "saving" &&
       this.dirty &&
@@ -151,6 +162,7 @@ export class DocumentSession<T extends Revision> {
   }
   async flush() {
     if (
+      this.limitedBodyBytes !== undefined ||
       !this.dirty ||
       this.pending ||
       this.composing ||

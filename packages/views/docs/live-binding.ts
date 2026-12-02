@@ -103,7 +103,9 @@ export function connectEditor(options: {
       editor.view.updateState(
         editor.state.reconfigure({ plugins: soloPlugins }),
       );
-      if (
+      if (reason === "document_limit") {
+        session.holdLimitedBody(disconnectBase ?? session.base, content);
+      } else if (
         locallyEdited &&
         (notify || disconnectBase || provider.unsyncedChanges > 0)
       )
@@ -233,6 +235,10 @@ export function connectEditor(options: {
     },
     onClose: ({ event }) => {
       if (stopped) return;
+      if (event.code === 1009) {
+        stop("document_limit");
+        return;
+      }
       if (
         [
           "rejected",

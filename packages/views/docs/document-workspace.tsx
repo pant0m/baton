@@ -224,7 +224,9 @@ export default function DocumentWorkspace({
             ))}
           <span role="status" className="text-muted">
             {t(
-              presence.mode === "live"
+              session.limitedBodyBytes !== undefined
+                ? "docTooLarge"
+                : presence.mode === "live"
                 ? "docLive"
                 : presence.mode === "reconnecting"
                   ? "docReconnecting"

@@ -73,6 +73,7 @@ export function RichBody(props: Props) {
     input = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
   const bound = useRef(false);
+  const rejoin = useRef<(() => void) | undefined>(undefined);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
   const menu = useRef<HTMLDivElement>(null);
@@ -526,6 +527,10 @@ export function RichBody(props: Props) {
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
+            if (reason === "document_limit" && session.limitedBodyBytes !== undefined) {
+              rejoin.current = () => void join();
+              return;
+            }
             retry = setTimeout(join, reason === "stale_epoch" ? 0 : 5000);
           },
         });
@@ -536,8 +541,10 @@ export function RichBody(props: Props) {
         else retry = setTimeout(join, 5000);
       }
     }
-    void join();
+    if (session.limitedBodyBytes === undefined) void join();
+    else rejoin.current = () => void join();
     return () => {
+      rejoin.current = undefined;
       abort.abort();
       clearTimeout(retry);
       connection?.destroy();
@@ -568,6 +575,14 @@ export function RichBody(props: Props) {
     props.members,
     props.agents,
   ]);
+  const ready = props.session.canJoinLive;
+  useEffect(() => {
+    if (ready && rejoin.current) {
+      const join = rejoin.current;
+      rejoin.current = undefined;
+      join();
+    }
+  }, [ready]);
   const ed = editor.current;
   return (
     <div className="relative min-w-0">

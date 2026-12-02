@@ -723,3 +723,20 @@ test("private document references keep titles out of updates and reconnect snaps
     await context.close();
   }
 });
+
+test("established document limit retains text until shortening and rejoining", async ({page}) => {
+  const d = await documentFixture(page, "First");
+  await page.goto(d.route);
+  await expect(live(page)).toBeVisible();
+  let grants = 0;
+  page.on("request", r => { if (r.url().endsWith("/collab-ticket")) grants++; });
+  const draft = "retain ".repeat(300000);
+  await body(page).fill(draft);
+  await expect(page.getByText(/文档过大|Document too large/u)).toBeVisible();
+  expect((await body(page).textContent())?.trimEnd()).toBe(draft.trimEnd());
+  await page.waitForTimeout(5200);
+  expect(grants).toBe(0);
+  await body(page).fill("shorter recovered body");
+  await expect(live(page)).toBeVisible({timeout: 15000});
+  expect((await d.read()).content).toBe("shorter recovered body");
+});
