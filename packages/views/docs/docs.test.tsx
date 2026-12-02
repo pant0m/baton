@@ -328,7 +328,7 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
   fireEvent.click(within(inspector).getAllByRole("button", { name: t("docCommentResolveAction") })[0]!);
   expect(await within(inspector).findByText(t("docCommentResolved"))).toBeTruthy();
 
-  // Edit mode + 409 revision_conflict preserves unsaved user draft and offers inspect/overwrite
+  // Edit mode + 409 revision_conflict preserves unsaved user draft and allows reconciliation with the latest version
   fireEvent.click(screen.getByRole("button", { name: t("docEditAction") }));
   fill(t("docContentLabel"), "# Architecture Overview\n\nMy unsaved user draft text.");
   fill(t("docSummaryLabel"), "Draft update");
@@ -347,8 +347,13 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
     "# Architecture Overview\n\nMy unsaved user draft text.",
   );
 
-  // Save preserved draft on top of v3 -> v4
-  fireEvent.click(screen.getByRole("button", { name: t("docConflictOverwriteSave", { next: 4 }) }));
+  // Reconcile against v3. Loading it preserves the local text for copying.
+  fireEvent.click(screen.getByRole("button", { name: t("docConflictReloadLatest") }));
+  await waitFor(() => expect((screen.getByLabelText(t("docContentLabel")) as HTMLTextAreaElement).value).toContain("Concurrent server v3 text."));
+  expect(screen.getByText(/My unsaved user draft text\./u, { selector: "pre" })).toBeTruthy();
+  const reconciled = "# Architecture Overview\n\nConcurrent server v3 text. My unsaved user draft text.";
+  fill(t("docContentLabel"), reconciled);
+  fireEvent.click(screen.getByRole("button", { name: t("docSaveRevision", { from: 3, to: 4 }) }));
   await waitFor(() =>
     expect(writes.at(-1)).toEqual({
       path: "/api/docs/doc-root",
@@ -357,7 +362,7 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
         expected_revision: 3,
         title: "System Architecture",
         project_id: project.id,
-        content: "# Architecture Overview\n\nMy unsaved user draft text.",
+        content: reconciled,
         summary: "Draft update",
       },
     }),
@@ -371,7 +376,7 @@ test("3-pane DocsPage supports tree move cycle guard, outline jump, inline @Agen
     name: t("docHistoryPreviewDialogTitle", { revision: 1 }),
   });
   expect(within(previewDialog).getByText("- Initial version.")).toBeTruthy();
-  expect(within(previewDialog).getByText("+ My unsaved user draft text.")).toBeTruthy();
+  expect(within(previewDialog).getByText("+ Concurrent server v3 text. My unsaved user draft text.")).toBeTruthy();
   fireEvent.click(
     within(previewDialog).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) }),
   );

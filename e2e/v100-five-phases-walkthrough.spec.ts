@@ -218,8 +218,11 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.getByRole("button", { name: t("docSaveRevision", { from: 1, to: 2 }), exact: true }).click();
     // Conflict banner must appear!
     await expect(page.getByRole("alert").filter({ hasText: t("docConflictBody") })).toBeVisible();
-    // Click overwrite save to v3 cleanly!
-    await page.getByRole("button", { name: t("docConflictOverwriteSave", { next: 3 }), exact: true }).click();
+    await page.getByRole("button", { name: t("docConflictReloadLatest"), exact: true }).click();
+    await expect(page.locator("details pre").filter({ hasText: "Owner 修改" })).toBeVisible();
+    await expect(editor).toHaveValue(/Bob 并发补充/u);
+    await editor.fill((await editor.inputValue()).replace("Bob 并发补充", "Owner 与 Bob 补充"));
+    await page.getByRole("button", { name: t("docSaveRevision", { from: 2, to: 3 }), exact: true }).click();
     await expect(page.getByText(t("docRevisionBadge", { revision: 3 })).first()).toBeVisible();
 
     // Create a child sub-document in the tree.

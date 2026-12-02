@@ -14,7 +14,7 @@ Follow AGENTS.md, append migrations without foreign keys, use fake agent process
 
 ## Review Focus
 
-Check private visibility before returning conflict payloads, authentic run identity, insert/delete conflicts, repeated blocks, moves, thread deletion during a run, queued replies and retention at the 30-minute and 24-hour boundaries. Existing tests asserting shared wakeup chats, self notifications, owner bypass of private document membership, fixed MCP tool lists or stale same-block wire errors must change to the newly specified results.
+Check private visibility before returning conflict payloads, authentic run identity, insert/delete conflicts, repeated blocks, moves, thread deletion during a run, queued replies and retention at the 30-minute and 24-hour boundaries. Existing tests asserting shared wakeup chats, self notifications, owner bypass of private document membership, fixed MCP tool lists or stale same-block wire errors must change to the newly specified results. Update the old overwrite-button test because retrying an entire draft against a newer revision could discard independent edits. The form now keeps a copy of the draft while the member reconciles it against the latest content.
 
 ## File Structure and Tasks
 

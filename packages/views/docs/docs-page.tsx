@@ -92,6 +92,7 @@ function DocCenterWorkspace({
   const [draftProjectId, setDraftProjectId] = useState(doc.projectId ?? "");
   const [draftContent, setDraftContent] = useState(doc.content);
   const [draftSummary, setDraftSummary] = useState("");
+  const [savedDrafts, setSavedDrafts] = useState<{ revision: number; title: string; content: string }[]>([]);
   const [titleError, setTitleError] = useState<string>();
   const [conflict, setConflict] = useState<ConflictState>();
   const [saveError, setSaveError] = useState<string>();
@@ -115,6 +116,7 @@ function DocCenterWorkspace({
   );
 
   function enterEditMode() {
+    setSavedDrafts([]);
     setBaseRevision(doc.revision);
     setDraftTitle(doc.title);
     setDraftProjectId(doc.projectId ?? "");
@@ -196,7 +198,7 @@ function DocCenterWorkspace({
     }
   }
 
-  async function reloadLatestAndDiscardDraft() {
+  async function reloadLatestAndKeepDraft() {
     let latest = conflict?.latestDoc ?? null;
     if (!latest) {
       try {
@@ -206,12 +208,12 @@ function DocCenterWorkspace({
         return;
       }
     }
+    setSavedDrafts(previous => [...previous, { revision: baseRevision, title: draftTitle, content: draftContent }]);
     adoptDocDetail(queryClient, workspace.id, latest);
     setBaseRevision(latest.revision);
     setDraftTitle(latest.title);
     setDraftProjectId(latest.projectId ?? "");
     setDraftContent(latest.content);
-    setDraftSummary("");
     setConflict(undefined);
     setSaveError(undefined);
     onDraftContentChange(latest.content);
@@ -364,19 +366,10 @@ function DocCenterWorkspace({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => { void reloadLatestAndDiscardDraft(); }}
+                    onClick={() => { void reloadLatestAndKeepDraft(); }}
                   >
                     {t("docConflictReloadLatest")}
                   </Button>
-                  {conflict.latestDoc && (
-                    <Button
-                      size="sm"
-                      loading={updateDoc.isPending}
-                      onClick={() => { void submitRevision(conflict.latestDoc!.revision); }}
-                    >
-                      {t("docConflictOverwriteSave", { next: conflict.latestDoc.revision + 1 })}
-                    </Button>
-                  )}
                 </div>
                 {conflict.inspectingLatest && conflict.latestDoc && (
                   <div className="mt-1 grid gap-1 rounded-control border border-divider bg-surface p-3 text-ink">
@@ -391,6 +384,14 @@ function DocCenterWorkspace({
               </div>
             </Callout>
           )}
+
+          {savedDrafts.map((draft, index) => (
+            <details key={index} open className="rounded-control border border-divider p-3">
+              <summary className="cursor-pointer text-caption font-semibold">{t("docConflictRetainedDraft", { revision: draft.revision })}</summary>
+              <p className="mt-2 text-caption font-medium">{draft.title}</p>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-caption">{draft.content}</pre>
+            </details>
+          ))}
 
           {saveError && (
             <Callout tone="warning" role="alert">
