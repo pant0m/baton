@@ -740,3 +740,15 @@ test("established document limit retains text until shortening and rejoining", a
   await expect(live(page)).toBeVisible({timeout: 15000});
   expect((await d.read()).content).toBe("shorter recovered body");
 });
+
+test("oversized unbroken legacy text remains editable without slow wrapping", async ({page}) => {
+  const d = await documentFixture(page);
+  await controlStack(`oversize-word ${d.ws.id} ${d.id}`);
+  const start = performance.now();
+  await page.goto(d.route);
+  await expect(body(page)).toBeVisible();
+  const opened = performance.now() - start;
+  expect(await body(page).evaluate(el => el.textContent?.length)).toBe(2097153);
+  console.log("legacy single-word open (ms)", Math.round(opened));
+  expect(opened).toBeLessThan(5000);
+});

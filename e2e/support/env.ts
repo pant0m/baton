@@ -226,7 +226,7 @@ export default async function setup() {
         else if (command === "stop") await stopServer();
         else if (command === "start") {
           if (!server) await startServer();
-        } else if (command.startsWith("member ") || command.startsWith("expire-runtime ") || command.startsWith("reset-epoch ") || command.startsWith("oversize ")) {
+        } else if (command.startsWith("member ") || command.startsWith("expire-runtime ") || command.startsWith("reset-epoch ") || command.startsWith("oversize ") || command.startsWith("oversize-word ")) {
           const args = command.split(" ");
           if (args.length !== 3) throw new Error("Expected a workspace ID and a row ID");
           run("fixture", go, ["run", "../e2e/support/reset-db.go", ...args], serverDir, {

@@ -101,6 +101,11 @@ export function decorations(
   });
   const slug = createDocHeadingSlugger();
   doc.descendants((node, pos) => {
+    // Chromium spends seconds finding line breaks inside megabyte-sized words.
+    if (node.isTextblock && node.nodeSize > 65536 && node.childCount === 1 &&
+        node.firstChild?.isText && /^[a-z0-9_-]+$/i.test(node.firstChild.text!)) {
+      items.push(Decoration.node(pos, pos + node.nodeSize, { class: "whitespace-pre overflow-x-auto" }));
+    }
     if (node.type.name === "heading")
       items.push(
         Decoration.node(pos, pos + node.nodeSize, {

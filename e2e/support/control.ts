@@ -4,6 +4,7 @@ export function controlStack(
   command:
     | `reset-epoch ${string} ${string}`
     | `oversize ${string} ${string}`
+    | `oversize-word ${string} ${string}`
     | "enable-live"
     | "disable-live"
     | "kill-live"

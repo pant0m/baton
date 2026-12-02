@@ -473,10 +473,6 @@ export function RichBody(props: Props) {
         ? initial.content.content.map((n) => String(n.attrs.source ?? ""))
         : [];
     }
-    ed.chain()
-      .setMeta("addToHistory", false)
-      .setContent(initial, { emitUpdate: false })
-      .run();
     ed.registerPlugin(
       new Plugin({
         key,
@@ -488,6 +484,10 @@ export function RichBody(props: Props) {
         props: { decorations: (state) => key.getState(state) },
       }),
     );
+    ed.chain()
+      .setMeta("addToHistory", false)
+      .setContent(initial, { emitUpdate: false })
+      .run();
     latest.current.onInfo(editorInfo(ed));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
