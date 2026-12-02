@@ -7,7 +7,7 @@ import {
   type DocDetail,
   type Member,
 } from "@baton/core";
-import { Avatar, Callout } from "@baton/ui";
+import { Avatar, Callout, Input } from "@baton/ui";
 import { Editor } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, type DecorationSet } from "@tiptap/pm/view";
@@ -71,6 +71,7 @@ export function RichBody(props: Props) {
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
   const menu = useRef<HTMLDivElement>(null);
+  const mentionSearch = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string>();
   const [portals, setPortals] = useState<Map<HTMLElement, ReactNode>>(
@@ -83,6 +84,32 @@ export function RichBody(props: Props) {
       else next.set(element, child);
       return next;
     });
+
+  function menuKey(key: string) {
+    if (!menu.current) return false;
+    const options = menu.current.querySelectorAll<HTMLElement>('[role="option"]');
+    if (key === "Escape") {
+      setTrigger(undefined);
+      editor.current?.view.focus();
+      return true;
+    }
+    if (!options?.length) return false;
+    const index = Array.from(options).findIndex(
+      (o) => o.getAttribute("aria-selected") === "true",
+    );
+    if (key === "Enter") {
+      options[Math.max(0, index)]?.click();
+      return true;
+    }
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      setActive(
+        (index + options.length + (key === "ArrowDown" ? 1 : -1)) %
+          options.length,
+      );
+      return true;
+    }
+    return false;
+  }
 
   useEffect(() => {
     const { session } = latest.current;
@@ -144,6 +171,7 @@ export function RichBody(props: Props) {
       return decorations(doc, authors, p.comments ?? [], avatar, tooltip);
     };
     function updateTrigger(ed: Editor) {
+      if (mentionSearch.current && document.activeElement === mentionSearch.current) return;
       const { selection } = ed.state;
       if (ed.view.composing || !ed.isFocused) {
         setTrigger(undefined);
@@ -233,6 +261,19 @@ export function RichBody(props: Props) {
           "aria-label": t("docContentLabel"),
           class: "min-h-64 outline-none",
         },
+        handleTextInput: (view, from, to, text) => {
+          // The search term belongs to this reader, including when an input
+          // method delivers the trigger and the term in a single text event.
+          const match = /(?:^|\s)@([^@\s]+)$/u.exec(text);
+          if (!match || view.composing) return false;
+          const at = view.state.doc.resolve(from);
+          if (at.parent.type.spec.code || (match.index === 0 && text.startsWith("@") &&
+              at.parentOffset && !/\s$/u.test(at.parent.textBetween(at.parentOffset - 1, at.parentOffset)))) return false;
+          const term = match[1]!;
+          view.dispatch(view.state.tr.insertText(text.slice(0, -term.length), from, to));
+          setTrigger(current => current?.kind === "mention" ? { ...current, value: term } : current);
+          return true;
+        },
         handlePaste: (view, event) => {
           const files = Array.from(event.clipboardData?.files ?? []).filter(
             (f) => f.type.startsWith("image/"),
@@ -261,13 +302,17 @@ export function RichBody(props: Props) {
                 ? "issue"
                 : null;
           if (!type) return false;
+          if (type === "doc") {
+            if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return false;
+            ed.commands.insertContentAt(view.state.selection.from, {
+              type: "mention", attrs: { href: "mention://doc/" + id, label: "doc" },
+            });
+            return true;
+          }
           void insertAt(
             view.state.selection.from,
             async () => {
-              const row =
-                type === "doc"
-                  ? await api.getDoc(id, { workspaceId: ws.id })
-                  : await api.getIssue(id, { workspaceId: ws.id });
+              const row = await api.getIssue(id, { workspaceId: ws.id });
               return {
                 type: "mention",
                 attrs: {
@@ -293,28 +338,7 @@ export function RichBody(props: Props) {
         },
         handleKeyDown: (view, event) => {
           if (view.composing || event.isComposing) return false;
-          const options =
-            menu.current?.querySelectorAll<HTMLElement>('[role="option"]');
-          if (!options?.length) return false;
-          if (event.key === "Escape") {
-            setTrigger(undefined);
-            return true;
-          }
-          const index = Array.from(options).findIndex(
-            (o) => o.getAttribute("aria-selected") === "true",
-          );
-          if (event.key === "Enter") {
-            options[Math.max(0, index)]?.click();
-            return true;
-          }
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            setActive(
-              (index + options.length + (event.key === "ArrowDown" ? 1 : -1)) %
-                options.length,
-            );
-            return true;
-          }
-          return false;
+          return menuKey(event.key);
         },
         handleDOMEvents: {
           compositionstart: () => {
@@ -335,6 +359,13 @@ export function RichBody(props: Props) {
         },
       },
       onTransaction: ({ transaction }) => {
+        if (transaction.docChanged && mentionSearch.current && mentionSearch.current === document.activeElement) {
+          setTrigger(current => current?.kind === "mention" ? {
+            ...current,
+            from: transaction.mapping.map(current.from),
+            to: transaction.mapping.map(current.to, -1),
+          } : current);
+        }
         if (transaction.docChanged)
           for (const [id, pos] of pending)
             pending.set(id, transaction.mapping.map(pos));
@@ -574,29 +605,39 @@ export function RichBody(props: Props) {
               {t("docSelectionComment")}
             </button>
           ) : trigger.kind === "mention" ? (
+            <>
+            <Input ref={mentionSearch} autoFocus aria-label={t("docMentionSearch")}
+              value={trigger.value}
+              onChange={event => {
+                setActive(0);
+                setTrigger({ ...trigger, value: event.currentTarget.value });
+              }}
+              onKeyDown={event => {
+                if (!event.nativeEvent.isComposing && menuKey(event.key)) event.preventDefault();
+              }}
+              onBlur={() => setTrigger(undefined)}
+            />
             <MentionMenu
               active={active}
               term={trigger.value}
               members={props.members}
               select={(o) => {
-                ed.chain()
-                  .focus()
-                  .insertContentAt({ from: trigger.from, to: trigger.to }, [
+                ed.commands.insertContentAt({ from: trigger.from, to: trigger.to }, [
                     {
                       type: "mention",
                       attrs: {
                         href: "mention://" + o.type + "/" + o.id,
                         label:
-                          (o.type === "doc" ? "" : "@") +
-                          (o.insertLabel ?? o.name),
+                          o.type === "doc" ? "doc" : "@" + (o.insertLabel ?? o.name),
                       },
                     },
                     { type: "text", text: " " },
-                  ])
-                  .run();
+                  ]);
+                ed.view.focus();
                 setTrigger(undefined);
               }}
             />
+            </>
           ) : (
             <BlockMenu
               active={active}

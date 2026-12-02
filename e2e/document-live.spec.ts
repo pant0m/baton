@@ -667,3 +667,59 @@ test("removal from a private project disconnects its editor", async ({
     await context.close();
   }
 });
+
+test("private document references keep titles out of updates and reconnect snapshots", async ({ page, browser, baseURL }) => {
+  const d = await documentFixture(page);
+  const title = "FixtureReferenceSentinel";
+  const project = await write(page, "POST", "/api/projects", d.ws.id, { name: "Private", visibility: "private" });
+  const target = await write(page, "POST", "/api/docs", d.ws.id, { title, project_id: (await project.json()).id });
+  const id = (await target.json()).id;
+  const context = await browser.newContext({ baseURL });
+  try {
+    const peer = await context.newPage();
+    await joinAsMember(peer, d.ws);
+    const frames: Buffer[] = [];
+    for (const p of [page, peer]) p.on("websocket", socket => {
+      if (!socket.url().endsWith("/api/collab")) return;
+      socket.on("framesent", f => frames.push(Buffer.from(f.payload)));
+      socket.on("framereceived", f => frames.push(Buffer.from(f.payload)));
+    });
+    await Promise.all([page.goto(d.route), peer.goto(d.route)]);
+    for (const p of [page, peer]) await expect(live(p)).toBeVisible();
+    await append(page, 1, " @");
+    await page.keyboard.insertText(title);
+    await page.getByRole("option").filter({ hasText: title }).click();
+    await expect(body(peer).getByText(t("docRefHidden"))).toHaveCount(1);
+    await body(page).evaluate((el, path) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", new URL(path, location.origin).href);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, "/" + d.ws.slug + "/docs/" + id);
+    await expect(body(page).getByText(title, { exact: true })).toHaveCount(2);
+    await expect(body(peer).getByText(t("docRefHidden"))).toHaveCount(2);
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const dir = join(dirname(process.env.BATON_E2E_CONTROL!), "collab");
+    const filename = readdirSync(dir).find(f => f.startsWith(d.ws.id + "_" + d.id + "_"))!;
+    const checkpoint = JSON.parse(readFileSync(join(dir, filename), "utf8"));
+    expect(Buffer.from(checkpoint.state, "base64").includes(id)).toBe(true);
+    expect.soft(Buffer.from(checkpoint.state, "base64").includes(title), "checkpoint").toBe(false);
+    expect.soft(frames.some(f => f.includes(title)), "shared frames").toBe(false);
+    frames.length = 0;
+    await peer.reload();
+    await expect(live(peer)).toBeVisible();
+    await expect(body(peer).getByText(t("docRefHidden"))).toHaveCount(2);
+    const shared = await body(peer).evaluate(el => {
+      type SyncState = { doc?: { getXmlFragment(name: string): {toString(): string} } };
+      type State = { plugins: {getState(state: State): SyncState | undefined}[] };
+      const { state } = (el as HTMLElement & { editor: { state: State } }).editor;
+      return state.plugins.map(plugin => plugin.getState(state)?.doc?.getXmlFragment?.("body").toString()).find(Boolean);
+    });
+    expect(shared).toContain("mention://doc/" + id);
+    expect(shared).not.toContain(title);
+    expect(frames.some(f => f.includes(id))).toBe(true);
+    expect(frames.some(f => f.includes(title)), "reconnect state").toBe(false);
+  } finally {
+    await context.close();
+  }
+});

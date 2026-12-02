@@ -20,6 +20,7 @@ export const docMessages = {
   docIconPlaceholder: "例如 📄 或 📘",
   docProjectLabel: "关联项目",
   docProjectNone: "不关联项目（工作区通用）",
+  docMentionSearch: "搜索提及对象",
   docContentLabel: "正文",
   docContentPlaceholder: "# 标题\n\n使用 Markdown 编写文档内容…",
   docCreateSubmit: "创建文档",

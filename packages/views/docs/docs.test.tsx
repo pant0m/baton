@@ -447,6 +447,9 @@ test("slash commands insert rich blocks and the body menu inserts seven kinds of
     const option=await within(await screen.findByRole("listbox",{name:t("mentionActors")})).findByRole("option",{name:new RegExp(label==="doc" ? "Rich document" : label!)});
     fireEvent.click(option);
     expect(encode(ed.state.doc)).toContain("mention://"+kind+"/");
+    if (kind === "doc") expect(encode(ed.state.doc)).toContain("[doc](mention://doc/");
+    if (kind === "member" || kind === "agent") expect(encode(ed.state.doc)).toContain("[@" + label + "](mention://");
+
   }
 });
 

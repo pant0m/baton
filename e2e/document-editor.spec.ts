@@ -240,3 +240,17 @@ test("selection comments highlight rich text and detach after deletion", async (
     page.getByText(t("docCommentDetached"), { exact: true }),
   ).toBeVisible();
 });
+
+test("solo doc chips save the canonical reference without a display title", async ({ page }) => {
+  const { doc, body, path } = await openDoc(page, "body");
+  await body.focus();
+  await page.keyboard.press("End");
+  const patch = page.waitForRequest(r => r.method() === "PATCH" && r.url().endsWith(doc.id));
+  await body.evaluate((el, path) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", new URL(path, location.origin).href);
+    el.dispatchEvent(new ClipboardEvent("paste", {clipboardData: data, bubbles: true, cancelable: true}));
+  }, path);
+  await expect(body.getByText("Editor checks")).toBeVisible();
+  expect((await patch).postDataJSON().content).toContain("[doc](mention://doc/" + doc.id + ")");
+});
