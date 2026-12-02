@@ -3,6 +3,7 @@ package service_test
 import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	"baton/server/pkg/db/pgconv"
 	"fmt"
 	"github.com/google/uuid"
 	"strings"
@@ -144,3 +145,153 @@ func TestStoredDocumentLabelsRespectMarkdownBoundaries(t *testing.T) {
 		t.Fatal("normalization changed a canonical reference")
 	}
 }
+
+func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ownerCtx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+
+	privProj, err := projects.Create(ownerCtx, f.ws, f.owner, service.ProjectInput{
+		Name:        new("Secret Project"),
+		Description: new("Confidential roadmap details"),
+		Visibility:  new("private"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubProj, err := projects.Create(ownerCtx, f.ws, f.owner, service.ProjectInput{
+		Name:        new("Public Project"),
+		Description: new("Shared roadmap"),
+		Visibility:  new("workspace"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	privProjUUID := pgconv.UUID(privProj.ID)
+	privIssue, err := f.issues.Create(ownerCtx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Secret Task"),
+		Description: new("Confidential task payload"),
+		Priority:    new("urgent"),
+		ProjectID:   &privProjUUID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubIssue, err := f.issues.Create(ownerCtx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Public Task"),
+		Description: new("Shared task payload"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outsider := createWorkspaceUser(t, f.q, "chat-ref-outsider@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, outsider, service.RoleMember)
+	outsiderCtx := service.WithViewer(service.WithMemberActor(t.Context(), outsider), outsider, service.RoleMember)
+
+	agent := f.createBoundAgent(t, "ChatRefAgent")
+	chat, err := chats.Create(outsiderCtx, f.ws, outsider, service.CreateChatInput{
+		Visibility: service.ChatVisibilityPrivate,
+		AgentID:    agent.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := fmt.Sprintf("[x](mention://issue/%s) [y](mention://project/%s) [pubI](mention://issue/%s) [pubP](mention://project/%s)",
+		privIssue.ID, privProj.ID, pubIssue.ID, pubProj.ID)
+	sent, err := chats.SendMessage(outsiderCtx, f.ws, outsider, chat.ID, service.SendChatMessageInput{
+		Body:       body,
+		BusyAction: "queue",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := f.claimByRunID(t, sent.Run.ID)
+	for _, item := range bundle.Chat.ContextItems {
+		if item.ID == privIssue.ID.String() || item.ID == privProj.ID.String() {
+			t.Errorf("leaked private context item to outsider chat run: %+v", item)
+		}
+	}
+	if len(bundle.Chat.ContextItems) != 2 {
+		t.Errorf("got %d context items (%+v), want 2 visible items", len(bundle.Chat.ContextItems), bundle.Chat.ContextItems)
+	}
+
+	// Project made private after message send, before claim ("can open it now").
+	chat2, err := chats.Create(outsiderCtx, f.ws, outsider, service.CreateChatInput{
+		Visibility: service.ChatVisibilityPrivate,
+		AgentID:    f.createBoundAgent(t, "ChatRefAgent2").ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent2, err := chats.SendMessage(outsiderCtx, f.ws, outsider, chat2.ID, service.SendChatMessageInput{
+		Body:             "check context",
+		ContextProjectID: &pubProj.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projects.Update(ownerCtx, f.ws, pubProj.ID, f.owner, service.RoleOwner, service.ProjectInput{
+		Visibility: new("private"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bundle2 := f.claimByRunID(t, sent2.Run.ID)
+	if len(bundle2.Chat.ContextItems) != 0 {
+		t.Errorf("leaked newly-privatized context_project_id at claim time: %+v", bundle2.Chat.ContextItems)
+	}
+
+	// Workspace owner can open private project and issue in their own chat run.
+	ownerChat, err := chats.Create(ownerCtx, f.ws, f.owner, service.CreateChatInput{
+		Visibility: service.ChatVisibilityPrivate,
+		AgentID:    f.createBoundAgent(t, "OwnerRefAgent").ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSent, err := chats.SendMessage(ownerCtx, f.ws, f.owner, ownerChat.ID, service.SendChatMessageInput{
+		Body:             fmt.Sprintf("[x](mention://issue/%s)", privIssue.ID),
+		ContextProjectID: &privProj.ID,
+	})
+	if err != nil {
+		t.Fatalf("owner context_project_id failed: %v", err)
+	}
+	ownerBundle := f.claimByRunID(t, ownerSent.Run.ID)
+	if len(ownerBundle.Chat.ContextItems) != 2 {
+		t.Errorf("owner context items = %+v, want 2", ownerBundle.Chat.ContextItems)
+	}
+
+	hiddenChat, err := chats.Create(outsiderCtx, f.ws, outsider, service.CreateChatInput{
+		Visibility: service.ChatVisibilityPrivate,
+		AgentID:    f.createBoundAgent(t, "HiddenProjAgent").ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingID := uuid.New()
+	_, missingErr := chats.SendMessage(outsiderCtx, f.ws, outsider, hiddenChat.ID, service.SendChatMessageInput{
+		Body:             "hello",
+		ContextProjectID: &missingID,
+	})
+	_, hiddenErr := chats.SendMessage(outsiderCtx, f.ws, outsider, hiddenChat.ID, service.SendChatMessageInput{
+		Body:             "hello",
+		ContextProjectID: &privProj.ID,
+	})
+	if missingErr == nil || hiddenErr == nil || missingErr.Error() != hiddenErr.Error() {
+		t.Errorf("context_project_id errors differ or succeeded: missing=%v hidden=%v", missingErr, hiddenErr)
+	}
+
+	// A run started by an agent or the system works inside private projects
+	// too (squad synthesis reading its child tasks), so it is not filtered by
+	// a member.
+	memberlessCtx := service.WithRunPrincipal(t.Context(), service.RunPrincipal{WorkspaceID: f.ws}, "test")
+	if _, err := projects.Get(memberlessCtx, f.ws, privProj.ID); err != nil {
+		t.Errorf("run without a trigger member lost its private project: %v", err)
+	}
+	if _, err := f.issues.Get(memberlessCtx, f.ws, privIssue.ID.String()); err != nil {
+		t.Errorf("run without a trigger member lost a private task: %v", err)
+	}
+}
+

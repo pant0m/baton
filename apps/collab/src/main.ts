@@ -1,6 +1,10 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { Hocuspocus, type Connection } from "@hocuspocus/server";
+import {
+  Hocuspocus,
+  type Connection,
+  type Document,
+} from "@hocuspocus/server";
 import { WebSocketServer } from "ws";
 import {
   Live,
@@ -27,7 +31,7 @@ const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
 if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
   throw new Error("invalid collaboration limits");
 
-type Session = { ticket: Ticket; socket: Slot; snapshot?: Snapshot };
+type Session = { socket: Slot; snapshot?: Snapshot };
 type Slot = {
   proxyId?: string;
   ticket?: Ticket;
@@ -39,6 +43,8 @@ type Slot = {
 };
 const slots = new Set<Slot>();
 const lives = new Map<string, Live>();
+const documentLives = new WeakMap<Document, Live>();
+const unloading = new Map<string, Live>();
 function clear(slot: Slot) {
   clearTimeout(slot.renew);
   clearTimeout(slot.expiry);
@@ -79,6 +85,7 @@ const engine = new Hocuspocus<Session>({
     slot.ticket = ticket;
     slots.add(slot);
     try {
+      await engine.unloadingDocuments.get(documentName);
       let snapshot: Snapshot = await (
         await internal(ticket, "load", undefined, slot.proxyId)
       ).json();
@@ -105,10 +112,13 @@ const engine = new Hocuspocus<Session>({
         live.reopen();
         await live.checkRemote();
       }
-      return { ticket, snapshot };
+      return { snapshot };
     } catch (error) {
       clear(slot);
       delete slot.ticket;
+      const doc = engine.documents.get(documentName);
+      if (doc && engine.shouldUnloadDocument(doc))
+        void engine.unloadDocument(doc);
       throw error;
     }
   },
@@ -116,7 +126,7 @@ const engine = new Hocuspocus<Session>({
     try {
       const live = new Live(
         document,
-        context.ticket,
+        context.socket.ticket!,
         context.snapshot!,
         (reason, code) => {
           for (const connection of document.getConnections())
@@ -124,6 +134,7 @@ const engine = new Hocuspocus<Session>({
         },
       );
       await live.flush();
+      documentLives.set(document, live);
       lives.set(documentName, live);
     } catch (error) {
       clear(context.socket);
@@ -134,28 +145,29 @@ const engine = new Hocuspocus<Session>({
   async connected({ connection, context }) {
     delete context.snapshot;
     context.socket.connection = connection;
-    schedule(context.socket, context.ticket);
+    schedule(context.socket, context.socket.ticket!);
   },
   async onTokenSync({ context, documentName, token }) {
+    const slot = context.socket;
+    const current = slot.ticket;
+    if (!current) reject("rejected");
     const t = verify(token, documentName, secret);
-    if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
+    if (t.id !== current.id || t.workspace !== current.workspace)
       reject("rejected");
     const snapshot: { epoch: string } = await (
-      await internal(t, "check", undefined, context.socket.proxyId)
+      await internal(t, "check", undefined, slot.proxyId)
     ).json();
     if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
-    if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
-    context.ticket = t;
-    return { ticket: t };
+    if (t.exp > current.exp) schedule(slot, t);
   },
   async beforeHandleMessage({ context }) {
     if (context.socket.closed || !context.socket.ticket) reject("rejected");
     if (context.socket.ticket.exp * 1000 <= Date.now())
       reject("ticket_expired", 4401);
   },
-  async beforeSync({ type, payload, connection, documentName }) {
+  async beforeSync({ type, payload, connection, document }) {
     if ((type === 1 || type === 2) && !connection.readOnly) {
-      const live = lives.get(documentName);
+      const live = documentLives.get(document);
       if (!live) reject("stale_epoch", 4409);
       // An empty Yjs v1 update contains zero structs and an empty delete set.
       // Fresh clients send this as sync step 2 regardless of document size.
@@ -189,15 +201,30 @@ const engine = new Hocuspocus<Session>({
     for (const id of removedClients)
       if (id !== slot.clientId) removedClients.delete(id);
   },
-  async onStoreDocument({ documentName }) {
-    await lives.get(documentName)?.flush();
+  async onStoreDocument({ document }) {
+    await documentLives.get(document)?.flush();
   },
-  async beforeUnloadDocument({ documentName }) {
-    await lives.get(documentName)?.flush();
+  async beforeUnloadDocument({ documentName, document }) {
+    const live = documentLives.get(document);
+    await live?.flush();
+    for (const s of slots) {
+      if (
+        !s.closed &&
+        !s.connection &&
+        s.ticket &&
+        s.ticket.doc + "/" + s.ticket.epoch === documentName
+      )
+        throw new Error("active_slot");
+    }
+    if (live) unloading.set(documentName, live);
   },
   async afterUnloadDocument({ documentName }) {
-    await lives.get(documentName)?.retire();
-    lives.delete(documentName);
+    const live = unloading.get(documentName);
+    unloading.delete(documentName);
+    await live?.retire();
+    if (live && lives.get(documentName) === live) {
+      lives.delete(documentName);
+    }
   },
   async onDisconnect({ context }) {
     clear(context.socket);

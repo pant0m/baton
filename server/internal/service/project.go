@@ -101,6 +101,16 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 const projectListLimit = 500
 
 func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
+	// A run started by a member sees what that member sees. A run started by
+	// an agent or the system (squad synthesis, review, escalation, parent
+	// wake-up) has no member to filter by and keeps workspace-wide access, as
+	// it must still reach the tasks of its own private project.
+	if run, ok := RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
+		if run.TriggerUserRole == RoleOwner {
+			return false, uuid.Nil
+		}
+		return true, run.TriggerUserID
+	}
 	viewer, ok := ViewerFromContext(ctx)
 	if !ok || viewer.Role == RoleOwner {
 		return false, uuid.Nil
@@ -265,12 +275,20 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]ProjectLis
 	return out, truncated, nil
 }
 
-func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, error) {
-	row, err := s.queries.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: id})
+func visibleProject(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (db.Project, error) {
+	row, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: id})
 	if err != nil {
-		return Project{}, projectLookupError("get project", err)
+		return db.Project{}, projectLookupError("get project", err)
 	}
-	if err := ensureProjectVisible(ctx, s.queries, row, ErrProjectNotFound); err != nil {
+	if err := ensureProjectVisible(ctx, q, row, ErrProjectNotFound); err != nil {
+		return db.Project{}, err
+	}
+	return row, nil
+}
+
+func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, error) {
+	row, err := visibleProject(ctx, s.queries, wsID, id)
+	if err != nil {
 		return Project{}, err
 	}
 	return resolveProjectWorkflow(ctx, s.queries, row)

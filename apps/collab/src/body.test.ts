@@ -129,3 +129,33 @@ test("Go and Node admit the same Markdown byte vectors", () => {
     expect(accepted, v.name).toBe(v.valid);
   }
 });
+
+test("patch preserves CRDT block identity when trailing separators appear or disappear", () => {
+  const gained = new Y.Doc();
+  patch(gained, "base");
+  const liveNode = gained.getXmlFragment("body").get(0) as Y.XmlElement;
+  (liveNode.get(0) as Y.XmlText).delete(0, 4);
+  (liveNode.get(0) as Y.XmlText).insert(0, "live");
+  const tailNode = new Y.XmlElement("paragraph"),
+    tailText = new Y.XmlText();
+  tailText.insert(0, "tail");
+  tailNode.insert(0, [tailText]);
+  gained.getXmlFragment("body").insert(1, [tailNode]);
+
+  patch(gained, "direct\n\nlive\n\ntail");
+  expect(gained.getXmlFragment("body").get(1)).toBe(liveNode);
+  expect(gained.getXmlFragment("body").get(2)).toBe(tailNode);
+  expect(markdown(gained)).toBe("direct\n\nlive\n\ntail");
+  gained.destroy();
+
+  const lost = new Y.Doc();
+  patch(lost, "base\n\ntail");
+  const movedToEof = lost.getXmlFragment("body").get(0) as Y.XmlElement;
+  (movedToEof.get(0) as Y.XmlText).delete(0, 4);
+  (movedToEof.get(0) as Y.XmlText).insert(0, "live");
+
+  patch(lost, "direct\n\nlive");
+  expect(lost.getXmlFragment("body").get(1)).toBe(movedToEof);
+  expect(markdown(lost)).toBe("direct\n\nlive");
+  lost.destroy();
+});

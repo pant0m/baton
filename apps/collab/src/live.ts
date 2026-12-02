@@ -412,9 +412,11 @@ export class Live {
         this.version = Math.max(this.version, order);
         if (node) this.writers.set(node, { actor, order });
       }
-      patch(
-        doc,
-        recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
+      this.dropWriters(
+        patch(
+          doc,
+          recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
+        ),
       );
       this.needsSnapshot = true;
     } else if (snapshot.state) {
@@ -441,7 +443,7 @@ export class Live {
         return;
       this.limitHead = undefined;
       this.refused = false;
-      const t: Ticket = tr.origin.connection.context.ticket;
+      const t: Ticket = tr.origin.connection.context.socket.ticket;
       const change = {
         actor: { id: t.id, type: t.type },
         order: ++this.version,
@@ -467,9 +469,8 @@ export class Live {
       if (candidate.store.pendingStructs || candidate.store.pendingDs)
         reject("rejected");
       if (!changed) return false;
-      this.checkSize(candidate, this.base, connection.context.ticket);
-
-      const ticket: Ticket = connection.context.ticket;
+      const ticket: Ticket = connection.context.socket.ticket;
+      this.checkSize(candidate, this.base, ticket);
       this.journalInput(update, ticket);
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
@@ -540,10 +541,19 @@ export class Live {
     if (stateBytes > maxStateBytes || checkpointBytes > maxCheckpointBytes)
       reject("document_limit", 4429);
   }
+  private dropWriters(replaced: ReadonlySet<string>) {
+    if (!replaced.size) return;
+    for (const [node] of this.writers) {
+      const id = node._item?.id;
+      if (!id || node._item?.deleted || replaced.has(id.client + "/" + id.clock))
+        this.writers.delete(node);
+    }
+  }
   private image(
     doc = this.doc,
     base = this.base,
     revision = this.revision,
+    replaced?: ReadonlySet<string>,
   ): Journal {
     const writers: Record<number, Actor> = {};
     const order: Record<number, number> = {};
@@ -558,7 +568,8 @@ export class Live {
       .toArray()
       .forEach((node, i) => {
         const id = node._item!.id;
-        const change = changes.get(id.client + "/" + id.clock);
+        const key = id.client + "/" + id.clock;
+        const change = replaced?.has(key) ? undefined : changes.get(key);
         if (change) {
           writers[i] = change.actor;
           order[i] = change.order;
@@ -607,16 +618,17 @@ export class Live {
     // A direct API write can race offline typing. Validate the merged snapshot
     // before publishing its diff, keeping the original checkpoint on failure.
     const candidate = new Y.Doc();
+    let replaced: Set<string>;
     try {
       const vector = Y.encodeStateVector(this.doc);
       Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
       if (Buffer.byteLength(content) > maxMarkdownBytes)
         reject("document_limit", 4429);
-      patch(candidate, content);
+      replaced = patch(candidate, content);
       this.checkSize(candidate, snapshot.content, this.ticket);
       this.writeCheckpoint(
         JSON.stringify(
-          this.image(candidate, snapshot.content, snapshot.revision),
+          this.image(candidate, snapshot.content, snapshot.revision, replaced),
         ),
       );
       Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
@@ -630,6 +642,7 @@ export class Live {
     } finally {
       candidate.destroy();
     }
+    this.dropWriters(replaced);
     this.base = snapshot.content;
     this.revision = snapshot.revision;
     this.needsSnapshot = true;
@@ -673,10 +686,12 @@ export class Live {
         await this.reconcile();
         continue;
       }
-      this.revision = (await response.json()).revision;
+      const saved: { revision: number; content: string } =
+        await response.json();
+      this.revision = saved.revision;
       for (const [key, proof] of Object.entries(image.proofs ?? {}))
         if (this.proofs[key] === proof) delete this.proofs[key];
-      this.base = content;
+      this.base = saved.content;
       this.needsSnapshot = false;
       this.retrySave = false;
       for (const [key, v] of contributors)

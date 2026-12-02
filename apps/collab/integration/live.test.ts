@@ -1010,6 +1010,43 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       markdown(p.document),
     );
   });
+  test("a session edits past renewal expiries after at least three ticket renewals", async () => {
+    const id = await create("hello"),
+      grant = await ticket(id);
+    let issued = 0;
+    let firstRenewalExp = 0;
+    let closeReason = "";
+    const baseExp = Math.floor(Date.now() / 1000);
+    const p = new HocuspocusProvider({
+      url: api!.replace("http", "ws") + "/api/collab",
+      name: id + "/" + grant.epoch,
+      token: async () => {
+        issued++;
+        if (issued === 1) return resign(grant.ticket, { exp: baseExp + 2 });
+        const fresh = (await ticket(id)).ticket;
+        if (issued === 2) {
+          firstRenewalExp = baseExp + 3;
+          return resign(fresh, { exp: firstRenewalExp });
+        }
+        if (issued === 3) return resign(fresh, { exp: baseExp + 4 });
+        return resign(fresh, { exp: Math.floor(Date.now() / 1000) + 120 });
+      },
+      onClose: ({ event }) => {
+        closeReason = event.reason;
+      },
+    });
+    clients.add(p);
+    // Initial token (1) + three renewals (2, 3, 4) -> issued === 4.
+    await eventually(() => p.synced && issued >= 4);
+    const waitMs = Math.max(0, (firstRenewalExp + 1) * 1000 - Date.now());
+    await delay(waitMs);
+    expect(closeReason).toBe("");
+    text(p, 0).insert(0, "after three renewals ");
+    await eventually(() => p.unsyncedChanges === 0 && closeReason === "");
+    expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+      "after three renewals hello",
+    );
+  });
   test("the WebSocket transport closes messages over eight MiB", async () => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const ws = new WebSocket(api!.replace("http", "ws") + "/api/collab");
@@ -1197,6 +1234,262 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       a = await connect(id);
     drop(a);
     expect((await apiCall("GET", "/api/docs/" + id)).revision).toBe(1);
+  });
+  test("archiving preserves acknowledged live edits and refuses new connections while archived", async () => {
+    const id = await create("hello"),
+      preTicket = await ticket(id),
+      a = await connect(id);
+    let closeReason = "";
+    a.on("close", ({ event }: onCloseParameters) => {
+      closeReason = event.reason;
+    });
+    text(a, 0).insert(0, "acknowledged ");
+    await eventually(() => a.unsyncedChanges === 0);
+
+    await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: 1,
+      archived: true,
+    });
+    await eventually(() => closeReason === "rejected");
+    drop(a);
+
+    expect((await ticket(id)).enabled).toBe(false);
+    let preRefused = "";
+    const attempt = new HocuspocusProvider({
+      url: api!.replace("http", "ws") + "/api/collab",
+      name: id + "/" + preTicket.epoch,
+      token: preTicket.ticket,
+      onAuthenticationFailed: ({ reason }) => {
+        preRefused = reason;
+      },
+      onClose: ({ event }) => {
+        preRefused ||= event.reason;
+      },
+    });
+    clients.add(attempt);
+    await eventually(() => Boolean(preRefused));
+    expect(preRefused).toBe("rejected");
+    expect(attempt.synced).toBe(false);
+    drop(attempt);
+
+    // Give unload a moment, then unarchive and check whether acknowledged text survived.
+    await delay(300);
+    const archivedDoc = await apiCall("GET", "/api/docs/" + id);
+    const unarchived = await apiCall("PATCH", "/api/docs/" + id, {
+      expected_revision: archivedDoc.revision,
+      archived: false,
+    });
+    expect(unarchived.content).toBe("acknowledged hello");
+    expect(
+      await apiCall("GET", "/api/docs/" + id + "/recovered-drafts"),
+    ).toEqual([]);
+    const reopened = await connect(id);
+    expect(markdown(reopened.document)).toBe("acknowledged hello");
+  });
+  test("neutralized document mentions neither create extra revisions nor duplicate paragraphs on reconcile", async () => {
+    const target = await create("target"),
+      neutral = `[doc](mention://doc/${target})`,
+      legacy = `[Legacy Title](mention://doc/${target})`;
+
+    // 1. A live save whose only difference from stored body is a doc mention label creates no revision.
+    const labelOnlyId = await create(`Check ${neutral}`),
+      labelOnlyClient = await connect(labelOnlyId);
+    patch(labelOnlyClient.document, `Check ${legacy}`);
+    await eventually(() => labelOnlyClient.unsyncedChanges === 0);
+    const afterLabelOnly = await apiCall("GET", "/api/docs/" + labelOnlyId);
+    expect.soft(afterLabelOnly.revision).toBe(1);
+    drop(labelOnlyClient);
+
+    // 2. After saving a legacy mention, an offline metadata change + live edit must not duplicate the paragraph.
+    const id = await create("initial"),
+      a = await connect(id);
+    patch(a.document, `Check ${legacy}`);
+    await eventually(() => a.unsyncedChanges === 0);
+    const saved = await apiCall("GET", "/api/docs/" + id);
+    expect(saved.revision).toBe(2);
+    expect(saved.content).toBe(`Check ${neutral}`);
+
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      await apiCall("PATCH", "/api/docs/" + id, {
+        expected_revision: 2,
+        title: "Renamed",
+      });
+      text(a, 0).insert(0, "Now ");
+      await eventually(() => a.unsyncedChanges === 0);
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const reconciled = await apiCall("GET", "/api/docs/" + id);
+    expect(reconciled.content).toBe(`Now Check ${neutral}`);
+  });
+  test("a client joining while an unload save is in flight edits without false stale_epoch", async () => {
+    await stop("SIGTERM");
+    let intercept = false;
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((r) => {
+      releaseSave = r;
+    });
+    let notifySave!: () => void;
+    const saveArrived = new Promise<void>((r) => {
+      notifySave = r;
+    });
+    const proxy = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const path = req.url ?? "";
+      if (intercept && path.endsWith("/save")) {
+        notifySave();
+        await saveGate;
+      }
+      if (intercept && path.endsWith("/load")) {
+        releaseSave();
+      }
+      if (intercept && path.endsWith("/head")) {
+        await delay(30);
+      }
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Collab-Secret": String(req.headers["x-collab-secret"]),
+        "X-Workspace-ID": String(req.headers["x-workspace-id"]),
+        "X-Member-ID": String(req.headers["x-member-id"]),
+      };
+      if (req.headers["x-baton-socket"])
+        headers["X-Baton-Socket"] = String(req.headers["x-baton-socket"]);
+      if (req.headers["x-baton-ticket"])
+        headers["X-Baton-Ticket"] = String(req.headers["x-baton-ticket"]);
+      const reply = await fetch(
+        new URL(path, process.env.BATON_COLLAB_INTERNAL_URL!),
+        {
+          method: "POST",
+          headers,
+          body: Buffer.concat(chunks).toString(),
+        },
+      );
+      res.writeHead(reply.status).end(await reply.text());
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    try {
+      await start("http://127.0.0.1:" + (proxy.address() as AddressInfo).port);
+      const id = await create("hello"),
+        a = await connect(id);
+      text(a, 0).insert(0, "first ");
+      await eventually(() => a.unsyncedChanges === 0);
+
+      intercept = true;
+      drop(a);
+      await saveArrived;
+
+      const b = await connect(id, other);
+      let closeReason = "";
+      b.on("close", ({ event }: onCloseParameters) => {
+        closeReason = event.reason;
+      });
+      intercept = false;
+
+      expect(closeReason).toBe("");
+      text(b, 0).insert(0, "second ");
+      await eventually(() => b.unsyncedChanges === 0 && closeReason === "");
+      expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+        "second first hello",
+      );
+    } finally {
+      await stop("SIGTERM");
+      proxy.close();
+      await start();
+    }
+  });
+  test("merging live text with an API write preserves each paragraph author and drops overwritten live writers", async () => {
+    const otherID = process.env.LIVE_OTHER_ID!;
+    const id = await create("base");
+    const ownerID = (await apiCall("GET", "/api/docs/" + id)).block_authors[0]
+      .id as string;
+    const b = await connect(id, other),
+      a = await connect(id, pat);
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      const t0 = text(b, 0);
+      t0.delete(0, 4);
+      t0.insert(0, "live");
+      await eventually(() => markdown(a.document) === "live");
+      const p1 = new Y.XmlElement("paragraph"),
+        t1 = new Y.XmlText();
+      t1.insert(0, "pat end");
+      p1.insert(0, [t1]);
+      a.document.getXmlFragment("body").insert(1, [p1]);
+      await eventually(() => markdown(b.document) === "live\n\npat end");
+      await apiCall("PATCH", "/api/docs/" + id, {
+        expected_revision: 1,
+        content: "direct\n\nmore",
+      });
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const merged = await apiCall("GET", "/api/docs/" + id);
+    expect(merged.content).toBe("direct\n\nmore\n\nlive\n\npat end");
+    const authorAt = (
+      doc: {
+        content: string;
+        block_authors: Array<{ start: number; end: number; id: string }>;
+      },
+      needle: string,
+    ) => {
+      const offset = Buffer.from(doc.content).indexOf(needle);
+      return doc.block_authors.find(
+        (entry) => entry.start <= offset && offset < entry.end,
+      )?.id;
+    };
+    expect(authorAt(merged, "direct")).toBe(ownerID);
+    expect(authorAt(merged, "live")).toBe(otherID);
+    expect(authorAt(merged, "pat end")).toBe(ownerID);
+  });
+  test("replacing a live-touched block with stored API text drops its live writer", async () => {
+    const otherID = process.env.LIVE_OTHER_ID!;
+    const id2 = await create("one\n\nmiddle\n\ntwo");
+    const ownerID = (await apiCall("GET", "/api/docs/" + id2)).block_authors[0]
+      .id as string;
+    const c = await connect(id2, other);
+    await fetch(process.env.LIVE_RESET + "/control?off=1", { method: "POST" });
+    try {
+      text(c, 0).insert(0, "X");
+      await eventually(() => c.unsyncedChanges === 0);
+      text(c, 0).delete(0, 1);
+      text(c, 2).insert(0, "other ");
+      await eventually(
+        () =>
+          c.unsyncedChanges === 0 &&
+          markdown(c.document) === "one\n\nmiddle\n\nother two",
+      );
+      await apiCall("PATCH", "/api/docs/" + id2, {
+        expected_revision: 1,
+        content: "pat one\n\nmiddle\n\ntwo",
+      });
+    } finally {
+      await fetch(process.env.LIVE_RESET + "/control?off=0", {
+        method: "POST",
+      });
+    }
+    const overwritten = await apiCall("GET", "/api/docs/" + id2);
+    expect(overwritten.content).toBe("pat one\n\nmiddle\n\nother two");
+    const authorAt = (
+      doc: {
+        content: string;
+        block_authors: Array<{ start: number; end: number; id: string }>;
+      },
+      needle: string,
+    ) => {
+      const offset = Buffer.from(doc.content).indexOf(needle);
+      return doc.block_authors.find(
+        (entry) => entry.start <= offset && offset < entry.end,
+      )?.id;
+    };
+    expect(authorAt(overwritten, "pat one")).toBe(ownerID);
+    expect(authorAt(overwritten, "other two")).toBe(otherID);
   });
   test("removed member loses presence and access", async () => {
     const id = await create(),

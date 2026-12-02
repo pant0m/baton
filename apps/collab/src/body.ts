@@ -28,35 +28,50 @@ export function markdown(doc: Y.Doc) {
   return parts(doc).join("");
 }
 
-export function patch(doc: Y.Doc, content: string) {
+export function patch(doc: Y.Doc, content: string): Set<string> {
+  let replaced = new Set<string>();
   doc.transact(() => {
     const metadata = doc.getMap("markdown");
     if (content.startsWith("\uFEFF")) {
       if (!metadata.has("bom")) metadata.set("bom", true);
     } else if (metadata.has("bom")) metadata.delete("bom");
-    patchBody(doc, content);
+    replaced = patchBody(doc, content);
   });
+  return replaced;
 }
 
-function patchBody(doc: Y.Doc, content: string) {
+function itemKey(node: Y.XmlElement | Y.XmlText | Y.XmlHook | undefined) {
+  const id = node?._item?.id;
+  return id ? id.client + "/" + id.clock : undefined;
+}
+
+function patchBody(doc: Y.Doc, content: string): Set<string> {
+  const replaced = new Set<string>();
   const fragment = doc.getXmlFragment("body");
   const target = decode(content);
   const { doc: current, meta } = initProseMirrorDoc(fragment, schema);
   if (!fragment.length) {
     updateYFragment(doc, fragment, target, meta);
-    return;
+    return replaced;
   }
+  const withoutTrailingSeparator = (
+    node: (typeof current.content.content)[number],
+  ) => encodeBlock(node).replace(/[\r\n]+$/, "");
   // Match top-level blocks before diffing inside them. A positional
   // reconciliation can otherwise turn an unchanged paragraph into a sibling.
   const hunks = diffIndices(
-    current.content.content.map(encodeBlock),
-    target.content.content.map(encodeBlock),
+    current.content.content.map(withoutTrailingSeparator),
+    target.content.content.map(withoutTrailingSeparator),
   );
   doc.transact(() => {
     for (const {
       buffer1: [start, removed],
       buffer2: [offset, added],
     } of hunks.reverse()) {
+      for (let i = 0; i < removed; i++) {
+        const key = itemKey(fragment.get(start + i));
+        if (key) replaced.add(key);
+      }
       const shared = Math.min(removed, added);
       for (let i = 0; i < shared; i++) {
         const previous = fragment.get(start + i),
@@ -75,16 +90,24 @@ function patchBody(doc: Y.Doc, content: string) {
       if (added > shared)
         insertBlocks(start + shared, offset + shared, added - shared);
     }
-    // A preserved CRDT node may have shifted. Its source coordinate must
-    // refer to this patch before a later move is classified by the encoder.
+    // A preserved CRDT node may have shifted or changed trailing separators.
+    // Its source metadata must refer to this patch before encoding.
     fragment.toArray().forEach((node, i) => {
       if (node instanceof Y.XmlElement) {
-        const offset = target.child(i).attrs.sourceStart;
-        if (node.getAttribute("sourceStart") !== offset)
-          node.setAttribute("sourceStart", offset);
+        const attrs = target.child(i).attrs;
+        for (const key of [
+          "source",
+          "sourceStart",
+          "originalContent",
+          "leadingBom",
+        ] as const) {
+          if (node.getAttribute(key) !== attrs[key])
+            node.setAttribute(key, attrs[key]);
+        }
       }
     });
   });
+  return replaced;
   function insertBlocks(index: number, offset: number, count: number) {
     const scratch = new Y.Doc();
     const part = scratch.getXmlFragment("body");
