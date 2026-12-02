@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  isCommentAnchorDetached,
   paths,
   useDeleteDocCommentMutation,
   useDocComments,
@@ -41,7 +40,7 @@ export type DocInspectorTab = "outline" | "comments" | "history";
 
 export function DocInspectorPane({
   doc,
-  activeContent,
+  attached,
   slug,
   members,
   membersTruncated,
@@ -51,7 +50,7 @@ export function DocInspectorPane({
   onAdoptedDoc,
 }: {
   doc: DocDetail;
-  activeContent: string;
+  attached?: ReadonlySet<string>;
   slug: string;
   members: readonly Member[];
   membersTruncated?: boolean;
@@ -154,7 +153,7 @@ export function DocInspectorPane({
                 return <li key={String(closed)}><h3 className="mb-2 font-medium">{t(closed ? "docThreadClosed" : "docThreadOpen")}</h3>
                 <ul className="grid gap-2">{roots.map(root => <li key={root.id} id={`thread-${root.id}`}>
                 <ul className="grid gap-1">{[root, ...comments.filter(c => c.parentId === root.id)].map((comment) => {
-                const detached = isCommentAnchorDetached(activeContent, comment.anchorQuote);
+                const detached = !attached?.has(comment.id);
                 const resolved = comment.resolvedAt !== null;
                 const author = actorLabel(
                   { type: comment.authorType, id: comment.authorId },
@@ -183,7 +182,10 @@ export function DocInspectorPane({
                           <blockquote className="min-w-0 flex-1 text-dense italic text-muted wrap-anywhere">
                             {comment.anchorQuote}
                           </blockquote>
-                          {detached && <Badge tone="warning">{t("docCommentDetached")}</Badge>}
+                          {detached ? <Badge tone="warning">{t("docCommentDetached")}</Badge> :
+                            <Button size="sm" variant="ghost" onClick={() =>
+                              document.querySelector(`[data-thread="${CSS.escape(comment.id)}"]`)?.scrollIntoView({block: "center"})
+                            }>{t("docJumpToPassage")}</Button>}
                         </div>
                       </div>
                     )}

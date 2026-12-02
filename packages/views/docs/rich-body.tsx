@@ -60,6 +60,10 @@ type Trigger = {
   kind: "comment" | "mention" | "block";
 };
 const key = new PluginKey<DecorationSet>("document-margin");
+function editorInfo(editor: Editor): BodyInfo {
+  const highlights = key.getState(editor.state)?.find(undefined, undefined, spec => Boolean(spec.thread)) ?? [];
+  return { ...bodyInfo(editor.state.doc), attached: new Set(highlights.map(h => String(h.spec.thread))) };
+}
 export function RichBody(props: Props) {
   const api = useApi(),
     ws = useWorkspace();
@@ -375,7 +379,7 @@ export function RichBody(props: Props) {
       onUpdate: ({ editor }) => {
         shown.current = encode(editor.state.doc);
         if (!bound.current) session.edit({ content: shown.current });
-        latest.current.onInfo(bodyInfo(editor.state.doc));
+        latest.current.onInfo(editorInfo(editor));
         updateTrigger(editor);
       },
     });
@@ -483,7 +487,7 @@ export function RichBody(props: Props) {
         props: { decorations: (state) => key.getState(state) },
       }),
     );
-    latest.current.onInfo(bodyInfo(ed.state.doc));
+    latest.current.onInfo(editorInfo(ed));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     const renew = () =>
@@ -518,7 +522,7 @@ export function RichBody(props: Props) {
                   emitUpdate: false,
                 })
                 .run();
-              latest.current.onInfo(bodyInfo(ed.state.doc));
+              latest.current.onInfo(editorInfo(ed));
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
@@ -549,12 +553,14 @@ export function RichBody(props: Props) {
       return;
     shown.current = content;
     refreshBody(ed, content);
-    latest.current.onInfo(bodyInfo(ed.state.doc));
+    latest.current.onInfo(editorInfo(ed));
   }, [props.session.draft.content]);
   useEffect(() => {
     const ed = editor.current;
-    if (ed && !ed.view.composing)
+    if (ed && !ed.view.composing) {
       ed.view.dispatch(ed.state.tr.setMeta(key, true));
+      latest.current.onInfo(editorInfo(ed));
+    }
   }, [
     props.authors,
     props.session.base,

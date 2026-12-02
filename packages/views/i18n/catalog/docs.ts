@@ -87,6 +87,7 @@ export const docMessages = {
   docCommentBodyLabel: "批注内容",
   docCommentSubmit: "发表批注",
   docCommentsEmpty: "暂无讨论。选中正文可对那段文字发表评论。",
+  docJumpToPassage: "跳转到原文",
   docCommentDetached: "原文已改动",
   docCommentResolved: "已解决",
   docCommentResolveAction: "标记已解决",
@@ -105,6 +106,7 @@ export const docMessages = {
 
 export const englishDocMessages = {
   docMentionSearch: "Search mentions",
+  docJumpToPassage: "Jump to passage",
   docDiscardDraft: "Discard draft",
   docDraftStorageFailed: "This device could not store the draft. Copy your unsaved text before closing the page.",
 } as const;

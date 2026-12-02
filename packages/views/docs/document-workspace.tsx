@@ -434,7 +434,7 @@ export default function DocumentWorkspace({
             )}
             <DocInspectorPane
               doc={updated}
-              activeContent={info.text}
+              attached={info.attached}
               outline={info.outline}
               slug={slug}
               members={members}

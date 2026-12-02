@@ -1,4 +1,4 @@
-import { authorColor, encodeBlock } from "@baton/editor";
+import { authorColor, decode, encode, encodeBlock } from "@baton/editor";
 import {
   createDocHeadingSlugger,
   type DocDetail,
@@ -11,6 +11,7 @@ export type Author = NonNullable<DocDetail["block_authors"]>[number];
 export type BodyInfo = {
   outline: { text: string; level: number; line: number; slug: string }[];
   text: string;
+  attached?: ReadonlySet<string>;
 };
 function leafText(node: Node): string {
   if (node.type.name === "hardBreak") return "\n";
@@ -131,12 +132,19 @@ export function decorations(
     });
     for (const c of comments) {
       if (c.parentId || !c.anchorQuote) continue;
+      let quote = c.anchorQuote;
+      if (!text.includes(quote)) {
+        // Older discussions selected source Markdown, including formatting.
+        if (!encode(doc).includes(quote)) continue;
+        quote = bodyInfo(decode(quote, doc.type.schema)).text;
+        if (!quote || text.indexOf(quote) !== text.lastIndexOf(quote)) continue;
+      }
       let best = -1,
         score = -1;
       for (
-        let i = text.indexOf(c.anchorQuote);
+        let i = text.indexOf(quote);
         i >= 0;
-        i = text.indexOf(c.anchorQuote, i + 1)
+        i = text.indexOf(quote, i + 1)
       ) {
         let weight = 0;
         for (
@@ -148,7 +156,7 @@ export function decorations(
         for (
           let j = 0;
           j < c.anchorSuffix.length &&
-          text[i + c.anchorQuote.length + j] === c.anchorSuffix[j];
+          text[i + quote.length + j] === c.anchorSuffix[j];
           j++
         )
           weight++;
@@ -158,13 +166,13 @@ export function decorations(
         }
       }
       const from = positions[best],
-        last = positions[best + c.anchorQuote.length - 1];
+        last = positions[best + quote.length - 1];
       if (from !== undefined && from >= 0 && last !== undefined && last >= from)
         items.push(
           Decoration.inline(from, last + 1, {
             class: "bg-warning-surface underline decoration-dotted",
             "data-thread": c.id,
-          }),
+          }, { thread: c.id }),
         );
     }
   }

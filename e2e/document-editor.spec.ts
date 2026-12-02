@@ -319,3 +319,30 @@ test("solo trailing title whitespace creates no revision", async ({ page }) => {
   expect(requests).toEqual([]);
   await expect(page.locator("article").getByRole("alert")).toHaveCount(0);
 });
+
+test("discussions jump to the selected repeat and to unique legacy markdown quotes", async ({ page }) => {
+  const { ws, doc, body } = await openDoc(page, "first **repeat** here\n\nsecond **repeat** there\n\nlegacy *formatted* quote");
+  await body.getByText("repeat", { exact: true }).last().dblclick();
+  await page.getByRole("button", { name: t("docSelectionComment") }).click();
+  await page.getByLabel(t("docCommentBodyLabel")).fill("Selected repeat");
+  await page.getByRole("button", { name: t("docCommentSubmit") }).click();
+  await expect(body.locator("p").filter({has: page.locator("[data-thread]")})).toContainText("second");
+  expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {expected_revision: 1,
+    content: "added paragraph\n\nfirst **repeat** here\n\nsecond **repeat** there\n\nlegacy *formatted* quote",
+  })).ok()).toBe(true);
+  await expect(body).toContainText("added paragraph");
+  await expect(body.locator("p").filter({has: page.locator("[data-thread]")})).toContainText("second");
+  await write(page, "POST", "/api/docs/" + doc.id + "/comments", ws.id, {body: "Old discussion", anchor_quote: "legacy *formatted* quote"});
+  await expect(body.locator("[data-thread]").filter({ hasText: "formatted" })).toBeVisible();
+  await page.evaluate(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function(options) {
+      document.documentElement.dataset.jumpedTo = this.closest("p")?.textContent ?? "";
+      original.call(this, options);
+    };
+  });
+  const jump = page.getByText("Selected repeat", {exact: true}).locator("xpath=ancestor::li[1]")
+    .getByRole("button", {name: /跳转到原文|Jump to passage/u}).first();
+  await jump.click();
+  await expect(page.locator("html")).toHaveAttribute("data-jumped-to", "second repeat there");
+});
