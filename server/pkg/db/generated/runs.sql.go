@@ -1196,7 +1196,8 @@ WITH eligible AS NOT MATERIALIZED (
             SELECT 1 FROM issues child JOIN runs pending
                 ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
             WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
-                AND pending.status IN ('queued', 'claimed', 'running')
+                AND (pending.status IN ('claimed', 'running') OR
+                    (pending.status = 'queued' AND r.created_at > $5::timestamptz))
         ))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
@@ -1240,6 +1241,7 @@ type ListClaimCandidatesParams struct {
 	RuntimeID        pgtype.UUID `json:"runtime_id"`
 	RetryCutoff      time.Time   `json:"retry_cutoff"`
 	RateLimitMessage string      `json:"rate_limit_message"`
+	JoinCutoff       time.Time   `json:"join_cutoff"`
 }
 
 type ListClaimCandidatesRow struct {
@@ -1253,6 +1255,7 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 		arg.RuntimeID,
 		arg.RetryCutoff,
 		arg.RateLimitMessage,
+		arg.JoinCutoff,
 	)
 	if err != nil {
 		return nil, err
@@ -1381,6 +1384,45 @@ func (q *Queries) ListOrphanRunCandidates(ctx context.Context, arg ListOrphanRun
 	for rows.Next() {
 		var i ListOrphanRunCandidatesRow
 		if err := rows.Scan(&i.ID, &i.Generation); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOutstandingChildRuns = `-- name: ListOutstandingChildRuns :many
+SELECT pending.id, child.id AS child_id, pending.status
+FROM issues child JOIN runs pending ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
+WHERE child.workspace_id = $1 AND child.parent_id = $2
+    AND pending.status IN ('queued', 'claimed', 'running')
+ORDER BY child.id, pending.created_at, pending.id
+`
+
+type ListOutstandingChildRunsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+}
+
+type ListOutstandingChildRunsRow struct {
+	ID      uuid.UUID `json:"id"`
+	ChildID uuid.UUID `json:"child_id"`
+	Status  string    `json:"status"`
+}
+
+func (q *Queries) ListOutstandingChildRuns(ctx context.Context, arg ListOutstandingChildRunsParams) ([]ListOutstandingChildRunsRow, error) {
+	rows, err := q.db.Query(ctx, listOutstandingChildRuns, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOutstandingChildRunsRow{}
+	for rows.Next() {
+		var i ListOutstandingChildRunsRow
+		if err := rows.Scan(&i.ID, &i.ChildID, &i.Status); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

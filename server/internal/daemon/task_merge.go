@@ -47,8 +47,16 @@ func snapshotTaskSources(ctx context.Context, cfg WorkspaceConfig, locks *DirLoc
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
+	outstanding := make(map[uuid.UUID]bool)
+	for _, child := range b.JoinedChildren {
+		outstanding[child.ID] = len(child.OutstandingRuns) > 0
+	}
 	for i := range sources {
 		s := &sources[i]
+		if outstanding[s.issue.ID] {
+			s.status = "still finishing"
+			continue
+		}
 		key := taskLockKey(commonKey, s.issue.ID.String())
 		var release func()
 		if (b.Issue.ParentID != nil && *b.Issue.ParentID == s.issue.ID) || (r.Parent != nil && r.Parent.ID == s.issue.ID) {

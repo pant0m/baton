@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"os/exec"
@@ -273,5 +274,45 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 	wake := f.claimByRunID(t, uuid.Nil)
 	if wake.Run.AgentID != leader.ID || wake.Run.IssueID != root.ID || wake.Run.TriggerKind != "squad_escalation" || wake.ChildFailure == nil || wake.ChildFailure.RunID != run.ID || wake.ChildFailure.Identifier != child.Identifier {
 		t.Fatalf("wrong escalation: %+v", wake.Run)
+	}
+}
+
+func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	leader := f.createBoundAgent(t, "leader")
+	worker := f.createBoundAgent(t, "worker")
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, child.Identifier, service.IssueInput{StatusKey: new("done")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE agents SET runtime_id=NULL WHERE workspace_id=$1 AND id=$2", f.ws, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := f.q.EnqueueRun(ctx, db.EnqueueRunParams{WorkspaceID: f.ws, IssueID: pgconv.UUID(child.ID), AgentID: worker.ID, TriggerKind: "mention", TriggeredByType: "agent", TriggeredByID: leader.ID, Attempt: 1, CreatedAt: statusClock(), RunMode: "rpc", TriggerContext: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}
+	if early, err := f.runs.Claim(ctx, f.ws, f.owner, req); early != nil || err != nil {
+		t.Fatal("expected grace period", err)
+	}
+	if _, err := f.pool.Exec(ctx, "UPDATE runs SET created_at=created_at-interval '3 minutes' WHERE workspace_id=$1 AND issue_id=$2", f.ws, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.runs.Claim(ctx, f.ws, f.owner, req)
+	if err != nil || b == nil {
+		t.Fatalf("parent blocked after grace period: %v", err)
+	}
+	encoded, err := json.Marshal(b.JoinedChildren)
+	if err != nil || !strings.Contains(string(encoded), pending.ID.String()) {
+		t.Fatal("outstanding run missing from synthesis")
 	}
 }

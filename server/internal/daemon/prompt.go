@@ -230,6 +230,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		prompt.WriteString("\n## All Sub-Issues Completed\n")
 		for _, child := range bundle.JoinedChildren {
 			fmt.Fprintf(&prompt, "- %s: %s [%s]\n", child.Identifier, child.Title, child.StatusKey)
+			for _, id := range child.OutstandingRuns {
+				fmt.Fprintf(&prompt, "  Not merged: sub-issue run %s is still outstanding.\n", id)
+			}
 		}
 		prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
 	}

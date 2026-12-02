@@ -36,7 +36,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
 		return nil, err
 	}
-	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
+	candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), JoinCutoff: s.now().Add(-2 * time.Minute), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited})
 	if err != nil {
 		return nil, fmt.Errorf("list run claim candidates: %w", err)
 	}
@@ -832,7 +832,19 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		if err := json.Unmarshal(run.TriggerContext, &joined); err != nil {
 			return nil, fmt.Errorf("decode joined children trigger context: %w", err)
 		}
+		pending, err := q.ListOutstandingChildRuns(ctx, db.ListOutstandingChildRunsParams{WorkspaceID: ws, ParentID: run.IssueID})
+		if err != nil {
+			return nil, err
+		}
+		byChild := make(map[uuid.UUID][]uuid.UUID)
+		for _, r := range pending {
+			byChild[r.ChildID] = append(byChild[r.ChildID], r.ID)
+		}
 		out.JoinedChildren = joined.JoinedChildren
+		for i := range out.JoinedChildren {
+			child := &out.JoinedChildren[i]
+			child.OutstandingRuns = byChild[child.ID]
+		}
 	}
 	if run.TriggerKind == "checkpoint_continue" {
 		var cont continuationTriggerContext

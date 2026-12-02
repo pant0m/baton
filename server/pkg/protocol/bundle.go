@@ -138,11 +138,12 @@ type PluginBundle struct {
 }
 
 type JoinedChildSnapshot struct {
-	ID         uuid.UUID `json:"id"`
-	Identifier string    `json:"identifier"`
-	Title      string    `json:"title"`
-	StatusKey  string    `json:"status_key"`
-	Category   string    `json:"category"`
+	OutstandingRuns []uuid.UUID `json:"outstanding_runs,omitempty"`
+	ID              uuid.UUID   `json:"id"`
+	Identifier      string      `json:"identifier"`
+	Title           string      `json:"title"`
+	StatusKey       string      `json:"status_key"`
+	Category        string      `json:"category"`
 }
 
 type RunDescriptor struct {

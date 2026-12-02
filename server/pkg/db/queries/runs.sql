@@ -36,7 +36,8 @@ WITH eligible AS NOT MATERIALIZED (
             SELECT 1 FROM issues child JOIN runs pending
                 ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
             WHERE child.workspace_id = r.workspace_id AND child.parent_id = r.issue_id
-                AND pending.status IN ('queued', 'claimed', 'running')
+                AND (pending.status IN ('claimed', 'running') OR
+                    (pending.status = 'queued' AND r.created_at > @join_cutoff::timestamptz))
         ))
         AND CASE WHEN r.route_index > 0 THEN r.runtime_id = $2 ELSE a.runtime_id = $2 END
         AND a.archived_at IS NULL
@@ -487,3 +488,10 @@ LEFT JOIN run_usage u ON u.workspace_id = r.workspace_id AND u.run_id = r.id
 WHERE r.workspace_id = @workspace_id AND r.id = ANY(@ids::uuid[])
 GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
 ORDER BY r.created_at ASC, r.id ASC;
+
+-- name: ListOutstandingChildRuns :many
+SELECT pending.id, child.id AS child_id, pending.status
+FROM issues child JOIN runs pending ON pending.workspace_id = child.workspace_id AND pending.issue_id = child.id
+WHERE child.workspace_id = @workspace_id AND child.parent_id = @parent_id
+    AND pending.status IN ('queued', 'claimed', 'running')
+ORDER BY child.id, pending.created_at, pending.id;
