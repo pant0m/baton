@@ -379,3 +379,35 @@ func TestFinishedChildWithoutEditsHasNothingToMerge(t *testing.T) {
 		t.Fatalf("empty child reported missing: %+v, %v", out, err)
 	}
 }
+
+func TestFailedFollowupPreservesEmptyDelivery(t *testing.T) {
+	f := newTaskRepo(t)
+	child := newRelated("BAT-8")
+	f.selectIssue(child, &protocol.TaskRelationships{})
+	w, release := f.prepare(t)
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	marker := emptyTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
+	w, release = f.prepare(t)
+	w.discard(t.Context())
+	release()
+	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", marker); err != nil {
+		t.Fatalf("failed follow-up erased prior delivery: %v", err)
+	}
+	// Even a fenced run that finalizes its Git files cannot supersede the last delivery.
+	w, release = f.prepare(t)
+	writeTestFile(t, filepath.Join(w.workDir, "partial"), "work before failure")
+	if _, err := w.finalizeGit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", marker); err != nil {
+		t.Fatal("failed run replaced the last completed delivery")
+	}
+	f.deliver(t)
+	if _, err := localGit(f.cfg).Output(t.Context(), f.repo, "rev-parse", "--verify", marker); err == nil {
+		t.Fatal("new delivery retained old empty marker")
+	}
+}

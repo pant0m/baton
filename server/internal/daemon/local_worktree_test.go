@@ -766,3 +766,11 @@ func TestCleanTaskStartsAtExistingCommit(t *testing.T) {
 		t.Fatalf("clean task created a baseline commit: %s, expected %s", w.baseCommit, start)
 	}
 }
+
+func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutcome, error) {
+	out, err := w.finalizeGit(ctx)
+	if err == nil {
+		err = w.recordDeliveryMarker(ctx, out.Branch)
+	}
+	return out, err
+}

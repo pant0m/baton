@@ -320,11 +320,7 @@ func prepareLocalWorktreeSession(
 		cleanupEnvOnErr = false
 		return &localWorktreeSession{cfg: cfg, locks: locks, gitRoot: gitRoot, gitRootLockKey: gitRootLockKey, runEnvDir: runEnvDir, worktreePath: worktreePath, workDir: workDir, branch: branch, baseCommit: start, taskModel: true, readOnly: true, runID: runSegment}, nil
 	}
-	if taskModel && plan.owner.valid() {
-		if _, err := localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", emptyTaskRef(plan.owner.WorkspaceID, plan.owner.IssueID)); err != nil {
-			return nil, fmt.Errorf("clear prior empty task result: %w", err)
-		}
-	}
+
 	if taskModel && plan.tracksState && !plan.continues && !plan.reset && bundle.TaskRelationships != nil && bundle.TaskRelationships.Parent != nil {
 		_, tip := ownedTaskTip(ctx, cfg, gitRoot, plan.owner.WorkspaceID, *bundle.TaskRelationships.Parent)
 		if tip != "" {
@@ -460,7 +456,7 @@ func (w *localWorktreeSession) discard(ctx context.Context) {
 	_ = os.RemoveAll(w.runEnvDir)
 }
 
-func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutcome, error) {
+func (w *localWorktreeSession) finalizeGit(ctx context.Context) (localWorktreeOutcome, error) {
 	if w == nil {
 		return localWorktreeOutcome{}, nil
 	}
@@ -572,20 +568,34 @@ func (w *localWorktreeSession) finalize(ctx context.Context) (localWorktreeOutco
 
 	if dropped {
 		dropBranchAndRefs(ctx, w.cfg, w.gitRoot, w.branch)
-		if w.taskModel && w.tracksState {
-			// This flag must not pin a discarded baseline with private local edits.
-			g := localGit(w.cfg)
-			empty, err := g.Output(ctx, w.gitRoot, "hash-object", "-w", "--stdin")
-			if err != nil {
-				return outcome, fmt.Errorf("create empty task marker: %w", err)
-			}
-			if _, err := g.Combined(ctx, w.gitRoot, "update-ref", emptyTaskRef(w.owner.WorkspaceID, w.owner.IssueID), empty); err != nil {
-				return outcome, fmt.Errorf("record empty task result: %w", err)
-			}
-		}
 		outcome.Branch = ""
 	}
 	return outcome, nil
+}
+
+// The caller still holds the issue's task lock. Only publish an empty result
+// (or supersede it) after verification, local delivery and shipping succeeded.
+func (w *localWorktreeSession) recordDeliveryMarker(ctx context.Context, branch string) error {
+	if w == nil || !w.taskModel || !w.tracksState {
+		return nil
+	}
+	g := localGit(w.cfg)
+	ref := emptyTaskRef(w.owner.WorkspaceID, w.owner.IssueID)
+	if branch != "" {
+		if _, err := g.Combined(ctx, w.gitRoot, "update-ref", "-d", ref); err != nil {
+			return fmt.Errorf("clear superseded empty task result: %w", err)
+		}
+		return nil
+	}
+	// An empty blob cannot pin the discarded baseline or private local edits.
+	empty, err := g.Output(ctx, w.gitRoot, "hash-object", "-w", "--stdin")
+	if err != nil {
+		return fmt.Errorf("create empty task marker: %w", err)
+	}
+	if _, err = g.Combined(ctx, w.gitRoot, "update-ref", ref, empty); err != nil {
+		return fmt.Errorf("record empty task result: %w", err)
+	}
+	return nil
 }
 
 func (w *localWorktreeSession) finalizeReview(ctx context.Context, out localWorktreeOutcome) (localWorktreeOutcome, error) {

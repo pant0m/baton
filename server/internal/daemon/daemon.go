@@ -1872,7 +1872,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		cleanupSkills()
 		finCtx, cancelFin := context.WithTimeout(context.WithoutCancel(ctx), localWorktreeGitTimeout)
 		defer cancelFin()
-		wtOut, wtErr := work.localWorktree.finalize(withDirectoryWait(finCtx, runID, nil))
+		wtOut, wtErr := work.localWorktree.finalizeGit(withDirectoryWait(finCtx, runID, nil))
 		out.BranchName = wtOut.Branch
 		out.LeftoverRef = wtOut.LeftoverRef
 		out.UnmergedSources = wtOut.UnmergedSources
@@ -1958,6 +1958,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		}
 	}
 	finalizeWorktree(&outcome)
+	deliveredBranch := outcome.BranchName
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
 		cleanupSkills()
 		shipCompletedRun(ctx, d.dirLocks(), work, bundle, &outcome, ShipOptions{
@@ -1967,6 +1968,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		})
 	}
 	if outcome.Outcome == "completed" && ctx.Err() == nil {
+		if err := work.localWorktree.recordDeliveryMarker(ctx, deliveredBranch); err != nil {
+			return failed(err, agent.FailurePermanent, "worktree_delivery_refused"), release
+		}
 		d.captureAndUploadRunDiff(ctx, runID, work, bundle, &outcome, redact)
 	}
 	return outcome, release
