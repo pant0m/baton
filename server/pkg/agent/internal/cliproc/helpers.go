@@ -555,3 +555,299 @@ func ResolveBinary(binary string) (string, os.FileInfo, error) {
 func StripBatonEnv(entries []string) []string {
 	return stripBatonEnv(entries)
 }
+
+// StartWithResumeFallback runs start with opts, and if resuming a prior session
+// fails before the CLI produces any reply or tool call, starts a fresh session
+// with full context.
+func StartWithResumeFallback(
+	ctx context.Context,
+	opts agent.RunOptions,
+	start func(context.Context, agent.RunOptions) (agent.Session, error),
+) (agent.Session, error) {
+	if strings.TrimSpace(opts.SessionID) == "" || opts.Mode == "draft" {
+		return start(ctx, opts)
+	}
+	first, err := start(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	fb := &resumeFallbackSession{
+		events:  make(chan agent.Event, 32),
+		usage:   make(chan protocol.UsageSnapshot, 8),
+		ids:     make(chan string, 2),
+		ready:   make(chan struct{}),
+		settled: make(chan struct{}),
+		done:    make(chan struct{}),
+		current: first,
+	}
+	firstSteer, isSteerable := first.(agent.SteerableSession)
+	fb.currentSteer = firstSteer
+	go fb.run(ctx, opts, first, firstSteer, start)
+	if isSteerable {
+		return &steerableResumeFallback{fb}, nil
+	}
+	return fb, nil
+}
+
+type resumeFallbackSession struct {
+	events  chan agent.Event
+	usage   chan protocol.UsageSnapshot
+	ids     chan string
+	ready   chan struct{}
+	settled chan struct{}
+	done    chan struct{}
+
+	readyOnce   sync.Once
+	settledOnce sync.Once
+
+	mu           sync.Mutex
+	current      agent.Session
+	currentSteer agent.SteerableSession
+	cancelled    bool
+	steered      bool
+
+	result  agent.Result
+	waitErr error
+}
+
+type steerableResumeFallback struct {
+	*resumeFallbackSession
+}
+
+var (
+	_ agent.SteerableSession = (*steerableResumeFallback)(nil)
+	_ agent.DeferredSteerAck = (*steerableResumeFallback)(nil)
+)
+
+func (s *resumeFallbackSession) Events() <-chan agent.Event           { return s.events }
+func (s *resumeFallbackSession) Usage() <-chan protocol.UsageSnapshot { return s.usage }
+func (s *resumeFallbackSession) SessionID() <-chan string             { return s.ids }
+
+func (s *resumeFallbackSession) Cancel() {
+	s.mu.Lock()
+	s.cancelled = true
+	cur := s.current
+	s.mu.Unlock()
+	s.readyOnce.Do(func() { close(s.ready) })
+	s.settledOnce.Do(func() { close(s.settled) })
+	if cur != nil {
+		cur.Cancel()
+	}
+}
+
+func (s *resumeFallbackSession) Wait() (agent.Result, error) {
+	<-s.done
+	return s.result, s.waitErr
+}
+
+func (s *steerableResumeFallback) Ready() <-chan struct{}   { return s.ready }
+func (s *steerableResumeFallback) Settled() <-chan struct{} { return s.settled }
+
+func (s *steerableResumeFallback) AcksSteerOnTakeUp() bool {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	d, ok := cs.(agent.DeferredSteerAck)
+	return ok && d.AcksSteerOnTakeUp()
+}
+
+func (s *steerableResumeFallback) IsSteerable() bool {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	return cs != nil && cs.IsSteerable()
+}
+
+func (s *steerableResumeFallback) Steer(ctx context.Context, inputID, message string) (agent.SteerOutcome, error) {
+	s.mu.Lock()
+	cs := s.currentSteer
+	s.mu.Unlock()
+	if cs == nil {
+		return agent.SteerFailed, errors.New("session is not steerable")
+	}
+	outcome, err := cs.Steer(ctx, inputID, message)
+	if outcome == agent.SteerDelivered || outcome == agent.SteerUncertain {
+		s.mu.Lock()
+		s.steered = true
+		s.mu.Unlock()
+	}
+	return outcome, err
+}
+
+func isReplyOrToolEvent(kind string) bool {
+	switch kind {
+	case protocol.EventKindMessage, protocol.EventKindToolStart, protocol.EventKindToolUpdate, protocol.EventKindToolEnd:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *resumeFallbackSession) run(
+	ctx context.Context,
+	opts agent.RunOptions,
+	first agent.Session,
+	firstSteer agent.SteerableSession,
+	start func(context.Context, agent.RunOptions) (agent.Session, error),
+) {
+	defer func() {
+		s.readyOnce.Do(func() { close(s.ready) })
+		s.settledOnce.Do(func() { close(s.settled) })
+		close(s.ids)
+		close(s.usage)
+		close(s.events)
+		close(s.done)
+	}()
+
+	attempt1Done := make(chan struct{})
+	if firstSteer != nil {
+		go func() {
+			select {
+			case <-firstSteer.Ready():
+				if firstSteer.IsSteerable() {
+					s.readyOnce.Do(func() { close(s.ready) })
+				}
+			case <-attempt1Done:
+			}
+		}()
+	}
+
+	var pendingEvents []agent.Event
+	var pendingUsage []protocol.UsageSnapshot
+	committed := false
+	flush := func() {
+		for _, ev := range pendingEvents {
+			s.events <- ev
+		}
+		pendingEvents = nil
+		for _, u := range pendingUsage {
+			s.usage <- u
+		}
+		pendingUsage = nil
+	}
+
+	evCh, usCh, idCh := first.Events(), first.Usage(), first.SessionID()
+	for evCh != nil || usCh != nil || idCh != nil {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil
+				continue
+			}
+			if !committed && isReplyOrToolEvent(ev.Kind) {
+				committed = true
+				flush()
+			}
+			if committed {
+				s.events <- ev
+			} else {
+				pendingEvents = append(pendingEvents, ev)
+			}
+		case u, ok := <-usCh:
+			if !ok {
+				usCh = nil
+				continue
+			}
+			if committed {
+				s.usage <- u
+			} else {
+				pendingUsage = append(pendingUsage, u)
+			}
+		case id, ok := <-idCh:
+			if !ok {
+				idCh = nil
+				continue
+			}
+			s.ids <- id
+		}
+	}
+	res1, waitErr1 := first.Wait()
+	close(attempt1Done)
+
+	s.mu.Lock()
+	cancelled := s.cancelled
+	steered := s.steered
+	s.mu.Unlock()
+
+	if committed || steered || cancelled || ctx.Err() != nil || (waitErr1 == nil && res1.Outcome != "failed") {
+		flush()
+		s.result, s.waitErr = res1, waitErr1
+		return
+	}
+
+	freshOpts := opts
+	freshOpts.SessionID = ""
+	if opts.FreshPrompt != nil {
+		freshOpts.Prompt = opts.FreshPrompt()
+	}
+	freshOpts.FreshPrompt = nil
+
+	second, err := start(ctx, freshOpts)
+	if err != nil {
+		msg := err.Error()
+		s.result = agent.Result{
+			Outcome:        "failed",
+			FailureKind:    agent.ClassifyFailure(msg),
+			FailureMessage: msg,
+		}
+		s.events <- agent.Event{
+			Kind:      protocol.EventKindError,
+			Payload:   mustErrorPayload(msg),
+			CreatedAt: time.Now().UTC(),
+		}
+		return
+	}
+
+	secondSteer, _ := second.(agent.SteerableSession)
+	s.mu.Lock()
+	s.current = second
+	s.currentSteer = secondSteer
+	wasCancelled := s.cancelled
+	s.mu.Unlock()
+	if wasCancelled {
+		second.Cancel()
+	}
+	if secondSteer != nil {
+		go func() {
+			<-secondSteer.Ready()
+			s.readyOnce.Do(func() { close(s.ready) })
+		}()
+		go func() {
+			<-secondSteer.Settled()
+			s.settledOnce.Do(func() { close(s.settled) })
+		}()
+	}
+
+	evCh, usCh, idCh = second.Events(), second.Usage(), second.SessionID()
+	for evCh != nil || usCh != nil || idCh != nil {
+		select {
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil
+				continue
+			}
+			s.events <- ev
+		case u, ok := <-usCh:
+			if !ok {
+				usCh = nil
+				continue
+			}
+			s.usage <- u
+		case id, ok := <-idCh:
+			if !ok {
+				idCh = nil
+				continue
+			}
+			s.ids <- id
+		}
+	}
+	s.result, s.waitErr = second.Wait()
+}
+
+func mustErrorPayload(message string) json.RawMessage {
+	raw, err := json.Marshal(protocol.ErrorEvent(message))
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return raw
+}

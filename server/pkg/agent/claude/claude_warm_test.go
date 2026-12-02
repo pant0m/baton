@@ -462,3 +462,93 @@ func TestWrappedHelperReusesCLI(t *testing.T) {
 		t.Fatal("expected one warm launch", pids)
 	}
 }
+
+func TestWarmResumeUnconfirmedIDAndFreshFallback(t *testing.T) {
+	t.Run("unconfirmed_dead_resume_never_reported_when_all_attempts_fail", func(t *testing.T) {
+		adapter := fakeClaude(t, `
+printf 'No conversation found with session ID dead-sess\n' >&2
+exit 1
+`)
+		pool := warmpool.New(warmpool.Config{})
+		defer pool.Close()
+
+		s, err := adapter.Start(t.Context(), agent.RunOptions{
+			WorkDir:     t.TempDir(),
+			SessionID:   "dead-sess",
+			Prompt:      "delta prompt",
+			FreshPrompt: func() string { return "full fresh prompt" },
+			Mode:        "rpc",
+			WarmPool:    pool,
+			BatonEnv:    agent.BatonRunEnv{RunToken: warmTok1, RunID: "run-dead"},
+			Timeout:     5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, ids, res := collect(s)
+		if len(ids) != 0 || res.SessionID != "" {
+			t.Fatalf("unconfirmed resume ID leaked before CLI output: ids=%v result.SessionID=%q", ids, res.SessionID)
+		}
+		if res.Outcome != "failed" || pool.Len() != 0 {
+			t.Fatalf("unexpected outcome=%+v pool.Len=%d", res, pool.Len())
+		}
+	})
+
+	t.Run("dead_resume_falls_back_to_fresh_warm_session_with_full_context", func(t *testing.T) {
+		recordDir := t.TempDir()
+		adapter := fakeClaude(t, `
+for arg in "$@"; do
+  if [ "$arg" = "--resume" ]; then
+    printf 'resume-failed\n' >> "$RECORD_DIR/calls.txt"
+    printf 'No conversation found\n' >&2
+    exit 1
+  fi
+done
+printf 'fresh-started\n' >> "$RECORD_DIR/calls.txt"
+printf '{"type":"system","subtype":"init","session_id":"fresh-warm-99","model":"claude-sonnet-4-6"}\n'
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf '%s\n' "$line" >> "$RECORD_DIR/stdin.txt"
+  uuid=$(printf '%s' "$line" | sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p')
+  printf '{"type":"user","uuid":"%s","isReplay":true,"session_id":"fresh-warm-99","message":{"role":"user","content":[{"type":"text","text":"replayed"}]}}\n' "$uuid"
+  printf '{"type":"assistant","session_id":"fresh-warm-99","message":{"model":"claude-sonnet-4-6","content":[{"type":"text","text":"recovered"}]}}\n'
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"recovered","session_id":"fresh-warm-99","total_cost_usd":0.05,"usage":{"input_tokens":4,"output_tokens":2}}\n'
+done
+`)
+		pool := warmpool.New(warmpool.Config{})
+		defer pool.Close()
+
+		s, err := adapter.Start(t.Context(), agent.RunOptions{
+			WorkDir:     t.TempDir(),
+			SessionID:   "dead-sess",
+			Prompt:      "DELTA_ONLY",
+			FreshPrompt: func() string { return "FULL_CONTEXT_PROMPT" },
+			Mode:        "rpc",
+			WarmPool:    pool,
+			EnvVars:     map[string]string{"RECORD_DIR": recordDir},
+			BatonEnv:    agent.BatonRunEnv{RunToken: warmTok1, RunID: "run-fallback"},
+			Timeout:     5 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, ids, res := collect(s)
+		if res.Outcome != "completed" || res.SessionID != "fresh-warm-99" || res.FinalText != "recovered" {
+			t.Fatalf("fallback result = %+v", res)
+		}
+		for _, id := range ids {
+			if id == "dead-sess" {
+				t.Fatalf("dead session ID was emitted on SessionID(): %v", ids)
+			}
+		}
+		if len(ids) == 0 || ids[len(ids)-1] != "fresh-warm-99" {
+			t.Fatalf("expected fresh-warm-99 in SessionID(), got %v", ids)
+		}
+		if gotStdin := readFile(t, recordDir, "stdin.txt"); !strings.Contains(gotStdin, "FULL_CONTEXT_PROMPT") || strings.Contains(gotStdin, "DELTA_ONLY") {
+			t.Fatalf("fresh session did not receive FreshPrompt: %s", gotStdin)
+		}
+		if pool.Len() != 1 {
+			t.Fatalf("expected fresh warm session parked, pool.Len=%d", pool.Len())
+		}
+	})
+}

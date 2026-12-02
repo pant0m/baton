@@ -223,7 +223,6 @@ func (a Adapter) spawnWarmEntry(
 	}
 
 	return &warmEntry{
-		sessionID:   opts.SessionID,
 		fingerprint: fingerprint,
 		warmDir:     warmDir,
 		runEnvPath:  runEnvPath,

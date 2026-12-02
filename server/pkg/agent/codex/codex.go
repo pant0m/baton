@@ -66,6 +66,10 @@ func cliModel(model string) string {
 }
 
 func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
+	return cliproc.StartWithResumeFallback(ctx, opts, a.startOnce)
+}
+
+func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
 	if opts.Mode != "" && opts.Mode != "json" && opts.Mode != "rpc" && opts.Mode != "draft" {
 		return nil, errors.New("unsupported Codex run mode")
 	}
