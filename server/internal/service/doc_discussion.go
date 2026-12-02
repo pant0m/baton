@@ -42,26 +42,15 @@ func discussionAgents(ctx context.Context, q *db.Queries, doc db.Doc, c db.DocCo
 			ids = append(ids, m.ID)
 		}
 	}
-	if len(ids) == 0 && len(memberMentions(mentions)) == 0 {
-		if len(mentions) == 0 {
-			agent, err := resolveDocMentionAgent(ctx, q, doc.WorkspaceID, c.Body)
-			if err != nil {
+	if len(ids) == 0 && len(memberMentions(mentions)) == 0 && parent != nil {
+		if parent.AuthorType == ActorAgent {
+			ids = append(ids, parent.AuthorID)
+		} else {
+			id, err := q.LatestDocThreadAgent(ctx, db.LatestDocThreadAgentParams{WorkspaceID: doc.WorkspaceID, RootID: threadRoot(c)})
+			if err == nil {
+				ids = append(ids, id)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return nil, err
-			}
-			if agent != nil {
-				ids = append(ids, agent.ID)
-			}
-		}
-		if len(ids) == 0 && parent != nil {
-			if parent.AuthorType == ActorAgent {
-				ids = append(ids, parent.AuthorID)
-			} else {
-				id, err := q.LatestDocThreadAgent(ctx, db.LatestDocThreadAgentParams{WorkspaceID: doc.WorkspaceID, RootID: threadRoot(c)})
-				if err == nil {
-					ids = append(ids, id)
-				} else if !errors.Is(err, pgx.ErrNoRows) {
-					return nil, err
-				}
 			}
 		}
 	}

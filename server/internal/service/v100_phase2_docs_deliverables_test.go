@@ -223,10 +223,10 @@ func TestV100Phase2DocCommentsAndAgentWakeupLoopPrevention(t *testing.T) {
 		t.Fatalf("create doc: %v", err)
 	}
 
-	// 1. Plain @DocWriter inline mention from human member wakes up shared Chat + Run.
+	// 1. Structured @DocWriter mention from human member wakes up shared Chat + Run.
 	c1, err := docs.CreateComment(ctx, f.ws, doc.ID, ownerActor, service.CreateDocCommentInput{
 		AnchorQuote: "Draft executive summary paragraph.",
-		Body:        "@DocWriter please make this paragraph more concise.",
+		Body:        "[@DocWriter](mention://agent/" + writerAgent.ID.String() + ") please make this paragraph more concise.",
 	})
 	if err != nil {
 		t.Fatalf("create @agent doc comment: %v", err)

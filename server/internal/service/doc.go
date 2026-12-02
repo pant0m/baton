@@ -2,13 +2,11 @@ package service
 
 import (
 	"baton/server/internal/docmerge"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -1088,52 +1086,6 @@ func (s *DocService) ListComments(ctx context.Context, wsID, docID uuid.UUID) ([
 		}
 		return out, nil
 	})
-}
-
-func resolveDocMentionAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, body string) (*db.Agent, error) {
-	if !strings.Contains(body, "@") {
-		return nil, nil
-	}
-	agents, err := q.ListAgents(ctx, db.ListAgentsParams{WorkspaceID: wsID, IncludeArchived: false})
-	if err != nil {
-		return nil, fmt.Errorf("list agents for mention match: %w", err)
-	}
-	slices.SortFunc(agents, func(a, b db.Agent) int {
-		return cmp.Compare(len(b.Name), len(a.Name))
-	})
-	lowerBody := strings.ToLower(body)
-	for _, ag := range agents {
-		name := strings.TrimSpace(ag.Name)
-		if name == "" {
-			continue
-		}
-		needle := "@" + strings.ToLower(name)
-		searchFrom := 0
-		for {
-			idx := strings.Index(lowerBody[searchFrom:], needle)
-			if idx < 0 {
-				break
-			}
-			pos := searchFrom + idx
-			end := pos + len(needle)
-			prevOK := pos == 0
-			if !prevOK {
-				prevRune, _ := utf8.DecodeLastRuneInString(lowerBody[:pos])
-				prevOK = !unicode.IsLetter(prevRune) && !unicode.IsDigit(prevRune)
-			}
-			nextOK := end == len(lowerBody)
-			if !nextOK {
-				nextRune, _ := utf8.DecodeRuneInString(lowerBody[end:])
-				nextOK = !unicode.IsLetter(nextRune) && !unicode.IsDigit(nextRune) && nextRune != '_' && nextRune != '-'
-			}
-			if prevOK && nextOK {
-				matched := ag
-				return &matched, nil
-			}
-			searchFrom = pos + 1
-		}
-	}
-	return nil, nil
 }
 
 func buildDocWakeupTitle(docTitle string) string {

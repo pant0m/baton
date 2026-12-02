@@ -170,12 +170,11 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 	reg := testDaemonRegistration()
 	rt := registerTestDaemon(t, f.projectFixture, pat.Token, reg)
 	agentID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"DocReviewer","runtime_id":%q}`, rt.ID))
-	_ = agentID
 	commentSocket := openRealtime(t, f.projectFixture)
 
 	comment := collaborationFields(t, f.projectFixture, "POST", "/api/docs/"+parentID+"/comments", `{
 		"anchor_quote": "Welcome.",
-		"body": "@DocReviewer please expand the welcome section."
+		"body": "[@DocReviewer](mention://agent/`+agentID+`) please expand the welcome section."
 	}`, 201)
 	commentID := fieldID(t, comment["id"])
 	chatID := fieldID(t, comment["chat_id"])
