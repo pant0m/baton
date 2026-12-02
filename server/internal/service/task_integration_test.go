@@ -489,6 +489,74 @@ func TestSynthesisFinalAfterGraceAndOnChildCancelOrFail(t *testing.T) {
 	}
 }
 
+func TestCancelledChildrenYieldSynthesisTokens(t *testing.T) {
+	t.Run("all_children_cancelled_including_created_terminal", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Created cancelled"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("cancelled")}); err != nil {
+			t.Fatal(err)
+		}
+		child2, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Moved cancelled"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Move(ctx, f.ws, child2.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+			t.Fatal(err)
+		}
+		req := protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, req)
+		if err != nil || b == nil || b.Run.IssueID != parent.ID || len(b.JoinedChildren) != 2 {
+			t.Fatalf("expected synthesis when all children cancelled, got bundle=%v err=%v", b, err)
+		}
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "completed"}); err != nil {
+			t.Fatal(err)
+		}
+		if extra, err := f.runs.Claim(ctx, f.ws, f.owner, req); err != nil || extra != nil {
+			t.Fatalf("consumed cancelled tokens synthesized again: %v %v", extra, err)
+		}
+	})
+
+	t.Run("last_remaining_child_cancelled_after_earlier_synthesis", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child1, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child 1"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = child1
+		req := protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation}
+		first := f.claimByRunID(t, uuid.Nil)
+		if first.Run.IssueID != parent.ID {
+			t.Fatalf("unexpected first run: %+v", first.Run)
+		}
+		// Parent stays open after first synthesis and adds a second child that ends cancelled.
+		child2, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child 2"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, first.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "completed"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Move(ctx, f.ws, child2.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+			t.Fatal(err)
+		}
+		second, err := f.runs.Claim(ctx, f.ws, f.owner, req)
+		if err != nil || second == nil || second.Run.IssueID != parent.ID {
+			t.Fatalf("expected synthesis after last remaining child cancelled, got bundle=%v err=%v", second, err)
+		}
+	})
+}
+
 func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)

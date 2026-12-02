@@ -1819,7 +1819,7 @@ JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
 CROSS JOIN LATERAL (
     SELECT ARRAY(SELECT r.id::text FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'
         UNION ALL SELECT c.id::text || '/' || COALESCE((SELECT max(act.id) FROM issue_activities act
-            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category='done') AS ids
+            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category IN ('closed','done')) AS ids
 ) delivery
 LEFT JOIN LATERAL (
     SELECT count(*) > 0 AS grace_hold,
