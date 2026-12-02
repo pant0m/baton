@@ -130,7 +130,7 @@ func TestMeAndMembersAvatarHTTP(t *testing.T) {
 func TestAgentAvatarAndChiefOfStaffRenameHTTP(t *testing.T) {
 	f := newProjectFixture(t)
 
-	// Default seeded Chief of Staff is named "领航狐" with empty default avatar
+	// Default seeded Chief of Staff is named "接力官" with empty default avatar
 	resp, body := agentRequest(t, f, http.MethodGet, "", "")
 	var listed struct {
 		Agents []service.AgentResponse `json:"agents"`
@@ -139,8 +139,8 @@ func TestAgentAvatarAndChiefOfStaffRenameHTTP(t *testing.T) {
 		t.Fatalf("GET /api/agents = %d %s", resp.StatusCode, body)
 	}
 	chief := listed.Agents[0]
-	if !chief.IsChiefOfStaff || chief.Name != "领航狐" || chief.Avatar != "" {
-		t.Fatalf("seeded chief = %+v, want Name=领航狐 Avatar=''", chief)
+	if !chief.IsChiefOfStaff || chief.Name != "接力官" || chief.Avatar != "" {
+		t.Fatalf("seeded chief = %+v, want Name=接力官 Avatar=''", chief)
 	}
 
 	// POST /api/agents with preset avatar

@@ -33,8 +33,8 @@ var (
 )
 
 const (
-	ChiefOfStaffDefaultName        = "领航狐"
-	ChiefOfStaffDefaultDescription = "工作区总控领航狐：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。"
+	ChiefOfStaffDefaultName        = "接力官"
+	ChiefOfStaffDefaultDescription = "工作区总控：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。"
 	maxFallbackRoutes              = 3
 )
 
