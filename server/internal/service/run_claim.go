@@ -859,6 +859,27 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		}
 	}
 	slices.Reverse(out.Inputs)
+	bodies := []string{out.Issue.Description}
+	for _, input := range out.Inputs {
+		bodies = append(bodies, input.Body)
+	}
+	seenDocs := map[uuid.UUID]bool{}
+	for _, body := range bodies {
+		for _, m := range ParseMentions(body) {
+			if m.Type != "doc" || seenDocs[m.ID] {
+				continue
+			}
+			seenDocs[m.ID] = true
+			item, err := docContextItem(docRunViewer(ctx, run), q, ws, m.ID)
+			if errors.Is(err, ErrDocNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			out.Issue.Documents = append(out.Issue.Documents, item)
+		}
+	}
 	if truncated {
 		out.Inputs = append([]protocol.RunInputSnapshot{{Body: notice}}, out.Inputs...)
 	}
@@ -1044,7 +1065,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		return errors.New("chat run trigger does not match its turn")
 	}
 	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: msg.Body}
-	contextItems, err := loadChatContextItems(ctx, q, ws, msg.Body, trigger.ContextProjectID)
+	contextItems, err := loadChatContextItems(docRunViewer(ctx, run), q, ws, msg.Body, trigger.ContextProjectID)
 	if err != nil {
 		return err
 	}
@@ -1129,6 +1150,21 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	return nil
 }
 
+func docRunViewer(ctx context.Context, run db.Run) context.Context {
+	principal := RunPrincipal{WorkspaceID: run.WorkspaceID}
+	if run.TriggeredByType == ActorMember {
+		principal.TriggerUserID = run.TriggeredByID
+	}
+	return WithRunPrincipal(ctx, principal, "")
+}
+func docContextItem(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (protocol.ChatContextItem, error) {
+	d, err := visibleDoc(ctx, q, ws, id, false)
+	if err != nil {
+		return protocol.ChatContextItem{}, err
+	}
+	return protocol.ChatContextItem{Kind: "doc", ID: id.String(), Label: d.Title, Summary: fmt.Sprintf("revision %d. Read current Markdown with baton doc get %s. Use baton doc edit for local changes and baton doc update for a full rewrite.", d.Revision, id)}, nil
+}
+
 func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body string, ctxProjectID *uuid.UUID) ([]protocol.ChatContextItem, error) {
 	mentions := ParseMentions(body)
 	if ctxProjectID != nil && *ctxProjectID != uuid.Nil {
@@ -1146,6 +1182,15 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 		}
 		seen[m] = struct{}{}
 		switch m.Type {
+		case "doc":
+			item, err := docContextItem(ctx, q, ws, m.ID)
+			if errors.Is(err, ErrDocNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
 		case ActorAgent:
 			agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: m.ID})
 			if errors.Is(err, pgx.ErrNoRows) {

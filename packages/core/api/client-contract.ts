@@ -346,6 +346,7 @@ export interface ApiClient {
   deleteWakeup(id: string, scope?: WriteScope): Promise<DeleteWakeupResult>;
   listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
+  getDocReference(id: string, scope?: RequestScope): Promise<{status: "visible" | "forbidden" | "deleted"; title?: string}>;
   getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;
   updateDoc(id: string, input: UpdateDocInput, scope?: WriteScope): Promise<DocDetail>;
   moveDoc(id: string, input: MoveDocInput, scope?: WriteScope): Promise<DocDetail>;

@@ -1,5 +1,5 @@
 import {
-  agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
+  docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
   type Attachment, type Member,
 } from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
@@ -20,7 +20,7 @@ import {
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
 const COMMENT_MENTION_ORDER: readonly MentionEntityType[] = [
-  "member", "agent", "squad", "issue", "project", "workflow",
+  "member", "agent", "squad", "issue", "project", "workflow", "doc",
 ];
 
 type Props = {
@@ -75,6 +75,7 @@ export function CommentEditor({
   const squads = useSquads(api, id, { enabled: loadActors });
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
   const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
+  const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention });
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
   const knownVoiceTerms = useMemo(() => {
     const names: string[] = [];
@@ -92,6 +93,9 @@ export function CommentEditor({
   const rawSuggestions: UnifiedMentionOption[] = [];
   if (mention) {
     const term = mention.term.toLowerCase();
+    for (const doc of docs.data?.docs ?? []) {
+      if (!doc.archivedAt && doc.title.toLowerCase().includes(term)) rawSuggestions.push({ type: "doc", id: doc.id, name: doc.title });
+    }
     for (const member of members) {
       if (member.name.toLowerCase().includes(term)) {
         rawSuggestions.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });

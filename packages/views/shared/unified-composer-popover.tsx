@@ -4,7 +4,7 @@ import { Fragment } from "react";
 import { t, type MessageKey } from "../i18n";
 import { AgentWorkloadBadges, workloadOptionLabel } from "./agent-workload";
 
-export type MentionEntityType = "agent" | "squad" | "member" | "issue" | "project" | "workflow";
+export type MentionEntityType = "agent" | "squad" | "member" | "issue" | "project" | "workflow" | "doc";
 
 export const DEFAULT_MENTION_GROUP_ORDER: readonly MentionEntityType[] = [
   "agent",
@@ -13,6 +13,7 @@ export const DEFAULT_MENTION_GROUP_ORDER: readonly MentionEntityType[] = [
   "issue",
   "project",
   "workflow",
+  "doc",
 ];
 
 export const mentionTypeLabels: Record<MentionEntityType, MessageKey> = {
@@ -21,6 +22,7 @@ export const mentionTypeLabels: Record<MentionEntityType, MessageKey> = {
   member: "mentionMember",
   issue: "mentionIssue",
   project: "mentionProject",
+  doc: "mentionDoc",
   workflow: "mentionWorkflow",
 };
 
@@ -54,7 +56,7 @@ export function escapeMentionLabel(name: string): string {
 
 export function formatMentionMarkdown(option: Pick<UnifiedMentionOption, "type" | "id" | "name" | "insertLabel">): string {
   const label = escapeMentionLabel(option.insertLabel ?? option.name);
-  return `[@${label}](mention://${option.type}/${option.id}) `;
+  return `[${option.type === "doc" ? "" : "@"}${label}](mention://${option.type}/${option.id}) `;
 }
 
 export function detectComposerTrigger(

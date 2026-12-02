@@ -8,7 +8,7 @@ import { formatMentionMarkdown, type MentionEntityType, type UnifiedMentionOptio
 export interface MentionRef { type: MentionEntityType; id: string }
 export type MentionRegistry = ReadonlyMap<string, MentionRef>;
 
-const mentionLink = /\[@((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\)/gu;
+const mentionLink = /\[@?((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow|doc)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\)/gu;
 const asciiWord = /[A-Za-z0-9_]/u;
 
 const sameRef = (a: MentionRef | undefined, b: MentionRef) => a?.type === b.type && a.id === b.id;

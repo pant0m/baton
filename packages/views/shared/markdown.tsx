@@ -1,5 +1,5 @@
 import {
-  createDocHeadingSlugger, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
+  createDocHeadingSlugger, useDocReference, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
 } from "@baton/core";
 import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
@@ -7,6 +7,8 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { useWorkspace } from "../platform/workspace-guard";
+import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { indexBy } from "./actor-directory";
 import { HtmlSandboxBlock } from "./html-sandbox-block";
@@ -18,7 +20,7 @@ const lowerCaseId = (item: { id: string }) => item.id.toLowerCase();
 const lowerCaseUserId = (member: Member) => member.userId.toLowerCase();
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const mention = new RegExp(`^mention://(member|issue|agent|squad|project|workflow)/(${uuid})$`);
+const mention = new RegExp(`^mention://(member|issue|agent|squad|project|workflow|doc)/(${uuid})$`);
 const issueShorthand = /^issue-ref:\/\/([A-Z][A-Z0-9]{1,9}-\d+)$/;
 const inlineIssueToken = /(^|[\s([>])#([A-Z][A-Z0-9]{1,9}-\d+)\b/g;
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
@@ -176,6 +178,24 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
   );
 }
 
+function DocumentChip({ id, slug }: { id: string; slug: string }) {
+  const workspace = useWorkspace();
+  const reference = useDocReference(useApi(), workspace.id, id);
+  if (reference.data?.status !== "visible") {
+    const label = reference.data?.status === "deleted" ? "docRefDeleted" : reference.isPending ? "mentionDoc" : "docRefHidden";
+    return <span className="rounded-control bg-surface px-1.5 text-muted" data-mention-kind="doc">{t(label)}</span>;
+  }
+  return <NavigationLink href={paths.doc(slug, id)} data-mention-kind="doc" className="rounded-control bg-info-surface px-1.5 no-underline!">{reference.data.title}</NavigationLink>;
+}
+
+function pastedDocId(href: string | undefined, slug: string, apiBase: string) {
+  if (!href || !/^https?:\/\//i.test(href)) return;
+  const link = URL.parse(href);
+  if (!link || (link.origin !== globalThis.location?.origin && link.origin !== URL.parse(apiBase)?.origin)) return;
+  const id = link.pathname.split("/").at(-1) ?? "";
+  if (new RegExp(`^${uuid}$`).test(id) && link.pathname === paths.doc(slug, id)) return id;
+}
+
 export function Markdown({
   source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
   headingIdPrefix,
@@ -217,6 +237,8 @@ export function Markdown({
       }
       const match = href?.match(mention);
       const [, kind, identifier] = match ?? [];
+      const docId = kind === "doc" ? identifier : pastedDocId(href, slug, apiBase);
+      if (docId) return <DocumentChip id={docId.toLowerCase()} slug={slug} />;
       if (!kind || !identifier) {
         const path = href?.match(attachment)?.[1];
         return <ExternalLink href={path ? apiBase.replace(/\/+$/, "") + path + "?download=1" : href}

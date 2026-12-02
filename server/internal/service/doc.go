@@ -554,6 +554,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			return fmt.Errorf("next doc position: %w", err)
 		}
 		now := s.now()
+		if err := validateDocMentions(ctx, q, wsID, ParseMentions(content)); err != nil {
+			return err
+		}
 		created, err := q.CreateDoc(ctx, db.CreateDocParams{
 			WorkspaceID: wsID,
 			ProjectID:   pgconv.UUIDPtr(in.ProjectID),
@@ -700,6 +703,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &merged
 		}
 		if newContent != nil {
+			if err := validateDocMentions(ctx, q, wsID, ParseMentions(*newContent)); err != nil {
+				return err
+			}
 			if _, err := validateDocContent(*newContent); err != nil {
 				return err
 			}
@@ -1194,6 +1200,9 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 		if err != nil {
 			return fmt.Errorf("load doc for comment: %w", err)
 		}
+		if err := validateDocMentions(ctx, q, wsID, ParseMentions(body)); err != nil {
+			return err
+		}
 		docRow = doc
 
 		if in.ParentID != nil {
@@ -1455,4 +1464,26 @@ func (s *DocService) OnProjectDeleted(ctx context.Context, tx pgx.Tx, wsID, proj
 		return fmt.Errorf("clear docs project on delete: %w", err)
 	}
 	return nil
+}
+
+type DocReference struct {
+	Status string `json:"status"`
+	Title  string `json:"title,omitempty"`
+}
+
+func (s *DocService) Reference(ctx context.Context, ws, id uuid.UUID) (DocReference, error) {
+	row, err := s.queries.GetDoc(ctx, db.GetDocParams{WorkspaceID: ws, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DocReference{Status: "deleted"}, nil
+	}
+	if err != nil {
+		return DocReference{}, err
+	}
+	if err := visibleDocProject(ctx, s.queries, ws, row.ProjectID); err != nil {
+		if errors.Is(err, ErrDocNotFound) {
+			return DocReference{Status: "forbidden"}, nil
+		}
+		return DocReference{}, err
+	}
+	return DocReference{Status: "visible", Title: row.Title}, nil
 }

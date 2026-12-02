@@ -281,6 +281,7 @@ type PeerExecutionContext struct {
 }
 
 type IssueSnapshot struct {
+	Documents           []ChatContextItem     `json:"documents,omitempty"`
 	DeliveryStatus      string                `json:"delivery_status,omitempty"`
 	DirectAssignee      bool                  `json:"direct_assignee,omitempty"`
 	AcceptanceCriteria  string                `json:"acceptance_criteria,omitempty"`

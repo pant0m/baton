@@ -78,3 +78,10 @@ export function useDocComments(
     ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
   });
 }
+
+export function useDocReference(api: ApiClient, wsId: string, id: string) {
+  return useQuery({
+    queryKey: [...workKeys.doc(wsId, id), "reference"],
+    queryFn: ({ signal }) => api.getDocReference(id, { workspaceId: wsId, signal }),
+  });
+}

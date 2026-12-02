@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -329,7 +330,7 @@ func inlineMention(suffix string) (Mention, bool) {
 		return Mention{}, false
 	}
 	switch kind {
-	case ActorMember, ActorAgent, ActorSquad, "issue", "project", "workflow":
+	case ActorMember, ActorAgent, ActorSquad, "issue", "project", "workflow", "doc":
 	default:
 		return Mention{}, false
 	}
@@ -365,6 +366,9 @@ func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID,
 }
 
 func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention, checkRouting bool) error {
+	if err := validateDocMentions(ctx, q, wsID, mentions); err != nil {
+		return err
+	}
 	existing := make(map[Mention]struct{}, len(stored))
 	for _, mention := range stored {
 		existing[mention] = struct{}{}
@@ -445,6 +449,21 @@ func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, 
 			if active[id].ID == uuid.Nil {
 				return invalid
 			}
+		}
+	}
+	return nil
+}
+
+func validateDocMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, mentions []Mention) error {
+	for _, m := range mentions {
+		if m.Type != "doc" {
+			continue
+		}
+		if _, err := visibleDoc(ctx, q, ws, m.ID, false); err != nil {
+			if errors.Is(err, ErrDocNotFound) {
+				return ErrValidation{Field: "body", Message: "document mention must refer to a visible workspace document"}
+			}
+			return err
 		}
 	}
 	return nil

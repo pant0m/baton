@@ -159,6 +159,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		}
 	}
 	fmt.Fprintf(&prompt, "Baton issue %s: %s\nPriority: %s\nStatus: %s\n", issue.Identifier, issue.Title, issue.Priority, issue.StatusKey)
+	for _, doc := range issue.Documents {
+		fmt.Fprintf(&prompt, "Document %s (%s): %s\n", doc.Label, doc.ID, doc.Summary)
+	}
 	if bundle.Project != nil && bundle.Project.Name != "" {
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
 	}

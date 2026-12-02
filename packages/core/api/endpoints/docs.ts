@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   createDocBody,
   createDocCommentBody,
@@ -40,6 +41,11 @@ export function docEndpoints({ request }: RequestContext) {
         { ...scope, method: "POST", body: createDocBody(input) },
         (data) => parseDocDetailResponse(data),
       );
+    },
+    getDocReference(id, scope = {}) {
+      return request(() => docPath(id) + "/reference", scope, data => z.object({
+        status: z.enum(["visible", "forbidden", "deleted"]).catch("forbidden"), title: z.string().optional(),
+      }).parse(data));
     },
     getDoc(id, scope = {}) {
       return request(

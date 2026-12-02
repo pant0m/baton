@@ -342,6 +342,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return err
 		}
+		if err := validateDocMentions(ctx, q, wsID, ParseMentions(row.Description)); err != nil {
+			return err
+		}
 		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
 			WorkspaceID: wsID, Number: number, Title: row.Title, Description: row.Description,
 			AcceptanceCriteria: row.AcceptanceCriteria,
@@ -624,6 +627,11 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 			return err
+		}
+		if in.Description != nil {
+			if err := validateDocMentions(ctx, q, wsID, ParseMentions(row.Description)); err != nil {
+				return err
+			}
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{
 			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: row.Description,

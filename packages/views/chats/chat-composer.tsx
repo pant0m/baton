@@ -8,7 +8,7 @@ import {
   projectsQueryOptions,
   skillsQueryOptions,
   useSquads,
-  workflowsQueryOptions,
+  docsQueryOptions, workflowsQueryOptions,
   type Agent,
   type ChatBusyAction,
   type ChatDraftScope,
@@ -401,6 +401,7 @@ export function ChatComposer({
   const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: mentionActive });
   const issuesQuery = useQuery({ ...issueSearchQueryOptions(api, workspace.id, mentionTerm, 8), enabled: mentionActive });
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: mentionActive || projectMenuOpen });
+  const docsQuery = useQuery({ ...docsQueryOptions(api, workspace.id), enabled: mentionActive });
   const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: mentionActive });
   const skillsQuery = useQuery({ ...skillsQueryOptions(api, workspace.id), enabled: skillActive });
 
@@ -428,6 +429,9 @@ export function ChatComposer({
   const rawMentionOptions: UnifiedMentionOption[] = [];
   if (mentionActive) {
     const term = mentionTerm.toLowerCase();
+    for (const doc of docsQuery.data?.docs ?? []) {
+      if (!doc.archivedAt && doc.title.toLowerCase().includes(term)) rawMentionOptions.push({ type: "doc", id: doc.id, name: doc.title });
+    }
     const activeAgents = (agentsQuery.data?.agents ?? [])
       .filter(agent => !agent.archivedAt)
       .sort((a, b) => Number(b.isChiefOfStaff) - Number(a.isChiefOfStaff));

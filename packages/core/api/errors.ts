@@ -64,7 +64,7 @@ export type ApiErrorDetails =
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
-  if (code === "revision_conflict") return docRevisionConflictSchema.safeParse(body).data;
+  if (code === "revision_conflict" || code === "doc_merge_conflict") return docRevisionConflictSchema.safeParse(body).data;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
   if (BusyRunConflictCodeSchema.safeParse(code).success) {
@@ -77,7 +77,7 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
 
 export function parseDocRevisionConflict(err: unknown): { message: string; currentDoc: DocDetail | null } | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
-  if (err.code !== "revision_conflict" && err.code !== "stale_revision") return null;
+  if (err.code !== "revision_conflict" && err.code !== "doc_merge_conflict" && err.code !== "stale_revision") return null;
   const currentDoc =
     err.details && "currentDoc" in err.details && err.details.currentDoc ? err.details.currentDoc : null;
   return { message: err.message, currentDoc };

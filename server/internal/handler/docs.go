@@ -60,6 +60,7 @@ func effectiveDocActorRole(r *http.Request) string {
 func (h *Handler) docRoutes(actor chi.Router) {
 	actor.Get("/api/docs", h.listDocs)
 	actor.With(allowUnknownJSONFields).Post("/api/docs", h.createDoc)
+	actor.Get("/api/docs/{id}/reference", h.docReference)
 	actor.Get("/api/docs/{id}", h.getDoc)
 	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
 	actor.Post("/api/docs/{id}/move", h.moveDoc)
@@ -476,4 +477,18 @@ func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rev)
+}
+
+func (h *Handler) docReference(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	ref, err := h.docs.Reference(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeDocError(w, "doc reference", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ref)
 }
