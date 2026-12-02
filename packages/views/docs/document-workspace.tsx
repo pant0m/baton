@@ -103,7 +103,7 @@ export default function DocumentWorkspace({
     session.subscribe(render);
     sessions.set(key, session);
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (session.status !== "saved" || session.retained.length)
+      if (session.livePending || session.status !== "saved" || session.retained.length)
         event.preventDefault();
     };
     window.addEventListener("beforeunload", beforeUnload);
@@ -112,6 +112,7 @@ export default function DocumentWorkspace({
       session.subscribe(() => {
         if (session.status === "saved" && !session.retained.length)
           sessions.delete(key);
+        else sessions.set(key, session);
       });
       if (session.status === "saved" && !session.retained.length)
         sessions.delete(key);

@@ -9,6 +9,7 @@ export class DocumentConflict<T extends Revision> extends Error {
 }
 export class DocumentSession<T extends Revision> {
   liveBody = false;
+  livePending = false;
   base: T;
   draft: Draft;
   status: "saved" | "saving" | "conflict" | "error" = "saved";

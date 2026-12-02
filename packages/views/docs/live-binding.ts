@@ -2,6 +2,7 @@ import { authorColor, encode } from "@baton/editor";
 import type { DocDetail, ApiClient } from "@baton/core";
 import type { Editor } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
+import { history } from "@tiptap/pm/history";
 import { keymap } from "@tiptap/pm/keymap";
 import {
   defaultCursorBuilder,
@@ -81,6 +82,7 @@ export function connectEditor(options: {
   let disconnectBase: DocDetail | undefined;
   let mode: Presence["mode"] = "solo";
   let visitors: Visitor[] = [];
+  let ownIdentity: Visitor | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let transition: ReturnType<typeof setTimeout> | undefined;
   const update = () => publish({ mode, visitors });
@@ -93,6 +95,7 @@ export function connectEditor(options: {
       return;
     }
     stopped = true;
+    session.livePending = false;
     if (active && !editor.isDestroyed) {
       const content = encode(editor.state.doc);
       options.bound(false);
@@ -146,6 +149,7 @@ export function connectEditor(options: {
           },
         },
       });
+      const soloHistory = history().spec.key;
       const plugins = [
         historyKeys,
         nativeHistory,
@@ -166,7 +170,7 @@ export function connectEditor(options: {
               " 30%, transparent)",
           }),
         }),
-        ...soloPlugins,
+        ...soloPlugins.filter(plugin => plugin.spec.key !== soloHistory),
       ];
       editor.view.updateState(editor.state.reconfigure({ plugins }));
       provider.setAwarenessField(
@@ -201,14 +205,20 @@ export function connectEditor(options: {
         ),
       );
       if (isVisitor(claims)) {
-        provider.setAwarenessField("user", {
+        ownIdentity = {
           type: claims.type,
           id: claims.id,
           name: claims.name,
           avatar: claims.avatar,
-        });
+        };
       }
       return ticket.ticket;
+    },
+    onAuthenticated: () => {
+      if (ownIdentity && !stopped) provider.setAwarenessField("user", ownIdentity);
+    },
+    onUnsyncedChanges: ({ number }) => {
+      if (!stopped) session.livePending = active && number > 0;
     },
     onSynced: ({ state }) => {
       if (!state || stopped) return;
