@@ -38,7 +38,7 @@ import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ReviewDeliveryFields } from "./review-delivery-fields";
-import { ReviewDiffPanel } from "./review-diff-panel";
+import { LocalMergeCommand, ReviewDiffPanel } from "./review-diff-panel";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 import { findById } from "../shared/actor-directory";
 
@@ -348,16 +348,10 @@ export function IssueReviewPanel({
   const rounds = history.data?.reviews ?? [];
   const pending = rounds.find((r) => r.state === "pending");
   const linked = useQuery({...issuePullRequestsQueryOptions(api,ws.id,issue.id),enabled:rounds.some(r => r.automatic)});
-  const resourceProject = useQuery({...projectResourcesQueryOptions(api,ws.id,issue.projectId ?? ""),enabled:Boolean(pending?.automatic && issue.projectId)});
+  const resourceProject = useQuery({...projectResourcesQueryOptions(api,ws.id,issue.projectId ?? ""),enabled:Boolean(rounds.some(r => r.automatic) && issue.projectId)});
   const linkedPRs = linked.data?.pullRequests ?? [];
   const usesPR = linkedPRs.some(pr => pr.linkSource === "ship") || (linkedPRs.length>0 && resourceProject.data?.resources.some(r => "autoPr" in r.ref && r.ref.autoPr));
-  const pendingDiff = useQuery({
-    ...reviewDiffQueryOptions(api, ws.id, issue.id, pending?.id ?? ""),
-    enabled: Boolean(pending),
-    retry: false,
-  });
   const processing = Boolean(pending?.processingUntil && Date.parse(pending.processingUntil) > Date.now());
-  const pendingLineCommentCount = pending ? (pendingDiff.data?.lineComments.length ?? 0) : 0;
   const latestHistoricalId = !pending ? rounds[0]?.id : undefined;
   const squads = useQuery({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
@@ -377,8 +371,27 @@ export function IssueReviewPanel({
     return runById.get(round.runId)?.prUrl ?? cache.getQueryData<Run>(workKeys.run(ws.id, round.runId))?.prUrl;
   };
   const category = statuses.find((status) => status.key === issue.statusKey)?.category;
+  const cancelled = category === "closed" || issue.statusKey === "cancelled";
   const closed =
-    category === "done" || category === "closed" || issue.statusKey === "done" || issue.statusKey === "cancelled";
+    category === "done" || cancelled || issue.statusKey === "done";
+  const latestRound = rounds[0];
+  const approvedMergeRound =
+    !pending &&
+    !cancelled &&
+    latestRound?.state === "approved" &&
+    !latestRound.invalidatedAt &&
+    !usesPR &&
+    !latestRound.waitingForMerge &&
+    !roundPrUrl(latestRound)
+      ? latestRound
+      : undefined;
+  const activeDiffRound = pending ?? approvedMergeRound;
+  const activeDiff = useQuery({
+    ...reviewDiffQueryOptions(api, ws.id, issue.id, activeDiffRound?.id ?? ""),
+    enabled: Boolean(activeDiffRound),
+    retry: false,
+  });
+  const pendingLineCommentCount = pending ? (activeDiff.data?.lineComments.length ?? 0) : 0;
   const [criteria, setCriteria] = useState<string>();
   const criteriaDirty = criteria !== undefined && criteria !== (issue.acceptanceCriteria ?? "");
   const [delivery, setDelivery] = useState<ReviewDeliveryInput>({});
@@ -517,6 +530,7 @@ export function IssueReviewPanel({
           </Button>
         </fieldset>
       )}
+      {approvedMergeRound && <LocalMergeCommand diff={activeDiff.data?.diff} />}
       {rounds
         .filter((r) => r.state !== "pending")
         .map((r) => (
@@ -531,7 +545,7 @@ export function IssueReviewPanel({
                 <ReviewDiffPanel
                   issueId={issue.id}
                   reviewId={r.id}
-                  showLocalMerge={!r.waitingForMerge && !roundPrUrl(r)}
+                  showLocalMerge={r.id !== approvedMergeRound?.id && !r.waitingForMerge && !roundPrUrl(r)}
                   canComment={false}
                   isPendingReview={false}
                   currentUserId={me.user.id}

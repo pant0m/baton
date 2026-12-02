@@ -396,3 +396,109 @@ test("local delivery shows a copyable merge command and its destination", async 
   expect(await screen.findByText("git merge --no-ff feat/auth-hardening")).toBeTruthy();
   expect(screen.getByText(/test-machine.*\/work\/repo.*main/)).toBeTruthy();
 });
+
+test("IssueReviewPanel keeps the merge command in plain sight after a round is approved", async () => {
+  const statuses: Status[] = [
+    { key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#94a3b8" },
+    { key: "in_progress", name: "In Progress", category: "started", position: 1, isBuiltin: true, color: "#3b82f6" },
+    { key: "in_review", name: "In Review", category: "started", position: 2, isBuiltin: true, color: "#f59e0b" },
+    { key: "done", name: "Done", category: "done", position: 3, isBuiltin: true, color: "#10b981" },
+  ];
+  const approvedIssue = IssueDetailSchema.parse({
+    id: issueId,
+    number: 42,
+    identifier: "ACM-42",
+    title: "Deliver squad work",
+    description: "",
+    status_key: "done",
+    priority: "high",
+    assignee: { type: "member", id: "alice" },
+    creator: { type: "member", id: "alice" },
+    project_id: "atlas",
+    parent_id: null,
+    start_date: null,
+    due_date: null,
+    position: 0,
+    revision: 2,
+    created_at: timestamp,
+    updated_at: timestamp,
+    sub_issue_count: 0,
+    sub_issue_done_count: 0,
+    attachments: [],
+  });
+  const approvedRound = {
+    id: reviewId,
+    issue_id: issueId,
+    automatic: true,
+    workflow_id: "default",
+    round_no: 1,
+    status_key: "in_review",
+    state: "approved",
+    reviewer_id: "alice",
+    submitted_by_type: "agent",
+    submitted_by_id: "agent-1",
+    return_to_type: "squad",
+    return_to_id: "squad-1",
+    step_criteria: "",
+    issue_criteria: "",
+    delivery: "Squad finished implementation.",
+    source_comment_id: null,
+    comment_revision: null,
+    source_run_id: "run-diff-1",
+    next_status_key: "done",
+    back_status_key: "in_progress",
+    decision_by: "alice",
+    decision_reason: "",
+    submitted_at: timestamp,
+    decided_at: timestamp,
+    invalidated_at: null,
+  };
+
+  mountIssues(
+    <IssueReviewPanel
+      issue={approvedIssue}
+      statuses={statuses}
+      members={[{ userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "owner" }]}
+    />,
+    {
+      defaultKeys: ["todo", "in_progress", "in_review", "done"],
+      respond: (url) => {
+        if (url.pathname === `/api/issues/${issueId}/reviews`) {
+          return Response.json({ reviews: [approvedRound] });
+        }
+        if (url.pathname === `/api/issues/${issueId}/pull-requests`) {
+          return Response.json({ pull_requests: [] });
+        }
+        if (url.pathname === "/api/projects/atlas/resources") {
+          return Response.json({ resources: [] });
+        }
+        if (url.pathname === `/api/issues/${issueId}/runs`) {
+          return Response.json({ runs: [], next_cursor: null });
+        }
+        if (url.pathname === diffEndpoint) {
+          return Response.json({
+            review_id: reviewId,
+            run_id: "run-diff-1",
+            line_comments: [],
+            diff: {
+              ...sampleDiff,
+              branch_name: "baton/acm-42",
+              cumulative: true,
+              machine_id: "test-machine",
+              directory: "/work/repo",
+              target_branch: "main",
+            },
+          });
+        }
+      },
+    },
+  );
+
+  const panel = await screen.findByRole("region", { name: t("reviewTitle") });
+  const copyButton = await within(panel).findByRole("button", { name: t("deliveryCopyMerge") });
+  expect(copyButton).toBeTruthy();
+  const mergeCode = within(panel).getByText("git merge --no-ff baton/acm-42");
+  expect(mergeCode.closest("details")).toBeNull();
+  const details = panel.querySelector("details");
+  expect(details?.open).toBe(false);
+});

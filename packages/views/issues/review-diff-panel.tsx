@@ -7,6 +7,7 @@ import {
   useDeleteReviewLineCommentMutation,
   type ParsedDiffFile,
   type ReviewLineComment,
+  type RunDiff,
   type RunDiffFileStatus,
 } from "@baton/core";
 import { Badge, Button, CopyButton, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
@@ -159,6 +160,24 @@ function LineCommentCard({
         )}
       </div>
       <p className="text-control whitespace-pre-wrap text-ink wrap-anywhere">{comment.body}</p>
+    </div>
+  );
+}
+
+const safeMergeBranch = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/;
+
+export function LocalMergeCommand({ diff }: { diff: RunDiff | null | undefined }) {
+  if (!diff || !diff.cumulative || !diff.directory || diff.baseSha === diff.headSha || !safeMergeBranch.test(diff.branchName)) {
+    return null;
+  }
+  const command = `git merge --no-ff ${diff.branchName}`;
+  return (
+    <div className="grid gap-1">
+      <p>{t("deliveryMergeLocation", { machine: diff.machineId ?? "", directory: diff.directory, target: diff.targetBranch ?? "" })}</p>
+      <div className="flex items-center gap-2">
+        <code>{command}</code>
+        <CopyButton value={command} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+      </div>
     </div>
   );
 }
@@ -498,14 +517,7 @@ export function ReviewDiffPanel({
         )}
       </div>
 
-      {showLocalMerge && diff.cumulative && diff.directory && diff.baseSha !== diff.headSha && /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(diff.branchName) && (
-        <div className="grid gap-1">
-          <p>{t("deliveryMergeLocation",{machine:diff.machineId ?? "",directory:diff.directory,target:diff.targetBranch ?? ""})}</p>
-          <div className="flex items-center gap-2"><code>{`git merge --no-ff ${diff.branchName}`}</code>
-            <CopyButton value={`git merge --no-ff ${diff.branchName}`} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
-          </div>
-        </div>
-      )}
+      {showLocalMerge && <LocalMergeCommand diff={diff} />}
 
       {!collapsed && (
         <div className="grid gap-2.5">
