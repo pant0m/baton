@@ -11,6 +11,7 @@ test("rebuilds an old BOM checkpoint from the matching Markdown revision", async
   const stateDir = mkdtempSync(join(tmpdir(), "baton-bom-"));
   vi.stubEnv("BATON_COLLAB_STATE_DIR", stateDir);
   try {
+    vi.resetModules();
     const { Live } = await import("./live");
     const legacy = new Y.Doc(),
       restored = new Y.Doc();
@@ -53,6 +54,7 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
   try {
     vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
     vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.resetModules();
     const { Live } = await import("./live");
     const ticket: Ticket = {
       workspace: crypto.randomUUID(),

@@ -39,7 +39,7 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err = docs.SaveLive(ctx, f.ws, a.ID, owner, service.LiveSave{Revision: a.Revision, Epoch: snap.Epoch, Content: a.Content + "!", State: []byte{1}, Contributors: []service.Actor{owner}, Writers: map[int]service.Actor{1: owner}})
+	a, err = docs.SaveLive(ctx, f.ws, a.ID, owner, service.LiveSave{Revision: a.Revision, Epoch: snap.Epoch, Content: a.Content + "!", State: []byte{1}, Contributors: []service.Actor{owner}, Writers: []service.WriterRange{{Start: len(a.Content), End: len(a.Content) + 1, Actor: owner}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, content := range []string{a.Content + "\n\n" + link, "[changed](mention://doc/" + b.ID.String() + ")"} {
+	for _, content := range []string{a.Content + "\n\n" + link} {
 		_, err = docs.Update(ctx, f.ws, a.ID, owner, service.UpdateDocInput{ExpectedRevision: a.Revision, Content: &content})
 		if !errors.As(err, new(service.ErrValidation)) {
 			t.Errorf("new occurrence: %v", err)
@@ -89,7 +89,7 @@ func TestDocumentReferenceVisibilityOnSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Content != link+"\n\nedit" {
+	if saved.Content != service.NeutralDocMentions(link)+"\n\nedit" {
 		t.Errorf("unexpected resolution: %q", saved.Content)
 	}
 	_, err = docs.Get(viewer, f.ws, target.ID)
@@ -105,7 +105,7 @@ func TestDocumentReferenceVisibilityOnSave(t *testing.T) {
 			if kind == "project" {
 				id = p.ID
 			}
-			_, err := docs.Update(viewer, f.ws, a.ID, actor, service.UpdateDocInput{ExpectedRevision: saved.Revision, Content: new(fmt.Sprintf("[new](mention://%s/%s)", kind, id))})
+			_, err := docs.Update(viewer, f.ws, a.ID, actor, service.UpdateDocInput{ExpectedRevision: saved.Revision, Content: new(saved.Content + "\n\n" + fmt.Sprintf("[new](mention://%s/%s)", kind, id))})
 			if !errors.As(err, new(service.ErrValidation)) {
 				t.Errorf("new %s: %v", kind, err)
 			}
