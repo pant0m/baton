@@ -216,6 +216,11 @@ export class Live {
     renameSync(this.path + ".new", this.path);
   }
   private async reconcile() {
+    const head: { epoch: string; revision: number } = await (
+      await internal(this.ticket, "check")
+    ).json();
+    if (head.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
+    if (head.revision === this.revision) return;
     const snapshot: Snapshot = await (
       await internal(this.ticket, "load")
     ).json();

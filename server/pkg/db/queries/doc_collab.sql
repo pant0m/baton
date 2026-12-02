@@ -13,3 +13,11 @@ WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND epoch = @epoch;
 
 -- name: DeleteDocCollab :exec
 DELETE FROM doc_collab_states WHERE workspace_id = @workspace_id AND doc_id = @doc_id;
+
+-- name: DocCollabHead :one
+SELECT d.project_id, d.revision, octet_length(d.content)::integer AS content_bytes,
+       COALESCE(CASE WHEN s.state IS NULL AND s.revision > 0 THEN NULL ELSE s.epoch END,
+                '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS epoch
+FROM docs d
+LEFT JOIN doc_collab_states s ON s.workspace_id = d.workspace_id AND s.doc_id = d.id
+WHERE d.workspace_id = @workspace_id AND d.id = @id;

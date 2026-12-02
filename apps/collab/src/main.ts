@@ -12,7 +12,7 @@ const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
 if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
   throw new Error("invalid collaboration limits");
 
-type Session = { ticket: Ticket; socket: Slot; snapshot: Snapshot };
+type Session = { ticket: Ticket; socket: Slot; snapshot?: Snapshot };
 type Slot = {
   ticket?: Ticket;
   closed?: boolean;
@@ -93,7 +93,7 @@ const engine = new Hocuspocus<Session>({
   },
   async onLoadDocument({ documentName, document, context }) {
     try {
-      const live = new Live(document, context.ticket, context.snapshot);
+      const live = new Live(document, context.ticket, context.snapshot!);
       await live.flush();
       lives.set(documentName, live);
     } catch (error) {
@@ -103,6 +103,7 @@ const engine = new Hocuspocus<Session>({
     }
   },
   async connected({ connection, context }) {
+    delete context.snapshot;
     context.socket.connection = connection;
     schedule(context.socket, context.ticket);
   },
@@ -110,7 +111,9 @@ const engine = new Hocuspocus<Session>({
     const t = verify(token, documentName, secret);
     if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
       reject("rejected");
-    const snapshot: Snapshot = await (await internal(t, "load")).json();
+    const snapshot: { epoch: string } = await (
+      await internal(t, "check")
+    ).json();
     if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
     if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
     context.ticket = t;
@@ -215,7 +218,7 @@ const server = createServer(async (req, res) => {
       for (const slot of slots)
         if (slot.ticket?.workspace === workspace && slot.ticket.id === id) {
           try {
-            await internal(slot.ticket, "check");
+            await (await internal(slot.ticket, "check")).json();
           } catch {
             slot.connection?.close({ code: 4403, reason: "rejected" });
           }

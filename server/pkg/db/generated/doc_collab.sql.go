@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deleteDocCollab = `-- name: DeleteDocCollab :exec
@@ -23,6 +24,39 @@ type DeleteDocCollabParams struct {
 func (q *Queries) DeleteDocCollab(ctx context.Context, arg DeleteDocCollabParams) error {
 	_, err := q.db.Exec(ctx, deleteDocCollab, arg.WorkspaceID, arg.DocID)
 	return err
+}
+
+const docCollabHead = `-- name: DocCollabHead :one
+SELECT d.project_id, d.revision, octet_length(d.content)::integer AS content_bytes,
+       COALESCE(CASE WHEN s.state IS NULL AND s.revision > 0 THEN NULL ELSE s.epoch END,
+                '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS epoch
+FROM docs d
+LEFT JOIN doc_collab_states s ON s.workspace_id = d.workspace_id AND s.doc_id = d.id
+WHERE d.workspace_id = $1 AND d.id = $2
+`
+
+type DocCollabHeadParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+type DocCollabHeadRow struct {
+	ProjectID    pgtype.UUID `json:"project_id"`
+	Revision     int32       `json:"revision"`
+	ContentBytes int32       `json:"content_bytes"`
+	Epoch        uuid.UUID   `json:"epoch"`
+}
+
+func (q *Queries) DocCollabHead(ctx context.Context, arg DocCollabHeadParams) (DocCollabHeadRow, error) {
+	row := q.db.QueryRow(ctx, docCollabHead, arg.WorkspaceID, arg.ID)
+	var i DocCollabHeadRow
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Revision,
+		&i.ContentBytes,
+		&i.Epoch,
+	)
+	return i, err
 }
 
 const getDocCollab = `-- name: GetDocCollab :one

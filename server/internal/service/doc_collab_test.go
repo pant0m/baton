@@ -64,3 +64,25 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 		t.Fatalf("group = %d, %v", r.GroupRevision, err)
 	}
 }
+
+func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	d, e := docs.Create(ctx, f.ws, service.Actor{Type: service.ActorMember, ID: f.owner}, service.CreateDocInput{Title: "Live head", Content: "測"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	head, e := docs.CollabHead(ctx, f.ws, d.ID)
+	if e != nil || head.ContentBytes != 3 || head.Revision != 1 || head.Epoch != uuid.Nil {
+		t.Fatalf("initial head %v %v", head, e)
+	}
+	s, e := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	head, e = docs.CollabHead(ctx, f.ws, d.ID)
+	if e != nil || head.Epoch != s.Epoch {
+		t.Fatalf("initialized epoch %v %v", head, e)
+	}
+}

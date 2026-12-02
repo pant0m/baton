@@ -77,3 +77,29 @@ func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (cont
 	}
 	return WithViewer(WithMemberActor(ctx, user), user, m.Role), err
 }
+
+type CollabHead struct {
+	Epoch        uuid.UUID `json:"epoch"`
+	Revision     int32     `json:"revision"`
+	ContentBytes int32     `json:"content_bytes"`
+}
+
+func (s *DocService) CollabHead(ctx context.Context, ws, id uuid.UUID) (CollabHead, error) {
+	var head CollabHead
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, e := q.DocCollabHead(ctx, db.DocCollabHeadParams{WorkspaceID: ws, ID: id})
+		if errors.Is(e, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		if e != nil {
+			return e
+		}
+		if e = visibleDocProject(ctx, q, ws, row.ProjectID); e != nil {
+			return e
+		}
+		head = CollabHead{Epoch: row.Epoch, Revision: row.Revision, ContentBytes: row.ContentBytes}
+		return nil
+	})
+	return head, err
+}

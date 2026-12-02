@@ -27,23 +27,27 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	d, err := h.docs.Get(r.Context(), ws.ID, id)
+	head, err := h.docs.CollabHead(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeDocError(w, "read document for ticket", err)
 		return
 	}
 	user, ok := middleware.UserFrom(r.Context())
-	if !ok || !h.deps.Config.CollabEnabled() || len(d.Content) > 2<<20 {
+	if !ok || !h.deps.Config.CollabEnabled() || head.ContentBytes > 2<<20 {
 		writeJSON(w, 200, map[string]bool{"enabled": false})
 		return
 	}
-	s, err := h.docs.CollabSnapshot(r.Context(), ws.ID, id)
-	if err != nil {
-		h.writeDocError(w, "read collaboration epoch", err)
-		return
+	epoch := head.Epoch
+	if epoch == uuid.Nil {
+		s, err := h.docs.CollabSnapshot(r.Context(), ws.ID, id)
+		if err != nil {
+			h.writeDocError(w, "read collaboration epoch", err)
+			return
+		}
+		epoch = s.Epoch
 	}
 	exp := h.deps.Now().Add(5 * time.Minute).Unix()
-	payload, err := json.Marshal(map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": s.Epoch, "exp": exp})
+	payload, err := json.Marshal(map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
 	if err != nil {
 		h.internalError(w, "encode ticket", err)
 		return
@@ -51,7 +55,7 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 	encoded := base64.RawURLEncoding.EncodeToString(payload)
 	mac := hmac.New(sha256.New, []byte(h.deps.Config.CollabSecret))
 	mac.Write([]byte(encoded))
-	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": exp, "epoch": s.Epoch})
+	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": exp, "epoch": epoch})
 }
 
 func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
@@ -123,11 +127,12 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, s)
 	case "check":
-		if _, err := h.docs.Get(ctx, ws, id); err != nil {
+		head, err := h.docs.CollabHead(ctx, ws, id)
+		if err != nil {
 			h.writeDocError(w, "check collaborative document", err)
 			return
 		}
-		w.WriteHeader(204)
+		writeJSON(w, 200, head)
 	case "save":
 		var in service.LiveSave
 		if !h.readCollaborationJSON(w, r, &in, 64<<20) {
@@ -198,7 +203,7 @@ func (h *Handler) flushVisible(w http.ResponseWriter, r *http.Request, ws, id uu
 	if !h.deps.Config.CollabEnabled() {
 		return true
 	}
-	if _, err := h.docs.Get(r.Context(), ws, id); err != nil {
+	if _, err := h.docs.CollabHead(r.Context(), ws, id); err != nil {
 		h.writeDocError(w, "read collaborative document", err)
 		return false
 	}
@@ -215,7 +220,7 @@ func (h *Handler) liveWrite(ctx context.Context, ws, id uuid.UUID, actor service
 	if !h.deps.Config.CollabEnabled() {
 		return write()
 	}
-	if _, err := h.docs.Get(ctx, ws, id); err != nil {
+	if _, err := h.docs.CollabHead(ctx, ws, id); err != nil {
 		return service.DocDetail{}, err
 	}
 	return h.dispatchLiveWrite(ctx, ws, id, actor, write)
