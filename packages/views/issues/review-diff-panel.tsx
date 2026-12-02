@@ -173,16 +173,15 @@ export function LocalMergeCommand({ diff }: { diff: RunDiff | null | undefined }
     return null;
   }
   const command = `git merge --no-ff ${diff.branchName}`;
-  const machineName = runtimes.data ? resolveMachineName(runtimes.data.runtimes, diff.machineId) : undefined;
+  const machineName = runtimes.isSuccess ? resolveMachineName(runtimes.data.runtimes, diff.machineId) : undefined;
+  const missing = runtimes.isSuccess && diff.machineId && !runtimes.data.runtimes.some(runtime => runtime.machineId === diff.machineId);
   return (
     <div className="grid gap-1">
-      {!runtimes.isPending && (
-        <p>
-          {machineName
-            ? t("deliveryMergeLocation", { machine: machineName, directory: diff.directory, target: diff.targetBranch ?? "" })
-            : t("deliveryMergeLocationMissingMachine", { directory: diff.directory, target: diff.targetBranch ?? "" })}
-        </p>
-      )}
+      <p>
+        {machineName
+          ? t("deliveryMergeLocation", { machine: machineName, directory: diff.directory, target: diff.targetBranch ?? "" })
+          : t(missing ? "deliveryMergeLocationMissingMachine" : "deliveryMergeDirectory", { directory: diff.directory, target: diff.targetBranch ?? "" })}
+      </p>
       <div className="flex items-center gap-2">
         <code>{command}</code>
         <CopyButton value={command} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />

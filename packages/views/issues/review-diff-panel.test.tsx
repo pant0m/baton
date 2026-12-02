@@ -437,6 +437,19 @@ test("local delivery shows the machine name in the merge hint and says when the 
   expect(screen.queryByText(new RegExp(deletedMachineId, "u"))).toBeNull();
 });
 
+test("runtime lookup failure keeps the merge destination without claiming deletion", async () => {
+  mountIssues(<ReviewDiffPanel issueId={issueId} reviewId={reviewId} showLocalMerge canComment={false}
+    isPendingReview={false} currentUserId="alice" canAdmin />, {
+    respond: url => {
+      if (url.pathname === "/api/runtimes") return new Response(null, { status: 503 });
+      if (url.pathname === diffEndpoint) return Response.json({ review_id: reviewId, run_id: sampleDiff.run_id, line_comments: [],
+        diff: { ...sampleDiff, cumulative: true, machine_id: "unknown", directory: "/work/repo", target_branch: "main" } });
+    },
+  });
+  expect(await screen.findByText(/\/work\/repo.*main/u)).toBeTruthy();
+  expect(screen.queryByText(/所在机器已不存在/u)).toBeNull();
+});
+
 test("IssueReviewPanel keeps the merge command in plain sight after a round is approved", async () => {
   const statuses: Status[] = [
     { key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#94a3b8" },
