@@ -1,4 +1,4 @@
-import { splitBlocks } from "./blocks";
+import { splitBlocks } from "./blocks.ts";
 
 function sequence(source: string) {
   return splitBlocks(source).flatMap((block) => {
@@ -88,7 +88,8 @@ export function merge(
       return null;
     }
     if (edit.start < cursor) return null;
-    parts.push(...original.slice(cursor, edit.start), ...edit.parts);
+    for (let i = cursor; i < edit.start; i++) parts.push(original[i]!);
+    for (const part of edit.parts) parts.push(part);
     cursor = edit.end;
     previous = edit;
   }

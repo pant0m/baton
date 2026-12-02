@@ -70,6 +70,27 @@
         "- a\n  continuation\n\n  - nested\n\n",
         "last"
       ]
+    ],
+    [
+      "[a]: /url\n[b]: /b\n\n[a] and [b]",
+      [
+        "[a]: /url\n[b]: /b\n\n",
+        "[a] and [b]"
+      ]
+    ],
+    [
+      "a\n\n[^a]: foot\n\n    body",
+      [
+        "a\n\n",
+        "[^a]: foot\n\n",
+        "    body"
+      ]
+    ],
+    [
+      "a\r# b",
+      [
+        "a\r# b"
+      ]
     ]
   ],
   "merge": [

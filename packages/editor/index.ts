@@ -7,12 +7,12 @@ import {
   TaskItem,
   TaskList,
 } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
+import { TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
 import type { Node as PMNode, Mark, Schema } from "@tiptap/pm/model";
-import type { RootContent } from "mdast";
-import { markdown, sourceBlocks } from "./blocks";
-export { splitBlocks, authorColor } from "./blocks";
-export { merge } from "./merge";
+import type { RootContent, Definition } from "mdast";
+import { markdown, sourceBlocks } from "./blocks.ts";
+export { splitBlocks, authorColor } from "./blocks.ts";
+export { merge } from "./merge.ts";
 
 function rawNode(name: string, inline: boolean) {
   return ExtensionNode.create({
@@ -69,7 +69,9 @@ export const extensions = [
   OrderedList.extend({ content: "(listItem | taskItem)+" }),
   TaskList,
   TaskItem.configure({ nested: true }),
-  TableKit,
+  TableKit.configure({ tableCell: false, tableHeader: false }),
+  TableCell.extend({ content: "paragraph" }),
+  TableHeader.extend({ content: "paragraph" }),
   Image.configure({ inline: true }),
   ExtensionNode.create({
     name: "mention",
@@ -96,13 +98,14 @@ function fromMarkdown(
   schema: Schema,
   n: RootContent,
   source: string,
+  definitions: Map<string, Definition>,
   inline = false,
   marks: readonly Mark[] = [],
 ): PMNode[] {
   const children = (asInline = false, inherited = marks) =>
     "children" in n
       ? n.children.flatMap((c) =>
-          fromMarkdown(schema, c, source, asInline, inherited),
+          fromMarkdown(schema, c, source, definitions, asInline, inherited),
         )
       : [];
   const node = (
@@ -144,6 +147,24 @@ function fromMarkdown(
             );
       return children(true, [...marks, mark]);
     }
+    case "linkReference":
+    case "imageReference": {
+      const def = definitions.get(n.identifier);
+      if (!def) break;
+      return n.type === "linkReference"
+        ? children(true, [
+            ...marks,
+            schema.mark("link", { href: def.url, title: def.title }),
+          ])
+        : [
+            schema.node(
+              "image",
+              { src: def.url, alt: n.alt, title: def.title },
+              undefined,
+              marks,
+            ),
+          ];
+    }
     case "paragraph":
       return node("paragraph", null, children(true));
     case "heading":
@@ -177,7 +198,7 @@ function fromMarkdown(
         n.ordered ? { start: n.start } : null,
         n.children.map((item) => {
           const content = item.children.flatMap((c) =>
-            fromMarkdown(schema, c, source),
+            fromMarkdown(schema, c, source, definitions),
           );
           if (content[0]?.type.name !== "paragraph")
             content.unshift(schema.node("paragraph"));
@@ -203,7 +224,7 @@ function fromMarkdown(
                   "paragraph",
                   null,
                   cell.children.flatMap((c) =>
-                    fromMarkdown(schema, c, source, true),
+                    fromMarkdown(schema, c, source, definitions, true),
                   ),
                 ),
               ]),
@@ -225,11 +246,34 @@ function fromMarkdown(
 export function decode(source: string, target: Schema = schema): PMNode {
   const tree = markdown.parse(source);
   const blocks = sourceBlocks(source, tree);
-  const nodes = blocks.map((raw, i) => {
-    const ast = tree.children[i];
-    const parsed = ast
-      ? fromMarkdown(target, ast, source)[0]!
-      : target.node("paragraph");
+  const definitions = new Map<string, Definition>();
+  for (const n of tree.children)
+    if (n.type === "definition" && !definitions.has(n.identifier))
+      definitions.set(n.identifier, n);
+  let offset = 0,
+    index = 0;
+  const nodes = blocks.map((raw) => {
+    const end = offset + raw.length;
+    while (
+      index < tree.children.length &&
+      tree.children[index]!.position!.end.offset! <= offset
+    )
+      index++;
+    const ast = tree.children[index];
+    const next = tree.children[index + 1];
+    const matches =
+      ast &&
+      ast.position!.start.offset! >= offset &&
+      ast.position!.end.offset! <= end &&
+      (!next || next.position!.start.offset! >= end);
+    // Goldmark can group several definitions, or split an extended GFM
+    // construct. Keep that source span as a single lossless display node.
+    const parsed = matches
+      ? fromMarkdown(target, ast, source, definitions)[0]!
+      : raw.trim()
+        ? target.node("rawBlock", { value: raw.trimEnd() })
+        : target.node("paragraph");
+    offset = end;
     const node = parsed.type.create(
       { ...parsed.attrs, source: raw },
       parsed.content,
@@ -387,8 +431,23 @@ export function encode(doc: PMNode): string {
   return doc.content.content
     .map((node, i) => {
       const raw = encodeBlock(node);
-      if (i === doc.childCount - 1 || /\n$/.test(raw)) return raw;
-      return raw + "\n\n";
+      const next = doc.maybeChild(i + 1);
+      if (!next || /\n[ \t]*\r?\n$/.test(raw)) return raw;
+      if (!raw.endsWith("\n")) return raw + "\n\n";
+      // A plain paragraph can continue a paragraph, list item or quotation.
+      // A heading changed into one needs an extra boundary in that context.
+      if (
+        next.type.name === "paragraph" &&
+        [
+          "paragraph",
+          "bulletList",
+          "orderedList",
+          "taskList",
+          "blockquote",
+        ].includes(node.type.name)
+      )
+        return raw + "\n";
+      return raw;
     })
     .join("");
 }

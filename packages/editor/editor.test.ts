@@ -106,3 +106,14 @@ it("keeps marks across links, task checkboxes, table alignment and code metadata
   expect(result).toContain("[ ]");
   expect(decode(result).textContent).toEqual(changed.textContent);
 });
+
+it("preserves paragraph boundaries when a heading with a single newline becomes plain text", () => {
+  const doc = decode("# first\nsecond");
+  const first = doc.firstChild!;
+  const changed = schema.node("doc", null, [
+    schema.node("paragraph", first.attrs, first.content),
+    doc.lastChild!,
+  ]);
+  expect(decode(encode(changed)).childCount).toBe(2);
+  expect(decode(encode(changed)).textContent).toBe("firstsecond");
+});
