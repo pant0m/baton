@@ -390,6 +390,14 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			return nil
 		}
 		squadID, guest := row.SquadID, row.IsGuest
+		leaderRole := false
+		if squadID.Valid && squad.ID != uuid.Nil && !squad.ArchivedAt.Valid && row.AgentID != squad.LeaderAgentID {
+			var lrErr error
+			leaderRole, lrErr = isSquadLeaderRoleRun(ctx, q, claim.WorkspaceID, row)
+			if lrErr != nil {
+				return lrErr
+			}
+		}
 		var reason string
 		switch {
 		case row.SquadID.Valid && (squad.ID == uuid.Nil || squad.ArchivedAt.Valid):
@@ -398,7 +406,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 			} else {
 				reason = "squad_archived"
 			}
-		case childTakeover(row) && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
+		case leaderRole && active[squad.LeaderAgentID] && row.AgentID != squad.LeaderAgentID:
 		// Requeue and retarget the undelivered claim below.
 		case !active[row.AgentID]:
 			reason = "agent_archived"
@@ -443,7 +451,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 		if err != nil {
 			return fmt.Errorf("requeue undelivered run: %w", err)
 		}
-		if childTakeover(row) && squadID.Valid && row.AgentID != squad.LeaderAgentID {
+		if leaderRole && squadID.Valid && row.AgentID != squad.LeaderAgentID {
 			saved, err = q.RetargetQueuedTakeover(ctx, db.RetargetQueuedTakeoverParams{WorkspaceID: claim.WorkspaceID, ID: claim.ID, AgentID: squad.LeaderAgentID, UpdatedAt: now})
 			if err != nil {
 				return err
@@ -987,6 +995,15 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if (childTakeover(run) && run.AgentID != squad.LeaderAgentID) || !squadHasAgent(squad, members, run.AgentID) {
 		return nil, errClaimSquadChanged
 	}
+	if run.AgentID != squad.LeaderAgentID && squad.UpdatedAt.After(run.CreatedAt) {
+		leaderRole, err := isSquadLeaderRoleRun(ctx, q, ws, run)
+		if err != nil {
+			return nil, err
+		}
+		if leaderRole {
+			return nil, errClaimSquadChanged
+		}
+	}
 	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
 	if run.AgentID == squad.LeaderAgentID {
 		brief.Role = SquadRoleLeader
@@ -1026,6 +1043,13 @@ func childTakeover(run db.Run) bool {
 	}
 	var failure protocol.ChildFailure
 	return json.Unmarshal(run.TriggerContext, &failure) == nil && failure.RunID != uuid.Nil && failure.Identifier != ""
+}
+
+func isSquadLeaderRoleRun(ctx context.Context, q *db.Queries, wsID uuid.UUID, run db.Run) (bool, error) {
+	if childTakeover(run) || isJoinedRun(run.TriggerKind, run.TriggerContext) {
+		return true, nil
+	}
+	return q.IsSquadLeaderRoleRun(ctx, db.IsSquadLeaderRoleRunParams{WorkspaceID: wsID, ID: run.ID})
 }
 
 func loadIssuePeerContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {

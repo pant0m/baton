@@ -567,6 +567,35 @@ UPDATE runs SET agent_id = @agent_id, runtime_id = (SELECT a.runtime_id FROM age
 WHERE runs.workspace_id = @workspace_id AND runs.id = @id AND runs.status = 'queued'
 RETURNING *;
 
+-- name: IsSquadLeaderRoleRun :one
+WITH RECURSIVE chain AS (
+    SELECT r.id, r.workspace_id, r.trigger_kind, r.trigger_context, r.is_guest, r.retry_of_run_id, r.routed_from_run_id, 0 AS depth
+    FROM runs r
+    WHERE r.workspace_id = @workspace_id AND r.id = @id
+    UNION ALL
+    SELECT p.id, p.workspace_id, p.trigger_kind, p.trigger_context, p.is_guest, p.retry_of_run_id, p.routed_from_run_id, chain.depth + 1
+    FROM runs p
+    JOIN chain ON p.workspace_id = chain.workspace_id
+      AND p.id = COALESCE(chain.retry_of_run_id, chain.routed_from_run_id)
+    WHERE chain.trigger_kind IN ('retry', 'failover') AND chain.depth < 10
+),
+root AS (
+    SELECT * FROM chain ORDER BY depth DESC LIMIT 1
+)
+SELECT COALESCE((
+    SELECT (
+        root.trigger_kind IN ('squad_escalation', 'squad_review', 'squad_synthesis', 'children_completed')
+        OR root.trigger_context ? 'joined_children'
+        OR (NOT root.is_guest AND root.trigger_kind IN ('assign', 'workflow', 'dependency', 'ci_fix', 'schedule', 'webhook', 'issue_status', 'comment_phrase', 'multi'))
+        OR (root.trigger_kind = 'squad_handoff' AND EXISTS (
+            SELECT 1 FROM squad_handoffs sh
+            WHERE sh.workspace_id = root.workspace_id AND sh.run_id = root.id
+              AND sh.outcome IN ('leader_return', 'escalated_no_next')
+        ))
+    )::boolean
+    FROM root
+), FALSE)::boolean AS is_leader_role;
+
 -- name: ListWarmSessionsToClose :many
 SELECT s.runtime_id,s.session_id FROM agent_issue_sessions s
 JOIN issues i ON i.workspace_id=s.workspace_id AND i.id=s.issue_id
