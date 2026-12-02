@@ -585,3 +585,39 @@ func TestShipRedirectStaysOnAPIOrigin(t *testing.T) {
 		t.Fatal("cross-origin redirect allowed")
 	}
 }
+
+func TestShipFromPreparedMirror(t *testing.T) {
+	ctx := t.Context()
+	bare, _ := initBareAndCloneRepo(t, "acme", "mirror")
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"html_url": "https://github.com/acme/mirror/pull/1"})
+		} else {
+			_ = json.NewEncoder(w).Encode([]string{})
+		}
+	}))
+	defer api.Close()
+	cfg := WorkspaceConfig{AllowFileGitURLs: true}
+	res := protocol.ProjectResourceSnapshot{URL: bare, GitRef: "main", BaseBranch: "main", AutoPR: true}
+	b := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{EnvVars: map[string]string{"GITHUB_TOKEN": "fixture", "GITHUB_API_URL": api.URL}}}
+	dir := filepath.Join(t.TempDir(), "work")
+	if err := prepareWorktree(ctx, cfg, dir, filepath.Join(t.TempDir(), "mirror.git"), res, b); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	base, err := workspaceGit(cfg).Output(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "result"), "delivery")
+	work := &workspace{Root: root, resource: &res, initialCommit: base, strategy: "repo_worktree"}
+	out := runExecutionOutcome{Result: agent.Result{Outcome: "completed"}}
+	shipCompletedRun(ctx, nil, work, b, &out, ShipOptions{AllowFileGitURLs: true, HTTPClient: api.Client(), Log: func(err error) { t.Error(err) }})
+	if out.PRURL != "https://github.com/acme/mirror/pull/1" {
+		t.Fatalf("missing delivery: %+v", out)
+	}
+}

@@ -554,7 +554,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	}
 	// Git pushes to every configured destination; the first hosts the draft PR.
 	info := parseRemoteRepoInfo(pushURLs[0], bundle)
-	pushArgs := []string{"push", "--force-with-lease", "origin", pushSource + ":refs/heads/" + branch}
+	pushArgs := []string{"-c", "remote.origin.mirror=false", "push", "origin", pushSource + ":refs/heads/" + branch}
 	if pushOut, pushErr := runner.Combined(shipCtx, repoDir, pushArgs...); pushErr != nil {
 		logWarn(fmt.Errorf("baton ship push %s failed: %s: %w", branch, redactGitDiagnostic(pushOut), pushErr))
 		return
