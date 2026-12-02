@@ -72,6 +72,21 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	server := &http.Server{Handler: h.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	defer server.Close()
+	if cfg.CollabEnabled() {
+		internalListener, e := net.Listen("tcp", cfg.CollabInternalAddr)
+		if e != nil {
+			logger.Error("collaboration listener unavailable", "error", e)
+		} else {
+			internal := &http.Server{Handler: h.CollabInternal(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+			defer internal.Close()
+			go func() {
+				if err := internal.Serve(internalListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					logger.Error("collaboration listener stopped", "error", err)
+				}
+			}()
+		}
+	}
+
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := h.StartWorkers(workerCtx)
 	defer func() {

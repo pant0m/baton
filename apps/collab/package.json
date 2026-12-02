@@ -1,0 +1,28 @@
+{
+  "name": "@baton/collab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/collab.cjs",
+    "dev": "pnpm build && node dist/collab.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src integration --max-warnings 0"
+  },
+  "dependencies": {
+    "@baton/editor": "workspace:*",
+    "@hocuspocus/server": "catalog:",
+    "@tiptap/y-tiptap": "catalog:",
+    "node-diff3": "catalog:",
+    "ws": "catalog:",
+    "y-protocols": "catalog:",
+    "yjs": "catalog:"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "catalog:",
+    "@types/ws": "catalog:",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -205,7 +205,7 @@ INSERT INTO doc_revisions (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
-RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned
+RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned, contributors
 `
 
 type CreateDocRevisionParams struct {
@@ -250,6 +250,7 @@ func (q *Queries) CreateDocRevision(ctx context.Context, arg CreateDocRevisionPa
 		&i.GroupRevision,
 		&i.GroupStartedAt,
 		&i.DeliverablePinned,
+		&i.Contributors,
 	)
 	return i, err
 }
@@ -475,7 +476,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 }
 
 const getDocRevision = `-- name: GetDocRevision :one
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned, contributors FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2 AND revision = $3
 `
 
@@ -505,6 +506,7 @@ func (q *Queries) GetDocRevision(ctx context.Context, arg GetDocRevisionParams) 
 		&i.GroupRevision,
 		&i.GroupStartedAt,
 		&i.DeliverablePinned,
+		&i.Contributors,
 	)
 	return i, err
 }
@@ -639,7 +641,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 }
 
 const listDocHistoryGroups = `-- name: ListDocHistoryGroups :many
-SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at, r.deliverable_pinned FROM doc_revisions r
+SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at, r.deliverable_pinned, r.contributors FROM doc_revisions r
 WHERE r.workspace_id = $1 AND r.doc_id = $2
   AND (r.group_revision=0 OR NOT EXISTS (
     SELECT 1 FROM doc_revisions newer WHERE newer.workspace_id=r.workspace_id AND newer.doc_id=r.doc_id
@@ -678,6 +680,7 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 			&i.GroupRevision,
 			&i.GroupStartedAt,
 			&i.DeliverablePinned,
+			&i.Contributors,
 		); err != nil {
 			return nil, err
 		}
@@ -690,7 +693,7 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 }
 
 const listDocRevisions = `-- name: ListDocRevisions :many
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned, contributors FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2
 ORDER BY revision DESC
 `
@@ -726,6 +729,7 @@ func (q *Queries) ListDocRevisions(ctx context.Context, arg ListDocRevisionsPara
 			&i.GroupRevision,
 			&i.GroupStartedAt,
 			&i.DeliverablePinned,
+			&i.Contributors,
 		); err != nil {
 			return nil, err
 		}
@@ -1106,12 +1110,13 @@ func (q *Queries) ReparentDocChildren(ctx context.Context, arg ReparentDocChildr
 }
 
 const setDocRevisionMetadata = `-- name: SetDocRevisionMetadata :exec
-UPDATE doc_revisions SET block_authors = $1, run_id = $2,
-    source = $3, group_revision = $4, group_started_at = $5
-WHERE workspace_id = $6 AND doc_id = $7 AND revision = $8
+UPDATE doc_revisions SET contributors = $1, block_authors = $2, run_id = $3,
+    source = $4, group_revision = $5, group_started_at = $6
+WHERE workspace_id = $7 AND doc_id = $8 AND revision = $9
 `
 
 type SetDocRevisionMetadataParams struct {
+	Contributors   []byte             `json:"contributors"`
 	BlockAuthors   []byte             `json:"block_authors"`
 	RunID          pgtype.UUID        `json:"run_id"`
 	Source         []byte             `json:"source"`
@@ -1124,6 +1129,7 @@ type SetDocRevisionMetadataParams struct {
 
 func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevisionMetadataParams) error {
 	_, err := q.db.Exec(ctx, setDocRevisionMetadata,
+		arg.Contributors,
 		arg.BlockAuthors,
 		arg.RunID,
 		arg.Source,

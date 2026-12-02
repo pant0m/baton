@@ -323,6 +323,14 @@ type Doc struct {
 	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
+type DocCollabState struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Epoch       uuid.UUID `json:"epoch"`
+	Revision    int32     `json:"revision"`
+	State       []byte    `json:"state"`
+}
+
 type DocComment struct {
 	ID           uuid.UUID          `json:"id"`
 	WorkspaceID  uuid.UUID          `json:"workspace_id"`
@@ -366,6 +374,7 @@ type DocRevision struct {
 	GroupRevision     int32              `json:"group_revision"`
 	GroupStartedAt    pgtype.Timestamptz `json:"group_started_at"`
 	DeliverablePinned bool               `json:"deliverable_pinned"`
+	Contributors      []byte             `json:"contributors"`
 }
 
 type ImInboundDedup struct {

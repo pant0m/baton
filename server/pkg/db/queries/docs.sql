@@ -180,7 +180,7 @@ UPDATE doc_revisions SET deliverable_pinned = true
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision AND NOT deliverable_pinned;
 
 -- name: SetDocRevisionMetadata :exec
-UPDATE doc_revisions SET block_authors = @block_authors, run_id = sqlc.narg(run_id),
+UPDATE doc_revisions SET contributors = @contributors, block_authors = @block_authors, run_id = sqlc.narg(run_id),
     source = @source, group_revision = @group_revision, group_started_at = @group_started_at
 WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision;
 

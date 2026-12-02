@@ -61,6 +61,7 @@ func (h *Handler) docRoutes(actor chi.Router) {
 	actor.Get("/api/docs", h.listDocs)
 	actor.With(allowUnknownJSONFields).Post("/api/docs", h.createDoc)
 	actor.Get("/api/docs/{id}/reference", h.docReference)
+	actor.Post("/api/docs/{id}/collab-ticket", h.docTicket)
 	actor.Get("/api/docs/{id}", h.getDoc)
 	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
 	actor.Post("/api/docs/{id}/move", h.moveDoc)
@@ -173,6 +174,9 @@ func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if !h.flushVisible(w, r, ws.ID, id, service.Actor{}) {
+		return
+	}
 	doc, err := h.docs.Get(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeDocError(w, "get doc", err)
@@ -208,15 +212,17 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	updated, err := h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
-		ExpectedRevision: *body.ExpectedRevision,
-		Title:            body.Title,
-		Content:          body.Content,
-		Icon:             body.Icon,
-		SetProject:       body.ProjectID.Set,
-		ProjectID:        body.ProjectID.Value,
-		Summary:          body.Summary,
-		Archived:         body.Archived,
+	updated, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
+			ExpectedRevision: *body.ExpectedRevision,
+			Title:            body.Title,
+			Content:          body.Content,
+			Icon:             body.Icon,
+			SetProject:       body.ProjectID.Set,
+			ProjectID:        body.ProjectID.Value,
+			Summary:          body.Summary,
+			Archived:         body.Archived,
+		})
 	})
 	if err != nil {
 		h.writeDocError(w, "update doc", err)
@@ -308,9 +314,11 @@ func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	doc, err := h.docs.Rollback(r.Context(), ws.ID, id, actor, service.RollbackDocInput{
-		TargetRevision:   body.TargetRevision,
-		ExpectedRevision: body.ExpectedRevision,
+	doc, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Rollback(r.Context(), ws.ID, id, actor, service.RollbackDocInput{
+			TargetRevision:   body.TargetRevision,
+			ExpectedRevision: body.ExpectedRevision,
+		})
 	})
 	if err != nil {
 		h.writeDocError(w, "rollback doc", err)
@@ -467,7 +475,9 @@ func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	d, err := h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
+	d, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+		return h.docs.Edit(r.Context(), ws.ID, id, actor, service.EditDocInput{Old: body.Old, New: *body.New, ReplaceAll: body.ReplaceAll, Summary: body.Summary})
+	})
 	if err != nil {
 		h.writeDocError(w, "edit doc", err)
 		return

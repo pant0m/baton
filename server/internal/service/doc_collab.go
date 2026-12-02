@@ -1,0 +1,105 @@
+package service
+
+import (
+	"context"
+
+	"errors"
+
+	db "baton/server/pkg/db/generated"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type CollabSnapshot struct {
+	Content       string    `json:"content"`
+	Revision      int32     `json:"revision"`
+	StateRevision int32     `json:"state_revision"`
+	State         []byte    `json:"state"`
+	Epoch         uuid.UUID `json:"epoch"`
+}
+
+func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (CollabSnapshot, error) {
+	var snapshot CollabSnapshot
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		d, err := visibleDoc(ctx, q, ws, id, true)
+		if err != nil {
+			return err
+		}
+		if err = q.InitDocCollab(ctx, db.InitDocCollabParams{WorkspaceID: ws, DocID: id}); err != nil {
+			return err
+		}
+		row, err := q.GetDocCollab(ctx, db.GetDocCollabParams{WorkspaceID: ws, DocID: id})
+		snapshot = CollabSnapshot{Content: d.Content, Revision: d.Revision, Epoch: row.Epoch, StateRevision: row.Revision, State: row.State}
+		return err
+	})
+	return snapshot, err
+}
+
+type LiveSave struct {
+	Epoch        uuid.UUID     `json:"epoch"`
+	Revision     int32         `json:"revision"`
+	Content      string        `json:"content"`
+	State        []byte        `json:"state"`
+	Contributors []Actor       `json:"contributors"`
+	Writers      map[int]Actor `json:"writers"`
+}
+
+func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor, in LiveSave) (DocDetail, error) {
+	if len(in.State) == 0 || in.Epoch == uuid.Nil {
+		return DocDetail{}, ErrValidation{Field: "state", Message: "missing snapshot"}
+	}
+	if len(in.Contributors) > 0 {
+		for _, writer := range in.Contributors {
+			if writer.Type != ActorMember || writer.ID == uuid.Nil {
+				return DocDetail{}, ErrValidation{Field: "contributors", Message: "invalid contributor"}
+			}
+		}
+		actor = in.Contributors[len(in.Contributors)-1]
+	}
+	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
+}
+func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) error {
+	count, err := q.SaveDocCollab(ctx, db.SaveDocCollabParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Revision: d.Revision, Epoch: in.Epoch, State: in.State})
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return &DocRevisionConflictError{Code: "stale_epoch", CurrentDoc: d}
+	}
+	return nil
+}
+
+func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (context.Context, error) {
+	m, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: ws, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ctx, ErrDocNotFound
+	}
+	return WithViewer(WithMemberActor(ctx, user), user, m.Role), err
+}
+
+type CollabHead struct {
+	Epoch        uuid.UUID `json:"epoch"`
+	Revision     int32     `json:"revision"`
+	ContentBytes int32     `json:"content_bytes"`
+}
+
+func (s *DocService) CollabHead(ctx context.Context, ws, id uuid.UUID) (CollabHead, error) {
+	var head CollabHead
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, e := q.DocCollabHead(ctx, db.DocCollabHeadParams{WorkspaceID: ws, ID: id})
+		if errors.Is(e, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		if e != nil {
+			return e
+		}
+		if e = visibleDocProject(ctx, q, ws, row.ProjectID); e != nil {
+			return e
+		}
+		head = CollabHead{Epoch: row.Epoch, Revision: row.Revision, ContentBytes: row.ContentBytes}
+		return nil
+	})
+	return head, err
+}

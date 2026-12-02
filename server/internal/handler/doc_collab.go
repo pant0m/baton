@@ -1,0 +1,258 @@
+package handler
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"baton/server/internal/middleware"
+	"baton/server/internal/service"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+)
+
+func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	head, err := h.docs.CollabHead(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeDocError(w, "read document for ticket", err)
+		return
+	}
+	user, ok := middleware.UserFrom(r.Context())
+	if !ok || !h.deps.Config.CollabEnabled() || head.ContentBytes > 2<<20 {
+		writeJSON(w, 200, map[string]bool{"enabled": false})
+		return
+	}
+	epoch := head.Epoch
+	if epoch == uuid.Nil {
+		s, err := h.docs.CollabSnapshot(r.Context(), ws.ID, id)
+		if err != nil {
+			h.writeDocError(w, "read collaboration epoch", err)
+			return
+		}
+		epoch = s.Epoch
+	}
+	exp := h.deps.Now().Add(5 * time.Minute).Unix()
+	payload, err := json.Marshal(map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
+	if err != nil {
+		h.internalError(w, "encode ticket", err)
+		return
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(payload)
+	mac := hmac.New(sha256.New, []byte(h.deps.Config.CollabSecret))
+	mac.Write([]byte(encoded))
+	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": exp, "epoch": epoch})
+}
+
+func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
+	if !websocket.IsWebSocketUpgrade(r) {
+		http.Error(w, "WebSocket required", 400)
+		return
+	}
+	upstream, err := url.Parse(h.deps.Config.CollabURL)
+	if err != nil {
+		http.Error(w, "collaboration unavailable", 503)
+		return
+	}
+	proxy := httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(upstream)
+		p.Out.URL.Path = "/api/collab"
+		p.Out.URL.RawPath = ""
+		p.Out.URL.RawQuery = ""
+		for key := range p.Out.Header {
+			if !(strings.HasPrefix(strings.ToLower(key), "sec-websocket-") || strings.EqualFold(key, "Connection") || strings.EqualFold(key, "Upgrade")) {
+				p.Out.Header.Del(key)
+			}
+		}
+	}}
+	proxy.ServeHTTP(w, r)
+}
+
+func (h *Handler) CollabInternal() http.Handler {
+	router := chi.NewRouter()
+	router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if secret := h.deps.Config.CollabSecret; secret == "" || !hmac.Equal([]byte(r.Header.Get("X-Collab-Secret")), []byte(secret)) {
+				http.Error(w, "rejected", 403)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	router.Post("/internal/docs/{id}/{action}", h.collabDocument)
+	router.Post("/internal/commits/{id}", h.commitLiveWrite)
+	return router
+}
+
+func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	ws, err := uuid.Parse(r.Header.Get("X-Workspace-ID"))
+	if err != nil {
+		http.Error(w, "workspace required", 400)
+		return
+	}
+	user, err := uuid.Parse(r.Header.Get("X-Member-ID"))
+	if err != nil {
+		http.Error(w, "member required", 400)
+		return
+	}
+	ctx, err := h.docs.CollabViewer(r.Context(), ws, user)
+	if err != nil {
+		h.writeDocError(w, "authorize collaboration", err)
+		return
+	}
+	switch chi.URLParam(r, "action") {
+	case "load":
+		s, err := h.docs.CollabSnapshot(ctx, ws, id)
+		if err != nil {
+			h.writeDocError(w, "load collaborative document", err)
+			return
+		}
+		writeJSON(w, 200, s)
+	case "check":
+		head, err := h.docs.CollabHead(ctx, ws, id)
+		if err != nil {
+			h.writeDocError(w, "check collaborative document", err)
+			return
+		}
+		writeJSON(w, 200, head)
+	case "save":
+		var in service.LiveSave
+		if !h.readCollaborationJSON(w, r, &in, 64<<20) {
+			return
+		}
+		d, err := h.docs.SaveLive(ctx, ws, id, service.Actor{Type: service.ActorMember, ID: user}, in)
+		if err != nil {
+			h.writeDocError(w, "save collaborative document", err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"revision": d.Revision})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// Only the control calls may be repeated. The document mutation executes once
+// in Go even when the sidecar times out after processing a request.
+func (h *Handler) collabControl(ctx context.Context, action string, ws, id uuid.UUID, actor service.Actor) error {
+	if !h.deps.Config.CollabEnabled() {
+		return nil
+	}
+	u, err := url.Parse(h.deps.Config.CollabURL)
+	if err != nil {
+		return nil
+	}
+	u.Path = "/internal/" + action
+	query := url.Values{"workspace": {ws.String()}, "id": {id.String()}}
+	if viewer, ok := service.ViewerFromContext(ctx); ok {
+		query.Set("viewer", viewer.UserID.String())
+	} else if run, ok := service.RunPrincipalFrom(ctx); ok {
+		query.Set("viewer", run.TriggerUserID.String())
+	} else if member, e := service.ActorFromContext(ctx); e == nil && member.Type == service.ActorMember {
+		query.Set("viewer", member.ID.String())
+	}
+	if actor.Type == service.ActorAgent {
+		if agent, e := h.agents.Get(ctx, ws, actor.ID); e == nil {
+			query.Set("agent", actor.ID.String())
+			query.Set("name", agent.Name)
+			query.Set("avatar", agent.Avatar)
+		}
+	}
+	u.RawQuery = query.Encode()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Collab-Secret", h.deps.Config.CollabSecret)
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 500 || resp.StatusCode == 204 {
+		return nil
+	}
+	// A configuration mismatch must leave solo editing available.
+	if resp.StatusCode == 403 || resp.Header.Get("X-Baton-Collab") != "1" {
+		return nil
+	}
+	return fmt.Errorf("collaboration control %s refused (%d)", action, resp.StatusCode)
+}
+
+func (h *Handler) flushVisible(w http.ResponseWriter, r *http.Request, ws, id uuid.UUID, actor service.Actor) bool {
+	if !h.deps.Config.CollabEnabled() {
+		return true
+	}
+	if _, err := h.docs.CollabHead(r.Context(), ws, id); err != nil {
+		h.writeDocError(w, "read collaborative document", err)
+		return false
+	}
+	if err := h.collabControl(r.Context(), "flush", ws, id, actor); err != nil {
+		h.writeDocError(w, "flush collaborative document", err)
+		return false
+	}
+	return true
+}
+
+type docWrite func() (service.DocDetail, error)
+
+func (h *Handler) liveWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+	if !h.deps.Config.CollabEnabled() {
+		return write()
+	}
+	if _, err := h.docs.CollabHead(ctx, ws, id); err != nil {
+		return service.DocDetail{}, err
+	}
+	return h.dispatchLiveWrite(ctx, ws, id, actor, write)
+}
+
+func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+	key := uuid.New()
+	once := docWrite(sync.OnceValues(write))
+	h.liveWrites.Store(key, once)
+	defer h.liveWrites.Delete(key)
+	if err := h.collabControl(ctx, "apply/"+key.String(), ws, id, actor); err != nil {
+		return service.DocDetail{}, err
+	}
+	// If the service committed and its response was lost, this returns the
+	// original result. If it never called back, this performs the solo write.
+	return once()
+}
+
+func (h *Handler) commitLiveWrite(w http.ResponseWriter, r *http.Request) {
+	key, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	entry, ok := h.liveWrites.LoadAndDelete(key)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, err := entry.(docWrite)()
+	if err != nil {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

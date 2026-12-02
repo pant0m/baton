@@ -16,6 +16,9 @@ import (
 )
 
 type Config struct {
+	CollabURL               string
+	CollabSecret            string
+	CollabInternalAddr      string
 	DatabaseURL             string
 	Env                     string
 	Host                    string
@@ -57,6 +60,7 @@ var ipv4HostSuffix = regexp.MustCompile(`(?i)(^|\.)([0-9]+|0x[0-9a-f]*)\.?$`)
 
 func Load() (Config, error) {
 	cfg := Config{
+		CollabURL: os.Getenv("BATON_COLLAB_URL"), CollabSecret: os.Getenv("BATON_COLLAB_SECRET"), CollabInternalAddr: envOr("BATON_COLLAB_INTERNAL_ADDR", "127.0.0.1:8082"),
 		DatabaseURL:         os.Getenv("BATON_DATABASE_URL"),
 		Env:                 envOr("BATON_ENV", "development"),
 		Host:                envOr("BATON_HOST", "127.0.0.1"),
@@ -250,4 +254,9 @@ func parseTokenTTL(value string) (time.Duration, error) {
 		return 0, err
 	}
 	return max(ttl, time.Minute), nil
+}
+
+func (cfg Config) CollabEnabled() bool {
+	u, err := url.Parse(cfg.CollabURL)
+	return cfg.CollabSecret != "" && err == nil && u.Host != "" && (u.Scheme == "http" || u.Scheme == "https")
 }

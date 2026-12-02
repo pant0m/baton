@@ -74,6 +74,7 @@ type DocDetail struct {
 }
 
 type DocRevision struct {
+	Contributors  json.RawMessage `json:"contributors,omitempty"`
 	BlockAuthors  json.RawMessage `json:"block_authors"`
 	RunID         *uuid.UUID      `json:"run_id"`
 	Source        json.RawMessage `json:"source"`
@@ -125,6 +126,7 @@ type CreateDocInput struct {
 }
 
 type UpdateDocInput struct {
+	live             *LiveSave
 	edit             *EditDocInput
 	ExpectedRevision int32
 	Title            *string
@@ -230,7 +232,7 @@ func toDocDetail(row db.Doc) DocDetail {
 
 func toDocRevision(row db.DocRevision) DocRevision {
 	return DocRevision{
-		BlockAuthors: row.BlockAuthors, RunID: pgconv.PtrUUID(row.RunID), Source: row.Source, GroupRevision: row.GroupRevision,
+		Contributors: row.Contributors, BlockAuthors: row.BlockAuthors, RunID: pgconv.PtrUUID(row.RunID), Source: row.Source, GroupRevision: row.GroupRevision,
 		ID:          row.ID,
 		WorkspaceID: row.WorkspaceID,
 		DocID:       row.DocID,
@@ -597,7 +599,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		if err != nil {
 			return fmt.Errorf("create initial doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, created, rev, nil)
+		out, err = finishDocRevision(ctx, q, created, rev, nil, nil)
 		return err
 	})
 	if err != nil {
@@ -671,6 +673,15 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 		if err != nil {
 			return fmt.Errorf("load doc for update: %w", err)
+		}
+		if in.live != nil {
+			if current.Revision != in.ExpectedRevision {
+				return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
+			}
+			if current.Content == in.live.Content {
+				out = toDocDetail(current)
+				return in.live.persist(ctx, q, out)
+			}
 		}
 		if in.edit != nil {
 			replacement, reason := applyDocEdit(current.Content, *in.edit)
@@ -793,13 +804,18 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("create doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, updated, rev, nil)
+		out, err = finishDocRevision(ctx, q, updated, rev, nil, in.live)
+		if err == nil && in.live != nil {
+			return in.live.persist(ctx, q, out)
+		}
 		return err
 	})
 	if err != nil {
 		return DocDetail{}, err
 	}
-	s.publish(wsID, actor, EventDocChanged, out.ID)
+	if in.live == nil || out.Revision != in.live.Revision {
+		s.publish(wsID, actor, EventDocChanged, out.ID)
+	}
 	return out, nil
 }
 
@@ -936,6 +952,9 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}); err != nil {
 			return fmt.Errorf("delete doc revisions: %w", err)
 		}
+		if err := q.DeleteDocCollab(ctx, db.DeleteDocCollabParams{WorkspaceID: wsID, DocID: id}); err != nil {
+			return err
+		}
 		if err := q.DeleteDoc(ctx, db.DeleteDocParams{
 			WorkspaceID: wsID,
 			ID:          id,
@@ -1047,7 +1066,7 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		if err != nil {
 			return fmt.Errorf("create rollback doc revision: %w", err)
 		}
-		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev)
+		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev, nil)
 		return err
 	})
 	if err != nil {

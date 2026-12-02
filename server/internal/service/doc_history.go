@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,7 +62,7 @@ func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
 	err := json.Unmarshal(r.BlockAuthors, &authors)
 	return authors, err
 }
-func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor) ([]BlockAuthor, error) {
+func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, writers map[int]Actor) ([]BlockAuthor, error) {
 	prior, err := revisionAuthors(previous)
 	if err != nil {
 		return nil, err
@@ -80,6 +81,9 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor) (
 	for i, b := range blocks {
 		key := strings.TrimRight(b, "\r\n")
 		authors[i] = writer
+		if actor, ok := writers[i]; ok {
+			authors[i].Actor = actor
+		}
 		if candidates := byText[key]; len(candidates) > 0 {
 			authors[i] = candidates[0]
 			byText[key] = candidates[1:]
@@ -96,14 +100,25 @@ func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, 
 	}
 	r.GroupRevision = r.Revision
 	r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
-	if r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID && r.Summary == "" && prev.Summary == "" && !prev.RunID.Valid && !r.RunID.Valid && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
+	var prior, current []Actor
+	if prev.Contributors != nil {
+		if err := json.Unmarshal(prev.Contributors, &prior); err != nil {
+			return err
+		}
+	}
+	if r.Contributors != nil {
+		if err := json.Unmarshal(r.Contributors, &current); err != nil {
+			return err
+		}
+	}
+	if len(prior) <= 1 && len(current) <= 1 && r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID && r.Summary == "" && prev.Summary == "" && !prev.RunID.Valid && !r.RunID.Valid && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
 		r.GroupRevision = prev.GroupRevision
 		r.GroupStartedAt = prev.GroupStartedAt
 	}
-	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
+	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, Contributors: r.Contributors, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
 }
 
-func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRevision, restore *db.DocRevision) (DocDetail, error) {
+func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRevision, restore *db.DocRevision, live *LiveSave) (DocDetail, error) {
 	var prev db.DocRevision
 	var err error
 	if r.Revision > 1 {
@@ -117,7 +132,23 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 	if restore != nil {
 		authors, err = revisionAuthors(*restore)
 	} else {
-		authors, err = blockAuthors(prev, r.Content, writer)
+		var writers map[int]Actor
+		if live != nil {
+			if len(live.Contributors) == 0 {
+				return DocDetail{}, ErrValidation{Field: "contributors", Message: "missing writers"}
+			}
+			r.Contributors, err = json.Marshal(live.Contributors)
+			if err != nil {
+				return DocDetail{}, err
+			}
+			writers = live.Writers
+		}
+		authors, err = blockAuthors(prev, r.Content, writer, writers)
+		for index, actor := range writers {
+			if index < 0 || index >= len(authors) || !slices.Contains(live.Contributors, actor) {
+				return DocDetail{}, ErrValidation{Field: "writers", Message: "invalid block writer"}
+			}
+		}
 	}
 	if err != nil {
 		return DocDetail{}, err
@@ -199,7 +230,7 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 					if prev.Revision == 0 && r.Revision != 1 {
 						writer.Actor = Actor{Type: d.CreatedByType, ID: d.CreatedByID}
 					}
-					authors, err := blockAuthors(prev, r.Content, writer)
+					authors, err := blockAuthors(prev, r.Content, writer, nil)
 					if err != nil {
 						return err
 					}

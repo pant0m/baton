@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,6 +54,7 @@ type Deps struct {
 }
 
 type Handler struct {
+	liveWrites        sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	DaemonHub         *daemonws.Hub
 	runSweeper        *service.RunSweeper
 	daemonRPC         *service.DaemonRPCService
@@ -365,6 +367,9 @@ func (h *Handler) Routes() http.Handler {
 	router.MethodNotAllowed(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	})).ServeHTTP)
+	if h.deps.Config.CollabEnabled() {
+		router.Get("/api/collab", h.collabSocket)
+	}
 	router.With(rejectRun).Get("/health", h.health)
 	router.With(rejectRun).Get("/api/cli/version", h.cliVersion)
 	router.With(rejectRun).Get("/api/cli/install.sh", h.cliInstallScript)

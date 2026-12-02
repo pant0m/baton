@@ -1,0 +1,341 @@
+import { createServer } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { Hocuspocus, type Connection } from "@hocuspocus/server";
+import { WebSocketServer } from "ws";
+import {
+  Live,
+  internal,
+  restorePending,
+  retryPending,
+  type Snapshot,
+} from "./live";
+import { showAgent } from "./presence";
+import { reject, verify, type Ticket } from "./ticket";
+
+const secret = process.env.BATON_COLLAB_SECRET;
+if (!secret || !process.env.BATON_COLLAB_INTERNAL_URL) process.exit(0);
+const visitorMax = Number(process.env.BATON_COLLAB_MAX_CONNECTIONS || 8);
+const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
+if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
+  throw new Error("invalid collaboration limits");
+
+type Session = { ticket: Ticket; socket: Slot; snapshot?: Snapshot };
+type Slot = {
+  ticket?: Ticket;
+  closed?: boolean;
+  connection?: Connection<Session>;
+  renew?: NodeJS.Timeout;
+  expiry?: NodeJS.Timeout;
+  clientId?: number;
+};
+const slots = new Set<Slot>();
+const lives = new Map<string, Live>();
+function clear(slot: Slot) {
+  clearTimeout(slot.renew);
+  clearTimeout(slot.expiry);
+  slots.delete(slot);
+  delete slot.clientId;
+}
+function schedule(slot: Slot, t: Ticket) {
+  clearTimeout(slot.renew);
+  clearTimeout(slot.expiry);
+  slot.ticket = t;
+  const remaining = t.exp * 1000 - Date.now();
+  slot.renew = setTimeout(
+    () => slot.connection?.requestToken(),
+    Math.max(10, remaining - 60000),
+  );
+  slot.expiry = setTimeout(
+    () => slot.connection?.close({ code: 4401, reason: "ticket_expired" }),
+    Math.max(1, remaining),
+  );
+}
+const engine = new Hocuspocus<Session>({
+  debounce: 5000,
+  maxDebounce: 30000,
+  async onAuthenticate({ documentName, token, context }) {
+    const ticket = verify(token, documentName, secret);
+    const slot = context.socket;
+    if (slot.ticket || slot.closed) reject("rejected");
+    const active = [...slots].map((s) => s.ticket!);
+    if (active.filter((t) => t.id === ticket.id).length >= visitorMax)
+      reject("visitor_limit", 4429);
+    const names = new Set(
+      active.filter((t) => t.workspace === ticket.workspace).map((t) => t.doc),
+    );
+    for (const live of lives.values())
+      if (live.workspace === ticket.workspace) names.add(live.id);
+    if (!names.has(ticket.doc) && names.size >= workspaceMax)
+      reject("workspace_limit", 4429);
+    slot.ticket = ticket;
+    slots.add(slot);
+    try {
+      await retryPending(ticket.workspace, ticket.doc, ticket.id);
+      const snapshot: Snapshot = await (await internal(ticket, "load")).json();
+      if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
+      if (Buffer.byteLength(snapshot.content) > 2 << 20)
+        reject("document_limit", 4429);
+      for (const active of slots) {
+        if (
+          active.ticket?.doc === ticket.doc &&
+          active.ticket.workspace === ticket.workspace &&
+          active.ticket.epoch !== ticket.epoch
+        ) {
+          const key = active.ticket.doc + "/" + active.ticket.epoch;
+          const retired = lives.get(key)?.retire();
+          active.connection?.close({ code: 4409, reason: "stale_epoch" });
+          await retired;
+        }
+      }
+      const live = lives.get(documentName);
+      if (live) {
+        live.useViewer(ticket.id);
+        await live.checkRemote();
+      }
+      return { ticket, snapshot };
+    } catch (error) {
+      clear(slot);
+      delete slot.ticket;
+      throw error;
+    }
+  },
+  async onLoadDocument({ documentName, document, context }) {
+    try {
+      const live = new Live(document, context.ticket, context.snapshot!);
+      await live.flush();
+      lives.set(documentName, live);
+    } catch (error) {
+      clear(context.socket);
+      delete context.socket.ticket;
+      throw error;
+    }
+  },
+  async connected({ connection, context }) {
+    delete context.snapshot;
+    context.socket.connection = connection;
+    schedule(context.socket, context.ticket);
+  },
+  async onTokenSync({ context, documentName, token }) {
+    const t = verify(token, documentName, secret);
+    if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
+      reject("rejected");
+    const snapshot: { epoch: string } = await (
+      await internal(t, "check")
+    ).json();
+    if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
+    if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
+    context.ticket = t;
+    return { ticket: t };
+  },
+  async beforeHandleMessage({ context }) {
+    if (context.socket.ticket!.exp * 1000 <= Date.now())
+      reject("ticket_expired", 4401);
+  },
+  async beforeHandleAwareness({ states, removedClients, context, document }) {
+    if (!context) return;
+    const slot = context.socket;
+    const t = slot.ticket!;
+    for (const [id, value] of states) {
+      if (
+        slot.clientId === undefined &&
+        id !== document.clientID &&
+        !document.awareness.getStates().has(id)
+      )
+        slot.clientId = id;
+      if (id !== slot.clientId) {
+        states.delete(id);
+        continue;
+      }
+      states.set(id, {
+        cursor: value.cursor ?? null,
+        user: { id: t.id, type: t.type, name: t.name, avatar: t.avatar },
+      });
+    }
+    for (const id of removedClients)
+      if (id !== slot.clientId) removedClients.delete(id);
+  },
+  async onStoreDocument({ documentName }) {
+    await lives.get(documentName)?.flush();
+  },
+  async beforeUnloadDocument({ documentName }) {
+    await lives.get(documentName)?.flush();
+  },
+  async afterUnloadDocument({ documentName }) {
+    lives.delete(documentName);
+  },
+  async onDisconnect({ context }) {
+    clear(context.socket);
+    delete context.socket.ticket;
+  },
+});
+
+// A direct API commit can succeed while the reverse control path is down.
+let polling = false;
+const poll = setInterval(async () => {
+  if (polling) return;
+  polling = true;
+  try {
+    for (const [name, live] of lives) {
+      try {
+        await live.checkRemote();
+        const doc = engine.documents.get(name);
+        if (doc && engine.shouldUnloadDocument(doc))
+          await engine.unloadDocument(doc);
+      } catch (error) {
+        if (error instanceof Error && error.message === "stale_epoch") {
+          for (const connection of engine.documents
+            .get(name)
+            ?.getConnections() ?? [])
+            connection.close({ code: 4409, reason: "stale_epoch" });
+        }
+      }
+    }
+  } finally {
+    polling = false;
+  }
+}, 30000);
+poll.unref();
+
+async function commitWrite(operation: string) {
+  const reply = await fetch(
+    new URL(
+      "/internal/commits/" + operation,
+      process.env.BATON_COLLAB_INTERNAL_URL,
+    ),
+    {
+      method: "POST",
+      redirect: "error",
+      headers: { "X-Collab-Secret": secret! },
+      signal: AbortSignal.timeout(4500),
+    },
+  );
+  if (reply.status === 409) return false;
+  if (reply.status !== 204) throw new Error("document commit unavailable");
+  return true;
+}
+const server = createServer(async (req, res) => {
+  res.setHeader("X-Baton-Collab", "1");
+  const received = Buffer.from(String(req.headers["x-collab-secret"] || ""));
+  const expected = Buffer.from(secret);
+  if (
+    req.method !== "POST" ||
+    received.length !== expected.length ||
+    !timingSafeEqual(received, expected)
+  ) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const url = new URL(req.url!, "http://localhost");
+    const workspace = url.searchParams.get("workspace"),
+      id = url.searchParams.get("id");
+    if (url.pathname === "/internal/recheck") {
+      for (const slot of slots)
+        if (slot.ticket?.workspace === workspace && slot.ticket.id === id) {
+          try {
+            await (await internal(slot.ticket, "check")).json();
+          } catch {
+            slot.connection?.close({ code: 4403, reason: "rejected" });
+          }
+        }
+    } else if (
+      url.pathname === "/internal/flush" ||
+      /^\/internal\/apply\/[0-9a-f-]{36}$/.test(url.pathname)
+    ) {
+      const operation = url.pathname.startsWith("/internal/apply/")
+        ? url.pathname.slice("/internal/apply/".length)
+        : null;
+      let handled = false;
+      for (const [name, live] of lives)
+        if (live.workspace === workspace && live.id === id) {
+          handled = true;
+          const viewer = url.searchParams.get("viewer");
+
+          const agent = url.searchParams.get("agent");
+          const doc = engine.documents.get(name);
+          if (agent && doc) {
+            showAgent(doc.awareness, {
+              id: agent,
+              type: "agent",
+              name: url.searchParams.get("name") ?? "",
+              avatar: url.searchParams.get("avatar") ?? "",
+            });
+          }
+          if (operation) await live.apply(viewer, () => commitWrite(operation));
+          else {
+            if (viewer) live.useViewer(viewer);
+            await live.flush(true);
+          }
+        }
+      if (!handled && workspace && id) {
+        await retryPending(workspace, id, url.searchParams.get("viewer"));
+        if (operation) await commitWrite(operation);
+      }
+    } else {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(204).end();
+  } catch {
+    res.writeHead(503).end();
+  }
+});
+const sockets = new WebSocketServer({
+  noServer: true,
+  maxPayload: 8 << 20,
+  perMessageDeflate: false,
+});
+server.on("upgrade", (req, socket, head) => {
+  if (req.url !== "/api/collab") {
+    socket.destroy();
+    return;
+  }
+  sockets.handleUpgrade(req, socket, head, (ws) => {
+    const slot: Slot = {};
+    const conn = engine.handleConnection(
+      ws,
+      new Request("http://localhost/api/collab"),
+      { socket: slot } as Session,
+    );
+    ws.on("message", (data) =>
+      conn.handleMessage(
+        Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer),
+      ),
+    );
+    ws.on("close", () => {
+      slot.closed = true;
+      clear(slot);
+      conn.handleClose();
+    });
+    ws.on("error", () => {
+      // ws has already started the protocol close on frame errors. An
+      // immediate terminate can discard its 1009 frame in the Go proxy.
+      if (ws.readyState === ws.OPEN) ws.terminate();
+    });
+  });
+});
+void restorePending().then(() =>
+  server.listen(
+    Number(process.env.BATON_COLLAB_PORT || 8081),
+    process.env.BATON_COLLAB_HOST || "127.0.0.1",
+  ),
+);
+async function stop() {
+  clearInterval(poll);
+  server.close();
+  const draining = [...engine.documents.values()].flatMap((doc) =>
+    doc
+      .getConnections()
+      .map((connection) => connection.waitForPendingMessages()),
+  );
+  for (const ws of sockets.clients) ws.close(1001, "shutdown");
+  try {
+    await Promise.all(draining);
+    await Promise.all([...lives.values()].map((live) => live.flush()));
+    process.exit(0);
+  } catch {
+    process.exit(1);
+  }
+}
+process.once("SIGTERM", stop);
+process.once("SIGINT", stop);

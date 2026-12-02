@@ -399,3 +399,13 @@ make check
 - [贡献指南](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
 - [Apache-2.0 许可证](LICENSE)
+
+### 实时文档协作服务的升级
+
+升级前备份 PostgreSQL 和协同状态卷。运行迁移后，Go 服务负责正文和历史，单个 Node 服务负责实时会话。把同一份随机密钥写入部署环境的 `BATON_COLLAB_SECRET`，配置 `BATON_COLLAB_URL=http://collab:8081`、`BATON_COLLAB_INTERNAL_ADDR=0.0.0.0:8082`，然后执行：
+
+```sh
+docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --profile collab up -d --build
+```
+
+内部接口和协同服务端口仅供容器之间访问。使用二进制发布包时，核对同一版本的 SHA256SUMS，再用 Node 22.13 或更新版本运行 `node baton-collab.cjs`。给 Node 配置共享密钥、`BATON_COLLAB_INTERNAL_URL` 和可持久保存的 `BATON_COLLAB_STATE_DIR`。升级时先向协同进程发送 SIGTERM，等待退出后替换包，并复用原目录。Go 缺少服务地址或密钥时文档使用单人模式。本地开发可单独运行 `make collab-dev`。
