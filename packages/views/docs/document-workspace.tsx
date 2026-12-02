@@ -455,7 +455,7 @@ export default function DocumentWorkspace({
       </div>
       {move && (
         <MoveDocDialog
-          doc={updated}
+          doc={doc}
           allDocs={allDocs}
           onClose={() => setMove(false)}
         />
