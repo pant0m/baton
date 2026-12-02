@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { splitChunks } from "./chunks.ts";
-import { merge } from "./merge.ts";
+import { merge, anchors } from "./merge.ts";
 
 type Triple = [string, string, string];
 
@@ -36,14 +36,18 @@ function oracle(texts: Triple) {
   const pieces: string[] = [];
   for (let i = 0; i <= best.length; i++) {
     const [b, c, s] = gaps.map((g) => g[i]!.join(""));
-    if (c !== b && s !== b && c !== s) return null;
+    if (c !== b && s !== b && c !== s) return { text: null, chain: best };
     pieces.push(...gaps[c === b ? 2 : 1]![i]!);
     if (i < best.length) pieces.push(best[i]!);
   }
   const result = pieces.join("");
-  return JSON.stringify(splitChunks(result)) === JSON.stringify(pieces)
-    ? result
-    : null;
+  return {
+    text:
+      JSON.stringify(splitChunks(result)) === JSON.stringify(pieces)
+        ? result
+        : null,
+    chain: best,
+  };
 }
 it("matches exhaustive anchor and replacement oracle in both languages", () => {
   let state = 99;
@@ -88,7 +92,7 @@ it("matches exhaustive anchor and replacement oracle in both languages", () => {
       tail = next(2) ? "" : sep;
     return [base, edit(), edit()].map((a) => a.join(sep) + tail) as Triple;
   });
-  const go: { Text: string | null }[] = JSON.parse(
+  const go: { Text: string | null; Anchors: string[] }[] = JSON.parse(
     execFileSync("go", ["run", "./internal/docmerge/testdata/merge.go"], {
       cwd: new URL("../../server/", import.meta.url),
       input: JSON.stringify(cases),
@@ -99,9 +103,14 @@ it("matches exhaustive anchor and replacement oracle in both languages", () => {
   let conflicts = 0;
   cases.forEach((c, i) => {
     const expected = oracle(c);
-    if (expected === null) conflicts++;
-    expect(merge(...c)).toBe(expected);
-    expect(go[i]!.Text).toBe(expected);
+    const chunks = c.map(splitChunks) as [string[], string[], string[]];
+    expect(anchors(...chunks).map(([j]) => chunks[0][j])).toEqual(
+      expected.chain,
+    );
+    expect(go[i]!.Anchors).toEqual(expected.chain);
+    if (expected.text === null) conflicts++;
+    expect(merge(...c)).toBe(expected.text);
+    expect(go[i]!.Text).toBe(expected.text);
   });
   console.info({ cases: cases.length, conflicts });
 });
