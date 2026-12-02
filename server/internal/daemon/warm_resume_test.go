@@ -225,6 +225,13 @@ done
 }
 
 func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
+	// The run may be claimed before or after the daemon socket connects. In
+	// both orders the reply to FinishRun decides whether the process stays.
+	t.Run("socket connects first", func(t *testing.T) { warmSessionClosedWhenTaskCompletedDuringTurn(t, true) })
+	t.Run("run is claimed first", func(t *testing.T) { warmSessionClosedWhenTaskCompletedDuringTurn(t, false) })
+}
+
+func warmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T, socketFirst bool) {
 	recordDir := t.TempDir()
 	runtimeID := uuid.New()
 	workspaceID := uuid.New()
@@ -235,7 +242,7 @@ func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
 
 	wsOutgoing := make(chan protocol.Envelope, 4)
 	finished := make(chan protocol.FinishRunRequest, 1)
-	var claimed atomic.Bool
+	var claimed, socketUp atomic.Bool
 
 	var serverURL string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +252,9 @@ func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
 				Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, CLIKind: agent.KindClaude, Generation: 1}},
 			})
 		case "/api/daemon/ws":
+			for !socketFirst && !claimed.Load() && r.Context().Err() == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
 			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 			if err != nil {
 				return
@@ -267,12 +277,13 @@ func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
 				if conn.ReadJSON(&msg) != nil {
 					return
 				}
+				socketUp.Store(true)
 				if msg.Type == protocol.TypeHeartbeat {
 					wsOutgoing <- frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true})
 				}
 			}
 		case "/api/daemon/runs/claim":
-			if !claimed.CompareAndSwap(false, true) {
+			if socketFirst && !socketUp.Load() || !claimed.CompareAndSwap(false, true) {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

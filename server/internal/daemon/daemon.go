@@ -1318,12 +1318,12 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		d.log(errors.New(result.FailureMessage))
 	}
 	in := protocol.FinishRunRequest{
-		RuntimeID:      d.runtime.ID,
-		Generation:     d.runtime.Generation,
-		Outcome:        result.Outcome,
-		FailureKind:    result.FailureKind,
-		FailureCode:    result.FailureCode,
-		FailureMessage: result.FailureMessage,
+		RuntimeID:       d.runtime.ID,
+		Generation:      d.runtime.Generation,
+		Outcome:         result.Outcome,
+		FailureKind:     result.FailureKind,
+		FailureCode:     result.FailureCode,
+		FailureMessage:  result.FailureMessage,
 		SessionID:       result.SessionID,
 		PromptAccepted:  result.PromptAccepted,
 		FinalText:       result.FinalText,
@@ -1646,9 +1646,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		SkillPaths: skills, Skills: stagedSkills, Plugins: stagedPlugins,
 		LocalUserConfigDir: d.cfg.LocalUserConfigDir,
 		Mode:               mode,
-		WarmPool:           d.getWarmPool(),
-		WarmHold:           hold,
-		EphemeralWorkDir:   work.localWorktree != nil,
+		// The pool comes from the hold taken when the run began. Reading the
+		// daemon's pool again here could find one that appeared since (the
+		// socket connected meanwhile), and a run with a pool but no hold parks
+		// its process without waiting for the reply to FinishRun.
+		WarmPool:         hold.Pool(),
+		WarmHold:         hold,
+		EphemeralWorkDir: work.localWorktree != nil,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(),
 			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),

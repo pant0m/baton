@@ -113,6 +113,14 @@ func (p *Pool) NewHold() *Hold {
 	return h
 }
 
+// Pool reports the pool h parks into. A nil Hold has none.
+func (h *Hold) Pool() *Pool {
+	if h == nil {
+		return nil
+	}
+	return h.pool
+}
+
 // Stage holds entry until Release or Evict decides whether to park or close it.
 func (h *Hold) Stage(entry WarmEntry) bool {
 	if entry == nil {
