@@ -37,7 +37,7 @@ func prepareDatabase(ctx context.Context, fixture []string) error {
 	switch {
 	case len(fixture) == 0:
 		cfg.Database = "postgres"
-	case len(fixture) == 3 && (fixture[0] == "member" || fixture[0] == "expire-runtime"):
+	case len(fixture) == 3 && (fixture[0] == "member" || fixture[0] == "expire-runtime" || fixture[0] == "reset-epoch" || fixture[0] == "oversize"):
 		cfg.Database = "baton_e2e"
 	default:
 		return errors.New("expected member or expire-runtime with a workspace ID and a row ID")
@@ -60,6 +60,14 @@ func prepareDatabase(ctx context.Context, fixture []string) error {
 }
 
 func applyFixture(ctx context.Context, conn *pgx.Conn, kind, workspaceID, id string) error {
+	if kind == "oversize" {
+		_, err := conn.Exec(ctx, "UPDATE docs SET content=repeat('plain document text ', 104858) || 'end' WHERE workspace_id=$1 AND id=$2", workspaceID, id)
+		return err
+	}
+	if kind == "reset-epoch" {
+		_, err := conn.Exec(ctx, "UPDATE doc_collab_states SET state=NULL WHERE workspace_id=$1 AND doc_id=$2", workspaceID, id)
+		return err
+	}
 	if kind == "member" {
 		_, err := conn.Exec(ctx, "INSERT INTO members (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member')",
 			workspaceID, id)

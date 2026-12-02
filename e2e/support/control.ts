@@ -1,6 +1,6 @@
 import { createConnection } from "node:net";
 
-export function controlStack(command: "stop" | "start" | `member ${string} ${string}` | `expire-runtime ${string} ${string}`) {
+export function controlStack(command: `reset-epoch ${string} ${string}` | `oversize ${string} ${string}` | "enable-live" | "disable-live" | "kill-live" | "start-live" | "stop" | "start" | `member ${string} ${string}` | `expire-runtime ${string} ${string}`) {
   const path = process.env.BATON_E2E_CONTROL;
   if (!path) throw new Error("The end-to-end server control socket is unavailable");
   return new Promise<void>((resolve, reject) => {

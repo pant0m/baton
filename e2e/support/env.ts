@@ -129,7 +129,7 @@ export default async function setup() {
   const cleanEnv = { ...childEnv(), GOPROXY: "off", GOSUMDB: "off", GOTOOLCHAIN: "local" };
   const next = createRequire(join(web, "package.json")).resolve("next/dist/bin/next");
   const runtime = mkdtempSync(join(tmpdir(), "baton-e2e-"));
-  const serverEnv = {
+  const serverEnv: NodeJS.ProcessEnv = {
     ...cleanEnv,
     BATON_DATABASE_URL: database.test,
     BATON_STORAGE_DIR: join(runtime, "storage"),
@@ -152,6 +152,19 @@ export default async function setup() {
 
   let server: ReturnType<typeof start> | undefined;
   let site: ReturnType<typeof start> | undefined;
+  const livePort = port("BATON_E2E_COLLAB_PORT", 28121);
+  const internalPort = port("BATON_E2E_INTERNAL_PORT", 28122);
+  const secret = randomBytes(32).toString("hex");
+  let collab: ReturnType<typeof start> | undefined;
+  async function startCollab() {
+    await checkFree(livePort, "BATON_E2E_COLLAB_PORT");
+    collab = start("collab", process.execPath, ["apps/collab/dist/collab.cjs"], root, {
+      ...cleanEnv, BATON_COLLAB_INTERNAL_URL: "http://" + host + ":" + internalPort,
+      BATON_COLLAB_STATE_DIR: join(runtime, "collab"), BATON_COLLAB_SECRET: secret,
+      BATON_COLLAB_MAX_CONNECTIONS: "1", BATON_COLLAB_MAX_DOCS: "1",
+      BATON_COLLAB_HOST: host, BATON_COLLAB_PORT: String(livePort),
+    }, true);
+  }
   let restarting = false;
   const startServer = async () => {
     server = start("server", serverBinary, [], serverDir, serverEnv, restarting);
@@ -175,10 +188,34 @@ export default async function setup() {
     socket.on("error", () => socket.destroy());
     socket.on("end", async () => {
       try {
-        if (command === "stop") await stopServer();
+        if (command === "enable-live") {
+          await checkFree(internalPort, "BATON_E2E_INTERNAL_PORT");
+          await stopServer();
+          Object.assign(serverEnv, {
+            BATON_COLLAB_INTERNAL_ADDR: host + ":" + internalPort,
+            BATON_COLLAB_URL: "http://" + host + ":" + livePort, BATON_COLLAB_SECRET: secret,
+          });
+          await startServer();
+          await startCollab();
+        } else if (command === "disable-live") {
+          await stopProcessGroup(collab?.child.pid);
+          collab = undefined;
+          await stopServer();
+          delete serverEnv.BATON_COLLAB_URL;
+          delete serverEnv.BATON_COLLAB_SECRET;
+          await startServer();
+        } else if (command === "kill-live" && collab?.child.pid) {
+          const child = collab.child;
+          await new Promise<void>((resolve, reject) => {
+            child.once("exit", () => resolve());
+            if (!child.kill("SIGKILL")) reject(new Error("Collaboration process already exited"));
+          });
+          collab = undefined;
+        } else if (command === "start-live" && !collab) await startCollab();
+        else if (command === "stop") await stopServer();
         else if (command === "start") {
           if (!server) await startServer();
-        } else if (command.startsWith("member ") || command.startsWith("expire-runtime ")) {
+        } else if (command.startsWith("member ") || command.startsWith("expire-runtime ") || command.startsWith("reset-epoch ") || command.startsWith("oversize ")) {
           const args = command.split(" ");
           if (args.length !== 3) throw new Error("Expected a workspace ID and a row ID");
           run("fixture", go, ["run", "../e2e/support/reset-db.go", ...args], serverDir, {
@@ -186,7 +223,8 @@ export default async function setup() {
           });
         } else throw new Error("Invalid server lifecycle command");
         socket.end("ok");
-      } catch {
+      } catch (err) {
+        console.error("End-to-end fixture command failed", command.split(" ")[0], err);
         socket.end("failed");
       }
     });
@@ -196,7 +234,7 @@ export default async function setup() {
       if (control.listening) {
         await new Promise<void>(resolve => control.close(() => resolve()));
       }
-      await Promise.all([stopServer(), stopProcessGroup(site?.child.pid)]);
+      await Promise.all([stopServer(), stopProcessGroup(site?.child.pid), stopProcessGroup(collab?.child.pid)]);
     } finally {
       rmSync(runtime, { recursive: true, force: true });
     }
