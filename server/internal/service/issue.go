@@ -38,12 +38,12 @@ func (ErrStaleRevision) Error() string { return "issue revision is stale" }
 
 type Issue struct {
 	db.Issue
-	Identifier            string
-	SubIssueCount         int64
-	SubIssueDoneCount     int64
-	WaitingCount          int64
-	HasCancelledBlocker   bool
-	Attachments           []db.Attachment
+	Identifier          string
+	SubIssueCount       int64
+	SubIssueDoneCount   int64
+	WaitingCount        int64
+	HasCancelledBlocker bool
+	Attachments         []db.Attachment
 	// Labels is never nil once an issue has been read for a response.
 	Labels                []LabelSummary
 	DuplicateOfID         *uuid.UUID
@@ -291,6 +291,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			if in.ProjectID == nil {
 				row.ProjectID = parent.ProjectID
 			}
+		}
+		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.TriggerUserID != uuid.Nil {
+			owner := pgconv.UUID(run.TriggerUserID)
+			in.OwnerID = &owner
 		}
 		if err := applyIssueOwner(ctx, q, &row, in.OwnerID); err != nil {
 			return err
@@ -552,8 +556,14 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
 		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey {
-			if _, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil); err != nil {
+			fallback, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
+			if err != nil {
 				return err
+			}
+			if fallback != nil {
+				setIssueAssignee(&row, fallback)
+				in.SetAssignee = true
+				reviewReviewerID = &fallback.ID
 			}
 			if step.RequiresReview {
 				setIssueAssignee(&row, &Actor{Type: ActorMember, ID: *step.Handler.ID})

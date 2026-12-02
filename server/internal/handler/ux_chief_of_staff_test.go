@@ -15,7 +15,7 @@ import (
 
 func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
-	member, _ := f.member(t, f.ws, "cos-member@example.com", "member")
+	member, memberID := f.member(t, f.ws, "cos-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
 
@@ -155,6 +155,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 
 	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/issues", fmt.Sprintf(`{"title":"MemberCos Issue","project_id":%q}`, memberProjID))
 	memberIssue := projectFields(t, r, b, 201)
+	if got := fieldID(t, memberIssue["owner_id"]); got != memberID.String() {
+		t.Fatalf("chat-created issue owner = %s", got)
+	}
 	memberIssueID := fieldID(t, memberIssue["id"])
 
 	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/issues/"+memberIssueID+"/move", `{"status_key":"in_progress"}`)

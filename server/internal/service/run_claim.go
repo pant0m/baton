@@ -458,14 +458,27 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				Title: issue.Title, Description: issue.Description, StatusKey: issue.StatusKey, Priority: issue.Priority,
 				ProjectID: pgconv.PtrUUID(issue.ProjectID), ParentID: pgconv.PtrUUID(issue.ParentID),
 			}
+			steps, err := ApplicableIssueSteps(ctx, q, wsID, issue.ProjectID, issue.IssueTypeKey)
+			if err != nil {
+				return err
+			}
+			reviewer, err := deliveryReviewer(ctx, q, issue, steps)
+			if err != nil {
+				return err
+			}
+			if reviewer != nil {
+				out.Issue.DeliveryStatus = "in_review"
+			} else if gate, ok := findIssueStep(steps, "in_review"); ok && !gate.RequiresReview && gate.Handler.Type == "none" {
+				out.Issue.DeliveryStatus = "done"
+			}
+			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read delivery feedback: %w", err)
+			}
+			if round.State == "returned" {
+				out.Issue.ReviewFeedback = round.DecisionReason
+			}
 			if out.Issue.ProjectID != nil {
-				round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return fmt.Errorf("read delivery feedback: %w", err)
-				}
-				if round.State == "returned" {
-					out.Issue.ReviewFeedback = round.DecisionReason
-				}
 				out.Project, err = loadRunProject(ctx, q, wsID, *out.Issue.ProjectID)
 				if err != nil {
 					return err

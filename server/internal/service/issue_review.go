@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+var ErrDeliveryRequired = errors.New("请移到审核中（in_review）交付验收")
 var ErrReviewRequired = errors.New("this delivery requires a human review")
 var ErrReviewConflict = errors.New("this review round is no longer pending")
 var ErrReviewForbidden = errors.New("only the designated reviewer can sign this round")
@@ -443,6 +444,39 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	return reviewActivity(ctx, q, actor, round, "submitted", now)
 }
 
+func deliveryReviewer(ctx context.Context, q *db.Queries, issue db.Issue, steps []Step) (*Actor, error) {
+	gate, ok := findIssueStep(steps, "in_review")
+	if !ok || gate.RequiresReview || gate.Handler.Type != "none" || gate.EffectiveNextStatusKey == nil {
+		return nil, nil
+	}
+	if issue.ParentID.Valid {
+		parent, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: issue.WorkspaceID, ID: issue.ParentID.Bytes})
+		if err != nil {
+			return nil, err
+		}
+		if parent.AssigneeType.String == ActorAgent || parent.AssigneeType.String == ActorSquad {
+			return nil, nil
+		}
+	}
+	candidates := []uuid.UUID{}
+	if issue.OwnerID.Valid {
+		candidates = append(candidates, issue.OwnerID.Bytes)
+	}
+	if issue.CreatorType == ActorMember {
+		candidates = append(candidates, issue.CreatorID)
+	}
+	for _, id := range candidates {
+		exists, err := isIssueMember(ctx, q, issue.WorkspaceID, id)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return &Actor{Type: ActorMember, ID: id}, nil
+		}
+	}
+	return nil, nil
+}
+
 // Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
 func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, delivery ReviewDelivery, decision *ReviewDecision) (*Actor, error) {
 	workflowID, err := applicableIssueWorkflowID(ctx, q, after.WorkspaceID, after.ProjectID, after.IssueTypeKey)
@@ -470,8 +504,22 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 	if !projectChanged && !workflowChanged && target.StatusKey == before.StatusKey && decision == nil {
 		return nil, nil
 	}
-	if !projectChanged && !workflowChanged && !slices.ContainsFunc(steps, func(s Step) bool { return s.RequiresReview }) && decision == nil {
-		return nil, nil
+	var automatic *Actor
+	if _, run := RunPrincipalFrom(ctx); run && before.StatusKey != after.StatusKey && (target.Category == "done" || target.StatusKey == "in_review") {
+		automatic, err = deliveryReviewer(ctx, q, after, steps)
+		if err != nil {
+			return nil, err
+		}
+		if automatic != nil {
+			if target.Category == "done" {
+				return nil, ErrDeliveryRequired
+			}
+			target.RequiresReview = true
+			target.Handler = StepHandler{Type: ActorMember, ID: &automatic.ID}
+			if prior, ok := findIssueStep(steps, before.StatusKey); ok && prior.Position < target.Position && reviewReturnTarget(prior) {
+				target.BackStatusKey = &prior.StatusKey
+			}
+		}
 	}
 	rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
 	if err != nil {
@@ -529,6 +577,9 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		var latest *db.IssueReview
 		if len(rounds) > 0 {
 			latest = &rounds[0]
+		}
+		if automatic != nil {
+			fallback = automatic
 		}
 		return fallback, submitReview(ctx, q, actor, before, after, target, workflowID, delivery, latest, decision != nil && decision.State == "approved", s.now())
 	}

@@ -166,9 +166,12 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
 	prompt.WriteString("For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask / peer reply.\n")
 	prompt.WriteString("For multi-stage long tasks, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
+	if issue.DeliveryStatus != "" && (issue.DirectAssignee || bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest) {
+		fmt.Fprintf(&prompt, "After posting the delivery comment, move %s to `%s`.\n", issue.Identifier, issue.DeliveryStatus)
+	}
 	if issue.DirectAssignee && bundle.Squad == nil {
 		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, use baton_issue_status or \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
-		if issue.ParentID != nil && *issue.ParentID != uuid.Nil {
+		if issue.DeliveryStatus == "" && issue.ParentID != nil && *issue.ParentID != uuid.Nil {
 			fmt.Fprintf(&prompt, "Sub-issue completion: this is a sub-issue. Once you complete your part and post your report comment, move %s to `done` (unless your workflow step requires review first) so the parent issue automatically wakes up for synthesis.\n", issue.Identifier)
 		}
 	}

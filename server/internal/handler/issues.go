@@ -713,6 +713,7 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		return
 	}
 	h.writeServiceError(w, action, err,
+		forbiddenError(service.ErrDeliveryRequired),
 		conflictError(service.ErrReviewRequired, "review_required"),
 		conflictError(service.ErrReviewConflict, "review_conflict"),
 		forbiddenError(service.ErrReviewForbidden),

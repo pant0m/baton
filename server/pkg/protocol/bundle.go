@@ -281,6 +281,7 @@ type PeerExecutionContext struct {
 }
 
 type IssueSnapshot struct {
+	DeliveryStatus      string                `json:"delivery_status,omitempty"`
 	DirectAssignee      bool                  `json:"direct_assignee,omitempty"`
 	AcceptanceCriteria  string                `json:"acceptance_criteria,omitempty"`
 	ReviewFeedback      string                `json:"review_feedback,omitempty"`

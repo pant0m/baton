@@ -96,18 +96,6 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
-		if run && !principal.IsChiefOfStaff && in.StatusKey != row.StatusKey && (statusErr == nil || errors.Is(statusErr, ErrStatusNotInWorkflow)) {
-			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
-			if err != nil {
-				return fmt.Errorf("read move target status category: %w", err)
-			}
-			// Top-level issues require human or Chief-of-Staff sign-off before entering "done".
-			// Sub-issues may be marked "done" by their assigned agent upon completion (subject to workflow review gates)
-			// so parent orchestration can wake up automatically via children_completed.
-			if category == "done" && !row.ParentID.Valid {
-				return ErrRunForbidden
-			}
-		}
 		if statusErr != nil {
 			return statusErr
 		}
@@ -174,6 +162,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 				if fallback != nil {
 					setIssueAssignee(&row, fallback)
+					if run && fallback.Type == ActorMember {
+						reviewReviewerID = &fallback.ID
+					}
 				}
 				if step.RequiresReview && step.Handler.ID != nil {
 					rid := *step.Handler.ID
