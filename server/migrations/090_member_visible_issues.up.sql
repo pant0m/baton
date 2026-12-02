@@ -20,3 +20,6 @@ AND (i.kind <> 'review_requested' OR EXISTS (
     WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.issue_id
         AND r.reviewer_id = i.user_id AND r.id::text = i.details->>'review_id'
 ));
+
+CREATE INDEX inbox_items_ws_user_issue_kind_idx
+    ON inbox_items (workspace_id, user_id, issue_id, kind) WHERE issue_id IS NOT NULL;

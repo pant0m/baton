@@ -1,6 +1,7 @@
 package migrations_test
 
 import (
+	"baton/server/internal/testutil"
 	"os"
 	"strings"
 	"testing"
@@ -20,5 +21,14 @@ func TestTaskDisclosureUsesMemberVisibleIssues(t *testing.T) {
 				t.Errorf("%s lacks the shared visibility predicate", name)
 			}
 		}
+	}
+}
+
+func TestDeliveryNoticeLookupIndex(t *testing.T) {
+	pool := testutil.NewDB(t)
+	var found bool
+	err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() AND tablename='inbox_items' AND indexdef LIKE '%(workspace_id, user_id, issue_id, kind)%')`).Scan(&found)
+	if err != nil || !found {
+		t.Fatalf("recipient/task/kind index exists=%t, err=%v", found, err)
 	}
 }
