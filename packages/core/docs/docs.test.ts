@@ -155,6 +155,8 @@ test("doc schemas, tree helpers, outline extraction, and anchor detachment work 
     { level: 3, text: "Sync Contract", slug: "sync-contract-2", line: 13 },
   ]);
 
+  const contributors=[{type:"member",id:"user-1"},{type:"member",id:"user-2"}];
+  expect(DocRevisionSchema.parse({...wireRevision, contributors})).toMatchObject({contributors});
   const rev = DocRevisionSchema.parse(wireRevision);
   expect(rev.docId).toBe("doc-root");
   expect(rev.summary).toBe("Initial version");
