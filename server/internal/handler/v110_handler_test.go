@@ -299,13 +299,24 @@ func TestV110MultiAgentChatPeerAsksAndCheckpointsHTTP(t *testing.T) {
 		_, _ = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+b.Run.ID.String()+"/finish", string(fin), f.ws.String())
 	}
 
-	// Claim issue2's continuation run and verify fresh session + continuation_hop == 1!
-	resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claim1Req), f.ws.String())
+	// Claim issue2's continuation run (draining any remaining issue1 peer_reply/continuation run first) and verify fresh session + continuation_hop == 1!
 	var contBundle protocol.RunExecutionBundle
-	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &contBundle) != nil {
-		t.Fatalf("claim continuation bundle = %d %s", resp.StatusCode, body)
+	for range 5 {
+		resp, body = f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claim1Req), f.ws.String())
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &contBundle) != nil || contBundle.Run.ID == uuid.Nil {
+			t.Fatalf("claim continuation bundle = %d %s", resp.StatusCode, body)
+		}
+		if contBundle.Issue.Identifier == issue2Ident {
+			break
+		}
+		st, _ := json.Marshal(protocol.StartRunRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
+		_, _ = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+contBundle.Run.ID.String()+"/start", string(st), f.ws.String())
+		fin, _ := json.Marshal(protocol.FinishRunRequest{
+			RuntimeID: rt1.ID, Generation: rt1.Generation, Outcome: "completed", FinalText: "Drained earlier issue1 run",
+		})
+		_, _ = f.bearer(t, f.pat, "POST", "/api/daemon/runs/"+contBundle.Run.ID.String()+"/finish", string(fin), f.ws.String())
 	}
-	if contBundle.Run.TriggerKind != "checkpoint_continue" || contBundle.Run.SessionID != "" || contBundle.Issue.ContinuationHop != 1 || contBundle.Issue.ContinuationSummary != "Hop 0 summary" {
+	if contBundle.Issue.Identifier != issue2Ident || contBundle.Run.TriggerKind != "checkpoint_continue" || contBundle.Run.SessionID != "" || contBundle.Issue.ContinuationHop != 1 || contBundle.Issue.ContinuationSummary != "Hop 0 summary" {
 		t.Fatalf("unexpected continuation bundle: run=%+v issue=%+v", contBundle.Run, contBundle.Issue)
 	}
 }
