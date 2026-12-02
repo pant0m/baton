@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { isTransactionOrigin } from "@hocuspocus/server";
 import * as Y from "yjs";
 import { splitBlocks } from "@baton/editor";
-import { markdown, patch, recover, blockIndices } from "./body";
+import { markdown, patch, recover, writerRanges } from "./body";
 import type { Actor, Ticket } from "./ticket";
 import { reject } from "./ticket";
 
@@ -22,12 +22,13 @@ export type Snapshot = {
   state_revision: number;
   epoch: string;
 };
-type Change = { actor: Actor };
+type Change = { actor: Actor; order: number };
 type Journal = {
   base: string;
   revision: number;
   state: string;
   writers: Record<number, Actor>;
+  order?: Record<number, number>;
   contributors: Actor[];
   ticket: Ticket;
 };
@@ -169,10 +170,12 @@ export class Live {
       Y.applyUpdate(doc, Buffer.from(log.state, "base64"));
 
       for (const actor of log.contributors)
-        this.contributors.set(actor.id, { actor });
+        this.contributors.set(actor.id, { actor, order: 0 });
       for (const [key, actor] of Object.entries(log.writers)) {
         const node = this.fragment.get(Number(key));
-        if (node) this.writers.set(node, { actor });
+        const order = log.order?.[Number(key)] ?? 0;
+        this.version = Math.max(this.version, order);
+        if (node) this.writers.set(node, { actor, order });
       }
       patch(doc, recover(base, snapshot.content, markdown(doc)));
       this.needsSnapshot = true;
@@ -197,10 +200,12 @@ export class Live {
       const oldBlocks = splitBlocks(draft);
       const newBlocks = splitBlocks(merged);
       for (const actor of log.contributors)
-        this.contributors.set(actor.id, { actor });
+        this.contributors.set(actor.id, { actor, order: 0 });
       for (const [key, actor] of Object.entries(log.writers)) {
         const index = newBlocks.indexOf(oldBlocks[Number(key)]!);
-        if (index >= 0) this.writers.set(this.fragment.get(index), { actor });
+        const order = log.order?.[Number(key)] ?? 0;
+        this.version = Math.max(this.version, order);
+        if (index >= 0) this.writers.set(this.fragment.get(index), { actor, order });
       }
       this.obsoletePaths.push(oldPath);
       this.needsSnapshot = true;
@@ -209,11 +214,10 @@ export class Live {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
       const t: Ticket = tr.origin.connection.context.ticket;
-      const change = { actor: { id: t.id, type: t.type } };
+      const change = { actor: { id: t.id, type: t.type }, order: ++this.version };
       this.ticket = t;
       this.contributors.delete(t.id);
       this.contributors.set(t.id, change);
-      this.version++;
       for (const event of events) {
         if (event.target === this.fragment) {
           for (const item of event.changes.added)
@@ -232,15 +236,16 @@ export class Live {
   }
   private image(): Journal {
     const writers: Record<number, Actor> = {};
+    const order: Record<number, number> = {};
     this.fragment.toArray().forEach((node, i) => {
       const change = this.writers.get(node);
-      if (change) writers[i] = change.actor;
+      if (change) { writers[i] = change.actor; order[i] = change.order; }
     });
     return {
       base: this.base,
       revision: this.revision,
       ticket: this.ticket,
-      writers,
+      writers, order,
       contributors: [...this.contributors.values()].map((c) => c.actor),
       state: Buffer.from(Y.encodeStateAsUpdate(this.doc)).toString("base64"),
     };
@@ -278,12 +283,10 @@ export class Live {
       const contributors = new Map(this.contributors),
         writers = new Map(this.writers);
       const image = this.image();
-      const indices = blockIndices(this.doc);
-      const storedWriters: Record<number, Actor> = {};
-      for (const [key, actor] of Object.entries(image.writers)) {
-        for (const index of indices[Number(key)] ?? [])
-          storedWriters[index] = actor;
-      }
+      const ranges = writerRanges(this.doc);
+      const storedWriters = Object.entries(image.writers).map(([key, actor]) => ({
+        ...ranges[Number(key)]!, actor, order: image.order?.[Number(key)] ?? 0,
+      }));
       const response = await internal(this.ticket, "save", {
         epoch: this.ticket.epoch,
         revision: this.revision,

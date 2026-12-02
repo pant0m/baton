@@ -36,13 +36,20 @@ func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (Coll
 	return snapshot, err
 }
 
+// WriterRange addresses half-open UTF-8 byte offsets in Content.
+type WriterRange struct {
+	Start int   `json:"start"`
+	End   int   `json:"end"`
+	Actor Actor `json:"actor"`
+	Order int   `json:"order"`
+}
 type LiveSave struct {
 	Epoch        uuid.UUID     `json:"epoch"`
 	Revision     int32         `json:"revision"`
 	Content      string        `json:"content"`
 	State        []byte        `json:"state"`
 	Contributors []Actor       `json:"contributors"`
-	Writers      map[int]Actor `json:"writers"`
+	Writers      []WriterRange `json:"writers"`
 }
 
 func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor, in LiveSave) (DocDetail, error) {

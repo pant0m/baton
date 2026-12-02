@@ -155,6 +155,33 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   afterAll(async () => {
     await stop("SIGTERM");
   });
+  test("table followed by a noninitial ordered list saves its live writer", async () => {
+    const id = await create("a\n| --- |\n2. item"), writer = await connect(id, other);
+    const list = writer.document.getXmlFragment("body").get(1) as Y.XmlElement;
+    const item = list.get(0) as Y.XmlElement;
+    const paragraph = item.get(0) as Y.XmlElement;
+    const value = paragraph.get(0) as Y.XmlText;
+    writer.document.transact(() => { value.delete(0, value.length); value.insert(0, "revised"); });
+    await eventually(() => writer.unsyncedChanges === 0);
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe(markdown(writer.document));
+    expect(d.block_authors.at(-1).id).toBe(process.env.LIVE_OTHER_ID);
+  });
+  test("inserted paragraph separator preserves both live writers", async () => {
+    const id = await create("first\n\nsecond"), a = await connect(id), b = await connect(id, other);
+    const first = a.document.getXmlFragment("body").get(0) as Y.XmlElement;
+    a.document.transact(() => {
+      first.setAttribute("source", "first\n");
+      text(a, 0).insert(0, "测");
+    });
+    await eventually(() => markdown(b.document).startsWith("测"));
+    text(b, 1).insert(0, "B");
+    await eventually(() => markdown(a.document).includes("Bsecond"));
+    const d = await apiCall("GET", "/api/docs/" + id);
+    expect(d.content).toBe("测first\n\nBsecond");
+    expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
+    expect(d.block_authors[1].id).toBe(process.env.LIVE_OTHER_ID);
+  });
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),

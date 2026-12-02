@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import * as Y from "yjs";
-import { patch, markdown, recover, blockIndices } from "./body";
+import { patch, markdown, recover, writerRanges } from "./body";
 test("structural patch preserves unchanged paragraphs", () => {
   const doc = new Y.Doc();
   patch(doc, "first\n\nmiddle\n\nlast");
@@ -19,7 +19,8 @@ test("empty editor paragraphs do not shift stored block writers", () => {
   const doc = new Y.Doc();
   patch(doc, "first\n\nsecond");
   doc.getXmlFragment("body").insert(1, [new Y.XmlElement("paragraph")]);
-  expect(blockIndices(doc)).toEqual([[0], [], [1]]);
+  const bytes = Buffer.from(markdown(doc));
+  expect(writerRanges(doc).map(({start, end}) => bytes.subarray(start, end).toString())).toEqual(["first", "", "second"]);
 });
 
 test("an interior block keeps its CRDT identity across two disjoint insertions", () => {

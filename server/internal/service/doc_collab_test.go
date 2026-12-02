@@ -20,7 +20,7 @@ func TestCollabSaveAtomicAndStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "changed", State: []byte{1}, Contributors: []service.Actor{actor}, Writers: map[int]service.Actor{0: actor}}
+	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "changed", State: []byte{1}, Contributors: []service.Actor{actor}, Writers: []service.WriterRange{{Start: 0, End: 7, Actor: actor}}}
 	saved, err := docs.SaveLive(ctx, f.ws, d.ID, actor, in)
 	if err != nil || saved.Revision != 2 {
 		t.Fatalf("save: %v %v", saved, err)
@@ -48,7 +48,7 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "move\n\nnew", State: []byte{1}, Contributors: []service.Actor{writer}, Writers: map[int]service.Actor{0: writer, 1: writer}}
+	in := service.LiveSave{Epoch: s.Epoch, Revision: 1, Content: "move\n\nnew", State: []byte{1}, Contributors: []service.Actor{writer}, Writers: []service.WriterRange{{Start: 0, End: 9, Actor: writer}}}
 	d, err = docs.SaveLive(ctx, f.ws, d.ID, owner, in)
 	if err != nil || d.BlockAuthors[0].Actor != owner || d.BlockAuthors[1].Actor != writer {
 		t.Fatalf("moved and changed block authors: %v, %v", d.BlockAuthors, err)
