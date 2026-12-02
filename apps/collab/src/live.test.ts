@@ -1,0 +1,67 @@
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import * as Y from "yjs";
+import type { Ticket } from "./ticket";
+
+test("a refused save retains the entire checkpoint and both writers for retry", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-live-"));
+  const doc = new Y.Doc();
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    const { Live } = await import("./live");
+    const ticket: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      type: "member",
+      id: crypto.randomUUID(),
+      name: "A",
+      avatar: "",
+      exp: 100,
+    };
+    const other = { ...ticket, id: crypto.randomUUID(), name: "B" };
+    const live = new Live(doc, ticket, {
+      revision: 1,
+      epoch: ticket.epoch,
+      content: "one\n\ntwo",
+      state: null,
+      state_revision: 0,
+    });
+    for (const [index, author] of [ticket, other].entries()) {
+      const block = doc.getXmlFragment("body").get(index) as Y.XmlElement;
+      doc.transact(
+        () => (block.get(0) as Y.XmlText).insert(0, author.name + " "),
+        {
+          source: "connection",
+          connection: { context: { ticket: author } },
+        },
+      );
+    }
+    const [file] = readdirSync(directory);
+    const checkpoint = () => readFileSync(join(directory, file!), "utf8");
+    const before = checkpoint();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ revision: 2 }));
+    vi.stubGlobal("fetch", fetch);
+    await expect(live.flush()).rejects.toThrow("rejected");
+    expect(checkpoint()).toBe(before);
+    await live.flush();
+    expect(fetch.mock.calls[1]?.[1]?.body).toBe(fetch.mock.calls[0]?.[1]?.body);
+    const save = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
+    expect(save.content).toBe("A one\n\nB two");
+    expect(save.contributors).toEqual(
+      [ticket, other].map(({ id, type }) => ({ id, type })),
+    );
+    expect(readdirSync(directory)).toEqual([]);
+  } finally {
+    doc.destroy();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

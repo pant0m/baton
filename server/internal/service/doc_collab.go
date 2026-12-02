@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -75,6 +76,18 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 	return s.Update(ctx, ws, id, actor, UpdateDocInput{ExpectedRevision: in.Revision, Content: &in.Content, live: &in})
 }
 func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) error {
+	for _, writer := range in.Contributors {
+		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: d.WorkspaceID, UserID: writer.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := visibleDocProject(WithViewer(ctx, writer.ID, member.Role), q, d.WorkspaceID, pgconv.UUIDPtr(d.ProjectID)); err != nil {
+			return err
+		}
+	}
 	count, err := q.SaveDocCollab(ctx, db.SaveDocCollabParams{WorkspaceID: d.WorkspaceID, DocID: d.ID, Revision: d.Revision, Epoch: in.Epoch, State: in.State})
 	if err != nil {
 		return err

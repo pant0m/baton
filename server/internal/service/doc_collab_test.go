@@ -39,7 +39,7 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
-	writer := service.Actor{Type: service.ActorMember, ID: uuid.New()}
+	writer := service.Actor{Type: service.ActorMember, ID: addPhase3Member(t, f, "second-writer@example.test", service.RoleMember)}
 	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Attribution", Content: "keep\n\nmove"})
 	if err != nil {
 		t.Fatal(err)
@@ -87,5 +87,34 @@ func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
 	head, e = docs.CollabHead(ctx, f.ws, d.ID)
 	if e != nil || head.Epoch != s.Epoch {
 		t.Fatalf("initialized epoch %v %v", head, e)
+	}
+}
+
+func TestSaveLiveChecksEveryContributor(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Private", Content: "base", ProjectID: &project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outsider := service.Actor{Type: service.ActorMember, ID: addPhase3Member(t, f, "outside@example.test", service.RoleMember)}
+	for _, content := range []string{"changed", "base"} {
+		_, err = docs.SaveLive(ctx, f.ws, d.ID, f.actor, service.LiveSave{Epoch: s.Epoch, Revision: 1, State: []byte{1}, Content: content, Contributors: []service.Actor{outsider, f.actor}})
+		if !errors.Is(err, service.ErrDocNotFound) {
+			t.Fatalf("save with invisible contributor: %v", err)
+		}
+	}
+	after, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil || after.Revision != 1 || after.Content != "base" || len(after.State) != 0 {
+		t.Fatalf("partial save: %+v, %v", after, err)
 	}
 }
