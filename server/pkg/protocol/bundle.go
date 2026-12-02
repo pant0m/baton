@@ -486,6 +486,10 @@ type RunDiffFile struct {
 }
 
 type UploadRunDiffRequest struct {
+	Cumulative     bool          `json:"cumulative,omitempty"`
+	MachineID      string        `json:"machine_id,omitempty"`
+	Directory      string        `json:"directory,omitempty"`
+	TargetBranch   string        `json:"target_branch,omitempty"`
 	RuntimeID      uuid.UUID     `json:"runtime_id"`
 	Generation     int64         `json:"generation"`
 	BaseSHA        string        `json:"base_sha,omitempty"`

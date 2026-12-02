@@ -674,3 +674,51 @@ func TestDaemonWorktreeRunUploadsDiffBeforeFinishAndToleratesErrors(t *testing.T
 		})
 	}
 }
+
+func TestCumulativeDeliveryDiffReadsOnlyCommittedTaskHistory(t *testing.T) {
+	repo, base, git := initDiffTestRepo(t)
+	ctx := t.Context()
+	if _, err := git.Combined(ctx, repo, "switch", "-c", "baton/task"); err != nil {
+		t.Fatal(err)
+	}
+	writeDiffRepoFile(t, repo, "one", "first\n")
+	gitCommitAllTest(t, git, repo, "first")
+	writeDiffRepoFile(t, repo, "two", "second\n")
+	tip := gitCommitAllTest(t, git, repo, "second")
+	writeDiffRepoFile(t, repo, "one", "private staged\n")
+	if _, err := git.Combined(ctx, repo, "add", "one"); err != nil {
+		t.Fatal(err)
+	}
+	writeDiffRepoFile(t, repo, "two", "private unstaged\n")
+	snapshot := func() string {
+		refs, err := git.Output(ctx, repo, "show-ref", "--heads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, err := git.Output(ctx, repo, "symbolic-ref", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		index, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := os.ReadFile(filepath.Join(repo, "one"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(repo, "two"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return refs + head + string(index) + string(a) + string(b)
+	}
+	before := snapshot()
+	diff, err := captureDeliveryDiff(ctx, git, repo, "main", "baton/task", nil)
+	if err != nil || diff.BaseSHA != base || diff.HeadSHA != tip || len(diff.Files) != 2 || strings.Contains(diff.PatchText, "private") {
+		t.Fatalf("diff = %+v, %v", diff, err)
+	}
+	if before != snapshot() {
+		t.Fatal("capture changed the checkout, index or local refs")
+	}
+}

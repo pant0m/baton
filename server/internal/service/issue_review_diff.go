@@ -58,7 +58,12 @@ type CreateReviewLineCommentInput struct {
 func resolveReviewDiffSnapshot(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, round db.IssueReview) (*db.RunDiff, *uuid.UUID, error) {
 	if round.SourceRunID.Valid {
 		rid := uuid.UUID(round.SourceRunID.Bytes)
-		row, err := q.GetRunDiff(ctx, db.GetRunDiffParams{WorkspaceID: wsID, RunID: rid})
+		params := db.GetRunDiffParams{WorkspaceID: wsID, RunID: rid, Cumulative: round.Automatic}
+		row, err := q.GetRunDiff(ctx, params)
+		if errors.Is(err, pgx.ErrNoRows) && params.Cumulative {
+			params.Cumulative = false
+			row, err = q.GetRunDiff(ctx, params)
+		}
 		if err == nil {
 			return &row, &rid, nil
 		}

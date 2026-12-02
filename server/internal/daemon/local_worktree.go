@@ -54,6 +54,7 @@ func (o worktreeOwner) fingerprint() string {
 }
 
 type localBranchRecord struct {
+	targetBranch  string
 	parentStarted bool
 	state         string
 	checkpoint    string
@@ -61,6 +62,7 @@ type localBranchRecord struct {
 }
 
 type localBranchPlan struct {
+	targetBranch   string
 	parentStarted  bool
 	taskModel      bool
 	name           string
@@ -84,6 +86,7 @@ func (p localBranchPlan) altName(runID string) string {
 // localWorktreeSession manages a single isolated git worktree created for a
 // local_directory project resource configured with mode="worktree".
 type localWorktreeSession struct {
+	targetBranch      string
 	integration       bool
 	container         bool
 	sources           []taskSource
@@ -323,6 +326,9 @@ func prepareLocalWorktreeSession(
 	integration := taskModel && bundle.TaskRelationships != nil
 	parentStarted := plan.parentStarted
 	plan.parentStarted = integration && parentStarted
+	if plan.targetBranch == "" || plan.reset {
+		plan.targetBranch, _ = localGit(cfg).Output(ctx, gitRoot, "symbolic-ref", "--short", "--quiet", "HEAD")
+	}
 	var userState string
 	if plan.parentStarted {
 		// Phase 1 readers expect a snapshot with HEAD as its first parent.
@@ -352,8 +358,8 @@ func prepareLocalWorktreeSession(
 	}
 
 	wt := &localWorktreeSession{
-		taskModel:       plan.taskModel,
-		parentStarted:   parentStarted,
+		taskModel:     plan.taskModel,
+		parentStarted: parentStarted, targetBranch: plan.targetBranch,
 		cfg:             cfg,
 		locks:           locks,
 		gitRoot:         gitRoot,
@@ -820,6 +826,9 @@ func (w *localWorktreeSession) recordState(ctx context.Context, checkpoint strin
 	var msg strings.Builder
 	msg.WriteString("baton: local worktree branch state\n\n")
 	fmt.Fprintf(&msg, "%s: %s\n", ownerTrailerWorkspace, w.owner.WorkspaceID)
+	if w.targetBranch != "" {
+		fmt.Fprintf(&msg, "Baton-Target-Branch: %s\n", w.targetBranch)
+	}
 	if w.parentStarted {
 		msg.WriteString("Baton-Parent-Start: true\n")
 	}
@@ -1058,6 +1067,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 	if !owned {
 		return localBranchPlan{}, false
 	}
+	plan.targetBranch = record.targetBranch
 	plan.parentStarted = record.parentStarted
 	// If the user merged the branch into HEAD, reset cleanly from current HEAD.
 	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", "refs/heads/"+name, "HEAD"); err == nil {
@@ -1096,6 +1106,8 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 		}
 		v = strings.TrimSpace(v)
 		switch strings.TrimSpace(k) {
+		case "Baton-Target-Branch":
+			rec.targetBranch = v
 		case "Baton-Parent-Start":
 			rec.parentStarted = v == "true"
 		case ownerTrailerWorkspace:

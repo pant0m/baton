@@ -29,8 +29,8 @@ func (q *Queries) DeleteIssueRunDiffs(ctx context.Context, arg DeleteIssueRunDif
 }
 
 const getLatestIssueRunDiffAtOrBefore = `-- name: GetLatestIssueRunDiffAtOrBefore :one
-SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at FROM run_diffs
-WHERE workspace_id = $1 AND issue_id = $2 AND created_at <= $3
+SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at, cumulative, machine_id, directory, target_branch FROM run_diffs
+WHERE workspace_id = $1 AND issue_id = $2 AND NOT cumulative AND created_at <= $3
 ORDER BY created_at DESC, run_id DESC
 LIMIT 1
 `
@@ -58,22 +58,27 @@ func (q *Queries) GetLatestIssueRunDiffAtOrBefore(ctx context.Context, arg GetLa
 		&i.TotalAdditions,
 		&i.TotalDeletions,
 		&i.CreatedAt,
+		&i.Cumulative,
+		&i.MachineID,
+		&i.Directory,
+		&i.TargetBranch,
 	)
 	return i, err
 }
 
 const getRunDiff = `-- name: GetRunDiff :one
-SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at FROM run_diffs
-WHERE workspace_id = $1 AND run_id = $2
+SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at, cumulative, machine_id, directory, target_branch FROM run_diffs
+WHERE workspace_id = $1 AND run_id = $2 AND cumulative = $3
 `
 
 type GetRunDiffParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	RunID       uuid.UUID `json:"run_id"`
+	Cumulative  bool      `json:"cumulative"`
 }
 
 func (q *Queries) GetRunDiff(ctx context.Context, arg GetRunDiffParams) (RunDiff, error) {
-	row := q.db.QueryRow(ctx, getRunDiff, arg.WorkspaceID, arg.RunID)
+	row := q.db.QueryRow(ctx, getRunDiff, arg.WorkspaceID, arg.RunID, arg.Cumulative)
 	var i RunDiff
 	err := row.Scan(
 		&i.RunID,
@@ -89,21 +94,25 @@ func (q *Queries) GetRunDiff(ctx context.Context, arg GetRunDiffParams) (RunDiff
 		&i.TotalAdditions,
 		&i.TotalDeletions,
 		&i.CreatedAt,
+		&i.Cumulative,
+		&i.MachineID,
+		&i.Directory,
+		&i.TargetBranch,
 	)
 	return i, err
 }
 
 const upsertRunDiff = `-- name: UpsertRunDiff :one
 INSERT INTO run_diffs (
-    run_id, workspace_id, issue_id, base_sha, head_sha, branch_name,
+    cumulative, machine_id, directory, target_branch, run_id, workspace_id, issue_id, base_sha, head_sha, branch_name,
     files_json, patch_text, truncated, secret_redacted,
     total_additions, total_deletions, created_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10,
-    $11, $12, $13
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14,
+    $15, $16, $17
 )
-ON CONFLICT (run_id) DO UPDATE SET
+ON CONFLICT (run_id,cumulative) DO UPDATE SET
     base_sha = EXCLUDED.base_sha,
     head_sha = EXCLUDED.head_sha,
     branch_name = EXCLUDED.branch_name,
@@ -114,10 +123,14 @@ ON CONFLICT (run_id) DO UPDATE SET
     total_additions = EXCLUDED.total_additions,
     total_deletions = EXCLUDED.total_deletions
 WHERE run_diffs.workspace_id = EXCLUDED.workspace_id
-RETURNING run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at
+RETURNING run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at, cumulative, machine_id, directory, target_branch
 `
 
 type UpsertRunDiffParams struct {
+	Cumulative     bool        `json:"cumulative"`
+	MachineID      string      `json:"machine_id"`
+	Directory      string      `json:"directory"`
+	TargetBranch   string      `json:"target_branch"`
 	RunID          uuid.UUID   `json:"run_id"`
 	WorkspaceID    uuid.UUID   `json:"workspace_id"`
 	IssueID        pgtype.UUID `json:"issue_id"`
@@ -135,6 +148,10 @@ type UpsertRunDiffParams struct {
 
 func (q *Queries) UpsertRunDiff(ctx context.Context, arg UpsertRunDiffParams) (RunDiff, error) {
 	row := q.db.QueryRow(ctx, upsertRunDiff,
+		arg.Cumulative,
+		arg.MachineID,
+		arg.Directory,
+		arg.TargetBranch,
 		arg.RunID,
 		arg.WorkspaceID,
 		arg.IssueID,
@@ -164,6 +181,10 @@ func (q *Queries) UpsertRunDiff(ctx context.Context, arg UpsertRunDiffParams) (R
 		&i.TotalAdditions,
 		&i.TotalDeletions,
 		&i.CreatedAt,
+		&i.Cumulative,
+		&i.MachineID,
+		&i.Directory,
+		&i.TargetBranch,
 	)
 	return i, err
 }

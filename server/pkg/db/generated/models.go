@@ -906,6 +906,10 @@ type RunDiff struct {
 	TotalAdditions int32       `json:"total_additions"`
 	TotalDeletions int32       `json:"total_deletions"`
 	CreatedAt      time.Time   `json:"created_at"`
+	Cumulative     bool        `json:"cumulative"`
+	MachineID      string      `json:"machine_id"`
+	Directory      string      `json:"directory"`
+	TargetBranch   string      `json:"target_branch"`
 }
 
 type RunEvent struct {

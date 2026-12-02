@@ -229,6 +229,25 @@ func captureWorktreeRunDiffWithRedactor(ctx context.Context, runner gitRunner, r
 		return protocol.UploadRunDiffRequest{}, false, err
 	}
 
+	return collectDiff(ctx, runner, repoDir, baseSHA, headSHA, branchName, diffSpec, redact)
+}
+
+func captureDeliveryDiff(ctx context.Context, runner gitRunner, repoDir, target, branch string, redact func(string) string) (protocol.UploadRunDiffRequest, error) {
+	head, err := runner.Output(ctx, repoDir, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return protocol.UploadRunDiffRequest{}, err
+	}
+	base, err := runner.Output(ctx, repoDir, "merge-base", "refs/heads/"+target, head)
+	if err != nil {
+		return protocol.UploadRunDiffRequest{}, err
+	}
+	diff, _, err := collectDiff(ctx, runner, repoDir, base, head, branch, base+".."+head, redact)
+	diff.BaseSHA, diff.HeadSHA, diff.BranchName = base, head, branch
+	diff.Cumulative, diff.TargetBranch = true, target
+	return diff, err
+}
+
+func collectDiff(ctx context.Context, runner gitRunner, repoDir, baseSHA, headSHA, branchName, diffSpec string, redact func(string) string) (protocol.UploadRunDiffRequest, bool, error) {
 	nameStatusRaw, err := runner.Raw(ctx, repoDir, buildDiffArgs(diffSpec, "--name-status", "-z", "-M")...)
 	if err != nil {
 		return protocol.UploadRunDiffRequest{}, false, fmt.Errorf("git diff --name-status: %w", err)
@@ -348,6 +367,7 @@ func (d *daemon) captureAndUploadRunDiff(
 	defer cancel()
 
 	runner := localGit(WorkspaceConfig{AllowFileGitURLs: d.cfg.AllowFileGitURLs})
+	var delivery *protocol.UploadRunDiffRequest
 	var (
 		req     protocol.UploadRunDiffRequest
 		hasDiff bool
@@ -364,8 +384,29 @@ func (d *daemon) captureAndUploadRunDiff(
 				defer unlock()
 			}
 		}
+		if wt := work.localWorktree; wt != nil && work.resource != nil && bundle != nil && bundle.Issue.DeliveryStatus != "" && wt.taskModel {
+			target := work.resource.BaseBranch
+			if target == "" {
+				target = wt.targetBranch
+			}
+			if target != "" {
+				diff, err := captureDeliveryDiff(diffCtx, runner, repoDir, target, branch, redact)
+				if err != nil {
+					logWarn(fmt.Errorf("capture delivery diff: %w", err))
+				} else {
+					diff.MachineID = work.resource.MachineID
+					diff.Directory = work.resource.Path
+					delivery = &diff
+				}
+			}
+		}
 		req, hasDiff, capErr = captureWorktreeRunDiffWithRedactor(diffCtx, runner, repoDir, baseCommit, branch, redact)
 	}()
+	if delivery != nil {
+		delivery.RuntimeID = d.runtime.ID
+		delivery.Generation = d.runtime.Generation
+		logWarn(d.client.UploadRunDiff(diffCtx, runID, *delivery))
+	}
 	if capErr != nil {
 		logWarn(fmt.Errorf("capture run diff for %s failed: %w", runID, capErr))
 		return

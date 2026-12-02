@@ -1,14 +1,14 @@
 -- name: UpsertRunDiff :one
 INSERT INTO run_diffs (
-    run_id, workspace_id, issue_id, base_sha, head_sha, branch_name,
+    cumulative, machine_id, directory, target_branch, run_id, workspace_id, issue_id, base_sha, head_sha, branch_name,
     files_json, patch_text, truncated, secret_redacted,
     total_additions, total_deletions, created_at
 ) VALUES (
-    @run_id, @workspace_id, @issue_id, @base_sha, @head_sha, @branch_name,
+    @cumulative, @machine_id, @directory, @target_branch, @run_id, @workspace_id, @issue_id, @base_sha, @head_sha, @branch_name,
     @files_json, @patch_text, @truncated, @secret_redacted,
     @total_additions, @total_deletions, @created_at
 )
-ON CONFLICT (run_id) DO UPDATE SET
+ON CONFLICT (run_id,cumulative) DO UPDATE SET
     base_sha = EXCLUDED.base_sha,
     head_sha = EXCLUDED.head_sha,
     branch_name = EXCLUDED.branch_name,
@@ -23,11 +23,11 @@ RETURNING *;
 
 -- name: GetRunDiff :one
 SELECT * FROM run_diffs
-WHERE workspace_id = $1 AND run_id = $2;
+WHERE workspace_id = $1 AND run_id = $2 AND cumulative = @cumulative;
 
 -- name: GetLatestIssueRunDiffAtOrBefore :one
 SELECT * FROM run_diffs
-WHERE workspace_id = $1 AND issue_id = $2 AND created_at <= $3
+WHERE workspace_id = $1 AND issue_id = $2 AND NOT cumulative AND created_at <= $3
 ORDER BY created_at DESC, run_id DESC
 LIMIT 1;
 

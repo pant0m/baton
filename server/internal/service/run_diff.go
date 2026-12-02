@@ -32,6 +32,10 @@ var diffSecretPatterns = []*regexp.Regexp{
 }
 
 type RunDiffView struct {
+	Cumulative     bool                   `json:"cumulative,omitempty"`
+	MachineID      string                 `json:"machine_id,omitempty"`
+	Directory      string                 `json:"directory,omitempty"`
+	TargetBranch   string                 `json:"target_branch,omitempty"`
 	RunID          uuid.UUID              `json:"run_id"`
 	BaseSHA        string                 `json:"base_sha"`
 	HeadSHA        string                 `json:"head_sha"`
@@ -53,7 +57,7 @@ func decodeRunDiffView(row db.RunDiff) RunDiffView {
 			files = parsed
 		}
 	}
-	return RunDiffView{
+	return RunDiffView{Cumulative: row.Cumulative, MachineID: row.MachineID, Directory: row.Directory, TargetBranch: row.TargetBranch,
 		RunID:          row.RunID,
 		BaseSHA:        row.BaseSha,
 		HeadSHA:        row.HeadSha,
@@ -194,7 +198,7 @@ func (s *RunService) UploadDiff(ctx context.Context, wsID, ownerUserID, runID uu
 		if !activeRun(run.Status) && run.Status != "completed" {
 			return ErrRunNotActive
 		}
-		saved, err = q.UpsertRunDiff(ctx, db.UpsertRunDiffParams{
+		saved, err = q.UpsertRunDiff(ctx, db.UpsertRunDiffParams{Cumulative: req.Cumulative, MachineID: req.MachineID, Directory: req.Directory, TargetBranch: req.TargetBranch,
 			RunID:          run.ID,
 			WorkspaceID:    wsID,
 			IssueID:        run.IssueID,
