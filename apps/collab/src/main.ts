@@ -70,22 +70,18 @@ const engine = new Hocuspocus<Session>({
     slot.ticket = ticket;
     slots.add(slot);
     try {
-      await retryPending(ticket.workspace, ticket.doc, ticket.id);
-      const snapshot: Snapshot = await (await internal(ticket, "load")).json();
+      let snapshot: Snapshot = await (await internal(ticket, "load")).json();
       if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       if (Buffer.byteLength(snapshot.content) > 2 << 20)
         reject("document_limit", 4429);
-      for (const active of slots) {
-        if (
-          active.ticket?.doc === ticket.doc &&
-          active.ticket.workspace === ticket.workspace &&
-          active.ticket.epoch !== ticket.epoch
-        ) {
-          const key = active.ticket.doc + "/" + active.ticket.epoch;
-          const retired = lives.get(key)?.retire();
-          active.connection?.close({ code: 4409, reason: "stale_epoch" });
-          await retired;
+      for (const [key, active] of lives) {
+        if (key !== documentName && active.id === ticket.doc && active.workspace === ticket.workspace) {
+          await retireEpoch(key, active);
         }
+      }
+      if (await retryPending(ticket.workspace, ticket.doc, ticket.id)) {
+        snapshot = await (await internal(ticket, "load")).json();
+        if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       }
       const live = lives.get(documentName);
       if (live) {
@@ -176,6 +172,16 @@ const engine = new Hocuspocus<Session>({
   },
 });
 
+async function retireEpoch(name: string, live: Live) {
+  const retiring = live.retire();
+  const doc = engine.documents.get(name);
+  for (const connection of doc?.getConnections() ?? [])
+    connection.close({code: 4409, reason: "stale_epoch"});
+  await retiring;
+  if (lives.get(name) === live) lives.delete(name);
+  if (doc && engine.shouldUnloadDocument(doc)) await engine.unloadDocument(doc);
+}
+
 // A direct API commit can succeed while the reverse control path is down.
 let polling = false;
 const poll = setInterval(async () => {
@@ -190,10 +196,7 @@ const poll = setInterval(async () => {
           await engine.unloadDocument(doc);
       } catch (error) {
         if (error instanceof Error && error.message === "stale_epoch") {
-          for (const connection of engine.documents
-            .get(name)
-            ?.getConnections() ?? [])
-            connection.close({ code: 4409, reason: "stale_epoch" });
+          await retireEpoch(name, live);
         }
       }
     }
@@ -252,10 +255,9 @@ const server = createServer(async (req, res) => {
       const operation = url.pathname.startsWith("/internal/apply/")
         ? url.pathname.slice("/internal/apply/".length)
         : null;
-      let handled = false;
-      for (const [name, live] of lives)
-        if (live.workspace === workspace && live.id === id) {
-          handled = true;
+      const name = id + "/" + url.searchParams.get("epoch");
+      const live = lives.get(name);
+      if (live && live.workspace === workspace) {
           const viewer = url.searchParams.get("viewer");
 
           const agent = url.searchParams.get("agent");
@@ -274,7 +276,7 @@ const server = createServer(async (req, res) => {
             await live.flush(true);
           }
         }
-      if (!handled && workspace && id) {
+      else if (workspace && id) {
         await retryPending(workspace, id, url.searchParams.get("viewer"));
         if (operation) await commitWrite(operation);
       }

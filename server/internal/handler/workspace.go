@@ -155,7 +155,7 @@ func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 		h.writeMemberChangeError(w, err)
 		return
 	}
-	if e := h.collabControl(r.Context(), "recheck", ws.ID, id, service.Actor{}); e != nil {
+	if e := h.collabControl(r.Context(), "recheck", ws.ID, id, uuid.Nil, service.Actor{}); e != nil {
 		h.deps.Logger.Warn("recheck live membership", "error", e)
 	}
 	w.WriteHeader(http.StatusNoContent)

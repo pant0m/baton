@@ -195,6 +195,28 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(markdown(writer.document).startsWith("paste")).toBe(true);
     expect((await apiCall("GET", "/api/docs/" + id)).content === original).toBe(true);
   });
+  test("retired dirty epoch yields control to the current epoch", async () => {
+    const id = await create(), old = await connect(id);
+    text(old, 0).insert(0, "pending ");
+    await eventually(() => old.unsyncedChanges === 0);
+    expect(
+      (
+        await fetch(process.env.LIVE_RESET + "?id=" + id, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(204);
+    // No fresh slot exists when the old epoch tries to save.
+    let reason = "";
+    old.on("close", ({event}: onCloseParameters) => { reason = event.reason; });
+    for (let n = 0; n < 350 && !reason; n++) await delay(100);
+    expect(reason).toBe("stale_epoch");
+    drop(old);
+    const fresh = await connect(id, other);
+    await apiCall("POST", "/api/docs/" + id + "/edit", {old:"last", new:"direct"});
+    await eventually(() => markdown(fresh.document).endsWith("direct"));
+    expect(markdown(fresh.document)).toBe("pending first\n\nsecond\n\ndirect");
+  }, 45000);
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),

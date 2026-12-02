@@ -151,7 +151,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 
 // Only the control calls may be repeated. The document mutation executes once
 // in Go even when the sidecar times out after processing a request.
-func (h *Handler) collabControl(ctx context.Context, action string, ws, id uuid.UUID, actor service.Actor) error {
+func (h *Handler) collabControl(ctx context.Context, action string, ws, id, epoch uuid.UUID, actor service.Actor) error {
 	if !h.deps.Config.CollabEnabled() {
 		return nil
 	}
@@ -161,6 +161,9 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id uuid.
 	}
 	u.Path = "/internal/" + action
 	query := url.Values{"workspace": {ws.String()}, "id": {id.String()}}
+	if epoch != uuid.Nil {
+		query.Set("epoch", epoch.String())
+	}
 	if viewer, ok := service.ViewerFromContext(ctx); ok {
 		query.Set("viewer", viewer.UserID.String())
 	} else if run, ok := service.RunPrincipalFrom(ctx); ok {
@@ -203,11 +206,12 @@ func (h *Handler) flushVisible(w http.ResponseWriter, r *http.Request, ws, id uu
 	if !h.deps.Config.CollabEnabled() {
 		return true
 	}
-	if _, err := h.docs.CollabHead(r.Context(), ws, id); err != nil {
+	head, err := h.docs.CollabHead(r.Context(), ws, id)
+	if err != nil {
 		h.writeDocError(w, "read collaborative document", err)
 		return false
 	}
-	if err := h.collabControl(r.Context(), "flush", ws, id, actor); err != nil {
+	if err := h.collabControl(r.Context(), "flush", ws, id, head.Epoch, actor); err != nil {
 		h.writeDocError(w, "flush collaborative document", err)
 		return false
 	}
@@ -220,18 +224,19 @@ func (h *Handler) liveWrite(ctx context.Context, ws, id uuid.UUID, actor service
 	if !h.deps.Config.CollabEnabled() {
 		return write()
 	}
-	if _, err := h.docs.CollabHead(ctx, ws, id); err != nil {
+	head, err := h.docs.CollabHead(ctx, ws, id)
+	if err != nil {
 		return service.DocDetail{}, err
 	}
-	return h.dispatchLiveWrite(ctx, ws, id, actor, write)
+	return h.dispatchLiveWrite(ctx, ws, id, head.Epoch, actor, write)
 }
 
-func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id, epoch uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
 	key := uuid.New()
 	once := docWrite(sync.OnceValues(write))
 	h.liveWrites.Store(key, once)
 	defer h.liveWrites.Delete(key)
-	if err := h.collabControl(ctx, "apply/"+key.String(), ws, id, actor); err != nil {
+	if err := h.collabControl(ctx, "apply/"+key.String(), ws, id, epoch, actor); err != nil {
 		return service.DocDetail{}, err
 	}
 	// If the service committed and its response was lost, this returns the

@@ -101,6 +101,7 @@ func (q *Queries) InitDocCollab(ctx context.Context, arg InitDocCollabParams) er
 const saveDocCollab = `-- name: SaveDocCollab :execrows
 UPDATE doc_collab_states SET state = $1, revision = $2
 WHERE workspace_id = $3 AND doc_id = $4 AND epoch = $5
+  AND (state IS NOT NULL OR doc_collab_states.revision = 0)
 `
 
 type SaveDocCollabParams struct {

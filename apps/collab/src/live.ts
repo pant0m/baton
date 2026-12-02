@@ -58,7 +58,7 @@ export async function retryPending(
 ) {
   const key = workspace + "/" + id;
   const entry = pending.get(key);
-  if (!entry) return;
+  if (!entry) return false;
   if (!entry.attempt) {
     entry.attempt = (async () => {
       const t = { ...entry.ticket, id: viewer ?? entry.ticket.id };
@@ -75,6 +75,7 @@ export async function retryPending(
     });
   }
   await entry.attempt;
+  return true;
 }
 
 // A subsequent authenticated read can retry if Go starts after the sidecar.
@@ -140,6 +141,7 @@ export class Live {
   async retire() {
     this.retired = true;
     await this.sequence;
+    if (existsSync(this.path)) pending.set(this.workspace + "/" + this.id, {ticket: this.ticket});
   }
   private revision: number;
   private base: string;
