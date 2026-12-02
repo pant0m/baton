@@ -764,7 +764,7 @@ test("Phase 5 UI Walkthrough (Modules 17-18): Operations Dashboard (Throughput +
         max_concurrency: 1,
       });
       await page.reload();
-      const failIssue = await createIssue(page, "[e2e:retry] 模拟上游配额耗尽告警归因", {
+      const failIssue = await createIssue(page, "[e2e:quota] 模拟上游配额耗尽告警归因", {
         status: "in_progress",
         assignee: `agent:${failAgent.id}`,
       });
@@ -917,17 +917,17 @@ test("Phase 5 UI Walkthrough (Modules 17-18): Operations Dashboard (Throughput +
 test("document page save merges independent blocks from its opening revision", async ({ page }) => {
   const owner = await workspace(page);
   const doc = await apiWrite<{ id: string }>(page, "POST", owner.id, "/api/docs", {
-    title: "Shared draft", content: "First block\n\nSecond block",
+    title: "Shared draft", content: "First block\n\nAnchor block\n\nSecond block",
   });
   await page.goto(`/${owner.slug}/docs/${doc.id}`);
   const first = page.getByLabel(t("docContentLabel")).getByText("First block");
   await first.click();
   await page.keyboard.press("End");
   await page.keyboard.insertText(" Member edit");
-  await apiWrite(page, "PATCH", owner.id, "/api/docs/" + doc.id, {expected_revision: 1, content: "First block\n\nConcurrent edit"});
+  await apiWrite(page, "PATCH", owner.id, "/api/docs/" + doc.id, {expected_revision: 1, content: "First block\n\nAnchor block\n\nConcurrent edit"});
   await expect(page.getByText("First block Member edit", {exact: true})).toBeVisible();
   await expect(page.getByText("Concurrent edit", {exact: true})).toBeVisible();
   const merged = await apiGet<{revision: number; content: string}>(page, owner.id, "/api/docs/" + doc.id);
   expect(merged.revision).toBe(3);
-  expect(merged.content).toBe("First block Member edit\n\nConcurrent edit");
+  expect(merged.content).toBe("First block Member edit\n\nAnchor block\n\nConcurrent edit");
 });

@@ -707,9 +707,13 @@ test("private document references keep titles out of updates and reconnect snaps
     const { dirname, join } = await import("node:path");
     const dir = join(dirname(process.env.BATON_E2E_CONTROL!), "collab");
     const filename = readdirSync(dir).find(f => f.startsWith(d.ws.id + "_" + d.id + "_"))!;
-    const checkpoint = JSON.parse(readFileSync(join(dir, filename), "utf8"));
-    expect(Buffer.from(checkpoint.state, "base64").includes(id)).toBe(true);
-    expect.soft(Buffer.from(checkpoint.state, "base64").includes(title), "checkpoint").toBe(false);
+    const journal = readFileSync(join(dir, filename), "utf8")
+      .trim()
+      .split("\n")
+      .map(line => JSON.parse(line) as { state?: string; update?: string });
+    const persisted = journal.map(entry => Buffer.from((entry.state ?? entry.update)!, "base64"));
+    expect(persisted.some(buf => buf.includes(id))).toBe(true);
+    expect.soft(persisted.some(buf => buf.includes(title)), "checkpoint").toBe(false);
     expect.soft(frames.some(f => f.includes(title)), "shared frames").toBe(false);
     frames.length = 0;
     await peer.reload();

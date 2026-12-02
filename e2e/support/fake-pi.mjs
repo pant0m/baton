@@ -159,7 +159,7 @@ async function run(prompt) {
     return;
   }
 
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|workflow|busy|squad|worktree|usage|receipt)\]/u.exec(prompt) ?? [];
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|quota|workflow|busy|squad|worktree|usage|receipt)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
@@ -175,7 +175,12 @@ async function run(prompt) {
   } else if (scenario === "retry") {
     await checkpoint("finish");
     delta("Calling the fake provider");
-    finish("Provider temporarily unavailable", "rate limit 429");
+    finish("Provider temporarily unavailable", "upstream stream interrupted");
+    process.exitCode = 1;
+  } else if (scenario === "quota") {
+    await checkpoint("finish");
+    delta("Calling the fake provider");
+    finish("Provider quota exhausted", "billing quota exhausted");
     process.exitCode = 1;
   } else if (scenario === "workflow") {
     const step = /## Workflow Step\nStatus: ([\w-]+)/u.exec(prompt)?.[1];
