@@ -350,21 +350,22 @@ type DocReader struct {
 }
 
 type DocRevision struct {
-	ID             uuid.UUID          `json:"id"`
-	WorkspaceID    uuid.UUID          `json:"workspace_id"`
-	DocID          uuid.UUID          `json:"doc_id"`
-	Revision       int32              `json:"revision"`
-	Title          string             `json:"title"`
-	Content        string             `json:"content"`
-	Summary        string             `json:"summary"`
-	AuthorType     string             `json:"author_type"`
-	AuthorID       uuid.UUID          `json:"author_id"`
-	CreatedAt      time.Time          `json:"created_at"`
-	BlockAuthors   []byte             `json:"block_authors"`
-	RunID          pgtype.UUID        `json:"run_id"`
-	Source         []byte             `json:"source"`
-	GroupRevision  int32              `json:"group_revision"`
-	GroupStartedAt pgtype.Timestamptz `json:"group_started_at"`
+	ID                uuid.UUID          `json:"id"`
+	WorkspaceID       uuid.UUID          `json:"workspace_id"`
+	DocID             uuid.UUID          `json:"doc_id"`
+	Revision          int32              `json:"revision"`
+	Title             string             `json:"title"`
+	Content           string             `json:"content"`
+	Summary           string             `json:"summary"`
+	AuthorType        string             `json:"author_type"`
+	AuthorID          uuid.UUID          `json:"author_id"`
+	CreatedAt         time.Time          `json:"created_at"`
+	BlockAuthors      []byte             `json:"block_authors"`
+	RunID             pgtype.UUID        `json:"run_id"`
+	Source            []byte             `json:"source"`
+	GroupRevision     int32              `json:"group_revision"`
+	GroupStartedAt    pgtype.Timestamptz `json:"group_started_at"`
+	DeliverablePinned bool               `json:"deliverable_pinned"`
 }
 
 type ImInboundDedup struct {

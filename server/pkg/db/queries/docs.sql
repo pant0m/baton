@@ -170,7 +170,14 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM issue_deliverable_versions v
     WHERE v.workspace_id = @workspace_id AND v.doc_id = @doc_id::uuid
+    UNION ALL
+    SELECT 1 FROM doc_revisions r
+    WHERE r.workspace_id = @workspace_id AND r.doc_id = @doc_id::uuid AND r.deliverable_pinned
 );
+
+-- name: PinDocRevisionForDeliverable :exec
+UPDATE doc_revisions SET deliverable_pinned = true
+WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND revision = @revision AND NOT deliverable_pinned;
 
 -- name: SetDocRevisionMetadata :exec
 UPDATE doc_revisions SET block_authors = @block_authors, run_id = sqlc.narg(run_id),
@@ -183,7 +190,7 @@ SELECT DISTINCT workspace_id, doc_id FROM doc_revisions WHERE block_authors IS N
 -- name: PruneDocIntermediateRevisions :exec
 DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_revision > 0
  AND (sqlc.narg(doc_id)::uuid IS NULL OR r.doc_id = sqlc.narg(doc_id)::uuid)
- AND r.created_at < @cutoff AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
+ AND NOT r.deliverable_pinned AND r.created_at < @cutoff AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
     AND n.group_revision = r.group_revision AND n.revision > r.revision)
  AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = r.workspace_id

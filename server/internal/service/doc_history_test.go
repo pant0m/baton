@@ -260,3 +260,44 @@ func TestDocHistoryCrossDocumentDiscussionSourceVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	now := statusNow
+	clock := func() time.Time { return now }
+	docs := service.NewDocService(f.pool, f.q, nil, nil, clock)
+	files := service.NewIssueDeliverableService(f.pool, f.q, nil, clock)
+	issue := f.createRunIssue(t, "backlog")
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Specification", Content: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("pinned")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := files.Upsert(ctx, f.ws, issue.Identifier, f.actor, service.UpsertIssueDeliverableInput{Title: "Spec", DocID: &d.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 2, Content: new("later")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = files.Delete(ctx, f.ws, issue.Identifier, file.ID, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	_, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: 3, Content: new("published")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := docs.Revision(ctx, f.ws, d.ID, 2)
+	if err != nil || pinned.Content != "pinned" {
+		t.Fatalf("permanent pin lost: %q, %v", pinned.Content, err)
+	}
+	if err = docs.Delete(ctx, f.ws, d.ID, f.actor); !errors.Is(err, service.ErrDocInUse) {
+		t.Fatal("pinned history would be deleted", err)
+	}
+}

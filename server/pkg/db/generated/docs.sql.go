@@ -205,7 +205,7 @@ INSERT INTO doc_revisions (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
-RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at
+RETURNING id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned
 `
 
 type CreateDocRevisionParams struct {
@@ -249,6 +249,7 @@ func (q *Queries) CreateDocRevision(ctx context.Context, arg CreateDocRevisionPa
 		&i.Source,
 		&i.GroupRevision,
 		&i.GroupStartedAt,
+		&i.DeliverablePinned,
 	)
 	return i, err
 }
@@ -474,7 +475,7 @@ func (q *Queries) GetDocComment(ctx context.Context, arg GetDocCommentParams) (D
 }
 
 const getDocRevision = `-- name: GetDocRevision :one
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2 AND revision = $3
 `
 
@@ -503,6 +504,7 @@ func (q *Queries) GetDocRevision(ctx context.Context, arg GetDocRevisionParams) 
 		&i.Source,
 		&i.GroupRevision,
 		&i.GroupStartedAt,
+		&i.DeliverablePinned,
 	)
 	return i, err
 }
@@ -547,6 +549,9 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM issue_deliverable_versions v
     WHERE v.workspace_id = $1 AND v.doc_id = $2::uuid
+    UNION ALL
+    SELECT 1 FROM doc_revisions r
+    WHERE r.workspace_id = $1 AND r.doc_id = $2::uuid AND r.deliverable_pinned
 )
 `
 
@@ -634,7 +639,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 }
 
 const listDocHistoryGroups = `-- name: ListDocHistoryGroups :many
-SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at FROM doc_revisions r
+SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at, r.deliverable_pinned FROM doc_revisions r
 WHERE r.workspace_id = $1 AND r.doc_id = $2
   AND (r.group_revision=0 OR NOT EXISTS (
     SELECT 1 FROM doc_revisions newer WHERE newer.workspace_id=r.workspace_id AND newer.doc_id=r.doc_id
@@ -672,6 +677,7 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 			&i.Source,
 			&i.GroupRevision,
 			&i.GroupStartedAt,
+			&i.DeliverablePinned,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +690,7 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 }
 
 const listDocRevisions = `-- name: ListDocRevisions :many
-SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at FROM doc_revisions
+SELECT id, workspace_id, doc_id, revision, title, content, summary, author_type, author_id, created_at, block_authors, run_id, source, group_revision, group_started_at, deliverable_pinned FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2
 ORDER BY revision DESC
 `
@@ -719,6 +725,7 @@ func (q *Queries) ListDocRevisions(ctx context.Context, arg ListDocRevisionsPara
 			&i.Source,
 			&i.GroupRevision,
 			&i.GroupStartedAt,
+			&i.DeliverablePinned,
 		); err != nil {
 			return nil, err
 		}
@@ -1035,10 +1042,26 @@ func (q *Queries) NotifyDocThread(ctx context.Context, arg NotifyDocThreadParams
 	return items, nil
 }
 
+const pinDocRevisionForDeliverable = `-- name: PinDocRevisionForDeliverable :exec
+UPDATE doc_revisions SET deliverable_pinned = true
+WHERE workspace_id = $1 AND doc_id = $2 AND revision = $3 AND NOT deliverable_pinned
+`
+
+type PinDocRevisionForDeliverableParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+	Revision    int32     `json:"revision"`
+}
+
+func (q *Queries) PinDocRevisionForDeliverable(ctx context.Context, arg PinDocRevisionForDeliverableParams) error {
+	_, err := q.db.Exec(ctx, pinDocRevisionForDeliverable, arg.WorkspaceID, arg.DocID, arg.Revision)
+	return err
+}
+
 const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
 DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.group_revision > 0
  AND ($2::uuid IS NULL OR r.doc_id = $2::uuid)
- AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
+ AND NOT r.deliverable_pinned AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id
     AND n.group_revision = r.group_revision AND n.revision > r.revision)
  AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = r.workspace_id

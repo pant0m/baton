@@ -374,6 +374,11 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID uuid.UUID
 		if err != nil {
 			return resolvedDeliverableSource{}, fmt.Errorf("load deliverable doc: %w", err)
 		}
+		if err := q.PinDocRevisionForDeliverable(ctx, db.PinDocRevisionForDeliverableParams{
+			WorkspaceID: wsID, DocID: doc.ID, Revision: doc.Revision,
+		}); err != nil {
+			return resolvedDeliverableSource{}, fmt.Errorf("pin deliverable document revision: %w", err)
+		}
 		docFile := sanitiseFilename(doc.Title)
 		if !strings.HasSuffix(strings.ToLower(docFile), ".md") {
 			docFile += ".md"
