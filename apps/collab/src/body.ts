@@ -155,3 +155,8 @@ export function writerRanges(doc: Y.Doc) {
     return { start, end: offset };
   });
 }
+
+export function validateBody(body: string) {
+  if (/[\uD800-\uDFFF]/u.test(body) || body.includes("\0")) return "rejected";
+  return Buffer.byteLength(body) > 2 << 20 ? "document_limit" : null;
+}

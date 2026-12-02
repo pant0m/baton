@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -102,7 +108,7 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
     const before = checkpoint();
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(
         Response.json(
           { error: { code: "validation", field: "body" } },
@@ -111,11 +117,14 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       )
       .mockResolvedValueOnce(Response.json({ revision: 2 }));
     vi.stubGlobal("fetch", fetch);
+    await expect(live.flush()).rejects.toThrow("503");
+    expect(checkpoint()).toBe(before);
     await expect(live.flush()).rejects.toThrow("rejected");
+    expect(notify).toHaveBeenCalledWith("rejected", 4403);
     expect(checkpoint()).toBe(before);
-    await expect(live.flush()).rejects.toThrow("invalid_reference");
-    expect(notify).toHaveBeenCalledWith("invalid_reference", 4400);
-    expect(checkpoint()).toBe(before);
+    await live.flush();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    live.reopen();
     await live.flush();
     expect(fetch.mock.calls[2]?.[1]?.headers).toMatchObject({
       "X-Member-ID": other.id,
@@ -127,6 +136,52 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       [ticket, other].map(({ id, type }) => ({ id, type })),
     );
     expect(readdirSync(directory)).toEqual([]);
+  } finally {
+    doc.destroy();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a direct-write reconciliation cannot publish Yjs IDs before its checkpoint", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-reconcile-"));
+  const doc = new Y.Doc();
+  const ticket: Ticket = {
+    workspace: "workspace",
+    doc: "doc",
+    epoch: "epoch",
+    type: "member",
+    id: "id",
+    name: "A",
+    avatar: "",
+    exp: Date.now() / 1000 + 300,
+    token: "token",
+  };
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.resetModules();
+    const { Live } = await import("./live");
+    const snap = {
+      epoch: "epoch",
+      content: "old",
+      revision: 1,
+      state_revision: 1,
+      state: null,
+    };
+    const live = new Live(doc, ticket, snap);
+    const head = { ...snap, revision: 2, content: "old\n\nnew" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(head))),
+    );
+    mkdirSync(join(directory, "workspace_doc_epoch.json.new"));
+    const updates = vi.fn();
+    doc.on("update", updates);
+    await expect(live.checkRemote()).rejects.toThrow();
+    expect(updates).not.toHaveBeenCalled();
+    expect(markdown(doc)).toBe("old");
   } finally {
     doc.destroy();
     vi.unstubAllGlobals();

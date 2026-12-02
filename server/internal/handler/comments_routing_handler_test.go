@@ -25,11 +25,14 @@ func TestCommentRoutingConflictsAndRunInputFallback(t *testing.T) {
 		{`{"body":"Bad choice","busy_actions":null}`, "busy_actions"},
 		{`{"body":"Bad choice","busy_actions":{"invalid":{"action":"steer"}}}`, "busy_actions"},
 		{fmt.Sprintf(`{"body":"Bad choice","busy_actions":{%q:{"action":"other"}}}`, agentID), "busy_actions"},
-		{fmt.Sprintf(`{"body":"[@Missing](mention://squad/%s)"}`, uuid.New()), "body"},
 	} {
 		resp, body := collaborationRequest(t, user, "POST", path, invalid.input)
 		assertStatusError(t, resp, body, 400, "validation", invalid.field)
 	}
+
+	ignored := collaborationFields(t, user, "POST", path, fmt.Sprintf(`{"body":"[@Missing](mention://squad/%s)"}`, uuid.New()), 201)
+	issueField(t, ignored, "triggered_runs", "[]")
+	issueField(t, ignored, "run_inputs", "[]")
 
 	choice := func(id string) string {
 		return fmt.Sprintf(`{"body":"Live input","client_op_id":"operation","busy_actions":{%q:{"action":"steer","target_run_id":%q}}}`, agentID, id)

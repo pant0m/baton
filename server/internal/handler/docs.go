@@ -62,6 +62,8 @@ func (h *Handler) docRoutes(actor chi.Router) {
 	actor.With(allowUnknownJSONFields).Post("/api/docs", h.createDoc)
 	actor.Get("/api/docs/{id}/reference", h.docReference)
 	actor.Post("/api/docs/{id}/collab-ticket", h.docTicket)
+	actor.Get("/api/docs/{id}/recovered-drafts", h.recoveredDraft)
+	actor.Get("/api/docs/{id}/recovered-drafts/{epoch}", h.recoveredDraft)
 	actor.Get("/api/docs/{id}", h.getDoc)
 	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
 	actor.Post("/api/docs/{id}/move", h.moveDoc)

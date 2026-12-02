@@ -33,7 +33,7 @@ test("drops raw HTML and only links allowed schemes", () => {
   hostile.forEach((_, i) => expect(screen.getByText(`hostile-${i}`).closest("a")).toBeNull());
 });
 
-test("renders parsed mentions using current names, clickable entity pills, and workflow badges", () => {
+test("renders parsed mentions using current names, clickable entity pills, and workflow badges", async () => {
   const { navigation } = setup(<Markdown
     slug="acme"
     members={[member]}
@@ -51,10 +51,10 @@ test("renders parsed mentions using current names, clickable entity pills, and w
       `[![Former image](https://other.test/a.png)](mention://member/ffffffff-ffff-4fff-afff-ffffffffffff)`,
       `\`[@Literal](mention://member/${id})\``,
     ].join(" ")}
-  />);
+  />, {api: { getWorkspaceId: () => "ws", getIssue: async () => ({ id } as never) } });
   expect(screen.getByText("@Current name").closest("a")).toBeNull();
   expect(screen.getByText("@Former").getAttribute("title")).toBe(t("workflowFormerMember"));
-  const related = screen.getByRole("link", { name: "Related" });
+  const related = await screen.findByRole("link", { name: "Related" });
   expect(related.getAttribute("href")).toBe(`/acme/issues/${id}`);
   fireEvent.click(related);
   expect(navigation.push).toHaveBeenCalledWith(`/acme/issues/${id}`);
@@ -104,20 +104,20 @@ test("mention labels with nested images or unescaped delimiters render as plain 
   expect(container.querySelectorAll("a, img, .bg-info-surface, .bg-canvas, .border-divider")).toHaveLength(0);
 });
 
-test.each(["issue", "member", "agent", "squad", "project", "workflow"] as const)("a leading BOM preserves a valid %s mention", kind => {
-  setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[@Label](mention://${kind}/${id})`} />);
+test.each(["issue", "member", "agent", "squad", "project", "workflow"] as const)("a leading BOM preserves a valid %s mention", async kind => {
+  setup(<Markdown slug="acme" members={[member]} source={`\uFEFF[@Label](mention://${kind}/${id})`} />, {api: { getWorkspaceId: () => "ws", getIssue: async () => ({ id } as never), getProject: async () => ({ id } as never), getWorkflow: async () => ({ id } as never) } });
   if (kind === "issue") {
-    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/issues/${id}`);
+    expect((await screen.findByRole("link", { name: "@Label" })).getAttribute("href")).toBe(`/acme/issues/${id}`);
   } else if (kind === "project") {
-    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/projects/${id}`);
+    expect((await screen.findByRole("link", { name: "@Label" })).getAttribute("href")).toBe(`/acme/projects/${id}`);
   } else if (kind === "agent") {
-    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/agents/${id}`);
+    expect((await screen.findByRole("link", { name: "@Label" })).getAttribute("href")).toBe(`/acme/agents/${id}`);
   } else if (kind === "squad") {
-    expect(screen.getByRole("link", { name: "@Label" }).getAttribute("href")).toBe(`/acme/squads/${id}`);
+    expect((await screen.findByRole("link", { name: "@Label" })).getAttribute("href")).toBe(`/acme/squads/${id}`);
   } else if (kind === "member") {
     expect(screen.getByText("@Current name").classList.contains("bg-info-surface")).toBe(true);
   } else {
-    const badge = screen.getByText("@Label");
+    const badge = await screen.findByText("@Label");
     expect(badge.classList.contains("bg-info-surface")).toBe(true);
     expect(badge.getAttribute("data-mention-kind")).toBe(kind);
   }
@@ -129,9 +129,9 @@ test("a leading BOM preserves literal footnote references and definitions", () =
   expect(screen.getByText("[^1]: Detail")).toBeTruthy();
 });
 
-test("escaped delimiters are allowed inside mention labels", () => {
-  setup(<Markdown slug="acme" members={[]} source={`[Closing \\] bracket and \\!\\[image](mention://issue/${id})`} />);
-  expect(screen.getByRole("link", { name: "Closing ] bracket and ![image" })).toBeTruthy();
+test("escaped delimiters are allowed inside mention labels", async () => {
+  setup(<Markdown slug="acme" members={[]} source={`[Closing \\] bracket and \\!\\[image](mention://issue/${id})`} />, {api: { getWorkspaceId: () => "ws", getIssue: async () => ({ id } as never) } });
+  expect(await screen.findByRole("link", { name: "Closing ] bracket and ![image" })).toBeTruthy();
 });
 
 test("only fetches exact attachment images and preserves GFM and code", () => {
@@ -245,4 +245,10 @@ test("renders fenced mermaid and html blocks via rich-media renderers while keep
   expect(iframe.getAttribute("srcdoc")).not.toContain("evil.test");
 
   expect(container.querySelector("pre code")?.textContent).toBe("export const version = 3;\n");
+});
+
+test.each(["issue", "project", "workflow"])("an unavailable %s reference hides the stored label",async kind => {
+  setup(<Markdown slug="acme" members={[]} source={"[Private title](mention://" + kind + "/" + id+")"}/>,{api: { getWorkspaceId: () => "ws"}});
+  expect(await screen.findByText(t("docRefHidden"))).toBeTruthy();
+  expect(screen.queryByText("Private title")).toBeNull();
 });

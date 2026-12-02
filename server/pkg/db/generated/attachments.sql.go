@@ -100,6 +100,20 @@ func (q *Queries) DeleteAttachmentsAndQueueFiles(ctx context.Context, arg Delete
 	return err
 }
 
+const deleteDocumentAttachmentGrants = `-- name: DeleteDocumentAttachmentGrants :exec
+DELETE FROM doc_attachment_grants WHERE workspace_id = $1 AND doc_id = $2
+`
+
+type DeleteDocumentAttachmentGrantsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) DeleteDocumentAttachmentGrants(ctx context.Context, arg DeleteDocumentAttachmentGrantsParams) error {
+	_, err := q.db.Exec(ctx, deleteDocumentAttachmentGrants, arg.WorkspaceID, arg.DocID)
+	return err
+}
+
 const detachAttachmentBindings = `-- name: DetachAttachmentBindings :exec
 UPDATE attachments SET issue_id=NULL, comment_id=NULL, bound_at=NULL
 WHERE workspace_id = $1 AND id=ANY($2::uuid[]) AND issue_id IS NOT NULL
@@ -186,9 +200,12 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 
 const getDownloadableAttachment = `-- name: GetDownloadableAttachment :one
 WITH document_refs AS (
-    SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
-    WHERE doc_attachment_ids(r.content) @> ARRAY[($2::uuid)::text]
-    UNION SELECT d.workspace_id, d.id FROM docs d WHERE doc_attachment_ids(d.content) @> ARRAY[($2::uuid)::text]
+    SELECT g.workspace_id,g.doc_id FROM doc_attachment_grants g WHERE g.attachment_id = $2
+      AND (EXISTS (SELECT FROM docs d WHERE d.workspace_id=g.workspace_id AND d.id=g.doc_id
+                   AND doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text])
+        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id=g.workspace_id AND r.doc_id=g.doc_id
+                   AND doc_attachment_ids(r.content) @> ARRAY[g.attachment_id::text]))
+
 )
 SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at, a.used_in_document FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1::uuid
@@ -247,6 +264,26 @@ func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownload
 		&i.UsedInDocument,
 	)
 	return i, err
+}
+
+const grantDocumentAttachments = `-- name: GrantDocumentAttachments :exec
+WITH granted AS (
+    INSERT INTO doc_attachment_grants (workspace_id,doc_id,attachment_id)
+    SELECT $1, $2, unnest($3::uuid[])
+    ON CONFLICT DO NOTHING RETURNING attachment_id
+)
+UPDATE attachments SET used_in_document=true WHERE attachments.workspace_id = $1 AND id IN (SELECT attachment_id FROM granted)
+`
+
+type GrantDocumentAttachmentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       uuid.UUID   `json:"doc_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) GrantDocumentAttachments(ctx context.Context, arg GrantDocumentAttachmentsParams) error {
+	_, err := q.db.Exec(ctx, grantDocumentAttachments, arg.WorkspaceID, arg.DocID, arg.Ids)
+	return err
 }
 
 const listAttachmentDeletionWorkspaces = `-- name: ListAttachmentDeletionWorkspaces :many

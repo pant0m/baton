@@ -143,7 +143,7 @@ func TestBodyLimits(t *testing.T) {
 	}
 }
 
-func TestMentionOfNonMemberIsRejected(t *testing.T) {
+func TestUnavailableMentionTextIsSaved(t *testing.T) {
 	f := newCommentFixture(t)
 	other, user := f.otherWorkspace(t)
 	otherIssue := f.createIssue(t, other)
@@ -169,10 +169,13 @@ func TestMentionOfNonMemberIsRejected(t *testing.T) {
 		{"squad", mention("squad", uuid.New())},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, createErr := f.comments.Create(t.Context(), f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: tc.body})
-			_, editErr := f.comments.Edit(t.Context(), f.ws, comment.ID, f.actor, "member", service.EditCommentInput{Body: tc.body, Revision: new(int32(1))})
-			for _, err := range []error{createErr, editErr} {
-				requireCommentValidation(t, err, "body")
+			created, err := f.comments.Create(t.Context(), f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: tc.body})
+			if err != nil || created.Body != tc.body {
+				t.Fatal(created.Body, err)
+			}
+			edited, err := f.comments.Edit(t.Context(), f.ws, created.ID, f.actor, "member", service.EditCommentInput{Body: "edit " + tc.body, Revision: &created.Revision})
+			if err != nil || edited.Body != "edit "+tc.body {
+				t.Fatal(edited.Body, err)
 			}
 		})
 	}
@@ -212,22 +215,12 @@ func TestEditKeepsStoredMentionsWhenTargetsDisappear(t *testing.T) {
 			return f.comments.Edit(t.Context(), f.ws, comment.ID, f.actor, "member",
 				service.EditCommentInput{Body: body, Revision: &revision})
 		}
-		_, err := edit("Fixed "+memberLink+fmt.Sprintf(" [Other](mention://member/%s)", uuid.New()), 1)
-		requireCommentValidation(t, err, "body")
-		if stored := f.get(t, comment.ID); stored.Body != comment.Body || stored.Revision != 1 {
-			t.Fatalf("rejected edit changed the comment: %+v", stored)
+		for i, text := range []string{"Fixed " + memberLink + fmt.Sprintf(" [Other](mention://member/%s)", uuid.New()), "Fixed " + memberLink, "No mentions", memberLink} {
+			row, err := edit(text, int32(i+1))
+			if err != nil || row.Body != text || row.Revision != int32(i+2) {
+				t.Fatalf("edit %d: %+v, %v", i, row, err)
+			}
 		}
-		edited, err := edit("Fixed "+memberLink, 1)
-		want := []service.Mention{{Type: "member", ID: member}}
-		if err != nil || !slices.Equal(edited.Mentions, want) || edited.Revision != 2 {
-			t.Fatalf("edit = %+v, %v", edited, err)
-		}
-		removed, err := edit("No mentions", 2)
-		if err != nil || len(removed.Mentions) != 0 || removed.Revision != 3 {
-			t.Fatalf("remove mention = %+v, %v", removed, err)
-		}
-		_, err = edit(memberLink, 3)
-		requireCommentValidation(t, err, "body")
 	})
 }
 

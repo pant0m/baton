@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -59,6 +60,72 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": exp, "epoch": epoch})
 }
 
+func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	epoch := chi.URLParam(r, "epoch")
+	if epoch != "" {
+		key, ok := readResourceID(w, r, "epoch")
+		if !ok {
+			return
+		}
+		epoch = key.String()
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if _, err := h.docs.CollabHead(r.Context(), ws.ID, id); err != nil {
+		h.writeDocError(w, "read draft", err)
+		return
+	}
+	if !h.deps.Config.CollabEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	req, err := h.collabRequest(r.Context(), "draft", url.Values{"workspace": {ws.ID.String()}, "id": {id.String()}, "epoch": {epoch}})
+	if err != nil {
+		h.internalError(w, "request draft", err)
+		return
+	}
+	client := http.Client{CheckRedirect: refuseCollabRedirect, Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, "recovery unavailable", 503)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		http.Error(w, "draft unavailable", resp.StatusCode)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
+	if err != nil || len(body) > 2<<20 {
+		http.Error(w, "recovery unavailable", 503)
+		return
+	}
+	// The private request may overlap a membership or visibility change.
+	user, ok := middleware.UserFrom(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	viewer, err := h.docs.CollabViewer(r.Context(), ws.ID, user.ID)
+	if err == nil {
+		_, err = h.docs.CollabHead(viewer, ws.ID, id)
+	}
+	if err != nil {
+		h.writeDocError(w, "authorize recovery", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if epoch == "" {
+		w.Header().Set("Content-Type", "application/json")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.Write(body)
+}
+
 func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 	if !websocket.IsWebSocketUpgrade(r) {
 		http.Error(w, "WebSocket required", 400)
@@ -87,7 +154,7 @@ func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 	socket := &liveSocket{client: client, target: target}
 	h.liveSockets.Store(id, socket)
 	defer h.liveSockets.Delete(id)
-	client.SetReadLimit(8 << 20)
+
 	done := make(chan struct{})
 	go func() { defer close(done); h.relayFrames(socket, client, target); target.Close() }()
 	h.relayFrames(socket, target, client)
@@ -101,8 +168,22 @@ type liveSocket struct {
 }
 
 func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
+	limit := int64(8 << 20)
+	if src == socket.target {
+		limit = 16 << 20
+	}
 	for {
-		kind, data, err := src.ReadMessage()
+		kind, reader, err := src.NextReader()
+		var data []byte
+		if err == nil {
+			data, err = io.ReadAll(io.LimitReader(reader, limit+1))
+			if int64(len(data)) > limit {
+				src.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1009, "frame too large"), time.Now().Add(time.Second))
+				src.SetReadDeadline(time.Now().Add(time.Second))
+				src.NextReader()
+				return
+			}
+		}
 		if err != nil {
 			if close, ok := err.(*websocket.CloseError); ok && close.Code != websocket.CloseAbnormalClosure {
 				dst.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(close.Code, close.Text), time.Now().Add(time.Second))

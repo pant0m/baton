@@ -64,9 +64,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	r := commentRoutingContext{issue: issue, comment: out.Comment, actor: actor, source: source}
 	ws := issue.WorkspaceID
 	principal, fromRun := RunPrincipalFrom(ctx)
-	if err := validateMentionTargets(ctx, q, ws, r.comment.Mentions, nil, false); err != nil {
-		return effects, err
-	}
+
 	if err := r.lockRecipients(ctx, q, parent); err != nil {
 		return effects, err
 	}
@@ -313,12 +311,6 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 	if err != nil {
 		return err
 	}
-	invalid := ErrValidation{Field: "body", Message: "agent and squad mentions must refer to active targets in this workspace"}
-	for _, m := range r.comment.Mentions {
-		if m.Type == ActorAgent && r.agents[m.ID].ID == uuid.Nil || m.Type == ActorSquad && r.agents[r.squads[m.ID].LeaderAgentID].ID == uuid.Nil {
-			return invalid
-		}
-	}
 	return nil
 }
 
@@ -397,7 +389,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		switch m.Type {
 		case ActorAgent:
 			explicit = true
-			if _, ok := targets[m.ID]; ok {
+			if _, ok := targets[m.ID]; ok || r.agents[m.ID].ID == uuid.Nil {
 				continue
 			}
 			t := commentTarget{agent: m.ID, trigger: "mention"}
@@ -424,6 +416,9 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			explicit = true
 			squad := r.squads[m.ID]
 			agent := squad.LeaderAgentID
+			if r.agents[agent].ID == uuid.Nil {
+				continue
+			}
 			t := targets[agent]
 			if len(t.aliases) == 0 {
 				t = r.squadTarget(squad, agent, r.isGuest(squad.ID), "mention")

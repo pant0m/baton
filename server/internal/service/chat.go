@@ -556,9 +556,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		if err != nil {
 			return err
 		}
-		if err := validateDocMentions(ctx, q, ws, ParseMentions(body)); err != nil {
-			return err
-		}
+
 		op, err := clientOperationID(in.ClientOpID)
 		if err != nil {
 			return err

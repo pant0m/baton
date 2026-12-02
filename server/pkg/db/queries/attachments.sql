@@ -27,9 +27,12 @@ WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
 -- name: GetDownloadableAttachment :one
 WITH document_refs AS (
-    SELECT DISTINCT r.workspace_id, r.doc_id FROM doc_revisions r
-    WHERE doc_attachment_ids(r.content) @> ARRAY[(@id::uuid)::text]
-    UNION SELECT d.workspace_id, d.id FROM docs d WHERE doc_attachment_ids(d.content) @> ARRAY[(@id::uuid)::text]
+    SELECT g.workspace_id,g.doc_id FROM doc_attachment_grants g WHERE g.attachment_id = @id
+      AND (EXISTS (SELECT FROM docs d WHERE d.workspace_id=g.workspace_id AND d.id=g.doc_id
+                   AND doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text])
+        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id=g.workspace_id AND r.doc_id=g.doc_id
+                   AND doc_attachment_ids(r.content) @> ARRAY[g.attachment_id::text]))
+
 )
 SELECT a.* FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
@@ -115,3 +118,14 @@ DELETE FROM attachment_file_deletions WHERE workspace_id = @workspace_id AND id 
 SELECT * FROM attachments
 WHERE workspace_id = @workspace_id AND issue_id = ANY(@issue_ids::uuid[]) AND comment_id IS NULL
 ORDER BY created_at, id;
+
+-- name: GrantDocumentAttachments :exec
+WITH granted AS (
+    INSERT INTO doc_attachment_grants (workspace_id,doc_id,attachment_id)
+    SELECT @workspace_id, @doc_id, unnest(@ids::uuid[])
+    ON CONFLICT DO NOTHING RETURNING attachment_id
+)
+UPDATE attachments SET used_in_document=true WHERE attachments.workspace_id = @workspace_id AND id IN (SELECT attachment_id FROM granted);
+
+-- name: DeleteDocumentAttachmentGrants :exec
+DELETE FROM doc_attachment_grants WHERE workspace_id = @workspace_id AND doc_id = @doc_id;

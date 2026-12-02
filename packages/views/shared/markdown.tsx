@@ -1,5 +1,5 @@
 import {
-  createDocHeadingSlugger, useDocReference, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
+  workKeys, type IssueDetail, type Project, createDocHeadingSlugger, useDocReference, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
 } from "@baton/core";
 import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
@@ -7,8 +7,9 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../platform/workspace-guard";
-import { useApi } from "../platform/api-context";
+import { useApi, useOptionalApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { indexBy } from "./actor-directory";
 import { HtmlSandboxBlock } from "./html-sandbox-block";
@@ -188,6 +189,28 @@ function DocumentChip({ id, slug }: { id: string; slug: string }) {
   return <NavigationLink href={paths.doc(slug, id)} data-mention-kind="doc" className="rounded-control bg-info-surface px-1.5 no-underline!">{reference.data.title}</NavigationLink>;
 }
 
+type ReferenceKind = "issue" | "project" | "workflow";
+
+function ReferenceAccess({ kind, id, children }: { kind: ReferenceKind; id: string; children: ReactNode }) {
+  const api = useOptionalApi();
+  const workspaceId = api?.getWorkspaceId() ?? "";
+  const reference = useQuery<IssueDetail | Project | Workflow>({
+    queryKey: workKeys[kind](workspaceId, id),
+    enabled: Boolean(workspaceId && api),
+    retry: false,
+    queryFn: ({ signal }) => {
+      const scope = { workspaceId, signal };
+      if (kind === "issue") return api!.getIssue(id, scope);
+      if (kind === "project") return api!.getProject(id, scope);
+      return api!.getWorkflow(id, scope);
+    },
+  });
+  if (reference.isError || !reference.data) {
+    return <span className="text-muted">{t(reference.isFetching ? "loading" : "docRefHidden")}</span>;
+  }
+  return <>{children}</>;
+}
+
 function pastedDocId(href: string | undefined, slug: string, apiBase: string) {
   if (!href || !/^https?:\/\//i.test(href)) return;
   const link = URL.parse(href);
@@ -249,23 +272,24 @@ export function Markdown({
       const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
       if (kind === "issue") {
         return (
-          <IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
+          <ReferenceAccess kind="issue" id={id}><IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
             <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
               data-mention-kind="issue" title={t("mentionIssue")}>
               {label}
             </NavigationLink>
-          </IssueHoverCard>
+          </IssueHoverCard></ReferenceAccess>
         );
       }
       if (kind === "project") {
         const project = projects && indexBy(projects, lowerCaseId).get(id);
         const displayLabel = project ? withAt(project.name) : withAt(label);
-        return (
+        const chip = (
           <NavigationLink href={paths.project(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
             data-mention-kind="project" title={t("mentionProject")}>
             {displayLabel}
           </NavigationLink>
         );
+        return project ? chip : <ReferenceAccess kind="project" id={id}>{chip}</ReferenceAccess>;
       }
       if (kind === "agent") {
         const agent = agents && indexBy(agents, lowerCaseId).get(id);
@@ -290,11 +314,12 @@ export function Markdown({
       if (kind === "workflow") {
         const workflow = workflows && indexBy(workflows, lowerCaseId).get(id);
         const displayLabel = workflow ? withAt(workflow.name) : withAt(label);
-        return (
+        const chip = (
           <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="workflow" title={t("mentionWorkflow")}>
             {displayLabel}
           </span>
         );
+        return workflow ? chip : <ReferenceAccess kind="workflow" id={id}>{chip}</ReferenceAccess>;
       }
       const member = indexBy(members, lowerCaseUserId).get(id);
       const former = membersReady && !membersTruncated && !member;

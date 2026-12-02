@@ -324,6 +324,12 @@ type Doc struct {
 	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
+type DocAttachmentGrant struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	DocID        uuid.UUID `json:"doc_id"`
+	AttachmentID uuid.UUID `json:"attachment_id"`
+}
+
 type DocCollabState struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	DocID       uuid.UUID `json:"doc_id"`

@@ -84,13 +84,18 @@ func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor
 	}
 	// Neutralization changes label widths. Translate the two ordered streams
 	// of endpoints into the offsets of the actual saved Markdown.
-	if NeutralDocMentions(in.Content) != in.Content {
+	if normalized, compact := neutralDocContent(in.Content); normalized != in.Content {
 		var labels [][2]int
 		scanMentions(in.Content, func(start, end int) { labels = append(labels, [2]int{start, end}) })
 		idx, shift := 0, 0
 		translate := func(pos int) int {
 			for idx < len(labels) && labels[idx][1] <= pos {
-				shift += 3 - (labels[idx][1] - labels[idx][0])
+				width := labels[idx][1] - labels[idx][0]
+				replacement := 3
+				if compact {
+					replacement = min(3, width)
+				}
+				shift += replacement - width
 				idx++
 			}
 			if idx < len(labels) && labels[idx][0] < pos {

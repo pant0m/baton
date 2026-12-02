@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { validateBody } from "./body";
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { patch, markdown, recover, writerRanges } from "./body";
@@ -92,4 +94,28 @@ test("retains one copy of the large common paragraph during recovery", () => {
     recover(common + "old", common + "direct", common + "live") ===
       common + "direct\n\nlive",
   ).toBe(true);
+});
+
+test("Go and Node admit the same Markdown byte vectors", () => {
+  const cases = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../server/internal/service/testdata/doc-body.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const v of cases) {
+    let accepted = false;
+    try {
+      const unit = new TextDecoder("utf-8", { fatal: true }).decode(
+        Buffer.from(v.unit, "base64"),
+      );
+      accepted = !validateBody(unit.repeat(v.repeat));
+    } catch {
+      /* ill-formed wire text */
+    }
+    expect(accepted, v.name).toBe(v.valid);
+  }
 });

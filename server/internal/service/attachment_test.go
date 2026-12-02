@@ -415,9 +415,10 @@ func TestDownloadableAttachmentRequiresReadableDocument(t *testing.T) {
 	check(f.owner, true)
 	outsider := service.Actor{Type: service.ActorMember, ID: reader}
 	readerCtx := service.WithViewer(service.WithMemberActor(t.Context(), reader), reader, service.RoleMember)
-	if _, err := docs.Create(readerCtx, f.ws, outsider, service.CreateDocInput{Title: "Copy", Content: body}); err == nil {
-		t.Fatal("unreadable attachment accepted in a new document")
+	if copy, err := docs.Create(readerCtx, f.ws, outsider, service.CreateDocInput{Title: "Copy", Content: body}); err != nil || copy.Content != body {
+		t.Fatal("cannot save literal attachment reference", copy, err)
 	}
+	check(reader, false)
 	issue := f.createRunIssue(t, "backlog")
 	deliverables := service.NewIssueDeliverableService(f.pool, f.q, files, statusClock)
 	input := service.UpsertIssueDeliverableInput{Title: "Diagram", AttachmentID: &a.ID}

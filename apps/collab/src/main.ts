@@ -6,6 +6,8 @@ import {
   Live,
   internal,
   restorePending,
+  retryOffline,
+  recoverDraft,
   retryPending,
   type Snapshot,
 } from "./live";
@@ -100,6 +102,7 @@ const engine = new Hocuspocus<Session>({
       }
       const live = lives.get(documentName);
       if (live) {
+        live.reopen();
         await live.checkRemote();
       }
       return { ticket, snapshot };
@@ -190,6 +193,7 @@ const engine = new Hocuspocus<Session>({
     await lives.get(documentName)?.flush();
   },
   async afterUnloadDocument({ documentName }) {
+    await lives.get(documentName)?.retire();
     lives.delete(documentName);
   },
   async onDisconnect({ context }) {
@@ -214,6 +218,7 @@ const poll = setInterval(async () => {
   if (polling) return;
   polling = true;
   try {
+    await retryOffline();
     for (const [name, live] of lives) {
       try {
         await live.checkRemote();
@@ -265,6 +270,24 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
     const workspace = url.searchParams.get("workspace"),
       id = url.searchParams.get("id");
+    if (url.pathname === "/internal/draft") {
+      const epoch = url.searchParams.get("epoch");
+      if (
+        ![workspace, id, ...(epoch ? [epoch] : [])].every(
+          (v) => v && /^[a-f0-9-]{36}$/.test(v),
+        )
+      ) {
+        res.writeHead(400).end();
+        return;
+      }
+      const draft = recoverDraft(workspace!, id!, epoch);
+      res
+        .writeHead(draft === null ? 404 : 200, {
+          "Content-Type": "text/plain; charset=utf-8",
+        })
+        .end(draft);
+      return;
+    }
     if (
       url.pathname === "/internal/flush" ||
       /^\/internal\/apply\/[0-9a-f-]{36}$/.test(url.pathname)

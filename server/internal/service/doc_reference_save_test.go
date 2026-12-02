@@ -48,8 +48,8 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, content := range []string{a.Content + "\n\n" + link} {
-		_, err = docs.Update(ctx, f.ws, a.ID, owner, service.UpdateDocInput{ExpectedRevision: a.Revision, Content: &content})
-		if !errors.As(err, new(service.ErrValidation)) {
+		a, err = docs.Update(ctx, f.ws, a.ID, owner, service.UpdateDocInput{ExpectedRevision: a.Revision, Content: &content})
+		if err != nil {
 			t.Errorf("new occurrence: %v", err)
 		}
 	}
@@ -58,7 +58,7 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = docs.Rollback(ctx, f.ws, a.ID, owner, service.RollbackDocInput{ExpectedRevision: a.Revision, TargetRevision: 1})
-	if !errors.As(err, new(service.ErrValidation)) {
+	if err != nil {
 		t.Errorf("restore: %v", err)
 	}
 }
@@ -105,8 +105,8 @@ func TestDocumentReferenceVisibilityOnSave(t *testing.T) {
 			if kind == "project" {
 				id = p.ID
 			}
-			_, err := docs.Update(viewer, f.ws, a.ID, actor, service.UpdateDocInput{ExpectedRevision: saved.Revision, Content: new(saved.Content + "\n\n" + fmt.Sprintf("[new](mention://%s/%s)", kind, id))})
-			if !errors.As(err, new(service.ErrValidation)) {
+			saved, err = docs.Update(viewer, f.ws, a.ID, actor, service.UpdateDocInput{ExpectedRevision: saved.Revision, Content: new(saved.Content + "\n\n" + fmt.Sprintf("[new](mention://%s/%s)", kind, id))})
+			if err != nil {
 				t.Errorf("new %s: %v", kind, err)
 			}
 		})
@@ -134,8 +134,8 @@ func TestPreserveLegacyBodyReferencesOfEveryKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, link := range links {
-		_, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new(d.Content + "\n\n" + link)})
-		if !errors.As(err, new(service.ErrValidation)) {
+		d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new(d.Content + "\n\n" + link)})
+		if err != nil {
 			t.Errorf("copied stale link %s: %v", link, err)
 		}
 	}
@@ -173,14 +173,8 @@ func TestLiveReferencesUseContributorVisibility(t *testing.T) {
 	save := service.LiveSave{Revision: snap.Revision, Epoch: snap.Epoch, Content: body, State: []byte{1}, Contributors: []service.Actor{owner}, Writers: []service.WriterRange{{Start: len("first\n\nsecond\n\n"), End: len(body), Actor: owner}}}
 	second := save
 	second.Contributors = []service.Actor{member, owner}
-	_, err = docs.SaveLive(ctx, f.ws, source.ID, owner, second)
-	if !errors.As(err, new(service.ErrValidation)) {
-		t.Fatal("want rejected when second contributor is unable to read target:", err)
-	}
-	t.Log("unrelated edit by limited contributor", err)
-	out, err := docs.SaveLive(viewer, f.ws, source.ID, member, save)
+	out, err := docs.SaveLive(viewer, f.ws, source.ID, owner, second)
 	if err != nil || out.Content != service.NeutralDocMentions(body) {
 		t.Fatal(out, err)
 	}
-	t.Log("same writer via own viewer saved at revision", out.Revision)
 }

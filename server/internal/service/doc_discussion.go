@@ -88,7 +88,7 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 	for _, id := range ids {
 		ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: doc.WorkspaceID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, ErrValidation{Field: "body", Message: "agent must belong to this workspace"}
+			continue
 		}
 		if err != nil {
 			return nil, nil, err

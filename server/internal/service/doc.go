@@ -403,8 +403,10 @@ func docViewer(ctx context.Context) (bool, uuid.UUID) {
 	return false, uuid.Nil
 }
 
-// Check links before inserting a revision, since that revision itself may grant access.
-func validateDocAttachmentLinks(ctx context.Context, q *db.Queries, ws, user uuid.UUID, content string) error {
+// Grant download access only for references the writer can share. A literal
+// URL alone never grants permission. A mixed batch requires every contributor
+// to be able to share the attachment.
+func grantDocAttachments(ctx context.Context, q *db.Queries, ws, doc, user uuid.UUID, content string, live *LiveSave) error {
 	if !strings.Contains(content, "/api/attachments/") {
 		return nil
 	}
@@ -412,15 +414,29 @@ func validateDocAttachmentLinks(ctx context.Context, q *db.Queries, ws, user uui
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if _, err := readableAttachment(ctx, q, user, id); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrValidation{Field: "content", Message: "attachment is unavailable"}
-			}
-			return err
+	users := []uuid.UUID{user}
+	if live != nil {
+		users = nil
+		for _, a := range live.Contributors {
+			users = append(users, a.ID)
 		}
 	}
-	return nil
+	var allowed []uuid.UUID
+	for _, id := range ids {
+		for i, u := range users {
+			_, err := readableAttachment(ctx, q, u, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if i == len(users)-1 {
+				allowed = append(allowed, id)
+			}
+		}
+	}
+	return q.GrantDocumentAttachments(ctx, db.GrantDocumentAttachmentsParams{WorkspaceID: ws, DocID: doc, Ids: allowed})
 }
 
 func visibleDocProject(ctx context.Context, q *db.Queries, ws uuid.UUID, project pgtype.UUID) error {
@@ -598,12 +614,6 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			return fmt.Errorf("next doc position: %w", err)
 		}
 		now := s.now()
-		if err := validateDocAttachmentLinks(ctx, q, wsID, actor.ID, content); err != nil {
-			return err
-		}
-		if err := validateBodyMentions(ctx, q, wsID, ParseMentions(content)); err != nil {
-			return err
-		}
 		created, err := q.CreateDoc(ctx, db.CreateDocParams{
 			WorkspaceID: wsID,
 			ProjectID:   pgconv.UUIDPtr(in.ProjectID),
@@ -618,6 +628,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		})
 		if err != nil {
 			return fmt.Errorf("create doc: %w", err)
+		}
+		if err := grantDocAttachments(ctx, q, wsID, created.ID, actor.ID, content, nil); err != nil {
+			return err
 		}
 		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
 			WorkspaceID: wsID,
@@ -772,15 +785,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &merged
 		}
 		if newContent != nil {
-			if err := validateDocAttachmentLinks(ctx, q, wsID, actor.ID, *newContent); err != nil {
+			if err := grantDocAttachments(ctx, q, wsID, id, actor.ID, *newContent, in.live); err != nil {
 				return err
 			}
-			if in.live == nil {
-				if err := validateBodyMentions(ctx, q, wsID, addedBodyMentions(current.Content, *newContent)); err != nil {
-					return err
-				}
-			}
-
 			if _, err := validateDocContent(*newContent); err != nil {
 				return err
 			}
@@ -1009,6 +1016,9 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err := q.DeleteDocCollab(ctx, db.DeleteDocCollabParams{WorkspaceID: wsID, DocID: id}); err != nil {
 			return err
 		}
+		if err := q.DeleteDocumentAttachmentGrants(ctx, db.DeleteDocumentAttachmentGrantsParams{WorkspaceID: wsID, DocID: id}); err != nil {
+			return err
+		}
 		if err := q.DeleteDoc(ctx, db.DeleteDocParams{
 			WorkspaceID: wsID,
 			ID:          id,
@@ -1077,10 +1087,6 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		}
 		if err != nil {
 			return fmt.Errorf("load target doc revision: %w", err)
-		}
-
-		if err := validateBodyMentions(ctx, q, wsID, addedBodyMentions(current.Content, targetRev.Content)); err != nil {
-			return err
 		}
 
 		now := s.now()
@@ -1198,15 +1204,6 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 			return fmt.Errorf("load doc for comment: %w", err)
 		}
 		mentions := discussionMentions(body)
-		if err := validateMentionTargets(ctx, q, wsID, mentions, nil, false); err != nil {
-			return err
-		}
-		for _, m := range mentions {
-			if m.Type == ActorSquad {
-				return ErrValidation{Field: "body", Message: "squads cannot be mentioned in a document discussion"}
-			}
-		}
-
 		if in.ParentID != nil {
 			if *in.ParentID == uuid.Nil {
 				return ErrValidation{Field: "parent_id", Message: "parent comment not found"}
@@ -1332,11 +1329,6 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 			commentID = existing.ParentID.Bytes
 			existing, err = q.GetDocComment(ctx, db.GetDocCommentParams{WorkspaceID: wsID, DocID: docID, ID: commentID})
 			if err != nil {
-				return err
-			}
-		}
-		if validatedBody != nil {
-			if err := validateMentionTargets(ctx, q, wsID, discussionMentions(*validatedBody), nil, false); err != nil {
 				return err
 			}
 		}

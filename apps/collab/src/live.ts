@@ -13,11 +13,10 @@ import {
   writeFileSync,
   existsSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { anchors } from "@baton/editor";
-import { parts, markdown, patch, recover, writerRanges } from "./body";
+import { validateBody, markdown, patch, recover, writerRanges } from "./body";
 import type { Actor, Ticket } from "./ticket";
 import { reject } from "./ticket";
 
@@ -136,20 +135,102 @@ function journalFiles(prefix = "") {
   );
 }
 
-type Pending = { ticket: Ticket; attempt?: Promise<void> };
+const recoveryDirectory = join(directory, "recovery");
+function archiveJournal(file: string) {
+  mkdirSync(recoveryDirectory, { recursive: true, mode: 0o700 });
+  const path = join(directory, file);
+  const saved = join(
+    recoveryDirectory,
+    file.slice(0, -5) + "_" + crypto.randomUUID() + ".json",
+  );
+  writeFileSync(saved + ".md", journalMarkdown(path), {
+    mode: 0o600,
+    flush: true,
+  });
+  renameSync(path, saved);
+  syncDirectory(recoveryDirectory);
+  syncDirectory(directory);
+}
+function journalMarkdown(path: string) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, Buffer.from(readJournal(path).state, "base64"));
+    return markdown(doc);
+  } finally {
+    doc.destroy();
+  }
+}
+function archivedDrafts(prefix: string) {
+  return existsSync(recoveryDirectory)
+    ? readdirSync(recoveryDirectory).filter(
+        (file) => file.startsWith(prefix) && file.endsWith(".json"),
+      )
+    : [];
+}
+export function recoverDraft(
+  workspace: string,
+  doc: string,
+  id: string | null,
+) {
+  const prefix = workspace + "_" + doc + "_";
+  const archived = archivedDrafts(prefix).map((file) => {
+    const [epoch, key] = file.slice(prefix.length, -5).split("_");
+    return { id: key ?? epoch, epoch, file };
+  });
+  if (!id)
+    return JSON.stringify([
+      ...journalFiles(prefix).map((file) => ({
+        id: file.slice(prefix.length, -5),
+        epoch: file.slice(prefix.length, -5),
+      })),
+      ...archived.map(({ id, epoch }) => ({ id, epoch })),
+    ]);
+  const active = join(directory, prefix + id + ".json");
+  if (existsSync(active)) return journalMarkdown(active);
+  const entry =
+    archived.find((d) => d.id === id) ?? archived.find((d) => d.epoch === id);
+  return entry
+    ? readFileSync(join(recoveryDirectory, entry.file + ".md"), "utf8")
+    : null;
+}
+type Pending = { blocked?: boolean; ticket: Ticket; attempt?: Promise<void> };
 const pending = new Map<string, Pending>();
 
-export async function retryPending(workspace: string, id: string) {
+export async function retryPending(
+  workspace: string,
+  id: string,
+  background = false,
+) {
   const key = workspace + "/" + id;
   const entry = pending.get(key);
   if (!entry) return false;
   if (!entry.attempt) {
     entry.attempt = (async () => {
       const t = entry.ticket;
-      const snapshot: Snapshot = await (await internal(t, "recover")).json();
+      let snapshot: Snapshot;
+      try {
+        snapshot = await (await internal(t, "recover")).json();
+      } catch (error) {
+        if (!(error instanceof Error && "absent" in error)) throw error;
+        for (const file of journalFiles(workspace + "_" + id + "_"))
+          archiveJournal(file);
+        pending.delete(key);
+        return;
+      }
+      if (background && entry.blocked && snapshot.epoch === t.epoch) return;
       const doc = new Y.Doc();
       try {
-        await new Live(doc, { ...t, epoch: snapshot.epoch }, snapshot).flush();
+        try {
+          await new Live(
+            doc,
+            { ...t, epoch: snapshot.epoch },
+            snapshot,
+          ).flush();
+        } catch (error) {
+          if (!(error instanceof Error && "permanent" in error)) throw error;
+          for (const file of journalFiles(workspace + "_" + id + "_"))
+            archiveJournal(file);
+        }
         pending.delete(key);
       } finally {
         doc.destroy();
@@ -174,10 +255,14 @@ export async function restorePending() {
       console.error("Unreadable document checkpoint retained", file);
     }
   }
+  await retryOffline();
+}
+
+export async function retryOffline() {
   for (const entry of pending.values()) {
     const t = entry.ticket;
     try {
-      await retryPending(t.workspace, t.doc);
+      await retryPending(t.workspace, t.doc, true);
     } catch {
       console.error("Pending document checkpoint retained for retry", t.doc);
     }
@@ -210,12 +295,19 @@ export async function internal(
       signal: AbortSignal.timeout(4500),
     },
   );
+  if (response.status === 404 && ["recover", "head", "save"].includes(action))
+    throw Object.assign(new Error("rejected"), {
+      absent: true,
+      permanent: true,
+    });
+  if (
+    action === "save" &&
+    response.status >= 400 &&
+    response.status < 500 &&
+    ![408, 409, 425, 429].includes(response.status)
+  )
+    throw Object.assign(new Error("rejected"), { permanent: true });
   if (response.status === 403 || response.status === 404) reject("rejected");
-  if (action === "save" && response.status === 400) {
-    const { error } = await response.json();
-    if (error?.code === "validation" && error?.field === "body")
-      reject("invalid_reference", 4400);
-  }
   if (!response.ok && response.status !== 409)
     throw new Error("internal " + action + " failed: " + response.status);
   return response;
@@ -231,14 +323,20 @@ export class Live {
   private proofs: NonNullable<Journal["proofs"]> = {};
   private readonly fragment;
   private readonly path;
-  private obsoletePaths: string[] = [];
+  private refused = false;
   private repairLength?: number;
+  reopen() {
+    this.refused = false;
+  }
   private retired = false;
   async retire() {
     this.retired = true;
     await this.sequence;
     if (existsSync(this.path))
-      pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
+      pending.set(this.workspace + "/" + this.id, {
+        ticket: this.ticket,
+        blocked: this.refused,
+      });
   }
   private revision: number;
   private base: string;
@@ -318,53 +416,19 @@ export class Live {
         this.needsSnapshot = true;
       if (this.needsSnapshot) patch(doc, snapshot.content);
     } else patch(doc, snapshot.content);
-    // An epoch reset invalidates CRDT item IDs. Recover the old draft through
-    // Markdown and keep the new epoch's structures for incoming clients.
+    // A retired grant cannot authorize a save in the new epoch. Keep the
+    // original journal and expose its exact Markdown for deliberate recovery.
     for (const file of journalFiles(
       ticket.workspace + "_" + ticket.doc + "_",
     )) {
-      const oldPath = join(directory, file);
-      if (oldPath === this.path) continue;
-      const log = readJournal(oldPath);
-      Object.assign(this.proofs, log.proofs);
-      checkRejectedHead(log, snapshot);
-      const old = new Y.Doc();
-      Y.applyUpdate(old, Buffer.from(log.state, "base64"));
-      const draft = markdown(old);
-      const oldBlocks = parts(old);
-      old.destroy();
-      const merged = recoverJournal(
-        log,
-        oldPath,
-        log.base,
-        markdown(doc),
-        draft,
-      );
-      patch(doc, merged);
-      const blocks = parts(doc);
-      const aligned = new Map(
-        anchors(oldBlocks, blocks, blocks).map(([previous, next]) => [
-          previous,
-          next,
-        ]),
-      );
-      for (const actor of log.contributors)
-        this.contributors.set(actor.id, { actor, order: 0 });
-      for (const [key, actor] of Object.entries(log.writers)) {
-        const index = aligned.get(Number(key));
-        const order = log.order?.[Number(key)] ?? 0;
-        this.version = Math.max(this.version, order);
-        if (index !== undefined)
-          this.writers.set(this.fragment.get(index), { actor, order });
-      }
-      this.obsoletePaths.push(oldPath);
-      this.needsSnapshot = true;
+      if (join(directory, file) !== this.path) archiveJournal(file);
     }
     this.checkSize(doc, this.base, ticket);
     this.fragment.observeDeep((events, tr) => {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
       this.limitHead = undefined;
+      this.refused = false;
       const t: Ticket = tr.origin.connection.context.ticket;
       const change = {
         actor: { id: t.id, type: t.type },
@@ -395,7 +459,6 @@ export class Live {
 
       const ticket: Ticket = connection.context.ticket;
       this.journalInput(update, ticket);
-      this.needsSnapshot = true;
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
       Y.applyUpdate(this.doc, update, { source: "connection", connection });
@@ -447,6 +510,9 @@ export class Live {
     this.proofs[ticket.token] = { acceptedAt };
   }
   private checkSize(candidate: Y.Doc, base: string, ticket: Ticket) {
+    const body = markdown(candidate);
+    const reason = validateBody(body);
+    if (reason) reject(reason, reason === "document_limit" ? 4429 : 4403);
     const stateBytes = Y.encodeStateAsUpdate(candidate).length;
     // Reserve space for base64, the JSON-escaped base and the largest writer
     // entry for every live top-level node (UUID, ordinal and numeric key).
@@ -459,33 +525,43 @@ export class Live {
       128 *
         (candidate.getXmlFragment("body").length + this.contributors.size + 1) +
       512;
-    if (
-      stateBytes > maxStateBytes ||
-      checkpointBytes > maxCheckpointBytes ||
-      Buffer.byteLength(markdown(candidate)) > maxMarkdownBytes
-    )
+    if (stateBytes > maxStateBytes || checkpointBytes > maxCheckpointBytes)
       reject("document_limit", 4429);
   }
-  private image(): Journal {
+  private image(
+    doc = this.doc,
+    base = this.base,
+    revision = this.revision,
+  ): Journal {
     const writers: Record<number, Actor> = {};
     const order: Record<number, number> = {};
-    this.fragment.toArray().forEach((node, i) => {
-      const change = this.writers.get(node);
-      if (change) {
-        writers[i] = change.actor;
-        order[i] = change.order;
-      }
-    });
+    const changes = new Map(
+      [...this.writers].map(([node, change]) => [
+        node._item!.id.client + "/" + node._item!.id.clock,
+        change,
+      ]),
+    );
+    doc
+      .getXmlFragment("body")
+      .toArray()
+      .forEach((node, i) => {
+        const id = node._item!.id;
+        const change = changes.get(id.client + "/" + id.clock);
+        if (change) {
+          writers[i] = change.actor;
+          order[i] = change.order;
+        }
+      });
     return {
       proofs: { ...this.proofs },
       limitHead: this.limitHead,
-      base: this.base,
-      revision: this.revision,
+      base,
+      revision,
       ticket: this.ticket,
       writers,
       order,
       contributors: [...this.contributors.values()].map((c) => c.actor),
-      state: Buffer.from(Y.encodeStateAsUpdate(this.doc)).toString("base64"),
+      state: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"),
     };
   }
   private checkpoint() {
@@ -526,6 +602,11 @@ export class Live {
         reject("document_limit", 4429);
       patch(candidate, content);
       this.checkSize(candidate, snapshot.content, this.ticket);
+      this.writeCheckpoint(
+        JSON.stringify(
+          this.image(candidate, snapshot.content, snapshot.revision),
+        ),
+      );
       Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
     } catch (error) {
       if (error instanceof Error && error.message === "document_limit") {
@@ -540,10 +621,9 @@ export class Live {
     this.base = snapshot.content;
     this.revision = snapshot.revision;
     this.needsSnapshot = true;
-    this.checkpoint();
   }
   private async persist(refresh: boolean): Promise<void> {
-    if (this.retired) return;
+    if (this.retired || this.refused) return;
     if (refresh) await this.reconcile();
     if (this.limitHead) reject("document_limit", 4429);
     while (this.contributors.size || this.needsSnapshot) {
@@ -576,6 +656,8 @@ export class Live {
       if (response.status === 409) {
         const result = await response.json();
         if (result.error?.code === "stale_epoch") reject("stale_epoch", 4409);
+        if (result.error?.code !== "revision_conflict")
+          throw Object.assign(new Error("rejected"), { permanent: true });
         await this.reconcile();
         continue;
       }
@@ -593,9 +675,6 @@ export class Live {
         if (this.writers.get(key) === v) this.writers.delete(key);
       if (changed !== this.version) this.checkpoint();
       else if (existsSync(this.path)) unlinkSync(this.path);
-      for (const path of this.obsoletePaths)
-        if (existsSync(path)) unlinkSync(path);
-      this.obsoletePaths = [];
       return;
     }
   }
@@ -618,9 +697,13 @@ export class Live {
   private enqueue(work: () => Promise<void>) {
     const run = this.sequence.then(work);
     this.sequence = run.catch((error: unknown) => {
-      if (error instanceof Error && error.message === "invalid_reference")
-        this.notify?.("invalid_reference", 4400);
-      this.retrySave = !this.limitHead;
+      if (error instanceof Error && "permanent" in error) {
+        this.refused = true;
+        if ("absent" in error && existsSync(this.path))
+          archiveJournal(basename(this.path));
+        this.notify?.("rejected", 4403);
+      }
+      this.retrySave = !this.limitHead && !this.refused;
     });
     return run;
   }

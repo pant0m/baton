@@ -1,18 +1,12 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 
-	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	db "baton/server/pkg/db/generated"
 )
 
 type Mention struct {
@@ -50,24 +44,40 @@ func ParseMentions(body string) []Mention {
 // NeutralDocMentions removes stored titles from real document references. The
 // UI resolves the stable reference with the current reader's credentials.
 func NeutralDocMentions(body string) string {
+	s, _ := neutralDocContent(body)
+	return s
+}
+
+func neutralDocContent(body string) (string, bool) {
 	if !strings.Contains(body, "](mention://doc/") {
-		return body
+		return body, false
 	}
-	var out strings.Builder
-	from := 0
-	scanMentions(body, func(start, end int) {
-		if body[start:end] == "doc" {
-			return
+	replace := func(compact bool) string {
+		var out strings.Builder
+		from := 0
+		scanMentions(body, func(start, end int) {
+			label := "doc"
+			if compact {
+				label = label[:min(len(label), end-start)]
+			}
+			if body[start:end] == label {
+				return
+			}
+			out.WriteString(body[from:start])
+			out.WriteString(label)
+			from = end
+		})
+		if from == 0 {
+			return body
 		}
-		out.WriteString(body[from:start])
-		out.WriteString("doc")
-		from = end
-	})
-	if from == 0 {
-		return body
+		out.WriteString(body[from:])
+		return out.String()
 	}
-	out.WriteString(body[from:])
-	return out.String()
+	result := replace(false)
+	if len(body) <= maxDocContentSize && len(result) > maxDocContentSize {
+		return replace(true), true
+	}
+	return result, false
 }
 
 func scanMentions(body string, docLabel func(int, int)) []Mention {
@@ -400,174 +410,4 @@ func parseCommentMentions(body string) ([]Mention, []byte, error) {
 		return nil, nil, fmt.Errorf("encode comment mentions: %w", err)
 	}
 	return mentions, payload, nil
-}
-
-func validateCommentMentions(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention) error {
-	return validateMentionTargets(ctx, q, wsID, mentions, stored, true)
-}
-
-func validateMentionTargets(ctx context.Context, q *db.Queries, wsID uuid.UUID, mentions, stored []Mention, checkRouting bool) error {
-	if err := validateDocMentions(ctx, q, wsID, mentions); err != nil {
-		return err
-	}
-	existing := make(map[Mention]struct{}, len(stored))
-	for _, mention := range stored {
-		existing[mention] = struct{}{}
-	}
-	var members, issues, projects, workflows, squads, agents []uuid.UUID
-	for _, mention := range mentions {
-		if _, ok := existing[mention]; ok {
-			continue
-		}
-		switch mention.Type {
-		case ActorMember:
-			members = append(members, mention.ID)
-		case "issue":
-			issues = append(issues, mention.ID)
-		case "project":
-			projects = append(projects, mention.ID)
-		case "workflow":
-			workflows = append(workflows, mention.ID)
-		case ActorAgent:
-			agents = append(agents, mention.ID)
-		case ActorSquad:
-			squads = append(squads, mention.ID)
-		}
-	}
-	invalid := ErrValidation{Field: "body", Message: "mentions must refer to valid targets in this workspace"}
-	if len(members) > 0 {
-		exists, err := q.AllCommentMentionMembersExist(ctx, db.AllCommentMentionMembersExistParams{WorkspaceID: wsID, Ids: members})
-		if err != nil {
-			return fmt.Errorf("validate comment member mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(issues) > 0 {
-		exists, err := q.AllCommentMentionIssuesExist(ctx, db.AllCommentMentionIssuesExistParams{WorkspaceID: wsID, Ids: issues})
-		if err != nil {
-			return fmt.Errorf("validate comment issue mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(projects) > 0 {
-		exists, err := q.AllCommentMentionProjectsExist(ctx, db.AllCommentMentionProjectsExistParams{WorkspaceID: wsID, Ids: projects})
-		if err != nil {
-			return fmt.Errorf("validate comment project mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if len(workflows) > 0 {
-		exists, err := q.AllCommentMentionWorkflowsExist(ctx, db.AllCommentMentionWorkflowsExistParams{WorkspaceID: wsID, Ids: workflows})
-		if err != nil {
-			return fmt.Errorf("validate comment workflow mentions: %w", err)
-		}
-		if !exists {
-			return invalid
-		}
-	}
-	if checkRouting && len(squads)+len(agents) > 0 {
-		locked, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: wsID, Ids: squads})
-		if err != nil {
-			return err
-		}
-		if len(locked) != len(squads) {
-			return invalid
-		}
-		for _, squad := range locked {
-			agents = append(agents, squad.LeaderAgentID)
-		}
-		active, err := lockCollaborationAgents(ctx, q, wsID, agents, false)
-		if err != nil {
-			return err
-		}
-		for _, id := range agents {
-			if active[id].ID == uuid.Nil {
-				return invalid
-			}
-		}
-	}
-	return nil
-}
-
-func validateDocMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, mentions []Mention) error {
-	for _, m := range mentions {
-		if m.Type != "doc" {
-			continue
-		}
-		if _, err := visibleDoc(ctx, q, ws, m.ID, false); err != nil {
-			if errors.Is(err, ErrDocNotFound) {
-				return ErrValidation{Field: "body", Message: "document mention must refer to a visible workspace document"}
-			}
-			return err
-		}
-	}
-	return nil
-}
-
-// Match exact link occurrences under the document lock. An extra copy or a
-// changed label must pass the same visibility check as a newly added link.
-func addedBodyMentions(stored, body string) []Mention {
-	if body == stored || !strings.Contains(body, "mention://") {
-		return nil
-	}
-	counts := map[string]int{}
-	walkMentions(stored, nil, func(_ Mention, raw string) { counts[raw]++ })
-	var added []Mention
-	seen := map[Mention]bool{}
-	walkMentions(body, nil, func(m Mention, raw string) {
-		if counts[raw] > 0 {
-			counts[raw]--
-			return
-		}
-		if !seen[m] {
-			added = append(added, m)
-			seen[m] = true
-		}
-	})
-	return added
-}
-
-func validateBodyMentions(ctx context.Context, q *db.Queries, ws uuid.UUID, mentions []Mention) error {
-	if err := validateMentionTargets(ctx, q, ws, mentions, nil, false); err != nil {
-		return err
-	}
-	invalid := ErrValidation{Field: "body", Message: "mentions must refer to valid targets in this workspace"}
-	for _, m := range mentions {
-		var err error
-		switch m.Type {
-		case "project":
-			err = visibleDocProject(ctx, q, ws, pgconv.UUID(m.ID))
-		case "issue":
-			var row db.Issue
-			row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: m.ID})
-			if err == nil {
-				err = visibleDocProject(ctx, q, ws, row.ProjectID)
-			}
-		case ActorAgent:
-			var row db.Agent
-			row, err = q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: m.ID})
-			if err == nil && row.ArchivedAt.Valid {
-				return invalid
-			}
-		case ActorSquad:
-			var row db.Squad
-			row, err = q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: ws, ID: m.ID})
-			if err == nil && row.ArchivedAt.Valid {
-				return invalid
-			}
-		}
-		if errors.Is(err, ErrDocNotFound) || errors.Is(err, pgx.ErrNoRows) {
-			return invalid
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
