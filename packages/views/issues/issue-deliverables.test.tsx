@@ -1,3 +1,4 @@
+import * as desktop from "../platform/desktop-bridge";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
@@ -9,6 +10,7 @@ const timestamp = "2026-12-01T15:00:00Z";
 const issueRecord = issue(88, "review", { project_id: project.id });
 
 test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-review), version history dialog with ?version=K links & permalink copy, and adds deliverables across doc/url/upload sources", async () => {
+  const publicUrl = vi.spyOn(desktop, "usePublicServerUrl").mockReturnValue("https://public.test");
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
@@ -185,7 +187,7 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
           title: issueRecord.title,
         } as never
       }
-      apiBase="https://baton.test"
+      apiBase="/bridge"
     />,
     {
       respond: (url, method, body) => {
@@ -241,7 +243,7 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
   // Download latest link points to /api/deliverables/{id}/download
   const downloadLatestLinks = section.getAllByRole("link", { name: t("deliverableDownloadLatest") });
   expect(downloadLatestLinks[0]?.getAttribute("href")).toBe(
-    "https://baton.test/api/deliverables/del-frozen/download",
+    "/bridge/api/deliverables/del-frozen/download",
   );
 
   // Open version history dialog and verify byte-exact ?version=K links + Copy Permalink
@@ -252,15 +254,15 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
   expect(versionsDialog.getByText("Finalized scope")).toBeTruthy();
   expect(versionsDialog.getByText("Draft PRD")).toBeTruthy();
   expect(versionsDialog.getByRole("link", { name: t("deliverableVersionDownload", { version: 2 }) }).getAttribute("href")).toBe(
-    "https://baton.test/api/deliverables/del-frozen/download?version=2",
+    "/bridge/api/deliverables/del-frozen/download?version=2",
   );
   expect(versionsDialog.getByRole("link", { name: t("deliverableVersionDownload", { version: 1 }) }).getAttribute("href")).toBe(
-    "https://baton.test/api/deliverables/del-frozen/download?version=1",
+    "/bridge/api/deliverables/del-frozen/download?version=1",
   );
 
   fireEvent.click(versionsDialog.getAllByRole("button", { name: t("deliverableCopyPermalink") })[0]!);
   expect(writeText).toHaveBeenCalledWith(
-    "https://baton.test/api/deliverables/del-frozen/download?version=2",
+    "https://public.test/bridge/api/deliverables/del-frozen/download?version=2",
   );
   fireEvent.click(versionsDialog.getByRole("button", { name: t("close") }));
 
@@ -322,6 +324,7 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
       },
     }),
   );
+  publicUrl.mockRestore();
 });
 
 test("IssuePage renders IssueDeliverablesSection and IssueReviewPanel displays frozenDeliverables with ?version=K links", async () => {
