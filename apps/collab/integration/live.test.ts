@@ -182,6 +182,19 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
     expect(d.block_authors[1].id).toBe(process.env.LIVE_OTHER_ID);
   });
+  test("oversized paste keeps the last savable body", async () => {
+    const original = "a".repeat((2 << 20) - 2);
+    const id = await create(original), writer = await connect(id), reader = await connect(id, other);
+    let reason = "", leaked = false;
+    reader.document.on("update", () => { leaked ||= markdown(reader.document) !== original; });
+    writer.on("close", ({event}: onCloseParameters) => { reason = event.reason; });
+    text(writer, 0).insert(0, "paste");
+    await eventually(() => reason === "document_limit" || leaked);
+    expect(leaked).toBe(false);
+    expect(reason).toBe("document_limit");
+    expect(markdown(writer.document).startsWith("paste")).toBe(true);
+    expect((await apiCall("GET", "/api/docs/" + id)).content === original).toBe(true);
+  });
   test("simultaneous paragraph and character edits converge and persist", async () => {
     const id = await create(),
       a = await connect(id),

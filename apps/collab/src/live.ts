@@ -2,13 +2,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  statSync,
   renameSync,
   unlinkSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
 import { join } from "node:path";
-import { isTransactionOrigin } from "@hocuspocus/server";
+import { isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
 import { splitBlocks } from "@baton/editor";
 import { markdown, patch, recover, writerRanges } from "./body";
@@ -33,6 +34,13 @@ type Journal = {
   ticket: Ticket;
 };
 const directory = process.env.BATON_COLLAB_STATE_DIR || ".baton-collab";
+const maxMarkdownBytes = 2 << 20;
+const maxStateBytes = 8 << 20;
+const maxCheckpointBytes = 32 << 20;
+function readJournal(path: string): Journal {
+  if (statSync(path).size > maxCheckpointBytes) reject("document_limit", 4429);
+  return JSON.parse(readFileSync(path, "utf8"));
+}
 function journalFiles(prefix = "") {
   if (!existsSync(directory)) return [];
   return readdirSync(directory).filter(
@@ -73,9 +81,7 @@ export async function retryPending(
 export async function restorePending() {
   for (const file of journalFiles()) {
     try {
-      const log: Journal = JSON.parse(
-        readFileSync(join(directory, file), "utf8"),
-      );
+      const log = readJournal(join(directory, file));
       pending.set(log.ticket.workspace + "/" + log.ticket.doc, {
         ticket: log.ticket,
       });
@@ -159,7 +165,7 @@ export class Live {
     this.needsSnapshot = snapshot.state_revision !== snapshot.revision;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (existsSync(this.path)) {
-      const log: Journal = JSON.parse(readFileSync(this.path, "utf8"));
+      const log = readJournal(this.path);
       let base = log.base;
       if (snapshot.state) {
         // If an acknowledgement was lost, the database may already include
@@ -190,7 +196,7 @@ export class Live {
     )) {
       const oldPath = join(directory, file);
       if (oldPath === this.path) continue;
-      const log: Journal = JSON.parse(readFileSync(oldPath, "utf8"));
+      const log = readJournal(oldPath);
       const old = new Y.Doc();
       Y.applyUpdate(old, Buffer.from(log.state, "base64"));
       const draft = markdown(old);
@@ -210,6 +216,7 @@ export class Live {
       this.obsoletePaths.push(oldPath);
       this.needsSnapshot = true;
     }
+    this.checkSize(doc, this.base, ticket);
     this.fragment.observeDeep((events, tr) => {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
@@ -234,6 +241,38 @@ export class Live {
       this.checkpoint();
     });
   }
+  acceptUpdate(update: Uint8Array, connection: Connection) {
+    const candidate = new Y.Doc();
+    try {
+      Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
+      Y.applyUpdate(candidate, update);
+      this.checkSize(candidate, this.base, connection.context.ticket);
+
+      // Commit synchronously with validation. The protocol's subsequent apply
+      // recognizes the same Yjs item IDs and only acknowledges the update.
+      Y.applyUpdate(this.doc, update, {source: "connection", connection});
+    } finally {
+      candidate.destroy();
+    }
+  }
+  private checkSize(candidate: Y.Doc, base: string, ticket: Ticket) {
+    const stateBytes = Y.encodeStateAsUpdate(candidate).length;
+    // Reserve space for base64, the JSON-escaped base and the largest writer
+    // entry for every live top-level node (UUID, ordinal and numeric key).
+    const checkpointBytes =
+      4 * Math.ceil(stateBytes / 3) +
+      Buffer.byteLength(JSON.stringify(base)) +
+      Buffer.byteLength(JSON.stringify(ticket)) +
+      128 *
+        (candidate.getXmlFragment("body").length + this.contributors.size + 1) +
+      512;
+    if (
+      stateBytes > maxStateBytes ||
+      checkpointBytes > maxCheckpointBytes ||
+      Buffer.byteLength(markdown(candidate)) > maxMarkdownBytes
+    )
+      reject("document_limit", 4429);
+  }
   private image(): Journal {
     const writers: Record<number, Actor> = {};
     const order: Record<number, number> = {};
@@ -251,7 +290,10 @@ export class Live {
     };
   }
   private checkpoint() {
-    writeFileSync(this.path + ".new", JSON.stringify(this.image()), {
+    const serialized = JSON.stringify(this.image());
+    if (Buffer.byteLength(serialized) > maxCheckpointBytes)
+      reject("document_limit", 4429);
+    writeFileSync(this.path + ".new", serialized, {
       mode: 0o600,
     });
     renameSync(this.path + ".new", this.path);
@@ -268,7 +310,18 @@ export class Live {
     if (snapshot.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
     if (snapshot.revision === this.revision) return;
     const content = recover(this.base, snapshot.content, markdown(this.doc));
-    patch(this.doc, content);
+    // A direct API write can race offline typing. Validate the merged snapshot
+    // before publishing its diff, keeping the original checkpoint on failure.
+    const candidate = new Y.Doc();
+    try {
+      const vector = Y.encodeStateVector(this.doc);
+      Y.applyUpdate(candidate, Y.encodeStateAsUpdate(this.doc));
+      patch(candidate, content);
+      this.checkSize(candidate, snapshot.content, this.ticket);
+      Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
+    } finally {
+      candidate.destroy();
+    }
     this.base = snapshot.content;
     this.revision = snapshot.revision;
     this.needsSnapshot = true;

@@ -131,6 +131,13 @@ const engine = new Hocuspocus<Session>({
     if (context.socket.ticket!.exp * 1000 <= Date.now())
       reject("ticket_expired", 4401);
   },
+  async beforeSync({ type, payload, connection, documentName }) {
+    if ((type === 1 || type === 2) && !connection.readOnly) {
+      const live = lives.get(documentName);
+      if (!live) reject("stale_epoch", 4409);
+      live.acceptUpdate(payload, connection);
+    }
+  },
   async beforeHandleAwareness({ states, removedClients, context, document }) {
     if (!context) return;
     const slot = context.socket;

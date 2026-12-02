@@ -53,6 +53,9 @@ type LiveSave struct {
 }
 
 func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor, in LiveSave) (DocDetail, error) {
+	if len(in.State) > 8<<20 {
+		return DocDetail{}, ErrValidation{Field: "state", Message: "snapshot exceeds 8 MiB"}
+	}
 	if len(in.State) == 0 || in.Epoch == uuid.Nil {
 		return DocDetail{}, ErrValidation{Field: "state", Message: "missing snapshot"}
 	}
