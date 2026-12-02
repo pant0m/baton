@@ -887,3 +887,32 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 		t.Fatal("DeltaComments 64 KiB cap did not preserve newest and drop oldest")
 	}
 }
+
+func TestPromptDescribesSharedTaskBranch(t *testing.T) {
+	var b strings.Builder
+	writeWorktreeSections(&b, &localWorktreeSession{branch: "baton/bat-7", baseCommit: "abc", taskModel: true})
+	if !strings.Contains(b.String(), "Every run on this issue uses this branch") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestPromptForReadOnlySnapshot(t *testing.T) {
+	var b strings.Builder
+	writeWorktreeSections(&b, &localWorktreeSession{baseCommit: "abc", taskModel: true, readOnly: true})
+	if !strings.Contains(b.String(), "## Read-Only Snapshot") || strings.Contains(b.String(), "Task Branch & Delivery Rules") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
+	var b strings.Builder
+	writeWorktreeSections(&b, &localWorktreeSession{branch: "baton/maker/bat-7", baseCommit: "abc"})
+	want := "\n## Task Branch & Delivery Rules\n" +
+		"You are working in an isolated git worktree on branch `baton/maker/bat-7` starting from commit `abc`.\n" +
+		"- Keep HEAD on `baton/maker/bat-7` and add commits only on top of `abc`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `abc`.\n" +
+		"- If you make commits, only your commits are delivered on this branch; any remaining uncommitted files are saved off-branch under a hidden ref.\n" +
+		"- If you make no commits, all non-ignored changes left at the end are auto-committed onto this branch (without commit hooks). Remove temporary files before finishing.\n"
+	if b.String() != want {
+		t.Fatal(b.String())
+	}
+}

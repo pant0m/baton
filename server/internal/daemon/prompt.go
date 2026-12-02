@@ -315,6 +315,10 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 const maxPromptConflictBytes = 4 << 10
 
 func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
+	if wt.readOnly {
+		fmt.Fprintf(prompt, "\n## Read-Only Snapshot\nThis worktree is a read-only snapshot of this issue's code at commit `%s`. Do not commit, and do not rely on file changes: nothing you change here is delivered. Post your findings as a comment on the issue.\n", wt.baseCommit)
+		return
+	}
 	if len(wt.replayConflicts) > 0 {
 		prompt.WriteString("\n## Unresolved Merge Conflicts\n")
 		prompt.WriteString("This branch continues your earlier work. Local edits made in the user's directory since the previous turn conflicted with the branch on these files (Go-quoted paths):\n")
@@ -336,7 +340,11 @@ func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
 	}
 	if wt.branch != "" && wt.baseCommit != "" {
 		prompt.WriteString("\n## Task Branch & Delivery Rules\n")
-		fmt.Fprintf(prompt, "You are working in an isolated git worktree on branch `%s` starting from commit `%s`.\n", wt.branch, wt.baseCommit)
+		if wt.taskModel {
+			fmt.Fprintf(prompt, "You are working in an isolated git worktree on the task branch `%s`, starting from commit `%s`. Every run on this issue uses this branch, so commits made earlier by you or by your teammates are already in this worktree.\n", wt.branch, wt.baseCommit)
+		} else {
+			fmt.Fprintf(prompt, "You are working in an isolated git worktree on branch `%s` starting from commit `%s`.\n", wt.branch, wt.baseCommit)
+		}
 		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.baseCommit, wt.baseCommit)
 		if wt.commitsAllLeftovers() {
 			prompt.WriteString("- Because this run starts by completing a merge of local edits, all non-ignored files left at the end will be committed onto this branch (without commit hooks). Remove temporary files before finishing.\n")
