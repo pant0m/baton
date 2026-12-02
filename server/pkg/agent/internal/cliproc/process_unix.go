@@ -10,7 +10,8 @@ import (
 )
 
 func configureProcess(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A private session prevents unrelated host processes from joining the group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 // killGroup kills the command's whole process group.

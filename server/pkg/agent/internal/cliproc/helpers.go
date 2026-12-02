@@ -91,6 +91,18 @@ func Run(ctx context.Context, c Command) ([]byte, []byte, error) {
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
+// Run completion also owns descendants which closed their output pipes.
+func runGroup(ctx context.Context, cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	err := cmd.Wait()
+	exited := make(chan struct{})
+	close(exited)
+	watchProcess(ctx, cmd, exited)
+	return err
+}
+
 // Capture runs a short command and returns bounded stdout and stderr.
 func Capture(ctx context.Context, timeout time.Duration, binary string, args, env []string, dir string, limit int) ([]byte, []byte, error) {
 	return Run(ctx, Command{Binary: binary, Args: args, Env: env, Dir: dir, Timeout: timeout, StdoutLimit: limit, StderrLimit: limit})
@@ -468,7 +480,7 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 	cmd.Stderr = buf
 
 	started := time.Now()
-	runErr := cmd.Run()
+	runErr := runGroup(runCtx, cmd)
 	elapsed := time.Since(started).Milliseconds()
 	if elapsed < 0 {
 		elapsed = 0

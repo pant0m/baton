@@ -4,8 +4,11 @@ package cliproc
 
 import (
 	"context"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -99,4 +102,58 @@ wait
 	if len(after) != len(before) {
 		t.Fatalf("background child in process group survived Close (%d -> %d)", len(before), len(after))
 	}
+}
+
+func TestVerificationReleasesBackgroundServerPort(t *testing.T) {
+	testBackgroundServerPort(t, false)
+}
+
+func TestAgentExitReleasesBackgroundServerPort(t *testing.T) {
+	testBackgroundServerPort(t, true)
+}
+
+func testBackgroundServerPort(t *testing.T, cli bool) {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node is required for the background server fixture")
+	}
+	dir := t.TempDir()
+	script := `const fs = require('node:fs');
+require('node:net').createServer().listen(0, '127.0.0.1', function() {
+  fs.writeFileSync('port', String(this.address().port));
+});`
+	if err := os.WriteFile(filepath.Join(dir, "server.js"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "node server.js </dev/null >/dev/null 2>&1 & echo $! > child; while [ ! -s port ]; do sleep 0.01; done"
+	if cli {
+		session, _ := start(t, Spec{Binary: "/bin/sh", Args: []string{"-c", cmd}, Dir: dir, Timeout: 5 * time.Second})
+		result, err := Drain(session)
+		if err != nil || result.Outcome != "completed" {
+			t.Fatalf("mock CLI: %+v %v", result, err)
+		}
+	} else {
+		result, err := Exec(t.Context(), agent.CommandSpec{Dir: dir, Command: cmd, Timeout: 5 * time.Second})
+		if err != nil || result.ExitCode != 0 {
+			t.Fatalf("command: %+v %v", result, err)
+		}
+	}
+	pidText, err := os.ReadFile(filepath.Join(dir, "child"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidText)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := os.ReadFile(filepath.Join(dir, "port"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+string(port))
+	if err != nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatalf("background server still owns port: %v", err)
+	}
+	listener.Close()
 }
