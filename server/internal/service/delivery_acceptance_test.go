@@ -65,7 +65,7 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 	}
 	inbox, err := f.issues.Inbox.List(ctx, f.ws, reviewer, "inbox", 50)
 	if err != nil || !slices.ContainsFunc(inbox.Items, func(item service.InboxItemView) bool {
-		return item.Kind == "review_requested" && item.IssueID != nil && *item.IssueID == issue.ID
+		return item.Kind == "review_requested" && item.Body == "" && item.IssueID != nil && *item.IssueID == issue.ID
 	}) {
 		t.Fatal(inbox, err)
 	}
@@ -261,6 +261,43 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 	})
 	if !hasPlainComment || !hasPlainRunCompleted {
 		t.Fatalf("expected non-delivery comment_mention (%v) and run_completed (%v) to remain, got %+v", hasPlainComment, hasPlainRunCompleted, afterPlainInbox.Items)
+	}
+}
+
+func TestPrivateDeliverySelectsVisibleCreator(t *testing.T) {
+	f := newRunFixture(t)
+	creator := addPhase3Member(t, f, "review-creator@example.test", service.RoleMember)
+	owner := addPhase3Member(t, f, "review-owner@example.test", service.RoleMember)
+	ctx := service.WithViewer(service.WithMemberActor(t.Context(), creator), creator, service.RoleMember)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, creator, service.ProjectInput{Name: new("Private delivery"), Visibility: new(service.ProjectVisibilityPrivate)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := service.Actor{Type: service.ActorAgent, ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, service.Actor{Type: service.ActorMember, ID: creator}, service.IssueInput{
+		Title: new("Delivery"), ProjectID: new(pgconv.UUID(project.ID)), OwnerID: new(pgconv.UUID(owner)), Assignee: &agent, SetAssignee: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := f.claimCollaborationRun(t)
+	f.startSteerable(t, bundle.Run.ID)
+	principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(t.Context(), principal, bundle.RunToken)
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	if _, err := comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: "Delivered"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_review"}); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(rounds) != 1 || rounds[0].ReviewerID != creator {
+		t.Fatalf("visible creator was not selected, err=%v", err)
 	}
 }
 

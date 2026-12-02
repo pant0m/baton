@@ -65,8 +65,18 @@ func (q *Queries) CountUnreadInboxItems(ctx context.Context, arg CountUnreadInbo
 const createInboxItem = `-- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+SELECT $1, $2, $3::uuid, $4, $5, $6, $7, $8::uuid, $9, $10
+WHERE $4::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issues task
+    JOIN members m ON m.workspace_id = task.workspace_id AND m.user_id = $2
+    LEFT JOIN projects p ON p.workspace_id = task.workspace_id AND p.id = task.project_id
+    WHERE task.workspace_id = $1 AND task.id = $3
+      AND (task.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+           OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+           OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+           OR EXISTS (SELECT 1 FROM project_members pm
+                      WHERE pm.workspace_id = task.workspace_id AND pm.project_id = task.project_id AND pm.user_id = m.user_id))
 )
 RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
 `

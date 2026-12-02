@@ -207,8 +207,8 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 			workerItems = append(workerItems, item)
 		}
 	}
-	if len(workerItems) != 1 || workerItems[0].Kind != "review_requested" || workerItems[0].Body != "Member task delivery" {
-		t.Fatalf("worker delivery inbox items = %+v, want single review_requested with delivery body", workerItems)
+	if len(workerItems) != 1 || workerItems[0].Kind != "review_requested" || workerItems[0].Body != "" {
+		t.Fatalf("worker delivery inbox items = %+v, want single review_requested without copying the delivery body", workerItems)
 	}
 
 }

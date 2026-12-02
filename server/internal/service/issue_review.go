@@ -145,6 +145,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		return ErrReviewForbidden
 	}
 	var issueID uuid.UUID
+	var reassigned db.IssueReview
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
@@ -172,12 +173,12 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if reviewProcessing(round, s.now()) || round.State != "pending" || round.StatusKey != row.StatusKey {
 			return ErrReviewConflict
 		}
-		exists, err := isIssueMember(ctx, q, ws, reviewer)
+		exists, err := reviewerCanOpenIssue(ctx, q, row, reviewer)
 		if err != nil {
 			return err
 		}
 		if !exists {
-			return ErrValidation{Field: "reviewer_id", Message: "reviewer must be a workspace member"}
+			return ErrValidation{Field: "reviewer_id", Message: "reviewer must have access to this issue"}
 		}
 		if round.ReviewerID == reviewer {
 			return nil
@@ -199,6 +200,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		}
 		issueID = row.ID
 		round.ReviewerID = reviewer
+		reassigned = round
 		return reviewActivity(ctx, q, actor, round, "reassigned", now)
 	})
 	if err == nil && issueID != uuid.Nil {
@@ -206,18 +208,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if row, readErr := s.Get(ctx, ws, issueID.String()); readErr == nil {
 			s.publish(ws, actor, EventIssueUpdated, row)
 			if s.Inbox != nil && !(actor.Type == ActorMember && actor.ID == reviewer) {
-				iid := row.ID
-				aid := actor.ID
-				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: ws,
-					UserID:      reviewer,
-					IssueID:     &iid,
-					Kind:        "review_requested",
-					Title:       fmt.Sprintf("Review reassigned on %s: %s", row.Identifier, row.Title),
-					ActorType:   actor.Type,
-					ActorID:     &aid,
-					Details:     map[string]any{"review_id": id, "status_key": row.StatusKey},
-				})
+				s.notifyReviewRequestedInbox(ctx, ws, reviewer, row, actor, "", &reassigned)
 			}
 		}
 	}
@@ -410,11 +401,12 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	if step.Handler.ID == nil || step.EffectiveNextStatusKey == nil {
 		return nil, ErrReviewRequired
 	}
-	if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: after.WorkspaceID, UserID: *step.Handler.ID}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrValidation{Field: "reviewer", Message: "reviewer is no longer a workspace member"}
-		}
+	visible, err := reviewerCanOpenIssue(ctx, q, after, *step.Handler.ID)
+	if err != nil {
 		return nil, err
+	}
+	if !visible {
+		return nil, ErrValidation{Field: "reviewer", Message: "reviewer must have access to this issue"}
 	}
 	summary, err := validatedReviewText(delivery.Summary, "review_summary", false)
 	if err != nil {
@@ -500,7 +492,7 @@ func deliveryReviewer(ctx context.Context, q *db.Queries, issue db.Issue, steps 
 		candidates = append(candidates, issue.CreatorID)
 	}
 	for _, id := range candidates {
-		exists, err := isIssueMember(ctx, q, issue.WorkspaceID, id)
+		exists, err := reviewerCanOpenIssue(ctx, q, issue, id)
 		if err != nil {
 			return nil, err
 		}
@@ -508,7 +500,29 @@ func deliveryReviewer(ctx context.Context, q *db.Queries, issue db.Issue, steps 
 			return &Actor{Type: ActorMember, ID: id}, nil
 		}
 	}
+	if len(candidates) > 0 && issue.ProjectID.Valid {
+		owner, err := q.GetDeliveryFallbackOwner(ctx, issue.WorkspaceID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve fallback delivery reviewer: %w", err)
+		}
+		return &Actor{Type: ActorMember, ID: owner}, nil
+	}
 	return nil, nil
+}
+
+func reviewerCanOpenIssue(ctx context.Context, q *db.Queries, issue db.Issue, id uuid.UUID) (bool, error) {
+	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: issue.WorkspaceID, UserID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = ensureOptionalProjectIDVisible(WithViewer(ctx, id, member.Role), q, issue.WorkspaceID, issue.ProjectID, ErrIssueNotFound)
+	if errors.Is(err, ErrIssueNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
@@ -627,13 +641,9 @@ func (s *IssueService) notifyReviewRequestedInbox(ctx context.Context, wsID, rev
 	}
 	issueID := issue.ID
 	actorID := actor.ID
-	body := summary
 	details := map[string]any{"status_key": issue.StatusKey}
 	var supersedeCommentID, supersedeRunID *uuid.UUID
 	if submitted != nil {
-		if body == "" {
-			body = submitted.Delivery
-		}
 		details["review_id"] = submitted.ID
 		supersedeCommentID = pgconv.PtrUUID(submitted.SourceCommentID)
 		supersedeRunID = pgconv.PtrUUID(submitted.SourceRunID)
@@ -644,7 +654,7 @@ func (s *IssueService) notifyReviewRequestedInbox(ctx context.Context, wsID, rev
 		IssueID:            &issueID,
 		Kind:               "review_requested",
 		Title:              fmt.Sprintf("Review requested on %s: %s", issue.Identifier, issue.Title),
-		Body:               body,
+		Body:               summary,
 		ActorType:          actor.Type,
 		ActorID:            &actorID,
 		Details:            details,

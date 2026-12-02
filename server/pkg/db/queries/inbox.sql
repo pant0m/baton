@@ -1,8 +1,18 @@
 -- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
-) VALUES (
-    @workspace_id, @user_id, @issue_id, @kind, @title, @body, @actor_type, @actor_id, @details, @created_at
+)
+SELECT @workspace_id, @user_id, sqlc.narg(issue_id)::uuid, @kind, @title, @body, @actor_type, sqlc.narg(actor_id)::uuid, @details, @created_at
+WHERE @kind::text <> 'review_requested' OR EXISTS (
+    SELECT 1 FROM issues task
+    JOIN members m ON m.workspace_id = task.workspace_id AND m.user_id = @user_id
+    LEFT JOIN projects p ON p.workspace_id = task.workspace_id AND p.id = task.project_id
+    WHERE task.workspace_id = @workspace_id AND task.id = sqlc.narg(issue_id)
+      AND (task.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+           OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+           OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
+           OR EXISTS (SELECT 1 FROM project_members pm
+                      WHERE pm.workspace_id = task.workspace_id AND pm.project_id = task.project_id AND pm.user_id = m.user_id))
 )
 RETURNING *;
 
