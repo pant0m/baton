@@ -452,7 +452,7 @@ func shipCompletedRun(ctx context.Context, locks *DirLocks, work *workspace, bun
 	var repoDir, baseCommit, branch string
 	var lockKey string
 	if work.localWorktree != nil {
-		if work.localWorktree.readOnly || work.localWorktree.parentStarted {
+		if work.localWorktree.readOnly || (work.localWorktree.integration && work.localWorktree.parentStarted) {
 			return
 		}
 		repoDir = work.localWorktree.gitRoot

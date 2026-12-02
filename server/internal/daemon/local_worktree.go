@@ -320,8 +320,18 @@ func prepareLocalWorktreeSession(
 			plan.parentStarted = true
 		}
 	}
-	userState := headSHA
-	if !plan.parentStarted {
+	integration := taskModel && bundle.TaskRelationships != nil
+	parentStarted := plan.parentStarted
+	plan.parentStarted = integration && parentStarted
+	var userState string
+	if plan.parentStarted {
+		// Phase 1 readers expect a snapshot with HEAD as its first parent.
+		args := append(gitCommitIdentityArgs(ctx, cfg, gitRoot), "commit-tree", headSHA+"^{tree}", "-p", headSHA, "-m", "baton: inherited local baseline")
+		userState, err = localGit(cfg).Output(ctx, gitRoot, args...)
+		if err != nil {
+			return nil, fmt.Errorf("record inherited baseline: %w", err)
+		}
+	} else {
 		if err := checkUntrackedReplayLimits(ctx, cfg, gitRoot); err != nil {
 			return nil, err
 		}
@@ -343,7 +353,7 @@ func prepareLocalWorktreeSession(
 
 	wt := &localWorktreeSession{
 		taskModel:       plan.taskModel,
-		parentStarted:   plan.parentStarted,
+		parentStarted:   parentStarted,
 		cfg:             cfg,
 		locks:           locks,
 		gitRoot:         gitRoot,
@@ -396,7 +406,7 @@ func prepareLocalWorktreeSession(
 			}
 			wt.baseCommit = baseline
 		}
-		if err := wt.recordState(ctx, wt.baseCommit); err != nil {
+		if err := wt.recordState(ctx, wt.baseCommit); err != nil && integration {
 			rollback()
 			return nil, &PreparationError{"worktree_replay_failed", err.Error()}
 		}
@@ -407,7 +417,7 @@ func prepareLocalWorktreeSession(
 		return nil, &PreparationError{"invalid_path", "configured subdirectory does not exist in prepared worktree"}
 	}
 
-	wt.integration = taskModel && bundle.TaskRelationships != nil
+	wt.integration = integration
 	wt.sources = sources
 	if err := wt.mergeTaskSources(ctx); err != nil {
 		cleanupEnvOnErr = false

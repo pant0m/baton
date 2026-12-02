@@ -377,7 +377,7 @@ func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
 			}
 			prompt.WriteString("Resolve conflicts in the files. You may stage and commit the resolution, then merge only the pending revisions listed above.\n")
 		}
-		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.baseCommit, wt.baseCommit)
+		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.deliveryBase(), wt.deliveryBase())
 		if wt.commitsAllLeftovers() {
 			prompt.WriteString("- Because this run starts by completing a merge of local edits, all non-ignored files left at the end will be committed onto this branch (without commit hooks). Remove temporary files before finishing.\n")
 		} else {

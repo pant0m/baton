@@ -189,3 +189,43 @@ func TestTaskMergeMissingSource(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+func TestIntegrationDisabledWithoutRelationshipsOnInheritedBranch(t *testing.T) {
+	f := newTaskRepo(t)
+	parent := protocol.RelatedIssue{ID: f.b.Issue.ID, Identifier: f.b.Issue.Identifier}
+	f.deliver(t)
+	f.selectIssue(newRelated("BAT-8"), &protocol.TaskRelationships{Parent: &parent})
+	child, closeChild := f.prepare(t)
+	writeTestFile(t, filepath.Join(child.workDir, "child"), "child")
+	if _, err := child.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	closeChild()
+	f.b.TaskRelationships = nil
+	writeTestFile(t, filepath.Join(f.repo, "older-server"), "dirty")
+	w, release := f.prepare(t)
+	defer release()
+	if got := f.git(t, w.workDir, "show", "HEAD:older-server"); got != "dirty" {
+		t.Fatal(got)
+	}
+}
+
+func TestFallbackCommitsEditedConflictAfterPrematureStaging(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-2", "initial", "child\n")
+	parent := f.source(t, "BAT-7", "initial", "parent\n")
+	f.selectIssue(parent, &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+	w, release := f.prepare(t)
+	defer release()
+	f.git(t, w.workDir, "add", "initial")
+	writeTestFile(t, filepath.Join(w.workDir, "initial"), "resolved\n")
+	out, err := w.finalize(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.git(t, f.repo, "show", out.Branch+"^1:initial"); got != "parent" {
+		t.Fatalf("resolution required an extra commit; first parent: %q", got)
+	}
+	if got := f.git(t, f.repo, "show", out.Branch+":initial"); got != "resolved" {
+		t.Fatal(got)
+	}
+}

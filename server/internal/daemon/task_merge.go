@@ -250,8 +250,14 @@ func (w *localWorktreeSession) finishTaskMerge(ctx context.Context) error {
 		if state.markers {
 			return fmt.Errorf("conflict markers remain in %q", p)
 		}
-		if slices.Contains(unmerged, p) {
-			if prev, ok := w.markerless[p]; ok && prev == state {
+		needsStage := slices.Contains(unmerged, p)
+		if !needsStage && active {
+			// A file may have been staged before its conflict markers were removed.
+			_, diffErr := g.Combined(ctx, w.worktreePath, "--literal-pathspecs", "diff", "--quiet", "--", p)
+			needsStage = diffErr != nil
+		}
+		if needsStage {
+			if prev, ok := w.markerless[p]; ok && prev == state && slices.Contains(unmerged, p) {
 				return fmt.Errorf("unchanged unresolved conflict in %q", p)
 			}
 			if _, err := g.Combined(ctx, w.worktreePath, "--literal-pathspecs", "add", "-A", "--", p); err != nil {
