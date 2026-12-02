@@ -153,7 +153,13 @@ func testDeliveryReturn(t *testing.T, early, reuse bool) {
 	if err != nil || result.Issue.StatusKey != "done" {
 		t.Fatal(result, err)
 	}
-
+	if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || !reopened[0].InvalidatedAt.Valid {
+		t.Fatalf("reopened approval invalidated=%v, err=%v", reopened[0].InvalidatedAt.Valid, err)
+	}
 }
 
 func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {

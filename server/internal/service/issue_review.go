@@ -612,7 +612,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		return nil, nil, err
 	}
 	for _, gate := range steps {
-		if gate.RequiresReview && (target.Position <= gate.Position || target.Category == "closed") && approvedReview(rounds, workflowID, gate.StatusKey) {
+		if (target.Position <= gate.Position || target.Category == "closed") && approvedReview(rounds, workflowID, gate.StatusKey) {
 			invalidate = append(invalidate, gate.StatusKey)
 		}
 	}
