@@ -30,6 +30,11 @@ test("large rich document opens, accepts typing and refreshes a clean body", asy
     chunk.repeat(Math.ceil(200_000 / chunk.length)) +
     "Last paragraph";
   const { ws, doc, body, opened } = await openDoc(page, content);
+  const acknowledgement = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PATCH" &&
+      new URL(response.url()).pathname === "/api/docs/" + doc.id,
+  );
   await body.getByText("First paragraph", { exact: true }).click();
   await page.keyboard.press("Home");
   const start = performance.now();
@@ -43,6 +48,12 @@ test("large rich document opens, accepts typing and refreshes a clean body", asy
   );
   expect(opened).toBeLessThan(5000);
   expect(typed).toBeLessThan(500);
+  const saved = await acknowledgement;
+  expect(saved.ok()).toBe(true);
+  expect(await saved.json()).toMatchObject({
+    revision: 2,
+    content: "Typed " + content,
+  });
   await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
   const changed = await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {
     expected_revision: 2,
