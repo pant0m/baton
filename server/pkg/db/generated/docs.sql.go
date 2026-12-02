@@ -1063,7 +1063,7 @@ func (q *Queries) PinDocRevisionForDeliverable(ctx context.Context, arg PinDocRe
 }
 
 const pruneDocIntermediateRevisions = `-- name: PruneDocIntermediateRevisions :exec
-DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.group_revision > 0
+DELETE FROM doc_revisions r WHERE r.workspace_id = $1 AND r.group_revision > 0 AND r.revision > r.group_revision
  AND ($2::uuid IS NULL OR r.doc_id = $2::uuid)
  AND NOT r.deliverable_pinned AND r.created_at < $3 AND r.summary = '' AND r.run_id IS NULL AND r.source IS NULL
  AND EXISTS (SELECT 1 FROM doc_revisions n WHERE n.workspace_id = r.workspace_id AND n.doc_id = r.doc_id

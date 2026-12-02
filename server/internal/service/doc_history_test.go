@@ -72,13 +72,8 @@ func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
 	}
 	now = now.Add(25 * time.Hour)
 	save(6, "later")
-	_, err = docs.Revision(ctx, f.ws, d.ID, 2)
-	if !errors.Is(err, service.ErrDocNotFound) {
-		t.Fatal(err)
-	}
-	_, err = docs.Update(ctx, f.ws, d.ID, owner, service.UpdateDocInput{ExpectedRevision: 2, Content: new("retry")})
-	if !errors.As(err, &conflict) || conflict.Code != "" {
-		t.Fatal(err)
+	if _, err = docs.Revision(ctx, f.ws, d.ID, 2); err != nil {
+		t.Fatal("first revision of group was pruned", err)
 	}
 }
 
@@ -181,7 +176,7 @@ func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, delta := range []time.Duration{0, 20 * time.Minute, 30 * time.Minute, 31 * time.Minute, 32 * time.Minute, 33 * time.Minute, 24 * time.Hour, 24*time.Hour + time.Second} {
+	for i, delta := range []time.Duration{0, 20 * time.Minute, 30 * time.Minute, 31 * time.Minute, 32 * time.Minute, 33 * time.Minute, 24 * time.Hour, 25 * time.Hour} {
 		now = statusNow.Add(delta)
 		var summary *string
 		if i == 4 {
@@ -192,9 +187,15 @@ func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
-		want := []int32{2, 2, 2, 5, 6, 7, 8, 8}[i]
+		want := []int32{2, 2, 2, 5, 6, 7, 8, 9}[i]
 		if err != nil || rev.GroupRevision != want {
 			t.Fatalf("revision %d group %d want %d: %v", d.Revision, rev.GroupRevision, want, err)
+		}
+		if i == 1 {
+			// Pin an interior revision, then save another in the same group.
+			if _, err := f.pool.Exec(ctx, "UPDATE doc_revisions SET deliverable_pinned=true WHERE workspace_id=$1 AND doc_id=$2 AND revision=$3", f.ws, d.ID, d.Revision); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if i == 6 {
 			if _, err := docs.Revision(ctx, f.ws, d.ID, 2); err != nil {
@@ -202,10 +203,10 @@ func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
 			}
 		}
 	}
-	if _, err := docs.Revision(ctx, f.ws, d.ID, 2); !errors.Is(err, service.ErrDocNotFound) {
-		t.Fatal("expired intermediate", err)
+	if _, err := docs.Revision(ctx, f.ws, d.ID, 3); err != nil {
+		t.Fatal("pinned intermediate missing", err)
 	}
-	for _, n := range []int32{4, 5, 6, 7, 9} {
+	for _, n := range []int32{1, 2, 4, 5, 6, 7, 8, 9} {
 		if _, err := docs.Revision(ctx, f.ws, d.ID, n); err != nil {
 			t.Fatal(n, err)
 		}
@@ -299,5 +300,40 @@ func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
 	}
 	if err = docs.Delete(ctx, f.ws, d.ID, f.actor); !errors.Is(err, service.ErrDocInUse) {
 		t.Fatal("pinned history would be deleted", err)
+	}
+}
+
+func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	now := statusNow
+	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return now })
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Prune"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"first", "interior", "last"} {
+		d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: &body})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(25 * time.Hour)
+	d, err = docs.Update(ctx, f.ws, d.ID, f.actor, service.UpdateDocInput{ExpectedRevision: d.Revision, Content: new("new group")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = docs.Revision(ctx, f.ws, d.ID, 3); !errors.Is(err, service.ErrDocNotFound) {
+		t.Fatal("expired intermediate", err)
+	}
+	history, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range history {
+		d, err = docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{ExpectedRevision: d.Revision, TargetRevision: r.Revision})
+		if err != nil || d.Content != r.Content {
+			t.Fatalf("restore displayed revision %d: %v", r.Revision, err)
+		}
 	}
 }

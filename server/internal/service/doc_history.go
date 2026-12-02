@@ -92,28 +92,37 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 	return authors, nil
 }
 
-func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, prev db.DocRevision, authors []BlockAuthor) error {
+func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, previous *db.DocRevision, authors []BlockAuthor) error {
 	var err error
 	r.BlockAuthors, err = json.Marshal(authors)
 	if err != nil {
 		return err
 	}
 	r.GroupRevision = r.Revision
-	r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
-	var prior, current []Actor
-	if prev.Contributors != nil {
-		if err := json.Unmarshal(prev.Contributors, &prior); err != nil {
-			return err
+	// A null start keeps pre-upgrade revisions out of subsequent save groups.
+	if previous != nil {
+		prev := *previous
+		r.GroupStartedAt = pgconv.Timestamptz(r.CreatedAt)
+		var prior, current []Actor
+		if prev.Contributors != nil {
+			if err := json.Unmarshal(prev.Contributors, &prior); err != nil {
+				return err
+			}
 		}
-	}
-	if r.Contributors != nil {
-		if err := json.Unmarshal(r.Contributors, &current); err != nil {
-			return err
+		if r.Contributors != nil {
+			if err := json.Unmarshal(r.Contributors, &current); err != nil {
+				return err
+			}
 		}
-	}
-	if len(prior) <= 1 && len(current) <= 1 && r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID && r.Summary == "" && prev.Summary == "" && !prev.RunID.Valid && !r.RunID.Valid && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
-		r.GroupRevision = prev.GroupRevision
-		r.GroupStartedAt = prev.GroupStartedAt
+		writer := Actor{Type: r.AuthorType, ID: r.AuthorID}
+		sameWriter := r.AuthorType == ActorMember && r.AuthorType == prev.AuthorType && r.AuthorID == prev.AuthorID &&
+			(len(prior) == 0 || len(prior) == 1 && prior[0] == writer) &&
+			(len(current) == 0 || len(current) == 1 && current[0] == writer)
+		standalone := r.Summary != "" || prev.Summary != "" || r.RunID.Valid || prev.RunID.Valid || r.Source != nil || prev.Source != nil
+		if sameWriter && !standalone && prev.GroupStartedAt.Valid && !r.CreatedAt.After(prev.GroupStartedAt.Time.Add(30*time.Minute)) {
+			r.GroupRevision = prev.GroupRevision
+			r.GroupStartedAt = prev.GroupStartedAt
+		}
 	}
 	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, Contributors: r.Contributors, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
 }
@@ -190,7 +199,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 			}
 		}
 	}
-	if err = setRevisionMetadata(ctx, q, &r, prev, authors); err != nil {
+	if err = setRevisionMetadata(ctx, q, &r, &prev, authors); err != nil {
 		return DocDetail{}, err
 	}
 	if err = q.PruneDocIntermediateRevisions(ctx, db.PruneDocIntermediateRevisionsParams{WorkspaceID: d.WorkspaceID, DocID: pgconv.UUID(d.ID), Cutoff: r.CreatedAt.Add(-24 * time.Hour)}); err != nil {
@@ -243,7 +252,7 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 							}
 						}
 					}
-					if err = setRevisionMetadata(ctx, qt, &r, prev, authors); err != nil {
+					if err = setRevisionMetadata(ctx, qt, &r, nil, authors); err != nil {
 						return err
 					}
 				}
