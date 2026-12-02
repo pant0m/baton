@@ -293,7 +293,12 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
 
   // Role B P1: admin-only Chief starters are hidden for regular members.
   const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
-  expect(within(starters).getByText(t("chatChiefStarterSplitTitle"))).toBeTruthy();
+  expect(screen.getByText("我是总管，这个工作区的总控。你不用记住该找哪个智能体，把事情告诉我，我来理清楚、派给合适的人，并告诉你去哪看进展。可以从下面选一个开始，也可以直接说。")).toBeTruthy();
+  expect(within(starters).getAllByRole("button")).toHaveLength(2);
+  expect(within(starters).getByText("把一个需求拆开派下去")).toBeTruthy();
   expect(within(starters).queryByText(t("chatChiefStarterImportTitle"))).toBeNull();
-  expect(within(starters).queryByText(t("chatChiefStarterReviewTitle"))).toBeNull();
+  expect(within(starters).queryByText("搭建并行代码评审小队")).toBeNull();
+  fireEvent.click(within(starters).getByRole("button", { name: /先交给我一件小事/u }));
+  expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value",
+    "请把下面这件小事建成任务并指派给你自己，做完后告诉我在哪看结果：");
 });

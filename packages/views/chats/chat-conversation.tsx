@@ -77,11 +77,11 @@ export const CHIEF_OF_STAFF_STARTERS = [
     prompt: t("chatChiefStarterSplitPrompt"),
   },
   {
-    id: "parallel-review",
-    adminOnly: true,
-    title: t("chatChiefStarterReviewTitle"),
-    description: t("chatChiefStarterReviewDesc"),
-    prompt: t("chatChiefStarterReviewPrompt"),
+    id: "small-task",
+    adminOnly: false,
+    title: t("chatChiefStarterSmallTitle"),
+    description: t("chatChiefStarterSmallDesc"),
+    prompt: t("chatChiefStarterSmallPrompt"),
   },
 ] as const;
 
@@ -931,7 +931,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md justify-items-center gap-1">
                   <h2 className="text-heading font-semibold text-ink">{t("chatWelcomeTitle", { agent: agentLabel })}</h2>
-                  <p className="max-w-md text-caption text-muted">{agent?.description || t("chatMessagesEmpty")}</p>
+                  <p className="max-w-md text-caption text-muted">{agent?.isChiefOfStaff
+                    ? t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })
+                    : agent?.description || t("chatMessagesEmpty")}</p>
                 </div>
                 {!hasDraft && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
                   <div role="group" aria-label={agent?.isChiefOfStaff
@@ -941,7 +943,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
                       ? CHIEF_OF_STAFF_STARTERS.filter(item => !item.adminOnly || workspace.role !== "member")
                       : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map(item => (
                       <button key={item.prompt} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
-                        onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>{item.title}</button>
+                        onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>
+                        <span>{item.title}</span>
+                        {"description" in item && <span className="mt-1 block text-caption text-muted">{item.description}</span>}
+                      </button>
                     ))}
                   </div>
                 )}

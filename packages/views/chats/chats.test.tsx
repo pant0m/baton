@@ -1093,6 +1093,7 @@ test("welcome starters fill and focus the composer", async () => {
   );
   expect(await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) })).toBeTruthy();
   const suggestions = await screen.findByRole("group", { name: t("chatSuggestionsLabel") });
+  expect(screen.queryByText(/这个工作区的总控。你不用记住/u)).toBeNull();
   fireEvent.click(within(suggestions).getByRole("button", { name: t("chatSuggestionPlan") }));
   const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
   expect(composer.value).toBe(t("chatSuggestionPlan"));
@@ -1403,4 +1404,28 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
     skill_slug: "code-review",
     context_project_id: projectId,
   });
+});
+
+test("a chief greets an empty chat and hides the opening after the first message", async () => {
+  const chief = { ...boundAgent, name: "总管", is_chief_of_staff: true };
+  const show = (messages: ReturnType<typeof wireMessage>[]) => mountChatRoute(
+    <ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder({ ...emptyDetail, messages }, [chief]),
+  );
+  const opening = "我是总管，这个工作区的总控。你不用记住该找哪个智能体，把事情告诉我，我来理清楚、派给合适的人，并告诉你去哪看进展。可以从下面选一个开始，也可以直接说。";
+  const empty = show([]);
+  expect(await screen.findByText(opening)).toBeTruthy();
+  const group = screen.getByRole("group", { name: "总管推荐开场" });
+  const buttons = within(group).getAllByRole("button");
+  expect(buttons).toHaveLength(3);
+  ["导入项目并组好小队", "把一个需求拆开派下去", "先交给我一件小事"].forEach((title, index) => {
+    expect(within(buttons[index]!).getByText(title)).toBeTruthy();
+  });
+  expect(empty.writes).toEqual([]);
+  empty.unmount();
+
+  show([wireMessage({ body: "已有内容" })]);
+  expect(await screen.findByText("已有内容")).toBeTruthy();
+  expect(screen.queryByText(opening)).toBeNull();
+  expect(screen.queryByRole("group", { name: "总管推荐开场" })).toBeNull();
 });
