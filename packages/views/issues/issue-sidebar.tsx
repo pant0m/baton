@@ -59,8 +59,9 @@ function useFieldSave(describeError = errorMessage) {
   return { pending, error, setError, run };
 }
 
-function SelectField({ label, value, disabled, onChange, children }: {
+function SelectField({ label, hint, value, disabled, onChange, children }: {
   label: string;
+  hint?: string;
   value: string;
   disabled?: boolean;
   onChange: (value: string) => Promise<unknown>;
@@ -68,7 +69,7 @@ function SelectField({ label, value, disabled, onChange, children }: {
 }) {
   const field = useFieldSave();
   const [selected, setSelected] = useState(value);
-  return <Field label={label} error={field.error} hint={field.pending ? t("saving") : undefined}>
+  return <Field label={label} error={field.error} hint={field.pending ? t("saving") : hint}>
     {props => <Select {...props} value={field.pending ? selected : value} disabled={disabled || field.pending} aria-busy={field.pending || undefined}
       onChange={event => {
         const next = event.target.value;
@@ -816,7 +817,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       {Object.entries(projectPriorities).map(([value, label]) => <option value={value} key={value}>{t(label)}</option>)}
     </SelectField>
     {!!issueTypes?.length && <IssueTypeFields issue={issue} issueTypes={issueTypes} save={save} />}
-    <SelectField label={t("issueOwnerLabel")} value={issue.ownerId ?? ""} disabled={!membersReady}
+    <SelectField label={t("issueOwnerLabel")} hint={t("issueOwnerHint")} value={issue.ownerId ?? ""} disabled={!membersReady}
       onChange={value => save({ ownerId: value || null })}>
       <option value="">{t("issueOwnerUnset")}</option>
       {issue.ownerId && !members.some(member => member.userId === issue.ownerId) && <option value={issue.ownerId} disabled>

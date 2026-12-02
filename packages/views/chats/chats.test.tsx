@@ -1373,8 +1373,13 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   expect(within(mentionList).getByText("Core Squad")).toBeTruthy();
   expect(within(mentionList).getByText("ACM-42")).toBeTruthy();
   expect(within(mentionList).getByText("Ship Flow")).toBeTruthy();
+  expect(composer.parentElement?.querySelector("mark")).toBeNull();
   fireEvent.click(within(mentionList).getByText("Baton Web"));
   expect(composer).toHaveProperty("value", "Review @Baton Web ");
+  expect(composer.parentElement?.querySelector("mark")?.textContent).toBe("@Baton Web");
+
+  fireEvent.change(composer, { target: { value: "Review @Baton Web @Baton Web " } });
+  expect(composer.parentElement?.querySelectorAll("mark")).toHaveLength(1);
 
   // Typing / opens skill selector and attaches removable skill chip.
   const withSlash = "Review @Baton Web /code";

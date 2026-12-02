@@ -37,7 +37,8 @@ import {
   type SkillSlashOption,
   type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
-import { collapseMentions, useMentionText } from "../shared/mention-text";
+import { MentionHighlight } from "../shared/mention-highlight";
+import { parseMentionText, useMentionText } from "../shared/mention-text";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
@@ -327,7 +328,6 @@ export function ChatComposer({
 
   const pendingOpIdRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const forgetMentions = mentionText.forget;
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const composingRef = useRef(false);
@@ -344,7 +344,7 @@ export function ChatComposer({
       textareaRef.current?.focus();
     },
     setPromptAndFocus: (prompt: string) => {
-      const shown = collapseMentions(prompt).text;
+      const shown = parseMentionText(prompt).text;
       draftRef.current = shown;
       selectionRef.current = { start: shown.length, end: shown.length };
       restoreCaretRef.current = true;
@@ -367,8 +367,7 @@ export function ChatComposer({
     setSelectedProjectName(undefined);
     setProjectMenuOpen(false);
     setTrigger(undefined);
-    forgetMentions();
-  }, [draftScope.workspaceId, draftScope.chatId, forgetMentions]);
+  }, [draftScope.workspaceId, draftScope.chatId]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -505,19 +504,19 @@ export function ChatComposer({
     setActiveIndexRaw(0);
   }
 
-  function replaceRange(replacement: string, range: { start: number; end: number }) {
+  function replaceRange(replacement: string, range: { start: number; end: number }, option?: UnifiedMentionOption) {
     const next = draft.slice(0, range.start) + replacement + draft.slice(range.end);
     const caret = range.start + replacement.length;
     selectionRef.current = { start: caret, end: caret };
     restoreCaretRef.current = true;
     pendingOpIdRef.current = null;
-    setDraft(next);
+    setDraft(next, caret, option ? { ...range, option } : undefined);
     if (validationError) setValidationError(undefined);
   }
 
   function selectMention(option: UnifiedMentionOption) {
     if (trigger?.kind !== "mention") return;
-    replaceRange(mentionText.insertionFor(option), trigger);
+    replaceRange(mentionText.insertionFor(option), trigger, option);
     setTrigger(undefined);
     textareaRef.current?.focus();
   }
@@ -569,7 +568,7 @@ export function ChatComposer({
     pendingOpIdRef.current = null;
     setTrigger(undefined);
     setProjectMenuOpen(false);
-    setDraft(next);
+    setDraft(next, caret);
     if (validationError) setValidationError(undefined);
     element?.focus();
   }
@@ -593,7 +592,7 @@ export function ChatComposer({
     setValidationError(undefined);
     setTrigger(undefined);
     setProjectMenuOpen(false);
-    const body = mentionText.toMarkdown(draft);
+    const body = storedDraft;
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
@@ -728,82 +727,83 @@ export function ChatComposer({
           )}
 
           <label htmlFor={composerId} className="sr-only">{t("chatComposerLabel")}</label>
-          <textarea
-            id={composerId}
-            ref={textareaRef}
-            rows={2}
-            value={draft}
-            disabled={readOnly || sending}
-            aria-invalid={displayError ? true : undefined}
-            aria-describedby={displayError ? errorId : undefined}
-            aria-autocomplete="list"
-            aria-haspopup="listbox"
-            aria-controls={popoverOpen ? listId : undefined}
-            aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
-            placeholder={agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder")}
-            className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={event => {
-              composingRef.current = false;
-              draftRef.current = event.currentTarget.value;
-              if (pendingDictationRef.current.length > 0) {
-                const combined = pendingDictationRef.current.splice(0).join(" ");
-                const before = draftRef.current;
-                const needsSpace = before.length > 0 && !/\s$/u.test(before);
-                const next = before + (needsSpace ? ` ${combined}` : combined);
-                draftRef.current = next;
-                selectionRef.current = { start: next.length, end: next.length };
-                restoreCaretRef.current = true;
+          <MentionHighlight text={draft} ranges={mentionText.ranges} input={textareaRef}>
+            <textarea
+              id={composerId}
+              ref={textareaRef}
+              rows={2}
+              value={draft}
+              disabled={readOnly || sending}
+              aria-invalid={displayError ? true : undefined}
+              aria-describedby={displayError ? errorId : undefined}
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-controls={popoverOpen ? listId : undefined}
+              aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
+              placeholder={agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder")}
+              className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={event => {
+                composingRef.current = false;
+                draftRef.current = event.currentTarget.value;
+                if (pendingDictationRef.current.length > 0) {
+                  const combined = pendingDictationRef.current.splice(0).join(" ");
+                  const before = draftRef.current;
+                  const needsSpace = before.length > 0 && !/\s$/u.test(before);
+                  const next = before + (needsSpace ? ` ${combined}` : combined);
+                  draftRef.current = next;
+                  selectionRef.current = { start: next.length, end: next.length };
+                  restoreCaretRef.current = true;
+                  pendingOpIdRef.current = null;
+                  setDraft(next);
+                  if (validationError) setValidationError(undefined);
+                }
+              }}
+              onChange={event => {
                 pendingOpIdRef.current = null;
-                setDraft(next);
+                draftRef.current = event.target.value;
+                setDraft(event.target.value, event.target.selectionStart);
                 if (validationError) setValidationError(undefined);
-              }
-            }}
-            onChange={event => {
-              pendingOpIdRef.current = null;
-              draftRef.current = event.target.value;
-              setDraft(event.target.value);
-              if (validationError) setValidationError(undefined);
-              captureTrigger(event.target, true);
-            }}
-            onSelect={event => captureTrigger(event.currentTarget, false)}
-            onBlur={() => setTrigger(undefined)}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (trigger) {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setTrigger(undefined);
-                  return;
-                }
-                if (popoverCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                  event.preventDefault();
-                  const direction = event.key === "ArrowDown" ? 1 : -1;
-                  setActiveIndexRaw((activeIndex + direction + popoverCount) % popoverCount);
-                  return;
-                }
-                if (popoverCount > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-                  event.preventDefault();
-                  if (mentionActive) {
-                    const option = mentionOptions[activeIndex];
-                    if (option) selectMention(option);
-                  } else if (skillActive) {
-                    const skill = skillOptions[activeIndex];
-                    if (skill) selectSkill(skill);
+                captureTrigger(event.target, true);
+              }}
+              onSelect={event => captureTrigger(event.currentTarget, false)}
+              onBlur={() => setTrigger(undefined)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return;
+                if (trigger) {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setTrigger(undefined);
+                    return;
                   }
-                  return;
+                  if (popoverCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                    event.preventDefault();
+                    const direction = event.key === "ArrowDown" ? 1 : -1;
+                    setActiveIndexRaw((activeIndex + direction + popoverCount) % popoverCount);
+                    return;
+                  }
+                  if (popoverCount > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+                    event.preventDefault();
+                    if (mentionActive) {
+                      const option = mentionOptions[activeIndex];
+                      if (option) selectMention(option);
+                    } else if (skillActive) {
+                      const skill = skillOptions[activeIndex];
+                      if (skill) selectSkill(skill);
+                    }
+                    return;
+                  }
                 }
-              }
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                void submit();
-              }
-            }}
-          />
-
+                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                  event.preventDefault();
+                  void submit();
+                }
+              }}
+            />
+          </MentionHighlight>
           <div className="flex items-center justify-between gap-2">
             <div ref={addRef} className="relative">
               <Button type="button" variant="ghost" disabled={!canSend || sending} aria-haspopup="menu" aria-expanded={addOpen}

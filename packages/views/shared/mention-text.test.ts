@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { collapseMentions, expandMentions, mentionInsertion, type MentionRef } from "./mention-text";
+import { collapseMentions, expandMentions, mentionRanges, parseMentionText, editMentionText, serializeMentionText, mentionInsertion, type MentionRef } from "./mention-text";
 
 const agent = "55660960-12af-4646-b124-f6cc0ec45ec4";
 const member = "11111111-2222-4333-8444-555555555555";
@@ -73,4 +73,20 @@ test("choosing a suggestion inserts its name, or the full link when the name is 
   expect(mentionInsertion({ type: "issue", id: project, name: "Fix login", insertLabel: "ACM-1 Fix login" }, mentions))
     .toBe("@ACM-1 Fix login ");
   expect(mentions.get("ACM-1 Fix login")).toEqual({ type: "issue", id: project });
+});
+
+test("ranges exclude unknown names, addresses and longer words", () => {
+  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
+  expect(mentionRanges("@x @Mika a@Mika @Mikado (@Mika)", mentions))
+    .toEqual([{ start: 3, end: 8 }, { start: 25, end: 30 }]);
+});
+
+test("a hand-typed copy of a selected name remains plain across draft restoration", () => {
+  const selected = link("Mika", "agent", agent);
+  const original = parseMentionText(selected + " ");
+  const edited = editMentionText(original, "@Mika @Mika", 11);
+  expect(edited.ranges.map(({ start, end }) => [start, end])).toEqual([[0, 5]]);
+  expect(serializeMentionText(edited)).toBe(selected + " @Mika");
+  expect(parseMentionText(serializeMentionText(edited))).toEqual(edited);
+  expect(editMentionText(edited, "@Mika", 0).ranges).toEqual([]);
 });

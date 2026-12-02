@@ -43,14 +43,19 @@ test.each([
   const list = await screen.findByRole("listbox", { name: t("mentionActors") });
   const option = within(list).getByRole("option");
   expect(within(option).getByText(t(label))).toBeTruthy();
+  expect(textarea.parentElement?.querySelector("mark")).toBeNull();
   fireEvent.keyDown(textarea, { key: "Enter" });
   // The input shows the plain name; the comment is sent with the canonical link.
   const inserted = `Ask @${name.replace(/\\(.)/gu, "$1")} `;
   expect(textarea).toHaveProperty("value", inserted + "about this");
+  expect(textarea.parentElement?.querySelector("mark")?.textContent).toBe(inserted.trim().slice(4));
   expect(textarea).toHaveProperty("selectionStart", inserted.length);
   expect(screen.queryByRole("listbox")).toBeNull();
+  const copy = inserted.trim().slice(4);
+  fireEvent.change(textarea, { target: { value: inserted + "about this " + copy } });
+  expect(textarea.parentElement?.querySelectorAll("mark")).toHaveLength(1);
   click(t("issueSend"));
-  await waitFor(() => expect(writes.at(-1)?.body).toMatchObject({ body: `Ask [@${name}](mention://${type}/${id}) about this` }));
+  await waitFor(() => expect(writes.at(-1)?.body).toMatchObject({ body: `Ask [@${name}](mention://${type}/${id}) about this ${copy}` }));
 });
 
 test("the picker filters archived actors and squads without an active leader", async () => {

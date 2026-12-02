@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { formatMentionMarkdown, type MentionEntityType, type UnifiedMentionOption } from "./unified-composer-popover";
 
 /**
@@ -14,12 +14,12 @@ const asciiWord = /[A-Za-z0-9_]/u;
 const sameRef = (a: MentionRef | undefined, b: MentionRef) => a?.type === b.type && a.id === b.id;
 const linkFor = (label: string, ref: MentionRef) => formatMentionMarkdown({ ...ref, name: label }).trimEnd();
 
-/** Replaces `@Name` with its mention link wherever a known name stands as its own word. */
-export function expandMentions(text: string, mentions: MentionRegistry): string {
-  if (mentions.size === 0 || !text.includes("@")) return text;
+/** Find complete registered names, preferring the longest match. */
+export function mentionRanges(text: string, mentions: MentionRegistry) {
+  const ranges: { start: number; end: number }[] = [];
+  if (mentions.size === 0 || !text.includes("@")) return ranges;
   const labels = [...mentions.keys()].sort((a, b) => b.length - a.length);
-  let out = "";
-  let from = 0;
+
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     const before = text[at - 1] ?? "";
     // `[@` is a link that is already written out; a letter or digit before `@` reads as an address.
@@ -30,9 +30,20 @@ export function expandMentions(text: string, mentions: MentionRegistry): string 
       return !(asciiWord.test(candidate.at(-1) ?? "") && asciiWord.test(after));
     });
     if (label === undefined) continue;
-    out += text.slice(from, at) + linkFor(label, mentions.get(label)!);
-    from = at + 1 + label.length;
-    at = from - 1;
+    const end = at + 1 + label.length;
+    ranges.push({ start: at, end });
+    at = end - 1;
+  }
+  return ranges;
+}
+
+export function expandMentions(text: string, mentions: MentionRegistry): string {
+  let from = 0;
+  let out = "";
+  for (const { start, end } of mentionRanges(text, mentions)) {
+    const label = text.slice(start + 1, end);
+    out += text.slice(from, start) + linkFor(label, mentions.get(label)!);
+    from = end;
   }
   return out + text.slice(from);
 }
@@ -74,26 +85,82 @@ export function mentionInsertion(
   return `@${label} `;
 }
 
-/**
- * Editing view over a markdown draft: `text` is what the input shows, `setText` stores the markdown for it.
- * Names chosen from suggestions are remembered until `forget()` so they link as soon as they are inserted.
- */
+interface TrackedMention { start: number; end: number; link: string }
+interface EditingText { text: string; ranges: TrackedMention[] }
+
+export function parseMentionText(markdown: string): EditingText {
+  const ranges: TrackedMention[] = [];
+  const registry = new Map<string, MentionRef>();
+  let removed = 0;
+  const text = markdown.replace(mentionLink, (whole, escaped: string, type: MentionEntityType, id: string, offset: number) => {
+    const label = escaped.replace(/\\(.)/gu, "$1");
+    const ref = { type, id };
+    const known = registry.get(label);
+    if ((known && !sameRef(known, ref)) || linkFor(label, ref) !== whole) return whole;
+    registry.set(label, ref);
+    const start = offset - removed;
+    const end = start + 1 + label.length;
+    ranges.push({ start, end, link: whole });
+    removed += whole.length - (end - start);
+    return `@${label}`;
+  });
+  return { text, ranges };
+}
+
+type Suggestion = Pick<UnifiedMentionOption, "type" | "id" | "name" | "insertLabel">;
+
+/** Preserve links wholly outside the replaced text. A selected suggestion supplies its own link. */
+export function editMentionText(previous: EditingText, text: string, caret?: number,
+  picked?: { start: number; end: number; option: Suggestion }): EditingText {
+  const delta = text.length - previous.text.length;
+  let start = 0;
+  let end = previous.text.length;
+  if (picked) {
+    start = picked.start;
+    end = picked.end;
+  } else {
+    // Use the post-edit caret to disambiguate identical text on either side of the edit.
+    while (caret !== undefined && end > 0 && end + delta > caret &&
+      previous.text[end - 1] === text[end + delta - 1]) end--;
+    const limit = Math.min(caret ?? text.length, end, end + delta);
+    while (start < limit && previous.text[start] === text[start]) start++;
+    while (end > start && end + delta > start && previous.text[end - 1] === text[end + delta - 1]) end--;
+  }
+  const ranges: TrackedMention[] = [];
+  for (const range of previous.ranges) {
+    if (range.end <= start) ranges.push(range);
+    else if (range.start >= end) ranges.push({ ...range, start: range.start + delta, end: range.end + delta });
+  }
+  if (picked) {
+    const label = picked.option.insertLabel ?? picked.option.name;
+    if (text.slice(start, end + delta) === `@${label} `) {
+      ranges.push({ start, end: start + label.length + 1, link: formatMentionMarkdown(picked.option).trimEnd() });
+      ranges.sort((a, b) => a.start - b.start);
+    }
+  }
+  return { text, ranges: ranges.filter(range => {
+    const before = text[range.start - 1] ?? "";
+    return before !== "[" && !asciiWord.test(before) &&
+      !(asciiWord.test(text[range.end - 1] ?? "") && asciiWord.test(text[range.end] ?? ""));
+  }) };
+}
+
+export function serializeMentionText({ text, ranges }: EditingText): string {
+  let from = 0;
+  let markdown = "";
+  for (const range of ranges) {
+    markdown += text.slice(from, range.start) + range.link;
+    from = range.end;
+  }
+  return markdown + text.slice(from);
+}
+
 export function useMentionText(markdown: string, setMarkdown: (next: string) => void) {
-  const chosen = useRef(new Map<string, MentionRef>());
-  const parsed = useMemo(() => collapseMentions(markdown), [markdown]);
-  const known = () => new Map([...chosen.current, ...parsed.mentions]);
-  const forget = useCallback(() => chosen.current.clear(), []);
+  const parsed = useMemo(() => parseMentionText(markdown), [markdown]);
   return {
-    text: parsed.text,
-    toMarkdown: (text: string) => expandMentions(text, known()),
-    setText: (text: string) => setMarkdown(expandMentions(text, known())),
-    insertionFor: (option: Pick<UnifiedMentionOption, "type" | "id" | "name" | "insertLabel">) => {
-      const registry = known();
-      const insertion = mentionInsertion(option, registry);
-      const label = option.insertLabel ?? option.name;
-      if (insertion === `@${label} `) chosen.current.set(label, { type: option.type, id: option.id });
-      return insertion;
-    },
-    forget,
+    ...parsed,
+    setText: (text: string, caret?: number, picked?: { start: number; end: number; option: Suggestion }) =>
+      setMarkdown(serializeMentionText(editMentionText(parsed, text, caret, picked))),
+    insertionFor: (option: Suggestion) => mentionInsertion(option, collapseMentions(markdown).mentions),
   };
 }

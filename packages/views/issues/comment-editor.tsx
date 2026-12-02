@@ -11,7 +11,8 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
-import { collapseMentions, expandMentions, mentionInsertion } from "../shared/mention-text";
+import { MentionHighlight } from "../shared/mention-highlight";
+import { collapseMentions, parseMentionText, editMentionText, serializeMentionText, mentionInsertion } from "../shared/mention-text";
 import {
   groupMentionOptions, UnifiedComposerPopover,
   type MentionEntityType, type UnifiedMentionOption,
@@ -56,9 +57,8 @@ export function CommentEditor({
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   // The input shows mention links by name; `markdown` below is what gets previewed and submitted.
-  const [shown] = useState(() => collapseMentions(initial));
-  const mentions = useRef(shown.mentions);
-  const [value, setValue] = useState(shown.text);
+  const [shown, setShown] = useState(() => parseMentionText(initial));
+  const value = shown.text;
   const text = useRef(shown.text);
   const selection = useRef({ start: shown.text.length, end: shown.text.length });
   const restore = useRef(false);
@@ -143,9 +143,9 @@ export function CommentEditor({
     textarea.current?.setSelectionRange(selection.current.start, selection.current.end);
   });
 
-  function change(next: string) {
+  function change(next: string, caret?: number, picked?: { start: number; end: number; option: UnifiedMentionOption }) {
     text.current = next;
-    setValue(next);
+    setShown(previous => editMentionText(previous, next, caret, picked));
     setInvalid(undefined);
     onDraftChange?.();
   }
@@ -164,18 +164,18 @@ export function CommentEditor({
     setActive(0);
   }
 
-  function insert(source: string, at = selection.current) {
+  function insert(source: string, at = selection.current, option?: UnifiedMentionOption) {
     const next = text.current.slice(0, at.start) + source + text.current.slice(at.end);
     const caret = at.start + source.length;
     selection.current = { start: caret, end: caret };
     restore.current = true;
     setMention(undefined);
-    change(next);
+    change(next, caret, option ? { ...at, option } : undefined);
   }
 
   function selectMention(option: UnifiedMentionOption) {
     if (!mention) return;
-    insert(mentionInsertion(option, mentions.current), mention);
+    insert(mentionInsertion(option, collapseMentions(serializeMentionText(shown)).mentions), mention, option);
     textarea.current?.focus();
   }
 
@@ -221,7 +221,7 @@ export function CommentEditor({
       setInvalid(t("issueCommentRequired"));
       return;
     }
-    const markdown = expandMentions(value, mentions.current);
+    const markdown = serializeMentionText(shown);
     if ([...markdown].length > limit) {
       setInvalid(t("issueMarkdownTooLong"));
       return;
@@ -256,51 +256,53 @@ export function CommentEditor({
     event.preventDefault();
     submitForm();
   }}>
-    {preview ? (value ? <Markdown source={expandMentions(value, mentions.current)} slug={slug} members={members} agents={agents.data?.agents}
+    {preview ? (value ? <Markdown source={serializeMentionText(shown)} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
       membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} hideLabel={compact} error={invalid ?? error} hint={!compact && comment === "create" ? t("commentNoteHint") : undefined}>
       {props => <div className="relative">
-        <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={compact ? 2 : previewBase === undefined ? 3 : 7}
-          placeholder={compact ? label : undefined}
-          className={compact ? "min-h-[3.25rem]! max-h-44 resize-y" : undefined}
-          value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"
-          aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={event => {
-            composing.current = false;
-            text.current = event.currentTarget.value;
-            flushPendingDictation();
-          }}
-          onChange={event => {
-            change(event.target.value);
-            capture(event.target, true);
-          }}
-          onSelect={event => capture(event.currentTarget, false)}
-          onBlur={() => setMention(undefined)}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return;
-            if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !open) {
-              event.preventDefault();
-              submitForm();
-              return;
-            }
-            if (!mention) return;
-            if (event.key === "Escape") {
-              event.preventDefault();
-              setMention(undefined);
-            } else if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-              event.preventDefault();
-              const direction = event.key === "ArrowDown" ? 1 : -1;
-              setActive((activeIndex + direction + suggestions.length) % suggestions.length);
-            } else if (open && event.key === "Enter") {
-              event.preventDefault();
-              const option = suggestions[activeIndex];
-              if (option) selectMention(option);
-            }
-          }} />
+        <MentionHighlight text={value} ranges={shown.ranges} input={textarea}>
+          <Textarea {...props} ref={textarea} autoFocus={autoFocus} rows={compact ? 2 : previewBase === undefined ? 3 : 7}
+            placeholder={compact ? label : undefined}
+            className={compact ? "min-h-[3.25rem]! max-h-44 resize-y" : undefined}
+            value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"
+            aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={event => {
+              composing.current = false;
+              text.current = event.currentTarget.value;
+              flushPendingDictation();
+            }}
+            onChange={event => {
+              change(event.target.value, event.target.selectionStart);
+              capture(event.target, true);
+            }}
+            onSelect={event => capture(event.currentTarget, false)}
+            onBlur={() => setMention(undefined)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !open) {
+                event.preventDefault();
+                submitForm();
+                return;
+              }
+              if (!mention) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setMention(undefined);
+              } else if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                const direction = event.key === "ArrowDown" ? 1 : -1;
+                setActive((activeIndex + direction + suggestions.length) % suggestions.length);
+              } else if (open && event.key === "Enter") {
+                event.preventDefault();
+                const option = suggestions[activeIndex];
+                if (option) selectMention(option);
+              }
+            }} />
+        </MentionHighlight>
         <UnifiedComposerPopover
           mode="mention"
           id={listId}
