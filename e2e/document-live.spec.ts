@@ -529,12 +529,15 @@ test("discussion anchors, block and mention menus and image paste reach a second
     await expect(
       body(peer).locator('iframe[sandbox="allow-scripts"]'),
     ).toBeVisible();
-    await peer.getByRole("button", { name: "H1 Three" }).click();
+    await peer
+      .getByRole("complementary", { name: t("docInspectorLabel") })
+      .getByRole("button", { name: /Three/u })
+      .click();
     await peer.getByRole("button", { name: t("docMore") }).click();
     await expect(
       peer.getByRole("button", { name: t("docTabHistory") }),
     ).toBeVisible();
-    await peer.keyboard.press("Escape");
+    await peer.getByRole("button", { name: t("docMore") }).click();
     await body(page).getByText("bold", { exact: true }).dblclick();
     await page.getByRole("button", { name: t("docSelectionComment") }).click();
     const dialog = page.getByRole("dialog");
