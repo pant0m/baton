@@ -95,8 +95,19 @@ export function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
     process.kill(-pid, signal);
     return true;
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== "ESRCH") throw cause;
-    return false;
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM" && process.platform === "darwin") {
+      // During Darwin process-group teardown the last member may already be
+      // a zombie. Verify that nothing can still run before accepting the exit.
+      const rows = execFileSync("/bin/ps", ["-axo", "pgid=,stat="], { encoding: "utf8" });
+      const live = rows.split("\n").some(row => {
+        const [group, state] = row.trim().split(/\s+/u);
+        return group === String(pid) && state && !state.startsWith("Z");
+      });
+      if (!live) return false;
+    }
+    throw cause;
   }
 }
 
