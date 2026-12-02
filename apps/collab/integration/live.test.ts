@@ -1288,6 +1288,83 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     const reconciled = await apiCall("GET", "/api/docs/" + id);
     expect(reconciled.content).toBe(`Now Check ${neutral}`);
   });
+  test("a client joining while an unload save is in flight edits without false stale_epoch", async () => {
+    await stop("SIGTERM");
+    let intercept = false;
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((r) => {
+      releaseSave = r;
+    });
+    let notifySave!: () => void;
+    const saveArrived = new Promise<void>((r) => {
+      notifySave = r;
+    });
+    const proxy = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const path = req.url ?? "";
+      if (intercept && path.endsWith("/save")) {
+        notifySave();
+        await saveGate;
+      }
+      if (intercept && path.endsWith("/load")) {
+        releaseSave();
+      }
+      if (intercept && path.endsWith("/head")) {
+        await delay(30);
+      }
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Collab-Secret": String(req.headers["x-collab-secret"]),
+        "X-Workspace-ID": String(req.headers["x-workspace-id"]),
+        "X-Member-ID": String(req.headers["x-member-id"]),
+      };
+      if (req.headers["x-baton-socket"])
+        headers["X-Baton-Socket"] = String(req.headers["x-baton-socket"]);
+      if (req.headers["x-baton-ticket"])
+        headers["X-Baton-Ticket"] = String(req.headers["x-baton-ticket"]);
+      const reply = await fetch(
+        new URL(path, process.env.BATON_COLLAB_INTERNAL_URL!),
+        {
+          method: "POST",
+          headers,
+          body: Buffer.concat(chunks).toString(),
+        },
+      );
+      res.writeHead(reply.status).end(await reply.text());
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    try {
+      await start("http://127.0.0.1:" + (proxy.address() as AddressInfo).port);
+      const id = await create("hello"),
+        a = await connect(id);
+      text(a, 0).insert(0, "first ");
+      await eventually(() => a.unsyncedChanges === 0);
+
+      intercept = true;
+      drop(a);
+      await saveArrived;
+
+      const b = await connect(id, other);
+      let closeReason = "";
+      b.on("close", ({ event }: onCloseParameters) => {
+        closeReason = event.reason;
+      });
+      intercept = false;
+
+      expect(closeReason).toBe("");
+      text(b, 0).insert(0, "second ");
+      await eventually(() => b.unsyncedChanges === 0 && closeReason === "");
+      expect((await apiCall("GET", "/api/docs/" + id)).content).toBe(
+        "second first hello",
+      );
+    } finally {
+      await stop("SIGTERM");
+      proxy.close();
+      await start();
+    }
+  });
   test("removed member loses presence and access", async () => {
     const id = await create(),
       owner = await connect(id);
