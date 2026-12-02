@@ -558,3 +558,23 @@ func TestReadyPullRequestUsesOnlyDeliveryCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestShipResponseRedactsCredential(t *testing.T) {
+	info := remoteRepoInfo{Provider: "gitlab", Token: "test-private-credential"}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, info.Token, 403) }))
+	defer srv.Close()
+	err := doShipJSON(t.Context(), srv.Client(), "GET", srv.URL, info, nil, nil)
+	if err == nil || strings.Contains(err.Error(), info.Token) {
+		t.Fatal("response text exposed test credential")
+	}
+}
+
+func TestShipRedirectStaysOnAPIOrigin(t *testing.T) {
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("request reached another origin") }))
+	defer target.Close()
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
+	defer api.Close()
+	if err := doShipJSON(t.Context(), api.Client(), "GET", api.URL, remoteRepoInfo{Provider: "gitlab"}, nil, nil); err == nil {
+		t.Fatal("cross-origin redirect allowed")
+	}
+}

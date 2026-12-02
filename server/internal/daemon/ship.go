@@ -734,8 +734,25 @@ func doShipJSON(ctx context.Context, client *http.Client, method, endpoint strin
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	}
 
-	resp, err := client.Do(req)
+	scoped := *client
+	scoped.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != req.URL.Scheme || !strings.EqualFold(next.URL.Host, req.URL.Host) {
+			return errors.New("hosting API redirected to a different origin")
+		}
+		if len(via) >= 10 {
+			return errors.New("too many hosting API redirects")
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(next, via)
+		}
+		return nil
+	}
+	resp, err := scoped.Do(req)
 	if err != nil {
+		// Redirect failures may quote the Location URL supplied by the server.
+		if clean := agent.NewRedactor(info.Token).RedactString(err.Error()); clean != err.Error() {
+			return errors.New(clean)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -744,7 +761,7 @@ func doShipJSON(ctx context.Context, client *http.Client, method, endpoint strin
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet := truncateUTF8(strings.TrimSpace(string(respBytes)), 512)
+		snippet := truncateUTF8(agent.NewRedactor(info.Token).RedactString(strings.TrimSpace(string(respBytes))), 512)
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
 	}
 	if dst != nil && len(respBytes) > 0 {

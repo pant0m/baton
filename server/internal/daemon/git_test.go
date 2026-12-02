@@ -151,3 +151,22 @@ func TestRemoteGitCredentialsAreScopedAndRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenTransportPolicy(t *testing.T) {
+	info := remoteRepoInfo{Token: "fixture"}
+	for _, key := range []string{"GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_TRACE2"} {
+		t.Setenv(key, "fixture-trace")
+	}
+	httpRunner := gitRunner{}.withRemoteAuth("http://localhost/repo", info)
+	if strings.Contains(strings.Join(httpRunner.env, " "), "Authorization") {
+		t.Error("HTTP repository selected token")
+	}
+	https := gitRunner{}.withRemoteAuth("https://localhost/repo", info)
+	mode, err := https.Output(t.Context(), "", "config", "--get-urlmatch", "http.followRedirects", "https://localhost/repo")
+	if mode != "false" || err != nil {
+		t.Errorf("followRedirects = %q, expected false", mode)
+	}
+	if strings.Contains(strings.Join(https.command(t.Context(), "", []string{"version"}).Env, " "), "fixture-trace") {
+		t.Error("trace target inherited")
+	}
+}

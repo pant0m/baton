@@ -511,7 +511,11 @@ func prepareWorktree(ctx context.Context, cfg WorkspaceConfig, path, mirror stri
 		if info.Provider != "" && (strings.HasPrefix(repo.URL, "https://") || strings.HasPrefix(repo.URL, "http://")) &&
 			(strings.Contains(message, "authentication failed") || strings.Contains(message, "terminal prompts disabled") ||
 				strings.Contains(message, "returned error: 401") || strings.Contains(message, "returned error: 403") || strings.Contains(message, "repository not found")) {
-			return &PreparationError{"repository_auth_required", "repository access requires a token with read permission in the agent environment"}
+			detail := "repository access requires a token with read permission in the agent environment"
+			if remoteGit.authHint != "" {
+				detail += "; " + remoteGit.authHint
+			}
+			return &PreparationError{"repository_auth_required", detail}
 		}
 		return err
 	}

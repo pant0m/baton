@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -844,7 +845,7 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 	}
 	const token = "fixture-agent-token"
 	files := http.FileServer(http.Dir(bare))
-	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if u, p, ok := r.BasicAuth(); !ok || u != "x-access-token" || (p != token && p != "machine-fixture") {
 			w.Header().Set("WWW-Authenticate", `Basic realm="repo"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
@@ -856,6 +857,13 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 	// Do not invoke a real host credential helper in the unauthenticated case.
 	t.Setenv("HOME", t.TempDir())
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[credential]\nhelper =\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	certFile := filepath.Join(os.Getenv("HOME"), "fixture-ca.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: host.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", certFile); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "GITLAB_API_URL"} {
@@ -894,5 +902,30 @@ func TestPrivateRepositoryCloneAndFetch(t *testing.T) {
 		if err != nil || strings.Contains(config, token) || strings.Contains(config, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))) || !strings.Contains(config, "remote.origin.url="+remote) {
 			t.Fatal("unexpected persisted repository configuration", err)
 		}
+	}
+}
+
+func TestAuthenticatedGitRequiresFinalURL(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/final/") {
+			t.Error("Git followed a repository redirect")
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/final/repo.git/info/refs", http.StatusMovedPermanently)
+	}))
+	defer host.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: host.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner := gitRunner{}
+	if _, err := runner.Output(t.Context(), "", "config", "--global", "http.sslCAInfo", ca); err != nil {
+		t.Fatal(err)
+	}
+	url := host.URL + "/repo.git"
+	if _, err := runner.withRemoteAuth(url, remoteRepoInfo{Token: "fixture"}).Output(t.Context(), "", "ls-remote", url); err == nil || !strings.Contains(err.Error(), "final HTTPS repository URL") {
+		t.Fatalf("redirect diagnostic: %v", err)
 	}
 }

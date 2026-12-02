@@ -30,6 +30,7 @@ type gitRunner struct {
 	timeout       time.Duration
 	env           []string
 	redactor      *agent.Redactor
+	authHint      string
 }
 
 // workspaceGit prepares and fetches repositories; the caller's context bounds
@@ -57,7 +58,10 @@ func (g gitRunner) Env(env ...string) gitRunner {
 // Scope the header to the repository and the lifetime of this git process.
 func (g gitRunner) withRemoteAuth(remote string, info remoteRepoInfo) gitRunner {
 	u, err := url.Parse(remote)
-	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || info.Token == "" {
+	if err == nil && u.Scheme == "http" && info.Token != "" {
+		g.authHint = "repository tokens require HTTPS"
+	}
+	if err != nil || u.User != nil || u.Scheme != "https" || info.Token == "" {
 		return g
 	}
 	user := "x-access-token"
@@ -66,7 +70,8 @@ func (g gitRunner) withRemoteAuth(remote string, info remoteRepoInfo) gitRunner 
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + info.Token))
 	g.redactor = agent.NewRedactor(info.Token, basic)
-	return g.Env("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+remote+".extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
+	g.authHint = "authenticated Git redirects are disabled; use the final HTTPS repository URL"
+	return g.Env("GIT_TRACE2=0", "GIT_TRACE2_EVENT=0", "GIT_TRACE2_PERF=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=http."+remote+".followRedirects", "GIT_CONFIG_VALUE_1=false", "GIT_CONFIG_KEY_0=http."+remote+".extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
 }
 
 func (g gitRunner) redact(s string) string {
@@ -120,6 +125,9 @@ func (g gitRunner) Raw(ctx context.Context, dir string, args ...string) ([]byte,
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		if g.authHint != "" {
+			err = fmt.Errorf("%w (%s)", err, g.authHint)
+		}
 		if diagnostic := redactGitDiagnostic(g.redact(stderr.String())); diagnostic != "" {
 			return out, fmt.Errorf("git command failed: %w: %s", err, diagnostic)
 		}
@@ -140,6 +148,9 @@ func (g gitRunner) Combined(ctx context.Context, dir string, args ...string) (st
 	ctx, cancel := g.context(ctx)
 	defer cancel()
 	out, err := g.command(ctx, dir, args).CombinedOutput()
+	if err != nil && g.authHint != "" {
+		err = fmt.Errorf("%w (%s)", err, g.authHint)
+	}
 	return g.redact(string(out)), err
 }
 
