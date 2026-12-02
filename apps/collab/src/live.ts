@@ -399,7 +399,7 @@ export class Live {
       const contributors = new Map(this.contributors),
         writers = new Map(this.writers);
       const image = this.image();
-      const ranges = writerRanges(this.doc);
+      const ranges = writers.size ? writerRanges(this.doc) : [];
       const storedWriters = Object.entries(image.writers).map(
         ([key, actor]) => ({
           ...ranges[Number(key)]!,

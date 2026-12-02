@@ -222,6 +222,12 @@ const engine = new Hocuspocus<Session>({
     if ((type === 1 || type === 2) && !connection.readOnly) {
       const live = lives.get(documentName);
       if (!live) reject("stale_epoch", 4409);
+      // An empty Yjs v1 update contains zero structs and an empty delete set.
+      // Fresh clients send this as sync step 2 regardless of document size.
+      if (payload.length === 2 && payload[0] === 0 && payload[1] === 0) {
+        await checkAccess(connection.context.socket);
+        return;
+      }
       const release = await live.holdInput(connection.context.ticket);
       let dirty = false;
       try {

@@ -18,8 +18,12 @@ const api = process.env.LIVE_API,
 const clients = new Set<HocuspocusProvider>();
 let sidecar: ChildProcess;
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function eventually(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 120; i++) {
+async function eventually(
+  check: () => boolean | Promise<boolean>,
+  timeout = 4800,
+) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     if (await check()) return;
     await delay(40);
   }
@@ -81,7 +85,7 @@ async function connect(
     },
   });
   clients.add(p);
-  await eventually(() => p.synced || Boolean(failure));
+  await eventually(() => p.synced || Boolean(failure), 8000);
   if (refuse) expect(failure).toBe(refuse);
   else expect(failure).toBe("");
   return p;
@@ -213,6 +217,19 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     expect(d.block_authors[0].id).not.toBe(process.env.LIVE_OTHER_ID);
     expect(d.block_authors[1].id).toBe(process.env.LIVE_OTHER_ID);
   });
+  test.each([524288, 1048576, 1572864, 2097150])(
+    "first sync of %i bytes fits the browser deadline",
+    async (size) => {
+      const content = "a".repeat(size);
+      const id = await create(content);
+      const start = performance.now();
+      const client = await connect(id);
+      const elapsed = Math.round(performance.now() - start);
+      console.log("first sync", size, elapsed, "ms");
+      expect(elapsed).toBeLessThan(8000);
+      expect(markdown(client.document) === content).toBe(true);
+    },
+  );
   test("oversized paste keeps the last savable body", async () => {
     const original = "a".repeat((2 << 20) - 2);
     const id = await create(original),
