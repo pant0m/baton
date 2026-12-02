@@ -59,8 +59,11 @@ type ClaimRequest struct {
 // MaxClaimBundleBytes bounds the encoded JSON body of a successful claim.
 const MaxClaimBundleBytes = 64 << 20
 
+const BranchModelTask = "task"
+
 // RunExecutionBundle contains credentials and must be served with Cache-Control: no-store.
 type RunExecutionBundle struct {
+	BranchModel            string                 `json:"branch_model,omitempty"`
 	Run                    RunDescriptor          `json:"run"`
 	RunToken               string                 `json:"run_token"`
 	RunTokenExpiresAt      time.Time              `json:"run_token_expires_at"`

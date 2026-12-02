@@ -410,6 +410,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		RouteIndex: int(claim.RouteIndex), RoutedFromRunID: pgconv.PtrUUID(claim.RoutedFromRunID),
 		RouteReason: claim.RouteReason, EffectiveModel: claim.EffectiveModel,
 	}}
+	if out.Run.Scope == "issue" {
+		out.BranchModel = protocol.BranchModelTask
+	}
 	if s.MCP != nil {
 		if _, _, refreshErr := s.MCP.LoadAgentMCPLayersForRun(ctx, wsID, claim.AgentID); refreshErr != nil {
 			return nil, refreshErr

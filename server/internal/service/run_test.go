@@ -551,3 +551,23 @@ func TestClaimCompensationLeavesReplacedGenerationForRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimedIssueRunDeclaresTaskBranchModel(t *testing.T) {
+	f := newRunFixture(t)
+	run := f.seedRun(t, f.createRunIssue(t, "todo").ID)
+	if got := f.mustClaim(t, run).BranchModel; got != "task" {
+		t.Fatalf("branch model = %q", got)
+	}
+}
+
+func TestClaimedChatRunDeclaresNoBranchModel(t *testing.T) {
+	f := newRunFixture(t)
+	chats, chat := newRunChat(t, f)
+	sent, err := chats.SendMessage(t.Context(), f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Question", ClientOpID: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.mustClaim(t, sent.Run.ID).BranchModel; got != "" {
+		t.Fatalf("branch model = %q", got)
+	}
+}
