@@ -138,6 +138,19 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 			s.recoverStrandedFailover(ctx, wsID, runID, grace)
 		}
 	}
+	wakeableIssues, err := s.runs.queries.ListIssuesWithWakeablePeerAsks(ctx, now)
+	if err != nil {
+		s.logError(ctx, "list issues with wakeable peer asks", err)
+		return
+	}
+	for _, item := range wakeableIssues {
+		if ctx.Err() != nil {
+			return
+		}
+		if wErr := s.runs.WakePeerAskers(ctx, item.WorkspaceID, item.IssueID); wErr != nil {
+			s.logError(ctx, "wake peer askers", wErr)
+		}
+	}
 }
 
 func (s *RunSweeper) publishOffline(ctx context.Context, wsID uuid.UUID, start, end time.Time) bool {

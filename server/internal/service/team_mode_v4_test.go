@@ -225,7 +225,7 @@ func TestTeamModeSharedChatSessionAndRunAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	session, err := f.q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{
-		WorkspaceID: f.ws, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, RuntimeID: f.claim.RuntimeID, AgentID: f.agent,
+		WorkspaceID: f.ws, ChatID: chat.ID, RuntimeID: f.claim.RuntimeID, AgentID: f.agent,
 	})
 	if err != nil || session.SessionID != "shared-session" {
 		t.Fatalf("session saved under chat owner = %+v, %v", session, err)

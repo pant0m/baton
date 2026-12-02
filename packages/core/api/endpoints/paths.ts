@@ -95,6 +95,11 @@ export const issueCommentResolvePath = (issueId: string, commentId: string) =>
 export const issueCommentReactionsPath = (issueId: string, commentId: string) =>
   `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/reactions`;
 export const issueWakeupsPath = (issueId: string) => `${issuePath(issueId)}/wakeups`;
+export const issuePeerAsksPath = (issueRef: string) => `${issuePath(issueRef)}/peer-asks`;
+export const issuePeerAskReplyPath = (issueRef: string, askId: string) =>
+  `${issuePeerAsksPath(issueRef)}/${encodeURIComponent(askId)}/reply`;
+export const issuePeerAskCancelPath = (issueRef: string, askId: string) =>
+  `${issuePeerAsksPath(issueRef)}/${encodeURIComponent(askId)}/cancel`;
 export const chatWakeupsPath = (chatId: string) => `${chatPath(chatId)}/wakeups`;
 export const wakeupPath = (id: string) => `/api/wakeups/${encodeURIComponent(id)}`;
 export const dashboardSummary = "/api/dashboard/summary";

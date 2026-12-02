@@ -73,6 +73,7 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventDocDeleted:              {value: id},
 		service.EventDocCommentChanged:       {value: service.DocCommentChanged{ID: id, DocID: id}},
 		service.EventIssueDeliverableChanged: {value: service.IssueDeliverableChanged{ID: id, IssueID: id}},
+		service.EventPeerAskChanged:          {value: service.PeerAskChanged{ID: id, IssueID: id}},
 		service.EventCommentReactionChanged:  {value: service.CommentReactionChanged{IssueID: id, CommentID: id}},
 		service.EventWakeupChanged:           {value: service.WakeupChanged{ID: id, IssueID: &id}},
 		service.EventIssueSubscriberChanged:  {value: service.IssueSubscriberChanged{IssueID: id, UserID: id}},

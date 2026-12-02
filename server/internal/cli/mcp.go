@@ -1097,6 +1097,98 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "baton_peer_ask",
+			Description: "Ask a teammate agent a cooperative question on an issue without transferring issue ownership.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "target_agent_id", "body"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"target_agent_id": map[string]any{
+						"type":        "string",
+						"description": "Target agent UUID or name.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Question Markdown body for the target teammate agent.",
+					},
+					"ttl_seconds": map[string]any{
+						"type":        "integer",
+						"minimum":     1,
+						"description": "Optional time-to-live in seconds before the peer question expires.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_peer_reply",
+			Description: "Reply to a pending peer question on an issue by ask UUID.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "ask_id", "body"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"ask_id": map[string]any{
+						"type":        "string",
+						"description": "Peer ask UUID to answer.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Reply Markdown body.",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_issue_checkpoint",
+			Description: "Record a structured milestone checkpoint on an issue and optionally enqueue a clean continuation run.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "body"},
+				"properties": map[string]any{
+					"issue": map[string]any{
+						"type":        "string",
+						"description": "Issue identifier (for example BAT-12) or UUID.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Structured checkpoint summary for the next continuation leg.",
+					},
+					"continue": map[string]any{
+						"type":        "boolean",
+						"default":     true,
+						"description": "Whether Baton should enqueue a continuation run (default true).",
+					},
+					"fresh_session": map[string]any{
+						"type":        "boolean",
+						"default":     true,
+						"description": "Whether the continuation run should start in a fresh native session (default true).",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "Optional workspace slug or UUID override.",
+					},
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -1163,7 +1255,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 
 	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
 		switch params.Name {
-		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment":
+		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment",
+			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint":
 			return jsonRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
@@ -1203,6 +1296,12 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callWakeupList(ctx, params.Arguments)
 	case "baton_wakeup_cancel":
 		result = s.callWakeupCancel(ctx, params.Arguments)
+	case "baton_peer_ask":
+		result = s.callPeerAsk(ctx, params.Arguments)
+	case "baton_peer_reply":
+		result = s.callPeerReply(ctx, params.Arguments)
+	case "baton_issue_checkpoint":
+		result = s.callIssueCheckpoint(ctx, params.Arguments)
 	default:
 		known = false
 	}
@@ -2045,6 +2144,131 @@ func (s *mcpStdioServer) callWakeupCancel(ctx context.Context, raw json.RawMessa
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(cancelled)
+}
+
+func (s *mcpStdioServer) callPeerAsk(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue         string `json:"issue"`
+		TargetAgentID string `json:"target_agent_id"`
+		Body          string `json:"body"`
+		TTLSeconds    *int   `json:"ttl_seconds"`
+		Workspace     string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	if strings.TrimSpace(args.TargetAgentID) == "" {
+		return toolErrorResult(usageError("target_agent_id is required"))
+	}
+	if strings.TrimSpace(args.Body) == "" {
+		return toolErrorResult(usageError("body is required"))
+	}
+	if args.TTLSeconds != nil && *args.TTLSeconds <= 0 {
+		return toolErrorResult(usageError("ttl_seconds must be a positive integer"))
+	}
+
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	targetID, err := resolveTargetAgentID(ctx, client, args.TargetAgentID)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+
+	payload := map[string]any{
+		"target_agent_id": targetID,
+		"body":            args.Body,
+	}
+	if args.TTLSeconds != nil {
+		payload["ttl_seconds"] = *args.TTLSeconds
+	}
+	var created json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuePath(ref)+"/peer-asks", payload, &created); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(created)
+}
+
+func (s *mcpStdioServer) callPeerReply(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		AskID     string `json:"ask_id"`
+		Body      string `json:"body"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	askID, err := uuid.Parse(strings.TrimSpace(args.AskID))
+	if err != nil || askID == uuid.Nil {
+		return toolErrorResult(usageError("ask_id must be a valid UUID"))
+	}
+	if strings.TrimSpace(args.Body) == "" {
+		return toolErrorResult(usageError("body is required"))
+	}
+
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var replied json.RawMessage
+	path := issuePath(ref) + "/peer-asks/" + url.PathEscape(askID.String()) + "/reply"
+	if err := client.Do(ctx, http.MethodPost, path, map[string]string{"body": args.Body}, &replied); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(replied)
+}
+
+func (s *mcpStdioServer) callIssueCheckpoint(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue        string `json:"issue"`
+		Body         string `json:"body"`
+		Continue     *bool  `json:"continue"`
+		FreshSession *bool  `json:"fresh_session"`
+		Workspace    string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	if strings.TrimSpace(args.Body) == "" {
+		return toolErrorResult(usageError("body is required"))
+	}
+	cont := true
+	if args.Continue != nil {
+		cont = *args.Continue
+	}
+	freshSession := true
+	if args.FreshSession != nil {
+		freshSession = *args.FreshSession
+	}
+
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	payload := map[string]any{
+		"body":          args.Body,
+		"continue":      cont,
+		"fresh_session": freshSession,
+	}
+	var recorded json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuePath(ref)+"/checkpoints", payload, &recorded); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(recorded)
 }
 
 func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map[string]any, error) {

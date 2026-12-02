@@ -84,6 +84,7 @@ import type {
 import type {
   CreateChatWakeupInput, CreateIssueWakeupInput, DeleteWakeupResult, UpdateWakeupInput, Wakeup, WakeupList,
 } from "../issues/wakeups-schema";
+import type { PeerAsk, PeerAskList, ReplyPeerAskInput } from "../issues/peer-asks-schema";
 import type { CreateIssueSummonInput, IssueSummon, IssueSummonList } from "../issues/summons-schema";
 import type {
   ControlIssueEnvironmentInput, IssueEnvironmentList, IssueEnvironmentLogs,
@@ -336,6 +337,9 @@ export interface ApiClient {
   markIssueRead(idOrIdentifier: string, scope?: WriteScope): Promise<IssueReadResult>;
   listIssueWakeups(issueId: string, scope?: RequestScope): Promise<WakeupList>;
   createIssueWakeup(issueId: string, input: CreateIssueWakeupInput, scope?: WriteScope): Promise<Wakeup>;
+  listIssuePeerAsks(issueRef: string, scope?: RequestScope): Promise<PeerAskList>;
+  replyIssuePeerAsk(issueRef: string, askId: string, input: ReplyPeerAskInput, scope?: WriteScope): Promise<PeerAsk>;
+  cancelIssuePeerAsk(issueRef: string, askId: string, scope?: WriteScope): Promise<PeerAsk>;
   listChatWakeups(chatId: string, scope?: RequestScope): Promise<WakeupList>;
   createChatWakeup(chatId: string, input: CreateChatWakeupInput, scope?: WriteScope): Promise<Wakeup>;
   updateWakeup(id: string, input: UpdateWakeupInput, scope?: WriteScope): Promise<Wakeup>;

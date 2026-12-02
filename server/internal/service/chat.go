@@ -455,9 +455,10 @@ func (s *ChatService) publishChat(chat db.Chat, userID uuid.UUID) {
 }
 
 type UpdateChatInput struct {
-	Title      *string `json:"title"`
-	Visibility *string `json:"visibility"`
-	AutoMode   *bool   `json:"auto_mode"`
+	AgentID    *uuid.UUID `json:"agent_id"`
+	Title      *string    `json:"title"`
+	Visibility *string    `json:"visibility"`
+	AutoMode   *bool      `json:"auto_mode"`
 }
 
 func (s *ChatService) UpdateTitle(ctx context.Context, ws, userID, id uuid.UUID, title string) (db.Chat, error) {
@@ -473,8 +474,8 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 		if err != nil {
 			return err
 		}
-		if in.Title == nil && in.Visibility == nil && in.AutoMode == nil {
-			return ErrValidation{Field: "title", Message: "expected title, visibility, or auto_mode"}
+		if in.AgentID == nil && in.Title == nil && in.Visibility == nil && in.AutoMode == nil {
+			return ErrValidation{Field: "title", Message: "expected agent_id, title, visibility, or auto_mode"}
 		}
 		if (in.Title != nil || in.Visibility != nil) && !canManageChat(current, member) {
 			return ErrChatForbidden
@@ -495,8 +496,24 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 		if in.AutoMode != nil {
 			current.AutoMode = *in.AutoMode
 		}
+		if in.AgentID != nil {
+			if *in.AgentID == uuid.Nil {
+				return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+			}
+			agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: *in.AgentID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+			}
+			if err != nil {
+				return fmt.Errorf("lock chat target agent: %w", err)
+			}
+			if agent.ArchivedAt.Valid {
+				return ErrAgentAlreadyArchived
+			}
+			current.AgentID = agent.ID
+		}
 		chat, err = q.UpdateChatSettings(ctx, db.UpdateChatSettingsParams{
-			WorkspaceID: ws, ID: id, ActorUserID: userID, CanManageShared: wasShared,
+			AgentID: current.AgentID, WorkspaceID: ws, ID: id, ActorUserID: userID, CanManageShared: wasShared,
 			Title: current.Title, Visibility: current.Visibility, AutoMode: current.AutoMode, UpdatedAt: s.now(),
 		})
 		return chatLookupError(err)
@@ -511,6 +528,7 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 }
 
 type SendChatMessageInput struct {
+	AgentID                      *uuid.UUID `json:"agent_id"`
 	Body, ClientOpID, BusyAction string
 	TargetRunID                  *uuid.UUID
 	SkillSlug                    string
@@ -612,11 +630,30 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 				return fmt.Errorf("validate context project: %w", err)
 			}
 		}
-		agent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: chat.AgentID})
+		targetAgentID := chat.AgentID
+		if in.AgentID != nil {
+			if *in.AgentID == uuid.Nil {
+				return ErrValidation{Field: "agent_id", Message: "agent must belong to this workspace"}
+			}
+			targetAgentID = *in.AgentID
+		}
+		now := s.now()
+		if targetAgentID != chat.AgentID && in.BusyAction != "steer" {
+			chat, err = q.SetChatDefaultAgent(ctx, db.SetChatDefaultAgentParams{
+				WorkspaceID: ws, OwnerUserID: userID, ID: id, AgentID: targetAgentID, UpdatedAt: now,
+			})
+			if err != nil {
+				return chatLookupError(err)
+			}
+		}
+		targetAgent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: targetAgentID})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) && in.AgentID != nil {
+				return ErrValidation{Field: "agent_id", Message: "agent must belong to this workspace"}
+			}
 			return agentWriteError("lock chat agent", err)
 		}
-		if agent.ArchivedAt.Valid {
+		if targetAgent.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived
 		}
 		runs, err := lockUnfinishedChatRuns(ctx, q, ws, id)
@@ -632,13 +669,28 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		}
 		busy := []BusyRecipient{}
 		if active.ID != uuid.Nil {
-			rec, err := busyRecipient(ctx, q, agent, active)
+			activeAgent := targetAgent
+			if active.AgentID != targetAgent.ID {
+				a, aErr := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: active.AgentID})
+				if aErr != nil && !errors.Is(aErr, pgx.ErrNoRows) {
+					return fmt.Errorf("read active chat run agent: %w", aErr)
+				}
+				if aErr == nil {
+					activeAgent = a
+				} else {
+					activeAgent = db.Agent{ID: active.AgentID}
+				}
+			}
+			rec, err := busyRecipient(ctx, q, activeAgent, active)
 			if err != nil {
 				return err
 			}
 			busy = append(busy, rec)
 		}
 		steer := in.BusyAction == "steer"
+		if steer && in.AgentID != nil && active.ID != uuid.Nil && *in.AgentID != active.AgentID {
+			return ErrValidation{Field: "agent_id", Message: "cannot steer an active run belonging to a different agent"}
+		}
 		switch {
 		case steer && (active.ID == uuid.Nil || in.TargetRunID != nil && *in.TargetRunID != active.ID):
 			return &BusyRunError{ErrBusyRunStateChanged, busy}
@@ -647,7 +699,6 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		case active.ID != uuid.Nil && in.BusyAction == "":
 			return &BusyRunError{ErrBusyRunsRequireAction, busy}
 		}
-		now := s.now()
 		params := db.InsertChatMessageParams{ClientOpID: op, CreatedAt: now}
 		if steer {
 			params.SteeredRunID = pgconv.UUID(active.ID)
@@ -663,7 +714,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			}
 			out.Run, out.RunInput = &active, &input
 		} else {
-			queued, err := enqueueChatMessage(ctx, q, chat, agent, out.Message, "chat", now, skillSlug, in.ContextProjectID)
+			queued, err := enqueueChatMessage(ctx, q, chat, targetAgent, out.Message, "chat", now, skillSlug, in.ContextProjectID)
 			if err != nil {
 				return err
 			}
@@ -678,7 +729,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 				return r
 			}, body)), " "))
 			chat, err = q.UpdateChatSettings(ctx, db.UpdateChatSettingsParams{
-				WorkspaceID: ws, ActorUserID: chat.OwnerUserID, ID: id, Title: string(title[:min(len(title), 80)]),
+				AgentID: chat.AgentID, WorkspaceID: ws, ActorUserID: chat.OwnerUserID, ID: id, Title: string(title[:min(len(title), 80)]),
 				Visibility: chat.Visibility, AutoMode: chat.AutoMode, UpdatedAt: now,
 			})
 			if err != nil {

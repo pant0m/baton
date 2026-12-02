@@ -265,11 +265,25 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 			if err != nil {
 				return fmt.Errorf("load chat for session: %w", err)
 			}
-			return q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{WorkspaceID: wsID, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, AgentID: run.AgentID, RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now})
+			return q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{
+				WorkspaceID: wsID, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, AgentID: run.AgentID,
+				RuntimeID: req.RuntimeID, SessionID: req.SessionID, SyncedTurnSeq: 0, UpdatedAt: now,
+			})
+		}
+		var syncedIssueSeq int64
+		var syncedStatusKey, syncedDescSHA string
+		if existing, getErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
+			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
+		}); getErr == nil && existing.RuntimeID == req.RuntimeID && existing.SessionID == req.SessionID {
+			syncedIssueSeq = existing.SyncedIssueSeq
+			syncedStatusKey = existing.SyncedStatusKey
+			syncedDescSHA = existing.SyncedDescriptionSha
 		}
 		if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
 			WorkspaceID: wsID, AgentID: run.AgentID, IssueID: run.IssueID.Bytes,
-			RuntimeID: req.RuntimeID, SessionID: req.SessionID, UpdatedAt: now,
+			RuntimeID: req.RuntimeID, SessionID: req.SessionID,
+			SyncedIssueSeq: syncedIssueSeq, SyncedStatusKey: syncedStatusKey, SyncedDescriptionSha: syncedDescSHA,
+			UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("save session continuation: %w", err)
 		}

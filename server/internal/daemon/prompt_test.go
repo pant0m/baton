@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	"baton/server/internal/service"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
@@ -274,10 +274,11 @@ func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 	bundle := &protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
 		Chat: &protocol.ChatExecutionSnapshot{
-			ID:          chatID,
-			Title:       "Architecture brainstorm",
-			TurnSeq:     3,
-			TriggerBody: "What about locking order?",
+			ID:            chatID,
+			Title:         "Architecture brainstorm",
+			TurnSeq:       3,
+			TriggerBody:   "What about locking order?",
+			SessionSynced: true,
 			History: []protocol.ChatHistoryMessage{
 				{TurnSeq: 1, Role: "user", AuthorName: "Ada", Body: "Let us design direct chat."},
 				{TurnSeq: 1, Role: "assistant", AuthorName: "Bot", Body: "Sure, we can isolate per owner."},
@@ -430,8 +431,8 @@ func TestSquadRosterMentionTokensParseCleanly(t *testing.T) {
 		t.Fatalf("roster did not keep raw display name in Member cell:\n%s", prompt)
 	}
 
-	mentions := service.ParseMentions(prompt)
-	want := map[service.Mention]bool{
+	mentions := parseTestPromptMentions(prompt)
+	want := map[testPromptMention]bool{
 		{Type: "agent", ID: devTeamID}:     true,
 		{Type: "agent", ID: backslashID}:   true,
 		{Type: "agent", ID: backtickID}:    true,
@@ -442,8 +443,46 @@ func TestSquadRosterMentionTokensParseCleanly(t *testing.T) {
 		delete(want, m)
 	}
 	if len(want) != 0 {
-		t.Fatalf("service.ParseMentions missed generated squad tokens: %+v\nparsed=%+v\nprompt=\n%s", want, mentions, prompt)
+		t.Fatalf("mention parser missed generated squad tokens: %+v\nparsed=%+v\nprompt=\n%s", want, mentions, prompt)
 	}
+}
+
+type testPromptMention struct {
+	Type string
+	ID   uuid.UUID
+}
+
+var testMentionTokenRe = regexp.MustCompile(`\[([^\[\]\\` + "`" + `<>|\r\n]+)\]\(mention://(agent|member)/([0-9a-fA-F-]{36})\)`)
+
+func parseTestPromptMentions(body string) []testPromptMention {
+	// Strip matched inline code spans and matched inline HTML comments within each paragraph
+	// (matching CommonMark / service.ParseMentions rules where unmatched openers stay literal text).
+	var out []testPromptMention
+	for para := range strings.SplitSeq(body, "\n\n") {
+		var cleaned strings.Builder
+		for i := 0; i < len(para); {
+			if para[i] == '`' {
+				if end := strings.IndexByte(para[i+1:], '`'); end >= 0 {
+					i += end + 2
+					continue
+				}
+			}
+			if strings.HasPrefix(para[i:], "<!--") {
+				if end := strings.Index(para[i+4:], "-->"); end >= 0 {
+					i += end + 7
+					continue
+				}
+			}
+			cleaned.WriteByte(para[i])
+			i++
+		}
+		for _, m := range testMentionTokenRe.FindAllStringSubmatch(cleaned.String(), -1) {
+			if id, err := uuid.Parse(m[3]); err == nil {
+				out = append(out, testPromptMention{Type: m[2], ID: id})
+			}
+		}
+	}
+	return out
 }
 
 func TestPromptSquadModesAndCIFixInstructions(t *testing.T) {
@@ -539,10 +578,11 @@ func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
 		Run:         protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
 		UserAboutMe: "Staff engineer working on Go and TypeScript.",
 		Chat: &protocol.ChatExecutionSnapshot{
-			ID:          chatID,
-			Title:       "Setup workspace",
-			TurnSeq:     1,
-			TriggerBody: "Create a squad for Core Platform.",
+			ID:            chatID,
+			Title:         "Setup workspace",
+			TurnSeq:       1,
+			TriggerBody:   "Create a squad for Core Platform.",
+			SessionSynced: true,
 			ContextItems: []protocol.ChatContextItem{
 				{Kind: "project", ID: "proj-1", Label: "Core Platform", Summary: "Main Go backend"},
 				{Kind: "agent", ID: "agent-1", Label: "Builder Bot"},
@@ -576,5 +616,274 @@ func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
 	}
 	if !strings.Contains(resumedChat, "## Referenced Workspace Context") || !strings.Contains(resumedChat, `Use skill "baton-chief-of-staff" for this turn.`) {
 		t.Fatalf("resumed chat prompt missing context or requested skill:\n%s", resumedChat)
+	}
+}
+
+func TestV110ChatPromptDeltaSteeredAndUnsyncedFallback(t *testing.T) {
+	chatID := uuid.New()
+	bundle := &protocol.RunExecutionBundle{
+		Run:         protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
+		UserAboutMe: "Principal distributed systems engineer.",
+		Agent:       protocol.AgentExecutionConfig{IsChiefOfStaff: true},
+		Chat: &protocol.ChatExecutionSnapshot{
+			ID:            chatID,
+			Title:         "Multi-agent design room",
+			Visibility:    "workspace",
+			AutoMode:      true,
+			TurnSeq:       5,
+			TriggerBody:   "Can you verify lock ordering on peer_asks?",
+			SessionSynced: true,
+			History: []protocol.ChatHistoryMessage{
+				{TurnSeq: 1, Role: "user", AuthorName: "Alice", Body: "Turn 1 user question."},
+				{TurnSeq: 1, Role: "assistant", AuthorName: "ArchitectBot", Body: "Turn 1 reply."},
+				{TurnSeq: 2, Role: "user", AuthorName: "Alice", Body: "Steer update", Steered: true},
+				{TurnSeq: 3, Role: "user", Body: "Anonymous steered note", Steered: true},
+				{TurnSeq: 4, Role: "assistant", AuthorName: "SecurityBot", Body: "I checked authz boundaries."},
+				{TurnSeq: 5, Role: "user", AuthorName: "Alice", Body: "Can you verify lock ordering on peer_asks?"},
+				{TurnSeq: 6, Role: "user", AuthorName: "Bob", Body: "FUTURE TURN MUST NOT LEAK"},
+			},
+			Delta: []protocol.ChatHistoryMessage{
+				{TurnSeq: 2, Role: "user", AuthorName: "Alice", Body: "Steer update", Steered: true},
+				{TurnSeq: 3, Role: "user", Body: "Anonymous steered note", Steered: true},
+				{TurnSeq: 4, Role: "assistant", AuthorName: "SecurityBot", Body: "I checked authz boundaries."},
+				{TurnSeq: 5, Role: "user", AuthorName: "Alice", Body: "Can you verify lock ordering on peer_asks?"},
+				{TurnSeq: 6, Role: "user", AuthorName: "Bob", Body: "FUTURE DELTA MUST NOT LEAK"},
+			},
+			ContextItems: []protocol.ChatContextItem{
+				{Kind: "issue", ID: "BAT-77", Label: "Peer Ask Spec"},
+			},
+		},
+	}
+
+	// 1. Resumed + SessionSynced + non-empty Delta -> renders Intervening Conversation Delta (without full Turn 1 history).
+	resumedDelta := buildRunPrompt(bundle, true)
+	for _, want := range []string{
+		"Execution mode: AUTOPILOT (AUTO).",
+		"## Intervening Conversation Delta",
+		"Other participants contributed these turns since your last turn in this chat (use baton tools if earlier context is needed):",
+		"Alice (user, steered):\nSteer update",
+		"user (steered):\nAnonymous steered note",
+		"SecurityBot (assistant):\nI checked authz boundaries.",
+		"Current message:\nCan you verify lock ordering on peer_asks?",
+		"## Referenced Workspace Context\n- [issue] Peer Ask Spec (BAT-77)",
+	} {
+		if !strings.Contains(resumedDelta, want) {
+			t.Errorf("resumed delta chat prompt missing %q\n--- prompt ---\n%s", want, resumedDelta)
+		}
+	}
+	for _, unwanted := range []string{
+		"Turn 1 user question.",
+		"Turn 1 reply.",
+		"## About the User",
+		"FUTURE DELTA MUST NOT LEAK",
+		"Conversation history:",
+	} {
+		if strings.Contains(resumedDelta, unwanted) {
+			t.Errorf("resumed delta chat prompt unexpectedly contained %q\n--- prompt ---\n%s", unwanted, resumedDelta)
+		}
+	}
+	if strings.Count(resumedDelta, "Can you verify lock ordering on peer_asks?") != 1 {
+		t.Fatalf("trigger message duplicated in resumed delta prompt:\n%s", resumedDelta)
+	}
+
+	// 2. Resumed + !SessionSynced -> falls back to full cold-start History (including steered labels).
+	bundle.Chat.SessionSynced = false
+	unsyncedFallback := buildRunPrompt(bundle, true)
+	for _, want := range []string{
+		"## About the User\nPrincipal distributed systems engineer.",
+		"Conversation history:",
+		"Turn 1 user question.",
+		"Alice (user, steered):\nSteer update",
+		"user (steered):\nAnonymous steered note",
+		"Current message:\nCan you verify lock ordering on peer_asks?",
+	} {
+		if !strings.Contains(unsyncedFallback, want) {
+			t.Errorf("unsynced fallback chat prompt missing %q\n--- prompt ---\n%s", want, unsyncedFallback)
+		}
+	}
+	if strings.Contains(unsyncedFallback, "FUTURE TURN MUST NOT LEAK") {
+		t.Fatal("unsynced fallback leaked future turn")
+	}
+
+	// 3. Delta > 64 KiB is bounded with chatHistoryTruncatedNotice, preserving newest delta entries.
+	bundle.Chat.SessionSynced = true
+	var hugeDelta []protocol.ChatHistoryMessage
+	for i := int64(1); i <= 6; i++ {
+		hugeDelta = append(hugeDelta, protocol.ChatHistoryMessage{
+			TurnSeq:    i,
+			Role:       "assistant",
+			AuthorName: "TeammateBot",
+			Body:       "DELTA-" + string(rune('0'+i)) + ":" + strings.Repeat("测", 6000),
+		})
+	}
+	bundle.Chat.TurnSeq = 7
+	bundle.Chat.Delta = hugeDelta
+	cappedDeltaPrompt := buildRunPrompt(bundle, true)
+	_, afterHeader, ok := strings.Cut(cappedDeltaPrompt, "Other participants contributed these turns since your last turn in this chat (use baton tools if earlier context is needed):\n")
+	if !ok {
+		t.Fatalf("missing delta intro header:\n%s", cappedDeltaPrompt)
+	}
+	deltaSection, _, ok := strings.Cut(afterHeader, "\n\nCurrent message:\n")
+	if !ok {
+		t.Fatalf("missing Current message separator:\n%s", cappedDeltaPrompt)
+	}
+	if len(deltaSection) > maxPromptInputsBytes || !utf8.ValidString(deltaSection) {
+		t.Fatalf("deltaSection len=%d (max=%d) validUTF8=%t", len(deltaSection), maxPromptInputsBytes, utf8.ValidString(deltaSection))
+	}
+	if !strings.HasPrefix(deltaSection, chatHistoryTruncatedNotice) || !strings.Contains(deltaSection, "DELTA-6:") || strings.Contains(deltaSection, "DELTA-1:") {
+		t.Fatalf("deltaSection did not truncate oldest entries properly: %.140q", deltaSection)
+	}
+}
+
+func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
+	askID := uuid.New()
+	parentID := uuid.New()
+	wt := &localWorktreeSession{branch: "baton/eng-200", baseCommit: "deadbeef1234"}
+
+	bundle := &protocol.RunExecutionBundle{
+		Run:         protocol.RunDescriptor{Scope: "issue", TriggerKind: "peer_reply"},
+		UserAboutMe: "Prefer small focused commits.",
+		Project:     &protocol.ProjectSnapshot{Name: "Orchestrator"},
+		Issue: protocol.IssueSnapshot{
+			ID:                 uuid.New(),
+			Identifier:         "ENG-200",
+			Title:              "Cross-harness handoff",
+			Priority:           "urgent",
+			StatusKey:          "in_progress",
+			PreviousStatusKey:  "todo",
+			ParentID:           &parentID,
+			DirectAssignee:     true,
+			Description:        "Full long specification that is already in turn 1.",
+			AcceptanceCriteria: "1. Zero regressions.\n2. Deterministic tests.",
+			ReviewFeedback:     "Address edge cases.",
+			SessionSynced:      true,
+			DescriptionChanged: false,
+			DeltaComments: []protocol.IssueDeltaComment{
+				{IssueSeq: 4, AuthorType: "member", AuthorName: "Alice", Body: "Moved to in_progress; please check schema."},
+				{IssueSeq: 5, AuthorType: "agent", AuthorName: "SecurityBot", Body: "Confirmed workspace scoping."},
+			},
+			PeerContext: &protocol.PeerExecutionContext{
+				AskID:           askID,
+				Kind:            "reply",
+				TargetAgentName: "SecurityBot",
+				Status:          "answered",
+				Resolution:      "agent_reply",
+				QuestionBody:    "Does lock rank 15 allow locking peer_asks after run_inputs?",
+				ReplyBody:       "Yes, peer_asks is rank 15 strictly after run_inputs (rank 14).",
+			},
+			ContinuationSummary: "Completed migration 054 and sqlc queries; CLI and MCP wiring remain.",
+			ContinuationHop:     2,
+		},
+		WorkflowStep: &protocol.WorkflowStepSnapshot{
+			StatusKey:     "in_progress",
+			NextStatusKey: "in_review",
+			Instructions:  "Run full test suite.",
+		},
+		JoinedChildren: []protocol.JoinedChildSnapshot{
+			{ID: uuid.New(), Identifier: "ENG-201", Title: "Schema migration", StatusKey: "done"},
+		},
+		Inputs: []protocol.RunInputSnapshot{
+			{ID: uuid.New(), Kind: "peer_reply", AuthorType: "agent", AuthorName: "SecurityBot", Body: "Reply trigger comment"},
+		},
+	}
+
+	// 1. Resumed + SessionSynced + !DescriptionChanged: omits UserAboutMe & unchanged spec, emits Since Your Last Run + Peer Reply + Checkpoint + Worktree.
+	resumedGot := buildRunPromptWithWorktree(bundle, true, wt)
+	for _, want := range []string{
+		"Baton issue ENG-200: Cross-harness handoff\nPriority: urgent\nStatus: in_progress\nProject: Orchestrator\n",
+		"baton_peer_ask / baton_peer_reply",
+		"baton_issue_checkpoint",
+		"Assignment: this issue is assigned directly to you.",
+		"Sub-issue completion: this is a sub-issue.",
+		"## Workflow Step",
+		"## All Sub-Issues Completed",
+		"## Since Your Last Run\nStatus changed: todo -> in_progress\n\n[Alice (member) | #4]\nMoved to in_progress; please check schema.\n\n[SecurityBot (agent) | #5]\nConfirmed workspace scoping.\n",
+		"## Peer Reply Received\nAsk ID: " + askID.String() + "\nTeammate: @SecurityBot\nStatus: answered (agent_reply)\nYour original question:\nDoes lock rank 15 allow locking peer_asks after run_inputs?\n\nReply:\nYes, peer_asks is rank 15 strictly after run_inputs (rank 14).\n\nContinue your work on this issue using the reply above.",
+		"## Milestone Checkpoint Handoff (Continuation #2)\nPrevious leg checkpoint summary:\nCompleted migration 054 and sqlc queries; CLI and MCP wiring remain.\n\nInspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint ENG-200 --body \"<summary>\" --continue.",
+		"## Triggering Comments",
+		"## Task Branch & Delivery Rules",
+	} {
+		if !strings.Contains(resumedGot, want) {
+			t.Errorf("resumed issue prompt missing %q\n--- prompt ---\n%s", want, resumedGot)
+		}
+	}
+	for _, unwanted := range []string{
+		"## About the User",
+		"Full long specification that is already in turn 1.",
+		"Zero regressions.",
+		"Address edge cases.",
+		"## Updated Issue Specification",
+	} {
+		if strings.Contains(resumedGot, unwanted) {
+			t.Errorf("resumed issue prompt with unchanged spec unexpectedly contained %q\n--- prompt ---\n%s", unwanted, resumedGot)
+		}
+	}
+
+	// 2. Resumed + SessionSynced + DescriptionChanged=true -> includes Updated Issue Specification!
+	bundle.Issue.DescriptionChanged = true
+	bundle.Issue.PreviousStatusKey = "in_progress" // unchanged status
+	bundle.Issue.DeltaComments = nil               // no delta comments -> omit Since Your Last Run
+	bundle.Issue.PeerContext = &protocol.PeerExecutionContext{
+		AskID:          askID,
+		Kind:           "ask",
+		AskerAgentName: "@BuilderBot",
+		QuestionBody:   "Should baton peer ask accept case-insensitive agent names?",
+	}
+	changedSpecGot := buildRunPrompt(bundle, true)
+	for _, want := range []string{
+		"## Updated Issue Specification\nDescription:\nFull long specification that is already in turn 1.",
+		"Acceptance criteria:\n1. Zero regressions.\n2. Deterministic tests.",
+		"Reviewer requested changes:\nAddress edge cases.",
+		"## Peer Question\nAsk ID: " + askID.String() + "\nFrom: @BuilderBot\nQuestion:\nShould baton peer ask accept case-insensitive agent names?\n\nAnswer this teammate question using baton_peer_reply or \"$BATON_CLI\" peer reply ENG-200 " + askID.String() + " --body \"<answer>\" (or provide your answer clearly in your final response).",
+	} {
+		if !strings.Contains(changedSpecGot, want) {
+			t.Errorf("resumed changed-spec prompt missing %q\n--- prompt ---\n%s", want, changedSpecGot)
+		}
+	}
+	if strings.Contains(changedSpecGot, "## Since Your Last Run") {
+		t.Fatalf("unchanged status with empty delta comments should omit Since Your Last Run:\n%s", changedSpecGot)
+	}
+
+	// 3. Cold-start mode (!resumed || !SessionSynced) preserves full UserAboutMe + Description AND still renders Peer Question & Checkpoint!
+	coldGot := buildRunPrompt(bundle, false)
+	for _, want := range []string{
+		"## About the User\nPrefer small focused commits.",
+		"\nDescription:\nFull long specification that is already in turn 1.",
+		"## Peer Question",
+		"## Milestone Checkpoint Handoff (Continuation #2)",
+	} {
+		if !strings.Contains(coldGot, want) {
+			t.Errorf("cold-start issue prompt missing %q\n--- prompt ---\n%s", want, coldGot)
+		}
+	}
+	if strings.Contains(coldGot, "## Updated Issue Specification") || strings.Contains(coldGot, "## Since Your Last Run") {
+		t.Fatalf("cold-start issue prompt unexpectedly included resumed-only headers:\n%s", coldGot)
+	}
+
+	// 4. DeltaComments > 64 KiB truncates oldest entries cleanly.
+	var bigDeltas []protocol.IssueDeltaComment
+	for i := 1; i <= 5; i++ {
+		bigDeltas = append(bigDeltas, protocol.IssueDeltaComment{
+			IssueSeq:   int64(i),
+			AuthorType: "member",
+			AuthorName: "Alice",
+			Body:       "DCOMMENT-" + string(rune('0'+i)) + ":" + strings.Repeat("B", 20*1024),
+		})
+	}
+	bundle.Issue.DeltaComments = bigDeltas
+	bundle.Issue.PeerContext = nil
+	bundle.Issue.ContinuationSummary = ""
+	bundle.Inputs = nil
+	cappedIssueDelta := buildRunPrompt(bundle, true)
+	_, sinceBody, ok := strings.Cut(cappedIssueDelta, "## Since Your Last Run\n")
+	if !ok {
+		t.Fatalf("missing Since Your Last Run section:\n%s", cappedIssueDelta)
+	}
+	sinceBody = strings.TrimSuffix(sinceBody, "\n")
+	if len(sinceBody) > maxPromptInputsBytes || !strings.HasPrefix(sinceBody, issueCommentsTruncatedNotice) {
+		t.Fatalf("sinceBody len=%d, prefix=%.120q", len(sinceBody), sinceBody)
+	}
+	if !strings.Contains(sinceBody, "DCOMMENT-5:") || strings.Contains(sinceBody, "DCOMMENT-1:") {
+		t.Fatal("DeltaComments 64 KiB cap did not preserve newest and drop oldest")
 	}
 }

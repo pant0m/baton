@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // A deterministic stand-in for the Codex CLI. It speaks only the exec surface Baton uses:
 // `--version`, `login status`, and `exec [resume <id>] --json ... -` with the prompt on stdin.
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import {
-  assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, fail, parseOptions, requireIssue,
-  triggeringComments, waitForRelease,
+  assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, fail, parseOptions, postIssueComment,
+  requireIssue, triggeringComments, waitForRelease,
 } from "./fake-cli-kit.mjs";
 
 const args = process.argv.slice(2);
@@ -62,9 +63,42 @@ const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
   args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
 });
 assertScrubbedDaemonEnv();
+
+if (process.env.BATON_RUN_SCOPE === "chat") {
+  const resumed = Boolean(resumeId);
+  const hasDelta = prompt.includes("## Intervening Conversation Delta");
+  const hasFullHistory = prompt.includes("Conversation history:");
+  const chatReply = `Codex chat reply [session=${threadId}, resumed=${resumed}, delta=${hasDelta}, full_history=${hasFullHistory}]`;
+  emit("thread.started", { thread_id: threadId });
+  emit("turn.started");
+  emit("item.completed", { item: { id: "item_chat_0", type: "agent_message", text: chatReply } });
+  emit("turn.completed", { usage: { input_tokens: 110, cached_input_tokens: resumed ? 80 : 0, output_tokens: 28 } });
+  process.exit(0);
+}
+
 const isFollowUpReview = prompt.includes("Plugin lifecycle gate audit required");
 const isFollowUpRepair = prompt.includes("Pre-completion verification failed");
 const issue = (isFollowUpReview || isFollowUpRepair) ? "FOLLOWUP" : requireIssue(prompt);
+
+const peerAskMatch = /\[e2e:peer-ask:([^\]]+)\]/u.exec(prompt);
+if (prompt.includes("## Peer Reply Received")) {
+  postIssueComment(issue, `Codex completed delivery using peer reply [resumed=${Boolean(resumeId)}, session=${threadId}]`);
+} else if (peerAskMatch && !resumeId) {
+  const res = spawnSync(process.env.BATON_CLI, [
+    "peer", "ask", issue, "--to", peerAskMatch[1],
+    "--body", "Should ledger settlement_id use UUIDv7 or monotonic bigint?",
+  ], { stdio: ["ignore", "pipe", "pipe"], timeout: 8000, encoding: "utf8" });
+  if (res.status !== 0) fail(`baton peer ask failed (${res.status}): ${res.stderr || res.stdout}`);
+} else if (prompt.includes("## Milestone Checkpoint Handoff")) {
+  postIssueComment(issue, `Codex completed Stage 2 after checkpoint handoff [resumed=${Boolean(resumeId)}, session=${threadId}]`);
+} else if (prompt.includes("[e2e:checkpoint-continue]")) {
+  const res = spawnSync(process.env.BATON_CLI, [
+    "issue", "checkpoint", issue,
+    "--body", "Completed Stage 1 schema migration; next leg: Stage 2 backfill",
+    "--continue=true", "--fresh-session=true",
+  ], { stdio: ["ignore", "pipe", "pipe"], timeout: 8000, encoding: "utf8" });
+  if (res.status !== 0) fail(`baton issue checkpoint failed (${res.status}): ${res.stderr || res.stdout}`);
+}
 
 if (prompt.includes("[e2e:plugin-hooks-secret]") && !isFollowUpReview && !isFollowUpRepair) {
   const fakeSecret = "sk-" + "ant-api03-secret-token-should-be-redacted-1234567890abcdef";

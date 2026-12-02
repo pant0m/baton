@@ -2,6 +2,7 @@
 
 import {
   agentsQueryOptions,
+  cliKindLabel,
   generateClientOpId,
   issueSearchQueryOptions,
   membersQueryOptions,
@@ -18,9 +19,10 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Badge, Button, Callout, CloseIcon } from "@baton/ui";
+import { Badge, Button, Callout, CloseIcon, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { agentName } from "../shared/actor-options";
 import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -246,6 +248,11 @@ export function ChatComposer({
   executorNotice,
   suggestions = [],
   activeRun,
+  agents: externalAgents,
+  runtimes: externalRuntimes,
+  selectedAgentId,
+  switchingAgent = false,
+  onSelectAgent,
   sending,
   restoringChat,
   autoMode = false,
@@ -270,6 +277,11 @@ export function ChatComposer({
   /** Opening prompts that only fill an empty composer; they never send on their own. */
   suggestions?: readonly string[];
   activeRun: Run | null;
+  agents?: readonly Agent[];
+  runtimes?: readonly Runtime[];
+  selectedAgentId?: string;
+  switchingAgent?: boolean;
+  onSelectAgent?: (agentId: string) => void;
   sending: boolean;
   restoringChat: boolean;
   autoMode?: boolean;
@@ -328,7 +340,7 @@ export function ChatComposer({
 
   useEffect(() => {
     pendingOpIdRef.current = null;
-  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId]);
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId, selectedAgentId]);
 
   useEffect(() => {
     setSelectedSkill(undefined);
@@ -354,10 +366,27 @@ export function ChatComposer({
   const readOnly = chatArchived || agentArchived;
   const canSend = !readOnly && !executorBlocked;
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
-  const isSteerable = activeRun !== null && activeRun.status === "running" && activeRun.steerable;
+  const isSameAgentActiveRun = !selectedAgentId || activeRun?.agentId === selectedAgentId;
+  const isSteerable = activeRun !== null && activeRun.status === "running" && activeRun.steerable && isSameAgentActiveRun;
   const selectedMode: ChatBusyAction = isSteerable
     ? (busyPreference?.runId === activeRun.id ? busyPreference.mode : "steer")
     : "queue";
+
+  const startableAgents = useMemo(
+    () => (externalAgents ?? [])
+      .filter(item => item.archivedAt === null)
+      .sort((a, b) => Number(b.isChiefOfStaff) - Number(a.isChiefOfStaff)),
+    [externalAgents],
+  );
+  const currentSelectedAgent = selectedAgentId ? findById(externalAgents, selectedAgentId) : undefined;
+  const currentInStartable = Boolean(selectedAgentId && startableAgents.some(item => item.id === selectedAgentId));
+  const showAgentSwitcher = Boolean(selectedAgentId && (startableAgents.length > 0 || currentSelectedAgent));
+  const canSwitchAgent = Boolean(
+    !chatArchived
+      && onSelectAgent
+      && (currentInStartable ? startableAgents.length > 1 : startableAgents.length > 0),
+  );
+  const agentSwitcherDisabled = !canSwitchAgent || sending || switchingAgent;
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
@@ -564,9 +593,10 @@ export function ChatComposer({
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
-    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id"> = {
+    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id" | "agentId"> = {
       ...(selectedSkill ? { skill_slug: selectedSkill.name } : {}),
       ...(selectedProjectId ? { context_project_id: selectedProjectId } : {}),
+      ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
     };
 
     const input: SendChatMessageInput = isBusy
@@ -789,6 +819,38 @@ export function ChatComposer({
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/70 pt-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {showAgentSwitcher && selectedAgentId && (
+                <div className="w-auto max-w-52 shrink-0">
+                  <Select
+                    data-testid="chat-agent-switcher"
+                    aria-label={t("chatSwitchAgentLabel")}
+                    className="h-7 w-auto! max-w-full truncate px-2 py-0.5 text-caption font-medium"
+                    value={selectedAgentId}
+                    disabled={agentSwitcherDisabled}
+                    onChange={event => {
+                      const next = event.target.value;
+                      if (next && next !== selectedAgentId) {
+                        onSelectAgent?.(next);
+                      }
+                    }}
+                  >
+                    {!currentInStartable && currentSelectedAgent && (
+                      <option value={currentSelectedAgent.id} disabled>
+                        {agentName(currentSelectedAgent.id, externalAgents)}
+                      </option>
+                    )}
+                    {startableAgents.map(item => {
+                      const rt = item.runtimeId ? findById(externalRuntimes, item.runtimeId) : undefined;
+                      const optionLabel = rt?.cliKind ? `${item.name} · ${cliKindLabel(rt.cliKind)}` : item.name;
+                      return (
+                        <option key={item.id} value={item.id}>
+                          {optionLabel}
+                        </option>
+                      );
+                    })}
+                  </Select>
+                </div>
+              )}
               {canSend && (
                 <div className="relative flex items-center gap-1">
                   <Button
@@ -935,17 +997,22 @@ export function ChatComposer({
                   </div>
                 ) : (
                   <p role="status" className="text-caption text-muted">
-                    {t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
+                    {!isSameAgentActiveRun && activeRun && selectedAgentId
+                      ? t("chatBusyOtherAgentQueueHint", {
+                        activeAgent: agentName(activeRun.agentId, externalAgents),
+                        nextAgent: agentName(selectedAgentId, externalAgents),
+                      })
+                      : t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
                   </p>
                 )
               ) : canSend && executorNotice ? (
                 <p role="status" className="text-caption text-muted">{executorNotice}</p>
               ) : canSend ? (
-                <span className="px-1 text-caption text-muted">{t("chatSendShortcutHint")}</span>
+                <span className="hidden px-1 text-caption text-muted 2xl:inline">{t("chatSendShortcutHint")}</span>
               ) : null}
             </div>
 
-            <Button type="submit" loading={sending} disabled={!canSend} className="min-h-8 px-4 py-1.5 text-caption">
+            <Button type="submit" loading={sending} disabled={!canSend} className="ml-auto min-h-8 shrink-0 px-4 py-1.5 text-caption">
               {t("chatSend")}
             </Button>
           </div>

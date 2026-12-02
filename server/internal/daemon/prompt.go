@@ -133,14 +133,30 @@ func buildRunPromptWithWorktree(bundle *protocol.RunExecutionBundle, resumed boo
 	if bundle.Run.Scope == "chat" {
 		return buildChatPrompt(bundle, resumed)
 	}
-	return buildIssuePrompt(bundle, worktree)
+	return buildIssuePrompt(bundle, resumed, worktree)
 }
 
-func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktreeSession) string {
+func formatDeltaCommentEntry(c protocol.IssueDeltaComment) string {
+	author := c.AuthorName
+	if author == "" {
+		author = c.AuthorType
+	}
+	if c.AuthorType != "" && c.AuthorName != "" {
+		author = fmt.Sprintf("%s (%s)", c.AuthorName, c.AuthorType)
+	}
+	header := fmt.Sprintf("[%s | #%d]", author, c.IssueSeq)
+	return header + "\n" + c.Body
+}
+
+func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktree *localWorktreeSession) string {
 	issue := bundle.Issue
+	resumedDelta := resumed && issue.SessionSynced
+
 	var prompt strings.Builder
-	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
-		fmt.Fprintf(&prompt, "## About the User\n%s\n\n", about)
+	if !resumedDelta {
+		if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
+			fmt.Fprintf(&prompt, "## About the User\n%s\n\n", about)
+		}
 	}
 	fmt.Fprintf(&prompt, "Baton issue %s: %s\nPriority: %s\nStatus: %s\n", issue.Identifier, issue.Title, issue.Priority, issue.StatusKey)
 	if bundle.Project != nil && bundle.Project.Name != "" {
@@ -148,18 +164,32 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktr
 	}
 	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
 	fmt.Fprintf(&prompt, "For a signed delivery, use baton_issue_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
+	prompt.WriteString("For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask / peer reply.\n")
+	prompt.WriteString("For multi-stage long tasks, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
 	if issue.DirectAssignee && bundle.Squad == nil {
 		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, use baton_issue_status or \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
 		if issue.ParentID != nil && *issue.ParentID != uuid.Nil {
 			fmt.Fprintf(&prompt, "Sub-issue completion: this is a sub-issue. Once you complete your part and post your report comment, move %s to `done` (unless your workflow step requires review first) so the parent issue automatically wakes up for synthesis.\n", issue.Identifier)
 		}
 	}
-	fmt.Fprintf(&prompt, "\nDescription:\n%s\n", issue.Description)
-	if issue.AcceptanceCriteria != "" {
-		fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
-	}
-	if issue.ReviewFeedback != "" {
-		fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+
+	if !resumedDelta {
+		fmt.Fprintf(&prompt, "\nDescription:\n%s\n", issue.Description)
+		if issue.AcceptanceCriteria != "" {
+			fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
+		}
+		if issue.ReviewFeedback != "" {
+			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+		}
+	} else if issue.DescriptionChanged {
+		prompt.WriteString("\n## Updated Issue Specification\n")
+		fmt.Fprintf(&prompt, "Description:\n%s\n", issue.Description)
+		if issue.AcceptanceCriteria != "" {
+			fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
+		}
+		if issue.ReviewFeedback != "" {
+			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
+		}
 	}
 
 	if step := bundle.WorkflowStep; step != nil {
@@ -192,6 +222,63 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, worktree *localWorktr
 			fmt.Fprintf(&prompt, "- %s: %s [%s]\n", child.Identifier, child.Title, child.StatusKey)
 		}
 		prompt.WriteString("All sub-issues have completed. Review all sub-issue deliveries and comments, synthesize the findings, and advance this parent issue.\n")
+	}
+
+	if resumedDelta {
+		statusChanged := issue.PreviousStatusKey != "" && issue.PreviousStatusKey != issue.StatusKey
+		if statusChanged || len(issue.DeltaComments) > 0 {
+			prompt.WriteString("\n## Since Your Last Run\n")
+			if statusChanged {
+				fmt.Fprintf(&prompt, "Status changed: %s -> %s\n", issue.PreviousStatusKey, issue.StatusKey)
+			}
+			if len(issue.DeltaComments) > 0 {
+				if statusChanged {
+					prompt.WriteByte('\n')
+				}
+				deltaEntries := make([]string, 0, len(issue.DeltaComments))
+				for _, c := range issue.DeltaComments {
+					deltaEntries = append(deltaEntries, formatDeltaCommentEntry(c))
+				}
+				boundedDelta := formatBoundedEntries(deltaEntries, maxPromptInputsBytes, issueCommentsTruncatedNotice)
+				prompt.WriteString(boundedDelta)
+				prompt.WriteByte('\n')
+			}
+		}
+	}
+
+	if p := issue.PeerContext; p != nil {
+		switch p.Kind {
+		case "ask":
+			asker := strings.TrimPrefix(strings.TrimSpace(p.AskerAgentName), "@")
+			prompt.WriteString("\n## Peer Question\n")
+			fmt.Fprintf(&prompt, "Ask ID: %s\n", p.AskID)
+			fmt.Fprintf(&prompt, "From: @%s\n", asker)
+			fmt.Fprintf(&prompt, "Question:\n%s\n\n", p.QuestionBody)
+			fmt.Fprintf(&prompt, "Answer this teammate question using baton_peer_reply or \"$BATON_CLI\" peer reply %s %s --body \"<answer>\" (or provide your answer clearly in your final response).\n", issue.Identifier, p.AskID)
+		case "reply":
+			target := strings.TrimPrefix(strings.TrimSpace(p.TargetAgentName), "@")
+			prompt.WriteString("\n## Peer Reply Received\n")
+			fmt.Fprintf(&prompt, "Ask ID: %s\n", p.AskID)
+			fmt.Fprintf(&prompt, "Teammate: @%s\n", target)
+			if p.Resolution != "" {
+				fmt.Fprintf(&prompt, "Status: %s (%s)\n", p.Status, p.Resolution)
+			} else {
+				fmt.Fprintf(&prompt, "Status: %s\n", p.Status)
+			}
+			fmt.Fprintf(&prompt, "Your original question:\n%s\n\n", p.QuestionBody)
+			fmt.Fprintf(&prompt, "Reply:\n%s\n\n", p.ReplyBody)
+			prompt.WriteString("Continue your work on this issue using the reply above.\n")
+		}
+	}
+
+	if summary := strings.TrimSpace(issue.ContinuationSummary); summary != "" {
+		hop := issue.ContinuationHop
+		if hop <= 0 {
+			hop = 1
+		}
+		fmt.Fprintf(&prompt, "\n## Milestone Checkpoint Handoff (Continuation #%d)\n", hop)
+		fmt.Fprintf(&prompt, "Previous leg checkpoint summary:\n%s\n\n", summary)
+		fmt.Fprintf(&prompt, "Inspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint %s --body \"<summary>\" --continue.\n", issue.Identifier)
 	}
 
 	if len(bundle.Inputs) > 0 {
@@ -304,6 +391,47 @@ func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {
 	return instructions
 }
 
+func filterChatMessages(messages []protocol.ChatHistoryMessage, turnSeq int64, triggerBody string) []protocol.ChatHistoryMessage {
+	filtered := make([]protocol.ChatHistoryMessage, 0, len(messages))
+	for _, msg := range messages {
+		if turnSeq > 0 && msg.TurnSeq > turnSeq {
+			continue
+		}
+		filtered = append(filtered, msg)
+	}
+	if len(filtered) > 0 {
+		last := filtered[len(filtered)-1]
+		if turnSeq > 0 && last.TurnSeq == turnSeq && last.Role == "user" && last.Body == triggerBody {
+			filtered = filtered[:len(filtered)-1]
+		}
+	}
+	return filtered
+}
+
+func formatChatMessageEntry(msg protocol.ChatHistoryMessage) string {
+	label := msg.Role
+	if msg.AuthorName != "" {
+		if msg.Role != "" {
+			if msg.Steered {
+				label = fmt.Sprintf("%s (%s, steered)", msg.AuthorName, msg.Role)
+			} else {
+				label = fmt.Sprintf("%s (%s)", msg.AuthorName, msg.Role)
+			}
+		} else if msg.Steered {
+			label = fmt.Sprintf("%s (steered)", msg.AuthorName)
+		} else {
+			label = msg.AuthorName
+		}
+	} else if msg.Steered {
+		if label != "" {
+			label = fmt.Sprintf("%s (steered)", label)
+		} else {
+			label = "steered"
+		}
+	}
+	return label + ":\n" + msg.Body
+}
+
 func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	chat := bundle.Chat
 	if chat == nil {
@@ -313,12 +441,25 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	if mode != "" {
 		mode += "\n\n"
 	}
-	if resumed {
-		base := chat.TriggerBody
-		if chat.Title != "" && chat.TriggerBody == "" {
-			base = fmt.Sprintf("Chat: %s\n", chat.Title)
+	if resumed && chat.SessionSynced {
+		delta := filterChatMessages(chat.Delta, chat.TurnSeq, chat.TriggerBody)
+		if len(delta) == 0 {
+			base := chat.TriggerBody
+			if chat.Title != "" && chat.TriggerBody == "" {
+				base = fmt.Sprintf("Chat: %s\n", chat.Title)
+			}
+			return appendChatTurnSuffix(mode+base, chat)
 		}
-		return appendChatTurnSuffix(mode+base, chat)
+		entries := make([]string, 0, len(delta))
+		for _, msg := range delta {
+			entries = append(entries, formatChatMessageEntry(msg))
+		}
+		boundedDelta := formatBoundedEntries(entries, maxPromptInputsBytes, chatHistoryTruncatedNotice)
+		body := fmt.Sprintf(
+			"%s## Intervening Conversation Delta\nOther participants contributed these turns since your last turn in this chat (use baton tools if earlier context is needed):\n%s\n\nCurrent message:\n%s",
+			mode, boundedDelta, chat.TriggerBody,
+		)
+		return appendChatTurnSuffix(body, chat)
 	}
 
 	var prefix strings.Builder
@@ -331,35 +472,14 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	}
 
 	// Filter history to messages up to TurnSeq, avoiding duplicating the current trigger message if appended.
-	history := make([]protocol.ChatHistoryMessage, 0, len(chat.History))
-	for _, msg := range chat.History {
-		if chat.TurnSeq > 0 && msg.TurnSeq > chat.TurnSeq {
-			continue
-		}
-		history = append(history, msg)
-	}
-	if len(history) > 0 {
-		last := history[len(history)-1]
-		if chat.TurnSeq > 0 && last.TurnSeq == chat.TurnSeq && last.Role == "user" && last.Body == chat.TriggerBody {
-			history = history[:len(history)-1]
-		}
-	}
-
+	history := filterChatMessages(chat.History, chat.TurnSeq, chat.TriggerBody)
 	if len(history) == 0 {
 		return appendChatTurnSuffix(prefix.String()+chat.TriggerBody, chat)
 	}
 
 	entries := make([]string, 0, len(history))
 	for _, msg := range history {
-		label := msg.Role
-		if msg.AuthorName != "" {
-			if msg.Role != "" {
-				label = fmt.Sprintf("%s (%s)", msg.AuthorName, msg.Role)
-			} else {
-				label = msg.AuthorName
-			}
-		}
-		entries = append(entries, label+":\n"+msg.Body)
+		entries = append(entries, formatChatMessageEntry(msg))
 	}
 
 	boundedHistory := formatBoundedEntries(entries, maxPromptInputsBytes, chatHistoryTruncatedNotice)

@@ -66,6 +66,7 @@ export const workPrefixes = {
   issuePullRequests: (wsId: string) => work(wsId, "issue-pull-requests"),
   issueEnvironments: (wsId: string) => work(wsId, "issue-environments"),
   issueDeliverables: (wsId: string) => work(wsId, "issue-deliverables"),
+  issuePeerAsks: (wsId: string) => work(wsId, "issue-peer-asks"),
   issueSummons: (wsId: string) => work(wsId, "issue-summons"),
   issueWakeups: (wsId: string) => work(wsId, "issue-wakeups"),
   chatWakeups: (wsId: string) => work(wsId, "chat-wakeups"),
@@ -167,6 +168,7 @@ export const workKeys = {
   issueEnvironmentLogs: (wsId: string, issueId: string, envId: string) =>
     [...workPrefixes.issueEnvironments(wsId), issueId, "logs", envId] as const,
   issueDeliverables: (wsId: string, issueId: string) => [...workPrefixes.issueDeliverables(wsId), issueId] as const,
+  issuePeerAsks: (wsId: string, issueId: string) => [...workPrefixes.issuePeerAsks(wsId), issueId] as const,
   issueSummons: (wsId: string, issueId: string) => [...workPrefixes.issueSummons(wsId), issueId] as const,
   issueWakeups: (wsId: string, issueId: string) => [...workPrefixes.issueWakeups(wsId), issueId] as const,
   chatWakeups: (wsId: string, chatId: string) => [...workPrefixes.chatWakeups(wsId), chatId] as const,

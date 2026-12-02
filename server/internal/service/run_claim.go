@@ -25,6 +25,7 @@ var (
 	errRuntimeFull                   = errors.New("runtime at capacity")
 	errClaimEnded                    = errors.New("claim ended before bundle assembly")
 	errClaimBindingChanged           = errors.New("agent binding changed before bundle assembly")
+	errClaimPeerAskClosed            = errors.New("peer ask no longer pending before bundle assembly")
 	errClaimSquadChanged             = errors.New("squad eligibility changed before bundle assembly")
 	errClaimWorktreeUnsupported      = errors.New("runtime does not support local worktree mode")
 	errClaimDockerSandboxUnsupported = errors.New("runtime does not support docker worktree sandbox")
@@ -61,6 +62,11 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			if err != nil {
 				return fmt.Errorf("bundle claim inputs: %w", err)
 			}
+			peerInputs, err := deliverPendingPeerRunInputsTx(ctx, q, claim)
+			if err != nil {
+				return err
+			}
+			inputs = append(inputs, peerInputs...)
 			raw, expires, err = mintRunTokenTx(ctx, q, claim, claim.ClaimedAt.Time, s.TokenTTL)
 			return err
 		})
@@ -110,7 +116,11 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				continue
 			}
 			invalidSquad := errors.Is(err, errClaimSquadChanged)
+			peerAskClosed := errors.Is(err, errClaimPeerAskClosed)
 			requeueErr := s.requeueUndeliveredRun(recovery, actor, claim)
+			if peerAskClosed && requeueErr == nil {
+				continue
+			}
 			if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
 				return nil, nil
 			}
@@ -200,7 +210,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		if earlier {
 			return db.Run{}, errSkipRunCandidate
 		}
-		live, err = q.HasActiveAgentChatRun(ctx, db.HasActiveAgentChatRunParams{WorkspaceID: wsID, AgentID: agent.ID, ChatID: run.ChatID})
+		live, err = q.HasActiveChatRun(ctx, db.HasActiveChatRunParams{WorkspaceID: wsID, ChatID: run.ChatID})
 		if err != nil {
 			return db.Run{}, err
 		}
@@ -218,7 +228,7 @@ func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID
 		Generation: req.Generation, ClaimedAt: pgconv.Timestamptz(now()),
 	})
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "runs_active_issue_session_unique" || pgErr.ConstraintName == "runs_active_chat_session_unique") {
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "runs_active_issue_session_unique" || pgErr.ConstraintName == "runs_active_chat_unique") {
 		return db.Run{}, errSkipRunCandidate
 	}
 	if err != nil {
@@ -346,6 +356,17 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 				reason = "squad_changed"
 			}
 		}
+		if reason == "" && row.TriggerKind == "peer_ask" {
+			_, askErr := q.GetPendingPeerAskForTargetRun(ctx, db.GetPendingPeerAskForTargetRunParams{
+				WorkspaceID: claim.WorkspaceID,
+				TargetRunID: pgconv.UUID(row.ID),
+			})
+			if errors.Is(askErr, pgx.ErrNoRows) {
+				reason = "peer_ask_closed"
+			} else if askErr != nil {
+				return askErr
+			}
+		}
 		audience, err = runAudience(ctx, q, row)
 		if err != nil {
 			return err
@@ -410,6 +431,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err := verifyRunRuntime(runtime, err, owner, claim.Generation); err != nil {
 			return err
 		}
+		var issueRow db.Issue
 		if row.IssueID.Valid {
 			workspace, err := issueWorkspace(ctx, q, wsID)
 			if err != nil {
@@ -421,6 +443,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			if err != nil {
 				return issueLookupError("read execution issue", err)
 			}
+			issueRow = issue
 			out.Issue = protocol.IssueSnapshot{
 				DirectAssignee:     issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(claim.AgentID),
 				AcceptanceCriteria: issue.AcceptanceCriteria,
@@ -557,15 +580,61 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if row.ChatID.Valid {
 			return loadChatExecution(ctx, q, row, out)
 		}
-		if err := loadIssueRunContext(ctx, q, row, out); err != nil {
+		bundledCommentIDs, err := loadIssueRunContext(ctx, q, row, out)
+		if err != nil {
 			return err
 		}
 		session, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: agent.ID, IssueID: row.IssueID.Bytes})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read agent issue session: %w", err)
 		}
-		if session.RuntimeID == runtimeID {
+		if err == nil && session.RuntimeID == runtimeID && session.SessionID != "" {
 			out.Run.SessionID = session.SessionID
+			if session.SyncedIssueSeq > 0 || session.SyncedDescriptionSha != "" {
+				out.Issue.SessionSynced = true
+				out.Issue.DescriptionChanged = session.SyncedDescriptionSha != issueSpecSHA256(out.Issue.Description, out.Issue.AcceptanceCriteria, out.Issue.ReviewFeedback)
+				if session.SyncedStatusKey != "" && session.SyncedStatusKey != out.Issue.StatusKey {
+					out.Issue.PreviousStatusKey = session.SyncedStatusKey
+				}
+				upToSeq := max(row.ContextSeq, issueRow.ActivitySeq)
+				deltaRows, dErr := q.ListIssueDeltaCommentsInternal(ctx, db.ListIssueDeltaCommentsInternalParams{
+					WorkspaceID:   wsID,
+					IssueID:       issueRow.ID,
+					AfterIssueSeq: session.SyncedIssueSeq,
+					UpToIssueSeq:  upToSeq,
+					AgentID:       agent.ID,
+				})
+				if dErr != nil {
+					return fmt.Errorf("list issue delta comments: %w", dErr)
+				}
+				const deltaBudget = 64 * 1024
+				deltaRemaining := deltaBudget
+				for _, c := range slices.Backward(deltaRows) {
+					if bundledCommentIDs[c.ID] {
+						continue
+					}
+					if deltaRemaining == 0 {
+						break
+					}
+					body := runTextTail(c.Body, deltaRemaining)
+					deltaRemaining -= len(body)
+					name, nErr := runAuthorName(ctx, q, wsID, c.AuthorType, c.AuthorID)
+					if nErr != nil {
+						return nErr
+					}
+					out.Issue.DeltaComments = append(out.Issue.DeltaComments, protocol.IssueDeltaComment{
+						IssueSeq:   c.IssueSeq,
+						AuthorType: c.AuthorType,
+						AuthorName: name,
+						Body:       body,
+						CreatedAt:  c.CreatedAt,
+					})
+					if body != c.Body {
+						break
+					}
+				}
+				slices.Reverse(out.Issue.DeltaComments)
+			}
 		}
 		return nil
 	})
@@ -617,6 +686,60 @@ func qBundleParams(run db.Run) db.BundleRunInputsParams {
 	return db.BundleRunInputsParams{WorkspaceID: run.WorkspaceID, RunID: run.ID, BundledAt: run.ClaimedAt}
 }
 
+func deliverPendingPeerRunInputsTx(ctx context.Context, q *db.Queries, claim db.Run) ([]db.BundleRunInputsRow, error) {
+	if !claim.IssueID.Valid {
+		return nil, nil
+	}
+	allInputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: claim.WorkspaceID, RunID: claim.ID})
+	if err != nil {
+		return nil, fmt.Errorf("list run inputs for peer delivery: %w", err)
+	}
+	var peerIDs []uuid.UUID
+	for _, inp := range allInputs {
+		if inp.Status == "pending" && (inp.Kind == "peer_ask" || inp.Kind == "peer_reply") {
+			peerIDs = append(peerIDs, inp.ID)
+		}
+	}
+	if len(peerIDs) == 0 {
+		return nil, nil
+	}
+	sortUUIDs(peerIDs)
+	if _, err := q.LockRunInputs(ctx, db.LockRunInputsParams{WorkspaceID: claim.WorkspaceID, Ids: peerIDs}); err != nil {
+		return nil, fmt.Errorf("lock peer run inputs: %w", err)
+	}
+	delivered := make([]db.BundleRunInputsRow, 0, len(peerIDs))
+	for _, id := range peerIDs {
+		ack, aErr := q.AckRunInput(ctx, db.AckRunInputParams{
+			WorkspaceID: claim.WorkspaceID,
+			RunID:       claim.ID,
+			ID:          id,
+			Status:      "delivered",
+			UpdatedAt:   claim.ClaimedAt.Time,
+		})
+		if errors.Is(aErr, pgx.ErrNoRows) {
+			continue
+		}
+		if aErr != nil {
+			return nil, fmt.Errorf("deliver peer run input: %w", aErr)
+		}
+		ack.BundledAt = claim.ClaimedAt
+		delivered = append(delivered, db.BundleRunInputsRow(ack))
+	}
+	return delivered, nil
+}
+
+func isBundledRunInput(input db.RunInput) bool {
+	if input.BundledAt.Valid {
+		return true
+	}
+	return (input.Kind == "peer_ask" || input.Kind == "peer_reply") && input.Status == "delivered"
+}
+
+type continuationTriggerContext struct {
+	ContinuationSummary string `json:"continuation_summary"`
+	ContinuationHop     int    `json:"continuation_hop"`
+}
+
 type workflowRunContext struct {
 	WorkflowID    uuid.UUID `json:"workflow_id"`
 	StatusKey     string    `json:"step_status_key"`
@@ -625,12 +748,13 @@ type workflowRunContext struct {
 	BackStatusKey *string   `json:"back_status_key"`
 }
 
-func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {
+func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) (map[uuid.UUID]bool, error) {
 	ws := run.WorkspaceID
+	bundledCommentIDs := make(map[uuid.UUID]bool)
 	if run.WorkflowStep != "" {
 		var snapshot workflowRunContext
 		if err := json.Unmarshal(run.TriggerContext, &snapshot); err != nil {
-			return fmt.Errorf("decode workflow run snapshot: %w", err)
+			return nil, fmt.Errorf("decode workflow run snapshot: %w", err)
 		}
 		out.WorkflowStep = &protocol.WorkflowStepSnapshot{WorkflowID: snapshot.WorkflowID, StatusKey: snapshot.StatusKey, Instructions: snapshot.Instructions}
 		if snapshot.NextStatusKey != nil {
@@ -643,20 +767,42 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	if run.TriggerKind == "children_completed" && len(run.TriggerContext) > 0 {
 		var joined joinedChildrenTriggerContext
 		if err := json.Unmarshal(run.TriggerContext, &joined); err != nil {
-			return fmt.Errorf("decode joined children trigger context: %w", err)
+			return nil, fmt.Errorf("decode joined children trigger context: %w", err)
 		}
 		out.JoinedChildren = joined.JoinedChildren
 	}
+	if run.TriggerKind == "checkpoint_continue" {
+		var cont continuationTriggerContext
+		if len(run.TriggerContext) > 0 {
+			_ = json.Unmarshal(run.TriggerContext, &cont)
+		}
+		out.Issue.ContinuationSummary = cont.ContinuationSummary
+		if out.Issue.ContinuationSummary == "" {
+			out.Issue.ContinuationSummary = run.ContinuationSummary
+		}
+		out.Issue.ContinuationHop = cont.ContinuationHop
+		if out.Issue.ContinuationHop == 0 && run.ContinuationHop > 0 {
+			out.Issue.ContinuationHop = int(run.ContinuationHop)
+		}
+	}
+
+	if err := loadIssuePeerContext(ctx, q, run, out); err != nil {
+		return nil, err
+	}
+
 	rows, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: run.ID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	const budget = 64 * 1024
 	const notice = "[Earlier comments truncated — use baton_issue_get / baton_issue_comments to read full thread]"
 	remaining := budget
 	total := 0
 	for _, input := range rows {
-		if input.BundledAt.Valid {
+		if isBundledRunInput(input) {
+			if input.SourceCommentID.Valid {
+				bundledCommentIDs[input.SourceCommentID.Bytes] = true
+			}
 			total += len(input.Body)
 			if total > budget {
 				break
@@ -668,7 +814,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		remaining -= len(notice)
 	}
 	for _, input := range slices.Backward(rows) {
-		if !input.BundledAt.Valid {
+		if !isBundledRunInput(input) {
 			continue
 		}
 		body := input.Body
@@ -681,7 +827,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		remaining -= len(body)
 		name, err := runAuthorName(ctx, q, ws, input.AuthorType, input.AuthorID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		out.Inputs = append(out.Inputs, protocol.RunInputSnapshot{ID: input.ID, Kind: input.Kind, AuthorType: input.AuthorType, AuthorName: name, Body: body, CreatedAt: input.CreatedAt})
 		if body != input.Body {
@@ -694,28 +840,28 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 	}
 
 	if !run.SquadID.Valid {
-		return nil
+		return bundledCommentIDs, nil
 	}
 	squad, err := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: ws, ID: run.SquadID.Bytes})
 	if errors.Is(err, pgx.ErrNoRows) || squad.ArchivedAt.Valid {
-		return errClaimSquadChanged
+		return nil, errClaimSquadChanged
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	leader, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: squad.LeaderAgentID})
 	if errors.Is(err, pgx.ErrNoRows) || leader.ArchivedAt.Valid {
-		return errClaimSquadChanged
+		return nil, errClaimSquadChanged
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	members, err := q.ListSquadMembers(ctx, db.ListSquadMembersParams{WorkspaceID: ws, SquadIds: []uuid.UUID{squad.ID}})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !squadHasAgent(squad, members, run.AgentID) {
-		return errClaimSquadChanged
+		return nil, errClaimSquadChanged
 	}
 	brief := &protocol.SquadBriefingSnapshot{ID: squad.ID, Name: squad.Name, Mode: squad.Mode, Role: SquadRoleMember, IsGuest: run.IsGuest, Instructions: squad.Instructions, LeaderAgentID: squad.LeaderAgentID, Members: []protocol.SquadMemberSnapshot{}}
 	if run.AgentID == squad.LeaderAgentID {
@@ -729,13 +875,13 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 				continue
 			}
 			if err != nil {
-				return err
+				return nil, err
 			}
 			name = agent.Name
 		} else {
 			name, err = runAuthorName(ctx, q, ws, member.MemberType, member.MemberID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if name == "" {
 				continue
@@ -747,6 +893,106 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		brief.Members = append(brief.Members, protocol.SquadMemberSnapshot{MemberType: member.MemberType, MemberID: member.MemberID, Name: name, Role: member.Role, IsLeader: member.MemberType == ActorAgent && member.MemberID == squad.LeaderAgentID})
 	}
 	out.Squad = brief
+	return bundledCommentIDs, nil
+}
+
+func loadIssuePeerContext(ctx context.Context, q *db.Queries, run db.Run, out *protocol.RunExecutionBundle) error {
+	ws := run.WorkspaceID
+	switch run.TriggerKind {
+	case "peer_ask":
+		ask, err := q.GetPendingPeerAskForTargetRun(ctx, db.GetPendingPeerAskForTargetRunParams{
+			WorkspaceID: ws,
+			TargetRunID: pgconv.UUID(run.ID),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errClaimPeerAskClosed
+		}
+		if err != nil {
+			return fmt.Errorf("read pending peer ask for target run: %w", err)
+		}
+		return populatePeerAskContext(ctx, q, ws, ask, out)
+	case "peer_reply":
+		var trigger peerReplyTriggerContext
+		if len(run.TriggerContext) > 0 {
+			_ = json.Unmarshal(run.TriggerContext, &trigger)
+		}
+		if trigger.PeerAskID == uuid.Nil {
+			return nil
+		}
+		ask, err := q.GetPeerAsk(ctx, db.GetPeerAskParams{
+			WorkspaceID: ws,
+			ID:          trigger.PeerAskID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read peer ask for reply run: %w", err)
+		}
+		return populatePeerReplyContext(ctx, q, ws, ask, out)
+	default:
+		// Handle coalesced peer_ask or peer_reply attached to an existing queued run.
+		if ask, err := q.GetPendingPeerAskForTargetRun(ctx, db.GetPendingPeerAskForTargetRunParams{
+			WorkspaceID: ws,
+			TargetRunID: pgconv.UUID(run.ID),
+		}); err == nil {
+			return populatePeerAskContext(ctx, q, ws, ask, out)
+		}
+		if run.IssueID.Valid {
+			if asks, err := q.ListIssuePeerAsks(ctx, db.ListIssuePeerAsksParams{
+				WorkspaceID: ws,
+				IssueID:     run.IssueID.Bytes,
+			}); err == nil {
+				for _, a := range asks {
+					if a.ResumeRunID.Valid && a.ResumeRunID.Bytes == run.ID {
+						return populatePeerReplyContext(ctx, q, ws, a, out)
+					}
+				}
+			}
+		}
+		return nil
+	}
+}
+
+func populatePeerAskContext(ctx context.Context, q *db.Queries, ws uuid.UUID, ask db.PeerAsk, out *protocol.RunExecutionBundle) error {
+	hydrated, err := hydratePeerAsk(ctx, q, ask)
+	if err != nil {
+		return err
+	}
+	askerName, err := runAuthorName(ctx, q, ws, ActorAgent, ask.AskerAgentID)
+	if err != nil {
+		return err
+	}
+	out.Issue.PeerContext = &protocol.PeerExecutionContext{
+		AskID:           ask.ID,
+		Kind:            "ask",
+		AskerAgentName:  askerName,
+		TargetAgentName: out.Agent.Name,
+		QuestionBody:    hydrated.QuestionBody,
+		Status:          ask.Status,
+	}
+	return nil
+}
+
+func populatePeerReplyContext(ctx context.Context, q *db.Queries, ws uuid.UUID, ask db.PeerAsk, out *protocol.RunExecutionBundle) error {
+	hydrated, err := hydratePeerAsk(ctx, q, ask)
+	if err != nil {
+		return err
+	}
+	targetName, err := runAuthorName(ctx, q, ws, ActorAgent, ask.TargetAgentID)
+	if err != nil {
+		return err
+	}
+	out.Issue.PeerContext = &protocol.PeerExecutionContext{
+		AskID:           ask.ID,
+		Kind:            "reply",
+		AskerAgentName:  out.Agent.Name,
+		TargetAgentName: targetName,
+		QuestionBody:    hydrated.QuestionBody,
+		ReplyBody:       hydrated.ReplyBody,
+		Status:          ask.Status,
+		Resolution:      ask.Resolution,
+	}
 	return nil
 }
 
@@ -759,7 +1005,7 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	if err != nil {
 		return err
 	}
-	if chat.ArchivedAt.Valid || chat.AgentID != run.AgentID {
+	if chat.ArchivedAt.Valid {
 		return errClaimBindingChanged
 	}
 	var trigger chatTriggerContext
@@ -786,9 +1032,9 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		}
 		out.Chat.RequestedSkill = skill
 	}
-	session, err := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{WorkspaceID: ws, ChatID: id, OwnerUserID: chat.OwnerUserID, AgentID: run.AgentID, RuntimeID: run.RuntimeID.Bytes})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	session, sessErr := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{WorkspaceID: ws, ChatID: id, AgentID: run.AgentID, RuntimeID: run.RuntimeID.Bytes})
+	if sessErr != nil && !errors.Is(sessErr, pgx.ErrNoRows) {
+		return sessErr
 	}
 	out.Run.SessionID = session.SessionID
 	rows, err := q.ListChatMessagesUpToTurnSeqInternal(ctx, db.ListChatMessagesUpToTurnSeqInternalParams{WorkspaceID: ws, ChatID: id, RunID: pgconv.UUID(run.ID), TurnSeq: run.ChatTurnSeq.Int64})
@@ -803,16 +1049,58 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		if remaining == 0 {
 			break
 		}
-		body := row.Body
-		body = runTextTail(body, remaining)
+		body := runTextTail(row.Body, remaining)
 		remaining -= len(body)
 		name, err := runAuthorName(ctx, q, ws, row.AuthorType, row.AuthorID)
 		if err != nil {
 			return err
 		}
-		out.Chat.History = append(out.Chat.History, protocol.ChatHistoryMessage{TurnSeq: row.TurnSeq, Role: row.Role, AuthorName: name, Body: body, CreatedAt: row.CreatedAt})
+		out.Chat.History = append(out.Chat.History, protocol.ChatHistoryMessage{
+			TurnSeq:    row.TurnSeq,
+			Role:       row.Role,
+			AuthorName: name,
+			Body:       body,
+			Steered:    row.SteeredRunID.Valid,
+			CreatedAt:  row.CreatedAt,
+		})
 	}
 	slices.Reverse(out.Chat.History)
+
+	if sessErr == nil && session.SessionID != "" && session.SyncedTurnSeq > 0 {
+		out.Chat.SessionSynced = true
+		deltaRows, dErr := q.ListChatDeltaMessagesInternal(ctx, db.ListChatDeltaMessagesInternalParams{
+			WorkspaceID:      ws,
+			ChatID:           id,
+			AfterTurnSeq:     session.SyncedTurnSeq,
+			UpToTurnSeq:      run.ChatTurnSeq.Int64,
+			TriggerMessageID: msg.ID,
+			AgentID:          run.AgentID,
+		})
+		if dErr != nil {
+			return dErr
+		}
+		deltaRemaining := 64 * 1024
+		for _, row := range slices.Backward(deltaRows) {
+			if deltaRemaining == 0 {
+				break
+			}
+			body := runTextTail(row.Body, deltaRemaining)
+			deltaRemaining -= len(body)
+			name, nErr := runAuthorName(ctx, q, ws, row.AuthorType, row.AuthorID)
+			if nErr != nil {
+				return nErr
+			}
+			out.Chat.Delta = append(out.Chat.Delta, protocol.ChatHistoryMessage{
+				TurnSeq:    row.TurnSeq,
+				Role:       row.Role,
+				AuthorName: name,
+				Body:       body,
+				Steered:    row.SteeredRunID.Valid,
+				CreatedAt:  row.CreatedAt,
+			})
+		}
+		slices.Reverse(out.Chat.Delta)
+	}
 	return nil
 }
 

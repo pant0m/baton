@@ -130,6 +130,7 @@ function mount(options: {
     if (path === endpoint + "/activities") return Response.json({ activities: [] });
     if (path === endpoint + "/summons") return Response.json({ summons: [] });
     if (path === endpoint + "/deliverables") return Response.json({ deliverables: [] });
+    if (path === endpoint + "/peer-asks") return Response.json({ peer_asks: [] });
     if (path === endpoint + "/wakeups") return Response.json({ wakeups: [] });
     if (path === endpoint + "/dependencies") return Response.json({ waiting_on: [], blocking: [] });
     if (path === endpoint + "/attachments") return Response.json({ attachments: [

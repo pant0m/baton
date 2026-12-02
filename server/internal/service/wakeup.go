@@ -58,6 +58,7 @@ type CreateChatWakeupInput struct {
 	FireAt       *time.Time `json:"fire_at"`
 	DelayMinutes *int       `json:"delay_minutes"`
 	Prompt       string     `json:"prompt"`
+	AgentID      *uuid.UUID `json:"agent_id"`
 }
 
 type UpdateWakeupInput struct {
@@ -403,8 +404,20 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 		if chat.ArchivedAt.Valid {
 			return ErrChatArchived
 		}
-		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: chat.AgentID})
+		targetAgentID := chat.AgentID
+		if in.AgentID != nil {
+			if *in.AgentID == uuid.Nil {
+				return ErrValidation{Field: "agent_id", Message: "agent_id must be a valid UUID"}
+			}
+			targetAgentID = *in.AgentID
+		} else if principal, fromRun := RunPrincipalFrom(ctx); fromRun && principal.Scope == "chat" && principal.ChatID == chat.ID && principal.AgentID != uuid.Nil {
+			targetAgentID = principal.AgentID
+		}
+		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: targetAgentID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
+			if in.AgentID != nil && errors.Is(err, pgx.ErrNoRows) {
+				return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+			}
 			return ErrAgentAlreadyArchived
 		}
 		if err != nil {

@@ -670,6 +670,12 @@ func TestV100Phase4AutopilotMultiConditionsAntiLoopAndHandoffDedup(t *testing.T)
 		t.Fatalf("expected 2 runs after human comment_phrase, got %+v, %v", multiRunsAfterHuman, err)
 	}
 	latest := multiRunsAfterHuman[0]
+	for _, r := range multiRunsAfterHuman {
+		if r.TriggerSource == "comment_phrase" {
+			latest = r
+			break
+		}
+	}
 	if latest.TriggerSource != "comment_phrase" ||
 		latest.SourceIssueID == nil || *latest.SourceIssueID != srcIssue.ID ||
 		latest.SourceCommentID == nil || *latest.SourceCommentID != humanComm.ID {

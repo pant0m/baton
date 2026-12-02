@@ -128,6 +128,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
             include(workKeys.issueAttachments(wsId, id));
             include(workKeys.issueEnvironments(wsId, id), false);
             include(workKeys.issueDeliverables(wsId, id));
+            include(workKeys.issuePeerAsks(wsId, id));
             include(workKeys.issueWakeups(wsId, id));
           }
         }
@@ -525,6 +526,18 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           if (alias) include(workKeys.issueDeliverables(wsId, alias));
         } else {
           include(workPrefixes.issueDeliverables(wsId), false);
+        }
+        break;
+      }
+      case "peer_ask:changed": {
+        const parsed = issueRefSchema.safeParse(payload);
+        if (parsed.success) {
+          const issueId = parsed.data.issue_id;
+          const alias = cachedIssue(client, wsId, issueId)?.identifier;
+          include(workKeys.issuePeerAsks(wsId, issueId));
+          if (alias) include(workKeys.issuePeerAsks(wsId, alias));
+        } else {
+          include(workPrefixes.issuePeerAsks(wsId), false);
         }
         break;
       }

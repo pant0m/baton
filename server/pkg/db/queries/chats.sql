@@ -36,9 +36,17 @@ SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: UpdateChatSettings :one
 UPDATE chats
-SET title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at
+SET agent_id = @agent_id, title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
     AND (owner_user_id = @actor_user_id OR (visibility = 'workspace' AND @can_manage_shared::boolean))
+RETURNING *;
+
+-- name: SetChatDefaultAgent :one
+UPDATE chats
+SET agent_id = @agent_id, updated_at = @updated_at
+WHERE workspace_id = @workspace_id
+    AND (visibility = 'workspace' OR owner_user_id = @owner_user_id)
+    AND id = @id AND archived_at IS NULL
 RETURNING *;
 
 -- name: SetChatArchivedAt :one
@@ -130,8 +138,25 @@ ORDER BY m.turn_seq DESC, m.created_at DESC, m.id DESC;
 SELECT recent.* FROM (
     SELECT * FROM chat_messages
     WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND turn_seq <= @turn_seq
-        AND withdrawn_at IS NULL AND (steered_run_id IS NULL OR steered_run_id = @run_id)
+        AND withdrawn_at IS NULL AND (steered_run_id IS NULL OR steered_run_id = @run_id OR status = 'committed')
     ORDER BY turn_seq DESC, created_at DESC, id DESC LIMIT 40
+) recent
+ORDER BY turn_seq ASC, created_at ASC, id ASC;
+
+-- name: ListChatDeltaMessagesInternal :many
+SELECT recent.* FROM (
+    SELECT m.* FROM chat_messages m
+    LEFT JOIN runs r ON r.workspace_id = m.workspace_id AND r.id = COALESCE(m.steered_run_id, m.run_id)
+    WHERE m.workspace_id = @workspace_id
+        AND m.chat_id = @chat_id
+        AND m.turn_seq > @after_turn_seq
+        AND m.turn_seq <= @up_to_turn_seq
+        AND m.id <> @trigger_message_id
+        AND m.withdrawn_at IS NULL
+        AND m.status = 'committed'
+        AND NOT (m.role = 'assistant' AND m.author_type = 'agent' AND m.author_id = @agent_id)
+        AND (r.id IS NULL OR r.agent_id <> @agent_id)
+    ORDER BY m.turn_seq DESC, m.created_at DESC, m.id DESC LIMIT 40
 ) recent
 ORDER BY turn_seq ASC, created_at ASC, id ASC;
 
@@ -168,16 +193,31 @@ DELETE FROM chat_messages WHERE workspace_id = @workspace_id AND chat_id = @chat
 
 -- name: GetAgentChatSession :one
 SELECT * FROM agent_chat_sessions
-WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND owner_user_id = @owner_user_id
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id
     AND agent_id = @agent_id AND runtime_id = @runtime_id;
 
 -- name: UpsertAgentChatSession :exec
-INSERT INTO agent_chat_sessions (workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at)
-VALUES (@workspace_id, @chat_id, @owner_user_id, @agent_id, @runtime_id, @session_id, @updated_at)
-ON CONFLICT (chat_id) DO UPDATE
-SET runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
-WHERE agent_chat_sessions.workspace_id = excluded.workspace_id
-    AND agent_chat_sessions.owner_user_id = excluded.owner_user_id AND agent_chat_sessions.agent_id = excluded.agent_id;
+INSERT INTO agent_chat_sessions (
+    workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, synced_turn_seq, updated_at
+)
+VALUES (
+    @workspace_id, @chat_id, @owner_user_id, @agent_id, @runtime_id, @session_id, @synced_turn_seq, @updated_at
+)
+ON CONFLICT (chat_id, agent_id) DO UPDATE
+SET runtime_id = excluded.runtime_id,
+    session_id = excluded.session_id,
+    synced_turn_seq = CASE
+        WHEN agent_chat_sessions.runtime_id = excluded.runtime_id
+         AND agent_chat_sessions.session_id = excluded.session_id
+        THEN GREATEST(agent_chat_sessions.synced_turn_seq, excluded.synced_turn_seq)
+        ELSE excluded.synced_turn_seq
+    END,
+    updated_at = excluded.updated_at
+WHERE agent_chat_sessions.workspace_id = excluded.workspace_id;
+
+-- name: DeleteAgentChatSessionForAgent :exec
+DELETE FROM agent_chat_sessions
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND agent_id = @agent_id;
 
 -- name: DeleteAgentChatSession :exec
 DELETE FROM agent_chat_sessions WHERE workspace_id = @workspace_id AND chat_id = @chat_id;

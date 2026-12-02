@@ -96,6 +96,22 @@ func (q *Queries) DeleteAgentChatSession(ctx context.Context, arg DeleteAgentCha
 	return err
 }
 
+const deleteAgentChatSessionForAgent = `-- name: DeleteAgentChatSessionForAgent :exec
+DELETE FROM agent_chat_sessions
+WHERE workspace_id = $1 AND chat_id = $2 AND agent_id = $3
+`
+
+type DeleteAgentChatSessionForAgentParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) DeleteAgentChatSessionForAgent(ctx context.Context, arg DeleteAgentChatSessionForAgentParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentChatSessionForAgent, arg.WorkspaceID, arg.ChatID, arg.AgentID)
+	return err
+}
+
 const deleteChat = `-- name: DeleteChat :exec
 DELETE FROM chats
 WHERE workspace_id = $1 AND id = $2
@@ -134,15 +150,14 @@ func (q *Queries) DeleteChatMessages(ctx context.Context, arg DeleteChatMessages
 }
 
 const getAgentChatSession = `-- name: GetAgentChatSession :one
-SELECT workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at FROM agent_chat_sessions
-WHERE workspace_id = $1 AND chat_id = $2 AND owner_user_id = $3
-    AND agent_id = $4 AND runtime_id = $5
+SELECT workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at, synced_turn_seq FROM agent_chat_sessions
+WHERE workspace_id = $1 AND chat_id = $2
+    AND agent_id = $3 AND runtime_id = $4
 `
 
 type GetAgentChatSessionParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ChatID      uuid.UUID `json:"chat_id"`
-	OwnerUserID uuid.UUID `json:"owner_user_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
 	RuntimeID   uuid.UUID `json:"runtime_id"`
 }
@@ -151,7 +166,6 @@ func (q *Queries) GetAgentChatSession(ctx context.Context, arg GetAgentChatSessi
 	row := q.db.QueryRow(ctx, getAgentChatSession,
 		arg.WorkspaceID,
 		arg.ChatID,
-		arg.OwnerUserID,
 		arg.AgentID,
 		arg.RuntimeID,
 	)
@@ -164,6 +178,7 @@ func (q *Queries) GetAgentChatSession(ctx context.Context, arg GetAgentChatSessi
 		&i.RuntimeID,
 		&i.SessionID,
 		&i.UpdatedAt,
+		&i.SyncedTurnSeq,
 	)
 	return i, err
 }
@@ -405,6 +420,77 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 	return i, err
 }
 
+const listChatDeltaMessagesInternal = `-- name: ListChatDeltaMessagesInternal :many
+SELECT recent.id, recent.workspace_id, recent.chat_id, recent.turn_seq, recent.role, recent.author_type, recent.author_id, recent.body, recent.run_id, recent.steered_run_id, recent.client_op_id, recent.withdrawn_at, recent.status, recent.created_at, recent.updated_at, recent.published_issue_id FROM (
+    SELECT m.id, m.workspace_id, m.chat_id, m.turn_seq, m.role, m.author_type, m.author_id, m.body, m.run_id, m.steered_run_id, m.client_op_id, m.withdrawn_at, m.status, m.created_at, m.updated_at, m.published_issue_id FROM chat_messages m
+    LEFT JOIN runs r ON r.workspace_id = m.workspace_id AND r.id = COALESCE(m.steered_run_id, m.run_id)
+    WHERE m.workspace_id = $1
+        AND m.chat_id = $2
+        AND m.turn_seq > $3
+        AND m.turn_seq <= $4
+        AND m.id <> $5
+        AND m.withdrawn_at IS NULL
+        AND m.status = 'committed'
+        AND NOT (m.role = 'assistant' AND m.author_type = 'agent' AND m.author_id = $6)
+        AND (r.id IS NULL OR r.agent_id <> $6)
+    ORDER BY m.turn_seq DESC, m.created_at DESC, m.id DESC LIMIT 40
+) recent
+ORDER BY turn_seq ASC, created_at ASC, id ASC
+`
+
+type ListChatDeltaMessagesInternalParams struct {
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	ChatID           uuid.UUID `json:"chat_id"`
+	AfterTurnSeq     int64     `json:"after_turn_seq"`
+	UpToTurnSeq      int64     `json:"up_to_turn_seq"`
+	TriggerMessageID uuid.UUID `json:"trigger_message_id"`
+	AgentID          uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) ListChatDeltaMessagesInternal(ctx context.Context, arg ListChatDeltaMessagesInternalParams) ([]ChatMessage, error) {
+	rows, err := q.db.Query(ctx, listChatDeltaMessagesInternal,
+		arg.WorkspaceID,
+		arg.ChatID,
+		arg.AfterTurnSeq,
+		arg.UpToTurnSeq,
+		arg.TriggerMessageID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChatMessage{}
+	for rows.Next() {
+		var i ChatMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChatID,
+			&i.TurnSeq,
+			&i.Role,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Body,
+			&i.RunID,
+			&i.SteeredRunID,
+			&i.ClientOpID,
+			&i.WithdrawnAt,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PublishedIssueID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChatMessages = `-- name: ListChatMessages :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT m.id, m.workspace_id, m.chat_id, m.turn_seq, m.role, m.author_type, m.author_id, m.body, m.run_id, m.steered_run_id, m.client_op_id, m.withdrawn_at, m.status, m.created_at, m.updated_at, m.published_issue_id FROM chats c
@@ -495,7 +581,7 @@ const listChatMessagesUpToTurnSeqInternal = `-- name: ListChatMessagesUpToTurnSe
 SELECT recent.id, recent.workspace_id, recent.chat_id, recent.turn_seq, recent.role, recent.author_type, recent.author_id, recent.body, recent.run_id, recent.steered_run_id, recent.client_op_id, recent.withdrawn_at, recent.status, recent.created_at, recent.updated_at, recent.published_issue_id FROM (
     SELECT id, workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, steered_run_id, client_op_id, withdrawn_at, status, created_at, updated_at, published_issue_id FROM chat_messages
     WHERE workspace_id = $1 AND chat_id = $2 AND turn_seq <= $3
-        AND withdrawn_at IS NULL AND (steered_run_id IS NULL OR steered_run_id = $4)
+        AND withdrawn_at IS NULL AND (steered_run_id IS NULL OR steered_run_id = $4 OR status = 'committed')
     ORDER BY turn_seq DESC, created_at DESC, id DESC LIMIT 40
 ) recent
 ORDER BY turn_seq ASC, created_at ASC, id ASC
@@ -749,6 +835,49 @@ func (q *Queries) SetChatArchivedAt(ctx context.Context, arg SetChatArchivedAtPa
 	return i, err
 }
 
+const setChatDefaultAgent = `-- name: SetChatDefaultAgent :one
+UPDATE chats
+SET agent_id = $1, updated_at = $2
+WHERE workspace_id = $3
+    AND (visibility = 'workspace' OR owner_user_id = $4)
+    AND id = $5 AND archived_at IS NULL
+RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
+`
+
+type SetChatDefaultAgentParams struct {
+	AgentID     uuid.UUID `json:"agent_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	OwnerUserID uuid.UUID `json:"owner_user_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetChatDefaultAgent(ctx context.Context, arg SetChatDefaultAgentParams) (Chat, error) {
+	row := q.db.QueryRow(ctx, setChatDefaultAgent,
+		arg.AgentID,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.OwnerUserID,
+		arg.ID,
+	)
+	var i Chat
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.AgentID,
+		&i.Title,
+		&i.NextTurnSeq,
+		&i.PendingDraftRecovery,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Visibility,
+		&i.AutoMode,
+	)
+	return i, err
+}
+
 const setChatIssueReceipt = `-- name: SetChatIssueReceipt :one
 UPDATE chat_messages SET published_issue_id = $1, updated_at = $2
 WHERE workspace_id = $3 AND chat_id = $4 AND id = $5 AND withdrawn_at IS NULL
@@ -882,13 +1011,14 @@ func (q *Queries) SetChatPendingDraftRecovery(ctx context.Context, arg SetChatPe
 
 const updateChatSettings = `-- name: UpdateChatSettings :one
 UPDATE chats
-SET title = $1, visibility = $2, auto_mode = $3, updated_at = $4
-WHERE workspace_id = $5 AND id = $6
-    AND (owner_user_id = $7 OR (visibility = 'workspace' AND $8::boolean))
+SET agent_id = $1, title = $2, visibility = $3, auto_mode = $4, updated_at = $5
+WHERE workspace_id = $6 AND id = $7
+    AND (owner_user_id = $8 OR (visibility = 'workspace' AND $9::boolean))
 RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode
 `
 
 type UpdateChatSettingsParams struct {
+	AgentID         uuid.UUID `json:"agent_id"`
 	Title           string    `json:"title"`
 	Visibility      string    `json:"visibility"`
 	AutoMode        bool      `json:"auto_mode"`
@@ -901,6 +1031,7 @@ type UpdateChatSettingsParams struct {
 
 func (q *Queries) UpdateChatSettings(ctx context.Context, arg UpdateChatSettingsParams) (Chat, error) {
 	row := q.db.QueryRow(ctx, updateChatSettings,
+		arg.AgentID,
 		arg.Title,
 		arg.Visibility,
 		arg.AutoMode,
@@ -929,22 +1060,34 @@ func (q *Queries) UpdateChatSettings(ctx context.Context, arg UpdateChatSettings
 }
 
 const upsertAgentChatSession = `-- name: UpsertAgentChatSession :exec
-INSERT INTO agent_chat_sessions (workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (chat_id) DO UPDATE
-SET runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
+INSERT INTO agent_chat_sessions (
+    workspace_id, chat_id, owner_user_id, agent_id, runtime_id, session_id, synced_turn_seq, updated_at
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8
+)
+ON CONFLICT (chat_id, agent_id) DO UPDATE
+SET runtime_id = excluded.runtime_id,
+    session_id = excluded.session_id,
+    synced_turn_seq = CASE
+        WHEN agent_chat_sessions.runtime_id = excluded.runtime_id
+         AND agent_chat_sessions.session_id = excluded.session_id
+        THEN GREATEST(agent_chat_sessions.synced_turn_seq, excluded.synced_turn_seq)
+        ELSE excluded.synced_turn_seq
+    END,
+    updated_at = excluded.updated_at
 WHERE agent_chat_sessions.workspace_id = excluded.workspace_id
-    AND agent_chat_sessions.owner_user_id = excluded.owner_user_id AND agent_chat_sessions.agent_id = excluded.agent_id
 `
 
 type UpsertAgentChatSessionParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ChatID      uuid.UUID `json:"chat_id"`
-	OwnerUserID uuid.UUID `json:"owner_user_id"`
-	AgentID     uuid.UUID `json:"agent_id"`
-	RuntimeID   uuid.UUID `json:"runtime_id"`
-	SessionID   string    `json:"session_id"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	ChatID        uuid.UUID `json:"chat_id"`
+	OwnerUserID   uuid.UUID `json:"owner_user_id"`
+	AgentID       uuid.UUID `json:"agent_id"`
+	RuntimeID     uuid.UUID `json:"runtime_id"`
+	SessionID     string    `json:"session_id"`
+	SyncedTurnSeq int64     `json:"synced_turn_seq"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func (q *Queries) UpsertAgentChatSession(ctx context.Context, arg UpsertAgentChatSessionParams) error {
@@ -955,6 +1098,7 @@ func (q *Queries) UpsertAgentChatSession(ctx context.Context, arg UpsertAgentCha
 		arg.AgentID,
 		arg.RuntimeID,
 		arg.SessionID,
+		arg.SyncedTurnSeq,
 		arg.UpdatedAt,
 	)
 	return err

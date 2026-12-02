@@ -577,6 +577,7 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
       if (path.endsWith("/children")) return Response.json({ issues: [] });
       if (path.endsWith("/summons")) return Response.json({ summons: [] });
       if (path.endsWith("/deliverables")) return Response.json({ deliverables: [] });
+      if (path.endsWith("/peer-asks")) return Response.json({ peer_asks: [] });
       if (path.endsWith("/reviews")) return Response.json({ reviews: [] });
       if (path.endsWith("/dependencies")) return Response.json({ waiting_on: [], blocking: [] });
       if (path.endsWith("/attachments")) return Response.json({ attachments: [] });

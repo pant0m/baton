@@ -251,6 +251,8 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, func(row service.DocCommentChanged) service.DocCommentChanged { return row })
 	case service.EventIssueDeliverableChanged:
 		return mapRealtimeValue(event, func(row service.IssueDeliverableChanged) service.IssueDeliverableChanged { return row })
+	case service.EventPeerAskChanged:
+		return mapRealtimeValue(event, func(row service.PeerAskChanged) service.PeerAskChanged { return row })
 	case service.EventCommentReactionChanged:
 		return mapRealtimeValue(event, func(row service.CommentReactionChanged) service.CommentReactionChanged { return row })
 	case service.EventWakeupChanged:

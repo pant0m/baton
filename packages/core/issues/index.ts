@@ -23,5 +23,6 @@ export * from "./handoff-swimlane";
 export * from "./summons-schema";
 export * from "./environments";
 export * from "./deliverables";
+export * from "./peer-asks";
 export * from "./wakeups";
 export type { IssueDependencies } from "./dependencies-schema";

@@ -76,6 +76,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issueEnvironments: ["issue-1"],
   issueEnvironmentLogs: ["issue-1", "env-1"],
   issueDeliverables: ["issue-1"],
+  issuePeerAsks: ["issue-1"],
   issueSummons: ["issue-1"],
   issueWakeups: ["issue-1"],
   chatWakeups: ["chat-1"],
@@ -146,6 +147,7 @@ test("keys sit under their prefixes", () => {
   under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workPrefixes.issueEnvironments(ws));
   under(workKeys.issueEnvironmentLogs(ws, "issue-1", "env-1"), workKeys.issueEnvironments(ws, "issue-1"));
   under(workKeys.issueDeliverables(ws, "issue-1"), workPrefixes.issueDeliverables(ws));
+  under(workKeys.issuePeerAsks(ws, "issue-1"), workPrefixes.issuePeerAsks(ws));
   under(workKeys.docs(ws, { projectId: "project-1" }), workPrefixes.docs(ws));
   under(workKeys.doc(ws, "doc-1"), workPrefixes.doc(ws));
   under(workKeys.docRevisions(ws, "doc-1"), workPrefixes.docRevisions(ws));

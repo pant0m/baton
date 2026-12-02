@@ -792,6 +792,9 @@ func (s *IssueService) executeIssueDeleteTx(
 	if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
+	if err := q.DeleteIssuePeerAsks(ctx, db.DeleteIssuePeerAsksParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue peer asks: %w", err)
+	}
 	if err := q.DeleteIssueSquadHandoffs(ctx, db.DeleteIssueSquadHandoffsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}

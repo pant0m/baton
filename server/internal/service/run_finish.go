@@ -260,7 +260,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			initialFallbackRoutes = decodeFallbackRoutes(a.FallbackRoutes)
 		}
 	}
-	var finished, retry, escalated, failoverRun db.Run
+	var finished, retry, escalated, failoverRun, continuationRun db.Run
 	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
@@ -269,6 +269,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var fallbacks []db.Run
 	var moved *Issue
 	var rebalanced bool
+	var changedPeerAsks []db.PeerAsk
+	var wakePeerAskers bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var chat db.Chat
@@ -430,7 +432,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		out.Status = finished.Status
-		if chat.ID != uuid.Nil && chat.AgentID != row.AgentID {
+		if chat.ID != uuid.Nil && (!row.ChatID.Valid || row.ChatID.Bytes != chat.ID) {
 			return ErrRunForbidden
 		}
 		inputStatus := "failed"
@@ -476,151 +478,219 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			return nil
 		}
-		if req.SessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil {
-			if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
-				WorkspaceID: wsID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes,
-				RuntimeID: row.RuntimeID.Bytes, SessionID: sessionID, UpdatedAt: now,
+		hasContinuation := req.Outcome == "completed" && strings.TrimSpace(row.ContinuationSummary) != ""
+		if hasContinuation && row.ContinuationFreshSession && issue.ID != uuid.Nil {
+			if err := q.DeleteAgentIssueSession(ctx, db.DeleteAgentIssueSessionParams{
+				WorkspaceID: wsID,
+				AgentID:     row.AgentID,
+				IssueID:     issue.ID,
 			}); err != nil {
-				return fmt.Errorf("save agent issue session: %w", err)
+				return fmt.Errorf("delete agent issue session for fresh continuation: %w", err)
+			}
+		} else if sessionID != "" && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
+			var syncedIssueSeq int64
+			var syncedStatusKey, syncedDescSHA string
+			if req.Outcome == "completed" {
+				var reviewFeedback string
+				if issue.ProjectID.Valid {
+					round, rErr := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+					if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
+						return fmt.Errorf("read review feedback for session sync: %w", rErr)
+					}
+					if round.State == "returned" {
+						reviewFeedback = round.DecisionReason
+					}
+				}
+				syncedIssueSeq = row.ContextSeq
+				syncedStatusKey = issue.StatusKey
+				syncedDescSHA = issueSpecSHA256(issue.Description, issue.AcceptanceCriteria, reviewFeedback)
+			} else if req.SessionID != "" {
+				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
+					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID,
+				}); gErr == nil && existing.RuntimeID == row.RuntimeID.Bytes && existing.SessionID == sessionID {
+					syncedIssueSeq = existing.SyncedIssueSeq
+					syncedStatusKey = existing.SyncedStatusKey
+					syncedDescSHA = existing.SyncedDescriptionSha
+				}
+			}
+			if req.Outcome == "completed" || req.SessionID != "" {
+				if err := q.UpsertAgentIssueSession(ctx, db.UpsertAgentIssueSessionParams{
+					WorkspaceID:          wsID,
+					AgentID:              row.AgentID,
+					IssueID:              issue.ID,
+					RuntimeID:            row.RuntimeID.Bytes,
+					SessionID:            sessionID,
+					SyncedIssueSeq:       syncedIssueSeq,
+					SyncedStatusKey:      syncedStatusKey,
+					SyncedDescriptionSha: syncedDescSHA,
+					UpdatedAt:            now,
+				}); err != nil {
+					return fmt.Errorf("save agent issue session: %w", err)
+				}
 			}
 		}
 		if issue.ID == uuid.Nil {
 			return nil
 		}
 
-		isParallelRun := isSquadParallelDescendant(ctx, q, wsID, row)
+		finishIssueTail := func() error {
+			if hasContinuation {
+				continuationRun, err = maybeEnqueueContinuationRun(ctx, q, wsID, issue, row, squad, agent, now)
+				if err != nil || continuationRun.ID != uuid.Nil {
+					return err
+				}
+			}
 
-		if req.Outcome == "completed" {
-			if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
-				var err error
-				escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
-				return err
-			}
-			if row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "maker_checker" && row.AgentID != squad.LeaderAgentID {
-				var err error
-				escalated, err = maybeEnqueueMakerCheckerReview(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
-				return err
-			}
-			return nil
-		}
-		if req.Outcome != "failed" {
-			return nil
-		}
-		if issue.AssigneeType.String == ActorMember {
-			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if round.State == "pending" {
+			isParallelRun := isSquadParallelDescendant(ctx, q, wsID, row)
+
+			if req.Outcome == "completed" {
+				if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
+					var err error
+					escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+					return err
+				}
+				if row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "maker_checker" && row.AgentID != squad.LeaderAgentID {
+					var err error
+					escalated, err = maybeEnqueueMakerCheckerReview(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+					return err
+				}
 				return nil
 			}
-		}
-		if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
-			routes := decodeFallbackRoutes(agent.FallbackRoutes)
-			primaryOffline := runtime.ID == uuid.Nil || !IsRuntimeOnline(now, runtime.LastHeartbeatAt)
-			if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, req.FailureCode, req.FailureKind, owner == uuid.Nil, primaryOffline, lockedRuntimes, now); matched {
-				retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
-					WorkspaceID:            row.WorkspaceID,
-					IssueID:                row.IssueID,
-					ChatID:                 row.ChatID,
-					ChatTurnSeq:            row.ChatTurnSeq,
-					SquadID:                row.SquadID,
-					IsGuest:                row.IsGuest,
-					WorkflowStep:           row.WorkflowStep,
-					TriggerContext:         row.TriggerContext,
-					RunMode:                "rpc",
-					AgentID:                row.AgentID,
-					RuntimeID:              pgconv.UUID(hop.RuntimeID),
-					TriggerKind:            "failover",
-					TriggeredByType:        row.TriggeredByType,
-					TriggeredByID:          row.TriggeredByID,
-					Attempt:                row.Attempt + 1,
-					RetryOfRunID:           pgconv.UUID(row.ID),
-					RouteIndex:             nextIdx,
-					RoutedFromRunID:        pgconv.UUID(row.ID),
-					RouteReason:            reason,
-					EffectiveModel:         hop.Model,
-					EffectiveThinkingLevel: hop.ThinkingLevel,
-					CreatedAt:              now,
-				})
+			if req.Outcome != "failed" {
+				return nil
+			}
+			if issue.AssigneeType.String == ActorMember {
+				round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if round.State == "pending" {
+					return nil
+				}
+			}
+			if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
+				routes := decodeFallbackRoutes(agent.FallbackRoutes)
+				primaryOffline := runtime.ID == uuid.Nil || !IsRuntimeOnline(now, runtime.LastHeartbeatAt)
+				if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, req.FailureCode, req.FailureKind, owner == uuid.Nil, primaryOffline, lockedRuntimes, now); matched {
+					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
+						WorkspaceID:            row.WorkspaceID,
+						IssueID:                row.IssueID,
+						ChatID:                 row.ChatID,
+						ChatTurnSeq:            row.ChatTurnSeq,
+						SquadID:                row.SquadID,
+						IsGuest:                row.IsGuest,
+						WorkflowStep:           row.WorkflowStep,
+						TriggerContext:         row.TriggerContext,
+						RunMode:                "rpc",
+						AgentID:                row.AgentID,
+						RuntimeID:              pgconv.UUID(hop.RuntimeID),
+						TriggerKind:            "failover",
+						TriggeredByType:        row.TriggeredByType,
+						TriggeredByID:          row.TriggeredByID,
+						Attempt:                row.Attempt + 1,
+						RetryOfRunID:           pgconv.UUID(row.ID),
+						RouteIndex:             nextIdx,
+						RoutedFromRunID:        pgconv.UUID(row.ID),
+						RouteReason:            reason,
+						EffectiveModel:         hop.Model,
+						EffectiveThinkingLevel: hop.ThinkingLevel,
+						CreatedAt:              now,
+					})
+					if err != nil {
+						return fmt.Errorf("enqueue failover run: %w", err)
+					}
+					retryInputs, err = copyRetryInputs(ctx, q, row, retry)
+					if err != nil {
+						return err
+					}
+					failoverRun = retry
+					failoverReason = reason
+					out.RetryRunID = &retry.ID
+					return nil
+				}
+			}
+			if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
+				retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
-					return fmt.Errorf("enqueue failover run: %w", err)
+					return err
 				}
 				retryInputs, err = copyRetryInputs(ctx, q, row, retry)
 				if err != nil {
 					return err
 				}
-				failoverRun = retry
-				failoverReason = reason
 				out.RetryRunID = &retry.ID
 				return nil
 			}
-		}
-		if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
-			retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
+			if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
+				var err error
+				escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+				return err
+			}
+			leader := agents[squad.LeaderAgentID]
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
+					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
+						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
+						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
+					return err
+				}
+				return nil
+			}
+			if issue.StatusKey != "in_progress" {
+				return nil
+			}
+			pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
+			if err != nil {
+				return fmt.Errorf("check other unfinished issue runs: %w", err)
+			}
+			if pending {
+				return nil
+			}
+			if rebalanceColumn != nil {
+				position, err = rebalanceIssueColumn(ctx, q, wsID, "todo", rebalanceColumn, issue.ID, 0)
+				if err != nil {
+					return err
+				}
+				rebalanced = true
+			}
+			updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
+				WorkspaceID: wsID, ID: issue.ID, StatusKey: "todo", Position: position,
+				AssigneeType: issue.AssigneeType, AssigneeID: issue.AssigneeID, UpdatedAt: now,
+			})
+			if err != nil {
+				return fmt.Errorf("move issue after run failure: %w", err)
+			}
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
+				return err
+			}
+			workspace, err := issueWorkspace(ctx, q, wsID)
 			if err != nil {
 				return err
 			}
-			retryInputs, err = copyRetryInputs(ctx, q, row, retry)
-			if err != nil {
-				return err
-			}
-			out.RetryRunID = &retry.ID
-			return nil
-		}
-		if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
-			var err error
-			escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
+			detail, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+			moved = &detail
 			return err
 		}
-		leader := agents[squad.LeaderAgentID]
-		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
-			_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
-				ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err == nil {
-				escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
-					AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-					Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
-				return err
-			}
-			return nil
-		}
-		if issue.StatusKey != "in_progress" {
-			return nil
-		}
-		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
-		if err != nil {
-			return fmt.Errorf("check other unfinished issue runs: %w", err)
-		}
-		if pending {
-			return nil
-		}
-		if rebalanceColumn != nil {
-			position, err = rebalanceIssueColumn(ctx, q, wsID, "todo", rebalanceColumn, issue.ID, 0)
-			if err != nil {
-				return err
-			}
-			rebalanced = true
-		}
-		updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
-			WorkspaceID: wsID, ID: issue.ID, StatusKey: "todo", Position: position,
-			AssigneeType: issue.AssigneeType, AssigneeID: issue.AssigneeID, UpdatedAt: now,
-		})
-		if err != nil {
-			return fmt.Errorf("move issue after run failure: %w", err)
-		}
-		if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
+		if err := finishIssueTail(); err != nil {
 			return err
 		}
-		workspace, err := issueWorkspace(ctx, q, wsID)
-		if err != nil {
-			return err
+
+		// Rank 15: peer_asks
+		var nextTargetRunID uuid.UUID
+		switch {
+		case failoverRun.ID != uuid.Nil:
+			nextTargetRunID = failoverRun.ID
+		case retry.ID != uuid.Nil:
+			nextTargetRunID = retry.ID
+		case continuationRun.ID != uuid.Nil && strings.TrimSpace(req.FinalText) == "":
+			nextTargetRunID = continuationRun.ID
 		}
-		detail, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
-		moved = &detail
+		changedPeerAsks, wakePeerAskers, err = resolveRunPeerAsksTx(ctx, q, wsID, row.ID, req.Outcome, req.FinalText, nextTargetRunID, now)
 		return err
 	})
 	if err != nil {
@@ -631,6 +701,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	s.publishQueued(actor, retry, audience)
 	s.publishQueued(actor, escalated)
+	s.publishQueued(actor, continuationRun)
 	for _, input := range inputChanges {
 		s.publishRunInput(actor, finished, input, audience)
 	}
@@ -639,6 +710,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	for _, run := range fallbacks {
 		s.publishQueued(actor, run, audience)
+	}
+	for _, pa := range changedPeerAsks {
+		s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{ID: pa.ID, IssueID: pa.IssueID})
 	}
 	if assistant.ID != uuid.Nil && audience != nil {
 		s.publishScoped(wsID, actor, audience, EventChatMessageChanged, assistant)
@@ -652,6 +726,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	if finished.IssueID.Valid {
 		id := uuid.UUID(finished.IssueID.Bytes)
+		if wakePeerAskers {
+			_ = s.WakePeerAskers(ctx, wsID, id)
+		}
 		if moved != nil {
 			s.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{id})
 		} else {
@@ -663,7 +740,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if s.Inbox != nil {
 			if failoverRun.ID != uuid.Nil {
 				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
-			} else if finished.Status == "completed" || (finished.Status == "failed" && retry.ID == uuid.Nil) {
+			} else if (finished.Status == "completed" && continuationRun.ID == uuid.Nil) || (finished.Status == "failed" && retry.ID == uuid.Nil) {
 				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished)
 			}
 		}
@@ -707,6 +784,8 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	var failoverReason string
 	var audience *uuid.UUID
 	var inputChanges, retryInputs []db.RunInput
+	var changedPeerAsks []db.PeerAsk
+	var wakePeerAskers bool
 	var moved *Issue
 	var rebalanced bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -813,114 +892,121 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		if issue.ID == uuid.Nil {
 			return nil
 		}
-		if issue.AssigneeType.String == ActorMember {
-			round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		postErr := func() error {
+			if issue.AssigneeType.String == ActorMember {
+				round, err := q.LatestReviewState(ctx, db.LatestReviewStateParams{WorkspaceID: wsID, IssueID: issue.ID})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if round.State == "pending" {
+					return nil
+				}
+			}
+			if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
+				routes := decodeFallbackRoutes(agent.FallbackRoutes)
+				if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, "runtime_offline", "permanent", false, true, lockedRuntimes, now, row.RouteReason); matched {
+					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
+						WorkspaceID:            row.WorkspaceID,
+						IssueID:                row.IssueID,
+						ChatID:                 row.ChatID,
+						ChatTurnSeq:            row.ChatTurnSeq,
+						SquadID:                row.SquadID,
+						IsGuest:                row.IsGuest,
+						WorkflowStep:           row.WorkflowStep,
+						TriggerContext:         row.TriggerContext,
+						RunMode:                "rpc",
+						AgentID:                row.AgentID,
+						RuntimeID:              pgconv.UUID(hop.RuntimeID),
+						TriggerKind:            "failover",
+						TriggeredByType:        row.TriggeredByType,
+						TriggeredByID:          row.TriggeredByID,
+						Attempt:                row.Attempt + 1,
+						RetryOfRunID:           pgconv.UUID(row.ID),
+						RouteIndex:             nextIdx,
+						RoutedFromRunID:        pgconv.UUID(row.ID),
+						RouteReason:            reason,
+						EffectiveModel:         hop.Model,
+						EffectiveThinkingLevel: hop.ThinkingLevel,
+						CreatedAt:              now,
+					})
+					if err != nil {
+						return fmt.Errorf("enqueue next failover run: %w", err)
+					}
+					retryInputs, err = copyRetryInputs(ctx, q, row, retry)
+					if err != nil {
+						return err
+					}
+					failoverRun = retry
+					failoverReason = reason
+					out.RetryRunID = &retry.ID
+					return nil
+				}
+			}
+			isParallelRun := isSquadParallelDescendant(ctx, q, wsID, row)
+			if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
+				var err error
+				escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
 				return err
 			}
-			if round.State == "pending" {
+			leader := agents[squad.LeaderAgentID]
+			if leader.ID != uuid.Nil && leader.ID != row.AgentID {
+				_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
+					WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
+					ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if err == nil {
+					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{
+						WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
+						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation",
+						TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
+						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}"),
+					})
+					return err
+				}
 				return nil
 			}
-		}
-		if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
-			routes := decodeFallbackRoutes(agent.FallbackRoutes)
-			if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, "runtime_offline", "permanent", false, true, lockedRuntimes, now, row.RouteReason); matched {
-				retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
-					WorkspaceID:            row.WorkspaceID,
-					IssueID:                row.IssueID,
-					ChatID:                 row.ChatID,
-					ChatTurnSeq:            row.ChatTurnSeq,
-					SquadID:                row.SquadID,
-					IsGuest:                row.IsGuest,
-					WorkflowStep:           row.WorkflowStep,
-					TriggerContext:         row.TriggerContext,
-					RunMode:                "rpc",
-					AgentID:                row.AgentID,
-					RuntimeID:              pgconv.UUID(hop.RuntimeID),
-					TriggerKind:            "failover",
-					TriggeredByType:        row.TriggeredByType,
-					TriggeredByID:          row.TriggeredByID,
-					Attempt:                row.Attempt + 1,
-					RetryOfRunID:           pgconv.UUID(row.ID),
-					RouteIndex:             nextIdx,
-					RoutedFromRunID:        pgconv.UUID(row.ID),
-					RouteReason:            reason,
-					EffectiveModel:         hop.Model,
-					EffectiveThinkingLevel: hop.ThinkingLevel,
-					CreatedAt:              now,
-				})
-				if err != nil {
-					return fmt.Errorf("enqueue next failover run: %w", err)
-				}
-				retryInputs, err = copyRetryInputs(ctx, q, row, retry)
+			if issue.StatusKey != "in_progress" {
+				return nil
+			}
+			pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
+			if err != nil {
+				return fmt.Errorf("check other unfinished issue runs: %w", err)
+			}
+			if pending {
+				return nil
+			}
+			if rebalanceColumn != nil {
+				position, err = rebalanceIssueColumn(ctx, q, wsID, "todo", rebalanceColumn, issue.ID, 0)
 				if err != nil {
 					return err
 				}
-				failoverRun = retry
-				failoverReason = reason
-				out.RetryRunID = &retry.ID
-				return nil
+				rebalanced = true
 			}
-		}
-		isParallelRun := isSquadParallelDescendant(ctx, q, wsID, row)
-		if isParallelRun && row.SquadID.Valid && squad.ID != uuid.Nil && squad.Mode == "parallel_review" {
-			var err error
-			escalated, err = maybeEnqueueSquadSynthesis(ctx, q, wsID, issue, row, squad, agents[squad.LeaderAgentID], now)
-			return err
-		}
-		leader := agents[squad.LeaderAgentID]
-		if leader.ID != uuid.Nil && leader.ID != row.AgentID {
-			_, err := q.InsertSquadHandoff(ctx, db.InsertSquadHandoffParams{
-				WorkspaceID: wsID, IssueID: issue.ID, SquadID: squad.ID, FromAgentID: row.AgentID,
-				ToType: ActorAgent, ToID: leader.ID, RunID: pgconv.UUID(row.ID), Outcome: "escalated_failure", CreatedAt: now,
+			updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
+				WorkspaceID: wsID, ID: issue.ID, StatusKey: "todo", Position: position,
+				AssigneeType: issue.AssigneeType, AssigneeID: issue.AssigneeID, UpdatedAt: now,
 			})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			if err != nil {
+				return fmt.Errorf("move issue after stranded failover failure: %w", err)
+			}
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
 				return err
 			}
-			if err == nil {
-				escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{
-					WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
-					AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation",
-					TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-					Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}"),
-				})
-				return err
-			}
-			return nil
-		}
-		if issue.StatusKey != "in_progress" {
-			return nil
-		}
-		pending, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
-		if err != nil {
-			return fmt.Errorf("check other unfinished issue runs: %w", err)
-		}
-		if pending {
-			return nil
-		}
-		if rebalanceColumn != nil {
-			position, err = rebalanceIssueColumn(ctx, q, wsID, "todo", rebalanceColumn, issue.ID, 0)
+			workspace, err := issueWorkspace(ctx, q, wsID)
 			if err != nil {
 				return err
 			}
-			rebalanced = true
-		}
-		updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
-			WorkspaceID: wsID, ID: issue.ID, StatusKey: "todo", Position: position,
-			AssigneeType: issue.AssigneeType, AssigneeID: issue.AssigneeID, UpdatedAt: now,
-		})
-		if err != nil {
-			return fmt.Errorf("move issue after stranded failover failure: %w", err)
-		}
-		if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
+			detail, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+			moved = &detail
 			return err
+		}()
+		if postErr != nil {
+			return postErr
 		}
-		workspace, err := issueWorkspace(ctx, q, wsID)
-		if err != nil {
-			return err
-		}
-		detail, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
-		moved = &detail
+		changedPeerAsks, wakePeerAskers, err = resolveRunPeerAsksTx(ctx, q, wsID, row.ID, "failed", "", retry.ID, now)
 		return err
 	})
 	if err != nil {
@@ -937,6 +1023,9 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	for _, input := range retryInputs {
 		s.publishRunInput(actor, retry, input, audience)
 	}
+	for _, pa := range changedPeerAsks {
+		s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{ID: pa.ID, IssueID: pa.IssueID})
+	}
 	if moved != nil {
 		s.publish(wsID, actor, EventIssueUpdated, *moved)
 		s.publish(wsID, actor, EventActivityCreated, moved.ID)
@@ -946,6 +1035,9 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	}
 	if finished.IssueID.Valid {
 		id := uuid.UUID(finished.IssueID.Bytes)
+		if wakePeerAskers {
+			_ = s.WakePeerAskers(ctx, wsID, id)
+		}
 		if moved != nil {
 			s.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{id})
 		} else {
@@ -1282,15 +1374,102 @@ func maybeEnqueueMakerCheckerReview(ctx context.Context, q *db.Queries, wsID uui
 	return review, nil
 }
 
+func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue db.Issue, row db.Run, squad db.Squad, agent db.Agent, now time.Time) (db.Run, error) {
+	summary := strings.TrimSpace(row.ContinuationSummary)
+	if summary == "" || issue.ID == uuid.Nil || issue.StatusKey == "backlog" {
+		return db.Run{}, nil
+	}
+	if agent.ID == uuid.Nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || row.ContinuationHop >= maxContinuationHops {
+		return db.Run{}, nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{
+		WorkspaceID: wsID,
+		Key:         issue.StatusKey,
+	})
+	if err != nil {
+		return db.Run{}, fmt.Errorf("read issue status category for continuation: %w", err)
+	}
+	if category == "done" || category == "closed" {
+		return db.Run{}, nil
+	}
+	unfinished, err := q.HasUnfinishedIssueRun(ctx, db.HasUnfinishedIssueRunParams{
+		WorkspaceID: wsID,
+		IssueID:     pgconv.UUID(issue.ID),
+	})
+	if err != nil {
+		return db.Run{}, fmt.Errorf("check unfinished issue runs for continuation: %w", err)
+	}
+	if unfinished {
+		return db.Run{}, nil
+	}
+
+	nextHop := row.ContinuationHop + 1
+	workflowStep := ""
+	payloadMap := map[string]any{
+		"continuation_summary": summary,
+		"continuation_hop":     int(nextHop),
+	}
+	if row.WorkflowStep != "" && issue.StatusKey == row.WorkflowStep {
+		workflowStep = row.WorkflowStep
+		var existing map[string]any
+		if len(row.TriggerContext) > 0 && json.Unmarshal(row.TriggerContext, &existing) == nil && existing != nil {
+			existing["continuation_summary"] = summary
+			existing["continuation_hop"] = int(nextHop)
+			payloadMap = existing
+		}
+	}
+	triggerCtx, err := json.Marshal(payloadMap)
+	if err != nil {
+		return db.Run{}, fmt.Errorf("encode continuation trigger context: %w", err)
+	}
+
+	squadID := row.SquadID
+	isGuest := row.IsGuest
+	if squadID.Valid && (squad.ID == uuid.Nil || squad.ArchivedAt.Valid) {
+		squadID, isGuest = pgconv.UUID(uuid.Nil), false
+		squadID.Valid = false
+	}
+
+	contRun, err := q.EnqueueContinuationRun(ctx, db.EnqueueContinuationRunParams{
+		WorkspaceID:     wsID,
+		IssueID:         pgconv.UUID(issue.ID),
+		SquadID:         squadID,
+		IsGuest:         isGuest,
+		WorkflowStep:    workflowStep,
+		TriggerContext:  triggerCtx,
+		RunMode:         "rpc",
+		AgentID:         agent.ID,
+		RuntimeID:       agent.RuntimeID,
+		TriggeredByType: ActorAgent,
+		TriggeredByID:   row.AgentID,
+		ContinuationHop: nextHop,
+		CreatedAt:       now,
+	})
+	if err != nil {
+		return db.Run{}, fmt.Errorf("enqueue continuation run: %w", err)
+	}
+	return contRun, nil
+}
+
 func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, error) {
 	if req.Outcome == "failed" {
-		if err := q.DeleteAgentChatSession(ctx, db.DeleteAgentChatSessionParams{WorkspaceID: chat.WorkspaceID, ChatID: chat.ID}); err != nil {
+		if err := q.DeleteAgentChatSessionForAgent(ctx, db.DeleteAgentChatSessionForAgentParams{
+			WorkspaceID: chat.WorkspaceID,
+			ChatID:      chat.ID,
+			AgentID:     row.AgentID,
+		}); err != nil {
 			return db.ChatMessage{}, err
 		}
 	} else if req.Outcome == "completed" && sessionID != "" {
 		if err := q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{
-			WorkspaceID: chat.WorkspaceID, ChatID: chat.ID, OwnerUserID: chat.OwnerUserID, AgentID: row.AgentID,
-			RuntimeID: row.RuntimeID.Bytes, SessionID: sessionID, UpdatedAt: now,
+			WorkspaceID:   chat.WorkspaceID,
+			ChatID:        chat.ID,
+			OwnerUserID:   chat.OwnerUserID,
+			AgentID:       row.AgentID,
+			RuntimeID:     row.RuntimeID.Bytes,
+			SessionID:     sessionID,
+			SyncedTurnSeq: row.ChatTurnSeq.Int64,
+			UpdatedAt:     now,
 		}); err != nil {
 			return db.ChatMessage{}, err
 		}

@@ -189,6 +189,8 @@ type ChatExecutionSnapshot struct {
 	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody      string               `json:"trigger_body"`
 	History          []ChatHistoryMessage `json:"history,omitempty"`
+	Delta            []ChatHistoryMessage `json:"delta,omitempty"`
+	SessionSynced    bool                 `json:"session_synced,omitempty"`
 	ContextItems     []ChatContextItem    `json:"context_items,omitempty"`
 	RequestedSkill   *SkillBundle         `json:"requested_skill,omitempty"`
 }
@@ -238,21 +240,48 @@ type ChatHistoryMessage struct {
 	Role       string    `json:"role"` // "user" or "assistant"
 	AuthorName string    `json:"author_name"`
 	Body       string    `json:"body"`
+	Steered    bool      `json:"steered,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type IssueDeltaComment struct {
+	IssueSeq   int64     `json:"issue_seq"`
+	AuthorType string    `json:"author_type"`
+	AuthorName string    `json:"author_name"`
+	Body       string    `json:"body"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type PeerExecutionContext struct {
+	AskID           uuid.UUID `json:"ask_id"`
+	Kind            string    `json:"kind"` // "ask" or "reply"
+	AskerAgentName  string    `json:"asker_agent_name,omitempty"`
+	TargetAgentName string    `json:"target_agent_name,omitempty"`
+	QuestionBody    string    `json:"question_body"`
+	ReplyBody       string    `json:"reply_body,omitempty"`
+	Status          string    `json:"status,omitempty"`
+	Resolution      string    `json:"resolution,omitempty"`
+}
+
 type IssueSnapshot struct {
-	DirectAssignee     bool       `json:"direct_assignee,omitempty"`
-	AcceptanceCriteria string     `json:"acceptance_criteria,omitempty"`
-	ReviewFeedback     string     `json:"review_feedback,omitempty"`
-	ID                 uuid.UUID  `json:"id"`
-	Identifier         string     `json:"identifier"`
-	Title              string     `json:"title"`
-	Description        string     `json:"description"`
-	StatusKey          string     `json:"status_key"`
-	Priority           string     `json:"priority"`
-	ProjectID          *uuid.UUID `json:"project_id"`
-	ParentID           *uuid.UUID `json:"parent_id"`
+	DirectAssignee      bool                  `json:"direct_assignee,omitempty"`
+	AcceptanceCriteria  string                `json:"acceptance_criteria,omitempty"`
+	ReviewFeedback      string                `json:"review_feedback,omitempty"`
+	ID                  uuid.UUID             `json:"id"`
+	Identifier          string                `json:"identifier"`
+	Title               string                `json:"title"`
+	Description         string                `json:"description"`
+	StatusKey           string                `json:"status_key"`
+	Priority            string                `json:"priority"`
+	ProjectID           *uuid.UUID            `json:"project_id"`
+	ParentID            *uuid.UUID            `json:"parent_id"`
+	SessionSynced       bool                  `json:"session_synced,omitempty"`
+	DescriptionChanged  bool                  `json:"description_changed,omitempty"`
+	PreviousStatusKey   string                `json:"previous_status_key,omitempty"`
+	DeltaComments       []IssueDeltaComment   `json:"delta_comments,omitempty"`
+	PeerContext         *PeerExecutionContext `json:"peer_context,omitempty"`
+	ContinuationSummary string                `json:"continuation_summary,omitempty"`
+	ContinuationHop     int                   `json:"continuation_hop,omitempty"`
 }
 
 type ProjectSnapshot struct {

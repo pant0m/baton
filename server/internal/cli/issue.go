@@ -67,7 +67,7 @@ func issuePath(ref string) string {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), commentCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),
@@ -349,6 +349,110 @@ func issueCIReportCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&checkName, "check", "", "CI check or job name")
 	cmd.Flags().StringVar(&summary, "summary", "", "CI failure or status summary")
 	cmd.Flags().StringVar(&prURL, "pr-url", "", "Pull request URL associated with this check")
+	return cmd
+}
+
+func decodeCheckpointConfirmation(raw json.RawMessage, requestedContinue bool) (commentID string, cont bool, hop int, err error) {
+	if len(raw) == 0 || raw[0] != '{' {
+		return "", false, 0, errors.New("expected a JSON object from the API")
+	}
+	target := raw
+	var envelope struct {
+		Checkpoint json.RawMessage `json:"checkpoint"`
+	}
+	if uErr := json.Unmarshal(raw, &envelope); uErr == nil && len(envelope.Checkpoint) > 0 && envelope.Checkpoint[0] == '{' {
+		target = envelope.Checkpoint
+	}
+	var fields struct {
+		CommentID string `json:"comment_id"`
+		Comment   *struct {
+			ID string `json:"id"`
+		} `json:"comment"`
+		Continuation         *bool `json:"continuation"`
+		Continued            *bool `json:"continued"`
+		ContinuationEnqueued *bool `json:"continuation_enqueued"`
+		Continue             *bool `json:"continue"`
+		NextHop              *int  `json:"next_hop"`
+		ContinuationHop      *int  `json:"continuation_hop"`
+		Hop                  *int  `json:"hop"`
+	}
+	if uErr := json.Unmarshal(target, &fields); uErr != nil {
+		return "", false, 0, errors.New("invalid checkpoint fields in the API response")
+	}
+	commentID = fields.CommentID
+	if commentID == "" && fields.Comment != nil {
+		commentID = fields.Comment.ID
+	}
+	if commentID == "" {
+		commentID = "-"
+	}
+	cont = requestedContinue
+	for _, candidate := range []*bool{fields.Continuation, fields.Continued, fields.ContinuationEnqueued, fields.Continue} {
+		if candidate != nil {
+			cont = *candidate
+			break
+		}
+	}
+	for _, candidate := range []*int{fields.NextHop, fields.ContinuationHop, fields.Hop} {
+		if candidate != nil {
+			hop = *candidate
+			break
+		}
+	}
+	return commentID, cont, hop, nil
+}
+
+func issueCheckpointCommand(deps Deps) *cobra.Command {
+	var (
+		cont         bool
+		freshSession bool
+		jsonFlag     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "checkpoint <id|identifier> (--body <text>|--body-file <path>|-)",
+		Short: "Record a milestone checkpoint and optionally enqueue a continuation run",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ref := strings.TrimSpace(args[0])
+			if ref == "" {
+				return usageError("issue identifier or UUID is required")
+			}
+			body, err := readTextSource(cmd, "body", args[1:], true)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(*body) == "" {
+				return usageError("body must not be empty")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{
+				"body":          *body,
+				"continue":      cont,
+				"fresh_session": freshSession,
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(ref)+"/checkpoints", payload, &raw); err != nil {
+				return err
+			}
+			if wantJSONOutput(cmd) {
+				return printJSON(cmd, client, raw)
+			}
+			commentID, contOut, hopOut, err := decodeCheckpointConfirmation(raw, cont)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Checkpoint recorded (comment %s, continuation=%t, hop=%d)\n", tableText(commentID), contOut, hopOut)
+			return err
+		},
+	}
+	cmd.Flags().String("body", "", "Checkpoint summary body")
+	cmd.Flags().String("body-file", "", "Read checkpoint summary from a file")
+	cmd.Flags().BoolVar(&cont, "continue", true, "Enqueue a continuation run after this checkpoint")
+	cmd.Flags().BoolVar(&freshSession, "fresh-session", true, "Start the continuation run in a fresh native session")
+	cmd.Flags().BoolVar(&jsonFlag, "json", false, "Output raw JSON")
 	return cmd
 }
 

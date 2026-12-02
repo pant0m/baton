@@ -8,11 +8,17 @@ SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id;
 SELECT * FROM comments WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: CreateComment :one
+WITH bumped AS (
+    UPDATE issues
+    SET activity_seq = activity_seq + 1
+    WHERE workspace_id = @workspace_id AND id = @issue_id
+    RETURNING activity_seq
+)
 INSERT INTO comments (
-    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, author_squad_id, author_is_guest, created_at, updated_at, source_run_id
+    workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, client_op_id, author_squad_id, author_is_guest, issue_seq, created_at, updated_at, source_run_id
 )
 VALUES (
-    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @client_op_id, @author_squad_id, @author_is_guest, @created_at, @created_at, @source_run_id
+    @workspace_id, @issue_id, @root_id, @reply_to_id, @author_type, @author_id, @body, @is_note, @mentions, @client_op_id, @author_squad_id, @author_is_guest, (SELECT activity_seq FROM bumped), @created_at, @created_at, @source_run_id
 )
 RETURNING *;
 
@@ -81,3 +87,17 @@ SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_
     AND (id = @thread_root_id OR root_id = @thread_root_id)
     AND author_type = 'agent' AND author_id <> @excluded_author_id AND deleted_at IS NULL AND NOT is_note
 ORDER BY created_at DESC, id DESC;
+
+-- name: ListIssueDeltaCommentsInternal :many
+SELECT recent.* FROM (
+    SELECT * FROM comments
+    WHERE workspace_id = @workspace_id
+        AND issue_id = @issue_id
+        AND deleted_at IS NULL
+        AND NOT is_note
+        AND issue_seq > @after_issue_seq
+        AND issue_seq <= @up_to_issue_seq
+        AND NOT (author_type = 'agent' AND author_id = @agent_id)
+    ORDER BY issue_seq DESC, id DESC LIMIT 30
+) recent
+ORDER BY issue_seq ASC, id ASC;

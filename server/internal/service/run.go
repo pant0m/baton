@@ -253,6 +253,18 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 		if err := q.HeartbeatRun(ctx, db.HeartbeatRunParams{WorkspaceID: wsID, ID: runID, LastHeartbeatAt: pgconv.Timestamptz(now)}); err != nil {
 			return fmt.Errorf("heartbeat run: %w", err)
 		}
+		ttl := s.TokenTTL
+		if ttl <= 0 {
+			ttl = 4 * time.Hour
+		}
+		minExp := now.Add(min(ttl, 24*time.Hour))
+		if err := q.ExtendRunTokensExpiry(ctx, db.ExtendRunTokensExpiryParams{
+			WorkspaceID:  wsID,
+			RunID:        runID,
+			MinExpiresAt: minExp,
+		}); err != nil {
+			return fmt.Errorf("extend run token expiry: %w", err)
+		}
 		out.LeaseUntil = now.Add(runLease)
 		pending, err := q.ListPendingRunSteers(ctx, db.ListPendingRunSteersParams{WorkspaceID: wsID, RunID: runID})
 		if err != nil {
@@ -270,6 +282,8 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 	var row db.Run
 	var changed bool
 	var inputs []db.RunInput
+	var changedPeerAsks []db.PeerAsk
+	var wakePeerAskers bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
@@ -294,6 +308,10 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 			status = "uncertain"
 		}
 		inputs, err = terminalizeRunInputs(ctx, q, row, status, "run_cancelled", now)
+		if err != nil {
+			return err
+		}
+		changedPeerAsks, wakePeerAskers, err = resolveRunPeerAsksTx(ctx, q, wsID, row.ID, "cancelled", "", uuid.Nil, now)
 		return err
 	})
 	if err != nil {
@@ -304,6 +322,12 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 		s.publishCancelled(actor, row)
 		for _, input := range inputs {
 			s.publishRunInput(actor, row, input, nil)
+		}
+		for _, pa := range changedPeerAsks {
+			s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{ID: pa.ID, IssueID: pa.IssueID})
+		}
+		if wakePeerAskers && row.IssueID.Valid {
+			_ = s.WakePeerAskers(ctx, wsID, row.IssueID.Bytes)
 		}
 	}
 	return row, nil

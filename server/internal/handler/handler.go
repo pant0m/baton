@@ -92,6 +92,7 @@ type Handler struct {
 	docs              *service.DocService
 	issueDeliverables *service.IssueDeliverableService
 	wakeups           *service.WakeupService
+	peerAsks          *service.PeerAskService
 	dashboard         *service.DashboardService
 	security          *service.SecurityService
 }
@@ -199,6 +200,7 @@ func New(deps Deps) *Handler {
 	h.issues.Autopilots = h.autopilots
 	h.comments.Autopilots = h.autopilots
 	h.wakeups = service.NewWakeupService(deps.Pool, deps.Queries, runs, deps.Now, deps.Logger)
+	h.peerAsks = service.NewPeerAskService(deps.Pool, deps.Queries, runs, deps.Now)
 	if deps.WeixinHTTPClient != nil {
 		h.weixin.HTTPClient = deps.WeixinHTTPClient
 	}
@@ -228,6 +230,8 @@ func New(deps Deps) *Handler {
 	h.issueDeliverables.SetEventLogger(deps.Logger)
 	h.wakeups.SetPublisher(publisher)
 	h.wakeups.SetEventLogger(deps.Logger)
+	h.peerAsks.SetPublisher(publisher)
+	h.peerAsks.SetEventLogger(deps.Logger)
 	h.runSweeper = service.NewRunSweeper(runs, h.runtimes, deps.Logger, 0, 0)
 	h.runtimes.OnGenerationReplaced = func(_ context.Context, wsID, runtimeID uuid.UUID, generation int64) {
 		h.DaemonHub.DisconnectSuperseded(runtimeID, generation)
@@ -547,6 +551,7 @@ func (h *Handler) Routes() http.Handler {
 			h.chatRoutes(scoped)
 			h.runtimeProfileRoutes(actor, scoped, writes)
 			h.issueEnvironmentRoutes(actor, scoped)
+			h.peerAskAndCheckpointRoutes(actor, scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
 			writes.Post("/api/squads/{id}/archive", h.archiveSquad)
 			writes.Post("/api/agents/{id}/archive", h.archiveAgent)

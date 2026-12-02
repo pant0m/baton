@@ -38,6 +38,10 @@ export const knownRunTriggerKinds = [
   "restart",
   "followup",
   "children_completed",
+  "wakeup",
+  "peer_ask",
+  "peer_reply",
+  "checkpoint_continue",
 ] as const;
 export type KnownRunTriggerKind = (typeof knownRunTriggerKinds)[number];
 export type RunTriggerKind = KnownRunTriggerKind | (string & {});
@@ -335,6 +339,8 @@ export const RunInputKindSchema = withUnknown([
   "restart_comment",
   "steer_comment",
   "steer_chat",
+  "peer_ask",
+  "peer_reply",
 ]);
 
 export const RunInputStatusSchema = withUnknown([

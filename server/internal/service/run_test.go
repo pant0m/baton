@@ -192,6 +192,10 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 		t.Fatalf("heartbeat = %+v, %v", heartbeat, err)
 	}
 	now = bundle.RunTokenExpiresAt
+	if _, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken); err != nil {
+		t.Fatalf("heartbeat-extended token at original expiry = %v", err)
+	}
+	now = now.Add(time.Minute)
 	if _, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken); !errors.Is(err, service.ErrInvalidRunToken) {
 		t.Fatalf("expired token = %v", err)
 	}

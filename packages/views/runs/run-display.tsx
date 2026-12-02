@@ -70,6 +70,10 @@ export function runTriggerLabel(kind: string) {
     case "restart": return t("runTriggerRestart");
     case "followup": return t("runTriggerFollowup");
     case "children_completed": return t("runTriggerChildrenCompleted");
+    case "wakeup": return t("runTriggerWakeup");
+    case "peer_ask": return t("runTriggerPeerAsk");
+    case "peer_reply": return t("runTriggerPeerReply");
+    case "checkpoint_continue": return t("runTriggerCheckpointContinue");
     default: return t("runTriggerUnknown");
   }
 }

@@ -25,6 +25,7 @@ import {
 import {
   createIssueWakeupBody, DeleteWakeupResultSchema, parseWakeupResponse, updateWakeupBody, WakeupListSchema,
 } from "../../issues/wakeups-schema";
+import { parsePeerAskResponse, PeerAskListEnvelopeSchema } from "../../issues/peer-asks-schema";
 import { IssueSummonListSchema, issueSummonBody, parseIssueSummonResponse } from "../../issues/summons-schema";
 import {
   controlIssueEnvironmentBody, IssueEnvironmentListSchema, IssueEnvironmentLogsSchema,
@@ -45,6 +46,7 @@ import {
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
   issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
   issuesBatchPath, issueDuplicatePath, issueSubscribePath, issueReadPath, issueWakeupsPath, wakeupPath,
+  issuePeerAsksPath, issuePeerAskReplyPath, issuePeerAskCancelPath,
 } from "./paths";
 
 /** Statuses, labels, workflows, projects and their resources, issues, reviews, pins, and saved issue views. */
@@ -344,6 +346,27 @@ export function workItemEndpoints({ request }: RequestContext) {
         () => wakeupPath(id),
         { ...scope, method: "DELETE" },
         (data) => DeleteWakeupResultSchema.parse(data),
+      );
+    },
+    listIssuePeerAsks(issueRef, scope = {}) {
+      return request(
+        () => issuePeerAsksPath(issueRef),
+        scope,
+        (data) => PeerAskListEnvelopeSchema.parse(data),
+      );
+    },
+    replyIssuePeerAsk(issueRef, askId, { body }, scope = {}) {
+      return request(
+        () => issuePeerAskReplyPath(issueRef, askId),
+        { ...scope, method: "POST", body: { body } },
+        (data) => parsePeerAskResponse(data),
+      );
+    },
+    cancelIssuePeerAsk(issueRef, askId, scope = {}) {
+      return request(
+        () => issuePeerAskCancelPath(issueRef, askId),
+        { ...scope, method: "POST", body: {} },
+        (data) => parsePeerAskResponse(data),
       );
     },
     listPins(scope = {}) {

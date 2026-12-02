@@ -343,6 +343,7 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data struct {
+		AgentID          *uuid.UUID `json:"agent_id"`
 		Body             string     `json:"body"`
 		ClientOpID       *string    `json:"client_op_id"`
 		BusyAction       *string    `json:"busy_action"`
@@ -353,7 +354,7 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 	if !h.readCollaborationJSON(w, r, &data, 2<<20) {
 		return
 	}
-	in := service.SendChatMessageInput{Body: data.Body, TargetRunID: data.TargetRunID, ContextProjectID: data.ContextProjectID}
+	in := service.SendChatMessageInput{AgentID: data.AgentID, Body: data.Body, TargetRunID: data.TargetRunID, ContextProjectID: data.ContextProjectID}
 	if data.SkillSlug != nil {
 		in.SkillSlug = *data.SkillSlug
 	}

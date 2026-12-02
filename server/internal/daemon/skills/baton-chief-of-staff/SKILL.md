@@ -83,4 +83,5 @@ Check issue state and comments to verify dispatch:
   - Agents: `[@Agent Name](mention://agent/<agent-id>)`
   - Squads: `[@Squad Name](mention://squad/<squad-id>)`
 - **NEVER** run `git push`, open external PRs, or edit/delete files in user directories without the user's explicit approval.
+- When coaching agents on issue runs, remind them to use `"$BATON_CLI" peer ask` / `"$BATON_CLI" peer reply` for teammate questions without transferring issue ownership, and `"$BATON_CLI" issue checkpoint <issue> --body "<summary>" --continue` for clean milestone handoffs on multi-stage tasks.
 - Keep summaries structured, concise, and actionable with next steps.

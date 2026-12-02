@@ -33,6 +33,7 @@ var lockRanks = map[string]int{
 	"plugins":        12,
 	"runs":           13,
 	"run_inputs":     14,
+	"peer_asks":      15,
 }
 
 // membersTable may only be locked before any ranked table (pins, saved views).

@@ -924,7 +924,9 @@ func (s *WeixinService) handleIncomingMessage(
 		return
 	}
 
+	agentID := row.AgentID
 	sendRes, err := s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
+		AgentID:    &agentID,
 		Body:       text,
 		BusyAction: "queue",
 	})
@@ -933,6 +935,7 @@ func (s *WeixinService) handleIncomingMessage(
 		chatID, err = s.ensureActiveChat(ctx, row)
 		if err == nil {
 			sendRes, err = s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
+				AgentID:    &agentID,
 				Body:       text,
 				BusyAction: "queue",
 			})
@@ -970,7 +973,7 @@ func (s *WeixinService) ensureActiveChat(ctx context.Context, row *db.AgentMessa
 			WorkspaceID: row.WorkspaceID,
 			ID:          row.ActiveChatID.Bytes,
 		})
-		if err == nil && !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID {
+		if err == nil && !chat.ArchivedAt.Valid {
 			return chat.ID, nil
 		}
 	}

@@ -33,6 +33,7 @@ import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { IssueUsageSection } from "./issue-usage";
+import { IssuePeerAsksSection } from "./issue-peer-asks-section";
 import { IssueDuplicateSection, IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -874,6 +875,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
     <IssueDuplicateSection issue={issue} />
+    <IssuePeerAsksSection issueId={issue.id} agents={agents} />
     <IssueWakeupsSection issueId={issue.id} agents={agents} hasAgentAssignee={issue.assignee?.type === "agent"} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />

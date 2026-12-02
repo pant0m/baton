@@ -277,7 +277,7 @@ func (q *Queries) LatestReviewState(ctx context.Context, arg LatestReviewStatePa
 }
 
 const latestRunDelivery = `-- name: LatestRunDelivery :one
-SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id, author_squad_id, author_is_guest, source_run_id, resolved_at, resolved_by FROM comments WHERE workspace_id = $1 AND issue_id = $2
+SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id, author_squad_id, author_is_guest, source_run_id, resolved_at, resolved_by, issue_seq FROM comments WHERE workspace_id = $1 AND issue_id = $2
     AND source_run_id = $3 AND deleted_at IS NULL AND NOT is_note
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
@@ -312,6 +312,7 @@ func (q *Queries) LatestRunDelivery(ctx context.Context, arg LatestRunDeliveryPa
 		&i.SourceRunID,
 		&i.ResolvedAt,
 		&i.ResolvedBy,
+		&i.IssueSeq,
 	)
 	return i, err
 }

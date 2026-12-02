@@ -5,12 +5,20 @@ import { invalidateWithFreshRead, writeIssue } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type {
   Chat,
+  ChatDetail,
   CreateChatInput,
   PublishChatIssueBundleInput,
   SendChatMessageInput,
   SynthesizeChatDraftInput,
   UpdateChatInput,
 } from "./schema";
+
+function applyUpdatedChatToDetail(client: QueryClient, wsId: string, updated: Chat) {
+  client.setQueryData(workKeys.chat(wsId, updated.id), (prev: unknown) => {
+    if (!prev || typeof prev !== "object" || !("chat" in prev)) return prev;
+    return { ...(prev as ChatDetail), chat: updated };
+  });
+}
 
 function refreshChat(client: QueryClient, wsId: string, chatId: string) {
   return Promise.all([
@@ -23,8 +31,9 @@ function useChatWrite<TInput>(wsId: string, mutationFn: (input: TInput) => Promi
   const client = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: async ({ id }) => {
-      await refreshChat(client, wsId, id);
+    onSuccess: async (chat) => {
+      applyUpdatedChatToDetail(client, wsId, chat);
+      await refreshChat(client, wsId, chat.id);
     },
   });
 }

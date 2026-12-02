@@ -2,6 +2,7 @@
 // A deterministic stand-in for the Claude Code CLI. It speaks only the print-mode surface Baton uses:
 // `--version`, `auth status`, and `-p --output-format stream-json|json` with the prompt on stdin, either
 // as plain text or, with `--input-format stream-json`, as a stream of user messages that stays open.
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -79,10 +80,42 @@ const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
   args, prompt, required: ["BATON_RUN_ID", "BATON_RUN_TOKEN", "BATON_API_URL", "BATON_WORKSPACE_ID"],
 });
 assertScrubbedDaemonEnv();
+if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
+
+if (process.env.BATON_RUN_SCOPE === "chat") {
+  const sessionId = options["--resume"] ?? `claude-session-${BATON_RUN_ID}`;
+  const resumed = Boolean(options["--resume"]);
+  const hasDelta = prompt.includes("## Intervening Conversation Delta");
+  const hasFullHistory = prompt.includes("Conversation history:");
+  const chatReply = `Claude Code chat reply [session=${sessionId}, resumed=${resumed}, delta=${hasDelta}, full_history=${hasFullHistory}]`;
+  const usage = { input_tokens: 115, output_tokens: 26, cache_read_input_tokens: resumed ? 75 : 0, cache_creation_input_tokens: 0 };
+  emit({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Bash"] });
+  if (opening) {
+    emit({ type: "user", uuid: opening.uuid, session_id: sessionId, isReplay: true, message: opening.message });
+  }
+  emit({ type: "assistant", session_id: sessionId, message: { model, content: [{ type: "text", text: chatReply }], usage } });
+  emit({ type: "result", subtype: "success", is_error: false, session_id: sessionId, result: chatReply, num_turns: 1, usage, total_cost_usd: 0.0019 });
+  for (let next = await pending; next; next = await nextMessage()) {
+    if (next.type === "control_request") {
+      emit({ type: "control_response", response: { subtype: "success", request_id: next.request_id, response: { cancelled: false } } });
+    }
+  }
+  process.exit(0);
+}
+
 const isFollowUpReview = prompt.includes("Plugin lifecycle gate audit required");
 const isFollowUpRepair = prompt.includes("Pre-completion verification failed");
 const issue = (isFollowUpReview || isFollowUpRepair) ? "FOLLOWUP" : requireIssue(prompt);
-if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
+
+if (prompt.includes("## Peer Question")) {
+  const askId = /Ask ID:\s*([0-9a-f-]{36})/iu.exec(prompt)?.[1];
+  if (!askId) fail("Expected Ask ID in Peer Question prompt");
+  const res = spawnSync(process.env.BATON_CLI, [
+    "peer", "reply", issue, askId,
+    "--body", "Use UUIDv7 so shard keys remain k-sortable without central coordination.",
+  ], { stdio: ["ignore", "pipe", "pipe"], timeout: 8000, encoding: "utf8" });
+  if (res.status !== 0) fail(`baton peer reply failed (${res.status}): ${res.stderr || res.stdout}`);
+}
 
 if (prompt.includes("[e2e:plugin-hooks]") && !isFollowUpReview && !isFollowUpRepair) {
   const sys = typeof options["--append-system-prompt"] === "string" ? options["--append-system-prompt"] : "";

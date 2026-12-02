@@ -905,10 +905,11 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 				Run:      protocol.RunDescriptor{ID: runID, Scope: "chat", ChatID: &chatID, AgentID: agentID, SessionID: storedSess},
 				RunToken: testRunToken,
 				Chat: &protocol.ChatExecutionSnapshot{
-					ID:          chatID,
-					Title:       "Private planning",
-					TurnSeq:     2,
-					TriggerBody: "Summarize step 2",
+					ID:            chatID,
+					Title:         "Private planning",
+					TurnSeq:       2,
+					TriggerBody:   "Summarize step 2",
+					SessionSynced: true,
 					History: []protocol.ChatHistoryMessage{
 						{TurnSeq: 1, Role: "user", AuthorName: "Ada", Body: "Prior turn context"},
 						{TurnSeq: 1, Role: "assistant", AuthorName: "Bot", Body: "Prior answer"},

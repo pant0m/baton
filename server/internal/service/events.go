@@ -63,7 +63,13 @@ const (
 	EventIssueReadChanged        = "issue_read:changed"
 	EventMessagingChannelChanged = "messaging_channel:changed"
 	EventAutopilotChanged        = "autopilot:changed"
+	EventPeerAskChanged          = "peer_ask:changed"
 )
+
+type PeerAskChanged struct {
+	ID      uuid.UUID `json:"id"`
+	IssueID uuid.UUID `json:"issue_id"`
+}
 
 type MessagingChannelChanged struct {
 	ID      uuid.UUID `json:"id"`

@@ -53,7 +53,7 @@ WITH eligible AS NOT MATERIALIZED (
     WHERE c.archived_at IS NULL
         AND NOT EXISTS (
             SELECT 1 FROM runs live WHERE live.workspace_id = r.workspace_id
-                AND live.agent_id = r.agent_id AND live.chat_id = r.chat_id
+                AND live.chat_id = r.chat_id
                 AND live.status IN ('claimed', 'running')
         )
         AND NOT EXISTS (
@@ -71,9 +71,9 @@ SELECT EXISTS (
         AND (earlier.chat_turn_seq, earlier.created_at, earlier.id) < (r.chat_turn_seq, r.created_at, r.id)
 );
 
--- name: HasActiveAgentChatRun :one
+-- name: HasActiveChatRun :one
 SELECT EXISTS (
-    SELECT 1 FROM runs WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND chat_id = @chat_id
+    SELECT 1 FROM runs WHERE workspace_id = @workspace_id AND chat_id = @chat_id
         AND status IN ('claimed', 'running')
 );
 
@@ -97,8 +97,12 @@ FOR UPDATE SKIP LOCKED;
 
 -- name: ClaimRun :one
 UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
-    claimed_at = $5, last_heartbeat_at = $5, updated_at = $5
-WHERE workspace_id = $1 AND id = $2
+    claimed_at = $5, last_heartbeat_at = $5, updated_at = $5,
+    context_seq = CASE
+        WHEN runs.issue_id IS NOT NULL THEN COALESCE((SELECT i.activity_seq FROM issues i WHERE i.workspace_id = $1 AND i.id = runs.issue_id), 0)
+        ELSE 0
+    END
+WHERE runs.workspace_id = $1 AND runs.id = $2
 RETURNING *;
 
 -- name: RequeueUndeliveredRun :one
@@ -221,11 +225,56 @@ SELECT * FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND status IN ('que
 ORDER BY id FOR UPDATE;
 
 -- name: UpsertAgentIssueSession :exec
-INSERT INTO agent_issue_sessions (workspace_id, agent_id, issue_id, runtime_id, session_id, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO agent_issue_sessions (
+    workspace_id, agent_id, issue_id, runtime_id, session_id,
+    synced_issue_seq, synced_status_key, synced_description_sha, updated_at
+)
+VALUES (
+    @workspace_id, @agent_id, @issue_id, @runtime_id, @session_id,
+    @synced_issue_seq, @synced_status_key, @synced_description_sha, @updated_at
+)
 ON CONFLICT (agent_id, issue_id) DO UPDATE SET
-    runtime_id = excluded.runtime_id, session_id = excluded.session_id, updated_at = excluded.updated_at
+    runtime_id = excluded.runtime_id,
+    session_id = excluded.session_id,
+    synced_issue_seq = CASE
+        WHEN agent_issue_sessions.runtime_id = excluded.runtime_id
+         AND agent_issue_sessions.session_id = excluded.session_id
+        THEN GREATEST(agent_issue_sessions.synced_issue_seq, excluded.synced_issue_seq)
+        ELSE excluded.synced_issue_seq
+    END,
+    synced_status_key = excluded.synced_status_key,
+    synced_description_sha = excluded.synced_description_sha,
+    updated_at = excluded.updated_at
 WHERE agent_issue_sessions.workspace_id = excluded.workspace_id;
+
+-- name: DeleteAgentIssueSession :exec
+DELETE FROM agent_issue_sessions
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND issue_id = @issue_id;
+
+-- name: ExtendRunTokensExpiry :exec
+UPDATE run_tokens
+SET expires_at = GREATEST(expires_at, @min_expires_at::timestamptz)
+WHERE workspace_id = @workspace_id AND run_id = @run_id AND revoked_at IS NULL;
+
+-- name: SetRunContinuation :one
+UPDATE runs
+SET continuation_summary = @continuation_summary,
+    continuation_fresh_session = @continuation_fresh_session,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: EnqueueContinuationRun :one
+INSERT INTO runs (
+    workspace_id, issue_id, squad_id, is_guest, workflow_step, trigger_context,
+    run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
+    status, attempt, continuation_hop, created_at, updated_at, delivery_tracking_enabled
+) VALUES (
+    @workspace_id, @issue_id, @squad_id, @is_guest, @workflow_step, @trigger_context,
+    @run_mode, @agent_id, @runtime_id, 'checkpoint_continue', @triggered_by_type, @triggered_by_id,
+    'queued', 1, @continuation_hop, @created_at, @created_at, true
+)
+RETURNING *;
 
 -- name: ListRuns :many
 SELECT * FROM runs

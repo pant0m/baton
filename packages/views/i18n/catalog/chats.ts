@@ -183,4 +183,7 @@ export const chatMessages = {
   chatQuickPickerHeading: "我的智能体",
   chatQuickPickerNoMatch: "没有匹配的智能体。",
   chatQuickPickerAdvanced: "高级选项（团队共享 / 自定义标题）…",
+  chatSwitchAgentLabel: "切换回复智能体",
+  chatAgentHandoffDivider: "已切换至 {agent} · 增量同步上下文",
+  chatBusyOtherAgentQueueHint: "{activeAgent} 正在回复，新消息将排队交给 {nextAgent} 接手",
 } as const;

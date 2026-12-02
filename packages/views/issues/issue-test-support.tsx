@@ -173,6 +173,7 @@ export function mountIssues(children: ReactNode, options: {
     }
     if (path.startsWith("/api/issues/")) {
       if (path.endsWith("/deliverables")) return Response.json({ deliverables: [] });
+      if (path.endsWith("/peer-asks")) return Response.json({ peer_asks: [] });
       if (path.endsWith("/wakeups")) return Response.json({ wakeups: [] });
       const row = rows.find(row => path.endsWith("/" + row.identifier) || path.endsWith("/" + row.id));
       return row ? Response.json(row) : failure("not_found", 404);

@@ -182,12 +182,14 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	var notifyIssue db.Issue
 	var notifyPrefix string
 	var notifyParentAuthor *Actor
+	var resolvedPeerAsk *db.PeerAsk
 	create := func(tx pgx.Tx, lockWorkspace bool) error {
 		out = CreateCommentResult{}
 		effects = commentRoutingEffects{}
 		notifyIssue = db.Issue{}
 		notifyPrefix = ""
 		notifyParentAuthor = nil
+		resolvedPeerAsk = nil
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -301,6 +303,62 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if err == nil && fromRun && !row.IsNote {
 			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID), ID: principal.RunID, ReceivedAt: pgconv.Timestamptz(now)})
 		}
+		if err == nil && !row.IsNote && row.RootID.Valid {
+			var askCandidate db.PeerAsk
+			askFound := false
+			if cand, aErr := q.GetPeerAskByComment(ctx, db.GetPeerAskByCommentParams{
+				WorkspaceID:  wsID,
+				AskCommentID: row.RootID.Bytes,
+			}); aErr == nil {
+				askCandidate, askFound = cand, true
+			} else if !errors.Is(aErr, pgx.ErrNoRows) {
+				return fmt.Errorf("check peer ask on thread root: %w", aErr)
+			}
+			if !askFound && in.ReplyToID != nil && *in.ReplyToID != row.RootID.Bytes {
+				if cand, aErr := q.GetPeerAskByComment(ctx, db.GetPeerAskByCommentParams{
+					WorkspaceID:  wsID,
+					AskCommentID: *in.ReplyToID,
+				}); aErr == nil {
+					askCandidate, askFound = cand, true
+				} else if !errors.Is(aErr, pgx.ErrNoRows) {
+					return fmt.Errorf("check peer ask on reply target: %w", aErr)
+				}
+			}
+			if askFound && askCandidate.Status == "pending" &&
+				(actor.Type == ActorMember || (actor.Type == ActorAgent && actor.ID == askCandidate.TargetAgentID)) {
+				// Rank 15: peer_asks
+				lockedAsk, lErr := q.LockPeerAsk(ctx, db.LockPeerAskParams{
+					WorkspaceID: wsID,
+					ID:          askCandidate.ID,
+				})
+				if lErr != nil && !errors.Is(lErr, pgx.ErrNoRows) {
+					return fmt.Errorf("lock peer ask on comment reply: %w", lErr)
+				}
+				if lErr == nil && lockedAsk.Status == "pending" {
+					resolution := "human_reply"
+					if actor.Type == ActorAgent {
+						resolution = "agent_reply"
+					}
+					resolved, rErr := q.ResolvePeerAsk(ctx, db.ResolvePeerAskParams{
+						WorkspaceID:    wsID,
+						ID:             lockedAsk.ID,
+						Status:         "answered",
+						Resolution:     resolution,
+						ReplyCommentID: pgconv.UUID(row.ID),
+						AutoReplyBody:  "",
+						ResumeState:    "pending",
+						ResolvedAt:     pgconv.Timestamptz(now),
+						UpdatedAt:      now,
+					})
+					if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
+						return fmt.Errorf("resolve peer ask on comment reply: %w", rErr)
+					}
+					if rErr == nil {
+						resolvedPeerAsk = &resolved
+					}
+				}
+			}
+		}
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -337,6 +395,15 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		if s.Autopilots != nil && notifyIssue.ID != uuid.Nil {
 			s.Autopilots.OnCommentCreated(ctx, wsID, actor, notifyPrefix, notifyIssue, out.Comment)
+		}
+		if resolvedPeerAsk != nil {
+			s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{
+				ID:      resolvedPeerAsk.ID,
+				IssueID: resolvedPeerAsk.IssueID,
+			})
+			if s.Runs != nil {
+				_ = s.Runs.WakePeerAskers(ctx, wsID, resolvedPeerAsk.IssueID)
+			}
 		}
 	}
 	return out, nil
@@ -537,6 +604,7 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 	var deleted CommentDeletion
 	var removedRoot bool
 	var rootID uuid.UUID
+	var cancelledPeerAsks []db.PeerAsk
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		initial, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: wsID, ID: id})
@@ -584,11 +652,20 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 			}
 			if hasReplies {
 				deleted.Placeholder = true
+				now := s.now()
 				err := q.MarkCommentDeleted(ctx, db.MarkCommentDeletedParams{
-					WorkspaceID: wsID, ID: row.ID, DeletedAt: pgconv.Timestamptz(s.now()),
+					WorkspaceID: wsID, ID: row.ID, DeletedAt: pgconv.Timestamptz(now),
 				})
 				if err != nil {
 					return fmt.Errorf("mark comment deleted: %w", err)
+				}
+				cancelledPeerAsks, err = q.CancelPeerAskOnCommentDelete(ctx, db.CancelPeerAskOnCommentDeleteParams{
+					Now:          pgconv.Timestamptz(now),
+					WorkspaceID:  wsID,
+					AskCommentID: row.ID,
+				})
+				if err != nil {
+					return fmt.Errorf("cancel peer asks on comment soft delete: %w", err)
 				}
 				return nil
 			}
@@ -612,12 +689,27 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 				}
 			}
 		}
+		now := s.now()
+		cancelledPeerAsks, err = q.CancelPeerAskOnCommentDelete(ctx, db.CancelPeerAskOnCommentDeleteParams{
+			Now:          pgconv.Timestamptz(now),
+			WorkspaceID:  wsID,
+			AskCommentID: row.ID,
+		})
+		if err != nil {
+			return fmt.Errorf("cancel peer asks on comment delete: %w", err)
+		}
 		return nil
 	})
 	if err == nil {
 		s.publish(wsID, actor, EventCommentDeleted, deleted)
 		if removedRoot {
 			s.publish(wsID, actor, EventCommentDeleted, CommentDeletion{ID: rootID, IssueID: deleted.IssueID})
+		}
+		for _, pa := range cancelledPeerAsks {
+			s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{ID: pa.ID, IssueID: pa.IssueID})
+		}
+		if len(cancelledPeerAsks) > 0 && s.Runs != nil {
+			_ = s.Runs.WakePeerAskers(ctx, wsID, deleted.IssueID)
 		}
 	}
 	return err

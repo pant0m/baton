@@ -492,6 +492,7 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	var cancelled []archivedRun
 	var cancelledWakeups []cancelledAgentWakeup
 	var issueTypes []uuid.UUID
+	var failedPeerAsks []db.PeerAsk
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
@@ -551,6 +552,14 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 					return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
 				}
 			}
+			failedPeerAsks, err = q.FailPeerAsksForArchivedAgent(ctx, db.FailPeerAsksForArchivedAgentParams{
+				WorkspaceID: wsID,
+				AgentID:     id,
+				Now:         pgconv.Timestamptz(now),
+			})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("fail peer asks for archived agent: %w", err)
+			}
 		}
 		return row, nil
 	})
@@ -571,6 +580,20 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 				IssueID: pgconv.PtrUUID(item.wakeup.IssueID),
 				ChatID:  pgconv.PtrUUID(item.wakeup.ChatID),
 			})
+		}
+		var wakeIssueIDs []uuid.UUID
+		for _, pa := range failedPeerAsks {
+			s.publish(wsID, actor, EventPeerAskChanged, PeerAskChanged{ID: pa.ID, IssueID: pa.IssueID})
+			if pa.ResumeState == "pending" {
+				wakeIssueIDs = append(wakeIssueIDs, pa.IssueID)
+			}
+		}
+		if len(wakeIssueIDs) > 0 && s.Runs != nil {
+			sortUUIDs(wakeIssueIDs)
+			wakeIssueIDs = slices.Compact(wakeIssueIDs)
+			for _, issueID := range wakeIssueIDs {
+				_ = s.Runs.WakePeerAskers(ctx, wsID, issueID)
+			}
 		}
 	}
 	return view, err

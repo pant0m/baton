@@ -48,6 +48,8 @@ export function RunInputs({ runId, slug }: { runId: string; slug: string }) {
         <p className="whitespace-pre-wrap wrap-anywhere">{input.body}</p>
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={tones[input.status]}>{input.status === "unknown" ? t("runUnknown") : t(labels[input.status])}</Badge>
+          {input.kind === "peer_ask" && <Badge tone="info">{t("runInputKindPeerAsk")}</Badge>}
+          {input.kind === "peer_reply" && <Badge tone="info">{t("runInputKindPeerReply")}</Badge>}
           {input.status === "fallback_queued" && input.fallbackRunId && <NavigationLink href={paths.run(slug, input.fallbackRunId)}>
             {t("runViewLogs")}
           </NavigationLink>}
