@@ -301,3 +301,38 @@ func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
 		t.Fatal("pinned history would be deleted", err)
 	}
 }
+func TestSavingHistoricalTableBoundary(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	source := "| A | B |\n| - | - |\n=======\n\nlast"
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Historical table", Content: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old splitter stored the table, its setext-like row and the tail as
+	// three separately attributed blocks.
+	authors := []service.BlockAuthor{{Actor: f.actor}, {Actor: service.Actor{Type: service.ActorAgent, ID: f.agent}}, {Actor: f.actor}}
+	raw, err := json.Marshal(authors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.pool.Exec(ctx, "UPDATE doc_revisions SET block_authors=$1 WHERE workspace_id=$2 AND doc_id=$3 AND revision=1", raw, f.ws, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := docs.Edit(ctx, f.ws, d.ID, f.actor, service.EditDocInput{Old: "last", New: "last edited"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Content != source+" edited" || len(next.BlockAuthors) != 0 {
+		t.Fatalf("new revision: %q, authors %v", next.Content, next.BlockAuthors)
+	}
+	restored, err := docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{ExpectedRevision: next.Revision, TargetRevision: 1})
+	if err != nil || restored.Content != source || len(restored.BlockAuthors) != 0 {
+		t.Fatalf("restore: %v, %v", restored, err)
+	}
+	next, err = docs.Edit(ctx, f.ws, d.ID, f.actor, service.EditDocInput{Old: "=======", New: "updated row"})
+	if err != nil || len(next.BlockAuthors) != 2 {
+		t.Fatalf("re-attribution: %v, %v", next.BlockAuthors, err)
+	}
+}

@@ -161,3 +161,14 @@ it("preserves a link with an empty label when its paragraph changes", () => {
   );
   expect(encode(edited)).toBe(source + "!");
 });
+it("keeps a leading BOM outside editable content", () => {
+  const source = "\uFEFFIntro\n# Head\n\nLast";
+  const doc = decode(source);
+  expect(doc.childCount).toBe(3);
+  expect(doc.firstChild!.textContent).toBe("Intro");
+  const edited = schema.node("doc", doc.attrs, [
+    ...doc.content.content.slice(0, -1),
+    schema.node("paragraph", null, schema.text("Last edited")),
+  ]);
+  expect(encode(edited)).toBe(source + " edited");
+});

@@ -54,16 +54,69 @@ func applyDocEdit(content string, in EditDocInput) (string, string) {
 	}
 	return strings.ReplaceAll(content, in.Old, in.New), ""
 }
-func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
+
+type storedAuthor struct {
+	BlockAuthor
+	// The byte end binds an author to a source range across splitter upgrades.
+	End int `json:"source_end,omitempty"`
+}
+
+func storedAuthors(r db.DocRevision) ([]BlockAuthor, error) {
 	if r.BlockAuthors == nil {
 		return nil, nil
 	}
-	var authors []BlockAuthor
-	err := json.Unmarshal(r.BlockAuthors, &authors)
-	return authors, err
+	var stored []storedAuthor
+	if err := json.Unmarshal(r.BlockAuthors, &stored); err != nil {
+		return nil, err
+	}
+	authors := make([]BlockAuthor, len(stored))
+	for i, entry := range stored {
+		authors[i] = entry.BlockAuthor
+	}
+	if len(stored) == 0 || stored[0].End != 0 || (!strings.HasPrefix(r.Content, "\uFEFF") && !strings.ContainsAny(r.Content, "|:")) {
+		return authors, nil
+	}
+	legacy := docmerge.LegacyBlocks(r.Content)
+	if len(legacy) != len(authors) {
+		return nil, fmt.Errorf("invalid authors on revision %d", r.Revision)
+	}
+	blocks := docmerge.Blocks(r.Content)
+	if slices.Equal(legacy, blocks) {
+		return authors, nil
+	}
+	// Match byte ranges, not text or indices: identical paragraphs can have
+	// different authors. Keep changed ranges unknown until somebody edits them.
+	byRange := make(map[[2]int]BlockAuthor, len(legacy))
+	start := 0
+	for i, block := range legacy {
+		end := start + len(block)
+		byRange[[2]int{start, end}] = authors[i]
+		start = end
+	}
+	authors = make([]BlockAuthor, len(blocks))
+	start = 0
+	for i, block := range blocks {
+		end := start + len(block)
+		authors[i] = byRange[[2]int{start, end}]
+		start = end
+	}
+	return authors, nil
+}
+
+func displayAuthors(authors []BlockAuthor) []BlockAuthor {
+	for _, author := range authors {
+		if author.ID == uuid.Nil {
+			return []BlockAuthor{}
+		}
+	}
+	return authors
+}
+func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
+	authors, err := storedAuthors(r)
+	return displayAuthors(authors), err
 }
 func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, writers map[int]Actor) ([]BlockAuthor, error) {
-	prior, err := revisionAuthors(previous)
+	prior, err := storedAuthors(previous)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +147,17 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 
 func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, prev db.DocRevision, authors []BlockAuthor) error {
 	var err error
-	r.BlockAuthors, err = json.Marshal(authors)
+	blocks := docmerge.Blocks(r.Content)
+	if len(blocks) != len(authors) {
+		return fmt.Errorf("invalid authors on revision %d", r.Revision)
+	}
+	stored := make([]storedAuthor, len(authors))
+	end := 0
+	for i, author := range authors {
+		end += len(blocks[i])
+		stored[i] = storedAuthor{author, end}
+	}
+	r.BlockAuthors, err = json.Marshal(stored)
 	if err != nil {
 		return err
 	}
@@ -130,7 +193,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 	writer := BlockAuthor{Actor: Actor{Type: r.AuthorType, ID: r.AuthorID}, UpdatedAt: r.CreatedAt}
 	var authors []BlockAuthor
 	if restore != nil {
-		authors, err = revisionAuthors(*restore)
+		authors, err = storedAuthors(*restore)
 	} else {
 		var writers map[int]Actor
 		if live != nil {
@@ -197,7 +260,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 		return DocDetail{}, err
 	}
 	out := toDocDetail(d)
-	out.BlockAuthors = authors
+	out.BlockAuthors = displayAuthors(authors)
 	return out, nil
 }
 
@@ -237,7 +300,7 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 					var target int32
 					if _, scanErr := fmt.Sscanf(r.Summary, "Rollback to v%d", &target); scanErr == nil {
 						if old, ok := restored[target]; ok && old.Content == r.Content {
-							authors, err = revisionAuthors(old)
+							authors, err = storedAuthors(old)
 							if err != nil {
 								return err
 							}
@@ -262,6 +325,16 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 // A public document can be edited from a discussion on a private one.
 func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, readable map[uuid.UUID]bool) (DocRevision, error) {
 	out := toDocRevision(r)
+	if r.BlockAuthors != nil {
+		authors, err := revisionAuthors(r)
+		if err != nil {
+			return DocRevision{}, err
+		}
+		out.BlockAuthors, err = json.Marshal(authors)
+		if err != nil {
+			return DocRevision{}, err
+		}
+	}
 	filter, user := docViewer(ctx)
 	if !filter || r.Source == nil {
 		return out, nil

@@ -2,6 +2,8 @@ package docmerge
 
 import (
 	"bytes"
+	"strings"
+
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
@@ -31,46 +33,87 @@ func (p sourceParser) Open(parent ast.Node, r text.Reader, ctx parser.Context) (
 	return node, state
 }
 
-// GFM can split a table from the preceding paragraph even without a blank line.
-// Goldmark rewrites the paragraph's line span, so keep the header's source offset.
-type tableParser struct{ starts map[ast.Node]int }
+// Open tables at their delimiter, so subsequent rows never become a paragraph
+// that Goldmark can retroactively turn into a setext heading.
+type tableParser struct {
+	starts    map[ast.Node]int
+	rowParser parser.Parser
+}
 
-func (p tableParser) Transform(paragraph *ast.Paragraph, r text.Reader, ctx parser.Context) {
-	lines := paragraph.Lines()
-	if lines.Len() < 2 || paragraph.Parent().Kind() != ast.KindDocument {
-		return
+func (p tableParser) Trigger() []byte                             { return []byte("|:-") }
+func (p tableParser) CanInterruptParagraph() bool                 { return true }
+func (p tableParser) CanAcceptIndentedLine() bool                 { return false }
+func (p tableParser) Close(ast.Node, text.Reader, parser.Context) {}
+func (p tableParser) Open(parent ast.Node, r text.Reader, ctx parser.Context) (ast.Node, parser.State) {
+	previous, ok := ctx.LastOpenedBlock().Node.(*ast.Paragraph)
+	if !ok || previous.Parent() != parent || parent.Kind() != ast.KindDocument {
+		return nil, parser.NoChildren
 	}
-	original := lines.Sliced(0, lines.Len())
-	parent, prev := paragraph.Parent(), paragraph.PreviousSibling()
-	extension.NewTableParagraphTransformer().Transform(paragraph, r, ctx)
-	if lines.Len() == len(original) {
-		return
+	lines := previous.Lines()
+	header := lines.At(lines.Len() - 1)
+	line, delim := r.PeekLine()
+	if len(bytes.Trim(line, " |:-\t\r\n")) != 0 {
+		return nil, parser.NoChildren
 	}
-	table := paragraph.NextSibling()
-	if paragraph.Parent() == nil {
-		table = parent.FirstChild()
-		if prev != nil {
-			table = prev.NextSibling()
-		}
+	pair := ast.NewParagraph()
+	temp := ast.NewDocument()
+	temp.AppendChild(temp, pair)
+	pair.Lines().Append(header)
+	pair.Lines().Append(delim)
+	extension.NewTableParagraphTransformer().Transform(pair, r, ctx)
+	// Goldmark pads a short header with cells that have no source segment.
+	// GFM requires the header and delimiter to have the same cell count.
+	table := temp.FirstChild()
+	if table == nil || table.Kind() != extast.KindTable || table.FirstChild().LastChild().Lines().Len() == 0 {
+		return nil, parser.NoChildren
 	}
-	if table != nil && table.Kind() == extast.KindTable {
-		header := original[lines.Len()].Start
-		p.starts[table] = bytes.LastIndexByte(r.Source()[:header], '\n') + 1
+	lines.SetSliced(0, lines.Len()-1)
+	p.starts[table] = bytes.LastIndexByte(r.Source()[:header.Start], '\n') + 1
+	r.AdvanceToEOL()
+	return table, parser.NoChildren
+}
+func (p tableParser) Continue(_ ast.Node, r text.Reader, _ parser.Context) parser.State {
+	line, _ := r.PeekLine()
+	if util.IsBlank(line) {
+		return parser.Close
 	}
+	// A row can omit pipes. It ends the table only if it opens a flow block.
+	if node := p.rowParser.Parse(text.NewReader(line)).FirstChild(); node == nil || node.Kind() != ast.KindParagraph {
+		return parser.Close
+	}
+	r.AdvanceToEOL()
+	return parser.Continue | parser.NoChildren
 }
 
 // Blocks keeps separators with the preceding block, and leading whitespace
 // with the first. Joining the result always reproduces the exact input.
-func Blocks(input string) []string {
+func Blocks(input string) []string { return blocks(input, false) }
+
+// LegacyBlocks reconstructs boundaries only for unversioned revision metadata.
+func LegacyBlocks(input string) []string { return blocks(input, true) }
+
+func blocks(input string, legacy bool) []string {
 	if input == "" {
 		return nil
+	}
+	bom := !legacy && strings.HasPrefix(input, "\uFEFF")
+	if bom {
+		input = input[len("\uFEFF"):]
 	}
 	starts := make(map[ast.Node]int)
 	parsers := parser.DefaultBlockParsers()
 	for i, p := range parsers {
 		parsers[i].Value = sourceParser{p.Value.(parser.BlockParser), starts}
 	}
-	doc := parser.NewParser(parser.WithBlockParsers(parsers...), parser.WithParagraphTransformers(util.Prioritized(tableParser{starts}, 200))).Parse(text.NewReader([]byte(input)))
+	var options []parser.Option
+	if legacy {
+		options = append(options, parser.WithParagraphTransformers(util.Prioritized(legacyTableParser{starts}, 200)))
+	} else {
+		rowParser := parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...))
+		parsers = append(parsers, util.Prioritized(tableParser{starts, rowParser}, 950))
+	}
+	options = append(options, parser.WithBlockParsers(parsers...))
+	doc := parser.NewParser(options...).Parse(text.NewReader([]byte(input)))
 	var out []string
 	start := 0
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
@@ -79,5 +122,9 @@ func Blocks(input string) []string {
 			start = next
 		}
 	}
-	return append(out, input[start:])
+	out = append(out, input[start:])
+	if bom {
+		out[0] = "\uFEFF" + out[0]
+	}
+	return out
 }

@@ -91,6 +91,76 @@
       [
         "a\r# b"
       ]
+    ],
+    [
+      "﻿Intro\n# Head\n\nLast",
+      [
+        "﻿Intro\n",
+        "# Head\n\n",
+        "Last"
+      ]
+    ],
+    [
+      "[a\\]]: /url\nplain",
+      [
+        "[a\\]]: /url\nplain"
+      ]
+    ],
+    [
+      "| A | B |\n| - | - |\n=======\n\nlast",
+      [
+        "| A | B |\n| - | - |\n=======\n\n",
+        "last"
+      ]
+    ],
+    [
+      "| A | B |\n| - | - |\r\n\tcode\nnext",
+      [
+        "| A | B |\n| - | - |\r\n",
+        "\tcode\n",
+        "next"
+      ]
+    ],
+    [
+      "| A | B |\n| - | - |\n    code\n    line",
+      [
+        "| A | B |\n| - | - |\n",
+        "    code\n    line"
+      ]
+    ],
+    [
+      "| A | B |\n| - | - |\n=======\n---",
+      [
+        "| A | B |\n| - | - |\n=======\n",
+        "---"
+      ]
+    ],
+    [
+      "| A | B |\n| - | - |\n=======\n| A | B |\n| - | - |",
+      [
+        "| A | B |\n| - | - |\n=======\n| A | B |\n| - | - |"
+      ]
+    ],
+    [
+      "intro\n| a |\n|-|-|-|\nrow\n# End",
+      [
+        "intro\n| a |\n|-|-|-|\nrow\n",
+        "# End"
+      ]
+    ],
+    [
+      "intro\na | b\n- | -\nrow\n# End",
+      [
+        "intro\na | b\n",
+        "- | -\nrow\n",
+        "# End"
+      ]
+    ],
+    [
+      "[\nfoo\n]: /url\nbar\n",
+      [
+        "[\nfoo\n]: /url\nbar\n"
+      ]
     ]
   ],
   "merge": [
@@ -159,6 +229,18 @@
       "x\n\ny",
       "X\n\nx\n\ny",
       null
+    ],
+    [
+      "| A | B |\n| - | - |\n=======",
+      "| A | B |\n| - | - |\n=======\n\nnew",
+      "| A | B |\n| - | - |\nY======",
+      "| A | B |\n| - | - |\nY======\n\nnew"
+    ],
+    [
+      "﻿one\n\ntwo",
+      "﻿new\n\none\n\ntwo",
+      "﻿ONE\n\ntwo",
+      "﻿new\n\nONE\n\ntwo"
     ]
   ]
 }

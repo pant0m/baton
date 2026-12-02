@@ -8,6 +8,7 @@ import {
   TaskList,
 } from "@tiptap/extension-list";
 import { TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
+import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode, Mark, Schema } from "@tiptap/pm/model";
 import type { RootContent, Definition } from "mdast";
 import { markdown, sourceBlocks } from "./blocks.ts";
@@ -42,10 +43,33 @@ const blockTypes = [
 ];
 const sourceAttribute = Extension.create({
   name: "markdownSource",
+  // setContent replaces the root's children. Copy the decoded document mark
+  // to the root so deleting or moving the first paragraph cannot discard it.
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      appendTransaction(transactions, _old, state) {
+        if (
+          !transactions.some((tr) => tr.getMeta("preventUpdate") !== undefined)
+        )
+          return null;
+        const bom = state.doc.firstChild?.attrs.leadingBom === true;
+        return bom === state.doc.attrs.bom
+          ? null
+          : state.tr.setDocAttribute("bom", bom);
+      },
+    }),
+  ],
   addGlobalAttributes: () => [
     {
+      types: ["doc"],
+      attributes: { bom: { default: false, rendered: false } },
+    },
+    {
       types: blockTypes,
-      attributes: { source: { default: null, rendered: false } },
+      attributes: {
+        source: { default: null, rendered: false },
+        leadingBom: { default: false, rendered: false },
+      },
     },
     {
       types: ["table"],
@@ -252,6 +276,8 @@ function fromMarkdown(
 }
 
 export function decode(source: string, target: Schema = schema): PMNode {
+  const bom = source.startsWith("\uFEFF");
+  if (bom) source = source.slice(1);
   const tree = markdown.parse(source);
   const blocks = sourceBlocks(source, tree);
   const definitions = new Map<string, Definition>();
@@ -260,7 +286,7 @@ export function decode(source: string, target: Schema = schema): PMNode {
       definitions.set(n.identifier, n);
   let offset = 0,
     index = 0;
-  const nodes = blocks.map((raw) => {
+  const nodes = blocks.map((raw, i) => {
     const end = offset + raw.length;
     while (
       index < tree.children.length &&
@@ -283,7 +309,11 @@ export function decode(source: string, target: Schema = schema): PMNode {
         : target.node("paragraph");
     offset = end;
     const node = parsed.type.create(
-      { ...parsed.attrs, source: raw },
+      {
+        ...parsed.attrs,
+        leadingBom: bom && i === 0,
+        source: bom && i === 0 ? "\uFEFF" + raw : raw,
+      },
       parsed.content,
     );
     originals.set(node.attrs, node);
@@ -291,8 +321,15 @@ export function decode(source: string, target: Schema = schema): PMNode {
   });
   return target.node(
     "doc",
-    null,
-    nodes.length ? nodes : [target.node("paragraph")],
+    { bom },
+    nodes.length
+      ? nodes
+      : [
+          target.node(
+            "paragraph",
+            bom ? { leadingBom: true, source: "\uFEFF" } : null,
+          ),
+        ],
   );
 }
 
@@ -461,9 +498,12 @@ function separateList(raw: string, previousMarker: string): string {
 }
 export function encode(doc: PMNode): string {
   let lastMarker = "";
-  return doc.content.content
+  const bom =
+    doc.attrs.bom || doc.content.content.some((n) => n.attrs.leadingBom);
+  const body = doc.content.content
     .map((node, i) => {
       let raw = encodeBlock(node);
+      if (node.attrs.leadingBom && raw.startsWith("\uFEFF")) raw = raw.slice(1);
       const isList = ["orderedList", "bulletList", "taskList"].includes(
         node.type.name,
       );
@@ -494,4 +534,5 @@ export function encode(doc: PMNode): string {
       return raw;
     })
     .join("");
+  return (bom ? "\uFEFF" : "") + body;
 }

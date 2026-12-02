@@ -16,12 +16,27 @@ import { diffIndices } from "node-diff3";
 import * as Y from "yjs";
 
 export function markdown(doc: Y.Doc) {
+  const root = yXmlFragmentToProseMirrorRootNode(
+    doc.getXmlFragment("body"),
+    schema,
+  );
+  const bom = doc.getMap("markdown").get("bom") === true;
   return encode(
-    yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment("body"), schema),
+    bom ? root.type.create({ ...root.attrs, bom }, root.content) : root,
   );
 }
 
 export function patch(doc: Y.Doc, content: string) {
+  doc.transact(() => {
+    const metadata = doc.getMap("markdown");
+    if (content.startsWith("\uFEFF")) {
+      if (!metadata.has("bom")) metadata.set("bom", true);
+    } else if (metadata.has("bom")) metadata.delete("bom");
+    patchBody(doc, content);
+  });
+}
+
+function patchBody(doc: Y.Doc, content: string) {
   const fragment = doc.getXmlFragment("body");
   const target = decode(content);
   const { doc: current, meta } = initProseMirrorDoc(fragment, schema);

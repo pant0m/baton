@@ -178,6 +178,13 @@ export class Live {
       this.needsSnapshot = true;
     } else if (snapshot.state) {
       Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
+      // Legacy checkpoints can contain a spurious leading paragraph. At the
+      // same revision the stored Markdown is authoritative for rebuilding it.
+      if (
+        snapshot.content.startsWith("\uFEFF") &&
+        !doc.getMap("markdown").has("bom")
+      )
+        this.needsSnapshot = true;
       if (this.needsSnapshot) patch(doc, snapshot.content);
     } else patch(doc, snapshot.content);
     // An epoch reset invalidates CRDT item IDs. Recover the old draft through

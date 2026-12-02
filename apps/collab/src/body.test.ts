@@ -40,6 +40,15 @@ test("keeps both disputed spans in writer order when repeated blocks make alignm
     ),
   ).toBe("Remote\n\nother\n\ntodo\n\nLocal\n\nother\n\nOther edit\n\ntodo");
 });
+
+test("keeps the document BOM when a live edit deletes the first block", () => {
+  const doc = new Y.Doc();
+  patch(doc, "\uFEFFfirst\n\nsecond");
+  doc.getXmlFragment("body").delete(0);
+  expect(markdown(doc)).toBe("\uFEFFsecond");
+  patch(doc, "second");
+  expect(markdown(doc)).toBe("second");
+});
 test("shares unchanged context in a near-limit repeated document on conflict", () => {
   const prefix = "context\n\n".repeat(120000);
   expect(

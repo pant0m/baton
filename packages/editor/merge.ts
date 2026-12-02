@@ -91,6 +91,13 @@ export function merge(
 ): string | null {
   if (base === current || current === submitted) return submitted;
   if (base === submitted) return current;
+  const baseBom = base.startsWith("\uFEFF");
+  const currentBom = current.startsWith("\uFEFF");
+  const submittedBom = submitted.startsWith("\uFEFF");
+  const bom = baseBom === currentBom ? submittedBom : currentBom;
+  if (baseBom) base = base.slice(1);
+  if (currentBom) current = current.slice(1);
+  if (submittedBom) submitted = submitted.slice(1);
   const baseBlocks = splitForMerge(base),
     leftBlocks = splitForMerge(current),
     rightBlocks = splitForMerge(submitted);
@@ -120,5 +127,5 @@ export function merge(
     cursor = edit.end;
     previous = edit;
   }
-  return parts.concat(original.slice(cursor)).join("");
+  return (bom ? "\uFEFF" : "") + parts.concat(original.slice(cursor)).join("");
 }

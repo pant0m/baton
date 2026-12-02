@@ -113,6 +113,14 @@ func Merge(base, current, submitted string) (string, bool) {
 	if base == submitted {
 		return current, true
 	}
+	base, bom := strings.CutPrefix(base, "\uFEFF")
+	current, currentBom := strings.CutPrefix(current, "\uFEFF")
+	submitted, submittedBom := strings.CutPrefix(submitted, "\uFEFF")
+	if bom == currentBom {
+		bom = submittedBom
+	} else {
+		bom = currentBom
+	}
 	baseBlocks, ok := mergeBlocks(base)
 	if !ok {
 		return "", false
@@ -137,6 +145,9 @@ func Merge(base, current, submitted string) (string, bool) {
 	changes := append(left, right...)
 	slices.SortFunc(changes, func(a, b edit) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end)) })
 	var b strings.Builder
+	if bom {
+		b.WriteString("\uFEFF")
+	}
 	cursor := 0
 	for i, e := range changes {
 		if i > 0 && e.start == changes[i-1].start && e.end == changes[i-1].end {
