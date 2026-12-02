@@ -428,9 +428,11 @@ export function IssueReviewPanel({
     category === "done" || cancelled || issue.statusKey === "done";
   const latestRound = rounds[0];
   const approvedMergeRound =
+    history.isSuccess &&
     !pending &&
     !cancelled &&
     latestRound?.state === "approved" &&
+    issue.statusKey === latestRound.nextStatusKey &&
     !latestRound.invalidatedAt &&
     !usesPR &&
     !latestRound.waitingForMerge &&
@@ -520,7 +522,7 @@ export function IssueReviewPanel({
           <ReviewDiffPanel
             issueId={issue.id}
             reviewId={pending.id}
-            showLocalMerge={!usesPR && !roundPrUrl(pending)}
+            showLocalMerge={history.isSuccess && issue.statusKey === pending.statusKey && !usesPR && !roundPrUrl(pending)}
             canComment={Boolean(me.user.id)}
             isPendingReview
             currentUserId={me.user.id}
@@ -612,15 +614,7 @@ export function IssueReviewPanel({
                 <ReviewDiffPanel
                   issueId={issue.id}
                   reviewId={r.id}
-                  showLocalMerge={
-                    r.state === "approved" &&
-                    !r.invalidatedAt &&
-                    !cancelled &&
-                    !usesPR &&
-                    r.id !== approvedMergeRound?.id &&
-                    !r.waitingForMerge &&
-                    !roundPrUrl(r)
-                  }
+                  showLocalMerge={false}
                   canComment={false}
                   isPendingReview={false}
                   currentUserId={me.user.id}

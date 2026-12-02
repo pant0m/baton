@@ -450,7 +450,7 @@ test("runtime lookup failure keeps the merge destination without claiming deleti
   expect(screen.queryByText(/所在机器已不存在/u)).toBeNull();
 });
 
-test("IssueReviewPanel keeps the merge command in plain sight after a round is approved", async () => {
+test.each(["done", "in_progress"])("IssueReviewPanel checks the approved destination before showing merge in %s", async (statusKey) => {
   const statuses: Status[] = [
     { key: "todo", name: "Todo", category: "unstarted", position: 0, isBuiltin: true, color: "#94a3b8" },
     { key: "in_progress", name: "In Progress", category: "started", position: 1, isBuiltin: true, color: "#3b82f6" },
@@ -463,7 +463,7 @@ test("IssueReviewPanel keeps the merge command in plain sight after a round is a
     identifier: "ACM-42",
     title: "Deliver squad work",
     description: "",
-    status_key: "done",
+    status_key: statusKey,
     priority: "high",
     assignee: { type: "member", id: "alice" },
     creator: { type: "member", id: "alice" },
@@ -507,7 +507,8 @@ test("IssueReviewPanel keeps the merge command in plain sight after a round is a
     invalidated_at: null,
   };
 
-  mountIssues(
+  let historyFailed = false;
+  const { client } = mountIssues(
     <IssueReviewPanel
       issue={approvedIssue}
       statuses={statuses}
@@ -517,7 +518,7 @@ test("IssueReviewPanel keeps the merge command in plain sight after a round is a
       defaultKeys: ["todo", "in_progress", "in_review", "done"],
       respond: (url) => {
         if (url.pathname === `/api/issues/${issueId}/reviews`) {
-          return Response.json({ reviews: [approvedRound] });
+          return historyFailed ? new Response(null, { status: 503 }) : Response.json({ reviews: [approvedRound] });
         }
         if (url.pathname === `/api/issues/${issueId}/pull-requests`) {
           return Response.json({ pull_requests: [] });
@@ -548,12 +549,21 @@ test("IssueReviewPanel keeps the merge command in plain sight after a round is a
   );
 
   const panel = await screen.findByRole("region", { name: t("reviewTitle") });
+  await waitFor(() => expect(panel.querySelector("details")).toBeTruthy());
+  if (statusKey === "in_progress") {
+    await client.refetchQueries();
+    expect(within(panel).queryByText("git merge --no-ff baton/acm-42")).toBeNull();
+    return;
+  }
   const copyButton = await within(panel).findByRole("button", { name: t("deliveryCopyMerge") });
   expect(copyButton).toBeTruthy();
   const mergeCode = within(panel).getByText("git merge --no-ff baton/acm-42");
   expect(mergeCode.closest("details")).toBeNull();
   const details = panel.querySelector("details");
   expect(details?.open).toBe(false);
+  historyFailed = true;
+  await client.refetchQueries();
+  await waitFor(() => expect(within(panel).queryByText("git merge --no-ff baton/acm-42")).toBeNull());
 });
 
 test("IssueReviewPanel never shows the merge command on a returned round", async () => {
