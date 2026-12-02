@@ -1,6 +1,5 @@
-import * as desktop from "../platform/desktop-bridge";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { IssueDeliverablesSection } from "./issue-deliverables-section";
 import { IssuePage } from "./issue-page";
@@ -10,7 +9,13 @@ const timestamp = "2026-12-01T15:00:00Z";
 const issueRecord = issue(88, "review", { project_id: project.id });
 
 test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-review), version history dialog with ?version=K links & permalink copy, and adds deliverables across doc/url/upload sources", async () => {
-  const publicUrl = vi.spyOn(desktop, "usePublicServerUrl").mockReturnValue("https://public.test");
+  let loadState!: () => void;
+  const ready = new Promise<void>(resolve => { loadState = resolve; });
+  vi.stubGlobal("batonDesktop", {
+    getState: async () => { await ready; return { serverUrl: "https://public.test/", daemon: { status: "stopped" } }; },
+    subscribe: () => () => {},
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
 
@@ -260,6 +265,9 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
     "/bridge/api/deliverables/del-frozen/download?version=1",
   );
 
+  expect(versionsDialog.getAllByRole("button", { name: t("deliverableCopyPermalink") })[0]).toHaveProperty("disabled", true);
+  loadState();
+  await waitFor(() => expect(versionsDialog.getAllByRole("button", { name: t("deliverableCopyPermalink") })[0]).toHaveProperty("disabled", false));
   fireEvent.click(versionsDialog.getAllByRole("button", { name: t("deliverableCopyPermalink") })[0]!);
   expect(writeText).toHaveBeenCalledWith(
     "https://public.test/bridge/api/deliverables/del-frozen/download?version=2",
@@ -324,7 +332,6 @@ test("renders sign-off freeze badges (exact frozen & post-acceptance amber re-re
       },
     }),
   );
-  publicUrl.mockRestore();
 });
 
 test("IssuePage renders IssueDeliverablesSection and IssueReviewPanel displays frozenDeliverables with ?version=K links", async () => {
