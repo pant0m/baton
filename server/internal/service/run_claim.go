@@ -897,13 +897,17 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		bodies = append(bodies, input.Body)
 	}
 	seenDocs := map[uuid.UUID]bool{}
+	viewer, err := docRunViewer(ctx, q, run)
+	if err != nil {
+		return nil, err
+	}
 	for _, body := range bodies {
 		for _, m := range ParseMentions(body) {
 			if m.Type != "doc" || seenDocs[m.ID] {
 				continue
 			}
 			seenDocs[m.ID] = true
-			item, err := docContextItem(docRunViewer(ctx, run), q, ws, m.ID)
+			item, err := docContextItem(viewer, q, ws, m.ID)
 			if errors.Is(err, ErrDocNotFound) {
 				continue
 			}
@@ -1107,7 +1111,11 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		return errors.New("chat run trigger does not match its turn")
 	}
 	out.Chat = &protocol.ChatExecutionSnapshot{ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body)}
-	contextItems, err := loadChatContextItems(docRunViewer(ctx, run), q, ws, msg.Body, trigger.ContextProjectID)
+	viewer, err := docRunViewer(ctx, q, run)
+	if err != nil {
+		return err
+	}
+	contextItems, err := loadChatContextItems(viewer, q, ws, msg.Body, trigger.ContextProjectID)
 	if err != nil {
 		return err
 	}
@@ -1194,12 +1202,20 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	return nil
 }
 
-func docRunViewer(ctx context.Context, run db.Run) context.Context {
-	principal := RunPrincipal{WorkspaceID: run.WorkspaceID}
+func docRunViewer(ctx context.Context, q *db.Queries, run db.Run) (context.Context, error) {
+	principal := RunPrincipal{WorkspaceID: run.WorkspaceID, IssueID: run.IssueID.Bytes}
 	if run.TriggeredByType == ActorMember {
+		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: run.WorkspaceID, UserID: run.TriggeredByID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ctx, errTriggerMemberRemoved
+		}
+		if err != nil {
+			return ctx, fmt.Errorf("read trigger member: %w", err)
+		}
 		principal.TriggerUserID = run.TriggeredByID
+		principal.TriggerUserRole = member.Role
 	}
-	return WithRunPrincipal(ctx, principal, "")
+	return WithRunPrincipal(ctx, principal, ""), nil
 }
 func docContextItem(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (protocol.ChatContextItem, error) {
 	d, err := visibleDoc(ctx, q, ws, id, false)
@@ -1285,8 +1301,8 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 				Label: name,
 			})
 		case "issue":
-			issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: m.ID})
-			if errors.Is(err, pgx.ErrNoRows) {
+			issue, err := visibleIssue(ctx, q, ws, m.ID)
+			if errors.Is(err, ErrIssueNotFound) {
 				continue
 			}
 			if err != nil {
@@ -1314,8 +1330,8 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 				Summary: strings.Join(summaryParts, " "),
 			})
 		case "project":
-			project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: m.ID})
-			if errors.Is(err, pgx.ErrNoRows) {
+			project, err := visibleProject(ctx, q, ws, m.ID)
+			if errors.Is(err, ErrProjectNotFound) {
 				continue
 			}
 			if err != nil {

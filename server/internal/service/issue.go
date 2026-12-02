@@ -122,26 +122,40 @@ func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Ti
 	return s
 }
 
-// LoadIssue resolves a UUID or an identifier using the supplied workspace's current prefix.
-func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref string) (db.Issue, error) {
-	var row db.Issue
-	id, err := uuid.Parse(ref)
-	if err == nil {
-		row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: workspace.ID, ID: id})
-	} else {
-		number, ok := parseIssueIdentifier(workspace.IssuePrefix, ref)
-		if !ok {
-			return db.Issue{}, ErrIssueNotFound
-		}
-		row, err = q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: number})
+func checkIssueVisible(ctx context.Context, q *db.Queries, ws uuid.UUID, row db.Issue) error {
+	if run, isRun := RunPrincipalFrom(ctx); !isRun || run.IssueID != row.ID {
+		return ensureOptionalProjectIDVisible(ctx, q, ws, row.ProjectID, ErrIssueNotFound)
 	}
+	return nil
+}
+
+func visibleIssue(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (db.Issue, error) {
+	row, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: id})
 	if err != nil {
 		return db.Issue{}, issueLookupError("load issue", err)
 	}
-	if run, isRun := RunPrincipalFrom(ctx); !isRun || run.IssueID != row.ID {
-		if err := ensureOptionalProjectIDVisible(ctx, q, workspace.ID, row.ProjectID, ErrIssueNotFound); err != nil {
-			return db.Issue{}, err
-		}
+	if err := checkIssueVisible(ctx, q, ws, row); err != nil {
+		return db.Issue{}, err
+	}
+	return row, nil
+}
+
+// LoadIssue resolves a UUID or an identifier using the supplied workspace's current prefix.
+func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref string) (db.Issue, error) {
+	id, err := uuid.Parse(ref)
+	if err == nil {
+		return visibleIssue(ctx, q, workspace.ID, id)
+	}
+	number, ok := parseIssueIdentifier(workspace.IssuePrefix, ref)
+	if !ok {
+		return db.Issue{}, ErrIssueNotFound
+	}
+	row, err := q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: number})
+	if err != nil {
+		return db.Issue{}, issueLookupError("load issue", err)
+	}
+	if err := checkIssueVisible(ctx, q, workspace.ID, row); err != nil {
+		return db.Issue{}, err
 	}
 	return row, nil
 }

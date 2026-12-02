@@ -547,8 +547,9 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 	var chat db.Chat
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		var member db.Member
 		var err error
-		chat, _, err = lockMemberChat(ctx, q, ws, userID, id)
+		chat, member, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
 			return err
 		}
@@ -614,8 +615,8 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			if *in.ContextProjectID == uuid.Nil {
 				return ErrValidation{Field: "context_project_id", Message: "project must belong to this workspace"}
 			}
-			if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: *in.ContextProjectID}); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
+			if _, err := visibleProject(WithViewer(ctx, member.UserID, member.Role), q, ws, *in.ContextProjectID); err != nil {
+				if errors.Is(err, ErrProjectNotFound) {
 					return ErrValidation{Field: "context_project_id", Message: "project must belong to this workspace"}
 				}
 				return fmt.Errorf("validate context project: %w", err)
