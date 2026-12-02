@@ -187,7 +187,7 @@ export async function internal(
   ticket: Ticket,
   action: string,
   body?: unknown,
-  signal?: AbortSignal,
+  socketId?: string,
 ) {
   const response = await fetch(
     new URL(
@@ -202,9 +202,12 @@ export async function internal(
         "X-Collab-Secret": process.env.BATON_COLLAB_SECRET!,
         "X-Workspace-ID": ticket.workspace,
         "X-Member-ID": ticket.id,
+        ...(socketId
+          ? { "X-Baton-Socket": socketId, "X-Baton-Ticket": ticket.token! }
+          : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: signal ?? AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(4500),
     },
   );
   if (response.status === 403 || response.status === 404) reject("rejected");

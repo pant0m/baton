@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"baton/server/internal/config"
@@ -28,6 +28,7 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	exp := h.deps.Now().Add(5 * time.Minute).Unix()
 	head, err := h.docs.CollabHead(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeDocError(w, "read document for ticket", err)
@@ -47,7 +48,6 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch = s.Epoch
 	}
-	exp := h.deps.Now().Add(5 * time.Minute).Unix()
 	payload, err := json.Marshal(map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
 	if err != nil {
 		h.internalError(w, "encode ticket", err)
@@ -69,18 +69,55 @@ func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "collaboration unavailable", 503)
 		return
 	}
-	proxy := httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(upstream)
-		p.Out.URL.Path = "/api/collab"
-		p.Out.URL.RawPath = ""
-		p.Out.URL.RawQuery = ""
-		for key := range p.Out.Header {
-			if !(strings.HasPrefix(strings.ToLower(key), "sec-websocket-") || strings.EqualFold(key, "Connection") || strings.EqualFold(key, "Upgrade")) {
-				p.Out.Header.Del(key)
+	upstream.Scheme = map[string]string{"http": "ws", "https": "wss"}[upstream.Scheme]
+	upstream.Path, upstream.RawPath, upstream.RawQuery = "/api/collab", "", ""
+	id := uuid.NewString()
+	target, _, err := websocket.DefaultDialer.DialContext(r.Context(), upstream.String(), http.Header{"X-Baton-Socket": {id}})
+	if err != nil {
+		http.Error(w, "collaboration unavailable", 503)
+		return
+	}
+	defer target.Close()
+	// The handshake carries no credentials. Authentication is the signed ticket in the first provider frame.
+	upgrade := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	client, err := upgrade.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	socket := &liveSocket{client: client, target: target}
+	h.liveSockets.Store(id, socket)
+	defer h.liveSockets.Delete(id)
+	client.SetReadLimit(8 << 20)
+	done := make(chan struct{})
+	go func() { defer close(done); h.relayFrames(socket, client, target); target.Close() }()
+	h.relayFrames(socket, target, client)
+	client.Close()
+	<-done
+}
+
+type liveSocket struct {
+	client, target *websocket.Conn
+	ticket         atomic.Pointer[liveTicket]
+}
+
+func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
+	for {
+		kind, data, err := src.ReadMessage()
+		if err != nil {
+			if close, ok := err.(*websocket.CloseError); ok && close.Code != websocket.CloseAbnormalClosure {
+				dst.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(close.Code, close.Text), time.Now().Add(time.Second))
+			}
+			return
+		}
+		if dst == socket.client {
+			if t := socket.ticket.Load(); t != nil && !h.checkLiveSocket(socket, t) {
+				return
 			}
 		}
-	}}
-	proxy.ServeHTTP(w, r)
+		if dst.WriteMessage(kind, data) != nil {
+			return
+		}
+	}
 }
 
 func (h *Handler) CollabInternal() http.Handler {
@@ -116,6 +153,20 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	action := chi.URLParam(r, "action")
 	ctx := r.Context()
+	if socketID := r.Header.Get("X-Baton-Socket"); action == "load" || socketID != "" {
+		t, ok := h.collabClaims(r.Header.Get("X-Baton-Ticket"))
+		entry, found := h.liveSockets.Load(socketID)
+		if !ok || !found || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() {
+			http.Error(w, "rejected", 403)
+			return
+		}
+		socket := entry.(*liveSocket)
+		if prior := socket.ticket.Load(); prior != nil && (prior.Workspace != t.Workspace || prior.Doc != t.Doc || prior.ID != t.ID || prior.Epoch != t.Epoch) {
+			http.Error(w, "rejected", 403)
+			return
+		}
+		socket.ticket.Store(&t)
+	}
 	if action == "load" || action == "check" {
 		ctx, err = h.docs.CollabViewer(ctx, ws, user)
 		if err != nil {
@@ -150,7 +201,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		verified := map[uuid.UUID]bool{}
 		for _, proof := range in.Proofs {
 			t, ok := h.collabClaims(proof.Token)
-			if !ok || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp || proof.AcceptedAt > h.deps.Now().UnixMilli() {
+			if !ok || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp {
 				http.Error(w, "invalid ticket", 403)
 				return
 			}
@@ -195,9 +246,6 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id, epoc
 		return nil
 	}
 	query := url.Values{"workspace": {ws.String()}, "id": {id.String()}}
-	if action == "recheck" && id != uuid.Nil {
-		query.Set("doc", id.String())
-	}
 	if epoch != uuid.Nil {
 		query.Set("epoch", epoch.String())
 	}
@@ -261,10 +309,41 @@ func (p collabAccessPublisher) Publish(event service.Event) {
 		p.Publisher.Publish(event)
 		return
 	}
-	if err := p.handler.collabControl(context.Background(), "recheck", event.WorkspaceID, doc, uuid.Nil, service.Actor{}); err != nil {
-		p.handler.deps.Logger.Warn("recheck document access", "error", err)
-	}
+	p.handler.liveSockets.Range(func(_, value any) bool {
+		socket := value.(*liveSocket)
+		t := socket.ticket.Load()
+		if t == nil || t.Workspace != event.WorkspaceID || doc != uuid.Nil && doc != t.Doc {
+			return true
+		}
+		p.handler.checkLiveSocket(socket, t)
+		return true
+	})
 	p.Publisher.Publish(event)
+}
+
+// Check the same grant on each outbound frame and on post-commit ACL events.
+func (h *Handler) checkLiveSocket(socket *liveSocket, t *liveTicket) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
+	defer cancel()
+	reason := "rejected"
+	viewer, err := h.docs.CollabViewer(ctx, t.Workspace, t.ID)
+	if err == nil {
+		head, e := h.docs.CollabHead(viewer, t.Workspace, t.Doc)
+		if e == nil && !head.Archived {
+			switch {
+			case head.Epoch != t.Epoch:
+				reason = "stale_epoch"
+			case t.Exp <= h.deps.Now().Unix():
+				reason = "ticket_expired"
+			default:
+				return true
+			}
+		}
+	}
+	socket.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason), time.Now().Add(100*time.Millisecond))
+	socket.client.Close()
+	socket.target.Close()
+	return false
 }
 
 type liveTicket struct {

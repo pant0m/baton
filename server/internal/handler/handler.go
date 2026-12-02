@@ -54,6 +54,7 @@ type Deps struct {
 }
 
 type Handler struct {
+	liveSockets       sync.Map // proxy connection ID to liveSocket
 	liveWrites        sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	DaemonHub         *daemonws.Hub
 	runSweeper        *service.RunSweeper

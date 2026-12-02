@@ -217,7 +217,7 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	updated, err := h.liveWrite(r.Context(), ws.ID, id, actor, func() (service.DocDetail, error) {
+	write := func() (service.DocDetail, error) {
 		return h.docs.Update(r.Context(), ws.ID, id, actor, service.UpdateDocInput{
 			ExpectedRevision: *body.ExpectedRevision,
 			Title:            body.Title,
@@ -228,7 +228,13 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 			Summary:          body.Summary,
 			Archived:         body.Archived,
 		})
-	})
+	}
+	var updated service.DocDetail
+	if body.ProjectID.Set || body.Archived != nil {
+		updated, err = write()
+	} else {
+		updated, err = h.liveWrite(r.Context(), ws.ID, id, actor, write)
+	}
 	if err != nil {
 		h.writeDocError(w, "update doc", err)
 		return

@@ -320,15 +320,20 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     const id = await create();
     const former = await connect(id, other);
     const owner = await connect(id);
-    let closed = "";
+    let closed = "", code = 0, observed = 0;
+    const started = performance.now();
     former.on("close", ({ event }: onCloseParameters) => {
       closed = event.reason;
+      code = event.code;
+      observed = performance.now() - started;
     });
     await apiCall("PATCH", "/api/docs/" + id, {
       expected_revision: 1,
       project_id: project.id,
     });
     await eventually(() => closed === "rejected");
+    expect(code).toBe(1000);
+    console.log("move request start to socket close (ms)", observed);
     // Input kept in the disconnected editor remains a local draft.
     text(former, 0).insert(0, "private draft ");
     text(owner, 0).insert(0, "authorized ");

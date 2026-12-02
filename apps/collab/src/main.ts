@@ -1,11 +1,6 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import {
-  Hocuspocus,
-  IncomingMessage,
-  MessageType,
-  type Connection,
-} from "@hocuspocus/server";
+import { Hocuspocus, type Connection } from "@hocuspocus/server";
 import { WebSocketServer } from "ws";
 import {
   Live,
@@ -32,13 +27,13 @@ if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
 
 type Session = { ticket: Ticket; socket: Slot; snapshot?: Snapshot };
 type Slot = {
+  proxyId?: string;
   ticket?: Ticket;
   closed?: boolean;
   connection?: Connection<Session>;
   renew?: NodeJS.Timeout;
   expiry?: NodeJS.Timeout;
   clientId?: number;
-  blocked?: boolean;
 };
 const slots = new Set<Slot>();
 const lives = new Map<string, Live>();
@@ -62,49 +57,13 @@ function schedule(slot: Slot, t: Ticket) {
     Math.max(1, remaining),
   );
 }
-async function checkAccess(slot: Slot) {
-  const ticket = slot.ticket;
-  if (!ticket || slot.closed || slot.blocked) reject("rejected");
-  if (ticket.exp * 1000 <= Date.now()) reject("ticket_expired", 4401);
-  const head: { epoch: string } = await (
-    await internal(ticket, "check")
-  ).json();
-  if (head.epoch !== ticket.epoch) reject("stale_epoch", 4409);
-  if (slot.closed || slot.blocked || !slot.ticket) reject("rejected");
-}
-function closeDenied(slot: Slot, error: unknown) {
-  slot.blocked = true;
-  const reason =
-    error instanceof Error &&
-    ["stale_epoch", "ticket_expired"].includes(error.message)
-      ? error.message
-      : "rejected";
-  slot.connection?.close({ code: 4403, reason });
-}
-async function recheckSlots(workspace?: string | null, doc?: string | null) {
-  await Promise.all(
-    [...slots]
-      .filter(
-        (slot) =>
-          (!workspace || slot.ticket?.workspace === workspace) &&
-          (!doc || slot.ticket?.doc === doc),
-      )
-      .map(async (slot) => {
-        try {
-          await checkAccess(slot);
-        } catch (error) {
-          closeDenied(slot, error);
-        }
-      }),
-  );
-}
 const engine = new Hocuspocus<Session>({
   debounce: 5000,
   maxDebounce: 30000,
   async onAuthenticate({ documentName, token, context }) {
     const ticket = verify(token, documentName, secret);
     const slot = context.socket;
-    if (slot.ticket || slot.closed) reject("rejected");
+    if (!slot.proxyId || slot.ticket || slot.closed) reject("rejected");
     const active = [...slots].map((s) => s.ticket!);
     if (active.filter((t) => t.id === ticket.id).length >= visitorMax)
       reject("visitor_limit", 4429);
@@ -118,7 +77,9 @@ const engine = new Hocuspocus<Session>({
     slot.ticket = ticket;
     slots.add(slot);
     try {
-      let snapshot: Snapshot = await (await internal(ticket, "load")).json();
+      let snapshot: Snapshot = await (
+        await internal(ticket, "load", undefined, slot.proxyId)
+      ).json();
       if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       if (Buffer.byteLength(snapshot.content) > 2 << 20)
         reject("document_limit", 4429);
@@ -132,7 +93,9 @@ const engine = new Hocuspocus<Session>({
         }
       }
       if (await retryPending(ticket.workspace, ticket.doc)) {
-        snapshot = await (await internal(ticket, "load")).json();
+        snapshot = await (
+          await internal(ticket, "load", undefined, slot.proxyId)
+        ).json();
         if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       }
       const live = lives.get(documentName);
@@ -168,10 +131,6 @@ const engine = new Hocuspocus<Session>({
   async connected({ connection, context }) {
     delete context.snapshot;
     context.socket.connection = connection;
-    if (context.socket.blocked) {
-      closeDenied(context.socket, new Error("rejected"));
-      return;
-    }
     schedule(context.socket, context.ticket);
   },
   async onTokenSync({ context, documentName, token }) {
@@ -179,7 +138,7 @@ const engine = new Hocuspocus<Session>({
     if (t.id !== context.ticket.id || t.workspace !== context.ticket.workspace)
       reject("rejected");
     const snapshot: { epoch: string } = await (
-      await internal(t, "check")
+      await internal(t, "check", undefined, context.socket.proxyId)
     ).json();
     if (snapshot.epoch !== t.epoch) reject("stale_epoch", 4409);
     if (t.exp > context.socket.ticket!.exp) schedule(context.socket, t);
@@ -187,7 +146,7 @@ const engine = new Hocuspocus<Session>({
     return { ticket: t };
   },
   async beforeHandleMessage({ context }) {
-    if (context.socket.blocked || !context.socket.ticket) reject("rejected");
+    if (context.socket.closed || !context.socket.ticket) reject("rejected");
     if (context.socket.ticket.exp * 1000 <= Date.now())
       reject("ticket_expired", 4401);
   },
@@ -197,18 +156,13 @@ const engine = new Hocuspocus<Session>({
       if (!live) reject("stale_epoch", 4409);
       // An empty Yjs v1 update contains zero structs and an empty delete set.
       // Fresh clients send this as sync step 2 regardless of document size.
-      if (payload.length === 2 && payload[0] === 0 && payload[1] === 0) {
-        await checkAccess(connection.context.socket);
-        return;
-      }
-      await checkAccess(connection.context.socket);
+      if (payload.length === 2 && payload[0] === 0 && payload[1] === 0) return;
       live.acceptUpdate(payload, connection);
     }
   },
   async beforeHandleAwareness({ states, removedClients, context, document }) {
     if (!context) return;
     const slot = context.socket;
-    await checkAccess(slot);
     const t = slot.ticket!;
     for (const [id, value] of states) {
       if (
@@ -260,7 +214,6 @@ const poll = setInterval(async () => {
   if (polling) return;
   polling = true;
   try {
-    await recheckSlots();
     for (const [name, live] of lives) {
       try {
         await live.checkRemote();
@@ -312,9 +265,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
     const workspace = url.searchParams.get("workspace"),
       id = url.searchParams.get("id");
-    if (url.pathname === "/internal/recheck") {
-      await recheckSlots(workspace, url.searchParams.get("doc"));
-    } else if (
+    if (
       url.pathname === "/internal/flush" ||
       /^\/internal\/apply\/[0-9a-f-]{36}$/.test(url.pathname)
     ) {
@@ -360,49 +311,9 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   sockets.handleUpgrade(req, socket, head, (ws) => {
-    const slot: Slot = {};
-    // Hocuspocus also broadcasts during load, API reconciliation and awareness
-    // changes. Authorize at the transport boundary, preserving frame order.
-    let outbound = Promise.resolve();
-    let queuedBytes = 0;
+    const slot: Slot = { proxyId: req.headers["x-baton-socket"] as string };
     const conn = engine.handleConnection(
-      {
-        get readyState() {
-          return ws.readyState;
-        },
-        close(code, reason) {
-          ws.close(code, reason);
-        },
-        send(data) {
-          if (!(data instanceof Uint8Array))
-            throw new Error("expected binary collaboration frame");
-          const frame = new IncomingMessage(data);
-          frame.readVarString();
-          const type = frame.readVarUint();
-          if (type === MessageType.Auth || type === MessageType.CLOSE) {
-            if (ws.readyState === ws.OPEN) ws.send(data);
-            return;
-          }
-          const grant = slot.ticket;
-          if (!grant || slot.closed || slot.blocked) return;
-          queuedBytes += data.byteLength;
-          if (queuedBytes > 16 << 20) {
-            ws.close(1013);
-            return;
-          }
-          outbound = outbound.then(async () => {
-            try {
-              await checkAccess(slot);
-              if (!slot.closed && !slot.blocked && ws.readyState === ws.OPEN)
-                ws.send(data);
-            } catch (error) {
-              closeDenied(slot, error);
-            } finally {
-              queuedBytes -= data.byteLength;
-            }
-          });
-        },
-      },
+      ws,
       new Request("http://localhost/api/collab"),
       { socket: slot } as Session,
     );
