@@ -385,16 +385,56 @@ test("ReviewDiffPanel hides inline comment controls when the review is no longer
   expect(region.queryByRole("button", { name: t("reviewDiffCommentDeleteNamed", { line: 11 }) })).toBeNull();
 });
 
-test("local delivery shows a copyable merge command and its destination", async () => {
+test("local delivery shows the machine name in the merge hint and says when the machine no longer exists", async () => {
+  const rawMachineId = "6f8c2b10-9a4e-4d12-8b3a-1f2e3d4c5b6a";
+  const { unmount } = mountIssues(<ReviewDiffPanel issueId={issueId} reviewId={reviewId} showLocalMerge canComment={false}
+    isPendingReview={false} currentUserId="alice" canAdmin />, {
+    respond: url => {
+      if (url.pathname === "/api/runtimes") {
+        return Response.json({
+          runtimes: [{
+            id: "rt-1",
+            workspace_id: "ws-1",
+            owner_user_id: "alice",
+            machine_id: rawMachineId,
+            machine_name: "Mac Studio",
+            cli_kind: "claude",
+            cli_version: "1.0.0",
+            max_concurrency: 2,
+            capabilities: { local_worktree: true, docker_sandbox: false },
+            boot_id: "00000000-0000-0000-0000-000000000001",
+            generation: 1,
+            last_heartbeat_at: timestamp,
+            created_at: timestamp,
+            updated_at: timestamp,
+            online: true,
+          }],
+        });
+      }
+      if (url.pathname === diffEndpoint) {
+        return Response.json({
+          review_id: reviewId, run_id: sampleDiff.run_id, line_comments: [],
+          diff: { ...sampleDiff, cumulative: true, machine_id: rawMachineId, directory: "/work/repo", target_branch: "main" },
+        });
+      }
+    },
+  });
+  expect(await screen.findByText("git merge --no-ff feat/auth-hardening")).toBeTruthy();
+  expect(await screen.findByText(/Mac Studio.*\/work\/repo.*main/u)).toBeTruthy();
+  expect(screen.queryByText(new RegExp(rawMachineId, "u"))).toBeNull();
+  unmount();
+
+  const deletedMachineId = "deadbeef-1234-5678-9abc-def012345678";
   mountIssues(<ReviewDiffPanel issueId={issueId} reviewId={reviewId} showLocalMerge canComment={false}
     isPendingReview={false} currentUserId="alice" canAdmin />, {
     respond: url => url.pathname === diffEndpoint ? Response.json({
       review_id: reviewId, run_id: sampleDiff.run_id, line_comments: [],
-      diff: { ...sampleDiff, cumulative: true, machine_id: "test-machine", directory: "/work/repo", target_branch: "main" },
+      diff: { ...sampleDiff, cumulative: true, machine_id: deletedMachineId, directory: "/work/repo", target_branch: "main" },
     }) : undefined,
   });
   expect(await screen.findByText("git merge --no-ff feat/auth-hardening")).toBeTruthy();
-  expect(screen.getByText(/test-machine.*\/work\/repo.*main/)).toBeTruthy();
+  expect(await screen.findByText(/所在机器已不存在.*\/work\/repo.*main/u)).toBeTruthy();
+  expect(screen.queryByText(new RegExp(deletedMachineId, "u"))).toBeNull();
 });
 
 test("IssueReviewPanel keeps the merge command in plain sight after a round is approved", async () => {
