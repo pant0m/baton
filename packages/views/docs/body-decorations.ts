@@ -12,6 +12,11 @@ export type BodyInfo = {
   outline: { text: string; level: number; line: number; slug: string }[];
   text: string;
 };
+function leafText(node: Node): string {
+  if (node.type.name === "hardBreak") return "\n";
+  return node.attrs.label ?? node.attrs.alt ?? node.attrs.value ?? "";
+}
+
 export function bodyInfo(doc: Node): BodyInfo {
   const outline: BodyInfo["outline"] = [];
   const slug = createDocHeadingSlugger();
@@ -26,12 +31,7 @@ export function bodyInfo(doc: Node): BodyInfo {
   });
   return {
     outline,
-    text: doc.textBetween(
-      0,
-      doc.content.size,
-      "\n\n",
-      (n) => n.attrs.label ?? n.attrs.alt ?? "",
-    ),
+    text: doc.textBetween(0, doc.content.size, "\n\n", leafText),
   };
 }
 
@@ -45,12 +45,11 @@ export function selectionAnchor(
   from: number,
   to: number,
 ): SelectionAnchor {
-  const label = (n: Node) => n.attrs.label ?? n.attrs.alt ?? "";
   return {
-    anchorQuote: doc.textBetween(from, to, "\n\n", label),
-    anchorPrefix: doc.textBetween(0, from, "\n\n", label).slice(-40),
+    anchorQuote: doc.textBetween(from, to, "\n\n", leafText),
+    anchorPrefix: doc.textBetween(0, from, "\n\n", leafText).slice(-40),
     anchorSuffix: doc
-      .textBetween(to, doc.content.size, "\n\n", label)
+      .textBetween(to, doc.content.size, "\n\n", leafText)
       .slice(0, 40),
   };
 }
@@ -78,7 +77,10 @@ export function blockAuthors(
 export function decorations(
   doc: Node,
   authors: readonly Author[],
-  comments: readonly DocComment[],
+  comments: readonly Pick<
+    DocComment,
+    "id" | "parentId" | "anchorQuote" | "anchorPrefix" | "anchorSuffix"
+  >[],
   avatar: (a: Author, pos: number) => Decoration,
   tooltip: (a: Author) => string,
 ) {
@@ -108,15 +110,24 @@ export function decorations(
   if (comments.some((c) => !c.parentId && c.anchorQuote)) {
     let text = "";
     const positions: number[] = [];
+    let firstBlock = true;
     doc.descendants((node, pos) => {
-      if (node.isTextblock && text) {
-        text += "\n\n";
-        positions.push(-1, -1);
+      const value = node.isText
+        ? node.text!
+        : node.isLeaf
+          ? leafText(node)
+          : "";
+      if (node.isTextblock || (node.isBlock && value)) {
+        if (!firstBlock) {
+          text += "\n\n";
+          positions.push(-1, -1);
+        }
+        firstBlock = false;
       }
-      if (node.isText) {
-        text += node.text;
-        for (let i = 0; i < node.nodeSize; i++) positions.push(pos + i);
-      }
+      text += value;
+      // A chip has one ProseMirror position regardless of its label length.
+      for (let i = 0; i < value.length; i++)
+        positions.push(node.isText ? pos + i : pos);
     });
     for (const c of comments) {
       if (c.parentId || !c.anchorQuote) continue;
