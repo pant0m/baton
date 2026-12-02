@@ -233,7 +233,7 @@ func (s *RunService) recordQuotaExceededRateLimitBestEffort(ctx context.Context,
 		Detail:         "Upstream quota / rate limit reached",
 		UpdatedAt:      now,
 	}); err == nil {
-		s.publish(wsID, Actor{Type: ActorAgent, ID: run.AgentID}, EventRuntimeChanged, run.RuntimeID.Bytes)
+		s.publish(wsID, Actor{Type: ActorAgent, ID: run.AgentID}, EventRuntimeChanged, uuid.UUID(run.RuntimeID.Bytes))
 	}
 }
 

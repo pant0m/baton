@@ -119,7 +119,7 @@ func calcSuccessRatePct(completed, failed int64) float64 {
 
 func CategorizeRunFailure(failureKind, failureMessage string) string {
 	switch failureMessage {
-	case runQuotaExceeded:
+	case runQuotaExceeded, runRateLimited:
 		return "quota_exceeded"
 	case runAuthFailed:
 		return "auth_failed"

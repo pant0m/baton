@@ -195,6 +195,9 @@ func TestV100Phase5DashboardPricingAndRuntimeMetrics(t *testing.T) {
 	if len(dashOwner.ErrorsByCategory) != 2 || len(dashOwner.ErrorsByAgent) != 1 || dashOwner.ErrorsByAgent[0].AgentID != agentBeta.ID {
 		t.Fatalf("unexpected error attribution: by_cat=%+v by_agent=%+v", dashOwner.ErrorsByCategory, dashOwner.ErrorsByAgent)
 	}
+	if got := service.CategorizeRunFailure("transient", "run failed (upstream request rate or concurrency limit reached)"); got != "quota_exceeded" {
+		t.Fatalf("CategorizeRunFailure(rate_limited) = %q, want quota_exceeded", got)
+	}
 
 	// Verify UsageService.Summary also applies the same custom pricing override!
 	usageSum, err := usage.Summary(ownerCtx, f.ws, f.owner, "7d", "issue")
