@@ -300,6 +300,7 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		skipped             *BatchSkippedIssue
 		ident               string
 		deletedID           uuid.UUID
+		parentID            pgtype.UUID
 		dependents          []uuid.UUID
 		dependencyNeighbors []uuid.UUID
 		cancelled           []db.Run
@@ -339,6 +340,7 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 			return errExec
 		}
 		deletedID = row.ID
+		parentID = row.ParentID
 		return nil
 	})
 	if errors.Is(err, errIssueHasActiveRun) {
@@ -350,6 +352,7 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 	if skipped != nil {
 		return skipped, nil
 	}
+	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
 	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
 	return nil, nil
 }

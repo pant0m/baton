@@ -163,6 +163,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, moves.ids)
 		s.publishBulkIssues(wsID, actor, moves.positions, updates)
 		s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, moves.ids)
+		moves.reconcileParents(ctx, s.Runs, wsID, actor)
 	}
 	return result, nil
 }
@@ -279,7 +280,14 @@ type workflowIssueScope struct {
 
 type workflowIssueMoves struct {
 	ids       []uuid.UUID
+	parents   []uuid.UUID
 	positions map[string]struct{}
+}
+
+func (m workflowIssueMoves) reconcileParents(ctx context.Context, runs *RunService, wsID uuid.UUID, actor Actor) {
+	for _, id := range m.parents {
+		runs.reconcileParent(ctx, wsID, id, actor)
+	}
 }
 
 // The workspace lock stabilizes issue membership and position while the move is planned.
@@ -297,9 +305,14 @@ func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, scop
 	}
 	bySource := make(map[string][]uuid.UUID, len(remap))
 	movedIDs := make([]uuid.UUID, 0, len(rows))
+	var parentCandidates []uuid.UUID
 	for _, row := range rows {
 		bySource[row.StatusKey] = append(bySource[row.StatusKey], row.ID)
 		movedIDs = append(movedIDs, row.ID)
+		parentCandidates = append(parentCandidates, row.ID)
+		if row.ParentID.Valid {
+			parentCandidates = append(parentCandidates, row.ParentID.Bytes)
+		}
 	}
 
 	lockIDs = append(lockIDs, movedIDs...)
@@ -339,7 +352,11 @@ func moveWorkflowIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, scop
 	if err != nil {
 		return workflowIssueMoves{}, err
 	}
-	moves := workflowIssueMoves{ids: movedIDs, positions: make(map[string]struct{})}
+	moves := workflowIssueMoves{
+		ids:       movedIDs,
+		parents:   slices.Compact(sortUUIDs(parentCandidates)),
+		positions: make(map[string]struct{}),
+	}
 	for _, column := range columns {
 		if column.rebalance != nil {
 			if err := q.RebalanceIssueColumn(ctx, db.RebalanceIssueColumnParams{

@@ -534,8 +534,18 @@ LEFT JOIN LATERAL (
 ORDER BY c.number,c.id;
 
 -- name: ListSynthesisParents :many
-SELECT i.id FROM issues i WHERE i.workspace_id = @workspace_id AND (sqlc.narg(squad_id)::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = sqlc.narg(squad_id)))
-    AND EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id);
+SELECT i.id FROM issues i
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE i.workspace_id = @workspace_id
+    AND (sqlc.narg(squad_id)::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = sqlc.narg(squad_id)))
+    AND (sqlc.narg(agent_id)::uuid IS NULL OR (i.assignee_type='agent' AND i.assignee_id = sqlc.narg(agent_id))
+        OR (i.assignee_type='squad' AND EXISTS (
+            SELECT 1 FROM squads sq WHERE sq.workspace_id=i.workspace_id AND sq.id=i.assignee_id AND sq.leader_agent_id = sqlc.narg(agent_id)
+        )))
+    AND (EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id)
+        OR EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id AND r.status='queued' AND (r.trigger_kind='children_completed' OR r.trigger_context ? 'joined_children')))
+    AND (st.category NOT IN ('closed','done')
+        OR EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id AND r.status='queued' AND (r.trigger_kind='children_completed' OR r.trigger_context ? 'joined_children')));
 
 -- name: HasChildFailureTakeover :one
 SELECT EXISTS (

@@ -599,6 +599,13 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 				wakeIssueIDs = append(wakeIssueIDs, pa.IssueID)
 			}
 		}
+		if !archive && s.Runs != nil {
+			if parents, pErr := s.queries.ListSynthesisParents(ctx, db.ListSynthesisParentsParams{WorkspaceID: wsID, AgentID: pgconv.UUID(id)}); pErr == nil {
+				for _, parent := range parents {
+					s.Runs.reconcileParent(ctx, wsID, parent, actor)
+				}
+			}
+		}
 		if len(wakeIssueIDs) > 0 && s.Runs != nil {
 			sortUUIDs(wakeIssueIDs)
 			wakeIssueIDs = slices.Compact(wakeIssueIDs)

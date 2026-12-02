@@ -283,6 +283,7 @@ func (s *IssueService) publishTypeChange(ctx context.Context, wsID, id uuid.UUID
 		s.publishBulkIssues(wsID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, batch))
 	}
 	s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, moves.ids)
+	moves.reconcileParents(ctx, s.Runs, wsID, actor)
 }
 
 func issueTypeWriteError(action string, err error) error {

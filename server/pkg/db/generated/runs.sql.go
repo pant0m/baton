@@ -1904,17 +1904,28 @@ func (q *Queries) ListSynthesisChildren(ctx context.Context, arg ListSynthesisCh
 }
 
 const listSynthesisParents = `-- name: ListSynthesisParents :many
-SELECT i.id FROM issues i WHERE i.workspace_id = $1 AND ($2::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = $2))
-    AND EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id)
+SELECT i.id FROM issues i
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE i.workspace_id = $1
+    AND ($2::uuid IS NULL OR (i.assignee_type='squad' AND i.assignee_id = $2))
+    AND ($3::uuid IS NULL OR (i.assignee_type='agent' AND i.assignee_id = $3)
+        OR (i.assignee_type='squad' AND EXISTS (
+            SELECT 1 FROM squads sq WHERE sq.workspace_id=i.workspace_id AND sq.id=i.assignee_id AND sq.leader_agent_id = $3
+        )))
+    AND (EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id=i.workspace_id AND c.parent_id=i.id)
+        OR EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id AND r.status='queued' AND (r.trigger_kind='children_completed' OR r.trigger_context ? 'joined_children')))
+    AND (st.category NOT IN ('closed','done')
+        OR EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id AND r.status='queued' AND (r.trigger_kind='children_completed' OR r.trigger_context ? 'joined_children')))
 `
 
 type ListSynthesisParentsParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	SquadID     pgtype.UUID `json:"squad_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
 func (q *Queries) ListSynthesisParents(ctx context.Context, arg ListSynthesisParentsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listSynthesisParents, arg.WorkspaceID, arg.SquadID)
+	rows, err := q.db.Query(ctx, listSynthesisParents, arg.WorkspaceID, arg.SquadID, arg.AgentID)
 	if err != nil {
 		return nil, err
 	}

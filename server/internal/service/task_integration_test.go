@@ -1,13 +1,16 @@
 package service_test
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"baton/server/internal/daemon"
 	"baton/server/internal/service"
@@ -553,6 +556,204 @@ func TestCancelledChildrenYieldSynthesisTokens(t *testing.T) {
 		second, err := f.runs.Claim(ctx, f.ws, f.owner, req)
 		if err != nil || second == nil || second.Run.IssueID != parent.ID {
 			t.Fatalf("expected synthesis after last remaining child cancelled, got bundle=%v err=%v", second, err)
+		}
+	})
+}
+
+func TestPeriodicSynthesisSweepAndMissingDirectCalls(t *testing.T) {
+	t.Run("periodic_sweep_heals_missed_call_after_first_sweep", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx, cancel := context.WithCancel(service.WithMemberActor(t.Context(), f.owner))
+		defer cancel()
+		var tick atomic.Int64
+		clock := func() time.Time {
+			return statusClock().Add(time.Duration(tick.Add(1)) * time.Second)
+		}
+		runs := service.NewRunService(f.pool, f.q, clock)
+		runtimes := service.NewRuntimeService(f.pool, f.q, clock)
+		leader := f.createBoundAgent(t, "leader")
+
+		// Seed a first parent before starting the sweeper so we know sweep #1 has processed f.ws.
+		p1, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("P1"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("C1"), ParentID: new(pgconv.UUID(p1.ID)), StatusKey: new("done")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, "DELETE FROM runs WHERE workspace_id=$1 AND issue_id=$2", f.ws, p1.ID); err != nil {
+			t.Fatal(err)
+		}
+		sweeper := service.NewRunSweeper(runs, runtimes, nil, 15*time.Millisecond, 3*time.Minute)
+		done := sweeper.Start(ctx)
+		defer func() {
+			cancel()
+			<-done
+		}()
+		waitQueued := func(issueID uuid.UUID) int {
+			deadline := time.Now().Add(250 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				var n int
+				if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM runs WHERE workspace_id=$1 AND issue_id=$2 AND trigger_kind='children_completed' AND status='queued'", f.ws, issueID).Scan(&n); err == nil && n > 0 {
+					return n
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return 0
+		}
+		if waitQueued(p1.ID) == 0 {
+			t.Fatal("first sweep did not heal p1")
+		}
+
+		// Now workspace f.ws is in lastSweep; simulate a missed event call on p2 and wait for periodic sweep #2+.
+		p2, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("P2"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("C2"), ParentID: new(pgconv.UUID(p2.ID)), StatusKey: new("done")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, "DELETE FROM runs WHERE workspace_id=$1 AND issue_id=$2", f.ws, p2.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := waitQueued(p2.ID); got != 1 {
+			t.Fatalf("periodic sweep after first workspace visit did not heal missed synthesis: queued=%d", got)
+		}
+	})
+
+	t.Run("batch_delete_child", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		openChild, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Open child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Done child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Batch(ctx, f.ws, f.actor, "owner", service.BatchIssuesInput{Action: "delete", IssueIDs: []uuid.UUID{openChild.ID}}); err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation})
+		if err != nil || b == nil || b.Run.IssueID != parent.ID || b.Run.TriggerKind != "children_completed" {
+			t.Fatalf("batch delete of remaining open child did not reconcile parent: bundle=%v err=%v", b, err)
+		}
+	})
+
+	t.Run("project_workflow_switch", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+		project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Proj")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := f.create(t, workflowInput("Target", "backlog"))
+		pid := pgconv.UUID(project.ID)
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), ProjectID: &pid, SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("in_progress"), ProjectID: &pid}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &target.ID, map[string]string{"in_progress": "done"}); err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation})
+		if err != nil || b == nil || b.Run.IssueID != parent.ID || b.Run.TriggerKind != "children_completed" {
+			t.Fatalf("project workflow switch remap did not reconcile parent: bundle=%v err=%v", b, err)
+		}
+	})
+
+	t.Run("workflow_step_removal", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+		project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Proj")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wf := f.create(t, workflowInput("Custom", "backlog", "in_progress"))
+		if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		pid := pgconv.UUID(project.ID)
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), ProjectID: &pid, SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("in_progress"), ProjectID: &pid}); err != nil {
+			t.Fatal(err)
+		}
+		in := workflowInput("Custom", "backlog")
+		in.Remap = map[string]string{"in_progress": "done"}
+		if _, err := f.UpdateWithRemap(ctx, f.ws, wf.ID, in); err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation})
+		if err != nil || b == nil || b.Run.IssueID != parent.ID || b.Run.TriggerKind != "children_completed" {
+			t.Fatalf("workflow step removal remap did not reconcile parent: bundle=%v err=%v", b, err)
+		}
+	})
+
+	t.Run("issue_type_workflow_remap", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		wf1 := f.create(t, workflowInput("TypeWF1", "in_progress"))
+		wf2 := f.create(t, workflowInput("TypeWF2"))
+		typ, err := f.issues.CreateType(ctx, f.ws, service.IssueTypeInput{Key: new("spike"), Name: new("Spike"), WorkflowID: new(pgconv.UUID(wf1.ID))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), IssueTypeKey: new("spike"), StatusKey: new("in_progress")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.UpdateType(ctx, f.ws, typ.ID, service.IssueTypeInput{WorkflowID: new(pgconv.UUID(wf2.ID)), Remap: map[string]string{"in_progress": "done"}}); err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation})
+		if err != nil || b == nil || b.Run.IssueID != parent.ID {
+			t.Fatalf("issue type workflow remap did not reconcile parent: bundle=%v err=%v", b, err)
+		}
+	})
+
+	t.Run("restore_archived_parent_agent", func(t *testing.T) {
+		f := newMultiAgentSquadFixture(t)
+		ctx := service.WithMemberActor(t.Context(), f.owner)
+		leader := f.createBoundAgent(t, "leader")
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("backlog")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.agents.Archive(ctx, f.ws, leader.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Move(ctx, f.ws, child.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.agents.Restore(ctx, f.ws, leader.ID); err != nil {
+			t.Fatal(err)
+		}
+		b, err := f.runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation})
+		if err != nil || b == nil || b.Run.IssueID != parent.ID {
+			t.Fatalf("restoring archived parent agent did not reconcile parent: bundle=%v err=%v", b, err)
 		}
 	})
 }
