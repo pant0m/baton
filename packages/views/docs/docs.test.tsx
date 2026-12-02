@@ -458,7 +458,20 @@ test("the document menu copies its canonical link, archives and confirms deletio
   expect(screen.queryByRole("complementary",{name:t("docInspectorLabel")})).toBeNull();
   expect(screen.queryByText(t("docRevisionBadge",{revision:1}))).toBeNull();
   const more=screen.getByRole("button",{name:t("docMore")});
+  const controls = within(more.parentElement!);
+  expect(controls.getByRole("status").textContent).toBe(t("docSaved"));
+  expect(controls.getAllByRole("button")).toEqual([
+    controls.getByRole("button", { name: t("docTabComments") + " 0" }), more,
+  ]);
+  expect(more.parentElement!.children).toHaveLength(3);
+  const tree = screen.getByRole("complementary", { name: t("docsSidebarLabel") });
+  expect(screen.getAllByRole("button", { name: t("docsNewDoc") })).toEqual([
+    within(tree).getByRole("button", { name: t("docsNewDoc") }),
+  ]);
   fireEvent.click(more);
+  for (const key of ["docCopyLink", "docTabHistory", "docMoveAction", "docArchiveAction", "docDeleteAction"] as const) {
+    expect(controls.getByRole("button", { name: t(key) })).toBeTruthy();
+  }
   fireEvent.click(screen.getByRole("button",{name:t("docCopyLink")}));
   expect(copy).toHaveBeenCalledWith(expect.stringMatching(/\/acme-inc\/docs\/actions$/));
   fireEvent.click(screen.getByRole("button",{name:t("docArchiveAction")}));
