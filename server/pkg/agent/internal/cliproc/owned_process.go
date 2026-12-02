@@ -17,8 +17,7 @@ import (
 type processOwner struct {
 	cmd               *exec.Cmd
 	marker            []byte
-	mu                sync.Mutex // Serialize warm-turn cleanup with reaping the session leader.
-	reaped            bool
+	installation      []byte
 	inspectionWarning sync.Once
 }
 
@@ -47,10 +46,6 @@ func (o *processOwner) waitWith(ctx context.Context, observe func(int) error) (p
 	}
 	if waitErr != nil {
 		o.warnInspection(waitErr)
-		// Wait may reap the leader immediately. Disable all numeric-ID scans first.
-		o.mu.Lock()
-		o.reaped = true
-		o.mu.Unlock()
 		done := make(chan error, 1)
 		go func() { done <- o.cmd.Wait() }()
 		select {
@@ -62,9 +57,8 @@ func (o *processOwner) waitWith(ctx context.Context, observe func(int) error) (p
 		}
 	}
 	ctxErr = ctx.Err()
-	o.mu.Lock()
 	// The direct child also has an owned handle when table inspection is denied.
-	o.stop(false)
+	o.stop()
 	if cancelled {
 		_ = o.cmd.Process.Signal(syscall.SIGTERM)
 		select {
@@ -76,66 +70,72 @@ func (o *processOwner) waitWith(ctx context.Context, observe func(int) error) (p
 			_ = o.cmd.Process.Kill()
 		}
 	}
-	o.reaped = true
-	o.mu.Unlock()
 	return o.cmd.Wait(), ctxErr
 }
 
-// Never signal a launch member while keeping the CLI warm.
-// If an owned process has left the CLI tree, retire the entire session at turn end.
-func (o *processOwner) needsRetirement() bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.reaped {
-		return false
+func (o *processOwner) leader() int {
+	if o.cmd == nil {
+		return -1
 	}
-	known := make(ownedTargets)
-	defer known.close()
-	return o.signalOwned(true, 0, known)
+	return o.cmd.Process.Pid
 }
 
-func (o *processOwner) outsideTree(pid int) bool {
-	seen := map[int]bool{}
-	for pid > 1 && !seen[pid] {
-		if pid == o.cmd.Process.Pid {
-			return false
-		}
-		seen[pid] = true
-		pid = processParent(pid)
-	}
-	return true
-}
-
-func (o *processOwner) eligible(pid int, keepLeader bool) bool {
-	return pid > 1 && pid != os.Getpid() && pid != os.Getppid() && (!keepLeader || pid != o.cmd.Process.Pid)
-}
+func eligible(pid int) bool { return pid > 1 && pid != os.Getpid() && pid != os.Getppid() }
 
 func (o *processOwner) matchesEnvironment(data []byte) bool {
+	marker, install := false, len(o.installation) == 0
 	for entry := range bytes.SplitSeq(data, []byte{0}) {
-		if bytes.Equal(entry, o.marker) {
-			return true
-		}
+		marker = marker || bytes.Equal(entry, o.marker)
+		install = install || bytes.Equal(entry, o.installation)
 	}
-	return false
+	return marker && install
 }
 
-func (o *processOwner) stop(keepLeader bool) {
+func (o *processOwner) stop() {
 	known := make(ownedTargets)
 	defer known.close()
-	if !o.signalOwned(keepLeader, syscall.SIGTERM, known) {
+	if !o.signalOwned(syscall.SIGTERM, known) {
 		return
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		time.Sleep(25 * time.Millisecond)
-		if !o.signalOwned(keepLeader, 0, known) {
+		if !o.signalOwned(0, known) {
 			return
 		}
 	}
 	// Rescan for children forked during shutdown and wait for their resources.
 	deadline = time.Now().Add(time.Second)
-	for o.signalOwned(keepLeader, syscall.SIGKILL, known) && time.Now().Before(deadline) {
+	for o.signalOwned(syscall.SIGKILL, known) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func recoverProcesses(id string) {
+	var legacy int
+	launches := map[string]bool{}
+	visitEnvironments(func(env []byte) {
+		var launch, install string
+		for v := range bytes.SplitSeq(env, []byte{0}) {
+			if bytes.HasPrefix(v, []byte("_CLIPROC_OWNER=")) {
+				launch = string(v)
+			}
+			if val, ok := bytes.CutPrefix(v, []byte("_CLIPROC_INSTALLATION=")); ok {
+				install = string(val)
+			}
+		}
+		if launch != "" {
+			if install == "" {
+				legacy++
+			} else if install == id {
+				launches[launch] = true
+			}
+		}
+	})
+	logLegacy(legacy)
+	for launch := range launches {
+		o := processOwner{marker: []byte(launch), installation: []byte("_CLIPROC_INSTALLATION=" + id)}
+		o.stop()
 	}
 }
 

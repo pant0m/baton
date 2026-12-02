@@ -119,7 +119,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
+		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, redactor, mappedEffort, mcpJSON, effectiveSkills, fingerprint)
 		if err != nil {
 			return nil, err
 		}
@@ -137,6 +137,7 @@ func (a Adapter) startWarm(
 }
 
 func (a Adapter) spawnWarmEntry(
+	ctx context.Context,
 	opts agent.RunOptions,
 	baseEnv []string,
 	redactor *agent.Redactor,
@@ -208,7 +209,7 @@ func (a Adapter) spawnWarmEntry(
 	childEnv := slices.Clone(baseEnv)
 	childEnv = append(childEnv, "BATON_RUN_ENV_FILE="+runEnvPath)
 
-	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{
+	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{Context: ctx,
 		Name:            runName,
 		Binary:          a.binary(),
 		Args:            args,
@@ -433,7 +434,7 @@ func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.
 		// Unblock any pending Emitter channel send before detaching the stdout handler.
 		s.turn.Cancel()
 	}
-	retired := s.entry.proc.SetTurnHandlers(nil, nil)
+	s.entry.proc.SetTurnHandlers(nil, nil)
 
 	s.mu.Lock()
 	s.phase = inputClosed
@@ -446,7 +447,7 @@ func (s *warmSession) supervise(pool *warmpool.Pool, p *parser, redactor *agent.
 
 	var waitErr error
 	var stderr string
-	if !s.entry.proc.Alive() && !(retired && completedTurn) {
+	if !s.entry.proc.Alive() {
 		select {
 		case <-s.entry.proc.Exited():
 			waitErr = s.entry.proc.WaitErr()

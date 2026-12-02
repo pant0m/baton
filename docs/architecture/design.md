@@ -82,7 +82,7 @@ flowchart LR
 - **严格单向分层**：请求严格沿 `router → middleware → handler → service → sqlc 查询 → PostgreSQL` 流动。`handler` 只负责鉴权后的入参校验、路径 UUID 解析与响应序列化（校验错误统一返回 HTTP 400 与错误码 `"validation"`）；跨查询业务流程与事务一致性全部收口于 `service`。
 - **无外键与确定性行锁顺序**：PostgreSQL 是唯一真相源。所有业务表均携带 `workspace_id`；数据库不声明外键与级联删除，关联完整性与级联清理由 `service` 在同一事务中按固定的单调表锁顺序执行，并由测试期 `pgx.QueryTracer` 自动断言无逆序加锁。
 - **单二进制 CLI、MCP 桥接与执行端（`server/cmd/baton`）**：同一个 `baton` 可执行文件同时承载面向用户/智能体的命令行工具（`internal/cli`，具备稳定的 `0`/`1`/`2`/`3`/`4` 退出码契约）、基于标准输入输出的双向 MCP 服务（`baton mcp serve` / `baton mcp connect`）以及后台执行端守护进程（`internal/daemon`），共用 `server/internal/buildinfo` 的构建版本号与语义化版本比较逻辑。
-- **统一子进程与规范化事件契约**：所有编码 CLI 子进程统一经 `server/pkg/agent/internal/cliproc` 启动与回收。macOS 和 Linux 上，运行结束时按私有会话和子进程继承的随机标记回收后台进程，先请求退出，再强制停止。热会话在回合结束时只回收已确认属于本次 CLI 启动、且当前父进程为 PID 1 的进程。仍有其他父进程的后台命令与 CLI 辅助进程一并保留到会话关闭；自行孤儿化的辅助进程也可能在回合结束时被回收。macOS 还使用内核记录的父进程唯一标识识别受系统保护的子进程。已脱离会话、祖先链无法还原且标记不可读取的进程可能留存。Windows 宿主机只回收直接启动的 CLI。各引擎的流式输出在 `pkg/agent/*` 适配器内即时翻译为规范的 `protocol.RunEvent` 落库（由数据库 `run_events_kind_check` 约束守卫），前后端使用同一套分段拼接规则重建助手回复文本。
+- **统一子进程与规范化事件契约**：所有编码 CLI 子进程统一经 `server/pkg/agent/internal/cliproc` 启动与回收。macOS 和 Linux 上，运行结束时按私有会话和子进程继承的随机标记回收后台进程，先请求退出，再强制停止。热会话停放期间保留整次启动的后台命令和工具。空闲满 15 分钟后在下一次扫描时关闭，扫描间隔为 7 分 30 秒。任务完成、取消、重新指派或智能体配置变化也会关闭对应的已停放会话。重新启动执行端时使用安装标识回收可确认的残留进程，旧版启动且缺少安装标识的进程仅计数。macOS 还使用内核记录的父进程唯一标识识别受系统保护的子进程。已脱离会话、祖先链无法还原且标记不可读取的进程可能留存。Windows 宿主机只回收直接启动的 CLI。各引擎的流式输出在 `pkg/agent/*` 适配器内即时翻译为规范的 `protocol.RunEvent` 落库（由数据库 `run_events_kind_check` 约束守卫），前后端使用同一套分段拼接规则重建助手回复文本。
 
 ### 2.2 前端与桌面端架构（`apps/web`、`apps/desktop` 与 `packages/*`）
 - **Monorepo 分包边界**：

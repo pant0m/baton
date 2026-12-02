@@ -545,7 +545,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		} else if saveIssueSession && req.Outcome != "cancelled" && issue.ID != uuid.Nil && row.RuntimeID.Valid {
 			var syncedIssueSeq int64
 			var syncedStatusKey, syncedDescSHA string
-			if req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "" {
+			if !req.SessionChanged && (req.Outcome == "completed" || req.PromptAccepted && req.SessionID != "") {
 				var receipt protocol.RunContextReceipt
 				syncedIssueSeq = row.ContextSeq
 				// An older or unreadable receipt leaves the spec unsynced for the next claim.
@@ -558,7 +558,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 						syncedDescSHA += ":" + receipt.Issue.ReviewRoundID
 					}
 				}
-			} else if req.SessionID != "" {
+			} else if !req.SessionChanged && req.SessionID != "" {
 				if existing, gErr := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{
 					WorkspaceID: wsID, AgentID: row.AgentID, IssueID: issue.ID, RuntimeID: row.RuntimeID.Bytes,
 				}); gErr == nil && existing.SessionID == sessionID {

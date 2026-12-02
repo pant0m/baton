@@ -556,3 +556,15 @@ UPDATE runs SET agent_id = @agent_id, runtime_id = (SELECT a.runtime_id FROM age
     effective_model = '', effective_thinking_level = '', updated_at = @updated_at
 WHERE runs.workspace_id = @workspace_id AND runs.id = @id AND runs.status = 'queued'
 RETURNING *;
+
+-- name: ListWarmSessionsToClose :many
+SELECT s.runtime_id,s.session_id FROM agent_issue_sessions s
+JOIN issues i ON i.workspace_id=s.workspace_id AND i.id=s.issue_id
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE s.workspace_id = @workspace_id AND (s.agent_id=sqlc.narg(agent_id)::uuid OR
+ (s.issue_id=sqlc.narg(issue_id)::uuid AND (st.category IN ('done','closed') OR EXISTS (
+ SELECT 1 FROM issue_activities a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id
+ AND (a.action='assignee_changed' OR (a.action='status_changed' AND a.details ? 'handoff')) AND a.created_at >= s.updated_at))))
+UNION
+SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
+WHERE c.workspace_id = @workspace_id AND c.agent_id=sqlc.narg(agent_id)::uuid;

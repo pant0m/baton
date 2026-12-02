@@ -438,7 +438,7 @@ while [ ! -e "$RECORD_DIR/helper.ready" ] || [ ! -e "$RECORD_DIR/orphan.ready" ]
 	}
 }
 
-func TestColdResumeAfterWrappedHelperPreservesResult(t *testing.T) {
+func TestWrappedHelperReusesCLI(t *testing.T) {
 	dir := t.TempDir()
 	// Force a nonzero exit on stdin close so retirement cannot pass by luck.
 	adapter := fakeClaude(t, `sh -c 'sleep 20 </dev/null >/dev/null 2>&1 &'
@@ -452,13 +452,13 @@ func TestColdResumeAfterWrappedHelperPreservesResult(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, _, result := collect(s)
-		if result.Outcome != "completed" || result.SessionID != "warm-sess-1" || pool.Len() != 0 {
-			t.Fatalf("retired turn: outcome=%s session=%s idle=%d", result.Outcome, result.SessionID, pool.Len())
+		if result.Outcome != "completed" || result.SessionID != "warm-sess-1" || pool.Len() != 1 {
+			t.Fatalf("warm turn: outcome=%s session=%s idle=%d", result.Outcome, result.SessionID, pool.Len())
 		}
 		opts.SessionID = result.SessionID
 	}
 	pids := strings.Fields(readFile(t, dir, "pids.txt"))
-	if len(pids) != 2 || pids[0] == pids[1] {
-		t.Fatal("expected two cold launches", pids)
+	if len(pids) != 1 {
+		t.Fatal("expected one warm launch", pids)
 	}
 }

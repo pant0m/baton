@@ -526,6 +526,14 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("load daemon identity: %w", err)
 	}
+	docker := cfg.DockerBinary
+	if docker == "" {
+		docker = "docker"
+	}
+	ctx, err = catalog.RecoverInstallation(ctx, id.MachineID, cfg.DataDir, docker)
+	if err != nil {
+		return err
+	}
 	client, err := newClient(cfg, id.DaemonSecret)
 	if err != nil {
 		return err
@@ -1100,13 +1108,6 @@ func (d *daemon) getWarmPool() *warmpool.Pool {
 }
 
 func (d *daemon) loop(parent context.Context) error {
-	d.mu.Lock()
-	if d.warmPool == nil {
-		d.warmPool = warmpool.New(warmpool.Config{})
-	}
-	pool := d.warmPool
-	d.mu.Unlock()
-
 	ctx, cancel := context.WithCancel(parent)
 	socketDone := make(chan struct{})
 	fatal := make(chan error, 1)
@@ -1129,9 +1130,6 @@ func (d *daemon) loop(parent context.Context) error {
 		workers.Wait()
 		<-socketDone
 		d.rpcWorkers.Wait()
-		if pool != nil {
-			d.log(pool.Close())
-		}
 	}()
 	poll := time.NewTicker(d.cfg.PollInterval)
 	defer poll.Stop()
@@ -1315,14 +1313,14 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		d.log(errors.New(result.FailureMessage))
 	}
 	in := protocol.FinishRunRequest{
-		RuntimeID:       d.runtime.ID,
-		Generation:      d.runtime.Generation,
-		Outcome:         result.Outcome,
-		FailureKind:     result.FailureKind,
-		FailureCode:     result.FailureCode,
-		FailureMessage:  result.FailureMessage,
-		SessionID:       result.SessionID,
-		PromptAccepted:  result.PromptAccepted,
+		RuntimeID:      d.runtime.ID,
+		Generation:     d.runtime.Generation,
+		Outcome:        result.Outcome,
+		FailureKind:    result.FailureKind,
+		FailureCode:    result.FailureCode,
+		FailureMessage: result.FailureMessage,
+		SessionID:      result.SessionID,
+		PromptAccepted: result.PromptAccepted, SessionChanged: result.SessionChanged,
 		FinalText:       result.FinalText,
 		BranchName:      result.BranchName,
 		LeftoverRef:     result.LeftoverRef,
@@ -1411,6 +1409,7 @@ func sanitizeRunText(s string, redactor *agent.Redactor) string {
 }
 
 type runExecutionOutcome struct {
+	SessionChanged  bool
 	PromptAccepted  bool
 	UnmergedSources []string
 	agent.Result
@@ -1640,6 +1639,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
 	}
+	if resumed {
+		options.FreshPrompt = func() string { return buildRunPromptWithWorktree(bundle, false, work.localWorktree) }
+	}
 	if work.strategy == "docker_worktree" {
 		image := "ubuntu:24.04"
 		if work.resource != nil && strings.TrimSpace(work.resource.DockerImage) != "" {
@@ -1842,7 +1844,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			}
 			update.err = retryRunDelivery(delivery, func(ctx context.Context) error {
 				return d.client.PutSession(ctx, runID, protocol.SessionUpdateRequest{
-					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: true,
+					RuntimeID: d.runtime.ID, Generation: d.runtime.Generation, SessionID: id, MainTurn: new(true),
 				})
 			})
 			if update.err == nil {
@@ -1934,7 +1936,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	outcome.SessionID = ""
 	if validSessionID(update.id) {
 		outcome.SessionID = update.id
-		outcome.PromptAccepted = (!resumed || update.id == options.SessionID) && guardrails.promptAccepted
+		outcome.SessionChanged = bundle.Run.SessionID != "" && update.id != bundle.Run.SessionID
+		outcome.PromptAccepted = guardrails.promptAccepted
 	}
 	outcome.FailureMessage = redact(outcome.FailureMessage)
 	if outcome.Outcome == "failed" && outcome.FailureCode == "" {

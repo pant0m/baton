@@ -59,25 +59,25 @@ func (o *processOwner) carriesMarker(pid int) bool {
 	return o.matchesEnvironment(env)
 }
 
-func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ownedTargets) bool {
+func (o *processOwner) signalOwned(sig syscall.Signal, known ownedTargets) bool {
 	// NSpid is relative to the namespace in which this procfs was mounted.
 	// pidfd_open interprets its argument in the caller's namespace.
 	status, err := os.ReadFile("/proc/self/status")
 	if err != nil || !sameProcNamespace(status, os.Getpid()) {
 		o.warnInspection(errors.New("cannot verify procfs PID namespace"))
-		return keepLeader
+		return false
 	}
-	leader := o.cmd.Process.Pid
+	leader := o.leader()
 	var candidates []int
 	children := make(map[int][]int)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		o.warnInspection(err)
-		return keepLeader
+		return false
 	}
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || !o.eligible(pid, keepLeader) {
+		if err != nil || !eligible(pid) {
 			continue
 		}
 		r, ok := relation(pid)
@@ -104,12 +104,10 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 			if err != nil {
 				if err != unix.ESRCH {
 					o.warnInspection(err)
-					if keepLeader {
-						return true
-					}
+
 				}
 				// Older kernels can safely signal the still-anchored private group.
-				if err == unix.ENOSYS && !keepLeader {
+				if err == unix.ENOSYS && leader > 1 {
 					if pgid, e := unix.Getpgid(pid); e == nil && pgid == leader {
 						groupFallback = true
 					}
@@ -136,9 +134,6 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 			delete(known, pid)
 			continue
 		}
-		if keepLeader && (!o.outsideTree(pid) || !pidfdRunning(fd)) {
-			continue
-		}
 		found = true
 		if sig != 0 {
 			if err := unix.PidfdSendSignal(fd, sig, nil, 0); err != nil && err != unix.ESRCH {
@@ -149,7 +144,16 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 	return found
 }
 
-func processParent(pid int) int { r, _ := relation(pid); return r.parent }
+func visitEnvironments(visit func([]byte)) {
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err == nil && eligible(pid) {
+			env, _ := os.ReadFile("/proc/" + e.Name() + "/environ")
+			visit(env)
+		}
+	}
+}
 
 func sameProcNamespace(status []byte, pid int) bool {
 	for line := range strings.SplitSeq(string(status), "\n") {

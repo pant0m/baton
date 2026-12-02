@@ -426,6 +426,7 @@ type AckRunInputResponse struct {
 }
 
 type FinishRunRequest struct {
+	SessionChanged  bool                      `json:"session_changed,omitempty"`
 	PromptAccepted  bool                      `json:"prompt_accepted,omitempty"`
 	UnmergedSources []string                  `json:"unmerged_sources,omitempty"`
 	RuntimeID       uuid.UUID                 `json:"runtime_id"`
@@ -485,7 +486,7 @@ type UsageReportRequest struct {
 }
 
 type SessionUpdateRequest struct {
-	MainTurn   bool      `json:"main_turn,omitempty"`
+	MainTurn   *bool     `json:"main_turn,omitempty"`
 	RuntimeID  uuid.UUID `json:"runtime_id"`
 	Generation int64     `json:"generation"`
 	SessionID  string    `json:"session_id"`

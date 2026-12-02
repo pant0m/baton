@@ -211,10 +211,16 @@ func TestConcurrentPersistentTurnsOwnDetachedServers(t *testing.T) {
 	first, a := launch()
 	second, b := launch()
 	first.SetTurnHandlers(nil, nil)
-	assertPortReleased(t, a)
-	if first.Alive() {
-		t.Fatal("CLI with detached server was reused")
+	if !first.Alive() {
+		t.Fatal("detached command retired warm CLI")
 	}
+	c, err := net.DialTimeout("tcp4", portAddress(t, a), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	first.Close()
+	assertPortReleased(t, a)
 	conn, err := net.DialTimeout("tcp4", portAddress(t, b), time.Second)
 	if err != nil {
 		t.Fatalf("other run lost its server: %v", err)
@@ -311,7 +317,7 @@ let lazy;
 	}
 }
 
-func TestWrappedToolRetiresWarmSession(t *testing.T) {
+func TestWrappedToolKeepsWarmSession(t *testing.T) {
 	p, err := StartPersistent(PersistentSpec{Binary: "/bin/sh", Args: []string{"-c",
 		`mkfifo input output; sh -c 'cat <input >output &'; exec 3>input 4<output; while read x; do echo "$x" >&3; read y <&4; echo "$y"; done`}, Dir: t.TempDir()})
 	if err != nil {
@@ -332,7 +338,7 @@ func TestWrappedToolRetiresWarmSession(t *testing.T) {
 		t.Fatal("tool did not reply")
 	}
 	p.SetTurnHandlers(nil, nil)
-	if p.Alive() {
-		t.Fatal("session with wrapped tool returned to warm pool")
+	if !p.Alive() {
+		t.Fatal("session with wrapped tool retired at turn end")
 	}
 }

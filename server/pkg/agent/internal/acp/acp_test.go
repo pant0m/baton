@@ -232,7 +232,7 @@ for raw in sys.stdin:
 	}
 }
 
-func TestACPResumeRejectedFallsBackToSessionNewAndDropsLoadReplay(t *testing.T) {
+func TestRefusedColdResumeUsesFullContext(t *testing.T) {
 	bin := writeMockACPPython(t, "qodercli", `
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -257,6 +257,9 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fresh-session-1"}})
     elif m == "session/prompt":
         sid = msg["params"]["sessionId"]
+        if mode == "reject" and "complete context" not in msg["params"]["prompt"][0]["text"]:
+            send({"jsonrpc":"2.0","id":rid,"error":{"code":-32000,"message":"fresh session received only delta"}})
+            break
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "FreshAnswer"}}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         break
@@ -270,11 +273,12 @@ for raw in sys.stdin:
 
 	// Case 1: session/load rejected -> automatic fallback to session/new!
 	sess1, err := adapter.Start(t.Context(), agent.RunOptions{
-		WorkDir:   t.TempDir(),
-		SessionID: "expired-id",
-		Prompt:    "hi",
-		EnvVars:   map[string]string{"TEST_RESUME_MODE": "reject"},
-		Timeout:   10 * time.Second,
+		WorkDir:     t.TempDir(),
+		SessionID:   "expired-id",
+		FreshPrompt: func() string { return "complete context" },
+		Prompt:      "hi",
+		EnvVars:     map[string]string{"TEST_RESUME_MODE": "reject"},
+		Timeout:     10 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)

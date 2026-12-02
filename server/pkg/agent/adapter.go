@@ -61,6 +61,7 @@ type RunOptions struct {
 	SessionDir         string
 	SessionID          string
 	Prompt             string
+	FreshPrompt        func() string // Full context when the CLI opens a replacement native session.
 	SystemPrompt       string
 	Model              string
 	ThinkingLevel      string

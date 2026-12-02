@@ -79,7 +79,7 @@ func Run(ctx context.Context, c Command) ([]byte, []byte, error) {
 		cmd.Stdin = strings.NewReader(c.Stdin)
 	}
 	cmd.WaitDelay = time.Second
-	owner := configureProcess(cmd)
+	owner := configureLaunch(ctx, cmd)
 	stdout := &limited{limit: c.StdoutLimit}
 	stderr := &limited{limit: c.StderrLimit}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -329,6 +329,18 @@ func FormatSkillsCatalog(skills []agent.StagedSkill, fallbackPaths []string) str
 }
 
 // RunPrompt combines instructions and staged skills for CLIs with one prompt argument.
+func ReplacementPrompt(opts agent.RunOptions, original string, redactor *agent.Redactor) (string, error) {
+	if opts.FreshPrompt == nil {
+		return original, nil
+	}
+	opts.Prompt = opts.FreshPrompt()
+	text := RunPrompt(opts)
+	if len(text) > MaxPromptBytes {
+		return "", errors.New("full context exceeds prompt size limit")
+	}
+	return redactor.RedactString(text), nil
+}
+
 func RunPrompt(opts agent.RunOptions) string {
 	var prompt strings.Builder
 	if strings.TrimSpace(opts.SystemPrompt) != "" {
@@ -446,7 +458,7 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 	execArgs := args
 	execEnv := cleanEnv
 	if spec.Container != nil {
-		envFilePath, envErr := writeContainerEnvFile(cleanEnv)
+		envFilePath, envErr := writeContainerEnvFile(ctx, cleanEnv)
 		if envErr != nil {
 			return agent.CommandResult{ExitCode: 1}, errors.New(redact(envErr.Error()))
 		}
@@ -469,7 +481,7 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 	cmd.Env = execEnv
 	cmd.Dir = spec.Dir
 	cmd.WaitDelay = 2 * time.Second
-	owner := configureProcess(cmd)
+	owner := configureLaunch(ctx, cmd)
 
 	buf := &tailBuffer{limit: max(limit*4, 32768)}
 	cmd.Stdout = buf

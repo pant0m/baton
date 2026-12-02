@@ -113,6 +113,7 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 }
 
 type realtimePublisher struct {
+	runs     *service.RunService
 	hub      *realtime.Hub
 	webhooks *service.WebhookService
 	issues   *service.IssueService
@@ -140,6 +141,9 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("encode realtime event", "type", event.Type, "panic", recovered)
 		}
 	}()
+	if p.runs != nil {
+		p.runs.CloseParkedSessions(event)
+	}
 	if event.UserID == nil && (event.Type == service.EventIssueCreated || event.Type == service.EventIssueUpdated ||
 		event.Type == service.EventCommentCreated || event.Type == service.EventCommentUpdated) {
 		// Validate payload shape and JSON encoding once up front, even when no WebSocket clients are connected.

@@ -235,3 +235,43 @@ exit 1
 		t.Fatalf("missing container stop: %s %v", stopped, err)
 	}
 }
+
+func TestFailedContainerStopRetainsFullID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	dir := t.TempDir()
+	const id = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	fake := filepath.Join(dir, "docker")
+	body := `#!/bin/sh
+if [ "$1" = stop ]; then printf '%s' "$*" > "` + dir + `/stopped"; exit 1; fi
+while [ "$#" -gt 1 ]; do
+ if [ "$1" = --cidfile ]; then printf '%s' "` + id + `" > "$2"; printf "%s" "$2" > "` + dir + `/cidpath"; break; fi
+ shift
+done
+touch "` + dir + `/started"
+exit 1
+`
+	if err := os.WriteFile(fake, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s, err := cliproc.Start(ctx, cliproc.Spec{Binary: "fixture", Redactor: agent.NewRedactor(), Parser: &lineCaptureParser{}, Container: &cliproc.ContainerSpec{DockerBinary: fake}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliproc.Drain(s)
+	stopped, err := os.ReadFile(filepath.Join(dir, "stopped"))
+	if err != nil || string(stopped) != "stop --time 3 "+id {
+		t.Fatalf("missing container stop: %s %v", stopped, err)
+	}
+	path, err := os.ReadFile(filepath.Join(dir, "cidpath"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Dir(string(path)))
+	if retained, err := os.ReadFile(string(path)); err != nil || string(retained) != id {
+		t.Fatalf("failed container stop lost full ID: %v", err)
+	}
+}

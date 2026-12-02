@@ -2032,6 +2032,50 @@ func (q *Queries) ListUnfinishedIssueRunsByAgentIDs(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listWarmSessionsToClose = `-- name: ListWarmSessionsToClose :many
+SELECT s.runtime_id,s.session_id FROM agent_issue_sessions s
+JOIN issues i ON i.workspace_id=s.workspace_id AND i.id=s.issue_id
+JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
+WHERE s.workspace_id = $1 AND (s.agent_id=$2::uuid OR
+ (s.issue_id=$3::uuid AND (st.category IN ('done','closed') OR EXISTS (
+ SELECT 1 FROM issue_activities a WHERE a.workspace_id=i.workspace_id AND a.issue_id=i.id
+ AND (a.action='assignee_changed' OR (a.action='status_changed' AND a.details ? 'handoff')) AND a.created_at >= s.updated_at))))
+UNION
+SELECT c.runtime_id,c.session_id FROM agent_chat_sessions c
+WHERE c.workspace_id = $1 AND c.agent_id=$2::uuid
+`
+
+type ListWarmSessionsToCloseParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListWarmSessionsToCloseRow struct {
+	RuntimeID uuid.UUID `json:"runtime_id"`
+	SessionID string    `json:"session_id"`
+}
+
+func (q *Queries) ListWarmSessionsToClose(ctx context.Context, arg ListWarmSessionsToCloseParams) ([]ListWarmSessionsToCloseRow, error) {
+	rows, err := q.db.Query(ctx, listWarmSessionsToClose, arg.WorkspaceID, arg.AgentID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWarmSessionsToCloseRow{}
+	for rows.Next() {
+		var i ListWarmSessionsToCloseRow
+		if err := rows.Scan(&i.RuntimeID, &i.SessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAgentForRun = `-- name: LockAgentForRun :one
 SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `

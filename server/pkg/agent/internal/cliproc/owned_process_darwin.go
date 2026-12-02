@@ -33,26 +33,39 @@ func waitLeader(pid int) error {
 }
 
 func (o *processOwner) matches(pid int) bool {
-	if sid, err := unix.Getsid(pid); err == nil && sid == o.cmd.Process.Pid {
+	if sid, err := unix.Getsid(pid); err == nil && sid == o.leader() {
 		return true
 	}
+	return o.matchesEnvironment(processEnvironment(pid))
+}
+
+func processEnvironment(pid int) []byte {
 	args, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil || len(args) < 4 {
-		return false
+		return nil
 	}
 	argc := binary.NativeEndian.Uint32(args)
 	_, args, ok := bytes.Cut(args[4:], []byte{0}) // executable path and alignment padding
 	if !ok {
-		return false
+		return nil
 	}
 	args = bytes.TrimLeft(args, "\x00")
 	for range argc {
 		_, args, ok = bytes.Cut(args, []byte{0})
 		if !ok {
-			return false
+			return nil
 		}
 	}
-	return o.matchesEnvironment(args)
+	return args
+}
+
+func visitEnvironments(visit func([]byte)) {
+	procs, _ := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Geteuid())
+	for _, p := range procs {
+		if pid := int(p.Proc.P_pid); eligible(pid) {
+			visit(processEnvironment(pid))
+		}
+	}
 }
 
 // proc_uniqidentifierinfo's parent unique ID survives reparenting to launchd.
@@ -74,7 +87,7 @@ type ownedTargets map[uint64]bool
 
 func (ownedTargets) close() {}
 
-func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ownedTargets) bool {
+func (o *processOwner) signalOwned(sig syscall.Signal, known ownedTargets) bool {
 	procs, _ := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Geteuid())
 	type target struct {
 		pid int
@@ -82,12 +95,12 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 	}
 	var owned []target
 	children := make(map[uint64][]target)
-	if leader, ok := readDarwinProcessID(o.cmd.Process.Pid); ok {
+	if leader, ok := readDarwinProcessID(o.leader()); ok {
 		known[leader.uniqueID] = true
 	}
 	for _, proc := range procs {
 		pid := int(proc.Proc.P_pid)
-		if !o.eligible(pid, keepLeader) || proc.Proc.P_stat == zombieState {
+		if !eligible(pid) || proc.Proc.P_stat == zombieState {
 			continue
 		}
 		id, ok := readDarwinProcessID(pid)
@@ -111,20 +124,6 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		t := owned[i]
 		known[t.id.uniqueID] = true
 		owned = append(owned, children[t.id.uniqueID]...)
-		if keepLeader {
-			if !o.outsideTree(t.pid) {
-				continue
-			}
-			// A short-lived child may have exited during the ancestry walk.
-			current, ok := readDarwinProcessID(t.pid)
-			if !ok || current.uniqueID != t.id.uniqueID {
-				continue
-			}
-			proc, err := unix.SysctlKinfoProc("kern.proc.pid", t.pid)
-			if err != nil || proc.Proc.P_stat == zombieState {
-				continue
-			}
-		}
 		found = true
 		if sig == 0 {
 			return true
@@ -134,12 +133,4 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		_, _, _ = syscall.Syscall6(syscall.SYS_PROC_INFO, procInfoSignalAuditToken, 0, uintptr(sig), 0, uintptr(unsafe.Pointer(&token)), unsafe.Sizeof(token))
 	}
 	return found
-}
-
-func processParent(pid int) int {
-	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	if err != nil {
-		return 0
-	}
-	return int(proc.Eproc.Ppid)
 }

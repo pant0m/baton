@@ -335,6 +335,7 @@ func (d *daemon) runFollowUpTurn(
 		sid = outcome.SessionID
 	}
 	if validSessionID(sid) && agent.PrepareSessionResume(d.adapter.Kind(), base.SessionDir, sid, base.WorkDir, base.EphemeralWorkDir, hasLocalSession) {
+		turnOpts.FreshPrompt = nil
 		turnOpts.SessionID = sid
 		if base.WarmPool != nil {
 			base.WarmPool.Evict(d.adapter.Kind() + ":" + sid)

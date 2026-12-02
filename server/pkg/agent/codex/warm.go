@@ -283,7 +283,7 @@ func (a Adapter) startWarm(
 		}
 		entry.proc.ResetStderr()
 	} else {
-		created, err := a.spawnWarmEntry(opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
+		created, err := a.spawnWarmEntry(ctx, opts, baseEnv, model, mappedEffort, overrides, mcpEnv, fingerprint, redactor)
 		if err != nil {
 			return nil, err
 		}
@@ -301,6 +301,7 @@ func (a Adapter) startWarm(
 }
 
 func (a Adapter) spawnWarmEntry(
+	ctx context.Context,
 	opts agent.RunOptions,
 	baseEnv []string,
 	model string,
@@ -348,7 +349,7 @@ func (a Adapter) spawnWarmEntry(
 		childEnv = append(childEnv, "BATON_CLI="+opts.BatonEnv.CLIPath)
 	}
 
-	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{
+	proc, err := cliproc.StartPersistent(cliproc.PersistentSpec{Context: ctx,
 		Name:            engine.DisplayName,
 		Binary:          a.binary(),
 		Args:            args,
@@ -958,6 +959,14 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 	}
 	s.mu.Unlock()
 
+	if opts.SessionID != "" && threadID != opts.SessionID {
+		var err error
+		prompt, err = cliproc.ReplacementPrompt(opts, prompt, s.redactor)
+		if err != nil {
+			turnErr = err
+			return
+		}
+	}
 	s.turn.Emitter().SessionID(threadID)
 	s.stream.setThreadID(threadID)
 	s.acceptUpdates.Store(true)

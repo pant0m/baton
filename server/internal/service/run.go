@@ -25,6 +25,7 @@ var (
 )
 
 type RunService struct {
+	OnCloseSession func(uuid.UUID, uuid.UUID, string)
 	eventSource
 	pool      *pgxpool.Pool
 	queries   *db.Queries

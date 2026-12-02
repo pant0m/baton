@@ -136,7 +136,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 	execArgs := spec.Args
 	execEnv := spec.Env
 	if spec.Container != nil {
-		envFilePath, envErr := writeContainerEnvFile(spec.Env)
+		envFilePath, envErr := writeContainerEnvFile(ctx, spec.Env)
 		if envErr != nil {
 			cancel()
 			cleanup()
@@ -171,7 +171,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		cmd.Stdin = spec.StdinFile
 	}
 	cmd.WaitDelay = 4 * time.Second
-	owner := configureProcess(cmd)
+	owner := configureLaunch(ctx, cmd)
 	err := ctx.Err()
 	if err == nil {
 		err = cmd.Start()
@@ -451,8 +451,8 @@ func rewriteContainerAPIURL(raw string) string {
 	return u.String()
 }
 
-func writeContainerEnvFile(env []string) (string, error) {
-	dir, err := os.MkdirTemp("", "baton-docker-*")
+func writeContainerEnvFile(ctx context.Context, env []string) (string, error) {
+	dir, err := os.MkdirTemp(launchInstallation(ctx).containers, "baton-docker-*")
 	if err != nil {
 		return "", err
 	}
@@ -533,13 +533,15 @@ func buildContainerInvocation(spec Spec, envFilePath string) (string, []string) 
 // the full ID before starting PID 1, in a directory private to this invocation.
 func cleanupContainerRun(docker, envFile string) {
 	dir := filepath.Dir(envFile)
-	defer os.RemoveAll(dir)
+	defer os.Remove(envFile)
 	data, err := os.ReadFile(filepath.Join(dir, "cid"))
 	id := strings.TrimSpace(string(data))
 	if err != nil || len(id) != 64 {
+		_ = os.RemoveAll(dir)
 		return
 	}
 	if _, err = hex.DecodeString(id); err != nil {
+		_ = os.RemoveAll(dir)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -549,7 +551,9 @@ func cleanupContainerRun(docker, envFile string) {
 	cmd.WaitDelay = time.Second
 	if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(strings.ToLower(string(out)), "no such container") {
 		slog.Warn("could not stop recorded CLI container", "error", err)
+		return
 	}
+	_ = os.RemoveAll(dir)
 }
 
 func containerHostEnv() []string {
