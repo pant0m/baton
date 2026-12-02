@@ -13,7 +13,7 @@ import type { Node as PMNode, Mark, Schema } from "@tiptap/pm/model";
 import type { RootContent, Definition } from "mdast";
 import { markdown, sourceBlocks } from "./blocks.ts";
 export { splitBlocks, authorColor, authorsForBlocks } from "./blocks.ts";
-export { merge, anchors, splitForMerge } from "./merge.ts";
+export { merge, compose, anchors, splitForMerge } from "./merge.ts";
 
 function rawNode(name: string, inline: boolean) {
   return ExtensionNode.create({

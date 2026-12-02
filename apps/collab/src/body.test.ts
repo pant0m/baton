@@ -43,7 +43,7 @@ test("keeps both disputed spans in writer order when repeated blocks make alignm
       "Remote\n\nother\n\ntodo\n\ntodo",
       "Local\n\nother\n\nOther edit\n\ntodo",
     ),
-  ).toBe("Remote\n\nother\n\ntodo\n\nLocal\n\nother\n\nOther edit\n\ntodo");
+  ).toBe("Remote\n\nLocal\n\nother\n\nOther edit\n\ntodo");
 });
 
 test("keeps the document BOM when a live edit deletes the first block", () => {
@@ -75,4 +75,21 @@ test("the serializer attributes a closing EOF fence to its code node", () => {
     writerRanges(doc).map((r) => bytes.subarray(r.start, r.end).toString()),
   ).toEqual(["~~~\nx\n~~~\n\n", "😀"]);
   doc.destroy();
+});
+
+test("anchors and independent edits survive two separate conflicts exactly once", () => {
+  const render = (parts: string[]) => parts.join("\n\n");
+  const base = render(["a", "anchor 1", "b", "anchor 2", "c"]);
+  const direct = render(["A", "anchor 1", "direct", "anchor 2", "C"]);
+  const draft = render(["AA", "anchor 1", "b", "anchor 2", "CC"]);
+  expect(recover(base, direct, draft)).toBe(
+    render(["A", "AA", "anchor 1", "direct", "anchor 2", "C", "CC"]),
+  );
+});
+test("retains one copy of the large common paragraph during recovery", () => {
+  const common = "# Header\n\n" + "text ".repeat(222000) + "\n\n";
+  expect(
+    recover(common + "old", common + "direct", common + "live") ===
+      common + "direct\n\nlive",
+  ).toBe(true);
 });

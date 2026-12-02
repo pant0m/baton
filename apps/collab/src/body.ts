@@ -2,9 +2,8 @@ import {
   decode,
   encodeParts,
   encodeBlock,
-  merge,
+  compose,
   schema,
-  splitForMerge,
 } from "@baton/editor";
 import {
   initProseMirrorDoc,
@@ -103,26 +102,16 @@ function patchBody(doc: Y.Doc, content: string) {
 }
 
 export function recover(base: string, direct: string, live: string) {
-  const clean = merge(base, direct, live);
-  if (clean !== null) return clean;
-  // A refused alignment must not be retried with a different matcher. Keep
-  // each writer's disputed span intact, in order, and share only outer context.
-  const bom = (base.startsWith("\uFEFF") === direct.startsWith("\uFEFF")
-    ? live
-    : direct
-  ).startsWith("\uFEFF")
-    ? "\uFEFF"
-    : "";
-  const text = (source: string) => source.replace(/^\uFEFF/, "");
-  const separate = (left: string, right: string) =>
-    !left || !right || left.endsWith("\n\n")
-      ? left + right
-      : left + (left.endsWith("\n") ? "\n" : "\n\n") + right;
-  const original = splitForMerge(text(base)),
-    left = splitForMerge(text(direct)),
-    right = splitForMerge(text(live));
-  if (!original || !left || !right)
-    return bom + separate(text(direct), text(live));
+  return compose(base, direct, live, recoverGap)!;
+}
+
+function recoverGap(original: string[], left: string[], right: string[]) {
+  // Keep existing byte-identical outer context once when a repeated chunk
+  // cannot serve as an anchor. This never certifies a successful merge.
+  const separate = (a: string, b: string) =>
+    !a || !b || a.endsWith("\n\n")
+      ? a + b
+      : a + (a.endsWith("\n") ? "\n" : "\n\n") + b;
   let prefix = 0,
     suffix = 0;
   const shortest = Math.min(original.length, left.length, right.length);
@@ -141,7 +130,6 @@ export function recover(base: string, direct: string, live: string) {
   const disputed = (parts: string[]) =>
     parts.slice(prefix, parts.length - suffix).join("");
   return (
-    bom +
     left.slice(0, prefix).join("") +
     separate(
       separate(disputed(left), disputed(right)),
