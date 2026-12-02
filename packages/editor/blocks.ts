@@ -6,30 +6,18 @@ import type { Root } from "mdast";
 
 export const markdown = unified().use(remarkParse).use(gfm).use(stringify);
 export function sourceBlocks(source: string, tree: Root): string[] {
-  // Goldmark's configured block parser treats reference definitions as
-  // paragraph lines and CR as a line ending only when followed by LF.
-  // Mask just these delimiters for boundary detection, keeping UTF-16 offsets.
-  const pieces: string[] = [];
-  let offset = 0;
-  for (const node of tree.children) {
-    if (node.type !== "definition" && node.type !== "footnoteDefinition")
-      continue;
-    const start = node.position!.start.offset!;
-    pieces.push(source.slice(offset, start), "x");
-    offset = start + 1;
-  }
-  pieces.push(source.slice(offset));
-  const delimiters = pieces.join("").replace(/\r(?!\n)/g, "x");
-  if (delimiters !== source) tree = markdown.parse(delimiters);
   if (!tree.children.length) return source ? [source] : [];
-  const starts = tree.children.map(
-    (n) =>
-      source.lastIndexOf(
-        "\n",
-        Math.max(0, (n.position?.start.offset ?? 0) - 1),
-      ) + 1,
-  );
-  starts[0] = 0;
+  const starts = [0];
+  let end = 0;
+  for (const [i, node] of tree.children.entries()) {
+    const pos = node.position!.start;
+    const start = pos.offset! - pos.column + 1;
+    // Some setext/definition parses report overlapping AST positions.
+    // Preserve their union as one raw node with a real source range.
+    if (i && start >= end && start > starts[starts.length - 1]!)
+      starts.push(start);
+    end = Math.max(end, node.position!.end.offset!);
+  }
   return starts.map((start, i) => source.slice(start, starts[i + 1]));
 }
 export function splitBlocks(source: string) {

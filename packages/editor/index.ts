@@ -68,6 +68,8 @@ const sourceAttribute = Extension.create({
       types: blockTypes,
       attributes: {
         source: { default: null, rendered: false },
+        sourceStart: { default: null, rendered: false },
+        originalContent: { default: null, rendered: false },
         leadingBom: { default: false, rendered: false },
       },
     },
@@ -102,7 +104,11 @@ export const extensions = [
     group: "inline",
     inline: true,
     atom: true,
-    addAttributes: () => ({ href: { default: "" }, label: { default: "" } }),
+    addAttributes: () => ({
+      href: { default: "" },
+      label: { default: "" },
+      linkSource: { default: null, rendered: false },
+    }),
     renderHTML: ({ node }) => [
       "span",
       { "data-mention-kind": node.attrs.href.split("/")[2] },
@@ -168,7 +174,14 @@ function fromMarkdown(
         return [
           schema.node(
             "mention",
-            { href: n.url, label: n.children[0].value },
+            {
+              href: n.url,
+              label: n.children[0].value,
+              linkSource: source.slice(
+                n.position!.start.offset,
+                n.position!.end.offset,
+              ),
+            },
             undefined,
             marks,
           ),
@@ -293,38 +306,40 @@ export function decode(source: string, target: Schema = schema): PMNode {
   for (const n of tree.children)
     if (n.type === "definition" && !definitions.has(n.identifier))
       definitions.set(n.identifier, n);
-  let offset = 0,
-    index = 0;
+  let offset = bom ? 1 : 0;
+  let index = 0;
   const nodes = blocks.map((raw, i) => {
-    const end = offset + raw.length;
-    while (
-      index < tree.children.length &&
-      tree.children[index]!.position!.end.offset! <= offset
-    )
-      index++;
+    const end = offset - (bom ? 1 : 0) + raw.length;
     const ast = tree.children[index];
-    const next = tree.children[index + 1];
-    const matches =
+    const single =
       ast &&
-      ast.position!.start.offset! >= offset &&
       ast.position!.end.offset! <= end &&
-      (!next || next.position!.start.offset! >= end);
-    // Goldmark can group several definitions, or split an extended GFM
-    // construct. Keep that source span as a single lossless display node.
-    const parsed = matches
+      (index + 1 >= tree.children.length ||
+        tree.children[index + 1]!.position!.start.offset! >= end);
+    const parsed = single
       ? fromMarkdown(target, ast, source, definitions)[0]!
       : raw.trim()
         ? target.node("rawBlock", { value: raw.trimEnd() })
         : target.node("paragraph");
-    offset = end;
+    while (
+      index < tree.children.length &&
+      tree.children[index]!.position!.start.offset! < end
+    )
+      index++;
+    const bytes = bom && !i ? "\uFEFF" + raw : raw;
     const node = parsed.type.create(
       {
         ...parsed.attrs,
-        leadingBom: bom && i === 0,
-        source: bom && i === 0 ? "\uFEFF" + raw : raw,
+        leadingBom: bom && !i,
+        source: bytes,
+        sourceStart: i ? offset : 0,
+        // Reference definitions can live outside this range. Retain their
+        // decoded meaning when the CRDT reconstructs the node in another process.
+        originalContent: JSON.stringify(parsed.toJSON()),
       },
       parsed.content,
     );
+    offset += raw.length;
     originals.set(node.attrs, node);
     return node;
   });
@@ -376,6 +391,20 @@ function astNode(n: PMNode): Ast {
       ast = { type: "text", value: n.text! };
       break;
     case "mention":
+      if (typeof n.attrs.linkSource === "string") {
+        const link = markdown.parse(n.attrs.linkSource).children[0];
+        const inline = link?.type === "paragraph" ? link.children[0] : null;
+        if (
+          inline?.type === "link" &&
+          inline.url === n.attrs.href &&
+          inline.children.length === 1 &&
+          inline.children[0]?.type === "text" &&
+          inline.children[0].value === n.attrs.label
+        ) {
+          ast = { type: "html", value: n.attrs.linkSource };
+          break;
+        }
+      }
       ast = {
         type: "link",
         url: n.attrs.href,
@@ -473,22 +502,38 @@ function astNode(n: PMNode): Ast {
   }
   return ast;
 }
+function unchanged(node: PMNode) {
+  if (typeof node.attrs.source !== "string") return false;
+  const original = originals.get(node.attrs);
+  if (original) return original.eq(node);
+  const strip = (n: PMNode) =>
+    n.type.create(
+      {
+        ...n.attrs,
+        source: null,
+        sourceStart: null,
+        leadingBom: false,
+        originalContent: null,
+      },
+      n.content,
+      n.marks,
+    );
+  if (typeof node.attrs.originalContent === "string")
+    return JSON.stringify(strip(node).toJSON()) === node.attrs.originalContent;
+  const fromSource = decode(node.attrs.source, node.type.schema).firstChild;
+  return fromSource && strip(fromSource).eq(strip(node));
+}
+function serialize(node: PMNode) {
+  return (
+    markdown
+      .stringify({ type: "root", children: [astNode(node) as RootContent] })
+      .replace(/\n$/, "") + (node.attrs.source?.match(/[\r\n]*$/)?.[0] ?? "")
+  );
+}
 export function encodeBlock(node: PMNode): string {
   const cached = serialized.get(node);
   if (cached !== undefined) return cached;
-  const source = node.attrs.source;
-  const original =
-    originals.get(node.attrs) ??
-    (source != null ? decode(source, node.type.schema).firstChild : null);
-  const result =
-    source != null && original?.eq(node)
-      ? source
-      : markdown
-          .stringify({ type: "root", children: [astNode(node) as RootContent] })
-          .replace(/\n$/, "") +
-        (typeof source === "string"
-          ? (source.match(/[\r\n]*$/)?.[0] ?? "")
-          : "");
+  const result = unchanged(node) ? node.attrs.source : serialize(node);
   serialized.set(node, result);
   return result;
 }
@@ -516,57 +561,78 @@ function separateList(raw: string, previousMarker: string): string {
   }
   return result;
 }
-export function encode(doc: PMNode): string {
-  let lastMarker = "";
-  const bom =
-    doc.attrs.bom || doc.content.content.some((n) => n.attrs.leadingBom);
-  const body = doc.content.content
-    .map((node, i) => {
-      let raw = encodeBlock(node);
-      if (node.attrs.leadingBom && raw.startsWith("\uFEFF")) raw = raw.slice(1);
-      const isList = ["orderedList", "bulletList", "taskList"].includes(
-        node.type.name,
-      );
-      const marker = (value: string) =>
-        value
+export function encodeParts(doc: PMNode): string[] {
+  const nodes = doc.content.content;
+  const bom = doc.attrs.bom || nodes.some((n) => n.attrs.leadingBom);
+  const parts = nodes.map(encodeBlock);
+  // A reversal of source order creates a new seam. Regenerate the moved
+  // node while leaving siblings shifted by insertion or deletion untouched.
+  let lastStart = -1;
+  const preserved = nodes.map((node, i) => {
+    const offset = node.attrs.sourceStart;
+    const moved = typeof offset === "number" && offset < lastStart;
+    if (typeof offset === "number" && !moved) lastStart = offset;
+    if (moved) parts[i] = serialize(node);
+    if (node.attrs.leadingBom && parts[i]!.startsWith("\uFEFF"))
+      parts[i] = parts[i]!.slice(1);
+    return !moved && encodeBlock(node) === node.attrs.source;
+  });
+  for (let i = 1; i < nodes.length; i++) {
+    const left = nodes[i - 1]!,
+      right = nodes[i]!;
+    if (
+      preserved[i - 1] &&
+      preserved[i] &&
+      left.attrs.sourceStart + left.attrs.source.length ===
+        right.attrs.sourceStart
+    )
+      continue;
+    let a = parts[i - 1]!,
+      b = parts[i]!;
+    const separated = (x: string, y: string) => {
+      const joined = x + y;
+      const spans = sourceBlocks(joined, markdown.parse(joined));
+      return spans.length === 2 && spans[0] === x;
+    };
+    if (separated(a, b)) continue;
+    if (left.type.name === "codeBlock") {
+      const fence = a.match(/^(?:[ \t]*\r?\n)* {0,3}(`{3,}|~{3,})/)?.[1];
+      if (
+        fence &&
+        !a
+          .trimStart()
+          .split(/\r?\n/)
+          .slice(1)
+          .some(
+            (line) =>
+              line
+                .trimEnd()
+                .replace(/^ {0,3}/, "")
+                .startsWith(fence) && /^[`]+$|^[~]+$/.test(line.trim()),
+          )
+      )
+        a += (a.endsWith("\n") ? "" : "\n") + fence;
+    }
+    if (!/\n[ \t]*\r?\n$/.test(a)) a += a.endsWith("\n") ? "\n" : "\n\n";
+    if (
+      !separated(a, b) &&
+      left.type.name.endsWith("List") &&
+      right.type.name.endsWith("List")
+    ) {
+      const marker = (s: string) =>
+        s
           .match(/^\s*(?:\d+([.)])|([-+*]))/)
           ?.slice(1)
           .find(Boolean) ?? "";
-      if (isList && lastMarker && marker(raw) === lastMarker)
-        raw = separateList(raw, lastMarker);
-      lastMarker = isList ? marker(raw) : "";
-      const next = doc.maybeChild(i + 1);
-      if (next && node.type.name === "codeBlock") {
-        const lines = raw.replace(/^(?:[ \t]*\r?\n)*/, "").split(/\r?\n/);
-        const fence = lines[0]?.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-        if (
-          fence &&
-          !lines.slice(1).some((line) => {
-            const close = line.match(/^ {0,3}(`+|~+)[ \t]*$/)?.[1];
-            return close?.startsWith(fence);
-          })
-        ) {
-          // EOF implicitly closes a fence only while it is the last block.
-          raw += (raw.endsWith("\n") ? "" : "\n") + fence;
-        }
-      }
-      if (!next || /\n[ \t]*\r?\n$/.test(raw)) return raw;
-      if (!raw.endsWith("\n")) return raw + "\n\n";
-      // A plain paragraph can continue a paragraph, list item or quotation.
-      // A heading changed into one needs an extra boundary in that context.
-      if (
-        next.type.name === "paragraph" &&
-        [
-          "paragraph",
-          "bulletList",
-          "orderedList",
-          "taskList",
-          "blockquote",
-        ].includes(node.type.name)
-      )
-        return raw + "\n";
-      return raw;
-    })
-    .join("");
-  return (bom ? "\uFEFF" : "") + body;
+      if (preserved[i] && !preserved[i - 1]) a = separateList(a, marker(b));
+      else b = separateList(b, marker(a));
+    }
+    parts[i - 1] = a;
+    parts[i] = b;
+  }
+  if (bom && parts.length) parts[0] = "\uFEFF" + parts[0];
+  return parts;
+}
+export function encode(doc: PMNode): string {
+  return encodeParts(doc).join("");
 }

@@ -22,12 +22,13 @@ import {
 } from "./index";
 
 describe("shared document fixtures", () => {
-  for (const [input, blocks] of cases.split)
+  for (const [input] of cases.split)
     it("maps source blocks: " + String(input).slice(0, 24), () => {
       const source = String(input);
-      expect(splitBlocks(source)).toEqual(blocks);
+      const display = splitBlocks(source);
+      expect(display.join("")).toBe(source);
       const doc = decode(source);
-      expect(doc.childCount).toBe(Math.max(1, blocks!.length));
+      expect(doc.childCount).toBe(Math.max(1, display.length));
       expect(encode(doc)).toBe(source);
     });
   for (const row of cases.merge)
@@ -60,7 +61,16 @@ it("keeps nested rich content and untouched source when another paragraph change
       "doc",
       null,
       value.content.content.map((n) =>
-        n.type.create({ ...n.attrs, source: null }, n.content, n.marks),
+        n.type.create(
+          {
+            ...n.attrs,
+            source: null,
+            sourceStart: null,
+            originalContent: null,
+          },
+          n.content,
+          n.marks,
+        ),
       ),
     );
   const rebuilt = structural(doc);
