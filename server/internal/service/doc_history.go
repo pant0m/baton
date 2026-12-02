@@ -284,7 +284,7 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 	if err := json.Unmarshal(r.Source, &source); err != nil {
 		return DocRevision{}, err
 	}
-	if source.Kind != "discussion" && source.Kind != "issue" {
+	if source.Kind != "discussion" && source.Kind != "issue" && source.Kind != "chat" {
 		return out, nil
 	}
 	key := revisionSourceKey{source.Kind, source.ID}
@@ -301,7 +301,7 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 				ctx = WithViewer(ctx, user, role)
 			}
 			_, err = LoadIssue(ctx, q, db.Workspace{ID: r.WorkspaceID}, source.ID.String())
-		case "discussion":
+		case "discussion", "chat":
 			_, err = q.GetChat(ctx, db.GetChatParams{WorkspaceID: r.WorkspaceID, ID: source.ID, OwnerUserID: user})
 		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrIssueNotFound) {

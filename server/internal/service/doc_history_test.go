@@ -373,3 +373,40 @@ func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestRevisionChatSourceUsesReaderVisibility(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	_, chat := newRunChat(t, f)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	run := service.RunPrincipal{ChatID: chat.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
+	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerRevision, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ownerSource service.DocSource
+	if err = json.Unmarshal(ownerRevision.Source, &ownerSource); err != nil || ownerSource.ID != chat.ID || ownerRevision.RunID == nil || *ownerRevision.RunID != run.RunID {
+		t.Fatalf("visible chat attribution: %s, %v", ownerRevision.Source, err)
+	}
+	reader := createWorkspaceUser(t, f.q, "history-reader@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
+	ctx = service.WithViewer(t.Context(), reader, service.RoleMember)
+	rev, err := docs.Revision(ctx, f.ws, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := docs.ListRevisions(ctx, f.ws, d.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	for _, v := range []service.DocRevision{rev, list[0]} {
+		var source map[string]any
+		if err := json.Unmarshal(v.Source, &source); err != nil || len(source) != 1 || source["kind"] != "chat" || v.RunID != nil {
+			t.Errorf("expected only generic chat-run attribution, got %s", v.Source)
+		}
+	}
+}
