@@ -20,7 +20,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"golang.org/x/sync/semaphore"
 )
 
 func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
@@ -115,31 +114,24 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "member required", 400)
 		return
 	}
-	ctx, err := h.docs.CollabViewer(r.Context(), ws, user)
-	if err != nil {
-		h.writeDocError(w, "authorize collaboration", err)
-		return
-	}
-	switch chi.URLParam(r, "action") {
-	case "hold":
-		// Node holds one shared lease per dirty batch until its checkpoint is saved.
-		lock := h.admissionLock(ws)
-		if err := lock.Acquire(r.Context(), 1); err != nil {
+	action := chi.URLParam(r, "action")
+	ctx := r.Context()
+	if action == "load" || action == "check" {
+		ctx, err = h.docs.CollabViewer(ctx, ws, user)
+		if err != nil {
+			h.writeDocError(w, "authorize collaboration", err)
 			return
 		}
-		defer lock.Release(1)
-		w.WriteHeader(http.StatusOK)
-		if http.NewResponseController(w).Flush() == nil {
-			<-r.Context().Done()
-		}
-	case "load":
+	}
+	switch action {
+	case "load", "recover":
 		s, err := h.docs.CollabSnapshot(ctx, ws, id)
 		if err != nil {
 			h.writeDocError(w, "load collaborative document", err)
 			return
 		}
 		writeJSON(w, 200, s)
-	case "check":
+	case "check", "head":
 		head, err := h.docs.CollabHead(ctx, ws, id)
 		if err != nil {
 			h.writeDocError(w, "check collaborative document", err)
@@ -154,6 +146,21 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		var in service.LiveSave
 		if !h.readCollaborationJSON(w, r, &in, 64<<20) {
 			return
+		}
+		verified := map[uuid.UUID]bool{}
+		for _, proof := range in.Proofs {
+			t, ok := h.collabClaims(proof.Token)
+			if !ok || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp || proof.AcceptedAt > h.deps.Now().UnixMilli() {
+				http.Error(w, "invalid ticket", 403)
+				return
+			}
+			verified[t.ID] = true
+		}
+		for _, writer := range in.Contributors {
+			if writer.Type != "member" || !verified[writer.ID] {
+				http.Error(w, "missing ticket", 403)
+				return
+			}
 		}
 		d, err := h.docs.SaveLive(ctx, ws, id, service.Actor{Type: service.ActorMember, ID: user}, in)
 		if err != nil {
@@ -193,13 +200,6 @@ func (h *Handler) collabControl(ctx context.Context, action string, ws, id, epoc
 	}
 	if epoch != uuid.Nil {
 		query.Set("epoch", epoch.String())
-	}
-	if viewer, ok := service.ViewerFromContext(ctx); ok && viewer.UserID != uuid.Nil {
-		query.Set("viewer", viewer.UserID.String())
-	} else if run, ok := service.RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
-		query.Set("viewer", run.TriggerUserID.String())
-	} else if member, e := service.ActorFromContext(ctx); e == nil && member.Type == service.ActorMember && member.ID != uuid.Nil {
-		query.Set("viewer", member.ID.String())
 	}
 	if actor.Type == service.ActorAgent {
 		if agent, e := h.agents.Get(ctx, ws, actor.ID); e == nil {
@@ -267,49 +267,28 @@ func (p collabAccessPublisher) Publish(event service.Event) {
 	p.Publisher.Publish(event)
 }
 
-const allAdmissions = 1 << 60
-
-func (h *Handler) admissionLock(ws uuid.UUID) *semaphore.Weighted {
-	lock, _ := h.liveAdmissions.LoadOrStore(ws, semaphore.NewWeighted(allAdmissions))
-	return lock.(*semaphore.Weighted)
+type liveTicket struct {
+	Workspace, Doc, Epoch, ID uuid.UUID
+	Type                      string
+	Exp                       int64
 }
 
-// Keep the sidecar barrier until the access-changing transaction and its
-// post-commit notification finish. A disconnected sidecar checks Go itself
-// before admitting or delivering data.
-func (h *Handler) drainLive(w http.ResponseWriter, r *http.Request, ws uuid.UUID) func() {
-	ctx := r.Context()
-	noop := func() {}
-	if !h.deps.Config.CollabEnabled() {
-		return noop
+func (h *Handler) collabClaims(token string) (t liveTicket, ok bool) {
+	payload, sig, ok := strings.Cut(token, ".")
+	if !ok {
+		return t, false
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	req, err := h.collabRequest(ctx, "drain", url.Values{"workspace": {ws.String()}})
-	if err != nil {
-		cancel()
-		return noop
+	mac := hmac.New(sha256.New, []byte(h.deps.Config.CollabSecret))
+	mac.Write([]byte(payload))
+	signature, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil || !hmac.Equal(mac.Sum(nil), signature) {
+		return t, false
 	}
-	timer := time.AfterFunc(5*time.Second, cancel)
-	client := http.Client{CheckRedirect: refuseCollabRedirect}
-	resp, err := client.Do(req)
-	timer.Stop()
-	if err == nil && resp.StatusCode == 200 && resp.Header.Get("X-Baton-Collab") == "1" {
-		return func() { cancel(); resp.Body.Close() }
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil || json.Unmarshal(raw, &t) != nil {
+		return t, false
 	}
-	cancel()
-	if resp != nil {
-		resp.Body.Close()
-	}
-	// The reverse link is still available to dirty editors. Wait for their
-	// ordinary debounced saves and exclude new batches through the ACL change.
-	lock := h.admissionLock(ws)
-	wait, stop := context.WithTimeout(r.Context(), 35*time.Second)
-	defer stop()
-	if err := lock.Acquire(wait, allAdmissions); err != nil {
-		http.Error(w, "pending live edits could not be saved", http.StatusServiceUnavailable)
-		return nil
-	}
-	return func() { lock.Release(allAdmissions) }
+	return t, t.Type == "member" && t.ID != uuid.Nil && t.Doc != uuid.Nil && t.Workspace != uuid.Nil && t.Epoch != uuid.Nil
 }
 
 type docWrite func() (service.DocDetail, error)

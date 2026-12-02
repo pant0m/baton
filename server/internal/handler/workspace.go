@@ -151,11 +151,6 @@ func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	release := h.drainLive(w, r, ws.ID)
-	if release == nil {
-		return
-	}
-	defer release()
 	if err := h.workspaces.RemoveMember(r.Context(), ws.ID, member.UserID, id); err != nil {
 		h.writeMemberChangeError(w, err)
 		return

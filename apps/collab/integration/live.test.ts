@@ -10,7 +10,7 @@ import {
   type onCloseParameters,
 } from "@hocuspocus/provider";
 import * as Y from "yjs";
-import { markdown } from "../src/body";
+import { markdown, patch } from "../src/body";
 
 const api = process.env.LIVE_API,
   workspace = process.env.LIVE_WS!,
@@ -675,6 +675,63 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     await connect(id, pat, undefined, oldName, "stale_epoch");
     const a = await connect(id);
     expect(markdown(a.document)).toBe("first\n\nsecond\n\nlast");
+  });
+  test("saving verifies every ticket against its document, epoch and acceptance time", async () => {
+    const id = await create("hello"),
+      grant = await ticket(id),
+      peer = new Y.Doc();
+    try {
+      patch(peer, "saved");
+      const claims = JSON.parse(
+        Buffer.from(grant.ticket.split(".")[0], "base64url").toString(),
+      );
+      const exp = Math.floor(Date.now() / 1000) - 1,
+        acceptedAt = exp * 1000 - 1;
+      const expired = resign(grant.ticket, { exp });
+      const save = async (token: string, at: number, writer = claims.id) =>
+        fetch(
+          process.env.BATON_COLLAB_INTERNAL_URL +
+            "/internal/docs/" +
+            id +
+            "/save",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Collab-Secret": process.env.BATON_COLLAB_SECRET!,
+              "X-Workspace-ID": workspace,
+              "X-Member-ID": claims.id,
+            },
+            body: JSON.stringify({
+              epoch: grant.epoch,
+              revision: 1,
+              content: "saved",
+              state: Buffer.from(Y.encodeStateAsUpdate(peer)).toString(
+                "base64",
+              ),
+              contributors: [{ type: "member", id: writer }],
+              proofs: [{ token, acceptedAt: at }],
+              writers: [],
+            }),
+          },
+        );
+      for (const token of [
+        resign(grant.ticket, {}, "invalid"),
+        resign(grant.ticket, { doc: crypto.randomUUID() }),
+        resign(grant.ticket, { epoch: crypto.randomUUID() }),
+        resign(grant.ticket, { workspace: crypto.randomUUID() }),
+      ]) {
+        expect((await save(token, acceptedAt)).status).toBe(403);
+      }
+      expect((await save(expired, exp * 1000)).status).toBe(403);
+      expect(
+        (await save(expired, acceptedAt, process.env.LIVE_OTHER_ID)).status,
+      ).toBe(403);
+      expect((await save(expired, acceptedAt)).status).toBe(200);
+      expect((await apiCall("GET", "/api/docs/" + id)).content).toBe("saved");
+    } finally {
+      peer.destroy();
+    }
   });
   test("bad signature, wrong document and expired ticket are refused", async () => {
     const id = await create();

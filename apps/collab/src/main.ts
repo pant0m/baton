@@ -39,7 +39,6 @@ type Slot = {
   expiry?: NodeJS.Timeout;
   clientId?: number;
   blocked?: boolean;
-  generation?: number;
 };
 const slots = new Set<Slot>();
 const lives = new Map<string, Live>();
@@ -62,37 +61,6 @@ function schedule(slot: Slot, t: Ticket) {
     () => slot.connection?.close({ code: 4401, reason: "ticket_expired" }),
     Math.max(1, remaining),
   );
-}
-// The private HTTP response remains open across the Go permission transaction.
-// Overlapping mutations hold independent leases. Closing the response releases
-// the lease even if Go exits without sending a final notification.
-const barriers = new Map<string, Set<Promise<void>>>();
-async function withAccess(slot: Slot, grant: Ticket, use: () => void) {
-  const workspace = grant.workspace;
-  for (;;) {
-    const before = barriers.get(workspace);
-    if (before?.size) {
-      await Promise.all(before);
-      continue;
-    }
-    const generation = slot.generation;
-    await checkAccess(slot);
-    if (generation !== slot.generation || barriers.has(workspace)) continue;
-    const current = slot.ticket;
-    if (
-      !current ||
-      slot.closed ||
-      slot.blocked ||
-      current.doc !== grant.doc ||
-      current.epoch !== grant.epoch ||
-      current.workspace !== grant.workspace ||
-      current.id !== grant.id
-    )
-      reject("rejected");
-    if (current.exp * 1000 <= Date.now()) reject("ticket_expired", 4401);
-    use();
-    return;
-  }
 }
 async function checkAccess(slot: Slot) {
   const ticket = slot.ticket;
@@ -124,8 +92,6 @@ async function recheckSlots(workspace?: string | null, doc?: string | null) {
       .map(async (slot) => {
         try {
           await checkAccess(slot);
-          const viewer = slot.ticket!;
-          lives.get(viewer.doc + "/" + viewer.epoch)?.useViewer(viewer.id);
         } catch (error) {
           closeDenied(slot, error);
         }
@@ -165,13 +131,12 @@ const engine = new Hocuspocus<Session>({
           await retireEpoch(key, active);
         }
       }
-      if (await retryPending(ticket.workspace, ticket.doc, ticket.id)) {
+      if (await retryPending(ticket.workspace, ticket.doc)) {
         snapshot = await (await internal(ticket, "load")).json();
         if (snapshot.epoch !== ticket.epoch) reject("stale_epoch", 4409);
       }
       const live = lives.get(documentName);
       if (live) {
-        live.useViewer(ticket.id);
         await live.checkRemote();
       }
       return { ticket, snapshot };
@@ -236,19 +201,8 @@ const engine = new Hocuspocus<Session>({
         await checkAccess(connection.context.socket);
         return;
       }
-      const release = await live.holdInput(connection.context.ticket);
-      let dirty = false;
-      try {
-        await withAccess(
-          connection.context.socket,
-          connection.context.ticket,
-          () => {
-            dirty = live.acceptUpdate(payload, connection, release);
-          },
-        );
-      } finally {
-        if (!dirty) release();
-      }
+      await checkAccess(connection.context.socket);
+      live.acceptUpdate(payload, connection);
     }
   },
   async beforeHandleAwareness({ states, removedClients, context, document }) {
@@ -360,31 +314,6 @@ const server = createServer(async (req, res) => {
       id = url.searchParams.get("id");
     if (url.pathname === "/internal/recheck") {
       await recheckSlots(workspace, url.searchParams.get("doc"));
-    } else if (url.pathname === "/internal/drain" && workspace) {
-      const active = barriers.get(workspace) ?? new Set<Promise<void>>();
-      let release!: () => void;
-      const promise = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      active.add(promise);
-      barriers.set(workspace, active);
-      for (const slot of slots) {
-        if (slot.ticket?.workspace === workspace)
-          slot.generation = (slot.generation ?? 0) + 1;
-      }
-      res.once("close", () => {
-        active.delete(promise);
-        if (!active.size) barriers.delete(workspace);
-        release();
-      });
-      await Promise.all(
-        [...lives.values()]
-          .filter((live) => live.workspace === workspace)
-          .map((live) => live.flush()),
-      );
-      res.writeHead(200);
-      res.flushHeaders();
-      return;
     } else if (
       url.pathname === "/internal/flush" ||
       /^\/internal\/apply\/[0-9a-f-]{36}$/.test(url.pathname)
@@ -395,8 +324,6 @@ const server = createServer(async (req, res) => {
       const name = id + "/" + url.searchParams.get("epoch");
       const live = lives.get(name);
       if (live && live.workspace === workspace) {
-        const viewer = url.searchParams.get("viewer");
-
         const agent = url.searchParams.get("agent");
         const doc = engine.documents.get(name);
         if (agent && doc) {
@@ -407,13 +334,10 @@ const server = createServer(async (req, res) => {
             avatar: url.searchParams.get("avatar") ?? "",
           });
         }
-        if (operation) await live.apply(viewer, () => commitWrite(operation));
-        else {
-          if (viewer) live.useViewer(viewer);
-          await live.flush(true);
-        }
+        if (operation) await live.apply(() => commitWrite(operation));
+        else await live.flush(true);
       } else if (workspace && id) {
-        await retryPending(workspace, id, url.searchParams.get("viewer"));
+        await retryPending(workspace, id);
         if (operation) await commitWrite(operation);
       }
     } else {
@@ -468,9 +392,9 @@ server.on("upgrade", (req, socket, head) => {
           }
           outbound = outbound.then(async () => {
             try {
-              await withAccess(slot, grant, () => {
-                if (ws.readyState === ws.OPEN) ws.send(data);
-              });
+              await checkAccess(slot);
+              if (!slot.closed && !slot.blocked && ws.readyState === ws.OPEN)
+                ws.send(data);
             } catch (error) {
               closeDenied(slot, error);
             } finally {

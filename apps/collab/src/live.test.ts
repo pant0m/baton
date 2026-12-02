@@ -63,10 +63,16 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       type: "member",
       id: crypto.randomUUID(),
       name: "A",
+      token: "test-ticket-a",
       avatar: "",
       exp: Date.now() / 1000 + 300,
     };
-    const other = { ...ticket, id: crypto.randomUUID(), name: "B" };
+    const other = {
+      ...ticket,
+      id: crypto.randomUUID(),
+      token: "test-ticket-b",
+      name: "B",
+    };
     const notify = vi.fn();
     const live = new Live(
       doc,
@@ -86,17 +92,11 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
       const vector = Y.encodeStateVector(doc);
       const block = peer.getXmlFragment("body").get(index) as Y.XmlElement;
       (block.get(0) as Y.XmlText).insert(0, author.name + " ");
-      live.acceptUpdate(
-        Y.encodeStateAsUpdate(peer, vector),
-        { context: { ticket: author } } as Parameters<
-          (typeof live)["acceptUpdate"]
-        >[1],
-        () => {},
-      );
+      live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
+        context: { ticket: author },
+      } as Parameters<(typeof live)["acceptUpdate"]>[1]);
       peer.destroy();
     }
-    const reader = crypto.randomUUID();
-    live.useViewer(reader);
     const [file] = readdirSync(directory);
     const checkpoint = () => readFileSync(join(directory, file!), "utf8");
     const before = checkpoint();
@@ -118,7 +118,7 @@ test("a refused save retains the entire checkpoint and both writers for retry", 
     expect(checkpoint()).toBe(before);
     await live.flush();
     expect(fetch.mock.calls[2]?.[1]?.headers).toMatchObject({
-      "X-Member-ID": reader,
+      "X-Member-ID": other.id,
     });
     expect(fetch.mock.calls[1]?.[1]?.body).toBe(fetch.mock.calls[0]?.[1]?.body);
     const save = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
@@ -151,6 +151,7 @@ test("oversize reconciliation retains the draft and skips the same rejected head
       id: crypto.randomUUID(),
       type: "member",
       name: "A",
+      token: "test-ticket-a",
       avatar: "",
       exp: Date.now() / 1000 + 300,
     };
@@ -246,7 +247,7 @@ test.each([200 * 1024, (2 << 20) - 64])(
         text.insert(0, "x");
         live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
           context: { ticket: t },
-        } as Parameters<typeof live.acceptUpdate>[1], () => {});
+        } as Parameters<typeof live.acceptUpdate>[1]);
       }
       const cold = samples[0]!;
       samples.sort((a, b) => a - b);

@@ -54,7 +54,6 @@ type Deps struct {
 }
 
 type Handler struct {
-	liveAdmissions    sync.Map // workspace UUID to pending live input lock
 	liveWrites        sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	DaemonHub         *daemonws.Hub
 	runSweeper        *service.RunSweeper

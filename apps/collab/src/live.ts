@@ -30,7 +30,7 @@ export type Snapshot = {
 };
 type Change = { actor: Actor; order: number };
 type Journal = {
-  proofs?: Record<string, { token?: string; acceptedAt: number }>;
+  proofs?: Record<string, { acceptedAt: number }>;
   limitHead?: { epoch: string; revision: number };
   base: string;
   revision: number;
@@ -108,7 +108,7 @@ function readJournal(path: string): Journal {
       log.ticket = ticket;
       log.contributors = log.contributors.filter((c) => c.id !== actor.id);
       log.contributors.push(actor);
-      (log.proofs ??= {})[actor.id] = { token: ticket.token, acceptedAt };
+      if (ticket.token) (log.proofs ??= {})[ticket.token] = { acceptedAt };
       Y.applyUpdate(doc, Buffer.from(update, "base64"), {
         actor,
         order: ++order,
@@ -139,18 +139,14 @@ function journalFiles(prefix = "") {
 type Pending = { ticket: Ticket; attempt?: Promise<void> };
 const pending = new Map<string, Pending>();
 
-export async function retryPending(
-  workspace: string,
-  id: string,
-  viewer: string | null,
-) {
+export async function retryPending(workspace: string, id: string) {
   const key = workspace + "/" + id;
   const entry = pending.get(key);
   if (!entry) return false;
   if (!entry.attempt) {
     entry.attempt = (async () => {
-      const t = { ...entry.ticket, id: viewer ?? entry.ticket.id };
-      const snapshot: Snapshot = await (await internal(t, "load")).json();
+      const t = entry.ticket;
+      const snapshot: Snapshot = await (await internal(t, "recover")).json();
       const doc = new Y.Doc();
       try {
         await new Live(doc, { ...t, epoch: snapshot.epoch }, snapshot).flush();
@@ -181,7 +177,7 @@ export async function restorePending() {
   for (const entry of pending.values()) {
     const t = entry.ticket;
     try {
-      await retryPending(t.workspace, t.doc, t.id);
+      await retryPending(t.workspace, t.doc);
     } catch {
       console.error("Pending document checkpoint retained for retry", t.doc);
     }
@@ -229,11 +225,7 @@ export class Live {
   get id() {
     return this.ticket.doc;
   }
-  useViewer(id: string) {
-    this.viewer = id;
-  }
   private proofs: NonNullable<Journal["proofs"]> = {};
-  private viewer: string;
   private readonly fragment;
   private readonly path;
   private obsoletePaths: string[] = [];
@@ -242,8 +234,6 @@ export class Live {
   async retire() {
     this.retired = true;
     await this.sequence;
-    for (const release of this.savedAdmissions) release();
-    this.savedAdmissions.clear();
     if (existsSync(this.path))
       pending.set(this.workspace + "/" + this.id, { ticket: this.ticket });
   }
@@ -263,7 +253,6 @@ export class Live {
     snapshot: Snapshot,
     private readonly notify?: (reason: string, code: number) => void,
   ) {
-    this.viewer = ticket.id;
     this.fragment = doc.getXmlFragment("body");
     this.path = join(
       directory,
@@ -384,44 +373,7 @@ export class Live {
       recordWriters(this.fragment, events, this.writers, change);
     });
   }
-  // A batch keeps its permission to finish before a workspace access change,
-  // even if Go cannot reach the sidecar to request an immediate flush.
-  private admission?: {
-    ready: Promise<Response>;
-    controller: AbortController;
-    users: number;
-  };
-  private savedAdmissions = new Set<() => void>();
-  async holdInput(ticket: Ticket) {
-    if (!this.admission) {
-      const controller = new AbortController();
-      this.admission = {
-        controller,
-        ready: internal(ticket, "hold", undefined, controller.signal),
-        users: 0,
-      };
-    }
-    const lease = this.admission;
-    lease.users++;
-    const release = () => {
-      if (--lease.users === 0) {
-        if (this.admission === lease) this.admission = undefined;
-        lease.controller.abort();
-      }
-    };
-    try {
-      await lease.ready;
-      return release;
-    } catch (error) {
-      release();
-      throw error;
-    }
-  }
-  acceptUpdate(
-    update: Uint8Array,
-    connection: Connection,
-    release: () => void,
-  ) {
+  acceptUpdate(update: Uint8Array, connection: Connection) {
     const version = this.version;
     const candidate = new Y.Doc();
     try {
@@ -448,13 +400,13 @@ export class Live {
         const actor = { id: ticket.id, type: ticket.type };
         this.contributors.set(actor.id, { actor, order: ++this.version });
       }
-      this.savedAdmissions.add(release);
       return true;
     } finally {
       candidate.destroy();
     }
   }
   private journalInput(update: Uint8Array, ticket: Ticket) {
+    if (!ticket.token) reject("rejected");
     const acceptedAt = Date.now();
     if (acceptedAt >= ticket.exp * 1000) reject("ticket_expired", 4401);
     const entry =
@@ -489,7 +441,7 @@ export class Live {
         throw error;
       reject("rejected");
     }
-    this.proofs[ticket.id] = { token: ticket.token, acceptedAt };
+    this.proofs[ticket.token] = { acceptedAt };
   }
   private checkSize(candidate: Y.Doc, base: string, ticket: Ticket) {
     const stateBytes = Y.encodeStateAsUpdate(candidate).length;
@@ -499,6 +451,8 @@ export class Live {
       4 * Math.ceil(stateBytes / 3) +
       Buffer.byteLength(JSON.stringify(base)) +
       Buffer.byteLength(JSON.stringify(ticket)) +
+      Buffer.byteLength(JSON.stringify(this.proofs)) +
+      (ticket.token?.length ?? 0) +
       128 *
         (candidate.getXmlFragment("body").length + this.contributors.size + 1) +
       512;
@@ -520,7 +474,7 @@ export class Live {
       }
     });
     return {
-      proofs: this.proofs,
+      proofs: { ...this.proofs },
       limitHead: this.limitHead,
       base: this.base,
       revision: this.revision,
@@ -535,7 +489,7 @@ export class Live {
     this.writeCheckpoint(JSON.stringify(this.image()));
   }
   private writeCheckpoint(serialized: string, path = this.path) {
-    if (Buffer.byteLength(serialized) > maxCheckpointBytes)
+    if (Buffer.byteLength(serialized) + 1 > maxCheckpointBytes)
       reject("document_limit", 4429);
     writeFileSync(path + ".new", serialized + "\n", {
       flush: true,
@@ -546,7 +500,7 @@ export class Live {
   }
   private async reconcile() {
     const head: { epoch: string; revision: number } = await (
-      await internal({ ...this.ticket, id: this.viewer }, "check")
+      await internal(this.ticket, "head")
     ).json();
     if (head.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
     if (this.limitHead?.revision === head.revision)
@@ -554,7 +508,7 @@ export class Live {
     this.limitHead = undefined;
     if (head.revision === this.revision) return;
     const snapshot: Snapshot = await (
-      await internal({ ...this.ticket, id: this.viewer }, "load")
+      await internal(this.ticket, "recover")
     ).json();
     if (snapshot.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
     if (snapshot.revision === this.revision) return;
@@ -574,8 +528,6 @@ export class Live {
       if (error instanceof Error && error.message === "document_limit") {
         this.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
         this.checkpoint();
-        for (const release of this.savedAdmissions) release();
-        this.savedAdmissions.clear();
         this.notify?.("document_limit", 4429);
       }
       throw error;
@@ -592,8 +544,6 @@ export class Live {
     if (refresh) await this.reconcile();
     if (this.limitHead) reject("document_limit", 4429);
     while (this.contributors.size || this.needsSnapshot) {
-      const admissions = [...this.savedAdmissions];
-      this.admission = undefined;
       const content = markdown(this.doc);
       const changed = this.version;
       const contributors = new Map(this.contributors),
@@ -608,18 +558,18 @@ export class Live {
         }))
         .filter((range) => range.start < range.end);
 
-      const response = await internal(
-        { ...this.ticket, id: this.viewer },
-        "save",
-        {
-          epoch: this.ticket.epoch,
-          revision: this.revision,
-          content,
-          state: image.state,
-          contributors: image.contributors,
-          writers: storedWriters,
-        },
-      );
+      const response = await internal(this.ticket, "save", {
+        epoch: this.ticket.epoch,
+        revision: this.revision,
+        content,
+        state: image.state,
+        contributors: image.contributors,
+        writers: storedWriters,
+        proofs: Object.entries(image.proofs ?? {}).map(([token, proof]) => ({
+          token,
+          ...proof,
+        })),
+      });
       if (response.status === 409) {
         const result = await response.json();
         if (result.error?.code === "stale_epoch") reject("stale_epoch", 4409);
@@ -627,17 +577,14 @@ export class Live {
         continue;
       }
       this.revision = (await response.json()).revision;
-      for (const release of admissions) {
-        this.savedAdmissions.delete(release);
-        release();
-      }
+      for (const [key, proof] of Object.entries(image.proofs ?? {}))
+        if (this.proofs[key] === proof) delete this.proofs[key];
       this.base = content;
       this.needsSnapshot = false;
       this.retrySave = false;
       for (const [key, v] of contributors)
         if (this.contributors.get(key) === v) {
           this.contributors.delete(key);
-          delete this.proofs[key];
         }
       for (const [key, v] of writers)
         if (this.writers.get(key) === v) this.writers.delete(key);
@@ -659,9 +606,8 @@ export class Live {
   flush(refresh = false) {
     return this.enqueue(() => this.persist(refresh));
   }
-  apply(viewer: string | null, commit: () => Promise<boolean>) {
+  apply(commit: () => Promise<boolean>) {
     return this.enqueue(async () => {
-      if (viewer) this.useViewer(viewer);
       await this.persist(true);
       if (await commit()) await this.persist(true);
     });
