@@ -804,6 +804,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 		if !completedTurn {
 			s.turn.Cancel()
 		}
+		ctxErr := ctx.Err()
 		s.entry.proc.SetTurnHandlers(nil, nil)
 
 		s.mu.Lock()
@@ -829,7 +830,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			stderr = s.entry.proc.Stderr(s.redactor)
 		}
 
-		if turnErr != nil && ctx.Err() == nil && !cancelled && !turnAborted {
+		if turnErr != nil && ctxErr == nil && !cancelled && !turnAborted {
 			s.stream.setFailure(turnErr.Error())
 		}
 		if turnAborted {
@@ -839,7 +840,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 		verdict := s.stream.Verdict(s.turn.Emitter(), waitErr, stderr)
 		cleanSuccess := completedTurn &&
 			!turnAborted &&
-			ctx.Err() == nil &&
+			ctxErr == nil &&
 			!cancelled &&
 			!tainted &&
 			!verdict.Cancelled &&
@@ -864,7 +865,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			_ = s.entry.Close()
 		}
 
-		s.turn.Complete(engine.DisplayName, s.stream, waitErr, ctx.Err(), cancelled || turnAborted, stderr)
+		s.turn.Complete(engine.DisplayName, s.stream, waitErr, ctxErr, cancelled || turnAborted, stderr)
 	}()
 
 	s.entry.mu.Lock()

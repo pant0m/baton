@@ -1,0 +1,42 @@
+package cliproc
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDetachedChildWithEmptyEnvAndLiveParent(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node required")
+	}
+	dir := t.TempDir()
+	running := filepath.Join(dir, "running")
+	if err := os.WriteFile(running, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(running) })
+	js := `require('node:child_process').spawn('/bin/sh',['-c',"trap 'echo yes > terminated; exit' TERM; touch ready; while test -f running; do sleep 0.02; done"],{env:{},detached:true,stdio:'ignore'}).unref();
+setInterval(()=>{},1000);`
+	p, err := StartPersistent(PersistentSpec{Binary: "node", Args: []string{"-e", js}, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child failed to start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.SetTurnHandlers(nil, nil)
+	if _, err := os.Stat(filepath.Join(dir, "terminated")); err != nil {
+		t.Fatal("live CLI's detached shell survived turn completion")
+	}
+}

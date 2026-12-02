@@ -832,11 +832,11 @@ func (s *acpSession) runLifecycle(
 		s.markReady()
 		s.markSettled()
 
+		ctxErr := ctx.Err()
 		s.proc.SetTurnHandlers(nil, nil)
 		_ = s.proc.Close()
 
 		waitErr := s.proc.WaitErr()
-		ctxErr := ctx.Err()
 		stderr := s.proc.Stderr(s.redactor)
 		if lifecycleErr != nil && ctxErr == nil && !cancelled && !s.parser.isCancelled() {
 			s.parser.setFailure(lifecycleErr.Error())

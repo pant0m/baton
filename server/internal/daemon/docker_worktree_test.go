@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
     --rm|-i|--init)
       shift
       ;;
-    --security-opt|--cap-drop|--network|--env-file|-w|-v)
+    --security-opt|--cap-drop|--network|--env-file|--cidfile|-w|-v)
       flag="$1"
       val="$2"
       if [ "$flag" = "--env-file" ]; then envfile="$val"; fi

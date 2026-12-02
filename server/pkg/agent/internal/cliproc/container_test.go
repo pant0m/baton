@@ -1,6 +1,7 @@
 package cliproc_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -155,5 +156,50 @@ printf 'api=%s\n' "$BATON_API_URL"
 	}
 	if _, statErr := os.Stat(string(envFilePathBytes)); !os.IsNotExist(statErr) {
 		t.Fatalf("expected temp env file %q to be removed after run cleanup, statErr = %v", string(envFilePathBytes), statErr)
+	}
+}
+
+func TestCancelledContainerStopsItsExactID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	dir := t.TempDir()
+	const id = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	fake := filepath.Join(dir, "docker")
+	body := `#!/bin/sh
+if [ "$1" = stop ]; then printf '%s' "$*" > "` + dir + `/stopped"; exit 0; fi
+while [ "$#" -gt 1 ]; do
+ if [ "$1" = --cidfile ]; then printf '%s' "` + id + `" > "$2"; break; fi
+ shift
+done
+touch "` + dir + `/started"
+exec sleep 60
+`
+	if err := os.WriteFile(fake, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s, err := cliproc.Start(ctx, cliproc.Spec{Binary: "fixture", Redactor: agent.NewRedactor(), Parser: &lineCaptureParser{}, Container: &cliproc.ContainerSpec{DockerBinary: fake}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			cliproc.Drain(s)
+			t.Fatal("mock docker did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	cliproc.Drain(s)
+	stopped, err := os.ReadFile(filepath.Join(dir, "stopped"))
+	if err != nil || string(stopped) != "stop --time 3 "+id {
+		t.Fatalf("missing container stop: %s %v", stopped, err)
 	}
 }

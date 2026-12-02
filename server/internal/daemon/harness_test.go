@@ -473,7 +473,7 @@ workdir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --rm|-i|--init) shift ;;
-    --security-opt|--cap-drop|--network|--env-file|-w|-v)
+    --security-opt|--cap-drop|--network|--env-file|--cidfile|-w|-v)
       if [ "$1" = "--env-file" ]; then envfile="$2"; fi
       if [ "$1" = "-w" ]; then workdir="$2"; fi
       shift 2

@@ -3,7 +3,6 @@ package cliproc
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -30,6 +29,7 @@ type PersistentSpec struct {
 // PersistentProcess manages a child CLI process group whose stdin stays open
 // across turns. Only cliproc spawns OS processes and signals process groups.
 type PersistentProcess struct {
+	owner   *processOwner
 	name    string
 	pid     int
 	stdin   *StdinPipe
@@ -100,7 +100,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 		}
 		prevCleanup := cleanup
 		p.cleanup = func() {
-			_ = os.Remove(envFilePath)
+			cleanupContainerRun(execBin, envFilePath, procCtx.Err() != nil)
 			prevCleanup()
 		}
 		execBin, execArgs = buildContainerInvocation(Spec{
@@ -129,7 +129,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	cmd.Stdout = stdout
 	cmd.Stderr = p.stderr
 	cmd.WaitDelay = 4 * time.Second
-	configureProcess(cmd)
+	p.owner = configureProcess(cmd)
 
 	err = cmd.Start()
 	_ = stdin.Reader().Close()
@@ -141,19 +141,13 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	}
 	p.pid = cmd.Process.Pid
 
-	terminated := make(chan struct{})
-	go func() {
-		defer close(terminated)
-		watchProcess(procCtx, cmd, p.exited)
-	}()
 	go func() {
 		defer close(p.done)
 		defer procCancel()
 
-		p.waitErr = cmd.Wait()
+		p.waitErr, _ = p.owner.wait(procCtx)
 		stdout.flush()
 		close(p.exited)
-		<-terminated
 	}()
 
 	return p, nil
@@ -189,12 +183,15 @@ func (p *PersistentProcess) Alive() bool {
 
 // SetTurnHandlers attaches or detaches (when nil) the active turn's stdout line
 // handler and broken-stdin callback. Once SetTurnHandlers(nil, nil) returns, no
-// line callback is executing.
+// line callback is executing and any owned background commands from that turn have exited.
 func (p *PersistentProcess) SetTurnHandlers(onLine func([]byte), onBroken func()) {
 	p.handlerMu.Lock()
 	p.onLine = onLine
 	p.onBroken = onBroken
 	p.handlerMu.Unlock()
+	if onLine == nil && onBroken == nil {
+		p.owner.endTurn()
+	}
 }
 
 // ResetStderr clears accumulated stderr diagnostics at the start of a new turn.

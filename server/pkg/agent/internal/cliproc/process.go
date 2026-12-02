@@ -3,11 +3,13 @@ package cliproc
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -144,7 +146,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		}
 		prevCleanup := cleanup
 		cleanup = func() {
-			_ = os.Remove(envFilePath)
+			cleanupContainerRun(execBin, envFilePath, ctx.Err() != nil)
 			prevCleanup()
 		}
 		execBin, execArgs = buildContainerInvocation(spec, envFilePath)
@@ -168,7 +170,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		cmd.Stdin = spec.StdinFile
 	}
 	cmd.WaitDelay = 4 * time.Second
-	configureProcess(cmd)
+	owner := configureProcess(cmd)
 	err := ctx.Err()
 	if err == nil {
 		err = cmd.Start()
@@ -182,25 +184,16 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		return nil, errors.New(spec.Redactor.RedactString(err.Error()))
 	}
 
-	exited := make(chan struct{})
-	terminated := make(chan struct{})
-	go func() {
-		defer close(terminated)
-		watchProcess(ctx, cmd, exited)
-	}()
 	go func() {
 		defer close(s.done)
 		defer close(s.ids)
 		defer close(s.usage)
 		defer close(s.events)
-		defer cleanup()
 		defer cancel()
+		defer cleanup()
 
-		waitErr := cmd.Wait()
-		ctxErr := ctx.Err()
+		waitErr, ctxErr := owner.wait(ctx)
 		cancelled := spec.IsCancelled != nil && spec.IsCancelled()
-		close(exited)
-		<-terminated
 
 		stdout.flush()
 		if finisher, ok := spec.Parser.(Finisher); ok {
@@ -458,11 +451,11 @@ func rewriteContainerAPIURL(raw string) string {
 }
 
 func writeContainerEnvFile(env []string) (string, error) {
-	file, err := os.CreateTemp("", "baton-docker-env-*")
+	dir, err := os.MkdirTemp("", "baton-docker-*")
 	if err != nil {
 		return "", err
 	}
-	path := file.Name()
+	path := filepath.Join(dir, "env")
 	var buf strings.Builder
 	for _, entry := range env {
 		key, val, ok := strings.Cut(entry, "=")
@@ -478,9 +471,8 @@ func writeContainerEnvFile(env []string) (string, error) {
 		buf.WriteString(val)
 		buf.WriteByte('\n')
 	}
-	_, writeErr := file.WriteString(buf.String())
-	if err := errors.Join(writeErr, file.Chmod(0600), file.Close()); err != nil {
-		_ = os.Remove(path)
+	if err := os.WriteFile(path, []byte(buf.String()), 0600); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	return path, nil
@@ -514,7 +506,7 @@ func buildContainerInvocation(spec Spec, envFilePath string) (string, []string) 
 	if network := strings.TrimSpace(c.Network); network != "" {
 		args = append(args, "--network", network)
 	}
-	args = append(args, "--env-file", envFilePath)
+	args = append(args, "--env-file", envFilePath, "--cidfile", filepath.Join(filepath.Dir(envFilePath), "cid"))
 	if containerWorkDir != "" {
 		args = append(args, "-w", containerWorkDir)
 	}
@@ -534,6 +526,29 @@ func buildContainerInvocation(spec Spec, envFilePath string) (string, []string) 
 	args = append(args, image, spec.Binary)
 	args = append(args, spec.Args...)
 	return dockerBin, args
+}
+
+// Killing an attached Docker client does not stop its container. Docker writes
+// the full ID before starting PID 1, in a directory private to this invocation.
+func cleanupContainerRun(docker, envFile string, interrupted bool) {
+	dir := filepath.Dir(envFile)
+	defer os.RemoveAll(dir)
+	if !interrupted {
+		return
+	} // docker run --rm already waited for container exit.
+	data, err := os.ReadFile(filepath.Join(dir, "cid"))
+	id := strings.TrimSpace(string(data))
+	if err != nil || len(id) != 64 {
+		return
+	}
+	if _, err = hex.DecodeString(id); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, docker, "stop", "--time", "3", id)
+	cmd.Env = containerHostEnv()
+	_ = cmd.Run() // --rm may already have removed this ID.
 }
 
 func containerHostEnv() []string {

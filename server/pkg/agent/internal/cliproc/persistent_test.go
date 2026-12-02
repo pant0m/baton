@@ -105,27 +105,25 @@ wait
 }
 
 func TestVerificationReleasesBackgroundServerPort(t *testing.T) {
-	testBackgroundServerPort(t, false)
+	backgroundServerPort(t, false, false)
 }
 
 func TestAgentExitReleasesBackgroundServerPort(t *testing.T) {
-	testBackgroundServerPort(t, true)
+	backgroundServerPort(t, true, false)
 }
 
-func testBackgroundServerPort(t *testing.T, cli bool) {
+func TestDetachedBackgroundServerPort(t *testing.T) {
+	for _, cli := range []bool{false, true} {
+		t.Run(strconv.FormatBool(cli), func(t *testing.T) { backgroundServerPort(t, cli, true) })
+	}
+}
+
+func backgroundServerPort(t *testing.T, cli, detached bool) {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node is required for the background server fixture")
 	}
-	dir := t.TempDir()
-	script := `const fs = require('node:fs');
-require('node:net').createServer().listen(0, '127.0.0.1', function() {
-  fs.writeFileSync('port', String(this.address().port));
-});`
-	if err := os.WriteFile(filepath.Join(dir, "server.js"), []byte(script), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := "node server.js </dev/null >/dev/null 2>&1 & echo $! > child; while [ ! -s port ]; do sleep 0.01; done"
+	dir, cmd := backgroundFixture(t, detached)
 	if cli {
 		session, _ := start(t, Spec{Binary: "/bin/sh", Args: []string{"-c", cmd}, Dir: dir, Timeout: 5 * time.Second})
 		result, err := Drain(session)
@@ -138,22 +136,111 @@ require('node:net').createServer().listen(0, '127.0.0.1', function() {
 			t.Fatalf("command: %+v %v", result, err)
 		}
 	}
-	pidText, err := os.ReadFile(filepath.Join(dir, "child"))
-	if err != nil {
+	assertPortReleased(t, dir)
+}
+
+func backgroundFixture(t *testing.T, detached bool) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := `const fs = require('node:fs');
+const server = require('node:net').createServer(s => s.end()).listen(0, '127.0.0.1', function() {
+  fs.writeFileSync('port.tmp', String(this.address().port));
+  fs.renameSync('port.tmp','port');
+});
+process.on('SIGTERM', () => {
+  fs.writeFileSync('terminated','yes');
+  server.close();
+});
+setInterval(() => { if(fs.existsSync('stop') || !fs.existsSync('server.js')) process.exit(0); }, 20).unref();
+setTimeout(() => process.exit(1), 30000).unref();`
+	if err := os.WriteFile(filepath.Join(dir, "server.js"), []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(pidText)))
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "stop"), nil, 0600) })
+	cmd := "node server.js </dev/null >/dev/null 2>&1 &"
+	if detached {
+		cmd = `node -e "require('node:child_process').spawn(process.execPath,['server.js'],{detached:true,stdio:'ignore'}).unref()";`
 	}
+	return dir, cmd + " while [ ! -s port ]; do sleep 0.01; done"
+}
+
+func portAddress(t *testing.T, dir string) string {
+	t.Helper()
 	port, err := os.ReadFile(filepath.Join(dir, "port"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:"+string(port))
+	return "127.0.0.1:" + string(port)
+}
+
+func assertPortReleased(t *testing.T, dir string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", portAddress(t, dir))
 	if err != nil {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
 		t.Fatalf("background server still owns port: %v", err)
 	}
 	listener.Close()
+	if _, err := os.Stat(filepath.Join(dir, "terminated")); err != nil {
+		t.Fatal("background server did not receive TERM")
+	}
+}
+
+func TestConcurrentPersistentTurnsOwnDetachedServers(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node required")
+	}
+	launch := func() (*PersistentProcess, string) {
+		dir, cmd := backgroundFixture(t, true)
+		p, err := StartPersistent(PersistentSpec{Binary: "/bin/sh", Args: []string{"-c", `while read line; do ` + cmd + `; echo ready; done`}, Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = p.Close() })
+		ready := make(chan struct{}, 1)
+		p.SetTurnHandlers(func([]byte) { ready <- struct{}{} }, nil)
+		if _, err := p.Stdin().WriteJSON(t.Context(), "start"); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("mock CLI timed out")
+		}
+		return p, dir
+	}
+	first, a := launch()
+	second, b := launch()
+	first.SetTurnHandlers(nil, nil)
+	assertPortReleased(t, a)
+	if !first.Alive() {
+		t.Fatal("warm CLI was terminated")
+	}
+	conn, err := net.DialTimeout("tcp4", portAddress(t, b), time.Second)
+	if err != nil {
+		t.Fatalf("other run lost its server: %v", err)
+	}
+	conn.Close()
+	second.Close()
+	assertPortReleased(t, b)
+}
+
+func TestCompletedAgentKeepsVerdictDuringDetachedCleanup(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node required")
+	}
+	dir, cmd := backgroundFixture(t, true)
+	f, err := os.OpenFile(filepath.Join(dir, "server.js"), os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("\nprocess.removeAllListeners('SIGTERM'); process.on('SIGTERM', () => fs.writeFileSync('terminated','yes'));\n")
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatalf("configure TERM handler: %v %v", err, closeErr)
+	}
+	session, _ := start(t, Spec{Binary: "/bin/sh", Args: []string{"-c", cmd}, Dir: dir, Timeout: 2 * time.Second})
+	result, err := Drain(session)
+	if err != nil || result.Outcome != "completed" {
+		t.Fatalf("successful CLI changed verdict during cleanup: %+v, %v", result, err)
+	}
+	assertPortReleased(t, dir)
 }
