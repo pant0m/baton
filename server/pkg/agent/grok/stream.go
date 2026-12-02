@@ -64,7 +64,7 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 	switch header.Type {
 	case "available_commands", "usage":
 		return
-	case "text", "thinking", "tool_call", "tool_call_update", "end":
+	case "text", "thinking", "thought", "tool_call", "tool_call_update", "end":
 	default:
 		e.Event(protocol.EventKindOther, json.RawMessage(line))
 		return
@@ -74,7 +74,8 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		return
 	}
 	switch header.Type {
-	case "text", "thinking":
+	// Grok streams its reasoning as "thought"; "thinking" is kept for other releases.
+	case "text", "thinking", "thought":
 		p.delta.WritePart(strings.ReplaceAll(r.Data, "\x00", ""), func(text string) {
 			p.emitDelta(e, header.Type, text)
 		})

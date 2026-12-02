@@ -77,6 +77,13 @@ describe("normalizeRunEvent", () => {
     expect(shape(event)).toEqual(expected);
   });
 
+  test("a raw Grok thought recorded as an unclassified event reads as a thinking delta", () => {
+    expect(shape(ev(1, "other", { type: "thought", data: "read the task first" })))
+      .toEqual({ kind: "delta", channel: "thinking", delta: "read the task first" });
+    expect(shape(ev(2, "other", { type: "thought" }))).toEqual({ kind: "other" });
+    expect(shape(ev(3, "other", { type: "future_postamble", data: "kept raw" }))).toEqual({ kind: "other" });
+  });
+
   test("statuses expose phase, retry, abort, subtype, and error flags", () => {
     expect(shape(ev(1, "status", { phase: "turn_end", willRetry: true }))).toEqual({
       kind: "status", phase: "turn_end", subtype: undefined, willRetry: true, aborted: false, isError: false,

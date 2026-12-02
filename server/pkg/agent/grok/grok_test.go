@@ -2,6 +2,7 @@ package grok
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -321,5 +322,42 @@ JSONL
 	wantCatalog := "<available_skills>\n<skill name=\"a-skill\" path=\"/skills/a\">First skill</skill>\n<skill name=\"z-skill\" path=\"/skills/z\">Last skill</skill>\n</available_skills>"
 	if !strings.Contains(string(promptBytes), wantCatalog) {
 		t.Fatalf("Grok prompt missing sorted XML skill catalog:\n%s", string(promptBytes))
+	}
+}
+
+func TestThoughtEventsAreReportedAsThinking(t *testing.T) {
+	a := fake(t, `cat <<'JSONL'
+{"type":"thought","data":"read the "}
+{"type":"thought","data":"task first"}
+{"type":"text","data":"done"}
+{"type":"end","sessionId":"session","usage":{"input_tokens":1}}
+JSONL
+`)
+	run, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Prompt: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, events, _ := collect(t, run)
+	if result.Outcome != "completed" || result.FinalText != "done" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	var thinking strings.Builder
+	for _, event := range events {
+		if event.Kind == protocol.EventKindOther {
+			t.Fatalf("thought was left unclassified: %s", event.Payload)
+		}
+		if event.Kind != protocol.EventKindThinking {
+			continue
+		}
+		var delta struct {
+			Delta string `json:"delta"`
+		}
+		if err := json.Unmarshal(event.Payload, &delta); err != nil {
+			t.Fatal(err)
+		}
+		thinking.WriteString(delta.Delta)
+	}
+	if thinking.String() != "read the task first" {
+		t.Fatalf("thinking text = %q", thinking.String())
 	}
 }

@@ -175,6 +175,11 @@ export function normalizeRunEvent(event: RunEvent): NormalizedRunEvent {
     };
   }
   if (event.kind === "error") return { kind: "error", event, message: errorMessage(event.payload) };
+  // Execution sides that do not map Grok's reasoning chunks record them raw; they are still thinking.
+  if (event.kind === "other" && payload?.type === "thought") {
+    const chunk = text(payload.data);
+    if (chunk !== undefined) return { kind: "delta", event, channel: "thinking", delta: chunk };
+  }
   return { kind: "other", event };
 }
 
