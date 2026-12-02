@@ -8,6 +8,7 @@ import (
 	db "baton/server/pkg/db/generated"
 	"github.com/google/uuid"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,5 +56,46 @@ func TestV120DocumentHistoryUpgrade(t *testing.T) {
 	restored, err := docs.Rollback(ctx, ws, id, service.Actor{Type: "member", ID: owner}, service.RollbackDocInput{ExpectedRevision: 3, TargetRevision: 2})
 	if err != nil || restored.Content != "2" {
 		t.Fatalf("restore revision 2: %v", err)
+	}
+}
+
+func TestDiscussionCarrierDowngrade(t *testing.T) {
+	ctx := t.Context()
+	pool := testutil.NewEmptyDB(t)
+	through := migrationsThrough(t, 59)
+	if _, err := migrations.Up(ctx, pool, through); err != nil {
+		t.Fatal(err)
+	}
+	ws, carrier, ordinary, owner, agent := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	_, err := pool.Exec(ctx, `INSERT INTO chats(id,workspace_id,owner_user_id,agent_id,title,doc_id,created_at,updated_at)
+ VALUES($1,$3,$4,$5,'carrier',gen_random_uuid(),now(),now()),($2,$3,$4,$5,'ordinary',NULL,now(),now())`, carrier, ordinary, ws, owner, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = migrations.Down(ctx, pool, through, 1); err != nil {
+		t.Fatal(err)
+	}
+	var keptCarrier, keptOrdinary bool
+	if err = pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM chats WHERE id=$1),EXISTS(SELECT FROM chats WHERE id=$2)", carrier, ordinary).Scan(&keptCarrier, &keptOrdinary); err != nil {
+		t.Fatal(err)
+	}
+	if keptCarrier || !keptOrdinary {
+		t.Fatalf("downgrade retained carrier=%v ordinary=%v", keptCarrier, keptOrdinary)
+	}
+}
+
+func TestDocUpgradeLockBounds(t *testing.T) {
+	for _, file := range []string{"058_doc_history.up.sql", "059_doc_discussions.up.sql", "060_doc_reply_notices.up.sql", "061_doc_revision_pins.up.sql", "062_doc_attachment_references.up.sql", "063_doc_collab.up.sql"} {
+		data, err := schema.FS.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql := strings.ToLower(string(data))
+		if strings.Contains(sql, "alter table chats") && strings.Contains(sql, "update doc_comments") {
+			t.Error("chat schema lock spans backfill")
+		}
+		if !strings.Contains(sql, "set local statement_timeout") {
+			t.Errorf("%s migration has no time bound", file)
+		}
 	}
 }
