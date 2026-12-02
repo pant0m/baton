@@ -1,0 +1,66 @@
+{
+  "split": [
+    [
+      "# Head\nparagraph\n\n- item\n  - child\n\n| H |\n|---|\n| x |",
+      [
+        "# Head\n",
+        "paragraph\n\n",
+        "- item\n  - child\n\n",
+        "| H |\n|---|\n| x |"
+      ]
+    ],
+    [
+      "\n```go\n\n# text\n```\r\n\r\nnext",
+      [
+        "\n```go\n\n# text\n```\r\n\r\n",
+        "next"
+      ]
+    ],
+    [
+      "first\n---\nsecond\n",
+      [
+        "first\n---\n",
+        "second\n"
+      ]
+    ],
+    [
+      "one\n\none",
+      [
+        "one\n\n",
+        "one"
+      ]
+    ]
+  ],
+  "merge": [
+    [
+      "a\n\nb",
+      "A\n\nb",
+      "a\n\nB",
+      "A\n\nB"
+    ],
+    [
+      "a\n\nb",
+      "A\n\nb",
+      "X\n\nb",
+      null
+    ],
+    [
+      "a\n\nb\n\nc",
+      "a\n\nc",
+      "a\n\nb\n\nC",
+      "a\n\nC"
+    ],
+    [
+      "a\n\nb",
+      "A\n\nb",
+      "z\n\na\n\nb",
+      "z\n\nA\n\nb"
+    ],
+    [
+      "a",
+      "x\n\na",
+      "y\n\na",
+      null
+    ]
+  ]
+}
