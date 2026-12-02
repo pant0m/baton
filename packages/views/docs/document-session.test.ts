@@ -102,3 +102,37 @@ it("keeps the disconnect base when a direct write lands and saves the offline bo
   expect(save).toHaveBeenCalledTimes(1);
   expect(session.draft.content).toBe("A\n\nanchor\n\nB");
 });
+
+it("retains local Markdown and epoch on rejected or stale_epoch live closes", async () => {
+  vi.useFakeTimers();
+  const save = vi.fn(async (_base: typeof initial, draft: { title: string; content: string }) => ({
+    ...draft,
+    revision: 2,
+  }));
+  const session = new DocumentSession(initial, save, () => {});
+  session.recordLiveClose("rejected", "epoch-1", "refused local markdown");
+  expect(session.closedLive).toMatchObject({
+    reason: "rejected",
+    epoch: "epoch-1",
+    content: "refused local markdown",
+  });
+  expect(session.draft.content).toBe("refused local markdown");
+  expect(session.canJoinLive).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(save).not.toHaveBeenCalled();
+
+  session.edit({ content: "edited after rejection" });
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.canJoinLive).toBe(true);
+
+  session.recordLiveClose("stale_epoch", "epoch-2", "stale local markdown");
+  expect(session.closedLive).toMatchObject({
+    reason: "stale_epoch",
+    epoch: "epoch-2",
+    content: "stale local markdown",
+  });
+  session.dismissLiveClose();
+  expect(session.closedLive).toBeUndefined();
+  vi.useRealTimers();
+});

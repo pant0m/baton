@@ -85,3 +85,32 @@ export function useDocReference(api: ApiClient, wsId: string, id: string) {
     queryFn: ({ signal }) => api.getDocReference(id, { workspaceId: wsId, signal }),
   });
 }
+
+export function useDocRecoveredDrafts(
+  api: ApiClient,
+  wsId: string,
+  docId: string,
+  options?: { enabled?: boolean; seq?: number },
+) {
+  return useQuery({
+    queryKey: [...workKeys.doc(wsId, docId), "recovered-drafts", options?.seq ?? 0],
+    queryFn: ({ signal }) => api.listDocRecoveredDrafts(docId, { workspaceId: wsId, signal }),
+    retry: false,
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
+export function useDocRecoveredDraft(
+  api: ApiClient,
+  wsId: string,
+  docId: string,
+  draftId: string | null,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: [...workKeys.doc(wsId, docId), "recovered-draft", draftId ?? ""],
+    queryFn: ({ signal }) => api.getDocRecoveredDraft(docId, draftId!, { workspaceId: wsId, signal }),
+    enabled: Boolean(draftId) && (options?.enabled ?? true),
+    retry: false,
+  });
+}

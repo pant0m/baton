@@ -345,3 +345,29 @@ test("docs API endpoints, 409 revision_conflict parsing, mutations, and realtime
   ]);
   expect(client.getQueryData(workKeys.doc(ws, "doc-gone"))).toBeUndefined();
 });
+
+test("lists and reads server-side recovered document drafts", async () => {
+  const epoch = "11111111-2222-4333-8444-555555555555";
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(typeof input === "string" ? input : input.toString());
+    if (url.pathname === "/api/docs/doc-root/recovered-drafts") {
+      return Response.json([{ id: epoch, epoch, updated_at: now }]);
+    }
+    if (url.pathname === `/api/docs/doc-root/recovered-drafts/${epoch}`) {
+      return new Response("# Recovered\n\nkept body", {
+        status: 200,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+    throw new Error(`unexpected request: ${url.pathname}`);
+  });
+  const api = createApiClient({
+    baseUrl: "http://baton.local",
+    fetch: fetchMock as typeof fetch,
+    getWorkspaceId: () => ws,
+  });
+  const drafts = await api.listDocRecoveredDrafts("doc-root");
+  expect(drafts).toEqual([{ id: epoch, epoch, updatedAt: now }]);
+  const body = await api.getDocRecoveredDraft("doc-root", epoch);
+  expect(body).toBe("# Recovered\n\nkept body");
+});

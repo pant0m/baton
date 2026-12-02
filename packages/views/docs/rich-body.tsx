@@ -537,7 +537,11 @@ export function RichBody(props: Props) {
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
-            if (reason === "document_limit" && session.limitedBodyBytes !== undefined) {
+            if (
+              (reason === "document_limit" &&
+                session.limitedBodyBytes !== undefined) ||
+              (reason === "rejected" && session.rejectedLive)
+            ) {
               rejoin.current = () => void join();
               return;
             }
@@ -551,7 +555,8 @@ export function RichBody(props: Props) {
         else retry = setTimeout(join, 5000);
       }
     }
-    if (session.limitedBodyBytes === undefined) void join();
+    if (session.limitedBodyBytes === undefined && !session.rejectedLive)
+      void join();
     else rejoin.current = () => void join();
     return () => {
       rejoin.current = undefined;

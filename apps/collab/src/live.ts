@@ -177,14 +177,26 @@ export function recoverDraft(
     const [epoch, key] = file.slice(prefix.length, -5).split("_");
     return { id: key ?? epoch, epoch, file };
   });
-  if (!id)
+  if (!id) {
+    const stamp = (path: string) => {
+      try {
+        return statSync(path).mtime.toISOString();
+      } catch {
+        return undefined;
+      }
+    };
     return JSON.stringify([
-      ...journalFiles(prefix).map((file) => ({
-        id: file.slice(prefix.length, -5),
-        epoch: file.slice(prefix.length, -5),
-      })),
-      ...archived.map(({ id, epoch }) => ({ id, epoch })),
+      ...journalFiles(prefix).flatMap((file) => {
+        const updated_at = stamp(join(directory, file));
+        const epoch = file.slice(prefix.length, -5);
+        return updated_at ? [{ id: epoch, epoch, updated_at }] : [];
+      }),
+      ...archived.flatMap(({ id, epoch, file }) => {
+        const updated_at = stamp(join(recoveryDirectory, file));
+        return updated_at ? [{ id, epoch, updated_at }] : [];
+      }),
     ]);
+  }
   const active = join(directory, prefix + id + ".json");
   if (existsSync(active)) return journalMarkdown(active);
   const entry =

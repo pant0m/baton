@@ -5,6 +5,7 @@ import {
   DeleteDocResultSchema,
   DocCommentListSchema,
   DocListSchema,
+  DocRecoveredDraftListSchema,
   DocRevisionListSchema,
   moveDocBody,
   parseDocCommentResponse,
@@ -26,7 +27,7 @@ import {
 } from "./paths";
 
 /** Workspace knowledge base documents, revision history, rollback, and inline anchored comments. */
-export function docEndpoints({ request }: RequestContext) {
+export function docEndpoints({ request, requestText }: RequestContext) {
   return {
     listDocs({ projectId, includeArchived } = {}, scope = {}) {
       return request(
@@ -53,6 +54,16 @@ export function docEndpoints({ request }: RequestContext) {
           z.object({ enabled: z.literal(false) }),
           z.object({ enabled: z.literal(true), ticket: z.string().min(1), epoch: z.uuid(), expires_at: z.number().int() }),
         ]).parse(data));
+    },
+    listDocRecoveredDrafts(id, scope = {}) {
+      return request(
+        () => docPath(id) + "/recovered-drafts",
+        scope,
+        (data) => DocRecoveredDraftListSchema.parse(data),
+      );
+    },
+    getDocRecoveredDraft(id, draftId, scope = {}) {
+      return requestText(() => docPath(id) + "/recovered-drafts/" + encodeURIComponent(draftId), scope);
     },
     getDoc(id, scope = {}) {
       return request(

@@ -283,6 +283,21 @@ export function createDocCommentBody(input: CreateDocCommentInput) {
   };
 }
 
+export const DocRecoveredDraftSummarySchema = z
+  .object({
+    id: z.string(),
+    epoch: z.string(),
+    updated_at: z.string().nullish(),
+  })
+  .transform(({ updated_at, ...rest }) => ({
+    ...rest,
+    updatedAt: updated_at ?? null,
+  }));
+
+export type DocRecoveredDraftSummary = z.infer<typeof DocRecoveredDraftSummarySchema>;
+
+export const DocRecoveredDraftListSchema = z.array(DocRecoveredDraftSummarySchema);
+
 export interface UpdateDocCommentInput {
   body?: string;
   resolved?: boolean;

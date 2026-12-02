@@ -97,8 +97,14 @@ export function connectEditor(options: {
     }
     stopped = true;
     session.livePending = false;
+    const content =
+      active && !editor.isDestroyed
+        ? encode(editor.state.doc)
+        : session.draft.content;
+    if (reason === "rejected" || reason === "stale_epoch") {
+      session.recordLiveClose(reason, grant.epoch, content);
+    }
     if (active && !editor.isDestroyed) {
-      const content = encode(editor.state.doc);
       options.bound(false);
       editor.view.updateState(
         editor.state.reconfigure({ plugins: soloPlugins }),
@@ -106,6 +112,7 @@ export function connectEditor(options: {
       if (reason === "document_limit") {
         session.holdLimitedBody(disconnectBase ?? session.base, content);
       } else if (
+        reason !== "rejected" &&
         locallyEdited &&
         (notify || disconnectBase || provider.unsyncedChanges > 0)
       )

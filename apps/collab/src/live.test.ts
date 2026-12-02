@@ -326,3 +326,56 @@ test.each([200 * 1024, (2 << 20) - 64])(
   },
   30000,
 );
+
+test("recoverDraft lists retained drafts with timestamps and returns their Markdown", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-recover-draft-"));
+  const doc = new Y.Doc();
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.resetModules();
+    const { Live, recoverDraft } = await import("./live");
+    const ticket: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      id: crypto.randomUUID(),
+      type: "member",
+      name: "A",
+      token: "test-ticket",
+      avatar: "",
+      exp: Date.now() / 1000 + 300,
+    };
+    const live = new Live(doc, ticket, {
+      revision: 1,
+      epoch: ticket.epoch,
+      content: "hello",
+      state: null,
+      state_revision: 0,
+    });
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const vector = Y.encodeStateVector(doc);
+    ((peer.getXmlFragment("body").get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(
+      0,
+      "kept ",
+    );
+    live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
+      context: { ticket },
+    } as Parameters<typeof live.acceptUpdate>[1]);
+    peer.destroy();
+    const list = JSON.parse(recoverDraft(ticket.workspace, ticket.doc, null)!) as {
+      id: string;
+      epoch: string;
+      updated_at: string;
+    }[];
+    expect(list).toHaveLength(1);
+    expect(list[0]?.id).toBe(ticket.epoch);
+    expect(list[0]?.epoch).toBe(ticket.epoch);
+    expect(Number.isFinite(Date.parse(list[0]?.updated_at ?? ""))).toBe(true);
+    expect(recoverDraft(ticket.workspace, ticket.doc, list[0]!.id)).toBe("kept hello");
+  } finally {
+    doc.destroy();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

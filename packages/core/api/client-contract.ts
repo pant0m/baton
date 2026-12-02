@@ -95,7 +95,8 @@ import type {
 } from "../issues/deliverables-schema";
 import type {
   CreateDocCommentInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail, DocList,
-  DocRevisionList, ListDocsInput, MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocInput,
+  DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocInput, RollbackDocInput, UpdateDocCommentInput,
+  UpdateDocInput,
 } from "../docs/schema";
 import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
@@ -348,6 +349,8 @@ export interface ApiClient {
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
   getDocReference(id: string, scope?: RequestScope): Promise<{status: "visible" | "forbidden" | "deleted"; title?: string}>;
   docCollabTicket(id: string, scope?: RequestScope): Promise<{enabled: false} | {enabled: true; epoch: string; ticket: string; expires_at: number}>;
+  listDocRecoveredDrafts(id: string, scope?: RequestScope): Promise<DocRecoveredDraftSummary[]>;
+  getDocRecoveredDraft(id: string, draftId: string, scope?: RequestScope): Promise<string>;
   getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;
   updateDoc(id: string, input: UpdateDocInput, scope?: WriteScope): Promise<DocDetail>;
   moveDoc(id: string, input: MoveDocInput, scope?: WriteScope): Promise<DocDetail>;

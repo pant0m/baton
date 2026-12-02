@@ -35,6 +35,34 @@ export class DocumentSession<T extends Revision> {
     this.schedule();
   }
   limitedBodyBytes?: number;
+  rejectedLive = false;
+  closedLive?: {
+    reason: "rejected" | "stale_epoch";
+    epoch: string;
+    content: string;
+    seq: number;
+  };
+  private closeSeq = 0;
+  recordLiveClose(
+    reason: "rejected" | "stale_epoch",
+    epoch: string,
+    content: string,
+  ) {
+    this.closedLive = { reason, epoch, content, seq: ++this.closeSeq };
+    if (reason === "rejected") {
+      this.rejectedLive = true;
+      this.draft = { ...this.draft, content };
+    }
+    this.changed();
+  }
+  dismissLiveClose() {
+    this.closedLive = undefined;
+    if (this.rejectedLive) {
+      this.rejectedLive = false;
+      this.schedule();
+    }
+    this.changed();
+  }
   holdLimitedBody(base: T, content: string) {
     this.limitedBodyBytes = new TextEncoder().encode(content).length;
     this.recoverBody(base, content);
@@ -67,7 +95,12 @@ export class DocumentSession<T extends Revision> {
   }
   get canJoinLive() {
     return (
-      this.limitedBodyBytes === undefined && this.status === "saved" && !this.pending && !this.composing && !this.dirty
+      !this.rejectedLive &&
+      this.limitedBodyBytes === undefined &&
+      this.status === "saved" &&
+      !this.pending &&
+      !this.composing &&
+      !this.dirty
     );
   }
   recoverBody(base: T, content: string) {
@@ -92,6 +125,7 @@ export class DocumentSession<T extends Revision> {
   }
   edit(change: Partial<Draft>) {
     this.draft = { ...this.draft, ...change };
+    this.rejectedLive = false;
     if (this.limitedBodyBytes !== undefined && change.content !== undefined) {
       const bytes = new TextEncoder().encode(change.content).length;
       if (bytes < this.limitedBodyBytes && bytes <= 2 * 1024 * 1024) this.limitedBodyBytes = undefined;
@@ -147,6 +181,7 @@ export class DocumentSession<T extends Revision> {
   private schedule() {
     clearTimeout(this.timer);
     if (
+      !this.rejectedLive &&
       this.limitedBodyBytes === undefined &&
       !this.suspended &&
       this.status === "saving" &&
@@ -162,6 +197,7 @@ export class DocumentSession<T extends Revision> {
   }
   async flush() {
     if (
+      this.rejectedLive ||
       this.limitedBodyBytes !== undefined ||
       !this.dirty ||
       this.pending ||

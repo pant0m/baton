@@ -9,15 +9,17 @@ import {
   paths,
   useDeleteDocMutation,
   useDocComments,
+  useDocRecoveredDraft,
+  useDocRecoveredDrafts,
   useUpdateDocMutation,
   type DocDetail,
   type DocSummary,
   type Member,
   type Agent,
 } from "@baton/core";
-import { Avatar, Button, Callout, ConfirmDialog, useCopy } from "@baton/ui";
+import { Avatar, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
 import { useEffect, useReducer, useState } from "react";
-import { formatRelativeTime, t } from "../i18n";
+import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
@@ -34,6 +36,102 @@ import { RichBody, type BodyInfo } from "./rich-body";
 
 // A navigation during the debounce or a conflict must not discard a draft.
 import type { Presence } from "./live-binding";
+
+function LiveRecoveredDrafts({
+  docId,
+  closed,
+  onDismiss,
+}: {
+  docId: string;
+  closed: NonNullable<DocumentSession<DocDetail>["closedLive"]>;
+  onDismiss: () => void;
+}) {
+  const api = useApi();
+  const ws = useWorkspace();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const draftsQuery = useDocRecoveredDrafts(api, ws.id, docId, { seq: closed.seq });
+  const draftQuery = useDocRecoveredDraft(api, ws.id, docId, selectedId);
+  const items = draftsQuery.data ?? [];
+
+  return (
+    <Callout tone="warning">
+      <div className="grid gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong>{t("docLiveClosedHeading")}</strong>
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          {t("close")}
+        </Button>
+      </div>
+      <p className="text-caption text-muted">
+        {t("docLiveClosedEpoch", { epoch: closed.epoch })}
+      </p>
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-control border border-divider bg-canvas p-2 font-mono text-caption">
+        {closed.content}
+      </pre>
+      <div>
+        <CopyButton
+          size="sm"
+          variant="secondary"
+          value={closed.content}
+          copyLabel={t("docCopyLocalDraft")}
+          copiedLabel={t("docCopied")}
+          failedLabel={t("docCopyFailed")}
+        />
+      </div>
+      <div className="grid gap-1 border-t border-divider pt-2">
+        <strong className="text-caption">{t("docRecoveredDraftsHeading")}</strong>
+        {items.length > 0 ? (
+          <ul className="grid gap-2">
+            {items.map((item) => (
+              <li key={item.id} className="grid gap-1">
+                <div className="flex flex-wrap items-center gap-2 text-caption">
+                  <span>
+                    {item.updatedAt
+                      ? formatDateTimeShort(item.updatedAt)
+                      : item.epoch}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      setSelectedId(selectedId === item.id ? null : item.id)
+                    }
+                  >
+                    {t("docOpenRecoveredDraft")}
+                  </Button>
+                </div>
+                {selectedId === item.id && draftQuery.data !== undefined && (
+                  <div className="grid gap-1">
+                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded-control border border-divider bg-canvas p-2 font-mono text-caption">
+                      {draftQuery.data}
+                    </pre>
+                    <div>
+                      <CopyButton
+                        size="sm"
+                        variant="secondary"
+                        value={draftQuery.data}
+                        copyLabel={t("docCopyRecoveredDraft")}
+                        copiedLabel={t("docCopied")}
+                        failedLabel={t("docCopyFailed")}
+                      />
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          draftsQuery.isSuccess && (
+            <p className="text-caption text-muted">
+              {t("docRecoveredDraftsEmpty")}
+            </p>
+          )
+        )}
+      </div>
+      </div>
+    </Callout>
+  );
+}
 
 const sessions = new Map<string, DocumentSession<DocDetail>>();
 function guardUnsaved(event: BeforeUnloadEvent) {
@@ -227,14 +325,17 @@ export default function DocumentWorkspace({
               session.limitedBodyBytes !== undefined
                 ? "docTooLarge"
                 : presence.mode === "live"
-                ? "docLive"
-                : presence.mode === "reconnecting"
-                  ? "docReconnecting"
-                  : session.status === "saved"
-                    ? "docSaved"
-                    : session.status === "saving"
-                      ? "docSaving"
-                      : "docUnsaved",
+                  ? "docLive"
+                  : presence.mode === "reconnecting"
+                    ? "docReconnecting"
+                    : session.rejectedLive &&
+                        session.draft.content !== session.base.content
+                      ? "docUnsaved"
+                      : session.status === "saved"
+                        ? "docSaved"
+                        : session.status === "saving"
+                          ? "docSaving"
+                          : "docUnsaved",
             )}
           </span>
           <Button
@@ -342,6 +443,13 @@ export default function DocumentWorkspace({
                 {t("docConflictReloadLatest")}
               </Button>
             </Callout>
+          )}
+          {session.closedLive && (
+            <LiveRecoveredDrafts
+              docId={doc.id}
+              closed={session.closedLive}
+              onDismiss={() => session.dismissLiveClose()}
+            />
           )}
           {session.storageFailed && <Callout tone="warning" role="alert">{t("docDraftStorageFailed")}</Callout>}
           {session.retained.map((draft, i) => (

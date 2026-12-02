@@ -103,6 +103,14 @@ export const docMessages = {
   docHistoryDiffHeading: "与当前版本（v{current}）的行级差异",
   docHistorySnapshotHeading: "v{revision} 完整正文快照",
   docHistoryNoSummary: "无变更摘要",
+  docLiveClosedHeading: "实时连接已断开，已保留本地内容",
+  docLiveClosedEpoch: "所属连接轮次：{epoch}",
+  docCopyLocalDraft: "复制本地内容",
+  docCopyFailed: "复制失败",
+  docRecoveredDraftsHeading: "服务端保留的草稿",
+  docRecoveredDraftsEmpty: "暂无服务端保留草稿",
+  docOpenRecoveredDraft: "查看草稿",
+  docCopyRecoveredDraft: "复制草稿",
 } as const;
 
 export const englishDocMessages = {
