@@ -80,7 +80,7 @@ export class DocumentSession<T extends Revision> {
   }
   private get dirty() {
     return (
-      this.base.title !== this.draft.title ||
+      this.base.title !== this.draft.title.trim() ||
       this.base.content !== this.draft.content
     );
   }
@@ -166,9 +166,9 @@ export class DocumentSession<T extends Revision> {
         const content = merge(sent.content, saved.content, this.draft.content);
         if (
           content === null ||
-          (sent.title !== this.draft.title &&
-            saved.title !== sent.title &&
-            saved.title !== this.draft.title)
+          (sent.title.trim() !== this.draft.title.trim() &&
+            saved.title !== sent.title.trim() &&
+            saved.title !== this.draft.title.trim())
         ) {
           this.remoteConflict(saved);
         } else {

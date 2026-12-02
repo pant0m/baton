@@ -87,7 +87,7 @@ export default function DocumentWorkspace({
               doc.id,
               {
                 expectedRevision: base.revision,
-                ...(draft.title !== base.title
+                ...(draft.title.trim() !== base.title
                   ? { title: draft.title.trim() }
                   : {}),
                 ...(session.liveBody ? {} : { content: draft.content }),

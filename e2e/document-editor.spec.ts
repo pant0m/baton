@@ -309,3 +309,13 @@ test("solo body refresh maps cursor and local undo across a merged save", async 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(body).toHaveText("first changedmiddlelast changed");
 });
+
+test("solo trailing title whitespace creates no revision", async ({ page }) => {
+  const { doc } = await openDoc(page, "body");
+  const requests: string[] = [];
+  page.on("request", r => { if (r.method() === "PATCH" && r.url().endsWith(doc.id)) requests.push(r.postData()!); });
+  await page.getByLabel(t("docTitleLabel"), {exact:true}).fill("Editor checks ");
+  await page.waitForTimeout(3200);
+  expect(requests).toEqual([]);
+  await expect(page.locator("article").getByRole("alert")).toHaveCount(0);
+});
