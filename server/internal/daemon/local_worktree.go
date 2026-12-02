@@ -1030,11 +1030,12 @@ func ownedTaskTip(ctx context.Context, cfg WorkspaceConfig, root, workspaceID st
 	owner := worktreeOwner{taskModel: true, WorkspaceID: workspaceID, IssueID: issue.ID.String()}
 	name := "baton/" + sanitizeBranchSegment(issue.Identifier, shortUUIDSegment(owner.IssueID))
 	for _, branch := range []string{name, name + "-" + owner.fingerprint()} {
-		if _, ok := readVerifiedBranchRecord(ctx, cfg, root, branch, owner); ok {
-			tip, err := localGit(cfg).Output(ctx, root, "rev-parse", "--verify", "refs/heads/"+branch)
-			if err == nil {
-				return branch, tip
-			}
+		tip, err := localGit(cfg).Output(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+		if err != nil {
+			continue
+		}
+		if _, ok := readVerifiedBranchRecord(ctx, cfg, root, branch, tip, owner); ok {
+			return branch, tip
 		}
 	}
 	return "", ""
@@ -1053,7 +1054,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 	if err != nil || tip == "" {
 		return plan, true
 	}
-	record, owned := readVerifiedBranchRecord(ctx, cfg, gitRoot, name, owner)
+	record, owned := readVerifiedBranchRecord(ctx, cfg, gitRoot, name, tip, owner)
 	if !owned {
 		return localBranchPlan{}, false
 	}
@@ -1069,7 +1070,7 @@ func planConversationBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, n
 	return plan, true
 }
 
-func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch string, owner worktreeOwner) (localBranchRecord, bool) {
+func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch, tip string, owner worktreeOwner) (localBranchRecord, bool) {
 	refCommit, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--verify", "--quiet", localStateRefPrefix+branch)
 	if err != nil || refCommit == "" {
 		return localBranchRecord{}, false
@@ -1109,7 +1110,7 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 	if rec.owner != owner || rec.checkpoint == "" {
 		return localBranchRecord{}, false
 	}
-	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", rec.checkpoint, "refs/heads/"+branch); err != nil {
+	if _, err := localGit(cfg).Combined(ctx, gitRoot, "merge-base", "--is-ancestor", rec.checkpoint, tip); err != nil {
 		return localBranchRecord{}, false
 	}
 	return rec, true

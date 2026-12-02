@@ -343,3 +343,18 @@ func TestReplayConflictDefersSourceAndAllowsPinnedHostMerge(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+func TestSourceOwnershipVerifiesThePinnedRevision(t *testing.T) {
+	f := newTaskRepo(t)
+	branch := f.deliver(t)
+	owner := worktreeOwner{WorkspaceID: f.b.Run.WorkspaceID.String(), IssueID: f.b.Issue.ID.String(), taskModel: true}
+	original := f.git(t, f.repo, "rev-parse", branch)
+	unrelated := f.git(t, f.repo, "rev-parse", "HEAD")
+	// Model a checkout moving the branch ref between resolution and verification.
+	f.git(t, f.repo, "update-ref", "refs/heads/"+branch, unrelated, original)
+	if _, ok := readVerifiedBranchRecord(t.Context(), f.cfg, f.repo, branch, original, owner); !ok {
+		t.Fatal("lost verified snapshot")
+	}
+	if _, ok := readVerifiedBranchRecord(t.Context(), f.cfg, f.repo, branch, unrelated, owner); ok {
+		t.Fatal("accepted unrelated snapshot")
+	}
+}
