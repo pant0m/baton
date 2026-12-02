@@ -59,7 +59,7 @@ func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	v = save(4, "B B\n\nA\n\nC")
-	if v.BlockAuthors[0].ID != agent.ID {
+	if v.BlockAuthors[0].ID != owner.ID {
 		t.Fatal(v)
 	}
 	v, err = docs.Rollback(ctx, f.ws, d.ID, owner, service.RollbackDocInput{TargetRevision: 4, ExpectedRevision: 5})
@@ -325,7 +325,7 @@ func TestSavingHistoricalTableBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Content != source+" edited" || len(next.BlockAuthors) != 0 {
+	if next.Content != source+" edited" || len(next.BlockAuthors) != 1 || next.BlockAuthors[0].Start != len(source)-4 {
 		t.Fatalf("new revision: %q, authors %v", next.Content, next.BlockAuthors)
 	}
 	restored, err := docs.Rollback(ctx, f.ws, d.ID, f.actor, service.RollbackDocInput{ExpectedRevision: next.Revision, TargetRevision: 1})
@@ -333,7 +333,7 @@ func TestSavingHistoricalTableBoundary(t *testing.T) {
 		t.Fatalf("restore: %v, %v", restored, err)
 	}
 	next, err = docs.Edit(ctx, f.ws, d.ID, f.actor, service.EditDocInput{Old: "=======", New: "updated row"})
-	if err != nil || len(next.BlockAuthors) != 2 {
+	if err != nil || len(next.BlockAuthors) != 1 || next.BlockAuthors[0].Start != 0 {
 		t.Fatalf("re-attribution: %v, %v", next.BlockAuthors, err)
 	}
 }

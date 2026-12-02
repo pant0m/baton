@@ -53,7 +53,7 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 		t.Fatalf("save admitted under a reader instead of its writer: %v", err)
 	}
 	d, err = docs.SaveLive(service.WithMemberActor(ctx, writer.ID), f.ws, d.ID, writer, in)
-	if err != nil || d.BlockAuthors[0].Actor != owner || d.BlockAuthors[1].Actor != writer {
+	if err != nil || len(d.BlockAuthors) != 1 || d.BlockAuthors[0].Actor != writer || d.BlockAuthors[0].End != 9 {
 		t.Fatalf("moved and changed block authors: %v, %v", d.BlockAuthors, err)
 	}
 	in.Revision = 2

@@ -24,7 +24,7 @@ test("empty editor paragraphs do not shift stored block writers", () => {
     writerRanges(doc).map(({ start, end }) =>
       bytes.subarray(start, end).toString(),
     ),
-  ).toEqual(["first", "", "second"]);
+  ).toEqual(["first\n\n", "\n\n", "second"]);
 });
 
 test("an interior block keeps its CRDT identity across two disjoint insertions", () => {
@@ -60,4 +60,19 @@ test("shares unchanged context in a near-limit repeated document on conflict", (
     recover(prefix + "old", prefix + "direct", prefix + "live") ===
       prefix + "direct\n\nlive",
   ).toBe(true);
+});
+
+test("the serializer attributes a closing EOF fence to its code node", () => {
+  const doc = new Y.Doc();
+  patch(doc, "~~~\nx");
+  const paragraph = new Y.XmlElement("paragraph"),
+    text = new Y.XmlText();
+  text.insert(0, "😀");
+  paragraph.insert(0, [text]);
+  doc.getXmlFragment("body").insert(1, [paragraph]);
+  const bytes = Buffer.from(markdown(doc));
+  expect(
+    writerRanges(doc).map((r) => bytes.subarray(r.start, r.end).toString()),
+  ).toEqual(["~~~\nx\n~~~\n\n", "😀"]);
+  doc.destroy();
 });

@@ -1,10 +1,9 @@
 import {
   decode,
-  encode,
+  encodeParts,
   encodeBlock,
   merge,
   schema,
-  splitBlocks,
   splitForMerge,
 } from "@baton/editor";
 import {
@@ -15,15 +14,19 @@ import {
 import { diffIndices } from "node-diff3";
 import * as Y from "yjs";
 
-export function markdown(doc: Y.Doc) {
+export function parts(doc: Y.Doc) {
   const root = yXmlFragmentToProseMirrorRootNode(
     doc.getXmlFragment("body"),
     schema,
   );
   const bom = doc.getMap("markdown").get("bom") === true;
-  return encode(
+  return encodeParts(
     bom ? root.type.create({ ...root.attrs, bom }, root.content) : root,
   );
+}
+
+export function markdown(doc: Y.Doc) {
+  return parts(doc).join("");
 }
 
 export function patch(doc: Y.Doc, content: string) {
@@ -147,23 +150,11 @@ export function recover(base: string, direct: string, live: string) {
   );
 }
 
-// Adjacent-node encoding includes exactly the separator emitted by the editor.
-// Switching adjacent list markers preserves their UTF-8 byte width.
 export function writerRanges(doc: Y.Doc) {
-  const root = yXmlFragmentToProseMirrorRootNode(
-    doc.getXmlFragment("body"),
-    schema,
-  );
   let offset = 0;
-  return root.content.content.map((node, i) => {
-    const raw = encodeBlock(node);
+  return parts(doc).map((part) => {
     const start = offset;
-    const next = root.maybeChild(i + 1);
-    if (next) {
-      const pair = schema.node("doc", null, [node, next]);
-      offset +=
-        Buffer.byteLength(encode(pair)) - Buffer.byteLength(encodeBlock(next));
-    }
-    return { start, end: start + Buffer.byteLength(raw.trimEnd()) };
+    offset += Buffer.byteLength(part);
+    return { start, end: offset };
   });
 }

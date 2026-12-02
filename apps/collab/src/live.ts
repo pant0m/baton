@@ -11,8 +11,8 @@ import {
 import { join } from "node:path";
 import { isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
-import { splitBlocks } from "@baton/editor";
-import { markdown, patch, recover, writerRanges } from "./body";
+import { anchors } from "@baton/editor";
+import { parts, markdown, patch, recover, writerRanges } from "./body";
 import type { Actor, Ticket } from "./ticket";
 import { reject } from "./ticket";
 
@@ -219,18 +219,19 @@ export class Live {
       const old = new Y.Doc();
       Y.applyUpdate(old, Buffer.from(log.state, "base64"));
       const draft = markdown(old);
+      const oldBlocks=parts(old);
       old.destroy();
       const merged = recover(log.base, markdown(doc), draft);
       patch(doc, merged);
-      const oldBlocks = splitBlocks(draft);
-      const newBlocks = splitBlocks(merged);
+      const blocks=parts(doc);
+      const aligned=new Map(anchors(oldBlocks,blocks,blocks).map(([previous,next])=>[previous,next]));
       for (const actor of log.contributors)
         this.contributors.set(actor.id, { actor, order: 0 });
       for (const [key, actor] of Object.entries(log.writers)) {
-        const index = newBlocks.indexOf(oldBlocks[Number(key)]!);
+        const index = aligned.get(Number(key));
         const order = log.order?.[Number(key)] ?? 0;
         this.version = Math.max(this.version, order);
-        if (index >= 0)
+        if (index !== undefined)
           this.writers.set(this.fragment.get(index), { actor, order });
       }
       this.obsoletePaths.push(oldPath);
@@ -407,13 +408,13 @@ export class Live {
         writers = new Map(this.writers);
       const image = this.image();
       const ranges = writers.size ? writerRanges(this.doc) : [];
-      const storedWriters = Object.entries(image.writers).map(
-        ([key, actor]) => ({
+      const storedWriters = Object.entries(image.writers)
+        .map(([key, actor]) => ({
           ...ranges[Number(key)]!,
           actor,
           order: image.order?.[Number(key)] ?? 0,
-        }),
-      );
+        }))
+        .filter((range) => range.start < range.end);
       const writer = image.contributors.at(-1)?.id ?? this.viewer;
       const response = await internal({ ...this.ticket, id: writer }, "save", {
         epoch: this.ticket.epoch,

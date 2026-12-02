@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"baton/server/internal/docmerge"
 	db "baton/server/pkg/db/generated"
@@ -19,6 +20,8 @@ import (
 
 type BlockAuthor struct {
 	Actor
+	Start     int       `json:"start"`
+	End       int       `json:"end"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 type DocSource struct {
@@ -55,86 +58,110 @@ func applyDocEdit(content string, in EditDocInput) (string, string) {
 	return strings.ReplaceAll(content, in.Old, in.New), ""
 }
 
-type storedAuthor struct {
-	BlockAuthor
-	// The byte end binds an author to a source range across splitter upgrades.
-	End int `json:"source_end,omitempty"`
+func validRange(content string, start, end, previous int) bool {
+	return start >= previous && start < end && end <= len(content) && utf8.RuneStart(content[start]) && (end == len(content) || utf8.RuneStart(content[end]))
 }
 
-func storedAuthors(r db.DocRevision) ([]BlockAuthor, error) {
-	if r.BlockAuthors == nil {
-		return nil, nil
+func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
+	var entries []struct {
+		BlockAuthor
+		LegacyEnd int `json:"source_end"`
 	}
-	var stored []storedAuthor
-	if err := json.Unmarshal(r.BlockAuthors, &stored); err != nil {
+	if r.BlockAuthors == nil || NeutralDocMentions(r.Content) != r.Content {
+		return []BlockAuthor{}, nil
+	}
+	if err := json.Unmarshal(r.BlockAuthors, &entries); err != nil {
 		return nil, err
 	}
-	authors := make([]BlockAuthor, len(stored))
-	for i, entry := range stored {
-		authors[i] = entry.BlockAuthor
+	out := make([]BlockAuthor, 0, len(entries))
+	end := 0
+	for _, e := range entries {
+		a := e.BlockAuthor
+		if e.LegacyEnd != 0 {
+			a.Start, a.End = end, e.LegacyEnd
+		}
+		if !validRange(r.Content, a.Start, a.End, end) {
+			return []BlockAuthor{}, nil
+		}
+		if a.ID != uuid.Nil {
+			out = append(out, a)
+		}
+		end = a.End
 	}
-	// Older revisions lack source boundaries. Keep their text editable.
-	if len(stored) > 0 && stored[0].End == 0 {
-		return nil, nil
-	}
-	return authors, nil
+	return out, nil
 }
 
-func displayAuthors(authors []BlockAuthor) []BlockAuthor {
-	for _, author := range authors {
-		if author.ID == uuid.Nil {
-			return []BlockAuthor{}
-		}
-	}
-	return authors
-}
-func revisionAuthors(r db.DocRevision) ([]BlockAuthor, error) {
-	authors, err := storedAuthors(r)
-	return displayAuthors(authors), err
-}
-func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, writers map[int]Actor) ([]BlockAuthor, error) {
-	prior, err := storedAuthors(previous)
+func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, writers []WriterRange) ([]BlockAuthor, error) {
+	prior, err := revisionAuthors(previous)
 	if err != nil {
 		return nil, err
 	}
-	old := docmerge.Blocks(previous.Content)
-	if len(old) != len(prior) {
-		prior = make([]BlockAuthor, len(old))
-	}
-	byText := make(map[string][]BlockAuthor, len(old))
-	for i, b := range old {
-		key := strings.TrimRight(b, "\r\n")
-		byText[key] = append(byText[key], prior[i])
-	}
-	blocks := docmerge.Blocks(content)
-	authors := make([]BlockAuthor, len(blocks))
-	for i, b := range blocks {
-		key := strings.TrimRight(b, "\r\n")
-		authors[i] = writer
-		if actor, ok := writers[i]; ok {
-			authors[i].Actor = actor
+	old, fresh := docmerge.Blocks(previous.Content), docmerge.Blocks(content)
+	offsets := func(chunks []string) []int {
+		ends := make([]int, len(chunks)+1)
+		for i, text := range chunks {
+			ends[i+1] = ends[i] + len(text)
 		}
-		if candidates := byText[key]; len(candidates) > 0 {
-			authors[i] = candidates[0]
-			byText[key] = candidates[1:]
+		return ends
+	}
+	o, n := offsets(old), offsets(fresh)
+	var ranges []BlockAuthor
+	cursor := 0
+	keep := func(start, end, delta int) {
+		for cursor < len(prior) && prior[cursor].End <= start {
+			cursor++
+		}
+		for j := cursor; j < len(prior) && prior[j].Start < end; j++ {
+			a := prior[j]
+			a.Start = max(start, a.Start) + delta
+			a.End = min(end, a.End) + delta
+			if a.Start < a.End {
+				ranges = append(ranges, a)
+			}
 		}
 	}
-	return authors, nil
+	i, j := 0, 0
+	for _, anchor := range append(docmerge.Anchors(old, fresh, fresh), docmerge.Anchor{Base: len(old), Current: len(fresh)}) {
+		if slices.Equal(old[i:anchor.Base], fresh[j:anchor.Current]) {
+			keep(o[i], o[anchor.Base], n[j]-o[i])
+		} else {
+			for k := j; k < anchor.Current; k++ {
+				a := writer
+				a.Start, a.End = n[k], n[k+1]
+				ranges = append(ranges, a)
+			}
+		}
+		i, j = anchor.Base, anchor.Current
+		if i < len(old) {
+			keep(o[i], o[i+1], n[j]-o[i])
+			i++
+			j++
+		}
+	}
+	// Explicit serializer spans supersede inferred ownership, including in
+	// previously unattributed gaps. Both streams are sorted and disjoint.
+	out := make([]BlockAuthor, 0, len(ranges)+len(writers))
+	for _, w := range writers {
+		for len(ranges) > 0 && ranges[0].Start < w.End {
+			a := ranges[0]
+			if a.Start < w.Start {
+				prefix := a
+				prefix.End = min(a.End, w.Start)
+				out = append(out, prefix)
+			}
+			if a.End > w.End {
+				ranges[0].Start = w.End
+				break
+			}
+			ranges = ranges[1:]
+		}
+		out = append(out, BlockAuthor{Actor: w.Actor, UpdatedAt: writer.UpdatedAt, Start: w.Start, End: w.End})
+	}
+	return append(out, ranges...), nil
 }
-
 func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, previous *db.DocRevision, authors []BlockAuthor) error {
 	var err error
-	blocks := docmerge.Blocks(r.Content)
-	if len(blocks) != len(authors) {
-		return fmt.Errorf("invalid authors on revision %d", r.Revision)
-	}
-	stored := make([]storedAuthor, len(authors))
-	end := 0
-	for i, author := range authors {
-		end += len(blocks[i])
-		stored[i] = storedAuthor{author, end}
-	}
-	r.BlockAuthors, err = json.Marshal(stored)
+	r.BlockAuthors, err = json.Marshal(authors)
 	if err != nil {
 		return err
 	}
@@ -167,35 +194,6 @@ func setRevisionMetadata(ctx context.Context, q *db.Queries, r *db.DocRevision, 
 	return q.SetDocRevisionMetadata(ctx, db.SetDocRevisionMetadataParams{WorkspaceID: r.WorkspaceID, DocID: r.DocID, Revision: r.Revision, Contributors: r.Contributors, BlockAuthors: r.BlockAuthors, GroupRevision: r.GroupRevision, GroupStartedAt: r.GroupStartedAt, Source: r.Source, RunID: r.RunID})
 }
 
-func (live *LiveSave) blockWriters(content string) map[int]Actor {
-	blocks := docmerge.Blocks(content)
-	ends := make([]int, len(blocks))
-	offset := 0
-	for i, block := range blocks {
-		offset += len(block)
-		ends[i] = offset
-	}
-	writers := make(map[int]Actor)
-	orders := make(map[int]int)
-	for _, span := range live.Writers {
-		if span.Start < 0 || span.Start >= span.End || span.End > len(content) || !slices.Contains(live.Contributors, span.Actor) {
-			continue
-		}
-		i, _ := slices.BinarySearch(ends, span.Start+1)
-		for i < len(ends) {
-			if span.Order >= orders[i] {
-				writers[i] = span.Actor
-				orders[i] = span.Order
-			}
-			if ends[i] >= span.End {
-				break
-			}
-			i++
-		}
-	}
-	return writers
-}
-
 func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRevision, restore *db.DocRevision, live *LiveSave) (DocDetail, error) {
 	var prev db.DocRevision
 	var err error
@@ -208,9 +206,9 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 	writer := BlockAuthor{Actor: Actor{Type: r.AuthorType, ID: r.AuthorID}, UpdatedAt: r.CreatedAt}
 	var authors []BlockAuthor
 	if restore != nil {
-		authors, err = storedAuthors(*restore)
+		authors, err = revisionAuthors(*restore)
 	} else {
-		var writers map[int]Actor
+		var writers []WriterRange
 		if live != nil {
 			if len(live.Contributors) == 0 {
 				return DocDetail{}, ErrValidation{Field: "contributors", Message: "missing writers"}
@@ -219,7 +217,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 			if err != nil {
 				return DocDetail{}, err
 			}
-			writers = live.blockWriters(r.Content)
+			writers = live.Writers
 		}
 		authors, err = blockAuthors(prev, r.Content, writer, writers)
 
@@ -271,7 +269,7 @@ func finishDocRevision(ctx context.Context, q *db.Queries, d db.Doc, r db.DocRev
 		return DocDetail{}, err
 	}
 	out := toDocDetail(d)
-	out.BlockAuthors = displayAuthors(authors)
+	out.BlockAuthors = authors
 	return out, nil
 }
 
@@ -311,7 +309,7 @@ func BackfillDocHistory(ctx context.Context, pool *pgxpool.Pool) error {
 					var target int32
 					if _, scanErr := fmt.Sscanf(r.Summary, "Rollback to v%d", &target); scanErr == nil {
 						if old, ok := restored[target]; ok && old.Content == r.Content {
-							authors, err = storedAuthors(old)
+							authors, err = revisionAuthors(old)
 							if err != nil {
 								return err
 							}

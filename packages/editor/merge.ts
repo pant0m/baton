@@ -8,7 +8,7 @@ function positions(chunks: string[]) {
   return indices;
 }
 
-function anchors(base: string[], current: string[], submitted: string[]) {
+export function anchors(base: string[], current: string[], submitted: string[]) {
   const b = positions(base), c = positions(current), s = positions(submitted);
   const points: Point[] = [];
   base.forEach((text, i) => {
