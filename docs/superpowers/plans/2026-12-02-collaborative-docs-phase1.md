@@ -1,0 +1,52 @@
+# Collaborative Docs Phase 1 Implementation Plan
+
+**Goal:** Link live documents, coordinate edits without losing text, hold agent discussions on the document and retain attributable history.
+
+**Architecture:** PostgreSQL remains authoritative. Serialize edits on the document row. Store complete immutable revision snapshots with block metadata and history group membership. Reuse chat sessions and run finalization for discussion replies. Resolve visibility from the triggering member.
+
+**Tech stack:** Go, PostgreSQL 17, sqlc, React, Zod, Markdown.
+
+**Spec:** docs/superpowers/specs/2026-12-02-collaborative-docs-design.md §§1.1, 4.0–4.4.1, 5–7.
+
+## Global Constraints
+
+Follow AGENTS.md, append migrations without foreign keys, use fake agent processes and a private temporary PostgreSQL server. Preserve raw Markdown and deliverable pins. Use only the approved specification and Baton source. Commit locally, one task per commit.
+
+## Review Focus
+
+Check private visibility before returning conflict payloads, authentic run identity, insert/delete conflicts, repeated blocks, moves, thread deletion during a run, queued replies and retention at the 30-minute and 24-hour boundaries. Existing tests asserting shared wakeup chats, self notifications or stale same-block wire errors must change to the newly specified results.
+
+## File Structure and Tasks
+
+### Task 1 — Document visibility
+**Files:** server/internal/service/{doc,actor,project,doc_visibility_test}.go and server/internal/handler/docs.go.
+**Interface:** visible document read/lock and project placement checks, member-only deletion.
+- [ ] Test private reads, writes, comments, history, hidden destinations and agent archive/delete first. Run red, implement, verify and commit.
+
+### Task 2 — Markdown blocks and merge
+**Files:** server/internal/docmerge/{blocks,merge,merge_test}.go and testdata/cases.json under that package.
+**Interface:** split into losslessly joinable strings, merge base/current/submission or refuse overlap.
+- [ ] Write language-neutral fixtures for blocks, inserts, edits, deletes and conflicts. Run red, implement, verify and commit.
+
+### Task 3 — Writes and revision metadata
+**Files:** server/internal/service/{doc,doc_history,doc_history_test}.go, server/internal/handler/docs.go, server/pkg/db/queries/docs.sql, server/migrations/058_doc_history.{up,down}.sql and sqlc outputs.
+**Interface:** POST edit, GET individual revision, grouped history, block_authors, source run ID; same PATCH for member and agent merge.
+- [ ] Test quote cardinality, atomic conflict, grouping, pruning, pinned revisions, moved blocks, restoration and history backfill. Run red, implement, verify and commit.
+
+### Task 4 — Document references
+**Files:** server/internal/service/{mention,run_claim,chat,doc_mention_test}.go, server/internal/daemon/prompt.go, packages/views/shared/{markdown,mention-highlight,unified-composer-popover}.tsx and corresponding core schemas/catalog.
+**Interface:** mention://doc/UUID, current visibility-filtered metadata, run context with read command.
+- [ ] Test validation, redaction, context, menus and same-workspace pasted links. Run red, implement, verify and commit.
+
+### Task 5 — Discussion delivery
+**Files:** server/internal/service/{doc,chat,run_finish,search,inbox,doc_discussion_test}.go, server/pkg/db/queries/{docs,chats,search}.sql, server/migrations/059_doc_discussions.{up,down}.sql and sqlc outputs.
+**Interface:** thread root × agent carrier, one queued run per request, terminal reply, participant notification with mention priority.
+- [ ] Test routing, legacy agent ID, privacy, queueing, failures, root operations and deduplication first. Implement, verify and commit.
+
+### Task 6 — Agent and member clients
+**Files:** server/internal/cli/{doc,doc_test,mcp}.go, packages/core/docs/{schema,queries,mutations}.ts, packages/views/docs/{doc-inspector-pane,doc-dialogs,docs-page,docs.test}.tsx, packages/views/i18n/catalog and docs/architecture/design.md.
+**Interface:** CLI and MCP edit/history/search/comment, threaded discussion composer, grouped history with source links, preserved edit form and draft on conflict.
+- [ ] Test client requests, version mismatch guidance and page flows first. Implement, verify and commit.
+
+### Task 7 — Full verification
+- [ ] Check 28119/23039, run one make check against isolated PostgreSQL 17, fix failures, record results and remove test container.
