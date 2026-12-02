@@ -261,7 +261,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
 
     // Switch to History tab & rollback to v2!
     await page.getByRole("button", {name:t("docMore")}).click();
-    await page.getByRole("button", {name:t("docTabHistory")}).click();
+    await page.getByRole("button", {name:t("docTabHistory")}).click({timeout: 5000});
     await inspector.getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }), exact: true }).click();
     await expect(page.getByText(t("docRevisionBadge", { revision: 4 })).first()).toBeVisible();
     await expect(page.getByText(/Bob 并发补充了高可用章节/u)).toBeVisible();

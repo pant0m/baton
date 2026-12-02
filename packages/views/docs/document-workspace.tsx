@@ -355,7 +355,7 @@ export default function DocumentWorkspace({
             className={
               tab === "outline"
                 ? "hidden xl:block"
-                : "fixed inset-y-0 right-0 z-30 w-72 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:static xl:w-auto xl:border-0 xl:p-0 xl:shadow-none"
+                : "fixed inset-y-0 right-0 z-30 w-72 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:static xl:z-auto xl:w-auto xl:border-0 xl:p-0 xl:shadow-none"
             }
           >
             {tab !== "outline" && (
