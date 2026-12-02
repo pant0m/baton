@@ -100,7 +100,7 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 		}
 		prevCleanup := cleanup
 		p.cleanup = func() {
-			cleanupContainerRun(execBin, envFilePath, procCtx.Err() != nil)
+			cleanupContainerRun(execBin, envFilePath)
 			prevCleanup()
 		}
 		execBin, execArgs = buildContainerInvocation(Spec{

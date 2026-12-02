@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -15,10 +15,11 @@ import (
 )
 
 type processOwner struct {
-	cmd    *exec.Cmd
-	marker []byte
-	mu     sync.Mutex // Serialize warm-turn cleanup with reaping the session leader.
-	reaped bool
+	cmd               *exec.Cmd
+	marker            []byte
+	mu                sync.Mutex // Serialize warm-turn cleanup with reaping the session leader.
+	reaped            bool
+	inspectionWarning sync.Once
 }
 
 func configureProcess(cmd *exec.Cmd) *processOwner {
@@ -29,16 +30,36 @@ func configureProcess(cmd *exec.Cmd) *processOwner {
 }
 
 func (o *processOwner) wait(ctx context.Context) (processErr, ctxErr error) {
+	return o.waitWith(ctx, waitLeader)
+}
+
+func (o *processOwner) waitWith(ctx context.Context, observe func(int) error) (processErr, ctxErr error) {
 	// Keep the leader waitable until cleanup ends, so its session ID cannot
 	// be recycled. Pipes held by grandchildren must not delay this notification.
 	exited := make(chan error, 1)
-	go func() { exited <- waitLeader(o.cmd.Process.Pid) }()
+	go func() { exited <- observe(o.cmd.Process.Pid) }()
 	var waitErr error
 	cancelled := false
 	select {
 	case waitErr = <-exited:
 	case <-ctx.Done():
 		cancelled = true
+	}
+	if waitErr != nil {
+		o.warnInspection(waitErr)
+		// Wait may reap the leader immediately. Disable all numeric-ID scans first.
+		o.mu.Lock()
+		o.reaped = true
+		o.mu.Unlock()
+		done := make(chan error, 1)
+		go func() { done <- o.cmd.Wait() }()
+		select {
+		case err := <-done:
+			return err, ctx.Err()
+		case <-ctx.Done():
+			_ = o.cmd.Process.Kill()
+			return <-done, ctx.Err()
+		}
 	}
 	ctxErr = ctx.Err()
 	o.mu.Lock()
@@ -47,14 +68,17 @@ func (o *processOwner) wait(ctx context.Context) (processErr, ctxErr error) {
 	if cancelled {
 		_ = o.cmd.Process.Signal(syscall.SIGTERM)
 		select {
-		case <-exited:
+		case err := <-exited:
+			if err != nil {
+				_ = o.cmd.Process.Kill()
+			}
 		case <-time.After(3 * time.Second):
 			_ = o.cmd.Process.Kill()
 		}
 	}
 	o.reaped = true
 	o.mu.Unlock()
-	return errors.Join(waitErr, o.cmd.Wait()), ctxErr
+	return o.cmd.Wait(), ctxErr
 }
 
 // Never signal a launch member while keeping the CLI warm.
@@ -116,3 +140,9 @@ func (o *processOwner) stop(keepLeader bool) {
 }
 
 func ProcessAlive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) != syscall.ESRCH }
+
+func (o *processOwner) warnInspection(err error) {
+	o.inspectionWarning.Do(func() {
+		slog.Warn("CLI process inspection unavailable; descendant cleanup may be incomplete", "error", err)
+	})
+}

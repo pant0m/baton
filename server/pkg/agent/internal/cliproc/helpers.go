@@ -450,7 +450,7 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 		if envErr != nil {
 			return agent.CommandResult{ExitCode: 1}, errors.New(redact(envErr.Error()))
 		}
-		defer func() { cleanupContainerRun(execBin, envFilePath, runCtx.Err() != nil) }()
+		defer func() { cleanupContainerRun(execBin, envFilePath) }()
 		execBin, execArgs = buildContainerInvocation(Spec{
 			Binary:    binary,
 			Args:      args,

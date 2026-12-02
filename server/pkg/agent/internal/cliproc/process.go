@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -146,7 +147,7 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		}
 		prevCleanup := cleanup
 		cleanup = func() {
-			cleanupContainerRun(execBin, envFilePath, ctx.Err() != nil)
+			cleanupContainerRun(execBin, envFilePath)
 			prevCleanup()
 		}
 		execBin, execArgs = buildContainerInvocation(spec, envFilePath)
@@ -530,12 +531,9 @@ func buildContainerInvocation(spec Spec, envFilePath string) (string, []string) 
 
 // Killing an attached Docker client does not stop its container. Docker writes
 // the full ID before starting PID 1, in a directory private to this invocation.
-func cleanupContainerRun(docker, envFile string, interrupted bool) {
+func cleanupContainerRun(docker, envFile string) {
 	dir := filepath.Dir(envFile)
 	defer os.RemoveAll(dir)
-	if !interrupted {
-		return
-	} // docker run --rm already waited for container exit.
 	data, err := os.ReadFile(filepath.Join(dir, "cid"))
 	id := strings.TrimSpace(string(data))
 	if err != nil || len(id) != 64 {
@@ -548,7 +546,10 @@ func cleanupContainerRun(docker, envFile string, interrupted bool) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, docker, "stop", "--time", "3", id)
 	cmd.Env = containerHostEnv()
-	_ = cmd.Run() // --rm may already have removed this ID.
+	cmd.WaitDelay = time.Second
+	if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(strings.ToLower(string(out)), "no such container") {
+		slog.Warn("could not stop recorded CLI container", "error", err)
+	}
 }
 
 func containerHostEnv() []string {

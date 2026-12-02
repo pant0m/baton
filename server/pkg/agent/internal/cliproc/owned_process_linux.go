@@ -2,6 +2,7 @@ package cliproc
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -59,10 +60,21 @@ func (o *processOwner) carriesMarker(pid int) bool {
 }
 
 func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ownedTargets) bool {
+	// NSpid is relative to the namespace in which this procfs was mounted.
+	// pidfd_open interprets its argument in the caller's namespace.
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil || !sameProcNamespace(status, os.Getpid()) {
+		o.warnInspection(errors.New("cannot verify procfs PID namespace"))
+		return keepLeader
+	}
 	leader := o.cmd.Process.Pid
 	var candidates []int
 	children := make(map[int][]int)
-	entries, _ := os.ReadDir("/proc")
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		o.warnInspection(err)
+		return keepLeader
+	}
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || !o.eligible(pid, keepLeader) {
@@ -90,6 +102,12 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 			}
 			fd, err := unix.PidfdOpen(pid, 0)
 			if err != nil {
+				if err != unix.ESRCH {
+					o.warnInspection(err)
+					if keepLeader {
+						return true
+					}
+				}
 				// Older kernels can safely signal the still-anchored private group.
 				if err == unix.ENOSYS && !keepLeader {
 					if pgid, e := unix.Getpgid(pid); e == nil && pgid == leader {
@@ -123,10 +141,21 @@ func (o *processOwner) signalOwned(keepLeader bool, sig syscall.Signal, known ow
 		}
 		found = true
 		if sig != 0 {
-			_ = unix.PidfdSendSignal(fd, sig, nil, 0)
+			if err := unix.PidfdSendSignal(fd, sig, nil, 0); err != nil && err != unix.ESRCH {
+				o.warnInspection(err)
+			}
 		}
 	}
 	return found
 }
 
 func processParent(pid int) int { r, _ := relation(pid); return r.parent }
+
+func sameProcNamespace(status []byte, pid int) bool {
+	for line := range strings.SplitSeq(string(status), "\n") {
+		if ids, ok := strings.CutPrefix(line, "NSpid:"); ok {
+			return strings.TrimSpace(ids) == strconv.Itoa(pid)
+		}
+	}
+	return false
+}

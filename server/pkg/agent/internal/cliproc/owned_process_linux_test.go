@@ -46,3 +46,17 @@ setInterval(()=>{},1000);`
 		t.Fatal("detached shell survived session close")
 	}
 }
+
+func TestProcNamespaceMustAgreeWithPidfd(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		want   bool
+	}{
+		{"NSpid:\t42\n", true}, {"NSpid:\t900\t42\n", false},
+		{"NSpid:\t42\t42\n", false}, {"NSpid:\t17\n", false}, {"Pid:\t42\n", false},
+	} {
+		if got := sameProcNamespace([]byte(tc.status), 42); got != tc.want {
+			t.Errorf("%q: verified=%v", tc.status, got)
+		}
+	}
+}
