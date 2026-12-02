@@ -174,7 +174,13 @@ test("service death, solo saves and a concurrent direct write recover exactly on
     await controlStack("kill-live");
     try {
       await expect(reconnecting(page)).toBeVisible();
-      await append(page, 0, " gap");
+      // The preceding click may still be in the OS double-click interval.
+      // Place the insertion point explicitly so typing cannot replace "before".
+      await body(page).focus();
+      await body(page).locator(":scope > p").first().evaluate(paragraph => {
+        window.getSelection()!.collapse(paragraph, paragraph.childNodes.length);
+      });
+      await page.keyboard.insertText(" gap");
       const current = await d.read();
       expect(
         (
