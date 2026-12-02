@@ -13,8 +13,9 @@ import (
 )
 
 type DirLocks struct {
-	mu     sync.Mutex
-	queues map[string]*list.List
+	mu          sync.Mutex
+	queues      map[string]*list.List
+	sourceWaits map[string]string
 }
 
 func canonicalPath(path string) (string, error) {

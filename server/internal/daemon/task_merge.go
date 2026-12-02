@@ -22,8 +22,8 @@ type taskSource struct {
 	kind, branch, tip, status string
 }
 
-// Snapshot one upstream at a time before queueing for our own issue. Even mixed
-// parent/dependency cycles cannot hold one task lock while waiting for another.
+// The receiver holds its own task lock, but no repository lock, while
+// snapshotting each source. A skipped source is retried on a later run.
 func snapshotTaskSources(ctx context.Context, cfg WorkspaceConfig, locks *DirLocks, root, commonKey string, b *protocol.RunExecutionBundle) ([]taskSource, error) {
 	r := b.TaskRelationships
 	if r == nil {
@@ -56,7 +56,7 @@ func snapshotTaskSources(ctx context.Context, cfg WorkspaceConfig, locks *DirLoc
 		} else {
 			wait, cancel := context.WithTimeout(ctx, timeout)
 			var err error
-			release, err = locks.acquire(wait, key)
+			release, err = locks.acquireSource(wait, taskLockKey(commonKey, b.Run.IssueID.String()), key)
 			cancel()
 			if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 				return nil, err
@@ -109,7 +109,7 @@ func (w *localWorktreeSession) mergeTaskSources(ctx context.Context) error {
 			s.status = "pending"
 			continue
 		}
-		args := append(gitCommitIdentityArgs(ctx, w.cfg, w.worktreePath), "-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit", "--no-gpg-sign", "-m", "Merge "+s.kind+" "+s.issue.Identifier, s.tip)
+		args := append(gitCommitIdentityArgs(ctx, w.cfg, w.worktreePath), "-c", "rerere.enabled=false", "merge", "--no-ff", "--commit", "--no-squash", "--no-edit", "--no-gpg-sign", "-m", "Merge "+s.kind+" "+s.issue.Identifier, s.tip)
 		if out, err := g.Combined(ctx, w.worktreePath, args...); err != nil {
 			paths, listErr := listUnmergedPaths(ctx, w.cfg, w.worktreePath)
 			if listErr != nil || len(paths) == 0 {

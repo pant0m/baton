@@ -229,3 +229,117 @@ func TestFallbackCommitsEditedConflictAfterPrematureStaging(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestQueuedReceiverSnapshotsSourceAfterItsOwnTurnBegins(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-8", "first", "first")
+	parent := newRelated("BAT-7")
+	f.selectIssue(parent, nil)
+	_, releaseParent := f.prepare(t)
+	defer releaseParent()
+	f.selectIssue(parent, &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+	queued := *f.b
+	queued.Run.ID = uuid.New()
+	waiting := make(chan struct{}, 1)
+	ctx := withDirectoryWait(t.Context(), queued.Run.ID, func(active bool, _ uuid.UUID) {
+		if active {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+	})
+	type result struct {
+		w       *workspace
+		release func()
+		err     error
+	}
+	ready := make(chan result, 1)
+	go func() { w, r, e := prepareWorkspace(ctx, f.cfg, &f.locks, &queued); ready <- result{w, r, e} }()
+	select {
+	case <-waiting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("receiver did not queue")
+	}
+	f.selectIssue(child, nil)
+	w, release := f.prepare(t)
+	writeTestFile(t, filepath.Join(w.workDir, "last"), "late")
+	if _, err := w.finalize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	releaseParent()
+	next := <-ready
+	if next.err != nil {
+		t.Fatal(next.err)
+	}
+	defer next.release()
+	if got := f.git(t, next.w.Name(), "show", "HEAD:last"); got != "late" {
+		t.Fatal(got)
+	}
+}
+func TestSourceWaitCycleSkipsWithoutBlocking(t *testing.T) {
+	var locks DirLocks
+	a, err := locks.acquire(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a()
+	b, err := locks.acquire(t.Context(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b()
+	blocked := make(chan struct{})
+	ctx := withDirectoryWait(t.Context(), uuid.New(), func(waiting bool, _ uuid.UUID) {
+		if waiting {
+			close(blocked)
+		}
+	})
+	acquired := make(chan error, 1)
+	go func() {
+		release, err := locks.acquireSource(ctx, "a", "b")
+		if release != nil {
+			release()
+		}
+		acquired <- err
+	}()
+	<-blocked
+	timeout, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if release, err := locks.acquireSource(timeout, "b", "a"); release != nil || err != nil {
+		t.Fatalf("cyclic source wait: acquired=%t err=%v", release != nil, err)
+	}
+	b()
+	if err := <-acquired; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplayConflictDefersSourceAndAllowsPinnedHostMerge(t *testing.T) {
+	f := newTaskRepo(t)
+	child := f.source(t, "BAT-2", "child", "child")
+	parent := f.source(t, "BAT-7", "initial", "parent\n")
+	writeTestFile(t, filepath.Join(f.repo, "initial"), "user\n")
+	f.selectIssue(parent, &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{child}})
+	w, release := f.prepare(t)
+	defer release()
+	if len(w.replayConflicts) != 1 || len(w.mergeConflicts) != 0 {
+		t.Fatalf("replay=%v source=%v", w.replayConflicts, w.mergeConflicts)
+	}
+	tip := f.git(t, f.repo, "rev-parse", "baton/bat-2")
+	if !strings.Contains(mergePrompt(w), "git merge --no-ff "+tip) {
+		t.Fatal(mergePrompt(w))
+	}
+	f.b.Squad = &protocol.SquadBriefingSnapshot{Role: "leader"}
+	if !strings.Contains(buildRunPromptWithWorktree(f.b, false, w), "Baton merges finished sub-issues for you") {
+		t.Fatal("leader was not told about automatic integration")
+	}
+	writeTestFile(t, filepath.Join(w.workDir, "initial"), "resolved\n")
+	f.git(t, w.workDir, "add", "initial")
+	f.git(t, w.workDir, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "resolve replay")
+	f.git(t, w.workDir, "-c", "user.name=Test", "-c", "user.email=test@example.test", "merge", "--no-ff", "--no-edit", tip)
+	out, err := w.finalize(t.Context())
+	if err != nil || len(out.UnmergedSources) != 0 {
+		t.Fatalf("%+v %v", out, err)
+	}
+}

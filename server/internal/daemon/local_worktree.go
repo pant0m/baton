@@ -242,10 +242,6 @@ func prepareLocalWorktreeSession(
 			return nil, err
 		}
 		if !readOnly {
-			sources, err = snapshotTaskSources(ctx, cfg, locks, gitRoot, commonKey, bundle)
-			if err != nil {
-				return nil, err
-			}
 			releaseTaskLock, err = locks.acquire(ctx, taskLockKey(commonKey, bundle.Run.IssueID.String()))
 			if err != nil {
 				return nil, err
@@ -255,6 +251,10 @@ func prepareLocalWorktreeSession(
 					releaseTaskLock()
 				}
 			}()
+			sources, err = snapshotTaskSources(ctx, cfg, locks, gitRoot, commonKey, bundle)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	unlockRepo, err := locks.acquire(ctx, gitRootLockKey)
