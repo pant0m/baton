@@ -123,7 +123,7 @@ type CreateProjectParams struct {
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
 	CreatorType string      `json:"creator_type"`
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -303,8 +303,8 @@ SELECT EXISTS (
 `
 
 type IsWorkflowUsedByProjectParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	WorkflowID  uuid.UUID `json:"workflow_id"`
 }
 
 func (q *Queries) IsWorkflowUsedByProject(ctx context.Context, arg IsWorkflowUsedByProjectParams) (bool, error) {
@@ -453,7 +453,7 @@ type ListProjectsRow struct {
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
 	CreatorType string      `json:"creator_type"`
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -618,8 +618,8 @@ ORDER BY id FOR UPDATE
 `
 
 type LockProjectsUsingWorkflowParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	WorkflowID  uuid.UUID `json:"workflow_id"`
 }
 
 func (q *Queries) LockProjectsUsingWorkflow(ctx context.Context, arg LockProjectsUsingWorkflowParams) ([]uuid.UUID, error) {
@@ -703,10 +703,10 @@ RETURNING id, workspace_id, name, icon, description, status, priority, lead_type
 `
 
 type SetProjectWorkflowParams struct {
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ID          uuid.UUID   `json:"id"`
+	WorkflowID  uuid.UUID `json:"workflow_id"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
 }
 
 func (q *Queries) SetProjectWorkflow(ctx context.Context, arg SetProjectWorkflowParams) (Project, error) {

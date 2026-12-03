@@ -2,16 +2,99 @@ package service_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
+
+func TestProjectWorkflowStaysPinnedWhenDefaultChanges(t *testing.T) {
+	f := newWorkflowFixture(t)
+	q := db.New(f.pool)
+	projects := service.NewProjectService(f.pool, q, statusClock, nil)
+	a := f.create(t, workflowInput("Workflow A"))
+	b := f.create(t, workflowInput("Workflow B"))
+	for _, tc := range []struct {
+		name      string
+		createOn  *uuid.UUID
+		switchToA bool
+	}{
+		{name: "explicit default on create", createOn: &a.ID},
+		{name: "switch to current default", createOn: &b.ID, switchToA: true},
+		{name: "omitted workflow on create"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := service.WithMemberActor(t.Context(), f.owner)
+			if _, err := f.SetDefault(ctx, f.ws, a.ID); err != nil {
+				t.Fatal(err)
+			}
+			project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: &tc.name, WorkflowID: tc.createOn})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.switchToA {
+				result, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, service.RoleOwner, &a.ID, nil)
+				if err != nil || !result.Changed {
+					t.Fatalf("switch to A: changed=%v err=%v", result.Changed, err)
+				}
+			}
+			var stored uuid.NullUUID
+			if err := f.pool.QueryRow(ctx, "SELECT workflow_id FROM projects WHERE workspace_id=$1 AND id=$2", f.ws, project.ID).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if !stored.Valid || stored.UUID != a.ID {
+				t.Errorf("stored workflow before changing default = %v, want A (%s)", stored, a.ID)
+			}
+			if _, err := f.SetDefault(ctx, f.ws, b.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := projects.Get(ctx, f.ws, project.ID)
+			if err != nil || got.WorkflowID != a.ID {
+				t.Errorf("project workflow after changing default = %s, want A (%s), err=%v", got.WorkflowID, a.ID, err)
+			}
+			items, _, err := projects.List(ctx, f.ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.IndexFunc(items, func(item service.ProjectListItem) bool { return item.ID == project.ID })
+			if index < 0 {
+				t.Fatal("project missing from list")
+			}
+			if got := items[index].WorkflowID; got != a.ID {
+				t.Errorf("listed workflow after changing default = %s, want A (%s)", got, a.ID)
+			}
+		})
+	}
+}
+
+func TestProjectlessIssueStatusUsesWorkspaceDefaultWorkflow(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	issues := service.NewIssueService(f.pool, db.New(f.pool), statusClock, f.statuses, nil)
+	actor := service.Actor{Type: service.ActorMember, ID: f.owner}
+	input := service.IssueInput{Title: new("Projectless issue"), StatusKey: new("in_review")}
+	for _, tc := range []struct {
+		workflow service.Workflow
+		wantErr  error
+	}{
+		{f.create(t, workflowInput("Without review")), service.ErrStatusNotInWorkflow},
+		{f.create(t, workflowInput("With review", "in_review")), nil},
+	} {
+		if _, err := f.SetDefault(ctx, f.ws, tc.workflow.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := issues.Create(ctx, f.ws, actor, input); !errors.Is(err, tc.wantErr) {
+			t.Errorf("create issue with default %q: %v, want %v", tc.workflow.Name, err, tc.wantErr)
+		}
+	}
+}
 
 func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	f := newWorkflowFixture(t)
@@ -56,7 +139,8 @@ func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 		}
 	}
 
-	if _, err := f.pool.Exec(ctx, "ALTER TABLE projects ADD CONSTRAINT reject_workflow_switch CHECK (workflow_id IS NULL)"); err != nil {
+	rejectSwitch := fmt.Sprintf("ALTER TABLE projects ADD CONSTRAINT reject_workflow_switch CHECK (workflow_id <> '%s')", target.ID)
+	if _, err := f.pool.Exec(ctx, rejectSwitch); err != nil {
 		t.Fatal(err)
 	}
 	remap := map[string]string{"in_progress": "todo"}
@@ -67,7 +151,7 @@ func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	}
 	assertUnchanged(switchCard)
 	stored, err := projects.Get(ctx, f.ws, project.ID)
-	if err != nil || stored.WorkflowID.Valid {
+	if err != nil || stored.WorkflowID != project.WorkflowID {
 		t.Fatalf("project after failed switch = %+v, %v", stored, err)
 	}
 
@@ -76,7 +160,7 @@ func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	}
 	switched, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &target.ID, remap)
 	if err != nil || !switched.Changed || switched.Project.ID != project.ID ||
-		switched.Project.EffectiveWorkflowID != target.ID {
+		switched.Project.WorkflowID != target.ID {
 		t.Fatalf("committed switch = %+v, %v", switched, err)
 	}
 

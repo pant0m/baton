@@ -33,7 +33,6 @@ type projectListItem struct {
 	StartDate   *string                 `json:"start_date"`
 	TargetDate  *string                 `json:"target_date"`
 	WorkflowID  uuid.UUID               `json:"workflow_id"`
-	UsesDefault bool                    `json:"uses_default"`
 	Creator     projectPerson           `json:"creator"`
 	CreatedAt   time.Time               `json:"created_at"`
 	UpdatedAt   time.Time               `json:"updated_at"`
@@ -74,8 +73,7 @@ func toProjectResponse(row service.Project) projectResponse {
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			MemberCount: row.MemberCount,
 		},
-		EffectiveWorkflowID: row.EffectiveWorkflowID,
-		Progress:            row.Progress,
+		Progress: row.Progress,
 	})
 	return projectResponse{projectListItem: item, Description: row.Description}
 }
@@ -89,9 +87,9 @@ func toProjectListItem(row service.ProjectListItem) projectListItem {
 		ID: row.ID, Name: row.Name, Icon: row.Icon, Status: row.Status, Priority: row.Priority,
 		Visibility: visibility, MemberCount: row.MemberCount,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
-		WorkflowID: row.EffectiveWorkflowID, UsesDefault: !row.WorkflowID.Valid,
-		Progress: projectProgressResponse(row.Progress),
-		Creator:  projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		WorkflowID: row.WorkflowID,
+		Progress:   projectProgressResponse(row.Progress),
+		Creator:    projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if row.LeadType.Valid && row.LeadID.Valid {
 		out.Lead = &projectPerson{Type: row.LeadType.String, ID: row.LeadID.Bytes}

@@ -37,7 +37,7 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 			return err
 		}
 		missing, err = projectWorkflowMissing(ctx, q, wsID, projectID, target)
-		if err != nil || project.WorkflowID == pgconv.UUID(target.ID) || !project.WorkflowID.Valid && target.IsDefault {
+		if err != nil || project.WorkflowID == target.ID {
 			return err
 		}
 		oldID, err := applicableIssueWorkflowID(ctx, q, wsID, pgconv.UUID(projectID), "")
@@ -81,7 +81,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		if err != nil {
 			return err
 		}
-		sameWorkflow := project.WorkflowID == pgconv.UUID(target.ID) || (!project.WorkflowID.Valid && target.IsDefault)
+		sameWorkflow := project.WorkflowID == target.ID
 		var missing []StepUsage
 		var applicable map[string]string
 		if !sameWorkflow {
@@ -140,19 +140,15 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 			if err != nil {
 				return err
 			}
-			var workflowID *uuid.UUID
-			if !target.IsDefault {
-				workflowID = &target.ID
-			}
 			project, err = q.SetProjectWorkflow(ctx, db.SetProjectWorkflowParams{
-				WorkspaceID: wsID, ID: projectID, WorkflowID: pgconv.UUIDPtr(workflowID), UpdatedAt: now,
+				WorkspaceID: wsID, ID: projectID, WorkflowID: target.ID, UpdatedAt: now,
 			})
 			if err != nil {
 				return fmt.Errorf("set project workflow: %w", err)
 			}
 			result.Changed = true
 		}
-		result.Project, err = resolveProjectWorkflow(ctx, q, project)
+		result.Project, err = loadProjectDetails(ctx, q, project)
 		return err
 	})
 	if err != nil {

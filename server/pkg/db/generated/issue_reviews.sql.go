@@ -533,7 +533,7 @@ WHERE i.workspace_id = $2
     AND (i.id = ANY($3::uuid[]) OR (s.category NOT IN ('done', 'closed')
         AND ((t.workflow_id IS NULL AND i.project_id = ANY($4::uuid[]))
             OR COALESCE(tw.id, p.workflow_id) = w.id
-            OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))))
+            OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default))))
 ORDER BY i.number
 `
 

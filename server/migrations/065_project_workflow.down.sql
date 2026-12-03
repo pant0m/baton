@@ -1,0 +1,1 @@
+ALTER TABLE projects ALTER COLUMN workflow_id DROP NOT NULL;

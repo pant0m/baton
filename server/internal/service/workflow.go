@@ -81,7 +81,7 @@ func NewWorkflowService(pool *pgxpool.Pool, queries *db.Queries, now func() time
 	if usage.UsedByProject == nil {
 		usage.UsedByProject = func(ctx context.Context, tx pgx.Tx, wsID, id uuid.UUID) (bool, error) {
 			return queries.WithTx(tx).IsWorkflowUsedByProject(ctx, db.IsWorkflowUsedByProjectParams{
-				WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
+				WorkspaceID: wsID, WorkflowID: id,
 			})
 		}
 	}
@@ -258,7 +258,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 			}
 			if len(applicable) > 0 || slices.ContainsFunc(steps, func(v Step) bool { return v.RequiresReview }) || slices.ContainsFunc(replacement, func(v Step) bool { return v.RequiresReview }) {
 				_, err := q.LockProjectsUsingWorkflow(ctx, db.LockProjectsUsingWorkflowParams{
-					WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
+					WorkspaceID: wsID, WorkflowID: id,
 				})
 				if err != nil {
 					return fmt.Errorf("lock projects for workflow step removal: %w", err)
