@@ -121,3 +121,39 @@ export function handoffTarget(
   if (context.memberIds && !context.memberIds.has(handler.id)) return null;
   return { type: "member", id: handler.id };
 }
+
+type AssignmentState = Pick<Issue, "statusKey" | "assignee"> & { projectId?: string | null };
+type StartWorkflow = {
+  isScoped: boolean;
+  steps: readonly Pick<WorkflowStep, "statusKey" | "position" | "handler" | "requiresReview">[] | null;
+};
+
+export function issueStartOutcome({
+  assignee, statusKey, statusCategory, waitingCount = 0, projectId, before, change = "assignment",
+  workflow, assigneeAvailable = true,
+}: AssignmentState & {
+  statusCategory?: StatusCategory;
+  waitingCount?: number;
+  before?: AssignmentState;
+  change?: "assignment" | "status";
+  workflow?: StartWorkflow;
+  assigneeAvailable?: boolean;
+}): "none" | "backlog" | "closed" | "prerequisites" | "start" {
+  if (!assigneeAvailable || (assignee?.type !== "agent" && assignee?.type !== "squad")) return "none";
+  if (before && before.projectId !== projectId) return "none";
+  if (change === "status" && before?.statusKey !== "backlog") return "none";
+  if (change === "assignment" && before?.assignee?.type === assignee.type && before.assignee.id === assignee.id) return "none";
+  if (statusKey === "backlog") return "backlog";
+  if (statusCategory === "closed" || statusKey === "cancelled" ||
+    before?.statusKey === "backlog" && (statusCategory === "done" || statusKey === "done")) return "closed";
+  if (change === "status") {
+    const targetStep = workflow?.steps?.find(step => step.statusKey === statusKey);
+    if (!targetStep || targetStep.requiresReview) return "none";
+    // Moving back to backlog invalidates approvals for later review gates.
+    if (statusKey !== "blocked" && workflow?.steps?.some(step => step.requiresReview && step.position < targetStep.position)) return "none";
+    const handler = targetStep.handler;
+    if (workflow?.isScoped && handler.id && (handler.type !== assignee.type || handler.id !== assignee.id)) return "none";
+  }
+  if (waitingCount > 0) return "prerequisites";
+  return "start";
+}

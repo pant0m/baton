@@ -16,6 +16,7 @@
 - 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
 - 关闭任务或重派原负责人为智能体的任务时，在小队和智能体之后按 ID 升序一并锁定来源运行和受影响的排队运行。取消这些排队运行后，按 ID 升序处理其待交付的运行输入。
 - `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
+- `Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
 - `Agent.Archive` 只按 `agents → runs → run_inputs` 加锁，取消未完成的任务和聊天运行，撤销令牌，并将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`）。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
 - `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。

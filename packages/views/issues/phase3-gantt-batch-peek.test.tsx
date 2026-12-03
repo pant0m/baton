@@ -725,3 +725,75 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
     }),
   );
 });
+
+test("defers a batch assignment with one status and assignee update", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo"), issue(2, "todo", { waiting_count: 1 })],
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issues/batch" && method === "POST") {
+        return Response.json({ updated_ids: ["id-1", "id-2"], deleted_ids: [], skipped: [] });
+      }
+    },
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
+  const toolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
+  fireEvent.change(within(toolbar).getByLabelText(t("batchActionAssignee")), { target: { value: `agent:${activeAgent.id}` } });
+  const assignment = await screen.findByRole("dialog", { name: t("issueAssignStarts", { name: activeAgent.name }) });
+  expect(writes).toEqual([]);
+  fireEvent.click(within(assignment).getByRole("button", { name: t("issueAssignWithoutStart") }));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/batch",
+    method: "POST",
+    body: { issue_ids: ["id-1", "id-2"], action: "update", assignee_type: "agent", assignee_id: activeAgent.id, status_key: "backlog" },
+  }]));
+});
+
+test("batch backlog exit asks once and counts only issues that would start", async () => {
+  const assignee = { type: "agent", id: activeAgent.id };
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "backlog", { assignee }), issue(2, "backlog", { assignee, waiting_count: 1 }), issue(3, "backlog")],
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issues/batch" && method === "POST") {
+        return Response.json({ updated_ids: ["id-1", "id-2", "id-3"], deleted_ids: [], skipped: [] });
+      }
+    },
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
+  const toolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
+  fireEvent.change(within(toolbar).getByLabelText(t("batchActionStatus")), { target: { value: "todo" } });
+  const confirmation = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  expect(within(confirmation).getByText("有 1 项任务会立即开始。")).toBeTruthy();
+  expect(writes).toEqual([]);
+  fireEvent.click(within(confirmation).getByRole("button", { name: "开始" }));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/batch",
+    method: "POST",
+    body: { issue_ids: ["id-1", "id-2", "id-3"], action: "update", status_key: "todo" },
+  }]));
+});
+
+test("peek status editing confirms starting an assigned issue from backlog", async () => {
+  const row = issue(1, "backlog", { assignee: { type: "agent", id: activeAgent.id } });
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [row],
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issues/id-1" && method === "PATCH") return Response.json({ ...row, status_key: "todo" });
+    },
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: " ", code: "Space" });
+  const drawer = await screen.findByRole("complementary", { name: t("issuePeekDrawerLabel") });
+  fireEvent.change(await within(drawer).findByLabelText(t("issueStatus")), { target: { value: "todo" } });
+  const start = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  expect(writes).toEqual([]);
+  fireEvent.click(within(start).getByRole("button", { name: "开始" }));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues/id-1", method: "PATCH", body: { status_key: "todo" } }]));
+});

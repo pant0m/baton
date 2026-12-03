@@ -287,3 +287,44 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 		conflictError(service.ErrCommentDeleted, "comment_deleted"),
 	)
 }
+
+func (h *Handler) previewCommentRouting(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !h.readCollaborationJSON(w, r, &fields, 2<<20) {
+		return
+	}
+	var in service.CommentPreviewInput
+	for field, raw := range fields {
+		switch field {
+		case "body":
+			if err := json.Unmarshal(raw, &in.Body); err != nil {
+				writeValidationError(w, field, "expected a string")
+				return
+			}
+		case "reply_to_id":
+			var id uuid.UUID
+			if err := json.Unmarshal(raw, &id); err != nil || id == uuid.Nil {
+				writeValidationError(w, field, "expected a UUID")
+				return
+			}
+			in.ReplyToID = &id
+		default:
+			writeValidationError(w, field, "unknown comment preview field")
+			return
+		}
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "preview comment routing", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	recipients, err := h.comments.PreviewRouting(r.Context(), ws.ID, chi.URLParam(r, "issue"), actor, in)
+	if err != nil {
+		h.writeCommentError(w, "preview comment routing", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Recipients []service.CommentPreviewRecipient `json:"recipients"`
+	}{recipients})
+}

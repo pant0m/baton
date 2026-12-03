@@ -1,8 +1,11 @@
 import {
-  ApiError, actorKeyOf, applicableSteps, decodeActorKey, handoffTarget, resolveIssueWorkflow, useCreateIssueMutation, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
+  ApiError, actorKeyOf, applicableSteps, issueStartOutcome, decodeActorKey, handoffTarget, issueQueryOptions,
+  resolveIssueWorkflow, statusesQueryOptions, useCreateIssueMutation,
+  type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
@@ -64,6 +67,11 @@ export function CreateIssueDialog({
   const labels = labelQuery.data?.labels;
   const [labelIds, setLabelIds] = useState<readonly string[]>(fields?.labelIds ?? []);
   const [dependencies, setDependencies] = useState(fields?.dependencies ?? "");
+  const [debouncedDependencies, setDebouncedDependencies] = useState(dependencies);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedDependencies(dependencies), 350);
+    return () => clearTimeout(timer);
+  }, [dependencies]);
   const [parent, setParent] = useState(fields?.parent ?? "");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -86,6 +94,43 @@ export function CreateIssueDialog({
   const handler = handoffTarget({ ...subject, statusKey: "" }, statusKey || "todo", steps, {
     memberIds, setsAssignee: assigneeValue !== "", hasScopedWorkflow: resolved.isScoped,
   });
+
+  const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));
+  const statuses = statusesQuery.data?.statuses;
+  const effectiveStatusKey = statusKey || "todo";
+  const assignment = {
+    assignee: assignee ?? null,
+    statusKey: effectiveStatusKey,
+    statusCategory: statuses?.find(status => status.key === effectiveStatusKey)?.category,
+  };
+  const initialOutcome = issueStartOutcome(assignment);
+  const dependsOn = dependencies.trim().split(/[\s,，、]+/u).filter(Boolean);
+  const checkingPrerequisites = !unavailableAssignee && initialOutcome === "start" && dependsOn.length > 0;
+  const dependencyRefs = checkingPrerequisites && dependencies === debouncedDependencies && dependsOn.length <= 50
+    ? [...new Set(dependsOn)] : [];
+  const prerequisiteQueries = useQueries({
+    queries: dependencyRefs.map(ref => ({
+      ...issueQueryOptions(api, workspace.id, ref),
+      retry: false,
+    })),
+  });
+  let assignmentHint: string | undefined;
+  if (!unavailableAssignee && initialOutcome !== "none") {
+    const name = actorLabel(assignment.assignee, members, membersTruncated, agents, squads);
+    if (initialOutcome === "backlog") {
+      assignmentHint = t("issueCreateStartBacklog", { name });
+    } else if (initialOutcome === "closed") {
+      assignmentHint = t("issueCreateStartClosed", { name });
+    } else if (!checkingPrerequisites) {
+      assignmentHint = t("issueCreateStarts", { name });
+    } else if (prerequisiteQueries.length > 0 && statuses && prerequisiteQueries.every(query => query.data)) {
+      const waitingCount = prerequisiteQueries.filter(query =>
+        statuses.find(status => status.key === query.data?.statusKey)?.category !== "done").length;
+      assignmentHint = issueStartOutcome({ ...assignment, waitingCount }) === "prerequisites"
+        ? t("issueCreateStartsAfterPrerequisites", { name })
+        : t("issueCreateStarts", { name });
+    }
+  }
 
   function handleTypeChange(nextKey: string) {
     setSelectedTypeKey(nextKey);
@@ -138,7 +183,6 @@ export function CreateIssueDialog({
           return;
         }
       }
-      const dependsOn = dependencies.trim().split(/[\s,，、]+/u).filter(Boolean);
       const nonEmptyCustomFields: Record<string, string> = {};
       for (const customField of selectedType?.fields ?? []) {
         const raw = customFieldValues[customField.key] ?? "";
@@ -355,6 +399,7 @@ export function CreateIssueDialog({
         {(agentQuery.isError || squadQuery.isError) && <LoadFeedback queries={[agentQuery, squadQuery]} />}
         <div aria-live="polite">
           {handler && <p className="text-caption text-muted">{t("issueHandoffCreate", { member: members ? memberName(handler.id, members, membersTruncated) : t("issueConfiguredHandler") })}</p>}
+          {assignmentHint && <p className="text-caption text-muted">{assignmentHint}</p>}
         </div>
         <Field label={t("issueParent")} error={errors.parent}>{props => <Input {...props} value={parent}
           onChange={event => {

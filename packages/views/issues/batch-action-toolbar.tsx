@@ -6,8 +6,10 @@ import {
   type Agent,
   type BatchIssuesInput,
   type BatchIssuesResult,
+  type Issue,
   type Member,
   type ProjectListItem,
+  type ResolvedIssueWorkflow,
   type Status,
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog, Select } from "@baton/ui";
@@ -18,6 +20,7 @@ import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ActorOptions, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
 export interface BatchOutcomeBanner {
@@ -53,6 +56,8 @@ export function formatBatchOutcome(
 
 export function BatchActionToolbar({
   selectedIds,
+  findIssueById,
+  resolveWorkflow,
   statuses,
   statusName,
   members,
@@ -62,6 +67,8 @@ export function BatchActionToolbar({
   onCompleted,
 }: {
   selectedIds: readonly string[];
+  findIssueById: (id: string) => Issue | undefined;
+  resolveWorkflow: (issue: Issue) => ResolvedIssueWorkflow;
   statuses: readonly Status[];
   statusName: (key: string) => string;
   members: readonly Member[];
@@ -77,11 +84,22 @@ export function BatchActionToolbar({
   const labels = labelsQuery.data?.labels ?? [];
   const squadsQuery = useWorkspaceSquads();
   const squads = squadsQuery.data?.squads;
+  const start = useIssueStartConfirmation(statuses, agents, squads);
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string>();
 
   if (selectedIds.length === 0) return null;
+
+  const selectedIssues = () => selectedIds.map(findIssueById).filter(row => row !== undefined);
+
+  function changeStatus(statusKey: string) {
+    const apply = () => { void runBatch({ action: "update", statusKey }); };
+    const moves = selectedIssues()
+      .filter(issue => issue.statusKey === "backlog")
+      .map(issue => ({ issue, workflow: resolveWorkflow(issue) }));
+    if (!start.confirmBacklogExit(moves, statusKey, apply, true)) apply();
+  }
 
   async function runBatch(patch: Omit<BatchIssuesInput, "issueIds">) {
     if (batch.isPending) return;
@@ -122,7 +140,7 @@ export function BatchActionToolbar({
             disabled={batch.isPending}
             onChange={event => {
               const statusKey = event.currentTarget.value;
-              if (statusKey) void runBatch({ action: "update", statusKey });
+              if (statusKey) changeStatus(statusKey);
             }}
           >
             <option value="">{t("batchActionStatus")}</option>
@@ -147,10 +165,13 @@ export function BatchActionToolbar({
               }
               const actor = decodeActorKey(raw);
               if (actor) {
-                void runBatch({
-                  action: "update",
-                  assigneeType: actor.type,
-                  assigneeId: actor.id,
+                start.confirmAssignment(selectedIssues(), actor, statusKey => {
+                  void runBatch({
+                    action: "update",
+                    assigneeType: actor.type,
+                    assigneeId: actor.id,
+                    ...(statusKey && { statusKey }),
+                  });
                 });
               }
             }}
@@ -272,6 +293,7 @@ export function BatchActionToolbar({
         </div>
       </div>
 
+      {start.dialog}
       {confirmDelete && (
         <ConfirmDialog
           title={t("batchDeleteConfirmTitle")}

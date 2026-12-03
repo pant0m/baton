@@ -371,3 +371,34 @@ test("editing a saved comment resolves document mention titles without losing ed
   click(t("save"));
   await waitFor(() => expect(submittedEdited).toHaveBeenCalledWith(`! ${savedMarkdown}`, []));
 });
+
+test("previews a reply politely and posting is independent of the preview", async () => {
+  let previewAttempts = 0;
+  const { writes } = mountSettings(<NewComment issueId="issue" replyToId="root" members={[member]} membersReady apiBase="https://baton.test" />, path => {
+    if (path === commentPath + "/preview") {
+      if (++previewAttempts > 1) return failure("unexpected", 500);
+      return Response.json({ recipients: [
+        { type: "agent", id: agent.id, name: agent.name, outcome: "start", reason: "routed" },
+        { type: "squad", id: squad.id, name: squad.name, outcome: "skipped", reason: "backlog" },
+        { type: "agent", id: "ae595c3a-ddf6-46b9-b375-46067bca6b1b", name: "Another bot", outcome: "skipped", reason: "new_reason" },
+      ] });
+    }
+    if (path === commentPath) return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
+    return failure("unexpected", 500);
+  });
+  await screen.findByRole("textbox", { name: t("issueReplyBody") });
+  fill(t("issueReplyBody"), "Please continue");
+  const previewText = t("commentPreviewStarts", { names: agent.name });
+  const hint = await screen.findByText(previewText);
+  expect(hint.closest('[aria-live="polite"]')).toBeTruthy();
+  expect(screen.getByText(`不会开始：${squad.name}（任务在待规划）、Another bot（暂不可用）`)).toBeTruthy();
+  expect(writes[0]?.body).toEqual({ body: "Please continue", reply_to_id: "root" });
+
+  fill(t("issueReplyBody"), "A correction");
+  await waitFor(() => expect(previewAttempts).toBe(2));
+  expect(screen.queryByText(previewText)).toBeNull();
+  click(t("issueSend"));
+  await waitFor(() => expect(writes.at(-1)).toMatchObject({
+    path: commentPath, body: { body: "A correction", reply_to_id: "root" },
+  }));
+});

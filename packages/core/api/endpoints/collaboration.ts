@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ActivityListSchema } from "../../activities/schema";
 import { IssueAttachmentListSchema } from "../../attachments/schema";
 import { upload } from "../../attachments/upload";
-import { CommentSchema, CommentListSchema, CommentReactionsResponseSchema, CreateCommentResponseSchema } from "../../comments/schema";
+import { CommentSchema, CommentListSchema, CommentRoutingPreviewSchema, CommentReactionsResponseSchema, CreateCommentResponseSchema } from "../../comments/schema";
 import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import {
@@ -158,6 +158,11 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
       return request(() => `${issuePath(issueId)}/comments`, scope, (data, headers) => ({
         ...CommentListSchema.parse(data), truncated: truncated(headers),
       }));
+    },
+    previewCommentRouting(issueId, { body, replyToId }, scope = {}) {
+      return request(() => `${issuePath(issueId)}/comments/preview`, {
+        ...scope, method: "POST", body: { body, reply_to_id: replyToId },
+      }, data => CommentRoutingPreviewSchema.parse(data));
     },
     createComment(issueId, { body, replyToId, attachmentIds, client_op_id, busy_actions }) {
       return request(() => `${issuePath(issueId)}/comments`, {

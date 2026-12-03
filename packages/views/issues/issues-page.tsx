@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  boardColumnQueryOptions, handoffTarget, membersQueryOptions, projectQueryOptions,
+  boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, projectQueryOptions,
   projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation,
   workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage,
   type ReviewDeliveryInput, type WorkflowStep,
@@ -9,7 +9,7 @@ import {
 import { Button, Callout, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useWorkspaceAgents } from "../shared/actor-options";
+import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
@@ -18,6 +18,7 @@ import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
 import { BoardSwimlanes } from "./board-swimlanes";
@@ -213,6 +214,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const membersQuery = useQuery(membersQueryOptions(api, wsId));
   const agentQuery = useWorkspaceAgents();
   const agents = agentQuery.data?.agents;
+  const squads = useWorkspaceSquads().data?.squads;
   const move = useMoveIssueMutation(api, wsId);
   const updateIssue = useUpdateIssueMutation(api, wsId);
   const { dismissed } = useOnboardingGuide();
@@ -239,6 +241,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   useLayoutEffect(() => restoreMenuFocus());
 
   const statuses = statusesQuery.data?.statuses ?? [];
+  const issueStart = useIssueStartConfirmation(statuses, agents, squads);
   const workflows = workflowsQuery.data?.workflows;
   const members = membersQuery.data?.members;
   const membersTruncated = membersQuery.data?.truncated;
@@ -401,7 +404,13 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   async function assignStarterIssue(issueId: string, agentId: string) {
     setAssignError(undefined);
     try {
-      await updateIssue.mutateAsync({ id: issueId, input: { assignee: { type: "agent", id: agentId } } });
+      const issue = findIssueById(issueId) ?? await client.fetchQuery(issueQueryOptions(api, wsId, issueId));
+      const assignee = { type: "agent", id: agentId } as const;
+      issueStart.confirmAssignment([issue], assignee, statusKey => {
+        void updateIssue.mutateAsync({
+          id: issueId, input: { assignee, ...(statusKey && { statusKey }) },
+        }).catch(cause => setAssignError(errorMessage(cause)));
+      });
     } catch (cause) {
       setAssignError(errorMessage(cause));
     }
@@ -453,7 +462,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     return input && plannedPosition(cards, issue.id, input);
   };
 
-  async function send(issue: Issue, target: MoveTarget, confirmedMember?: string, delivery?: ReviewDeliveryInput) {
+  async function send(issue: Issue, target: MoveTarget, confirmed: {
+    memberId?: string; delivery?: ReviewDeliveryInput; backlog?: boolean;
+  } = {}) {
     // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
     const current = cardsIn(issue.statusKey)?.find(card => card.id === issue.id);
     const unchanged = () => {
@@ -474,15 +485,18 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     if (!input) return unchanged();
     const confirmation = reviewMove.checkMove(current, target.statusKey, issueSteps);
     if (confirmation && await confirmation) return;
+    const requiresReview = !!issueSteps?.find(step => step.statusKey === target.statusKey)?.requiresReview;
     const handler = handoffTarget(current, target.statusKey, issueSteps, {
       memberIds,
-      hasScopedWorkflow: issueResolved.isScoped,
+      hasScopedWorkflow: issueResolved.isScoped || requiresReview,
     });
-    const requiresReview = !!issueSteps?.find((step) => step.statusKey === target.statusKey)?.requiresReview;
-    if (handler && (handler.id !== confirmedMember || (requiresReview && !delivery))) {
+    if (handler && (handler.id !== confirmed.memberId || (requiresReview && !confirmed.delivery))) {
       setPendingMove({ issue: current, target, memberId: handler.id, requiresReview });
       return;
     }
+    if (!handler && !confirmed.memberId && !confirmed.backlog &&
+      issueStart.confirmBacklogExit([{ issue: current, workflow: issueResolved }], target.statusKey,
+        () => { void send(current, target, { backlog: true }); })) return;
     const button = target.menuTrigger;
     const source = cardsIn(current.statusKey) ?? [];
     const sourceIndex = source.findIndex(card => card.id === current.id);
@@ -493,7 +507,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     } : null;
     if (focus) menuFocus.current = focus;
     try {
-      await move.mutateAsync({ id: current.id, input: { ...input, ...delivery } });
+      await move.mutateAsync({ id: current.id, input: { ...input, ...confirmed.delivery } });
       setRefusal(undefined);
       const status = statusName(target.statusKey);
       if (!button) {
@@ -614,6 +628,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
               <IssueList
                 filterResetKey={filterResetKey}
                 visibleIssueIds={visibleListIds}
+                findIssueById={findIssueById}
+                resolveWorkflow={resolveFor}
                 statuses={statuses}
                 statusName={statusName}
                 members={members ?? []}
@@ -679,12 +695,14 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         onClose={() => setPeekIssueId(null)}
       />
     )}
+    {issueStart.dialog}
     {triageMode && focusedIssue && (
       <IssueQuickTriageDialog
         key={`${triageMode}:${focusedIssue.id}`}
         mode={triageMode}
         issue={focusedIssue}
         destinations={destinations(focusedIssue)}
+        statuses={statuses}
         statusName={statusName}
         statusColor={statusColor}
         members={members}
@@ -707,7 +725,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       reviewIssueId={pendingMove.requiresReview ? pendingMove.issue.id : undefined}
       onClose={() => setPendingMove(undefined)} onConfirm={(delivery) => {
         setPendingMove(undefined);
-        void send(pendingMove.issue, pendingMove.target, pendingMove.memberId, delivery);
+        void send(pendingMove.issue, pendingMove.target, { memberId: pendingMove.memberId, delivery });
       }} />}
   </section>;
 }

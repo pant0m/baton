@@ -1,6 +1,6 @@
 "use client";
 
-import type { Agent, Member, ProjectListItem, Status } from "@baton/core";
+import type { Agent, Issue, Member, ProjectListItem, ResolvedIssueWorkflow, Status } from "@baton/core";
 import { Button, Callout, Checkbox } from "@baton/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { t } from "../i18n";
@@ -22,6 +22,8 @@ export function useIssueBatchSelection() {
 export function IssueList({
   filterResetKey = "",
   visibleIssueIds = [],
+  findIssueById,
+  resolveWorkflow,
   statuses = [],
   statusName = key => key,
   members = [],
@@ -31,6 +33,8 @@ export function IssueList({
 }: {
   filterResetKey?: string;
   visibleIssueIds?: readonly string[];
+  findIssueById: (id: string) => Issue | undefined;
+  resolveWorkflow: (issue: Issue) => ResolvedIssueWorkflow;
   statuses?: readonly Status[];
   statusName?: (key: string) => string;
   members?: readonly Member[];
@@ -144,6 +148,8 @@ export function IssueList({
 
         <BatchActionToolbar
           selectedIds={activeSelectedIds}
+          findIssueById={findIssueById}
+          resolveWorkflow={resolveWorkflow}
           statuses={statuses}
           statusName={statusName}
           members={members}

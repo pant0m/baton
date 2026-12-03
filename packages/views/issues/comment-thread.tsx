@@ -70,7 +70,7 @@ export function NewComment({ issueId, agents, members, membersReady, membersTrun
   }
 
   return <>
-    {(!replyToId || !receipt) && <CommentEditor key={generation} issueId={issueId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
+    {(!replyToId || !receipt) && <CommentEditor key={generation} issueId={issueId} replyToId={replyToId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
       label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create" compact={compact}
       submitLabel={t("issueSend")} autoFocus={!!replyToId}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}

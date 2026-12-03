@@ -6,6 +6,9 @@ ORDER BY lower(name), id;
 -- name: GetSquad :one
 SELECT * FROM squads WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: ListSquadsByIDs :many
+SELECT * FROM squads WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
+
 -- name: LockSquadsForWrite :many
 SELECT * FROM squads WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
 ORDER BY id FOR UPDATE;

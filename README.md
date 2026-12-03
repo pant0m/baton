@@ -57,6 +57,8 @@ Each new workspace includes a Chief of Staff named 接力官. Tell it what you n
     - **`direct_handoff`**: Peer members hand off directly via `@`, automatically escalating to the squad lead after 3 back-and-forth rounds between a pair or 20 handoffs within 24 hours.
     - **`parallel_review`**: Fans out concurrent `squad_parallel` runs across all non-leader members and automatically triggers a `squad_synthesis` run on the squad lead once every branch finishes.
     - **`maker_checker`**: Pairs a non-leader Maker (`squad_dispatch`) with the Squad Lead Checker (`squad_review`) in an internal verification loop prior to human delivery.
+  - Before you post an issue comment, see who it will wake, who is already running, and why any recipients will be skipped. Workspace members can preview routing with `POST /api/issues/{issue}/comments/preview`, using `body` and an optional `reply_to_id`.
+  - When an assignment would trigger a run, choose to start now, assign and move the issue to Backlog in one update, or cancel. Leaving Backlog prompts for confirmation if the current assignee would start, with one count for a batch. The create form shows whether its chosen assignee will start and what will hold the start.
   - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.

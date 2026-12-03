@@ -399,6 +399,47 @@ func (q *Queries) ListSquads(ctx context.Context, arg ListSquadsParams) ([]Squad
 	return items, nil
 }
 
+const listSquadsByIDs = `-- name: ListSquadsByIDs :many
+SELECT id, workspace_id, name, description, instructions, mode, leader_agent_id, created_by, archived_at, created_at, updated_at FROM squads WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListSquadsByIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) ListSquadsByIDs(ctx context.Context, arg ListSquadsByIDsParams) ([]Squad, error) {
+	rows, err := q.db.Query(ctx, listSquadsByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Squad{}
+	for rows.Next() {
+		var i Squad
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.Instructions,
+			&i.Mode,
+			&i.LeaderAgentID,
+			&i.CreatedBy,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveSquadsForUse = `-- name: LockActiveSquadsForUse :many
 SELECT id, workspace_id, name, description, instructions, mode, leader_agent_id, created_by, archived_at, created_at, updated_at FROM squads WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL
 ORDER BY id FOR SHARE

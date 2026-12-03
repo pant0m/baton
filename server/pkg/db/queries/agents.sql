@@ -6,6 +6,9 @@ ORDER BY lower(name), id;
 -- name: GetAgent :one
 SELECT * FROM agents WHERE workspace_id = $1 AND id = $2;
 
+-- name: ListAgentsByIDs :many
+SELECT * FROM agents WHERE workspace_id = $1 AND id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- name: LockActiveAgentsForUse :many
 SELECT id FROM agents
 WHERE workspace_id = $1 AND id = ANY(sqlc.arg(ids)::uuid[]) AND archived_at IS NULL

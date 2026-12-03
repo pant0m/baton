@@ -571,3 +571,26 @@ test.each(deliveryMoveCases)("$surface confirms a pending delivery before moving
     body:state === "returned" ? {state,reason:"Revise the report",back_status_key:"todo"} : {state,reason:""},
   }]));
 });
+
+test.each([false, true])("board backlog exit uses one confirmation (member handoff: %s)", async handoff => {
+  const fields = { assignee: { type: "agent", id: activeAgent.id }, ...(handoff && { project_id: project.id }) };
+  const { writes } = mountIssues(handoff ? <IssueBoard projectId={project.id} /> : <IssuesPage />, {
+    issues: [issue(1, "backlog", fields)],
+    handoff: handoff ? "todo" : undefined,
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (method === "POST") return Response.json({ ...issue(1, "todo", fields), rebalanced: false });
+    },
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusTodo")) }));
+  const prompt = handoff ? t("issueConfirmMove") : "现在开始吗？";
+  const confirmation = await screen.findByRole("dialog", { name: prompt });
+  expect(screen.getAllByRole("dialog")).toEqual([confirmation]);
+  expect(writes).toEqual([]);
+  fireEvent.click(within(confirmation).getByRole("button", { name: handoff ? t("issueConfirmMove") : "开始" }));
+  await waitFor(() => expect(writes).toEqual([{
+    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: null, after_id: null },
+  }]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

@@ -9,6 +9,7 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { CommentRoutingPreview } from "./comment-routing-preview";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
@@ -25,6 +26,7 @@ const COMMENT_MENTION_ORDER: readonly MentionEntityType[] = [
 
 type Props = {
   issueId: string;
+  replyToId?: string;
   members: readonly Member[];
   label: string;
   submitLabel: string;
@@ -49,7 +51,7 @@ type Props = {
 const limit = 100_000;
 
 export function CommentEditor({
-  issueId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
+  issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
 }: Props) {
   const { id, slug } = useWorkspace();
@@ -346,6 +348,7 @@ export function CommentEditor({
         />
       </div>}
     </Field>}
+    {comment === "create" && !pending && <CommentRoutingPreview issueId={issueId} body={markdown} replyToId={replyToId} />}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
     {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} compact onChange={nextFiles => {
       setFiles(nextFiles);

@@ -116,7 +116,7 @@ export const commonMessages = {
   guideTaskAgentLabel: "接手智能体",
   guideTaskTargetAgent: "接手智能体：",
   guideAssignStarter: "将 {identifier} 指派给 {agent}",
-  guideAssignStarterHint: "一键把待办任务「{title}」交给该智能体立即执行。",
+  guideAssignStarterHint: "可以将待办任务「{title}」指派给该智能体。",
   guideCreateSampleTask: "新建示例任务并交给 {agent}",
   guideTaskDispatched: "已向智能体派发任务",
   guideSampleTaskTitle: "检查当前执行环境并输出协作就绪报告",
