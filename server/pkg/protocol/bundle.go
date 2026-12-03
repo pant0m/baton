@@ -217,6 +217,7 @@ type ChatExecutionSnapshot struct {
 	Title            string               `json:"title"`
 	Visibility       string               `json:"visibility,omitempty"` // "private" or "workspace"
 	AutoMode         bool                 `json:"auto_mode,omitempty"`
+	SuggestFollowUps bool                 `json:"suggest_follow_ups,omitempty"`
 	TurnSeq          int64                `json:"turn_seq"`
 	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody      string               `json:"trigger_body"`

@@ -18,14 +18,13 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"baton/server/internal/config"
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
@@ -905,21 +904,23 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 		t.Fatalf("expected 0 suggestions while run is unfinished, got %+v, %v", activeSugs, err)
 	}
 
-	// Complete run with CJK assistant message -> returns up to 3 Chinese suggestions!
-	completeTestChatRun(t, f, privChat.ID, sent.Run.ID, "## 索引迁移方案\n1. 添加 GIN 索引\n```sql\nCREATE INDEX issues_fts_idx ON issues USING GIN (...);\n```")
+	reply := "## 索引迁移方案\n1. 添加 GIN 索引"
+	completeTestChatRun(t, f, privChat.ID, sent.Run.ID, reply+"\n\n<baton-followups>\n怎样验证 GIN 索引生效？\n如何回滚索引迁移？\n</baton-followups>")
 	cjkSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
-	if err != nil || len(cjkSugs) == 0 || len(cjkSugs) > 3 {
-		t.Fatalf("expected 1..3 CJK suggestions, got %+v, %v", cjkSugs, err)
+	wantCJK := []service.ChatSuggestion{
+		{ID: "followup-1", Label: "怎样验证 GIN 索引生效？", Prompt: "怎样验证 GIN 索引生效？"},
+		{ID: "followup-2", Label: "如何回滚索引迁移？", Prompt: "如何回滚索引迁移？"},
 	}
-	hasHan := false
-	for _, r := range cjkSugs[0].Label {
-		if unicode.Is(unicode.Han, r) {
-			hasHan = true
-			break
-		}
+	if err != nil || !slices.Equal(cjkSugs, wantCJK) {
+		t.Fatalf("Suggestions = %+v, %v, want %+v", cjkSugs, err, wantCJK)
 	}
-	if !hasHan {
-		t.Fatalf("expected CJK suggestion label for Chinese conversation, got %+v", cjkSugs)
+	detail, err := chats.Get(t.Context(), f.ws, f.owner, privChat.ID, service.ChatGetInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assistant := slices.IndexFunc(detail.Messages, func(msg db.ChatMessage) bool { return msg.Role == "assistant" })
+	if assistant < 0 || detail.Messages[assistant].Body != reply {
+		t.Fatalf("stored messages = %+v, want assistant body %q", detail.Messages, reply)
 	}
 
 	// Shared English chat -> peer CAN read suggestions, and suggestions are in English!
@@ -937,18 +938,21 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 	if err != nil || enSent.Run == nil {
 		t.Fatal(err)
 	}
-	completeTestChatRun(t, f, enChat.ID, enSent.Run.ID, "## Token Bucket Implementation\n1. Step one: track tokens per tenant.\n```go\nfunc allow() bool { return true }\n```")
+	completeTestChatRun(t, f, enChat.ID, enSent.Run.ID, "## Token Bucket Implementation\n1. Track tokens per tenant.\n\n<baton-followups>\nHow can I test burst traffic?\n</baton-followups>")
 	enSugs, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
-	if err != nil || len(enSugs) == 0 || len(enSugs) > 3 {
-		t.Fatalf("expected 1..3 English suggestions for shared chat, got %+v, %v", enSugs, err)
+	wantEN := []service.ChatSuggestion{{ID: "followup-1", Label: "How can I test burst traffic?", Prompt: "How can I test burst traffic?"}}
+	if err != nil || !slices.Equal(enSugs, wantEN) {
+		t.Fatalf("shared chat suggestions = %+v, %v, want %+v", enSugs, err, wantEN)
 	}
-	for _, r := range enSugs[0].Label {
-		if unicode.Is(unicode.Han, r) {
-			t.Fatalf("expected English label for English conversation, got %+v", enSugs)
-		}
+
+	next, err := chats.SendMessage(t.Context(), f.ws, f.owner, enChat.ID, service.SendChatMessageInput{Body: "How can I test burst traffic?"})
+	if err != nil || next.Run == nil {
+		t.Fatalf("send second message: %+v, %v", next, err)
 	}
-	if utf8.RuneCountInString(enSugs[0].Prompt) == 0 {
-		t.Fatalf("expected non-empty prompt: %+v", enSugs[0])
+	completeTestChatRun(t, f, enChat.ID, next.Run.ID, "Use a load generator to send requests above the burst capacity.")
+	noFollowUps, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
+	if err != nil || noFollowUps == nil || len(noFollowUps) != 0 {
+		t.Fatalf("suggestions for reply without follow-ups = %#v, %v, want empty slice", noFollowUps, err)
 	}
 }
 

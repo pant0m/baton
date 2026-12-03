@@ -32,6 +32,9 @@ func TestDocDiscussionRoutingQueueAndLifecycle(t *testing.T) {
 		t.Fatal("carrier accepted direct message")
 	}
 	first := f.claimCollaborationRun(t)
+	if first.Chat == nil || first.Chat.SuggestFollowUps {
+		t.Fatalf("document discussion chat snapshot = %+v", first.Chat)
+	}
 	f.startSteerable(t, first.Run.ID)
 	reply, err := docs.CreateComment(ctx, f.ws, d.ID, f.actor, service.CreateDocCommentInput{ParentID: &root.ID, Body: "Also check title"})
 	if err != nil || reply.ChatID == nil || *reply.ChatID != *root.ChatID || *reply.RunID == *root.RunID {
