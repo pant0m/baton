@@ -89,6 +89,8 @@ done
 	tok2 := "bat_run_2222222222222222222222222222222222222222"
 
 	var claims atomic.Int32
+	// A run parks its process only if it began with the socket connected.
+	var socketUp atomic.Bool
 	finished := make(chan protocol.FinishRunRequest, 2)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,11 +110,16 @@ done
 				if conn.ReadJSON(&msg) != nil {
 					return
 				}
+				socketUp.Store(true)
 				if msg.Type == protocol.TypeHeartbeat {
 					_ = conn.WriteJSON(frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true}))
 				}
 			}
 		case "/api/daemon/runs/claim":
+			if !socketUp.Load() {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			switch claims.Add(1) {
 			case 1:
 				respond(t, w, protocol.RunExecutionBundle{
@@ -424,6 +431,8 @@ done
 	finished := make(chan protocol.FinishRunRequest, 1)
 	var claimed atomic.Bool
 
+	// A run parks its process only if it began with the socket connected.
+	var socketUp atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/daemon/runtime-profiles":
@@ -468,12 +477,13 @@ done
 				if conn.ReadJSON(&msg) != nil {
 					return
 				}
+				socketUp.Store(true)
 				if msg.Type == protocol.TypeHeartbeat {
 					wsOutgoing <- frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true})
 				}
 			}
 		case "/api/daemon/runs/claim":
-			if !claimed.CompareAndSwap(false, true) {
+			if !socketUp.Load() || !claimed.CompareAndSwap(false, true) {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

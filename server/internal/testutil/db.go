@@ -37,6 +37,8 @@ func NewDB(t *testing.T) *pgxpool.Pool {
 
 // NewEmptyDB returns a pool on a freshly created database without any
 // migration applied. The database is dropped when the test finishes.
+const minTestPoolConns = 12
+
 func NewEmptyDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	adminURL := os.Getenv("BATON_TEST_DATABASE_URL")
@@ -56,6 +58,9 @@ func NewEmptyDB(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("parse BATON_TEST_DATABASE_URL: %v", err)
 	}
 	cfg.ConnConfig.Database = name
+	// The default pool size follows the CPU count. Tests that hold several
+	// transactions open at once need the same room on every machine.
+	cfg.MaxConns = max(cfg.MaxConns, minTestPoolConns)
 	locks := newLockOrderTracer()
 	cfg.ConnConfig.Tracer = locks
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
