@@ -2,9 +2,12 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,28 +61,70 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	return cliproc.ParseDraft(engine.DisplayName, result.FinalText)
 }
 
-var curatedModels = []protocol.RuntimeModel{
-	{ID: "gpt-5.4", ModelID: "gpt-5.4", Name: "GPT-5.4"},
-	{ID: "gpt-5.3-codex", ModelID: "gpt-5.3-codex", Name: "GPT-5.3 Codex"},
-	{ID: "gpt-5.2-codex", ModelID: "gpt-5.2-codex", Name: "GPT-5.2 Codex"},
-	{ID: "o4-mini", ModelID: "o4-mini", Name: "o4-mini"},
-	{ID: "o3", ModelID: "o3", Name: "o3"},
+func (a Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
+	return a.models(ctx, opts.Timeout)
 }
 
-// ListModels returns a curated catalog; an empty default keeps Codex's configured model.
-func (a Adapter) ListModels(context.Context, agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
-	models := make([]protocol.RuntimeModel, len(curatedModels))
-	for i, model := range curatedModels {
-		model.Provider, model.Reasoning = "openai", true
-		models[i] = model
+var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:\[\]-]{0,199}$`)
+
+func (a Adapter) models(ctx context.Context, timeout time.Duration) (protocol.ListModelsResponse, error) {
+	catalog := protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}
+	env, secrets, err := cliproc.Env(nil, nil)
+	if err != nil {
+		return catalog, err
 	}
-	return protocol.ListModelsResponse{Models: models}, nil
+	if timeout <= 0 || timeout > 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// debug models is a Codex debug subcommand whose name or output may change.
+	// The catalog can include hundreds of KiB of model instructions.
+	stdout, _, err := cliproc.Capture(queryCtx, 0, a.binary(), []string{"debug", "models"}, env, "", 4<<20)
+	if err := queryCtx.Err(); err != nil {
+		return catalog, fmt.Errorf("Codex model discovery: %w", err)
+	}
+	if err != nil {
+		return catalog, errors.New("Codex model discovery failed")
+	}
+	var output struct {
+		Models []struct {
+			Slug        string `json:"slug"`
+			DisplayName string `json:"display_name"`
+			Visibility  string `json:"visibility"`
+			Priority    int    `json:"priority"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(stdout, &output); err != nil {
+		return catalog, errors.New("Codex returned invalid model catalog JSON")
+	}
+	sort.SliceStable(output.Models, func(i, j int) bool {
+		return output.Models[i].Priority < output.Models[j].Priority
+	})
+	redactor := agent.NewRedactor(secrets...)
+	for _, model := range output.Models {
+		id := model.Slug
+		if model.Visibility != "list" || !modelID.MatchString(id) || redactor.RedactString(id) != id {
+			continue
+		}
+		name := model.DisplayName
+		if name == "" {
+			name = id
+		}
+		catalog.Models = append(catalog.Models, protocol.RuntimeModel{
+			ID: id, ModelID: id, Name: redactor.RedactString(name), Provider: "openai", Reasoning: true,
+		})
+	}
+	if len(catalog.Models) == 0 {
+		return catalog, errors.New("Codex reported no available models")
+	}
+	return catalog, nil
 }
 
 // ProviderStatus derives a closed-set verdict from "codex login status". The
 // command output may include a masked key, so none of it is returned.
 func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOptions) (protocol.ProviderStatusResponse, error) {
-	status := protocol.RuntimeProviderStatus{Provider: "openai", Status: "not_ready", Reason: "credentials_not_configured", ModelCount: len(curatedModels)}
+	status := protocol.RuntimeProviderStatus{Provider: "openai", Status: "not_ready", Reason: "credentials_not_configured"}
 	env, _, err := cliproc.Env(nil, nil)
 	if err != nil {
 		return protocol.ProviderStatusResponse{Providers: []protocol.RuntimeProviderStatus{}}, err
@@ -104,6 +149,10 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 		case strings.Contains(output, "api key"):
 			status.AuthType = "api_key"
 		}
+	}
+	catalog, err := a.models(ctx, timeout)
+	if err == nil {
+		status.ModelCount = len(catalog.Models)
 	}
 	return protocol.ProviderStatusResponse{CheckedAt: time.Now().UTC(), Providers: []protocol.RuntimeProviderStatus{status}}, nil
 }

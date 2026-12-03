@@ -65,6 +65,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"c
 const multiCodexScript = `
 if [ "${1-}" = --version ]; then printf 'codex-cli 0.171.0\n'; exit; fi
 if [ "${1-} ${2-}" = "login status" ]; then printf 'Logged in using ChatGPT\n' >&2; exit; fi
+if [ "${1-} ${2-}" = "debug models" ]; then exec /bin/cat ../../pkg/agent/codex/testdata/models.json; fi
 /bin/cat > prompt.txt
 printf '%s\n' "$@" > args.txt
 printf '%s\n' '{"type":"thread.started","thread_id":"codex-thread"}'

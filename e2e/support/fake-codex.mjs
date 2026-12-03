@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// A deterministic stand-in for the Codex CLI. It speaks only the exec surface Baton uses:
-// `--version`, `login status`, and `exec [resume <id>] --json ... -` with the prompt on stdin.
+// A deterministic stand-in for the Codex CLI commands Baton uses.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { URL } from "node:url";
 import {
   assertRunEnvAndNoTokenLeak, assertScrubbedDaemonEnv, draftRequest, emitEvent as emit, fail, parseOptions, postIssueComment,
   requireIssue, triggeringComments, waitForRelease,
@@ -18,6 +18,10 @@ if (args.length === 1 && args[0] === "--version") {
 }
 if (args.length === 2 && args[0] === "login" && args[1] === "status") {
   process.stdout.write("Logged in using ChatGPT\n");
+  process.exit(0);
+}
+if (args.length === 2 && args[0] === "debug" && args[1] === "models") {
+  process.stdout.write(readFileSync(new URL("../../server/pkg/agent/codex/testdata/models.json", import.meta.url), "utf8"));
   process.exit(0);
 }
 if (args[0] !== "exec") fail(`Unexpected Codex command: ${args.join(" ")}`);
