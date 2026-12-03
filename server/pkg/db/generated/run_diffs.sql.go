@@ -66,6 +66,44 @@ func (q *Queries) GetLatestIssueRunDiffAtOrBefore(ctx context.Context, arg GetLa
 	return i, err
 }
 
+const getPreviousReviewCumulativeDiff = `-- name: GetPreviousReviewCumulativeDiff :one
+SELECT d.run_id, d.workspace_id, d.issue_id, d.base_sha, d.head_sha, d.branch_name, d.files_json, d.patch_text, d.truncated, d.secret_redacted, d.total_additions, d.total_deletions, d.created_at, d.cumulative, d.machine_id, d.directory, d.target_branch FROM issue_reviews r
+JOIN run_diffs d ON d.workspace_id = r.workspace_id AND d.issue_id = r.issue_id
+    AND d.run_id = r.source_run_id AND d.cumulative
+WHERE r.workspace_id = $1 AND r.issue_id = $2 AND r.round_no = $3
+`
+
+type GetPreviousReviewCumulativeDiffParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RoundNo     int32     `json:"round_no"`
+}
+
+func (q *Queries) GetPreviousReviewCumulativeDiff(ctx context.Context, arg GetPreviousReviewCumulativeDiffParams) (RunDiff, error) {
+	row := q.db.QueryRow(ctx, getPreviousReviewCumulativeDiff, arg.WorkspaceID, arg.IssueID, arg.RoundNo)
+	var i RunDiff
+	err := row.Scan(
+		&i.RunID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.BaseSha,
+		&i.HeadSha,
+		&i.BranchName,
+		&i.FilesJson,
+		&i.PatchText,
+		&i.Truncated,
+		&i.SecretRedacted,
+		&i.TotalAdditions,
+		&i.TotalDeletions,
+		&i.CreatedAt,
+		&i.Cumulative,
+		&i.MachineID,
+		&i.Directory,
+		&i.TargetBranch,
+	)
+	return i, err
+}
+
 const getRunDiff = `-- name: GetRunDiff :one
 SELECT run_id, workspace_id, issue_id, base_sha, head_sha, branch_name, files_json, patch_text, truncated, secret_redacted, total_additions, total_deletions, created_at, cumulative, machine_id, directory, target_branch FROM run_diffs
 WHERE workspace_id = $1 AND run_id = $2 AND cumulative = $3

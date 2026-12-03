@@ -255,11 +255,13 @@ export const ReviewDiffResponseSchema = z.object({
   review_id: z.string(),
   run_id: z.string().nullish().transform((value) => value ?? null),
   diff: RunDiffSchema.nullish().transform((value) => value ?? null),
+  changed_files: z.array(z.string()).nullish().transform((items) => items ?? null),
   line_comments: z.array(ReviewLineCommentSchema).nullish().transform((items) => items ?? []),
-}).transform(({ review_id, run_id, diff, line_comments }) => ({
+}).transform(({ review_id, run_id, diff, changed_files, line_comments }) => ({
   reviewId: review_id,
   runId: run_id,
   diff,
+  changedFiles: changed_files,
   lineComments: line_comments,
 }));
 

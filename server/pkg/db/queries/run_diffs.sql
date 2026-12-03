@@ -25,6 +25,12 @@ RETURNING *;
 SELECT * FROM run_diffs
 WHERE workspace_id = $1 AND run_id = $2 AND cumulative = @cumulative;
 
+-- name: GetPreviousReviewCumulativeDiff :one
+SELECT d.* FROM issue_reviews r
+JOIN run_diffs d ON d.workspace_id = r.workspace_id AND d.issue_id = r.issue_id
+    AND d.run_id = r.source_run_id AND d.cumulative
+WHERE r.workspace_id = @workspace_id AND r.issue_id = @issue_id AND r.round_no = @round_no;
+
 -- name: GetLatestIssueRunDiffAtOrBefore :one
 SELECT * FROM run_diffs
 WHERE workspace_id = $1 AND issue_id = $2 AND NOT cumulative AND created_at <= $3

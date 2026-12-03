@@ -10,7 +10,7 @@ import {
   type RunDiff,
   type RunDiffFileStatus,
 } from "@baton/core";
-import { Badge, Button, CopyButton, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
+import { Badge, Button, CopyButton, Callout, Checkbox, Field, Textarea, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
@@ -209,6 +209,7 @@ export function ReviewDiffPanel({
   const deleteComment = useDeleteReviewLineCommentMutation(api, workspace.id);
 
   const [collapsed, setCollapsed] = useState(false);
+  const [onlyChangedFiles, setOnlyChangedFiles] = useState(true);
   const [selectedFilePath, setSelectedFilePath] = useState<string>();
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor | null>(null);
   const [draftBody, setDraftBody] = useState("");
@@ -240,7 +241,15 @@ export function ReviewDiffPanel({
 
   if (!diff) return null;
 
-  const activeFile = fileEntries.find(entry => entry.path === selectedFilePath) ?? fileEntries[0];
+  const changedPaths = isPendingReview ? diffQuery.data?.changedFiles : null;
+  const changedFiles = changedPaths ? new Set(changedPaths) : null;
+  const filtered = changedFiles !== null && onlyChangedFiles;
+  const visibleFiles = filtered ? fileEntries.filter(entry => changedFiles.has(entry.path)) : fileEntries;
+  const hiddenCount = fileEntries.length - visibleFiles.length;
+  const removedFiles = filtered ? new Set(changedFiles) : new Set<string>();
+  for (const entry of visibleFiles) removedFiles.delete(entry.path);
+
+  const activeFile = visibleFiles.find(entry => entry.path === selectedFilePath) ?? visibleFiles[0];
   const activeFileComments = activeFile
     ? lineComments.filter(comment => comment.filePath === activeFile.path)
     : [];
@@ -545,13 +554,28 @@ export function ReviewDiffPanel({
             </Callout>
           )}
 
-          {fileEntries.length > 0 && (
+          {changedFiles && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-ink">
+                <Checkbox checked={onlyChangedFiles} onChange={event => setOnlyChangedFiles(event.currentTarget.checked)} />
+                {t("reviewDiffOnlyChangedFiles")}
+              </label>
+              <span className="text-dense text-muted" role="status">
+                {t("reviewDiffHiddenFiles", { count: hiddenCount })}
+              </span>
+            </div>
+          )}
+          {filtered && changedFiles.size === 0 && (
+            <p className="text-caption text-muted">{t("reviewDiffNoRoundChanges")}</p>
+          )}
+
+          {visibleFiles.length > 0 && (
             <div
               role="tablist"
               aria-label={t("reviewDiffFileList")}
               className="flex flex-wrap gap-1.5"
             >
-              {fileEntries.map(entry => {
+              {visibleFiles.map(entry => {
                 const selected = entry.path === activeFile?.path;
                 const fileCommentCount = commentCountsByFile.get(entry.path) ?? 0;
                 return (
@@ -582,12 +606,29 @@ export function ReviewDiffPanel({
                     <span className="font-mono text-dense text-danger-ink tabular-nums">
                       {`-${entry.deletions}`}
                     </span>
+                    {changedFiles?.has(entry.path) && (
+                      <Badge tone="info">{t("reviewDiffChangedThisRound")}</Badge>
+                    )}
                     {fileCommentCount > 0 && (
                       <Badge tone="info">{fileCommentCount}</Badge>
                     )}
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {removedFiles.size > 0 && (
+            <div className="grid gap-1 text-caption text-muted">
+              <p>{t("reviewDiffRemovedThisRound")}</p>
+              <ul className="flex flex-wrap gap-1.5">
+                {[...removedFiles].map(path => (
+                  <li key={path} className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-divider px-2 py-1">
+                    <span className="truncate font-mono" title={path}>{path}</span>
+                    <Badge tone="info">{t("reviewDiffChangedThisRound")}</Badge>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 

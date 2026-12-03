@@ -71,6 +71,64 @@ test("ReviewDiffPanel renders nothing when a review round has no code diff", asy
   expect(screen.queryByRole("region", { name: t("reviewDiffTitle") })).toBeNull();
 });
 
+test("ReviewDiffPanel starts with round changes and can restore the full list", async () => {
+  mountIssues(
+    <ReviewDiffPanel issueId={issueId} reviewId={reviewId} canComment isPendingReview currentUserId="alice" canAdmin />,
+    {
+      respond: url => {
+        if (url.pathname === diffEndpoint) return Response.json({
+          review_id: reviewId,
+          diff: { ...sampleDiff, cumulative: true },
+          changed_files: ["README.md", "reverted.md"],
+        });
+      },
+    },
+  );
+
+  const toggle = await screen.findByRole("checkbox", { name: "只看本轮改动的文件" });
+  expect(toggle).toHaveProperty("checked", true);
+  expect(screen.getByText("隐藏 1 个文件")).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: /src\/auth\.ts/u })).toBeNull();
+  const changedTab = screen.getByRole("tab", { name: /README\.md/u, selected: true });
+  expect(within(changedTab).getByText("本轮有改动")).toBeTruthy();
+  expect(screen.getByText("reverted.md")).toBeTruthy();
+
+  fireEvent.click(toggle);
+  const unchangedTab = screen.getByRole("tab", { name: /src\/auth\.ts/u });
+  expect(within(unchangedTab).queryByText("本轮有改动")).toBeNull();
+  expect(screen.getByRole("tab", { name: /README\.md/u })).toBeTruthy();
+  expect(screen.queryByText("reverted.md")).toBeNull();
+
+  fireEvent.click(unchangedTab);
+  fireEvent.click(toggle);
+  expect(screen.getByRole("tab", { name: /README\.md/u, selected: true })).toBeTruthy();
+});
+
+test.each([[undefined, false], [[], true]] as const)(
+  "ReviewDiffPanel distinguishes unavailable comparison from an empty result (%j)",
+  async (changedFiles, canFilter) => {
+    mountIssues(
+      <ReviewDiffPanel issueId={issueId} reviewId={reviewId} canComment isPendingReview currentUserId="alice" canAdmin />,
+      { respond: url => url.pathname === diffEndpoint ? Response.json({
+        review_id: reviewId,
+        diff: { ...sampleDiff, cumulative: true },
+        changed_files: changedFiles,
+      }) : undefined },
+    );
+
+    await screen.findByRole("region", { name: t("reviewDiffTitle") });
+    const toggle = screen.queryByRole("checkbox", { name: "只看本轮改动的文件" });
+    if (canFilter) {
+      expect(toggle).toHaveProperty("checked", true);
+      expect(screen.queryByRole("tablist")).toBeNull();
+      expect(screen.getByText("本轮没有改动的文件")).toBeTruthy();
+    } else {
+      expect(toggle).toBeNull();
+      expect(screen.getAllByRole("tab")).toHaveLength(2);
+    }
+  },
+);
+
 test("ReviewDiffPanel renders diff stats, secret redaction & truncation callouts, file switching, and inline line comment creation & deletion", async () => {
   let lineComments = [
     {
