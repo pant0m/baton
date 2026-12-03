@@ -1,0 +1,262 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { mountIssues } from "../issues/issue-test-support";
+import { workspace } from "../test-support";
+import { DocsPage } from "./docs-page";
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+});
+
+const timestamp = "2026-04-16T09:00:00.000Z";
+
+function makeDoc(
+  id: string,
+  title: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    workspace_id: workspace.id,
+    project_id: null as string | null,
+    parent_id: null as string | null,
+    folder_id: null as string | null,
+    title,
+    icon: "doc",
+    position: 1000,
+    revision: 1,
+    created_by_type: "member",
+    created_by_id: "alice",
+    updated_by_type: "member",
+    updated_by_id: "alice",
+    archived_at: null as string | null,
+    created_at: timestamp,
+    updated_at: timestamp,
+    ...overrides,
+  };
+}
+
+function makeFolder(
+  id: string,
+  name: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    workspace_id: workspace.id,
+    parent_id: null as string | null,
+    name,
+    position: 1000,
+    created_by_type: "member",
+    created_by_id: "alice",
+    created_at: timestamp,
+    updated_at: timestamp,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("sidebar top + menu, folder & doc row menus, full-text search, and toggleable outline work end-to-end", async () => {
+  const copy = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: copy },
+  });
+
+  let folders = [
+    makeFolder("f-eng", "Engineering"),
+    makeFolder("f-api", "API", { parent_id: "f-eng" }),
+  ];
+  let docs = [
+    makeDoc("doc-1", "Service Architecture", { folder_id: "f-api" }),
+    makeDoc("doc-2", "Team Handbook"),
+  ];
+  const docBodies: Record<string, string> = {
+    "doc-1": "# Overview\n\nSecret quorum consensus protocol details.\n\n## Storage\n\nPostgreSQL primary.",
+    "doc-2": "# Welcome\n\nOnboarding guide for engineers.",
+  };
+
+  const { writes } = mountIssues(<DocsPage selectedDocId="doc-1" />, {
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/doc-folders" && method === "GET") {
+        return Response.json({ folders });
+      }
+      if (url.pathname === "/api/doc-folders" && method === "POST") {
+        const input = body as { name: string; parent_id?: string | null };
+        const created = makeFolder(`f-${folders.length + 1}`, input.name, {
+          parent_id: input.parent_id ?? null,
+        });
+        folders = [...folders, created];
+        return Response.json(created, { status: 201 });
+      }
+      if (url.pathname.startsWith("/api/doc-folders/") && url.pathname.endsWith("/move") && method === "POST") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { parent_id?: string | null };
+        folders = folders.map((f) => (f.id === id ? { ...f, parent_id: input.parent_id ?? null } : f));
+        return Response.json(folders.find((f) => f.id === id));
+      }
+      if (url.pathname.startsWith("/api/doc-folders/") && method === "PATCH") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { name?: string };
+        folders = folders.map((f) => (f.id === id ? { ...f, name: input.name ?? f.name } : f));
+        return Response.json(folders.find((f) => f.id === id));
+      }
+      if (url.pathname.startsWith("/api/doc-folders/") && method === "DELETE") {
+        const id = url.pathname.split("/")[3]!;
+        folders = folders.filter((f) => f.id !== id);
+        return Response.json({ deleted: true });
+      }
+      if (url.pathname === "/api/docs" && method === "GET") {
+        return Response.json({ docs });
+      }
+      if (url.pathname === "/api/docs" && method === "POST") {
+        const input = body as { title: string; folder_id?: string | null; parent_id?: string | null; content?: string };
+        const id = `doc-${docs.length + 1}`;
+        const created = makeDoc(id, input.title, {
+          folder_id: input.folder_id ?? null,
+          parent_id: input.parent_id ?? null,
+        });
+        docs = [...docs, created];
+        docBodies[id] = input.content ?? "";
+        return Response.json({ ...created, content: docBodies[id], block_authors: [] }, { status: 201 });
+      }
+      if (url.pathname.startsWith("/api/docs/") && url.pathname.endsWith("/move") && method === "POST") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { folder_id?: string | null; parent_id?: string | null };
+        docs = docs.map((d) =>
+          d.id === id ? { ...d, folder_id: input.folder_id ?? null, parent_id: input.parent_id ?? null } : d,
+        );
+        const updated = docs.find((d) => d.id === id)!;
+        return Response.json({ ...updated, content: docBodies[id] ?? "", block_authors: [] });
+      }
+      if (url.pathname.startsWith("/api/docs/") && method === "PATCH") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { title?: string };
+        docs = docs.map((d) =>
+          d.id === id ? { ...d, title: input.title ?? d.title, revision: d.revision + 1 } : d,
+        );
+        const updated = docs.find((d) => d.id === id)!;
+        return Response.json({ ...updated, content: docBodies[id] ?? "", block_authors: [] });
+      }
+      if (url.pathname.startsWith("/api/docs/") && method === "GET" && !url.pathname.includes("/revisions") && !url.pathname.includes("/comments")) {
+        const id = url.pathname.split("/")[3]!;
+        const found = docs.find((d) => d.id === id);
+        if (!found) return new Response("not found", { status: 404 });
+        return Response.json({ ...found, content: docBodies[id] ?? "", block_authors: [] });
+      }
+      if (url.pathname.endsWith("/comments")) return Response.json({ comments: [] });
+      if (url.pathname.endsWith("/revisions")) return Response.json({ revisions: [] });
+      if (url.pathname === "/api/search" && method === "GET") {
+        const q = url.searchParams.get("q") ?? "";
+        if (q.toLowerCase().includes("quorum")) {
+          return Response.json({
+            query: q,
+            results: [
+              {
+                kind: "doc",
+                id: "doc-1",
+                doc_id: "doc-1",
+                title: "Service Architecture",
+                subtitle: "Document",
+                snippet: "Secret quorum consensus protocol details.",
+                match_ranges: [[7, 13]],
+                updated_at: timestamp,
+              },
+            ],
+          });
+        }
+        return Response.json({ query: q, results: [] });
+      }
+      return undefined;
+    },
+  });
+
+  const sidebar = await screen.findByRole("complementary", { name: t("docsSidebarLabel") });
+
+  // 1. Folders and docs render together in the tree.
+  expect(await within(sidebar).findByText("Engineering")).toBeTruthy();
+  expect(within(sidebar).getByText("API")).toBeTruthy();
+  expect(within(sidebar).getByText("Service Architecture")).toBeTruthy();
+  expect(within(sidebar).getByText("Team Handbook")).toBeTruthy();
+
+  // 2. Toggleable outline works even for a doc with only 2 headings!
+  const outlineButton = await screen.findByRole("button", { name: t("docsOutlineToggle") });
+  fireEvent.click(outlineButton);
+  const outlineNav = await screen.findByRole("navigation", { name: t("docsOutlineTitle") });
+  expect(within(outlineNav).getByRole("button", { name: /Overview/ })).toBeTruthy();
+  expect(within(outlineNav).getByRole("button", { name: /Storage/ })).toBeTruthy();
+  fireEvent.click(within(outlineNav).getByRole("button", { name: /Storage/ }));
+  expect(screen.queryByRole("navigation", { name: t("docsOutlineTitle") })).toBeNull();
+
+  // 3. Top + menu offers 新建文档 and 新建文件夹; create a new folder.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsCreateMenu") }));
+  expect(screen.getByRole("menuitem", { name: t("docsNewDoc") })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsNewFolder") }));
+  const createFolderDialog = await screen.findByRole("dialog", { name: t("docsFolderCreateDialogTitle") });
+  fireEvent.change(within(createFolderDialog).getByLabelText(t("docsFolderNameLabel")), {
+    target: { value: "Product" },
+  });
+  fireEvent.click(within(createFolderDialog).getByRole("button", { name: t("docsFolderCreateSubmit") }));
+  await waitFor(() => expect(within(sidebar).getByText("Product")).toBeTruthy());
+
+  // 4. Folder row "..." menu: rename folder.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsFolderActions", { name: "Product" }) }));
+  for (const label of [t("docsNewDoc"), t("docsNewFolder"), t("docsRenameAction"), t("docsMoveEllipsis"), t("docDeleteAction")]) {
+    expect(screen.getByRole("menuitem", { name: label })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsRenameAction") }));
+  const renameFolderDialog = await screen.findByRole("dialog", { name: t("docsFolderRenameDialogTitle") });
+  fireEvent.change(within(renameFolderDialog).getByLabelText(t("docsFolderNameLabel")), {
+    target: { value: "Product Specs" },
+  });
+  fireEvent.click(within(renameFolderDialog).getByRole("button", { name: t("docsFolderRenameSubmit") }));
+  await waitFor(() => expect(within(sidebar).getByText("Product Specs")).toBeTruthy());
+
+  // 5. Doc row "..." menu: copy link + move doc into folder.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsDocActions", { title: "Team Handbook" }) }));
+  for (const label of [t("docsNewSubdoc"), t("docsRenameAction"), t("docsMoveEllipsis"), t("docCopyLink"), t("docDeleteAction")]) {
+    expect(screen.getByRole("menuitem", { name: label })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docCopyLink") }));
+  expect(copy).toHaveBeenCalledWith(expect.stringMatching(/\/acme-inc\/docs\/doc-2$/));
+
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsDocActions", { title: "Team Handbook" }) }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsMoveEllipsis") }));
+  const moveDocDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
+  fireEvent.change(within(moveDocDialog).getByLabelText(t("docsDocMoveDestinationLabel")), {
+    target: { value: "folder:f-eng" },
+  });
+  fireEvent.click(within(moveDocDialog).getByRole("button", { name: t("docMoveSubmit") }));
+  await waitFor(() =>
+    expect(writes.some((w) => w.path === "/api/docs/doc-2/move" && (w.body as { folder_id?: string }).folder_id === "f-eng")).toBe(true),
+  );
+
+  // 6. Full-text sidebar search finds body-only content ("quorum") via /api/search?category=doc and restores tree when cleared.
+  const searchInput = within(sidebar).getByRole("searchbox", { name: t("docsSearchPlaceholder") });
+  fireEvent.change(searchInput, { target: { value: "quorum" } });
+  await waitFor(() => expect(within(sidebar).getByText(/consensus protocol/)).toBeTruthy());
+  expect(within(sidebar).queryByText("Engineering")).toBeNull();
+
+  // Clear search -> tree restored.
+  await act(async () => {
+    fireEvent.change(searchInput, { target: { value: "" } });
+  });
+  expect(await within(sidebar).findByText("Engineering")).toBeTruthy();
+});

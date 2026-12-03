@@ -1,5 +1,13 @@
 "use client";
-import { ApiError, membersQueryOptions, paths, projectsQueryOptions, useDoc, useDocs } from "@baton/core";
+import {
+  ApiError,
+  membersQueryOptions,
+  paths,
+  projectsQueryOptions,
+  useDoc,
+  useDocFolders,
+  useDocs,
+} from "@baton/core";
 import { EmptyState } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -10,9 +18,12 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
-import { CreateDocDialog } from "./doc-dialogs";
+import type { DocSidebarDialogState } from "./doc-folder-dialogs";
+import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
+
 const DocumentWorkspace = lazy(() => import("./document-workspace"));
+const DocFolderDialogs = lazy(() => import("./doc-folder-dialogs"));
 
 export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const api = useApi();
@@ -24,7 +35,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | undefined>(selectedDocId);
   const threadId = new URLSearchParams(search).get("thread");
-  const [createOpen, setCreateOpen] = useState(false);
+  const [dialog, setDialog] = useState<DocSidebarDialogState | null>(null);
 
   useEffect(() => {
     if (selectedDocId !== undefined) {
@@ -37,12 +48,14 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
     ...(includeArchived ? { includeArchived: true } : {}),
   });
   const allDocsQuery = useDocs(api, workspace.id, { includeArchived: true });
+  const foldersQuery = useDocFolders(api, workspace.id);
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const agentsQuery = useWorkspaceAgents();
 
   const visibleDocs = docsQuery.data?.docs ?? [];
   const allDocs = allDocsQuery.data?.docs ?? visibleDocs;
+  const folders = foldersQuery.data?.folders ?? [];
   const projects = projectsQuery.data?.projects ?? [];
   const members = membersQuery.data?.members ?? [];
   const agents = agentsQuery.data?.agents ?? [];
@@ -52,17 +65,27 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const detailQuery = useDoc(api, workspace.id, effectiveDocId ?? "", {
     enabled: Boolean(effectiveDocId),
   });
-  const detailNotFound = detailQuery.error instanceof ApiError && [401, 403, 404].includes(detailQuery.error.status);
+  const detailNotFound =
+    detailQuery.error instanceof ApiError && [401, 403, 404].includes(detailQuery.error.status);
 
   function navigateToDoc(docId: string) {
     setLocalSelectedId(docId);
     push(paths.doc(workspace.slug, docId));
   }
 
+  function handleDeletedDoc(deletedId: string) {
+    if (deletedId === effectiveDocId) {
+      setLocalSelectedId(undefined);
+      push(paths.docs(workspace.slug));
+    }
+  }
+
   return (
     <div className="mx-auto grid max-w-[92rem] gap-4 lg:min-h-[calc(100dvh-5.5rem)] lg:grid-cols-[15.5rem_minmax(0,1fr)]">
       <DocTreeSidebar
+        workspaceId={workspace.id}
         slug={workspace.slug}
+        folders={folders}
         docs={visibleDocs}
         projects={projects}
         activeDocId={effectiveDocId}
@@ -71,7 +94,16 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         onChangeProjectFilter={setProjectFilter}
         onChangeIncludeArchived={setIncludeArchived}
         onSelectDoc={navigateToDoc}
-        onCreateRootDoc={() => setCreateOpen(true)}
+        onCreateRootDoc={() => setDialog({ kind: "create-doc" })}
+        onCreateFolder={(parentId) => setDialog({ kind: "create-folder", parentId })}
+        onCreateDocInFolder={(folderId) => setDialog({ kind: "create-doc", folderId })}
+        onRenameFolder={(folder) => setDialog({ kind: "rename-folder", folder })}
+        onMoveFolder={(folder) => setDialog({ kind: "move-folder", folder })}
+        onDeleteFolder={(folder) => setDialog({ kind: "delete-folder", folder })}
+        onCreateSubdoc={(parentId) => setDialog({ kind: "create-doc", parentId })}
+        onRenameDoc={(doc) => setDialog({ kind: "rename-doc", doc })}
+        onMoveDoc={(doc) => setDialog({ kind: "move-doc", doc })}
+        onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
       />
 
       <div className="min-w-0">
@@ -92,32 +124,45 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         ) : !detailQuery.data ? (
           <LoadFeedback queries={[detailQuery]} />
         ) : (
-          <Suspense fallback={<LoadFeedback queries={[detailQuery]} />}><DocumentWorkspace
-            key={[workspace.id, account, detailQuery.data.id].join("/")}
-            doc={detailQuery.data}
-            allDocs={allDocs}
-            slug={workspace.slug}
-            threadId={threadId}
-            members={members}
-            membersTruncated={membersQuery.data?.truncated}
-            agents={agents}
-            onAccessCheck={() => void detailQuery.refetch()}
-            onDeletedDoc={() => {
-              setLocalSelectedId(undefined);
-              push(paths.docs(workspace.slug));
-            }}
-          /></Suspense>
+          <>
+            <DocOutlineToggle
+              docId={detailQuery.data.id}
+              content={detailQuery.data.content}
+            />
+            <Suspense fallback={<LoadFeedback queries={[detailQuery]} />}>
+              <DocumentWorkspace
+                key={[workspace.id, account, detailQuery.data.id].join("/")}
+                doc={detailQuery.data}
+                allDocs={allDocs}
+                slug={workspace.slug}
+                threadId={threadId}
+                members={members}
+                membersTruncated={membersQuery.data?.truncated}
+                agents={agents}
+                onAccessCheck={() => void detailQuery.refetch()}
+                onDeletedDoc={() => handleDeletedDoc(detailQuery.data.id)}
+              />
+            </Suspense>
+          </>
         )}
       </div>
 
-      {createOpen && (
-        <CreateDocDialog docs={allDocs} projects={projects} defaultProjectId={projectFilter || null}
-          onCreated={(created) => {
-            setCreateOpen(false);
-            navigateToDoc(created.id);
-          }}
-          onClose={() => setCreateOpen(false)}
-        />
+      {dialog && (
+        <Suspense fallback={null}>
+          <DocFolderDialogs
+            dialog={dialog}
+            folders={folders}
+            allDocs={allDocs}
+            projects={projects}
+            defaultProjectId={projectFilter || null}
+            onCreatedDoc={(created) => {
+              setDialog(null);
+              navigateToDoc(created.id);
+            }}
+            onDeletedDoc={handleDeletedDoc}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
