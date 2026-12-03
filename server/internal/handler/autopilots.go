@@ -17,16 +17,21 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
-func (h *Handler) autopilotRoutes(scoped, writes chi.Router) {
-	scoped.Get("/api/autopilots/cron-preview", h.previewAutopilotCron)
-	scoped.Get("/api/autopilots", h.listAutopilots)
-	scoped.Get("/api/autopilots/{id}", h.getAutopilot)
-	scoped.Get("/api/autopilots/{id}/runs", h.listAutopilotRuns)
+func (h *Handler) autopilotActorRoutes(actor chi.Router) {
+	read := actor.With(requireUserOrChiefOfStaff)
+	read.Get("/api/autopilots/cron-preview", h.previewAutopilotCron)
+	read.Get("/api/autopilots", h.listAutopilots)
+	read.Get("/api/autopilots/{id}", h.getAutopilot)
+	read.Get("/api/autopilots/{id}/runs", h.listAutopilotRuns)
 
-	writes.Post("/api/autopilots", h.createAutopilot)
-	writes.Patch("/api/autopilots/{id}", h.updateAutopilot)
+	admin := actor.With(requireAdminOrChiefOfStaffAdmin)
+	admin.Post("/api/autopilots", h.createAutopilot)
+	admin.Patch("/api/autopilots/{id}", h.updateAutopilot)
+	admin.Post("/api/autopilots/{id}/trigger", h.triggerAutopilot)
+}
+
+func (h *Handler) autopilotRoutes(_, writes chi.Router) {
 	writes.Delete("/api/autopilots/{id}", h.deleteAutopilot)
-	writes.Post("/api/autopilots/{id}/trigger", h.triggerAutopilot)
 }
 
 func (h *Handler) writeAutopilotError(w http.ResponseWriter, action string, err error) {
@@ -91,7 +96,12 @@ func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	created, err := h.autopilots.Create(r.Context(), ws.ID, member.UserID, service.CreateAutopilotInput{
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	created, err := h.autopilots.Create(r.Context(), ws.ID, userID, service.CreateAutopilotInput{
 		Name:                     in.Name,
 		Description:              in.Description,
 		TriggerKind:              in.TriggerKind,

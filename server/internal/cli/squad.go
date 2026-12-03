@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -66,6 +67,8 @@ func squadCommand(deps Deps) *cobra.Command {
 		squadGetCommand(deps),
 		squadCreateCommand(deps),
 		squadUpdateCommand(deps),
+		squadArchiveCommand(deps),
+		squadMemberCommand(deps),
 	)
 	return cmd
 }
@@ -344,5 +347,153 @@ func squadUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&mode, "mode", "", "Squad mode: leader_dispatch, direct_handoff, parallel_review, or maker_checker")
 	cmd.Flags().StringVar(&leader, "leader", "", "Leader agent UUID")
 	cmd.Flags().StringArrayVar(&rawMembers, "member", nil, "Squad member as agent:<uuid>[:<role>] or member:<uuid>[:<role>] (repeatable)")
+	return cmd
+}
+
+func squadArchiveCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "archive <id>",
+		Short: "Archive a squad",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Squad json.RawMessage `json:"squad"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodPost, squadPath(args[0])+"/archive", nil, &result); err != nil {
+				return err
+			}
+			return printSquadResource(cmd, client, result.Squad, false)
+		},
+	}
+}
+
+func mutateSquadMembers(ctx context.Context, client *Client, squadID, action, memberType, memberID, role string) (json.RawMessage, error) {
+	if memberType != "agent" && memberType != "member" {
+		return nil, usageError("member_type must be agent or member")
+	}
+	parsedID, err := uuid.Parse(strings.TrimSpace(memberID))
+	if err != nil || parsedID == uuid.Nil {
+		return nil, usageError("member_id must be a valid UUID")
+	}
+	var current struct {
+		Squad squadRow `json:"squad"`
+	}
+	if err := client.Do(ctx, http.MethodGet, squadPath(squadID), nil, &current); err != nil {
+		return nil, err
+	}
+	members := make([]squadMemberInput, 0, len(current.Squad.Members)+1)
+	found := false
+	for _, m := range current.Squad.Members {
+		match := m.MemberType == memberType && m.MemberID == parsedID.String()
+		switch action {
+		case "add":
+			if match {
+				found = true
+				members = append(members, squadMemberInput{MemberType: m.MemberType, MemberID: m.MemberID, Role: role})
+			} else {
+				members = append(members, squadMemberInput{MemberType: m.MemberType, MemberID: m.MemberID, Role: m.Role})
+			}
+		case "remove":
+			if match {
+				found = true
+				continue
+			}
+			members = append(members, squadMemberInput{MemberType: m.MemberType, MemberID: m.MemberID, Role: m.Role})
+		case "set-role":
+			if match {
+				found = true
+				members = append(members, squadMemberInput{MemberType: m.MemberType, MemberID: m.MemberID, Role: role})
+			} else {
+				members = append(members, squadMemberInput{MemberType: m.MemberType, MemberID: m.MemberID, Role: m.Role})
+			}
+		}
+	}
+	if action == "add" && !found {
+		members = append(members, squadMemberInput{MemberType: memberType, MemberID: parsedID.String(), Role: role})
+	}
+	if (action == "remove" || action == "set-role") && !found {
+		return nil, usageError("member is not in this squad")
+	}
+	var updated struct {
+		Squad json.RawMessage `json:"squad"`
+	}
+	if err := client.Do(ctx, http.MethodPatch, squadPath(squadID), map[string]any{"members": members}, &updated); err != nil {
+		return nil, err
+	}
+	return updated.Squad, nil
+}
+
+func squadMemberCommand(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{Use: "member", Short: "Add, remove, or update squad members"}
+	var memberType, memberID, role string
+	addCmd := &cobra.Command{
+		Use:   "add <squad-id>",
+		Short: "Add a member to a squad",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			raw, err := mutateSquadMembers(cmd.Context(), client, args[0], "add", memberType, memberID, role)
+			if err != nil {
+				return err
+			}
+			return printSquadResource(cmd, client, raw, true)
+		},
+	}
+	addCmd.Flags().StringVar(&memberType, "type", "agent", "Member type: agent or member")
+	addCmd.Flags().StringVar(&memberID, "id", "", "Agent or member UUID")
+	addCmd.Flags().StringVar(&role, "role", "", "Member role description")
+
+	var rmType, rmID string
+	rmCmd := &cobra.Command{
+		Use:   "remove <squad-id>",
+		Short: "Remove a member from a squad",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			raw, err := mutateSquadMembers(cmd.Context(), client, args[0], "remove", rmType, rmID, "")
+			if err != nil {
+				return err
+			}
+			return printSquadResource(cmd, client, raw, true)
+		},
+	}
+	rmCmd.Flags().StringVar(&rmType, "type", "agent", "Member type: agent or member")
+	rmCmd.Flags().StringVar(&rmID, "id", "", "Agent or member UUID")
+
+	var roleType, roleID, newRole string
+	roleCmd := &cobra.Command{
+		Use:   "set-role <squad-id>",
+		Short: "Update a squad member's role description",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("role") {
+				return usageError("--role is required")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			raw, err := mutateSquadMembers(cmd.Context(), client, args[0], "set-role", roleType, roleID, newRole)
+			if err != nil {
+				return err
+			}
+			return printSquadResource(cmd, client, raw, true)
+		},
+	}
+	roleCmd.Flags().StringVar(&roleType, "type", "agent", "Member type: agent or member")
+	roleCmd.Flags().StringVar(&roleID, "id", "", "Agent or member UUID")
+	roleCmd.Flags().StringVar(&newRole, "role", "", "Updated role description")
+
+	cmd.AddCommand(addCmd, rmCmd, roleCmd)
 	return cmd
 }

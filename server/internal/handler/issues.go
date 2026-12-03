@@ -517,6 +517,59 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }
 
+func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
+		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+	}) {
+		return
+	}
+	if fields == nil {
+		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+		return
+	}
+	dropUnknownJSONFields(r, fields, "old_text", "new_text", "revision")
+	for field := range fields {
+		if field != "old_text" && field != "new_text" && field != "revision" {
+			writeValidationError(w, field, "unknown description edit field")
+			return
+		}
+	}
+	oldRaw, hasOld := fields["old_text"]
+	if !hasOld {
+		writeValidationError(w, "old_text", "old_text is required")
+		return
+	}
+	oldText, ok := readIssueValue[string](w, "old_text", oldRaw)
+	if !ok {
+		return
+	}
+	newRaw, hasNew := fields["new_text"]
+	if !hasNew {
+		writeValidationError(w, "new_text", "new_text is required")
+		return
+	}
+	newText, ok := readIssueValue[string](w, "new_text", newRaw)
+	if !ok {
+		return
+	}
+	in := service.IssueDescriptionEditInput{OldText: *oldText, NewText: *newText}
+	if revRaw, hasRev := fields["revision"]; hasRev {
+		rev, ok := readIssueValue[int32](w, "revision", revRaw)
+		if !ok {
+			return
+		}
+		in.Revision = rev
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	issue, err := h.issues.EditDescription(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	if err != nil {
+		h.writeIssueError(w, "edit issue description", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
+}
+
 func (h *Handler) deleteIssue(w http.ResponseWriter, r *http.Request) {
 	actor, err := service.ActorFromContext(r.Context())
 	if err != nil {

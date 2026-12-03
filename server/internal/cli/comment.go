@@ -112,6 +112,36 @@ func commentCommand(deps Deps) *cobra.Command {
 			}
 			return nil
 		},
-	})
+	}, commentResolveCommand(deps))
+	return cmd
+}
+
+func commentResolveCommand(deps Deps) *cobra.Command {
+	var unresolve bool
+	cmd := &cobra.Command{
+		Use:   "resolve <issue> <comment-id>",
+		Short: "Resolve (or unresolve) an issue comment thread",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			commentID, err := uuid.Parse(args[1])
+			if err != nil || commentID == uuid.Nil {
+				return usageError("comment-id must be a valid UUID")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, issuePath(args[0])+"/comments/"+commentID.String()+"/resolve", map[string]any{
+				"resolved": !unresolve,
+			}, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []commentRow) error {
+				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&unresolve, "unresolve", false, "Mark the comment as unresolved instead of resolved")
 	return cmd
 }

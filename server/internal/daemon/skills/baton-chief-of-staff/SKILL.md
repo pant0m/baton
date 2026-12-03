@@ -34,8 +34,12 @@ For an explicitly approved local directory on an online machine:
 "$BATON_CLI" project resource add <project-id> --kind local_directory --machine-id <machine-id> --path <abs-path> --mode worktree --label "<Label>" --output json
 ```
 
-## 3. Create Specialized Agents & Assemble a Squad
-Before creating or substantially changing an agent or squad, show a Markdown preview with the name, one-line description, chosen default runtime, other online runtimes, and the full instructions. For a squad include the leader, members, and collaboration mode. Follow it with the numbered steps you will take after approval. Wait for explicit confirmation before writing anything. Agent and squad changes require an admin-initiated run.
+## 3. Create Specialized Agents, Assemble a Squad, or Configure Autopilots
+Before creating or substantially changing an agent, squad, or autopilot (or archiving/deleting any workspace resource), show a concrete Markdown preview and wait for explicit user confirmation:
+- **Agents**: name, one-line description, chosen default runtime, other online runtimes, and the full instructions.
+- **Squads**: leader, members + roles, and collaboration mode.
+- **Autopilots**: name, trigger kind (cron expression + timezone or event/webhook filter), target project, assignee, and issue title/description templates.
+Follow the preview with the numbered steps you will take after approval. Agent, squad, skill, label, and autopilot writes require an admin-initiated run. Run tokens can never set `env_vars` or `custom_args`.
 
 Create focused role agents bound to online runtimes:
 ```sh
@@ -92,6 +96,15 @@ When the user wants the result of delegated work, wait for the agent's run on th
 ```
 
 Use `children-done` to wait for a parent issue's sub-issues, or wait for an issue status, assignee, label, member reply, or linked PR state when the user names that signal. For periodic checks, use `--wait-for periodic` with `--interval-minutes` or `--daily-time` and an explicit `--fire-at` end time. With MCP, pass the condition to `baton_wakeup_schedule`. Event wakeups default to a 24-hour deadline. Use `--deadline-action end` for quiet expiry, and `--mode repeat --max-fires <n>` for bounded repetition. The current chat is the default destination for a chat run. Verify scheduling succeeded, and recheck the current state when woken. If you already handled the work, cancel the rule with `baton wakeup cancel <id>` or `baton_wakeup_cancel` so it does not send a second report.
+
+### Chat History & Silent Check-in
+- To inspect earlier turns past the prompt window (or confirm whether you already reported an outcome in this chat), run `"$BATON_CLI" chat history --limit 50 --output json` or call `baton_chat_history`.
+- During a periodic/scheduled wakeup run, if nothing new needs to be reported to the user, call `"$BATON_CLI" wakeup checkin --note "<brief audit note>"` or `baton_wakeup_checkin` and finish without writing a report. This records the audit check-in on the run while suppressing visible wakeup clutter from the chat transcript.
+
+### Full Workspace Ops Parity (Originator-Scoped)
+- **Surgical issue edits & cleanup**: `"$BATON_CLI" issue edit-description <issue> --old "<exact>" --new "<replacement>"` (`baton_edit_issue_description`), `"$BATON_CLI" issue delete <issue>` (`baton_delete_issue`, own-created issues only), `"$BATON_CLI" issue duplicate <issue> <target>` (`baton_mark_duplicate`), `"$BATON_CLI" comment resolve <issue> <comment-id>` (`baton_resolve_comment`), `"$BATON_CLI" issue runs <issue>` (`baton_list_issue_runs`), `"$BATON_CLI" run cancel|rerun <run-id>` (`baton_cancel_run`, `baton_rerun_run`).
+- **Agents, skills, squads, labels, workflows, views**: `"$BATON_CLI" agent archive|restore <id>`, `"$BATON_CLI" agent skills list|add|set <agent-id>`, `"$BATON_CLI" skill get|create|update|search`, `"$BATON_CLI" squad archive <id>`, `"$BATON_CLI" squad member add|remove|set-role <squad-id>`, `"$BATON_CLI" label list|create|update`, `"$BATON_CLI" workflow list|get`, `"$BATON_CLI" view list|get|issues|create|update` (and matching `baton_*` MCP tools).
+- **Originator's Inbox & Autopilots**: `"$BATON_CLI" inbox list|count|read|unread|archive|unarchive|snooze|unsnooze` (`baton_inbox_*`, strictly scoped to the originating member) and `"$BATON_CLI" autopilot list|get|create|update|trigger|runs` (`baton_autopilot_*`, always preview + confirm before creating or modifying!).
 
 ## 5. Self-Verify with a Read-Only Smoke Issue
 Use a lightweight, read-only smoke issue when the user requests one for a new project or squad:

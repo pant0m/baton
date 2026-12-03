@@ -93,7 +93,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			return err
 		},
 	}, configCommand(), loginCommand(deps), setupCommand(deps), updateCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps), comments,
-		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), projectCommand(deps), docCommand(deps), attachmentCommand(deps), chatCommand(deps), wakeupCommand(deps), newPeerCmd(deps), daemonCommand(deps), skillCommand(deps), newMCPCmd(deps), hookRelayCommand(),
+		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), projectCommand(deps), docCommand(deps), attachmentCommand(deps), chatCommand(deps), wakeupCommand(deps), runCommand(deps), labelCommand(deps), workflowCommand(deps), viewCommand(deps), inboxCommand(deps), autopilotCommand(deps), newPeerCmd(deps), daemonCommand(deps), skillCommand(deps), newMCPCmd(deps), hookRelayCommand(),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 	)
 	classifyUsageErrors(root)

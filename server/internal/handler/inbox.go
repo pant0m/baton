@@ -13,6 +13,7 @@ import (
 
 func (h *Handler) inboxRoutes(scoped chi.Router) {
 	scoped.Get("/api/inbox", h.listInbox)
+	scoped.Get("/api/inbox/count", h.getInboxCount)
 	scoped.Post("/api/inbox/read-all", h.markAllInboxRead)
 	scoped.Post("/api/inbox/{id}/read", h.markInboxRead)
 	scoped.Post("/api/inbox/{id}/unread", h.markInboxUnread)
@@ -20,6 +21,23 @@ func (h *Handler) inboxRoutes(scoped chi.Router) {
 	scoped.Post("/api/inbox/{id}/unarchive", h.unarchiveInboxItem)
 	scoped.Post("/api/inbox/{id}/snooze", h.snoozeInboxItem)
 	scoped.Post("/api/inbox/{id}/unsnooze", h.unsnoozeInboxItem)
+}
+
+func (h *Handler) getInboxCount(w http.ResponseWriter, r *http.Request) {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	unread, err := h.inbox.CountUnread(r.Context(), ws.ID, userID)
+	if err != nil {
+		h.writeInboxError(w, "count unread inbox", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		UnreadCount int64 `json:"unread_count"`
+	}{UnreadCount: unread})
 }
 
 func (h *Handler) writeInboxError(w http.ResponseWriter, action string, err error) {
@@ -42,7 +60,12 @@ func (h *Handler) listInbox(w http.ResponseWriter, r *http.Request) {
 		limit = int32(parsed)
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	res, err := h.inbox.List(r.Context(), ws.ID, member.UserID, tab, limit)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	res, err := h.inbox.List(r.Context(), ws.ID, userID, tab, limit)
 	if err != nil {
 		h.writeInboxError(w, "list inbox", err)
 		return
@@ -56,7 +79,12 @@ func (h *Handler) markInboxRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.MarkRead(r.Context(), ws.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.MarkRead(r.Context(), ws.ID, userID, id)
 	if err != nil {
 		h.writeInboxError(w, "mark inbox item read", err)
 		return
@@ -70,7 +98,12 @@ func (h *Handler) markInboxUnread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.MarkUnread(r.Context(), ws.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.MarkUnread(r.Context(), ws.ID, userID, id)
 	if err != nil {
 		h.writeInboxError(w, "mark inbox item unread", err)
 		return
@@ -84,7 +117,12 @@ func (h *Handler) archiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.Archive(r.Context(), ws.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.Archive(r.Context(), ws.ID, userID, id)
 	if err != nil {
 		h.writeInboxError(w, "archive inbox item", err)
 		return
@@ -98,7 +136,12 @@ func (h *Handler) unarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.Unarchive(r.Context(), ws.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.Unarchive(r.Context(), ws.ID, userID, id)
 	if err != nil {
 		h.writeInboxError(w, "unarchive inbox item", err)
 		return
@@ -123,7 +166,12 @@ func (h *Handler) snoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.Snooze(r.Context(), ws.ID, member.UserID, id, until)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.Snooze(r.Context(), ws.ID, userID, id, until)
 	if err != nil {
 		h.writeInboxError(w, "snooze inbox item", err)
 		return
@@ -137,7 +185,12 @@ func (h *Handler) unsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	item, err := h.inbox.Unsnooze(r.Context(), ws.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	item, err := h.inbox.Unsnooze(r.Context(), ws.ID, userID, id)
 	if err != nil {
 		h.writeInboxError(w, "unsnooze inbox item", err)
 		return
@@ -147,7 +200,12 @@ func (h *Handler) unsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) markAllInboxRead(w http.ResponseWriter, r *http.Request) {
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	marked, err := h.inbox.MarkAllRead(r.Context(), ws.ID, member.UserID)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	marked, err := h.inbox.MarkAllRead(r.Context(), ws.ID, userID)
 	if err != nil {
 		h.writeInboxError(w, "mark all inbox read", err)
 		return

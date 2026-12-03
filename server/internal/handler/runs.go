@@ -195,8 +195,6 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Get("/api/runs/{id}/export", h.exportRun)
-	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
-	scoped.Post("/api/runs/{id}/retry", h.retryRun)
 	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
 	daemon := scoped.With(middleware.RequirePAT, allowUnknownJSONFields)

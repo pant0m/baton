@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -65,6 +66,9 @@ func agentCommand(deps Deps) *cobra.Command {
 		agentGetCommand(deps),
 		agentCreateCommand(deps),
 		agentUpdateCommand(deps),
+		agentArchiveCommand(deps),
+		agentRestoreCommand(deps),
+		agentSkillsCommand(deps),
 	)
 	return cmd
 }
@@ -329,4 +333,155 @@ func validateAgentVisibilityFlag(visibility string) error {
 		return usageError("--visibility must be workspace or private")
 	}
 	return nil
+}
+
+func agentArchiveCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "archive <id>",
+		Short: "Archive an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, agentPath(args[0])+"/archive", nil, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []agentRow) error {
+				return printAgentRows(cmd, client, rows, false)
+			})
+		},
+	}
+}
+
+func agentRestoreCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "restore <id>",
+		Short: "Restore an archived agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, agentPath(args[0])+"/restore", nil, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []agentRow) error {
+				return printAgentRows(cmd, client, rows, false)
+			})
+		},
+	}
+}
+
+func agentSkillsCommand(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{Use: "skills", Short: "Manage skills bound to an agent"}
+	listCmd := &cobra.Command{
+		Use:   "list <agent-id>",
+		Short: "List skills bound to an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Skills json.RawMessage `json:"skills"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, agentPath(args[0])+"/skills", nil, &res); err != nil {
+				return err
+			}
+			type row struct {
+				SkillID     string `json:"skill_id"`
+				Name        string `json:"name"`
+				Enabled     bool   `json:"enabled"`
+				Description string `json:"description"`
+			}
+			return printCollection(cmd, client, res.Skills, func(rows []row) error {
+				return printTable(cmd, []string{"SKILL_ID", "NAME", "ENABLED", "DESCRIPTION"}, rows, func(r row) []string {
+					return []string{r.SkillID, r.Name, fmt.Sprintf("%t", r.Enabled), r.Description}
+				})
+			})
+		},
+	}
+	addCmd := &cobra.Command{
+		Use:   "add <agent-id> <skill-id>",
+		Short: "Bind a skill to an agent",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, err := uuid.Parse(args[1]); err != nil {
+				return usageError("skill-id must be a valid UUID")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPut, agentPath(args[0])+"/skills/"+url.PathEscape(args[1]), map[string]any{"enabled": true}, &raw); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, raw)
+		},
+	}
+	var skillIDs []string
+	setCmd := &cobra.Command{
+		Use:   "set <agent-id>",
+		Short: "Replace the exact set of skills bound to an agent",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := make(map[string]struct{}, len(skillIDs))
+			for _, rawID := range skillIDs {
+				id, err := uuid.Parse(strings.TrimSpace(rawID))
+				if err != nil || id == uuid.Nil {
+					return usageError("--skill must be a valid UUID")
+				}
+				target[id.String()] = struct{}{}
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			out, err := setAgentSkills(cmd.Context(), client, args[0], target)
+			if err != nil {
+				return err
+			}
+			return printJSON(cmd, client, out)
+		},
+	}
+	setCmd.Flags().StringArrayVar(&skillIDs, "skill", nil, "Skill UUID to keep bound (repeatable; omit all to unbind all)")
+	cmd.AddCommand(listCmd, addCmd, setCmd)
+	return cmd
+}
+
+func setAgentSkills(ctx context.Context, client *Client, agentID string, target map[string]struct{}) (json.RawMessage, error) {
+	var current struct {
+		Skills []struct {
+			SkillID string `json:"skill_id"`
+		} `json:"skills"`
+	}
+	if err := client.Do(ctx, http.MethodGet, agentPath(agentID)+"/skills", nil, &current); err != nil {
+		return nil, err
+	}
+	existing := make(map[string]struct{}, len(current.Skills))
+	for _, s := range current.Skills {
+		existing[s.SkillID] = struct{}{}
+		if _, keep := target[s.SkillID]; !keep {
+			if err := client.Do(ctx, http.MethodDelete, agentPath(agentID)+"/skills/"+url.PathEscape(s.SkillID), nil, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for id := range target {
+		if err := client.Do(ctx, http.MethodPut, agentPath(agentID)+"/skills/"+url.PathEscape(id), map[string]any{"enabled": true}, nil); err != nil {
+			return nil, err
+		}
+	}
+	var updated json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, agentPath(agentID)+"/skills", nil, &updated); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
