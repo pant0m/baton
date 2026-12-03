@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,6 +77,46 @@ func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
 	save(6, "later")
 	if _, err = docs.Revision(ctx, f.ws, d.ID, 2); err != nil {
 		t.Fatal("first revision of group was pruned", err)
+	}
+}
+
+func TestBlockAuthorSurvivesChangeToTheBlankLinesAfterIt(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
+	agent := service.Actor{Type: service.ActorAgent, ID: uuid.New()}
+	run := service.WithRunPrincipal(ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: uuid.New(), TriggerUserID: f.owner}, "test")
+	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return statusNow })
+	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Draft", Content: "first\n\nlast"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerOf := func(v service.DocDetail, text string) uuid.UUID {
+		t.Helper()
+		at := strings.Index(v.Content, text)
+		for _, a := range v.BlockAuthors {
+			if a.Start <= at && at < a.End {
+				return a.ID
+			}
+		}
+		t.Fatalf("%q has no author in %+v", text, v.BlockAuthors)
+		return uuid.Nil
+	}
+	// Appending a paragraph puts a blank line after the paragraph that used to be last.
+	v, err := docs.Edit(run, f.ws, d.ID, agent, service.EditDocInput{Old: "last", New: "last\n\nadded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writerOf(v, "first") != owner.ID || writerOf(v, "last") != owner.ID || writerOf(v, "added") != agent.ID {
+		t.Fatalf("after append: %+v", v.BlockAuthors)
+	}
+	// Removing it again takes that blank line away.
+	v, err = docs.Edit(run, f.ws, d.ID, agent, service.EditDocInput{Old: "\n\nadded", New: "\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Content != "first\n\nlast\n" || writerOf(v, "first") != owner.ID || writerOf(v, "last") != owner.ID {
+		t.Fatalf("after removal: %q %+v", v.Content, v.BlockAuthors)
 	}
 }
 
