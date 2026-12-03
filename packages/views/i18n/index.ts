@@ -8,7 +8,7 @@ import { englishIssueMessages, issueMessages } from "./catalog/issues";
 import { projectMessages } from "./catalog/projects";
 import { richMediaMessages } from "./catalog/rich-media";
 import { runMessages } from "./catalog/runs";
-import { settingsMessages } from "./catalog/settings-and-runtimes";
+import { englishSettingsMessages, settingsMessages } from "./catalog/settings-and-runtimes";
 import { squadMessages } from "./catalog/squads";
 import { usageMessages } from "./catalog/usage";
 import { viewMessages } from "./catalog/views";
@@ -63,7 +63,7 @@ function interpolate(template: string, values: MessageValues): string {
     Object.hasOwn(values, name) ? String(values[name]) : placeholder);
 }
 
-const english: Partial<Record<MessageKey, string>> = { ...englishDocMessages, ...englishIssueMessages };
+const english: Partial<Record<MessageKey, string>> = { ...englishDocMessages, ...englishIssueMessages, ...englishSettingsMessages };
 
 export function t(key: MessageKey, values?: MessageValues): string {
   const template = globalThis.document?.documentElement.lang.startsWith("en") ? english[key] ?? zh[key] : zh[key];

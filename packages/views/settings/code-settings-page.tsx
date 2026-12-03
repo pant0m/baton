@@ -185,11 +185,11 @@ export function CodeSettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-divider bg-canvas px-4 py-3">
               <div className="flex items-center gap-3">
                 <GitHubMark />
-                <span className="text-body font-medium text-ink">GitHub</span>
+                <span className="text-body font-medium text-ink">{t("codeGithubLoginLabel")}</span>
               </div>
               {settings && (
                 <Badge tone={settings.githubOauthConfigured ? "success" : "neutral"}>
-                  {t(settings.githubOauthConfigured ? "codeHostingOauthConfigured" : "codeHostingNotConnected")}
+                  {t(settings.githubOauthConfigured ? "codeGithubLoginEnabled" : "codeGithubLoginDisabled")}
                 </Badge>
               )}
             </div>
