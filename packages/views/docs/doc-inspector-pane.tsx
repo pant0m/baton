@@ -286,7 +286,7 @@ export function DocInspectorPane({
                     </div>
 
                     <p className="text-dense text-muted">{author}</p>
-                    <p className="text-ink wrap-anywhere">{docRevisionSummary(rev)}</p>
+                    <p className="text-ink wrap-anywhere">{docRevisionSummary(rev, revisions)}</p>
 
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <Button
@@ -326,6 +326,7 @@ export function DocInspectorPane({
       {previewRevision && (
         <DocRevisionPreviewDialog
           revision={previewRevision}
+          revisions={revisions}
           currentDoc={doc}
           pendingRollback={rollbackDoc.isPending}
           rollbackError={rollbackDoc.isError ? errorMessage(rollbackDoc.error) : undefined}

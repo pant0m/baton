@@ -8,6 +8,7 @@ import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
+import { docRevisionSummary } from "./doc-dialogs";
 import { Markdown } from "../shared/markdown";
 
 const timestamp = "2026-12-01T10:00:00Z";
@@ -545,4 +546,100 @@ test("document history localizes the initial revision summary without rewriting 
   const previewDialog = await screen.findByRole("dialog", { name: t("docHistoryPreviewDialogTitle", { revision: 1 }) });
   expect(within(previewDialog).getByText(t("docHistoryInitialSummary"))).toBeTruthy();
   expect(within(previewDialog).queryByText("Initial version")).toBeNull();
+});
+
+test("docRevisionSummary localizes server rollback summaries without rewriting user-authored text", () => {
+  const history = [
+    { revision: 5, title: "Spec", content: "hand-edited", summary: "Rollback to v2" },
+    { revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v2" },
+    { revision: 2, title: "Spec", content: "v2 text", summary: "" },
+    { revision: 1, title: "Spec", content: "v1 text", summary: "Initial version" },
+  ];
+
+  expect(docRevisionSummary(history[1]!, history)).toBe(t("docHistoryRollbackSummary", { revision: 2 }));
+  // Target revision pruned from grouped history still localizes when revision > target.
+  expect(docRevisionSummary({ revision: 6, title: "Spec", content: "v3 text", summary: "Rollback to v3" }, history))
+    .toBe(t("docHistoryRollbackSummary", { revision: 3 }));
+
+  // User-authored summaries that happen to mention rollback stay untouched.
+  expect(docRevisionSummary(history[0]!, history)).toBe("Rollback to v2");
+  expect(docRevisionSummary({ revision: 2, title: "Spec", content: "v2 text", summary: "Rollback to v2" }, history))
+    .toBe("Rollback to v2");
+  expect(docRevisionSummary({ revision: 2, title: "Spec", content: "v2 text", summary: "Rollback to v5" }, history))
+    .toBe("Rollback to v5");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v02" }, history))
+    .toBe("Rollback to v02");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v2 with notes" }, history))
+    .toBe("Rollback to v2 with notes");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "rollback to v2" }, history))
+    .toBe("rollback to v2");
+});
+
+test("document history localizes stored and newly created rollback summaries while keeping manual summaries", async () => {
+  let doc = { ...makeDocSummary("doc-rb", "Spec", { revision: 4 }), content: "manual v4", block_authors: [] };
+  let revisions = [
+    {
+      id: "rev-4", workspace_id: workspace.id, doc_id: doc.id, revision: 4, title: "Spec", content: "manual v4",
+      summary: "Rollback to v2", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Spec", content: "v1",
+      summary: "Rollback to v1", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Spec", content: "v2",
+      summary: "", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Spec", content: "v1",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      if (url.pathname === `/api/docs/${doc.id}/rollback` && method === "POST") {
+        doc = { ...doc, revision: 5, content: "v2" };
+        revisions = [
+          {
+            id: "rev-5", workspace_id: workspace.id, doc_id: doc.id, revision: 5, title: "Spec", content: "v2",
+            summary: "Rollback to v2", author_type: "member", author_id: "alice", created_at: timestamp,
+          },
+          ...revisions,
+        ];
+        return Response.json(doc);
+      }
+    },
+  });
+
+  await screen.findByLabelText(t("docContentLabel"));
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const initialItems = await within(inspector).findAllByRole("listitem");
+  // v4 is a manual edit whose author typed "Rollback to v2": keep verbatim.
+  expect(within(initialItems[0]!).getByText("Rollback to v2")).toBeTruthy();
+  // v3 is a stored rollback to v1: localize in both list and preview dialog.
+  expect(within(initialItems[1]!).getByText(t("docHistoryRollbackSummary", { revision: 1 }))).toBeTruthy();
+  expect(within(initialItems[1]!).queryByText("Rollback to v1")).toBeNull();
+
+  fireEvent.click(within(initialItems[1]!).getByRole("button", { name: t("docHistoryPreviewAction") }));
+  const previewDialog = await screen.findByRole("dialog", { name: t("docHistoryPreviewDialogTitle", { revision: 3 }) });
+  expect(within(previewDialog).getByText(t("docHistoryRollbackSummary", { revision: 1 }))).toBeTruthy();
+  expect(within(previewDialog).queryByText("Rollback to v1")).toBeNull();
+  fireEvent.click(within(previewDialog).getByRole("button", { name: t("close") }));
+
+  // Rolling back to v2 creates v5 ("Rollback to v2") and renders localized summary.
+  fireEvent.click(within(initialItems[2]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  await waitFor(async () => {
+    const updatedItems = await within(inspector).findAllByRole("listitem");
+    expect(updatedItems).toHaveLength(5);
+    expect(within(updatedItems[0]!).getByText(t("docHistoryRollbackSummary", { revision: 2 }))).toBeTruthy();
+    expect(within(updatedItems[0]!).queryByText("Rollback to v2")).toBeNull();
+    expect(within(updatedItems[1]!).getByText("Rollback to v2")).toBeTruthy();
+  });
 });

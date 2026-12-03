@@ -263,15 +263,40 @@ function buildSimpleLineDiff(olderText: string, currentText: string): DiffLine[]
   return lines;
 }
 
-export function docRevisionSummary(revision: Pick<DocRevision, "revision" | "summary">): string {
+export type DocRevisionSummaryItem = Pick<DocRevision, "revision" | "summary"> &
+  Partial<Pick<DocRevision, "title" | "content" | "group_revision" | "contributors">>;
+
+const ROLLBACK_SUMMARY_RE = /^Rollback to v([1-9]\d*)$/u;
+
+export function docRevisionSummary(
+  revision: DocRevisionSummaryItem,
+  revisions?: readonly DocRevisionSummaryItem[],
+): string {
   if (revision.revision === 1 && revision.summary === "Initial version") {
     return t("docHistoryInitialSummary");
+  }
+  const match = ROLLBACK_SUMMARY_RE.exec(revision.summary);
+  if (match) {
+    const target = Number(match[1]);
+    const grouped = Boolean(revision.group_revision && revision.group_revision !== revision.revision);
+    const live = Boolean(revision.contributors?.length);
+    if (Number.isSafeInteger(target) && target >= 1 && target < revision.revision && !grouped && !live) {
+      const targetRevision = revisions?.find(item => item.revision === target);
+      const matchesTarget = !targetRevision || (
+        (revision.title === undefined || targetRevision.title === undefined || revision.title === targetRevision.title) &&
+        (revision.content === undefined || targetRevision.content === undefined || revision.content === targetRevision.content)
+      );
+      if (matchesTarget) {
+        return t("docHistoryRollbackSummary", { revision: target });
+      }
+    }
   }
   return revision.summary || t("docHistoryNoSummary");
 }
 
 export function DocRevisionPreviewDialog({
   revision,
+  revisions,
   currentDoc,
   pendingRollback,
   rollbackError,
@@ -279,6 +304,7 @@ export function DocRevisionPreviewDialog({
   onClose,
 }: {
   revision: DocRevision;
+  revisions?: readonly DocRevision[];
   currentDoc: DocDetail;
   pendingRollback: boolean;
   rollbackError?: string;
@@ -306,7 +332,7 @@ export function DocRevisionPreviewDialog({
                 {t("docRevisionBadge", { revision: revision.revision })}
               </Badge>
               <span className="font-medium text-ink">{revision.title}</span>
-              <span className="text-muted">{docRevisionSummary(revision)}</span>
+              <span className="text-muted">{docRevisionSummary(revision, revisions)}</span>
             </div>
             <span className="text-muted">{formatDateTimeShort(revision.createdAt)}</span>
           </div>

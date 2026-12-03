@@ -103,6 +103,7 @@ export const docMessages = {
   docHistoryDiffHeading: "与当前版本（v{current}）的行级差异",
   docHistorySnapshotHeading: "v{revision} 完整正文快照",
   docHistoryInitialSummary: "初始版本",
+  docHistoryRollbackSummary: "回滚到 v{revision}",
   docHistoryNoSummary: "无变更摘要",
   docLiveClosedHeading: "实时连接已断开，已保留本地内容",
   docLiveClosedEpoch: "所属连接轮次：{epoch}",
@@ -116,6 +117,7 @@ export const docMessages = {
 
 export const englishDocMessages = {
   docHistoryInitialSummary: "Initial version",
+  docHistoryRollbackSummary: "Rollback to v{revision}",
   docMentionSearch: "Search mentions",
   docTooLarge: "Document too large",
   docJumpToPassage: "Jump to passage",
