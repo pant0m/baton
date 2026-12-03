@@ -22,6 +22,24 @@ export function useDocs(
   });
 }
 
+export function docFoldersQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.docFolders(wsId),
+    queryFn: ({ signal }) => api.listDocFolders({ workspaceId: wsId, signal }),
+  });
+}
+
+export function useDocFolders(
+  api: ApiClient,
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    ...docFoldersQueryOptions(api, wsId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
 export function docQueryOptions(api: ApiClient, wsId: string, docId: string) {
   return queryOptions({
     queryKey: workKeys.doc(wsId, docId),

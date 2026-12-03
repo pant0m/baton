@@ -47,6 +47,7 @@ const baseDoc: DocDetail = {
   workspaceId: "ws-1",
   projectId: null,
   parentId: null,
+  folderId: null,
   title: "Spec",
   icon: "doc",
   position: 0,

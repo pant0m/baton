@@ -22,9 +22,11 @@ type Viewer struct {
 type RunPrincipal struct {
 	WorkflowStep                                          string
 	RunID, AgentID, IssueID, ChatID, WorkspaceID, SquadID uuid.UUID
+	DocID, DocThreadID                                    uuid.UUID
 	Scope                                                 string
 	IsGuest                                               bool
 	IsChiefOfStaff                                        bool
+	IsDocDiscussion                                       bool
 	IsSquadLeader                                         bool
 	IssueCreation                                         bool
 	IssueCreationProjectID                                uuid.UUID

@@ -549,6 +549,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         }
         break;
       }
+      case "doc_folder:changed": {
+        include(workPrefixes.docFolders(wsId));
+        include(workPrefixes.docs(wsId), false);
+        break;
+      }
       case "issue_deliverable:changed": {
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) {

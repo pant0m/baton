@@ -84,6 +84,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   chatWakeups: ["chat-1"],
   docs: [{ projectId: "project-1", includeArchived: true }],
   doc: ["doc-1"],
+  docFolders: [],
   docRevisions: ["doc-1"],
   docComments: ["doc-1"],
   inbox: ["inbox"],

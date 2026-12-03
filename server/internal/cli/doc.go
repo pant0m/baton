@@ -14,7 +14,7 @@ import (
 
 const docsPath = "/api/docs"
 
-var docColumns = []string{"ID", "REV", "TITLE", "PROJECT", "PARENT"}
+var docColumns = []string{"ID", "REV", "TITLE", "PROJECT", "PARENT", "FOLDER"}
 
 type docRow struct {
 	ID        string  `json:"id"`
@@ -24,6 +24,7 @@ type docRow struct {
 	Revision  int32   `json:"revision"`
 	ProjectID *string `json:"project_id"`
 	ParentID  *string `json:"parent_id"`
+	FolderID  *string `json:"folder_id"`
 }
 
 func (row docRow) cells() []string {
@@ -35,7 +36,11 @@ func (row docRow) cells() []string {
 	if row.ParentID != nil && *row.ParentID != "" {
 		parent = *row.ParentID
 	}
-	return []string{row.ID, strconv.Itoa(int(row.Revision)), row.Title, proj, parent}
+	folder := "-"
+	if row.FolderID != nil && *row.FolderID != "" {
+		folder = *row.FolderID
+	}
+	return []string{row.ID, strconv.Itoa(int(row.Revision)), row.Title, proj, parent, folder}
 }
 
 func docPath(id string) string {
@@ -56,12 +61,15 @@ func docCommand(deps Deps) *cobra.Command {
 		docGetCommand(deps),
 		docCreateCommand(deps),
 		docUpdateCommand(deps),
+		docMoveCommand(deps),
+		docRestoreCommand(deps),
+		docFolderCommand(deps),
 	)
 	return cmd
 }
 
 func docListCommand(deps Deps) *cobra.Command {
-	var projectID string
+	var projectID, folderID string
 	var includeArchived bool
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -81,6 +89,14 @@ func docListCommand(deps Deps) *cobra.Command {
 				}
 				query.Set("project_id", trimmed)
 			}
+			if trimmed := strings.TrimSpace(folderID); trimmed != "" {
+				if trimmed != "none" {
+					if _, parseErr := uuid.Parse(trimmed); parseErr != nil {
+						return usageError("--folder-id must be a UUID or none")
+					}
+				}
+				query.Set("folder_id", trimmed)
+			}
 			if includeArchived {
 				query.Set("include_archived", "true")
 			}
@@ -98,6 +114,7 @@ func docListCommand(deps Deps) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&projectID, "project-id", "", "Filter by project UUID or none")
+	cmd.Flags().StringVar(&folderID, "folder-id", "", "Filter by folder UUID or none")
 	cmd.Flags().BoolVar(&includeArchived, "include-archived", false, "Include archived documents")
 	return cmd
 }
@@ -139,7 +156,7 @@ func docGetCommand(deps Deps) *cobra.Command {
 }
 
 func docCreateCommand(deps Deps) *cobra.Command {
-	var title, icon, parentID, projectID string
+	var title, icon, parentID, folderID, projectID string
 	cmd := &cobra.Command{
 		Use:   "create --title <title> [--content <text>|--content-file <path>|-]",
 		Short: "Create a workspace document",
@@ -168,6 +185,13 @@ func docCreateCommand(deps Deps) *cobra.Command {
 				}
 				payload["parent_id"] = parsed.String()
 			}
+			if trimmed := strings.TrimSpace(folderID); trimmed != "" {
+				parsed, parseErr := uuid.Parse(trimmed)
+				if parseErr != nil || parsed == uuid.Nil {
+					return usageError("--folder-id must be a valid UUID")
+				}
+				payload["folder_id"] = parsed.String()
+			}
 			if trimmed := strings.TrimSpace(projectID); trimmed != "" {
 				parsed, parseErr := uuid.Parse(trimmed)
 				if parseErr != nil || parsed == uuid.Nil {
@@ -192,6 +216,7 @@ func docCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("content-file", "", "Read Markdown content from a file")
 	cmd.Flags().StringVar(&icon, "icon", "", "Optional document icon")
 	cmd.Flags().StringVar(&parentID, "parent-id", "", "Optional parent document UUID")
+	cmd.Flags().StringVar(&folderID, "folder-id", "", "Optional folder UUID")
 	cmd.Flags().StringVar(&projectID, "project-id", "", "Optional project UUID")
 	return cmd
 }

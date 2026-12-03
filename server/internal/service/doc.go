@@ -55,6 +55,7 @@ type DocSummary struct {
 	WorkspaceID   uuid.UUID  `json:"workspace_id"`
 	ProjectID     *uuid.UUID `json:"project_id"`
 	ParentID      *uuid.UUID `json:"parent_id"`
+	FolderID      *uuid.UUID `json:"folder_id"`
 	Title         string     `json:"title"`
 	Icon          string     `json:"icon"`
 	Position      float64    `json:"position"`
@@ -115,6 +116,7 @@ type DocComment struct {
 
 type ListDocsInput struct {
 	ProjectFilter   string
+	FolderFilter    string
 	IncludeArchived bool
 }
 
@@ -123,6 +125,7 @@ type CreateDocInput struct {
 	Content   string
 	Icon      string
 	ParentID  *uuid.UUID
+	FolderID  *uuid.UUID
 	ProjectID *uuid.UUID
 }
 
@@ -141,6 +144,7 @@ type UpdateDocInput struct {
 
 type MoveDocInput struct {
 	ParentID *uuid.UUID
+	FolderID *uuid.UUID
 	Position *float64
 }
 
@@ -194,6 +198,7 @@ func toDocSummaryFromRow(row db.ListDocsRow) DocSummary {
 		WorkspaceID:   row.WorkspaceID,
 		ProjectID:     pgconv.PtrUUID(row.ProjectID),
 		ParentID:      pgconv.PtrUUID(row.ParentID),
+		FolderID:      pgconv.PtrUUID(row.FolderID),
 		Title:         row.Title,
 		Icon:          row.Icon,
 		Position:      row.Position,
@@ -215,6 +220,7 @@ func toDocDetail(row db.Doc) DocDetail {
 			WorkspaceID:   row.WorkspaceID,
 			ProjectID:     pgconv.PtrUUID(row.ProjectID),
 			ParentID:      pgconv.PtrUUID(row.ParentID),
+			FolderID:      pgconv.PtrUUID(row.FolderID),
 			Title:         row.Title,
 			Icon:          row.Icon,
 			Position:      row.Position,
@@ -317,7 +323,7 @@ func checkDocWorkspaceActor(ctx context.Context, wsID uuid.UUID, actor Actor) er
 	if run, ok := RunPrincipalFrom(ctx); ok && run.WorkspaceID != wsID {
 		return ErrRunForbidden
 	}
-	return nil
+	return DenyOrdinaryChatRunForDoc(ctx)
 }
 
 func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uuid.UUID, newParentID *uuid.UUID) error {
@@ -558,6 +564,19 @@ func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput)
 			params.ProjectID = pgconv.UUID(pid)
 		}
 	}
+	folderFilter := strings.TrimSpace(in.FolderFilter)
+	if folderFilter != "" {
+		params.FilterFolder = true
+		if folderFilter == "none" {
+			params.FolderUnassigned = true
+		} else {
+			fid, err := uuid.Parse(folderFilter)
+			if err != nil || fid == uuid.Nil {
+				return nil, ErrValidation{Field: "folder_id", Message: "folder_id must be a valid UUID or none"}
+			}
+			params.FolderID = pgconv.UUID(fid)
+		}
+	}
 	rows, err := s.queries.ListDocs(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("list docs: %w", err)
@@ -613,6 +632,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 	if err != nil {
 		return DocDetail{}, err
 	}
+	if in.ParentID != nil && in.FolderID != nil {
+		return DocDetail{}, ErrValidation{Field: "folder_id", Message: "cannot specify both parent_id and folder_id"}
+	}
 
 	var out DocDetail
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -622,6 +644,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 				return ErrDocNotFound
 			}
 			return fmt.Errorf("lock workspace for doc create: %w", err)
+		}
+		if err := validateActiveDocFolder(ctx, q, wsID, in.FolderID); err != nil {
+			return err
 		}
 		if in.ProjectID != nil {
 			if *in.ProjectID == uuid.Nil {
@@ -652,9 +677,11 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			}
 		}
 		parentParam := pgconv.UUIDPtr(in.ParentID)
+		folderParam := pgconv.UUIDPtr(in.FolderID)
 		pos, err := q.NextDocPosition(ctx, db.NextDocPositionParams{
 			WorkspaceID: wsID,
 			ParentID:    parentParam,
+			FolderID:    folderParam,
 		})
 		if err != nil {
 			return fmt.Errorf("next doc position: %w", err)
@@ -664,6 +691,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			WorkspaceID: wsID,
 			ProjectID:   pgconv.UUIDPtr(in.ProjectID),
 			ParentID:    parentParam,
+			FolderID:    folderParam,
 			Title:       title,
 			Content:     content,
 			Icon:        icon,
@@ -947,6 +975,9 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 	if in.ParentID != nil && *in.ParentID == id {
 		return DocDetail{}, ErrValidation{Field: "parent_id", Message: "cannot move a document into itself"}
 	}
+	if in.ParentID != nil && in.FolderID != nil {
+		return DocDetail{}, ErrValidation{Field: "folder_id", Message: "cannot specify both parent_id and folder_id"}
+	}
 
 	var out DocDetail
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -956,6 +987,9 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 				return ErrDocNotFound
 			}
 			return fmt.Errorf("lock workspace for doc move: %w", err)
+		}
+		if err := validateActiveDocFolder(ctx, q, wsID, in.FolderID); err != nil {
+			return err
 		}
 		doc, err := visibleDoc(ctx, q, wsID, id, true)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -980,6 +1014,7 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			return err
 		}
 		parentParam := pgconv.UUIDPtr(in.ParentID)
+		folderParam := pgconv.UUIDPtr(in.FolderID)
 		pos := 0.0
 		if in.Position != nil {
 			pos = *in.Position
@@ -987,6 +1022,7 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			pos, err = q.NextDocPosition(ctx, db.NextDocPositionParams{
 				WorkspaceID: wsID,
 				ParentID:    parentParam,
+				FolderID:    folderParam,
 			})
 			if err != nil {
 				return fmt.Errorf("next doc position: %w", err)
@@ -994,6 +1030,7 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 		}
 		moved, err := q.MoveDoc(ctx, db.MoveDocParams{
 			ParentID:      parentParam,
+			FolderID:      folderParam,
 			Position:      pos,
 			UpdatedByType: actor.Type,
 			UpdatedByID:   actor.ID,
@@ -1053,6 +1090,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 		if err := q.ReparentDocChildren(ctx, db.ReparentDocChildrenParams{
 			NewParentID: doc.ParentID,
+			NewFolderID: doc.FolderID,
 			UpdatedAt:   s.now(),
 			WorkspaceID: wsID,
 			DocID:       id,
@@ -1443,6 +1481,9 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID uuid.UUID, actor Actor, role string) error {
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return err
+	}
+	if actor.Type == ActorAgent {
+		return ErrRunForbidden
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)

@@ -76,7 +76,12 @@ func TestChatDocReferenceContextAndVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edited, err := docs.Edit(service.WithRunPrincipal(ctx, principal, b.RunToken), f.ws, d.ID, service.Actor{Type: "agent", ID: b.Run.AgentID}, service.EditDocInput{Old: "Do not inline", New: "Edited"})
+	if _, err := docs.Edit(service.WithRunPrincipal(ctx, principal, b.RunToken), f.ws, d.ID, service.Actor{Type: "agent", ID: b.Run.AgentID}, service.EditDocInput{Old: "Do not inline", New: "Edited"}); err == nil {
+		t.Fatal("expected ordinary non-chief chat run to be forbidden from editing doc")
+	}
+	chiefPrincipal := principal
+	chiefPrincipal.IsChiefOfStaff = true
+	edited, err := docs.Edit(service.WithRunPrincipal(ctx, chiefPrincipal, b.RunToken), f.ws, d.ID, service.Actor{Type: "agent", ID: b.Run.AgentID}, service.EditDocInput{Old: "Do not inline", New: "Edited"})
 	if err != nil {
 		t.Fatal(err)
 	}

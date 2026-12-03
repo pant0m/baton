@@ -2,23 +2,31 @@ import { z } from "zod";
 import {
   createDocBody,
   createDocCommentBody,
+  createDocFolderBody,
   DeleteDocResultSchema,
   DocCommentListSchema,
+  DocFolderListSchema,
+  DocFolderSchema,
   DocListSchema,
   DocRecoveredDraftListSchema,
   DocRevisionListSchema,
   moveDocBody,
+  moveDocFolderBody,
   parseDocCommentResponse,
   parseDocDetailResponse,
   rollbackDocBody,
   updateDocBody,
   updateDocCommentBody,
+  updateDocFolderBody,
 } from "../../docs/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, withQuery } from "../request";
 import {
   docCommentPath,
   docCommentsPath,
+  docFolderMovePath,
+  docFolderPath,
+  docFoldersPath,
   docMovePath,
   docPath,
   docRevisionsPath,
@@ -29,9 +37,9 @@ import {
 /** Workspace knowledge base documents, revision history, rollback, and inline anchored comments. */
 export function docEndpoints({ request, requestText }: RequestContext) {
   return {
-    listDocs({ projectId, includeArchived } = {}, scope = {}) {
+    listDocs({ projectId, folderId, includeArchived } = {}, scope = {}) {
       return request(
-        () => withQuery(docsPath, { project_id: projectId, include_archived: includeArchived }),
+        () => withQuery(docsPath, { project_id: projectId, folder_id: folderId, include_archived: includeArchived }),
         scope,
         (data) => DocListSchema.parse(data),
       );
@@ -131,6 +139,41 @@ export function docEndpoints({ request, requestText }: RequestContext) {
     deleteDocComment(docId, commentId, scope = {}) {
       return request(
         () => docCommentPath(docId, commentId),
+        { ...scope, method: "DELETE" },
+        (data) => DeleteDocResultSchema.parse(data),
+      );
+    },
+    listDocFolders(scope = {}) {
+      return request(
+        docFoldersPath,
+        scope,
+        (data) => DocFolderListSchema.parse(data),
+      );
+    },
+    createDocFolder(input, scope = {}) {
+      return request(
+        docFoldersPath,
+        { ...scope, method: "POST", body: createDocFolderBody(input) },
+        (data) => DocFolderSchema.parse(data),
+      );
+    },
+    updateDocFolder(id, input, scope = {}) {
+      return request(
+        () => docFolderPath(id),
+        { ...scope, method: "PATCH", body: updateDocFolderBody(input) },
+        (data) => DocFolderSchema.parse(data),
+      );
+    },
+    moveDocFolder(id, input, scope = {}) {
+      return request(
+        () => docFolderMovePath(id),
+        { ...scope, method: "POST", body: moveDocFolderBody(input) },
+        (data) => DocFolderSchema.parse(data),
+      );
+    },
+    deleteDocFolder(id, scope = {}) {
+      return request(
+        () => docFolderPath(id),
         { ...scope, method: "DELETE" },
         (data) => DeleteDocResultSchema.parse(data),
       );

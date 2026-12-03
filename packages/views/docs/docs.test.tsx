@@ -486,8 +486,8 @@ test("the document menu copies its canonical link, archives and confirms deletio
   ]);
   expect(more.parentElement!.children).toHaveLength(3);
   const tree = screen.getByRole("complementary", { name: t("docsSidebarLabel") });
-  expect(screen.getAllByRole("button", { name: t("docsNewDoc") })).toEqual([
-    within(tree).getByRole("button", { name: t("docsNewDoc") }),
+  expect(screen.getAllByRole("button", { name: t("docsCreateMenu") })).toEqual([
+    within(tree).getByRole("button", { name: t("docsCreateMenu") }),
   ]);
   fireEvent.click(more);
   for (const key of ["docCopyLink", "docTabHistory", "docMoveAction", "docArchiveAction", "docDeleteAction"] as const) {

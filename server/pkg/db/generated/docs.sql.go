@@ -117,19 +117,20 @@ func (q *Queries) CountPendingHistoryDocs(ctx context.Context) (int64, error) {
 
 const createDoc = `-- name: CreateDoc :one
 INSERT INTO docs (
-    workspace_id, project_id, parent_id, title, content, icon, position, revision,
+    workspace_id, project_id, parent_id, folder_id, title, content, icon, position, revision,
     created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, 1,
-    $8, $9, $8, $9, $10, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, 1,
+    $9, $10, $9, $10, $11, $11
 )
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
 `
 
 type CreateDocParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	ProjectID   pgtype.UUID `json:"project_id"`
 	ParentID    pgtype.UUID `json:"parent_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
 	Title       string      `json:"title"`
 	Content     string      `json:"content"`
 	Icon        string      `json:"icon"`
@@ -144,6 +145,7 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.ParentID,
+		arg.FolderID,
 		arg.Title,
 		arg.Content,
 		arg.Icon,
@@ -170,6 +172,7 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -485,7 +488,7 @@ func (q *Queries) DocHistoryPending(ctx context.Context, arg DocHistoryPendingPa
 }
 
 const getDoc = `-- name: GetDoc :one
-SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at FROM docs
+SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id FROM docs
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -514,6 +517,7 @@ func (q *Queries) GetDoc(ctx context.Context, arg GetDocParams) (Doc, error) {
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -774,7 +778,7 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 }
 
 const listDocs = `-- name: ListDocs :many
-SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.icon, d.position, d.revision,
+SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.folder_id, d.title, d.icon, d.position, d.revision,
     d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
 FROM docs d
 WHERE d.workspace_id = $1
@@ -801,6 +805,11 @@ WHERE d.workspace_id = $1
         OR ($6::boolean AND d.project_id IS NULL)
         OR (NOT $6::boolean AND d.project_id = $7::uuid)
     )
+    AND (
+        NOT $8::boolean
+        OR ($9::boolean AND d.folder_id IS NULL)
+        OR (NOT $9::boolean AND d.folder_id = $10::uuid)
+    )
 ORDER BY d.position ASC, d.created_at ASC, d.id ASC
 `
 
@@ -812,6 +821,9 @@ type ListDocsParams struct {
 	FilterProject     bool        `json:"filter_project"`
 	ProjectUnassigned bool        `json:"project_unassigned"`
 	ProjectID         pgtype.UUID `json:"project_id"`
+	FilterFolder      bool        `json:"filter_folder"`
+	FolderUnassigned  bool        `json:"folder_unassigned"`
+	FolderID          pgtype.UUID `json:"folder_id"`
 }
 
 type ListDocsRow struct {
@@ -819,6 +831,7 @@ type ListDocsRow struct {
 	WorkspaceID   uuid.UUID          `json:"workspace_id"`
 	ProjectID     pgtype.UUID        `json:"project_id"`
 	ParentID      pgtype.UUID        `json:"parent_id"`
+	FolderID      pgtype.UUID        `json:"folder_id"`
 	Title         string             `json:"title"`
 	Icon          string             `json:"icon"`
 	Position      float64            `json:"position"`
@@ -841,6 +854,9 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 		arg.FilterProject,
 		arg.ProjectUnassigned,
 		arg.ProjectID,
+		arg.FilterFolder,
+		arg.FolderUnassigned,
+		arg.FolderID,
 	)
 	if err != nil {
 		return nil, err
@@ -854,6 +870,7 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 			&i.WorkspaceID,
 			&i.ProjectID,
 			&i.ParentID,
+			&i.FolderID,
 			&i.Title,
 			&i.Icon,
 			&i.Position,
@@ -908,7 +925,7 @@ func (q *Queries) ListWorkspaceDocParents(ctx context.Context, workspaceID uuid.
 }
 
 const lockDocForWrite = `-- name: LockDocForWrite :one
-SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at FROM docs
+SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id FROM docs
 WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -938,6 +955,7 @@ func (q *Queries) LockDocForWrite(ctx context.Context, arg LockDocForWriteParams
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -945,16 +963,18 @@ func (q *Queries) LockDocForWrite(ctx context.Context, arg LockDocForWriteParams
 const moveDoc = `-- name: MoveDoc :one
 UPDATE docs
 SET parent_id = $1,
-    position = $2,
-    updated_by_type = $3,
-    updated_by_id = $4,
-    updated_at = $5
-WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at
+    folder_id = $2,
+    position = $3,
+    updated_by_type = $4,
+    updated_by_id = $5,
+    updated_at = $6
+WHERE workspace_id = $7 AND id = $8
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
 `
 
 type MoveDocParams struct {
 	ParentID      pgtype.UUID `json:"parent_id"`
+	FolderID      pgtype.UUID `json:"folder_id"`
 	Position      float64     `json:"position"`
 	UpdatedByType string      `json:"updated_by_type"`
 	UpdatedByID   uuid.UUID   `json:"updated_by_id"`
@@ -966,6 +986,7 @@ type MoveDocParams struct {
 func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
 	row := q.db.QueryRow(ctx, moveDoc,
 		arg.ParentID,
+		arg.FolderID,
 		arg.Position,
 		arg.UpdatedByType,
 		arg.UpdatedByID,
@@ -991,6 +1012,7 @@ func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -1000,15 +1022,17 @@ SELECT COALESCE(MAX(position) + 1000, 1000)::float8
 FROM docs
 WHERE workspace_id = $1
     AND parent_id IS NOT DISTINCT FROM $2::uuid
+    AND folder_id IS NOT DISTINCT FROM $3::uuid
 `
 
 type NextDocPositionParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	ParentID    pgtype.UUID `json:"parent_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
 }
 
 func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams) (float64, error) {
-	row := q.db.QueryRow(ctx, nextDocPosition, arg.WorkspaceID, arg.ParentID)
+	row := q.db.QueryRow(ctx, nextDocPosition, arg.WorkspaceID, arg.ParentID, arg.FolderID)
 	var column_1 float64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1171,12 +1195,14 @@ func (q *Queries) PruneDocIntermediateRevisions(ctx context.Context, arg PruneDo
 const reparentDocChildren = `-- name: ReparentDocChildren :exec
 UPDATE docs
 SET parent_id = $1,
-    updated_at = $2
-WHERE workspace_id = $3 AND parent_id = $4::uuid
+    folder_id = CASE WHEN $1::uuid IS NULL THEN $2::uuid ELSE NULL END,
+    updated_at = $3
+WHERE workspace_id = $4 AND parent_id = $5::uuid
 `
 
 type ReparentDocChildrenParams struct {
 	NewParentID pgtype.UUID `json:"new_parent_id"`
+	NewFolderID pgtype.UUID `json:"new_folder_id"`
 	UpdatedAt   time.Time   `json:"updated_at"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	DocID       uuid.UUID   `json:"doc_id"`
@@ -1185,6 +1211,7 @@ type ReparentDocChildrenParams struct {
 func (q *Queries) ReparentDocChildren(ctx context.Context, arg ReparentDocChildrenParams) error {
 	_, err := q.db.Exec(ctx, reparentDocChildren,
 		arg.NewParentID,
+		arg.NewFolderID,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.DocID,
@@ -1306,7 +1333,7 @@ SET title = $1,
     updated_by_id = $7,
     updated_at = $8
 WHERE workspace_id = $9 AND id = $10 AND revision = $11
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
 `
 
 type UpdateDocOptimisticParams struct {
@@ -1355,6 +1382,7 @@ func (q *Queries) UpdateDocOptimistic(ctx context.Context, arg UpdateDocOptimist
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FolderID,
 	)
 	return i, err
 }

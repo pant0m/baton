@@ -186,8 +186,9 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await sidebar.getByRole("link", { name: t("navDocs"), exact: true }).click();
     await expect(page).toHaveURL(`/${owner.slug}/docs`);
 
-    // Create Root Doc through CreateDocDialog UI.
-    await page.getByRole("button", { name: t("docsNewDoc") }).first().click();
+    // Create Root Doc through CreateDocDialog UI (via sidebar + menu).
+    await page.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
     const createDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
     await createDialog.getByLabel(t("docTitleLabel")).fill("Baton 1.0 系统架构白皮书");
     await createDialog.getByLabel(t("docIconLabel")).fill("📘");
@@ -231,7 +232,8 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.keyboard.insertText("Owner 与 Bob 补充");
     await expect(page.getByText(t("docSaved"), {exact:true})).toBeVisible();
 
-    await page.getByRole("button", { name: t("docsNewDoc"), exact:true }).click();
+    await page.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
     const subDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
     await subDialog.getByLabel(t("docMoveParentLabel")).selectOption(docId);
     await subDialog.getByLabel(t("docTitleLabel")).fill("ACP 协议规范细则");

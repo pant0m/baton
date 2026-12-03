@@ -41,3 +41,4 @@
 - 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。评论事务内运行的 `CommentHooks.BindAttachments`、`CommentHooks.OnDeleted` 钩子也只能在同一个事务内执行数据库操作。
 - 写入置顶时先锁定请求者在该工作区的成员行（`members`）。创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）。已经取得顺序 1–12 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
 - 创建保存视图（`issue_views`）时先锁定请求者的成员行（`members`），项目页视图随后用 `FOR SHARE` 锁定该项目行，再统计数量并写入。这条路径和置顶一样，不得在已取得顺序 1–12 中任何行锁之后再锁 `members`。更新视图只锁该视图行。项目删除钩子在删除事务内移除该项目的视图，不锁 `members` 行。
+- 文档目录（`doc_folders`）的创建、更新、移动和软删除，以及文档（`docs`）的创建、移动和删除，均先锁 `workspaces` 行。目录删除按 `workspaces → doc_folders → docs` 顺序执行，在同一事务内将直接子目录和直接归属该目录的文档提升至被删目录的父级（或根目录）后再软删除该目录。文档删除在同一事务内提升子文档至父文档（或原目录）。

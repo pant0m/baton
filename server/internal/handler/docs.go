@@ -57,25 +57,41 @@ func effectiveDocActorRole(r *http.Request) string {
 	return member.Role
 }
 
+func denyOrdinaryChatRunDocWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := service.DenyOrdinaryChatRunForDoc(r.Context()); err != nil {
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (h *Handler) docRoutes(actor chi.Router) {
+	actor.Get("/api/doc-folders", h.listDocFolders)
+	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/doc-folders", h.createDocFolder)
+	actor.With(denyOrdinaryChatRunDocWrites).Patch("/api/doc-folders/{id}", h.updateDocFolder)
+	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/doc-folders/{id}/move", h.moveDocFolder)
+	actor.With(denyOrdinaryChatRunDocWrites).Delete("/api/doc-folders/{id}", h.deleteDocFolder)
+
 	actor.Get("/api/docs", h.listDocs)
-	actor.With(allowUnknownJSONFields).Post("/api/docs", h.createDoc)
+	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Post("/api/docs", h.createDoc)
 	actor.Get("/api/docs/{id}/reference", h.docReference)
 	actor.Post("/api/docs/{id}/collab-ticket", h.docTicket)
 	actor.Get("/api/docs/{id}/recovered-drafts", h.recoveredDraft)
 	actor.Get("/api/docs/{id}/recovered-drafts/{epoch}", h.recoveredDraft)
 	actor.Get("/api/docs/{id}", h.getDoc)
-	actor.With(allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
-	actor.Post("/api/docs/{id}/move", h.moveDoc)
-	actor.Delete("/api/docs/{id}", h.deleteDoc)
-	actor.With(allowUnknownJSONFields).Post("/api/docs/{id}/edit", h.editDoc)
+	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
+	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/move", h.moveDoc)
+	actor.With(denyOrdinaryChatRunDocWrites).Delete("/api/docs/{id}", h.deleteDoc)
+	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Post("/api/docs/{id}/edit", h.editDoc)
 	actor.Get("/api/docs/{id}/revisions/{revision}", h.docRevision)
 	actor.Get("/api/docs/{id}/revisions", h.listDocRevisions)
-	actor.Post("/api/docs/{id}/rollback", h.rollbackDoc)
+	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/rollback", h.rollbackDoc)
 	actor.Get("/api/docs/{id}/comments", h.listDocComments)
-	actor.Post("/api/docs/{id}/comments", h.createDocComment)
-	actor.Patch("/api/docs/{id}/comments/{commentId}", h.updateDocComment)
-	actor.Delete("/api/docs/{id}/comments/{commentId}", h.deleteDocComment)
+	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/comments", h.createDocComment)
+	actor.With(denyOrdinaryChatRunDocWrites).Patch("/api/docs/{id}/comments/{commentId}", h.updateDocComment)
+	actor.With(denyOrdinaryChatRunDocWrites).Delete("/api/docs/{id}/comments/{commentId}", h.deleteDocComment)
 }
 
 func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error) {
@@ -102,6 +118,7 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 	}
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrDocNotFound),
+		notFoundError(service.ErrDocFolderNotFound),
 		notFoundError(service.ErrDocCommentNotFound),
 		forbiddenError(service.ErrDocCommentForbidden),
 		forbiddenError(service.ErrRunForbidden),
@@ -114,7 +131,7 @@ func (h *Handler) listDocs(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	for key := range query {
 		switch key {
-		case "project_id", "include_archived":
+		case "project_id", "folder_id", "include_archived":
 		default:
 			writeValidationError(w, key, "unknown query parameter")
 			return
@@ -134,6 +151,7 @@ func (h *Handler) listDocs(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
 	docs, err := h.docs.List(r.Context(), ws.ID, service.ListDocsInput{
 		ProjectFilter:   query.Get("project_id"),
+		FolderFilter:    query.Get("folder_id"),
 		IncludeArchived: includeArchived,
 	})
 	if err != nil {
@@ -151,6 +169,7 @@ func (h *Handler) createDoc(w http.ResponseWriter, r *http.Request) {
 		Content   string     `json:"content"`
 		Icon      string     `json:"icon"`
 		ParentID  *uuid.UUID `json:"parent_id"`
+		FolderID  *uuid.UUID `json:"folder_id"`
 		ProjectID *uuid.UUID `json:"project_id"`
 	}
 	if !h.readCollaborationJSON(w, r, &body, maxDocRequestBodyBytes) {
@@ -167,6 +186,7 @@ func (h *Handler) createDoc(w http.ResponseWriter, r *http.Request) {
 		Content:   body.Content,
 		Icon:      body.Icon,
 		ParentID:  body.ParentID,
+		FolderID:  body.FolderID,
 		ProjectID: body.ProjectID,
 	})
 	if err != nil {
@@ -252,6 +272,7 @@ func (h *Handler) moveDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		ParentID *uuid.UUID `json:"parent_id"`
+		FolderID *uuid.UUID `json:"folder_id"`
 		Position *float64   `json:"position"`
 	}
 	if !h.readCollaborationJSON(w, r, &body, 64<<10) {
@@ -265,6 +286,7 @@ func (h *Handler) moveDoc(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
 	moved, err := h.docs.Move(r.Context(), ws.ID, id, actor, service.MoveDocInput{
 		ParentID: body.ParentID,
+		FolderID: body.FolderID,
 		Position: body.Position,
 	})
 	if err != nil {
@@ -529,4 +551,127 @@ func (h *Handler) docReference(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, ref)
+}
+
+func (h *Handler) listDocFolders(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.Query()) > 0 {
+		for key := range r.URL.Query() {
+			writeValidationError(w, key, "unknown query parameter")
+			return
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	folders, err := h.docs.ListFolders(r.Context(), ws.ID)
+	if err != nil {
+		h.writeDocError(w, "list doc folders", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Folders []service.DocFolder `json:"folders"`
+	}{Folders: folders})
+}
+
+func (h *Handler) createDocFolder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     string     `json:"name"`
+		ParentID *uuid.UUID `json:"parent_id"`
+		Position *float64   `json:"position"`
+	}
+	if !h.readCollaborationJSON(w, r, &body, 64<<10) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "create doc folder", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	created, err := h.docs.CreateFolder(r.Context(), ws.ID, actor, service.CreateDocFolderInput{
+		Name:     body.Name,
+		ParentID: body.ParentID,
+		Position: body.Position,
+	})
+	if err != nil {
+		h.writeDocError(w, "create doc folder", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (h *Handler) updateDocFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name     *string  `json:"name"`
+		Position *float64 `json:"position"`
+	}
+	if !h.readCollaborationJSON(w, r, &body, 64<<10) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "update doc folder", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	updated, err := h.docs.UpdateFolder(r.Context(), ws.ID, id, actor, service.UpdateDocFolderInput{
+		Name:     body.Name,
+		Position: body.Position,
+	})
+	if err != nil {
+		h.writeDocError(w, "update doc folder", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *Handler) moveDocFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	if !ok {
+		return
+	}
+	var body struct {
+		ParentID *uuid.UUID `json:"parent_id"`
+		Position *float64   `json:"position"`
+	}
+	if !h.readCollaborationJSON(w, r, &body, 64<<10) {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "move doc folder", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	moved, err := h.docs.MoveFolder(r.Context(), ws.ID, id, actor, service.MoveDocFolderInput{
+		ParentID: body.ParentID,
+		Position: body.Position,
+	})
+	if err != nil {
+		h.writeDocError(w, "move doc folder", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, moved)
+}
+
+func (h *Handler) deleteDocFolder(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	if !ok {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "delete doc folder", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.docs.DeleteFolder(r.Context(), ws.ID, id, actor); err != nil {
+		h.writeDocError(w, "delete doc folder", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Deleted bool `json:"deleted"`
+	}{Deleted: true})
 }

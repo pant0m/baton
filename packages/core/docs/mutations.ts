@@ -4,11 +4,14 @@ import { invalidateWithFreshRead, removeUnobservedQueries } from "../issues/cach
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type {
   CreateDocCommentInput,
+  CreateDocFolderInput,
   CreateDocInput,
   DocDetail,
+  MoveDocFolderInput,
   MoveDocInput,
   RollbackDocInput,
   UpdateDocCommentInput,
+  UpdateDocFolderInput,
   UpdateDocInput,
 } from "./schema";
 
@@ -116,6 +119,55 @@ export function useDeleteDocCommentMutation(api: ApiClient, wsId: string) {
       api.deleteDocComment(docId, commentId, { workspaceId: wsId }),
     onSuccess: async (_, { docId }) => {
       await invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, docId), exact: true });
+    },
+  });
+}
+
+export function useCreateDocFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docFolders(wsId), "create"],
+    mutationFn: (input: CreateDocFolderInput) => api.createDocFolder(input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await invalidateWithFreshRead(client, { queryKey: workPrefixes.docFolders(wsId), exact: true });
+    },
+  });
+}
+
+export function useUpdateDocFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docFolders(wsId), "update"],
+    mutationFn: ({ id, input }: { id: string; input: UpdateDocFolderInput }) =>
+      api.updateDocFolder(id, input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await invalidateWithFreshRead(client, { queryKey: workPrefixes.docFolders(wsId), exact: true });
+    },
+  });
+}
+
+export function useMoveDocFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docFolders(wsId), "move"],
+    mutationFn: ({ id, input }: { id: string; input: MoveDocFolderInput }) =>
+      api.moveDocFolder(id, input, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await invalidateWithFreshRead(client, { queryKey: workPrefixes.docFolders(wsId), exact: true });
+    },
+  });
+}
+
+export function useDeleteDocFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docFolders(wsId), "delete"],
+    mutationFn: (id: string) => api.deleteDocFolder(id, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.docFolders(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.docs(wsId), exact: false }),
+      ]);
     },
   });
 }
