@@ -503,6 +503,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		// A run may reassign only the direct sub-issues of its own issue.
+		if principal, run := RunPrincipalFrom(ctx); run && !principal.IsChiefOfStaff && in.SetAssignee && !runManagesChild(principal, before) {
+			return ErrRunForbidden
+		}
 		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before) || in.CustomFields != nil || in.IssueTypeKey != nil || in.OwnerID != nil
 		var target string
 		var step Step

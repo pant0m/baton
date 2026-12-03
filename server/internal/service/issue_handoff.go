@@ -199,7 +199,9 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
 			return out, err
 		}
-		if !(principal.IsChiefOfStaff && principal.Scope == "chat") {
+		// The run of the parent issue may cancel or reassign a sub-issue; Move and Update limit it to that.
+		managesChild := !source.ChatID.Valid && !source.IsGuest && source.IssueID.Valid && before.ParentID == source.IssueID
+		if !(principal.IsChiefOfStaff && principal.Scope == "chat") && !managesChild {
 			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
 				return out, ErrRunForbidden
 			}

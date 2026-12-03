@@ -62,7 +62,14 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			return err
 		}
 		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
-			return ErrRunForbidden
+			// On a sub-issue of its own issue a run may only cancel; finishing it stays with its assignee.
+			if !runManagesChild(principal, row) || in.Delivery.CommentID != nil {
+				return ErrRunForbidden
+			}
+			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
+			if err != nil || category != "closed" {
+				return ErrRunForbidden
+			}
 		}
 		if in.mergedReviewID != uuid.Nil {
 			history, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})

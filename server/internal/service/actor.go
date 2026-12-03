@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+
+	db "baton/server/pkg/db/generated"
 )
 
 type Actor struct {
@@ -70,4 +72,12 @@ func ActorFromContext(ctx context.Context) (Actor, error) {
 		return Actor{}, errMissingActor
 	}
 	return Actor{Type: ActorMember, ID: id}, nil
+}
+
+// runManagesChild reports whether a run may manage issue as a direct sub-issue of its own issue.
+// A run that splits its work must be able to comment on, cancel or reassign the parts it created;
+// otherwise one stuck sub-issue stops the parent until a person steps in.
+func runManagesChild(principal RunPrincipal, issue db.Issue) bool {
+	return !principal.IsGuest && principal.Scope != "chat" && principal.IssueID != uuid.Nil &&
+		issue.ParentID.Valid && issue.ParentID.Bytes == principal.IssueID
 }
