@@ -143,15 +143,18 @@ async function run(prompt) {
   }
   if (process.env.BATON_RUN_SCOPE === "chat") {
     const resumed = Boolean(arg("--session-id"));
-    if (prompt === "Resume the private conversation") {
+    if (prompt.endsWith("Resume the private conversation")) {
       if (!resumed) throw new Error("Expected the saved Pi session to be resumed");
       delta("Resumed the private conversation.");
-    } else if (prompt === "Save my unfinished draft") {
+    } else if (prompt.endsWith("Save my unfinished draft")) {
       await checkpoint("stream");
     } else if (prompt.endsWith("Start the private conversation")) {
       // The stream redactor holds a suffix until it receives more text.
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
+      if (prompt.includes("<baton-followups>")) {
+        delta("\n\n<baton-followups>\nWhich changes affect the release date?\nWhat should I verify before release?\n</baton-followups>");
+      }
     } else {
       throw new Error("Unknown chat prompt");
     }
