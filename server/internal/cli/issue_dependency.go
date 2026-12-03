@@ -36,10 +36,10 @@ func issueDependencyPath(issue string) string {
 }
 
 func issueDependencyCommand(deps Deps) *cobra.Command {
-	group := &cobra.Command{Use: "dependency", Short: "管理任务的前置任务"}
+	group := &cobra.Command{Use: "dependency", Short: "Manage issue prerequisites"}
 	group.AddCommand(&cobra.Command{
 		Use:   "list <issue>",
-		Short: "查看前置任务和被它挡住的任务",
+		Short: "List an issue's prerequisites and the issues it blocks",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
@@ -53,13 +53,13 @@ func issueDependencyCommand(deps Deps) *cobra.Command {
 			return printResource(cmd, client, raw, func(rows []issueDependencies) error {
 				out := cmd.OutOrStdout()
 				printRows := tablePrinter[issueDependencyRow](cmd, []string{"IDENTIFIER", "STATUS", "STATE", "TITLE"})
-				if _, err := fmt.Fprintln(out, "前置任务"); err != nil {
+				if _, err := fmt.Fprintln(out, "Waiting on"); err != nil {
 					return err
 				}
 				if err := printRows(rows[0].WaitingOn); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprint(out, "\n被它挡住的任务\n"); err != nil {
+				if _, err := fmt.Fprint(out, "\nBlocking\n"); err != nil {
 					return err
 				}
 				return printRows(rows[0].Blocking)
@@ -67,8 +67,8 @@ func issueDependencyCommand(deps Deps) *cobra.Command {
 		},
 	})
 	for _, action := range []struct{ name, help, method string }{
-		{"add", "添加前置任务", http.MethodPost},
-		{"remove", "移除前置任务", http.MethodDelete},
+		{"add", "Add a prerequisite to an issue", http.MethodPost},
+		{"remove", "Remove a prerequisite from an issue", http.MethodDelete},
 	} {
 		group.AddCommand(&cobra.Command{
 			Use:   action.name + " <issue> <blocker>",

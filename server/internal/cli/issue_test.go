@@ -166,8 +166,8 @@ func TestIssueDependencyList(t *testing.T) {
 	if err != nil || stderr != "" {
 		t.Fatalf("dependency list = %q, %q, %v", stdout, stderr, err)
 	}
-	waitingOn, blocking, ok := strings.Cut(stdout, "被它挡住的任务")
-	if !ok || !strings.HasPrefix(waitingOn, "前置任务\n") {
+	waitingOn, blocking, ok := strings.Cut(stdout, "\nBlocking\n")
+	if !ok || !strings.HasPrefix(waitingOn, "Waiting on\n") {
 		t.Fatalf("dependency list sections = %q", stdout)
 	}
 	for _, row := range []string{"ALP-9 todo waiting Write API", "ALP-8 cancelled cancelled Write docs", "ALP-7 done satisfied Write plan"} {
@@ -229,8 +229,7 @@ func TestIssueGetShowsUnfinishedDependencies(t *testing.T) {
 	deps := expectedRequest{method: "GET", path: get.path + "/dependencies", response: testDependencies}
 	issueTestServer(t, get, deps, get, deps)
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "等待 2 个前置任务") ||
-		!strings.Contains(stdout, "ALP-9") || !strings.Contains(stdout, "ALP-8") || strings.Contains(stdout, "ALP-7") {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "\nWaiting on 2 prerequisites: ALP-9, ALP-8 (cancelled)\n") {
 		t.Errorf("blocked issue table = %q, %q, %v", stdout, stderr, err)
 	}
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
@@ -241,6 +240,17 @@ func TestIssueGetShowsUnfinishedDependencies(t *testing.T) {
 	if err != nil || stderr != "" || json.Unmarshal([]byte(stdout), &issue) != nil || issue.WaitingCount != 2 ||
 		len(issue.WaitingOn) != 2 || issue.WaitingOn[0].Identifier != "ALP-9" || issue.WaitingOn[1].Identifier != "ALP-8" {
 		t.Fatalf("blocked issue JSON = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueGetShowsSinglePrerequisite(t *testing.T) {
+	issueTestServer(t,
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: strings.TrimSuffix(testIssue, "}") + `,"waiting_count":1}`},
+		expectedRequest{method: "GET", path: "/api/issues/ALP-12/dependencies", response: `{"waiting_on":[{"identifier":"ALP-9","state":"waiting"}]}`},
+	)
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "\nWaiting on 1 prerequisite: ALP-9\n") {
+		t.Fatalf("blocked issue table = %q, %q, %v", stdout, stderr, err)
 	}
 }
 
