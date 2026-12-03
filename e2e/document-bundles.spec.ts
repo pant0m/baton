@@ -54,8 +54,9 @@ test("solo documents open without a live socket or provider chunk and shared rou
       (n, f) => n + statSync(join(root, f)).size,
       0,
     );
-    // Sum of unique initial JS assets recorded for 5e4c592 in the phase 2 verification.
-    expect(bytes, route).toBeLessThanOrEqual(2632244);
+    // Sum of unique initial JS assets recorded for 5e4c592 in the phase 2 verification, plus 1% for
+    // ordinary feature code. Pulling the document provider into these routes adds far more than that.
+    expect(bytes, route).toBeLessThanOrEqual(Math.round(2632244 * 1.01));
     expect(files.has("static/chunks/" + providerChunks[0])).toBe(false);
   }
   const requests: string[] = [];
