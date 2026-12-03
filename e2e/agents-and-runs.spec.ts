@@ -205,6 +205,8 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(activity).toBeVisible();
       await expect(activity.getByRole("link", { name: t("runViewLogs"), exact: true })).toHaveCount(0);
       await status(issuePage).selectOption("in_progress");
+      await issuePage.getByRole("dialog", { name: t("issueBacklogStartTitle"), exact: true })
+        .getByRole("button", { name: t("issueBacklogStart"), exact: true }).click();
       const run = await waitForRun(page, owner.id, issue.id, 1, "running");
       await expect(issueLink(column(page, t("statusInProgress")), title)).toBeVisible();
       const logs = await context.newPage();

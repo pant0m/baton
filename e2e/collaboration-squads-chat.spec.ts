@@ -235,6 +235,7 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   await socket.connected();
   const navigations = documentNavigations(page);
   await label(page, t("issueAssignee")).selectOption(`squad:${squad}`);
+  await button(page.getByRole("dialog"), t("issueAssignAndStart")).click();
   const first = await steerableRun(page, owner.id, issue.id);
   expect(first).toMatchObject({ agent_id: leader.id, squad_id: squad });
   await releasePi(daemon, first.id, "finish");
