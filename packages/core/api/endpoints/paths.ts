@@ -81,6 +81,9 @@ export const docRollbackPath = (id: string) => `${docPath(id)}/rollback`;
 export const docCommentsPath = (id: string) => `${docPath(id)}/comments`;
 export const docCommentPath = (docId: string, commentId: string) =>
   `${docCommentsPath(docId)}/${encodeURIComponent(commentId)}`;
+export const docFoldersPath = "/api/doc-folders";
+export const docFolderPath = (id: string) => `${docFoldersPath}/${encodeURIComponent(id)}`;
+export const docFolderMovePath = (id: string) => `${docFolderPath(id)}/move`;
 export const quickActionsPath = "/api/quick-actions";
 export const quickActionPath = (id: string) => `${quickActionsPath}/${encodeURIComponent(id)}`;
 export const autopilotsPath = "/api/autopilots";

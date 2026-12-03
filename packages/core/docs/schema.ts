@@ -9,6 +9,7 @@ const docSummaryFields = {
   workspace_id: z.string(),
   project_id: z.string().nullish().transform((value) => value ?? null),
   parent_id: z.string().nullish().transform((value) => value ?? null),
+  folder_id: z.string().nullish().transform((value) => value ?? null),
   title: z.string(),
   icon: z.string().nullish().transform((value) => value ?? ""),
   position: z.number().nullish().transform((value) => value ?? 0),
@@ -26,6 +27,7 @@ function mapDocSummary<T extends z.infer<z.ZodObject<typeof docSummaryFields>>>(
   workspace_id,
   project_id,
   parent_id,
+  folder_id,
   created_by_type,
   created_by_id,
   updated_by_type,
@@ -40,6 +42,7 @@ function mapDocSummary<T extends z.infer<z.ZodObject<typeof docSummaryFields>>>(
     workspaceId: workspace_id,
     projectId: project_id,
     parentId: parent_id,
+    folderId: folder_id,
     createdByType: created_by_type,
     createdById: created_by_id,
     updatedByType: updated_by_type,
@@ -189,12 +192,14 @@ export type DeleteDocResult = z.infer<typeof DeleteDocResultSchema>;
 
 export interface ListDocsInput {
   projectId?: string;
+  folderId?: string;
   includeArchived?: boolean;
 }
 
 export function normalizeDocListFilters(input: ListDocsInput = {}) {
   return {
     projectId: input.projectId ?? null,
+    folderId: input.folderId ?? null,
     includeArchived: Boolean(input.includeArchived),
   };
 }
@@ -204,6 +209,7 @@ export interface CreateDocInput {
   content?: string;
   icon?: string;
   parentId?: string | null;
+  folderId?: string | null;
   projectId?: string | null;
 }
 
@@ -213,6 +219,7 @@ export function createDocBody(input: CreateDocInput) {
     ...(input.content !== undefined ? { content: input.content } : {}),
     ...(input.icon !== undefined ? { icon: input.icon } : {}),
     ...(input.parentId !== undefined ? { parent_id: input.parentId } : {}),
+    ...(input.folderId !== undefined ? { folder_id: input.folderId } : {}),
     ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
   };
 }
@@ -240,11 +247,80 @@ export function updateDocBody(input: UpdateDocInput) {
 }
 
 export interface MoveDocInput {
-  parentId: string | null;
+  parentId?: string | null;
+  folderId?: string | null;
   position?: number;
 }
 
 export function moveDocBody(input: MoveDocInput) {
+  return {
+    parent_id: input.parentId ?? null,
+    ...(input.folderId !== undefined ? { folder_id: input.folderId } : {}),
+    ...(input.position !== undefined ? { position: input.position } : {}),
+  };
+}
+
+export const DocFolderSchema = z
+  .object({
+    id: z.string(),
+    workspace_id: z.string(),
+    parent_id: z.string().nullish().transform((value) => value ?? null),
+    name: z.string(),
+    position: z.number().nullish().transform((value) => value ?? 0),
+    created_by_type: DocActorTypeSchema.nullish().transform((value) => value ?? "unknown"),
+    created_by_id: z.string().nullish().transform((value) => value ?? ""),
+    created_at: timestamp,
+    updated_at: timestamp,
+  })
+  .transform(({ workspace_id, parent_id, created_by_type, created_by_id, created_at, updated_at, ...rest }) => ({
+    ...rest,
+    workspaceId: workspace_id,
+    parentId: parent_id,
+    createdByType: created_by_type,
+    createdById: created_by_id,
+    createdAt: created_at,
+    updatedAt: updated_at,
+  }));
+
+export const DocFolderListSchema = z.object({
+  folders: z.array(DocFolderSchema).nullish().transform((items) => items ?? []),
+});
+
+export type DocFolder = z.infer<typeof DocFolderSchema>;
+export type DocFolderList = z.infer<typeof DocFolderListSchema>;
+
+export interface CreateDocFolderInput {
+  name: string;
+  parentId?: string | null;
+  position?: number;
+}
+
+export function createDocFolderBody(input: CreateDocFolderInput) {
+  return {
+    name: input.name,
+    ...(input.parentId !== undefined ? { parent_id: input.parentId } : {}),
+    ...(input.position !== undefined ? { position: input.position } : {}),
+  };
+}
+
+export interface UpdateDocFolderInput {
+  name?: string;
+  position?: number;
+}
+
+export function updateDocFolderBody(input: UpdateDocFolderInput) {
+  return {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.position !== undefined ? { position: input.position } : {}),
+  };
+}
+
+export interface MoveDocFolderInput {
+  parentId: string | null;
+  position?: number;
+}
+
+export function moveDocFolderBody(input: MoveDocFolderInput) {
   return {
     parent_id: input.parentId,
     ...(input.position !== undefined ? { position: input.position } : {}),

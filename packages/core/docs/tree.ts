@@ -1,9 +1,21 @@
-import type { DocSummary } from "./schema";
+import type { DocFolder, DocSummary } from "./schema";
 
 export interface DocTreeNode {
   doc: DocSummary;
   children: DocTreeNode[];
   depth: number;
+}
+
+export interface DocFolderTreeNode {
+  folder: DocFolder;
+  subfolders: DocFolderTreeNode[];
+  docs: DocTreeNode[];
+  depth: number;
+}
+
+export interface DocKnowledgeTree {
+  folders: DocFolderTreeNode[];
+  rootDocs: DocTreeNode[];
 }
 
 function compareDocs(left: DocSummary, right: DocSummary): number {
@@ -66,6 +78,100 @@ export function collectDescendantDocIds(docs: readonly DocSummary[], docId: stri
     for (const doc of docs) {
       if (doc.parentId !== null && blocked.has(doc.parentId) && !blocked.has(doc.id)) {
         blocked.add(doc.id);
+        changed = true;
+      }
+    }
+  }
+  return blocked;
+}
+
+function compareFolders(left: DocFolder, right: DocFolder): number {
+  if (left.position !== right.position) return left.position - right.position;
+  if (left.createdAt !== right.createdAt) return left.createdAt.localeCompare(right.createdAt);
+  return left.id.localeCompare(right.id);
+}
+
+function shiftDocTreeDepth(nodes: readonly DocTreeNode[], delta: number): DocTreeNode[] {
+  if (delta === 0) return [...nodes];
+  return nodes.map((node) => ({
+    ...node,
+    depth: node.depth + delta,
+    children: shiftDocTreeDepth(node.children, delta),
+  }));
+}
+
+/** Builds a combined cycle-safe tree of nested folders and documents. */
+export function buildDocKnowledgeTree(
+  folders: readonly DocFolder[],
+  docs: readonly DocSummary[],
+): DocKnowledgeTree {
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  const subfoldersByParent = new Map<string | null, DocFolder[]>();
+
+  function folderWouldCycle(folder: DocFolder): boolean {
+    const seen = new Set<string>([folder.id]);
+    let cursor = folder.parentId;
+    while (cursor !== null) {
+      if (seen.has(cursor)) return true;
+      seen.add(cursor);
+      cursor = folderById.get(cursor)?.parentId ?? null;
+    }
+    return false;
+  }
+
+  for (const folder of folders) {
+    const effectiveParent =
+      folder.parentId !== null && folderById.has(folder.parentId) && !folderWouldCycle(folder)
+        ? folder.parentId
+        : null;
+    const bucket = subfoldersByParent.get(effectiveParent) ?? [];
+    bucket.push(folder);
+    subfoldersByParent.set(effectiveParent, bucket);
+  }
+  for (const bucket of subfoldersByParent.values()) {
+    bucket.sort(compareFolders);
+  }
+
+  const docRoots = buildDocTree(docs);
+  const docsByFolder = new Map<string | null, DocTreeNode[]>();
+  for (const rootNode of docRoots) {
+    const fid = rootNode.doc.folderId;
+    const key = fid !== null && folderById.has(fid) ? fid : null;
+    const bucket = docsByFolder.get(key) ?? [];
+    bucket.push(rootNode);
+    docsByFolder.set(key, bucket);
+  }
+
+  function visitFolder(parentId: string | null, depth: number, visited: Set<string>): DocFolderTreeNode[] {
+    const items = subfoldersByParent.get(parentId) ?? [];
+    return items.flatMap((folder) => {
+      if (visited.has(folder.id)) return [];
+      const nextVisited = new Set(visited);
+      nextVisited.add(folder.id);
+      return [{
+        folder,
+        depth,
+        subfolders: visitFolder(folder.id, depth + 1, nextVisited),
+        docs: shiftDocTreeDepth(docsByFolder.get(folder.id) ?? [], depth + 1),
+      }];
+    });
+  }
+
+  return {
+    folders: visitFolder(null, 0, new Set()),
+    rootDocs: docsByFolder.get(null) ?? [],
+  };
+}
+
+/** Collects `folderId` and all recursive descendant folder IDs so move selectors prevent cycles. */
+export function collectDescendantFolderIds(folders: readonly DocFolder[], folderId: string): Set<string> {
+  const blocked = new Set<string>([folderId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const folder of folders) {
+      if (folder.parentId !== null && blocked.has(folder.parentId) && !blocked.has(folder.id)) {
+        blocked.add(folder.id);
         changed = true;
       }
     }

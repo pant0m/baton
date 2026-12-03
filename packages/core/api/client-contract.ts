@@ -95,9 +95,9 @@ import type {
   IssueDeliverable, IssueDeliverableList,
 } from "../issues/deliverables-schema";
 import type {
-  CreateDocCommentInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail, DocList,
-  DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocInput, RollbackDocInput, UpdateDocCommentInput,
-  UpdateDocInput,
+  CreateDocCommentInput, CreateDocFolderInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail,
+  DocFolder, DocFolderList, DocList, DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocFolderInput,
+  MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
   AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
@@ -367,6 +367,11 @@ export interface ApiClient {
   createDocComment(id: string, input: CreateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
   updateDocComment(docId: string, commentId: string, input: UpdateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
   deleteDocComment(docId: string, commentId: string, scope?: WriteScope): Promise<DeleteDocResult>;
+  listDocFolders(scope?: RequestScope): Promise<DocFolderList>;
+  createDocFolder(input: CreateDocFolderInput, scope?: WriteScope): Promise<DocFolder>;
+  updateDocFolder(id: string, input: UpdateDocFolderInput, scope?: WriteScope): Promise<DocFolder>;
+  moveDocFolder(id: string, input: MoveDocFolderInput, scope?: WriteScope): Promise<DocFolder>;
+  deleteDocFolder(id: string, scope?: WriteScope): Promise<DeleteDocResult>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
   previewCommentRouting(issueId: string, input: Pick<CreateCommentInput, "body" | "replyToId">, scope?: RequestScope): Promise<CommentRoutingPreview>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
