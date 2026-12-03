@@ -62,9 +62,12 @@ SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_
 ORDER BY created_at DESC, id DESC
 LIMIT @page_size;
 
-
-
-
+-- name: GetLatestIssueAgentCommentBody :one
+SELECT body FROM comments
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+    AND author_type = 'agent' AND author_id = @author_id AND deleted_at IS NULL
+ORDER BY created_at DESC, issue_seq DESC, id DESC
+LIMIT 1;
 
 -- name: GetCommentByClientOpID :one
 SELECT * FROM comments WHERE workspace_id = @workspace_id AND issue_id = @issue_id

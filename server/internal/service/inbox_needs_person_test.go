@@ -3,9 +3,12 @@ package service_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 // The inbox holds only what a person has to act on.
@@ -40,6 +43,28 @@ func TestAgentMovingIssueToBlockedNeedsThePeopleResponsible(t *testing.T) {
 	if _, err := comments.Create(runCtx, f.ws, issue.Identifier, agent, service.CreateCommentInput{Body: "I need the production API key to continue."}); err != nil {
 		t.Fatal(err)
 	}
+	// The blocking comment should still be selected after newer comments from others.
+	for range 21 {
+		if _, err := f.q.CreateComment(ownerCtx, db.CreateCommentParams{
+			WorkspaceID: f.ws, IssueID: issue.ID, AuthorType: "member", AuthorID: creator,
+			Body: "Unrelated follow-up", Mentions: []byte("[]"), CreatedAt: statusClock().Add(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted, err := f.q.CreateComment(ownerCtx, db.CreateCommentParams{
+		WorkspaceID: f.ws, IssueID: issue.ID, AuthorType: "agent", AuthorID: f.agent,
+		Body: "Deleted explanation", Mentions: []byte("[]"), CreatedAt: statusClock().Add(2 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.MarkCommentDeleted(ownerCtx, db.MarkCommentDeletedParams{
+		WorkspaceID: f.ws, ID: deleted.ID, DeletedAt: pgconv.Timestamptz(statusClock().Add(3 * time.Minute)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "blocked"}); err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +146,40 @@ func TestFailedRunReachesInboxOnlyWhenNothingRetriesIt(t *testing.T) {
 	}
 	if n := failedItems(); n != 1 {
 		t.Fatalf("a failure nothing retries reached the inbox %d times, want 1", n)
+	}
+}
+
+func TestAgentBlockingAgentCreatedIssueNotifiesMemberOwner(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	f.issues.Inbox = inbox
+	agent := service.Actor{Type: "agent", ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, agent, service.IssueInput{
+		Title: new("Needs an owner decision"), OwnerID: new(pgconv.UUID(f.owner)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{SetAssignee: true, Assignee: &agent}); err != nil {
+		t.Fatal(err)
+	}
+	bundle := f.claimCollaborationRun(t)
+	principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
+	if _, err := f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "blocked"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := inbox.List(ctx, f.ws, f.owner, "inbox", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool {
+		return item.Kind == "issue_blocked" && item.IssueID != nil && *item.IssueID == issue.ID
+	}) {
+		t.Fatalf("owner inbox = %+v, want issue_blocked for %s", list.Items, issue.Identifier)
 	}
 }

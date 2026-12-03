@@ -227,13 +227,20 @@ func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, i
 		return
 	}
 	recipients := make(map[uuid.UUID]bool)
+	addMember := func(id uuid.UUID) bool {
+		member, err := isIssueMember(ctx, s.queries, wsID, id)
+		if err != nil || !member {
+			return false
+		}
+		recipients[id] = true
+		return true
+	}
 	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
-		recipients[issue.AssigneeID.Bytes] = true
+		addMember(issue.AssigneeID.Bytes)
 	}
 	// The person who started the work: the creator of this issue or of the nearest ancestor a person created.
 	for row, depth := issue.Issue, 0; depth < 32; depth++ {
-		if row.CreatorType == ActorMember && row.CreatorID != uuid.Nil {
-			recipients[row.CreatorID] = true
+		if row.CreatorType == ActorMember && row.CreatorID != uuid.Nil && addMember(row.CreatorID) {
 			break
 		}
 		if !row.ParentID.Valid {
@@ -245,21 +252,18 @@ func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, i
 		}
 		row = parent
 	}
+	if len(recipients) == 0 && issue.OwnerID.Valid {
+		addMember(issue.OwnerID.Bytes)
+	}
 	for _, id := range excluded {
 		delete(recipients, id)
 	}
 	if len(recipients) == 0 {
 		return
 	}
-	body := ""
-	if comments, err := s.queries.ListIssueComments(ctx, db.ListIssueCommentsParams{WorkspaceID: wsID, IssueID: issue.ID, PageSize: 20}); err == nil {
-		for _, c := range comments {
-			if c.AuthorType == ActorAgent && c.AuthorID == actor.ID && !c.DeletedAt.Valid {
-				body = c.Body
-				break
-			}
-		}
-	}
+	body, _ := s.queries.GetLatestIssueAgentCommentBody(ctx, db.GetLatestIssueAgentCommentBodyParams{
+		WorkspaceID: wsID, IssueID: issue.ID, AuthorID: actor.ID,
+	})
 	issueID := issue.ID
 	actorID := actor.ID
 	for userID := range recipients {
