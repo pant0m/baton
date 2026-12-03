@@ -631,20 +631,185 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 	}
 	firstAgent := agents[0].(map[string]any)
 	secondAgent := agents[1].(map[string]any)
-	if firstAgent["runtime_online"] != true || firstAgent["runtime_machine"] != "dev-macbook" {
+	if firstAgent["runtime_status"] != "online" || firstAgent["runtime_online"] != true ||
+		firstAgent["runtime_machine"] != "dev-macbook" || firstAgent["runtime_cli_kind"] != agent.EngineKinds()[0] {
 		t.Fatalf("expected first agent online on dev-macbook, got %v", firstAgent)
 	}
-	if secondAgent["runtime_online"] != false {
+	if secondAgent["runtime_status"] != "offline" || secondAgent["runtime_online"] != false {
 		t.Fatalf("expected second agent offline, got %v", secondAgent)
 	}
 	squads := rosterPayload["squads"].([]any)
-	if len(squads) != 1 || squads[0].(map[string]any)["leader_runtime_online"] != true {
-		t.Fatalf("expected squad leader online status true, got %v", squads)
+	if len(squads) != 1 {
+		t.Fatalf("expected one squad, got %v", squads)
+	}
+	squad := squads[0].(map[string]any)
+	if squad["leader_runtime_status"] != "online" || squad["leader_runtime_online"] != true {
+		t.Fatalf("expected squad leader online, got %v", squad)
+	}
+	runtimes, ok := rosterPayload["runtimes"].([]any)
+	if !ok || len(runtimes) != 2 || runtimes[0].(map[string]any)["id"] != mcpTestRuntimeOnline {
+		t.Fatalf("expected runtime list, got %v", rosterPayload["runtimes"])
 	}
 
 	// Clean EOF shutdown.
 	if err := h.closeAndWait(); err != nil {
 		t.Fatalf("mcp serve exited with error: %v", err)
+	}
+}
+
+func TestMCPListRosterRuntimeStatus(t *testing.T) {
+	const runToken = "bat_run_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name         string
+		token        string
+		agents       string
+		runtimeCode  int
+		wantStatuses []string
+		wantRuntimes bool
+	}{
+		{
+			name:  "run token",
+			token: runToken,
+			agents: `{"agents":[{"id":"leader","runtime_status":"online"},` +
+				`{"id":"offline","runtime_status":"offline"},{"id":"unbound","runtime_status":"unbound"},` +
+				`{"id":"missing"},{"id":"unrecognized","runtime_status":"warming_up"}]}`,
+			wantStatuses: []string{"online", "offline", "unbound", "unknown", "unknown"},
+		},
+		{
+			name:         "run token with old server",
+			token:        runToken,
+			agents:       `{"agents":[{"id":"leader"}]}`,
+			wantStatuses: []string{"unknown"},
+		},
+		{
+			name:         "PAT with unauthorized runtime list",
+			token:        testToken,
+			runtimeCode:  http.StatusUnauthorized,
+			wantStatuses: []string{"unknown", "unbound"},
+		},
+		{
+			name:         "PAT with forbidden runtime list",
+			token:        testToken,
+			runtimeCode:  http.StatusForbidden,
+			wantStatuses: []string{"unknown", "unbound"},
+		},
+		{
+			name:         "PAT with missing runtime list endpoint",
+			token:        testToken,
+			runtimeCode:  http.StatusNotFound,
+			wantStatuses: []string{"unknown", "unbound"},
+		},
+		{
+			name:         "PAT with empty runtime list",
+			token:        testToken,
+			runtimeCode:  http.StatusOK,
+			wantStatuses: []string{"offline", "unbound"},
+			wantRuntimes: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := testHome(t)
+			t.Setenv("BATON_RUN_ENV_FILE", "")
+			var paths []string
+			var pathsMu sync.Mutex
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pathsMu.Lock()
+				paths = append(paths, r.URL.Path)
+				pathsMu.Unlock()
+				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer "+tc.token || r.Header.Get("X-Workspace-ID") != workspaceID {
+					http.Error(w, `{"error":{"message":"unexpected request"}}`, http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/agents":
+					agents := tc.agents
+					if agents == "" {
+						agents = `{"agents":[{"id":"leader","runtime_id":"runtime"},{"id":"unbound"}]}`
+					}
+					fmt.Fprint(w, agents)
+				case "/api/squads":
+					fmt.Fprint(w, `{"squads":[{"id":"squad","leader_agent_id":"leader"}]}`)
+				case "/api/runtimes":
+					if tc.runtimeCode == http.StatusOK {
+						fmt.Fprint(w, `{"runtimes":[]}`)
+						return
+					}
+					if tc.runtimeCode != 0 {
+						w.WriteHeader(tc.runtimeCode)
+						fmt.Fprint(w, `{"error":{"message":"runtimes unavailable"}}`)
+						return
+					}
+					fallthrough
+				default:
+					http.Error(w, `{"error":{"message":"unexpected route"}}`, http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(backend.Close)
+			if tc.token == runToken {
+				t.Setenv("BATON_RUN_TOKEN", runToken)
+				t.Setenv("BATON_API_URL", backend.URL)
+				t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+			} else {
+				t.Setenv("BATON_RUN_TOKEN", "")
+				writeTestConfig(t, cfgPath, Config{ServerURL: backend.URL, Token: testToken, WorkspaceID: workspaceID})
+			}
+
+			h := startMCPServeHarness(t, Deps{})
+			h.sendLineJSON(t, map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": "baton_list_roster", "arguments": map[string]any{}},
+			})
+			response := h.readLineJSON(t)
+			if err := h.closeAndWait(); err != nil {
+				t.Fatal(err)
+			}
+			wantPaths := []string{"/api/agents", "/api/squads"}
+			if tc.runtimeCode != 0 {
+				wantPaths = append(wantPaths, "/api/runtimes")
+			}
+			pathsMu.Lock()
+			gotPaths := slices.Clone(paths)
+			pathsMu.Unlock()
+			if !slices.Equal(gotPaths, wantPaths) {
+				t.Errorf("request paths = %v, want %v", gotPaths, wantPaths)
+			}
+
+			_, roster := decodeToolTextJSON(t, response, false)
+			checkStatus := func(entry map[string]any, prefix, want string) {
+				t.Helper()
+				if got := entry[prefix+"status"]; got != want {
+					t.Errorf("%sstatus = %v, want %s (entry: %v)", prefix, got, want, entry)
+				}
+				got, present := entry[prefix+"online"]
+				if want == "unknown" {
+					if present {
+						t.Errorf("%sonline = %v, want key omitted (entry: %v)", prefix, got, entry)
+					}
+				} else if got != (want == "online") {
+					t.Errorf("%sonline = %v, want %t (entry: %v)", prefix, got, want == "online", entry)
+				}
+			}
+			agents := roster["agents"].([]any)
+			if len(agents) != len(tc.wantStatuses) {
+				t.Fatalf("agents = %v, want %d agents", agents, len(tc.wantStatuses))
+			}
+			for i, want := range tc.wantStatuses {
+				checkStatus(agents[i].(map[string]any), "runtime_", want)
+			}
+			squads := roster["squads"].([]any)
+			if len(squads) != 1 {
+				t.Fatalf("squads = %v, want one squad", squads)
+			}
+			checkStatus(squads[0].(map[string]any), "leader_runtime_", tc.wantStatuses[0])
+			if got, exists := roster["runtimes"]; tc.wantRuntimes {
+				if list, ok := got.([]any); !ok || len(list) != 0 {
+					t.Errorf("runtimes = %v, want an empty array", got)
+				}
+			} else if exists {
+				t.Errorf("runtimes = %v, want key omitted", got)
+			}
+		})
 	}
 }
 
