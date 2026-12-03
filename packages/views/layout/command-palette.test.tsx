@@ -2,7 +2,7 @@ import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { t } from "../i18n";
-import { issue, mountIssues } from "../issues/issue-test-support";
+import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
 import { AppShell } from "./app-shell";
 
@@ -206,10 +206,42 @@ test("the palette action and the sidebar quick-create button both open the creat
   expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: { title: "From palette" } }]);
 
   click(t("quickNewIssue"));
-  expect(screen.getByRole("dialog", { name: t("issueNew") })).toBeTruthy();
+  const quickDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  expect((within(quickDialog).getByLabelText(t("projects")) as HTMLSelectElement).value).toBe("");
   expect(screen.queryByRole("button", { name: t("issueNew") })).toBeNull();
   click(t("cancel"));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("opening the create issue dialog on a project page preselects that project while keeping other routes unset", async () => {
+  const { writes } = mountShell({
+    navigation: { pathname: paths.project(workspace.slug, project.id) },
+    respond: (url, method) => {
+      if (url.pathname === "/api/issues" && method === "POST") {
+        return Response.json(issue(1, "todo", { title: "In Atlas", project_id: project.id }));
+      }
+    },
+  });
+  await screen.findByText("content");
+
+  click(t("quickNewIssue"));
+  const quickDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  const quickSelect = within(quickDialog).getByLabelText(t("projects")) as HTMLSelectElement;
+  expect(quickSelect.disabled).toBe(false);
+  expect(quickSelect.value).toBe(project.id);
+  expect(await within(quickSelect).findByRole("option", { name: project.name, selected: true })).toBeTruthy();
+  click(t("cancel"));
+
+  await openWithShortcut();
+  const input = search(t("issueNew"));
+  fireEvent.keyDown(input, { key: "Enter" });
+  const paletteDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  const paletteSelect = within(paletteDialog).getByLabelText(t("projects")) as HTMLSelectElement;
+  expect(paletteSelect.value).toBe(project.id);
+  fill(t("issueTitle"), "In Atlas");
+  fireEvent.click(within(paletteDialog).getByRole("button", { name: t("issueCreate") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: { title: "In Atlas", project_id: project.id } }]);
 });
 
 test("the quick-chat action only appears inside the app shell and matches chat keywords", async () => {

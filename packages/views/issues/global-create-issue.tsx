@@ -1,15 +1,28 @@
 "use client";
 
 import {
-  membersQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
-  type CreateIssueInput,
+  membersQueryOptions, paths, projectQueryOptions, projectsQueryOptions, statusesQueryOptions, workflowsQueryOptions,
+  type CreateIssueInput, type Project,
 } from "@baton/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreateIssueDialog, type ChatIssueDraft } from "./create-issue-dialog";
 import { useApi } from "../platform/api-context";
+import { useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { useWorkspace } from "../platform/workspace-guard";
+
+function projectRouteId(slug: string, pathname: string): string | undefined {
+  const root = paths.projects(slug);
+  const path = pathname.replace(/\/+$/u, "");
+  const rest = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : "";
+  if (!rest || rest.includes("/")) return undefined;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return undefined;
+  }
+}
 
 /** Workspace-wide issue creation; mounted only while open so lookups load on demand. */
 export function GlobalCreateIssue({ onClose, chatDraft, initialAssignee }: {
@@ -18,13 +31,21 @@ export function GlobalCreateIssue({ onClose, chatDraft, initialAssignee }: {
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
 }) {
   const api = useApi();
-  const { id } = useWorkspace();
+  const { id, slug } = useWorkspace();
+  const { pathname } = useNavigation();
+  const client = useQueryClient();
+  const defaultProjectId = projectRouteId(slug, pathname);
+  const cachedProject = defaultProjectId
+    ? client.getQueryData<Project>(projectQueryOptions(api, id, defaultProjectId).queryKey)
+    : undefined;
   const projects = useQuery(projectsQueryOptions(api, id));
   const workflows = useQuery(workflowsQueryOptions(api, id));
   const statuses = useQuery(statusesQueryOptions(api, id));
   const members = useQuery(membersQueryOptions(api, id));
   return <CreateIssueDialog
     chatDraft={chatDraft}
+    defaultProjectId={defaultProjectId}
+    defaultProject={cachedProject}
     initialAssignee={initialAssignee}
     projects={projects.data?.projects ?? []} workflows={workflows.data?.workflows}
     members={members.data?.members} membersTruncated={members.data?.truncated}
