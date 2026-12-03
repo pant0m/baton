@@ -1,6 +1,6 @@
 {
   "name": "@baton/desktop",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Baton Desktop Client with built-in execution daemon and auto-update",
   "license": "Apache-2.0",
   "private": true,
