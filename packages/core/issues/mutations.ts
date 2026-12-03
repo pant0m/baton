@@ -108,14 +108,17 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
 export function useIssueDependencyMutation(api: ApiClient, wsId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (change: { blocker: string } | { removeId: string }) => "blocker" in change
-      ? api.addIssueDependency(issueId, change.blocker)
-      : api.removeIssueDependency(issueId, change.removeId),
+    mutationFn: (change: { blocker: string } | { removeId: string } | { blocks: string } | { unblock: string }) => {
+      if ("blocks" in change) return api.addIssueDependency(change.blocks, issueId);
+      if ("unblock" in change) return api.removeIssueDependency(change.unblock, issueId);
+      if ("blocker" in change) return api.addIssueDependency(issueId, change.blocker);
+      return api.removeIssueDependency(issueId, change.removeId);
+    },
     onSuccess: async () => {
       await Promise.all([
         workPrefixes.issueDependencies(wsId), workPrefixes.issues(wsId), workPrefixes.issue(wsId),
         workPrefixes.issueChildren(wsId), workPrefixes.issueSubtaskGraph(wsId), workPrefixes.squadActiveGraph(wsId),
-        workKeys.activities(wsId, issueId), workPrefixes.issueRuns(wsId),
+        workPrefixes.activities(wsId), workPrefixes.issueRuns(wsId),
       ].map(queryKey => invalidateWithFreshRead(client, { queryKey })));
     },
   });
