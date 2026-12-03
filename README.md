@@ -225,6 +225,8 @@ baton mcp connect windsurf
 baton mcp serve
 ```
 
+Use `baton_issue_dependencies` to list prerequisites, `baton_add_issue_dependency` to add one, and `baton_remove_issue_dependency` to remove one. To set prerequisites at creation, pass `depends_on` to `baton_create_issue`.
+
 ---
 
 ## Auto-Update
@@ -304,7 +306,10 @@ baton config get server_url
 # Issues, reviews & comments
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
-baton issue create --title "Audit release pipeline" --description-file ./desc.md
+baton issue create --title "Audit release pipeline" --description-file ./desc.md --depends-on BAT-10 --depends-on BAT-11
+baton issue dependency list BAT-12
+baton issue dependency add BAT-12 BAT-11
+baton issue dependency remove BAT-12 BAT-11
 baton issue status BAT-12 in_progress
 baton issue status BAT-12 in_review --review-summary "All checks green"
 baton issue assign BAT-12 agent:<agent-uuid>
@@ -323,6 +328,8 @@ baton skill import ./my-skill --on-conflict=rename
 baton mcp serve
 baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>
 ```
+
+The dependency commands and the repeatable `--depends-on` flag accept issue identifiers or UUIDs. An assigned issue starts automatically once all its prerequisites are done. A canceled prerequisite keeps it waiting. The Chief of Staff can set prerequisites on any issue in the workspace. Squad leaders can set them only on their current issue and its direct sub-issues.
 
 During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
 
