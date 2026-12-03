@@ -1418,6 +1418,49 @@ func (q *Queries) LatestTaskDeliveries(ctx context.Context, arg LatestTaskDelive
 	return items, nil
 }
 
+const listActiveIssueRuns = `-- name: ListActiveIssueRuns :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.status, COALESCE(a.name, '')::text AS agent_name
+FROM runs r
+LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+WHERE r.workspace_id = $1
+  AND r.issue_id = ANY($2::uuid[])
+  AND r.status IN ('queued', 'claimed', 'running')
+ORDER BY r.issue_id,
+  CASE r.status WHEN 'running' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
+  r.created_at DESC, r.id DESC
+`
+
+type ListActiveIssueRunsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type ListActiveIssueRunsRow struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	Status    string      `json:"status"`
+	AgentName string      `json:"agent_name"`
+}
+
+func (q *Queries) ListActiveIssueRuns(ctx context.Context, arg ListActiveIssueRunsParams) ([]ListActiveIssueRunsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveIssueRuns, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveIssueRunsRow{}
+	for rows.Next() {
+		var i ListActiveIssueRunsRow
+		if err := rows.Scan(&i.IssueID, &i.Status, &i.AgentName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id FROM runs r

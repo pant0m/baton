@@ -420,6 +420,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/projects", h.listProjects)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects", h.createProject)
 	actor.Get("/api/projects/{id}", h.getProject)
+	actor.Get("/api/projects/{id}/activities", h.listProjectActivities)
 	actor.With(requireUserOrChiefOfStaff).Patch("/api/projects/{id}", h.updateProject)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/projects/{id}/resources", h.listProjectResources)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects/{id}/resources", h.addProjectResource)

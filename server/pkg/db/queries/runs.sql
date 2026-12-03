@@ -732,3 +732,14 @@ FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id = ANY(@issue_ids
 AND r.trigger_kind<>'squad_parallel'
 AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
 ORDER BY r.issue_id,r.finished_at DESC,r.id DESC;
+
+-- name: ListActiveIssueRuns :many
+SELECT DISTINCT ON (r.issue_id) r.issue_id, r.status, COALESCE(a.name, '')::text AS agent_name
+FROM runs r
+LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+WHERE r.workspace_id = @workspace_id
+  AND r.issue_id = ANY(@issue_ids::uuid[])
+  AND r.status IN ('queued', 'claimed', 'running')
+ORDER BY r.issue_id,
+  CASE r.status WHEN 'running' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
+  r.created_at DESC, r.id DESC;

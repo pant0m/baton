@@ -65,14 +65,35 @@ type IssueViewFilters struct {
 	// ProjectID is a project UUID or "none". Project page views never carry it.
 	ProjectID string `json:"project_id,omitempty"`
 	// Assignee is "none" or "<member|agent|squad>:<uuid>".
-	Assignee      string   `json:"assignee,omitempty"`
-	Priority      string   `json:"priority,omitempty"`
-	TypeKey       string   `json:"type_key,omitempty"`
-	LabelID       string   `json:"label_id,omitempty"`
-	CreatedWindow string   `json:"created_window,omitempty"`
-	UpdatedWindow string   `json:"updated_window,omitempty"`
-	StatusKeys    []string `json:"status_keys"`
-	HiddenColumns []string `json:"hidden_columns"`
+	Assignee        string            `json:"assignee,omitempty"`
+	Priority        string            `json:"priority,omitempty"`
+	TypeKey         string            `json:"type_key,omitempty"`
+	LabelID         string            `json:"label_id,omitempty"`
+	CreatedWindow   string            `json:"created_window,omitempty"`
+	UpdatedWindow   string            `json:"updated_window,omitempty"`
+	StatusKeys      []string          `json:"status_keys"`
+	HiddenColumns   []string          `json:"hidden_columns"`
+	AssigneeType    string            `json:"assignee_type,omitempty"`
+	AgentStatus     string            `json:"agent_status,omitempty"`
+	ReadState       string            `json:"read_state,omitempty"`
+	Subscribed      *bool             `json:"subscribed,omitempty"`
+	Relation        string            `json:"relation,omitempty"`
+	ProjectStatus   string            `json:"project_status,omitempty"`
+	Due             string            `json:"due,omitempty"`
+	Creator         string            `json:"creator,omitempty"`
+	Priorities      []string          `json:"priorities,omitempty"`
+	LabelIDs        []string          `json:"label_ids,omitempty"`
+	ProjectIDs      []string          `json:"project_ids,omitempty"`
+	Assignees       []string          `json:"assignees,omitempty"`
+	Creators        []string          `json:"creators,omitempty"`
+	FilterRules     *IssueFilterRules `json:"filter_rules,omitempty"`
+	GroupBy         string            `json:"group_by,omitempty"`
+	SwimlaneBy      string            `json:"swimlane_by,omitempty"`
+	SortBy          string            `json:"sort_by,omitempty"`
+	SortDir         string            `json:"sort_dir,omitempty"`
+	IncludeSubtasks *bool             `json:"include_subtasks,omitempty"`
+	CardProperties  []string          `json:"card_properties,omitempty"`
+	Pinned          *bool             `json:"pinned,omitempty"`
 }
 
 type IssueView struct {
@@ -85,6 +106,7 @@ type IssueView struct {
 	Shared      bool
 	OwnerID     uuid.UUID
 	OwnerName   string
+	IssueCount  *int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -219,6 +241,192 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 			} else {
 				out.HiddenColumns = list
 			}
+		case "assignee_type", "agent_status", "read_state", "relation", "project_status", "due", "creator", "group_by", "swimlane_by", "sort_by", "sort_dir":
+			var text *string
+			if err := json.Unmarshal(value, &text); err != nil || text == nil {
+				return invalid(key + " must be a string")
+			}
+			if *text == "" {
+				continue
+			}
+			switch key {
+			case "assignee_type":
+				if !ValidAssigneeTypeFilter(*text) {
+					return invalid("assignee_type must be member, agent, squad, or unassigned")
+				}
+				out.AssigneeType = *text
+			case "agent_status":
+				if !ValidAgentStatusFilter(*text) {
+					return invalid("agent_status must be running, waiting, failed, or idle")
+				}
+				out.AgentStatus = *text
+			case "read_state":
+				if !ValidReadStateFilter(*text) {
+					return invalid("read_state must be unread or read")
+				}
+				out.ReadState = *text
+			case "relation":
+				if !ValidRelationFilter(*text) {
+					return invalid("relation must be blocking, blocked, has_subtasks, or duplicate")
+				}
+				out.Relation = *text
+			case "project_status":
+				if !ValidProjectStatus(*text) {
+					return invalid("invalid project status")
+				}
+				out.ProjectStatus = *text
+			case "due":
+				if !ValidDueFilter(*text) {
+					return invalid("due must be overdue, today, week, or none")
+				}
+				out.Due = *text
+			case "creator":
+				kind, ref, ok := strings.Cut(*text, ":")
+				id, valid := parseIssueViewID(ref)
+				if !ok || !valid || !ValidActorType(kind) {
+					return invalid("creator must be member:<id> or agent:<id>")
+				}
+				out.Creator = kind + ":" + id.String()
+			case "group_by":
+				switch *text {
+				case "status", "assignee", "priority", "project", "none":
+					out.GroupBy = *text
+				default:
+					return invalid("group_by must be status, assignee, priority, project, or none")
+				}
+			case "swimlane_by":
+				switch *text {
+				case "parent", "assignee", "priority", "project":
+					out.SwimlaneBy = *text
+				default:
+					return invalid("swimlane_by must be parent, assignee, priority, or project")
+				}
+			case "sort_by":
+				switch *text {
+				case "position", "updated", "created", "priority", "number":
+					out.SortBy = *text
+				default:
+					return invalid("sort_by must be position, updated, created, priority, or number")
+				}
+			case "sort_dir":
+				if *text != "asc" && *text != "desc" {
+					return invalid("sort_dir must be asc or desc")
+				}
+				out.SortDir = *text
+			}
+		case "subscribed", "include_subtasks", "pinned":
+			var flag *bool
+			if err := json.Unmarshal(value, &flag); err != nil || flag == nil {
+				return invalid(key + " must be a boolean")
+			}
+			v := *flag
+			switch key {
+			case "subscribed":
+				out.Subscribed = &v
+			case "include_subtasks":
+				out.IncludeSubtasks = &v
+			case "pinned":
+				out.Pinned = &v
+			}
+		case "card_properties":
+			var props []*string
+			if err := json.Unmarshal(value, &props); err != nil || props == nil {
+				return invalid("card_properties must be an array of property names")
+			}
+			allowed := []string{"priority", "description", "assignee", "startDate", "dueDate", "project", "labels", "subtasks", "pr"}
+			list := make([]string, 0, len(props))
+			for _, item := range props {
+				if item == nil || !slices.Contains(allowed, *item) {
+					return invalid("unknown card property")
+				}
+				if !slices.Contains(list, *item) {
+					list = append(list, *item)
+				}
+			}
+			out.CardProperties = list
+		case "priorities", "label_ids", "project_ids", "assignees", "creators":
+			var items []*string
+			if err := json.Unmarshal(value, &items); err != nil || items == nil {
+				return invalid(key + " must be an array of strings")
+			}
+			if len(items) > maxIssueViewKeys {
+				return invalid(fmt.Sprintf("%s can list at most %d items", key, maxIssueViewKeys))
+			}
+			list := make([]string, 0, len(items))
+			for _, item := range items {
+				if item == nil || *item == "" {
+					return invalid(key + " contains an empty item")
+				}
+				switch key {
+				case "priorities":
+					if !ValidPriority(*item) {
+						return invalid("invalid issue priority")
+					}
+					list = append(list, *item)
+				case "label_ids":
+					id, ok := parseIssueViewID(*item)
+					if !ok {
+						return invalid("label_ids must contain UUIDs")
+					}
+					list = append(list, id.String())
+				case "project_ids":
+					if projectScoped {
+						return invalid("a project view cannot filter by project")
+					}
+					if *item == "none" {
+						list = append(list, "none")
+					} else {
+						id, ok := parseIssueViewID(*item)
+						if !ok {
+							return invalid("project_ids must contain UUIDs or none")
+						}
+						list = append(list, id.String())
+					}
+				case "assignees":
+					if *item == "none" {
+						list = append(list, "none")
+					} else {
+						kind, ref, ok := strings.Cut(*item, ":")
+						id, valid := parseIssueViewID(ref)
+						if !ok || !valid || !ValidAssigneeActorType(kind) {
+							return invalid("assignees must contain member:<id>, agent:<id>, squad:<id>, or none")
+						}
+						list = append(list, kind+":"+id.String())
+					}
+				case "creators":
+					kind, ref, ok := strings.Cut(*item, ":")
+					id, valid := parseIssueViewID(ref)
+					if !ok || !valid || !ValidActorType(kind) {
+						return invalid("creators must contain member:<id> or agent:<id>")
+					}
+					list = append(list, kind+":"+id.String())
+				}
+			}
+			slices.Sort(list)
+			list = slices.Compact(list)
+			switch key {
+			case "priorities":
+				out.Priorities = list
+			case "label_ids":
+				out.LabelIDs = list
+			case "project_ids":
+				out.ProjectIDs = list
+			case "assignees":
+				out.Assignees = list
+			case "creators":
+				out.Creators = list
+			}
+		case "filter_rules":
+			var rules *IssueFilterRules
+			if err := json.Unmarshal(value, &rules); err != nil {
+				return invalid("filter_rules must be a JSON object")
+			}
+			if rules != nil {
+				if err := ValidateIssueFilterRules(field, rules); err != nil {
+					return IssueViewFilters{}, err
+				}
+				out.FilterRules = rules
+			}
 		default:
 			return invalid("unknown filter")
 		}
@@ -334,6 +542,11 @@ func (s *IssueViewService) present(ctx context.Context, wsID uuid.UUID, rows []d
 // List returns the viewer's own views of one page followed by the views other members share there.
 // A nil projectID selects the workspace issues page.
 func (s *IssueViewService) List(ctx context.Context, wsID, viewerID uuid.UUID, projectID *uuid.UUID) ([]IssueView, bool, error) {
+	return s.ListWithCounts(ctx, wsID, viewerID, projectID, false)
+}
+
+// ListWithCounts is like List and optionally computes per-view matching issue counts in a single snapshot.
+func (s *IssueViewService) ListWithCounts(ctx context.Context, wsID, viewerID uuid.UUID, projectID *uuid.UUID, includeCounts bool) ([]IssueView, bool, error) {
 	rows, err := s.queries.ListVisibleIssueViews(ctx, db.ListVisibleIssueViewsParams{
 		WorkspaceID: wsID, ViewerID: viewerID, ProjectID: pgconv.UUIDPtr(projectID), PageSize: IssueViewListLimit + 1,
 	})
@@ -349,7 +562,108 @@ func (s *IssueViewService) List(ctx context.Context, wsID, viewerID uuid.UUID, p
 		records[i], names[i] = row.IssueView, row.OwnerName
 	}
 	views, err := s.present(ctx, wsID, records, names)
+	if err != nil || !includeCounts || len(views) == 0 {
+		return views, truncated, err
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		ws, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		for i := range views {
+			in := issueListInputFromView(views[i])
+			n, err := countIssuesWithTx(ctx, q, wsID, ws.IssuePrefix, now, in)
+			if err != nil {
+				return fmt.Errorf("count issues for view %s: %w", views[i].ID, err)
+			}
+			count := n
+			views[i].IssueCount = &count
+		}
+		return nil
+	})
 	return views, truncated, err
+}
+
+func issueListInputFromView(view IssueView) IssueListInput {
+	f := view.Filters
+	in := IssueListInput{
+		Query:              f.Query,
+		StatusKeys:         f.StatusKeys,
+		Priority:           f.Priority,
+		Priorities:         f.Priorities,
+		TypeKey:            f.TypeKey,
+		CreatedWindow:      f.CreatedWindow,
+		UpdatedWindow:      f.UpdatedWindow,
+		AssigneeTypeFilter: f.AssigneeType,
+		AgentStatus:        f.AgentStatus,
+		ReadState:          f.ReadState,
+		Relation:           f.Relation,
+		Due:                f.Due,
+		FilterRules:        f.FilterRules,
+	}
+	if f.Subscribed != nil {
+		if *f.Subscribed {
+			in.Subscribed = "true"
+		} else {
+			in.Subscribed = "false"
+		}
+	}
+	if f.IncludeSubtasks != nil && !*f.IncludeSubtasks {
+		in.ExcludeSubtasks = true
+	}
+	if f.ProjectStatus != "" {
+		in.ProjectStatuses = []string{f.ProjectStatus}
+	}
+	if view.ProjectID.Valid {
+		in.ProjectID = view.ProjectID
+	} else {
+		if f.ProjectID == "none" {
+			in.WithoutProject = true
+		} else if id, ok := parseIssueViewID(f.ProjectID); ok {
+			in.ProjectIDs = append(in.ProjectIDs, id)
+		}
+		for _, item := range f.ProjectIDs {
+			if item == "none" {
+				in.WithoutProject = true
+			} else if id, ok := parseIssueViewID(item); ok && !slices.Contains(in.ProjectIDs, id) {
+				in.ProjectIDs = append(in.ProjectIDs, id)
+			}
+		}
+	}
+	if f.Assignee == "none" {
+		in.WithoutAssignee = true
+	} else if f.Assignee != "" {
+		in.AssigneeRefs = append(in.AssigneeRefs, f.Assignee)
+	}
+	for _, item := range f.Assignees {
+		if item == "none" {
+			in.WithoutAssignee = true
+		} else if item != "" && !slices.Contains(in.AssigneeRefs, item) {
+			in.AssigneeRefs = append(in.AssigneeRefs, item)
+		}
+	}
+	if f.Creator != "" {
+		in.CreatorRefs = append(in.CreatorRefs, f.Creator)
+	}
+	for _, item := range f.Creators {
+		if item != "" && !slices.Contains(in.CreatorRefs, item) {
+			in.CreatorRefs = append(in.CreatorRefs, item)
+		}
+	}
+	if id, ok := parseIssueViewID(f.LabelID); ok {
+		in.LabelIDs = append(in.LabelIDs, id)
+	}
+	for _, item := range f.LabelIDs {
+		if id, ok := parseIssueViewID(item); ok && !slices.Contains(in.LabelIDs, id) {
+			in.LabelIDs = append(in.LabelIDs, id)
+		}
+	}
+	return in
 }
 
 // Get returns a view the viewer owns or one that is shared by a current member.
@@ -584,8 +898,8 @@ func (s *IssueViewService) publishView(wsID, ownerID, id uuid.UUID, shared bool)
 }
 
 func validateIssueViewLayout(layout string) error {
-	if layout != "board" && layout != "swimlane" && layout != "list" && layout != "gantt" {
-		return ErrValidation{Field: "layout", Message: "layout must be board, swimlane, list, or gantt"}
+	if layout != "board" && layout != "swimlane" && layout != "list" && layout != "table" && layout != "gantt" {
+		return ErrValidation{Field: "layout", Message: "layout must be board, swimlane, list, table, or gantt"}
 	}
 	return nil
 }

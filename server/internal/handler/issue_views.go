@@ -31,6 +31,7 @@ type issueViewResponse struct {
 	Shared             bool                   `json:"shared"`
 	Owner              issueViewOwnerResponse `json:"owner"`
 	Mine               bool                   `json:"mine"`
+	IssueCount         *int64                 `json:"issue_count,omitempty"`
 	CreatedAt          time.Time              `json:"created_at"`
 	UpdatedAt          time.Time              `json:"updated_at"`
 }
@@ -39,7 +40,7 @@ func toIssueViewResponse(view service.IssueView, viewerID uuid.UUID) issueViewRe
 	out := issueViewResponse{
 		ID: view.ID, Name: view.Name, Layout: view.Layout, Filters: view.Filters, UnavailableFilters: view.Unavailable,
 		Shared: view.Shared, Owner: issueViewOwnerResponse{ID: view.OwnerID, Name: view.OwnerName},
-		Mine: view.OwnerID == viewerID, CreatedAt: view.CreatedAt, UpdatedAt: view.UpdatedAt,
+		Mine: view.OwnerID == viewerID, IssueCount: view.IssueCount, CreatedAt: view.CreatedAt, UpdatedAt: view.UpdatedAt,
 	}
 	out.ProjectID = pgconv.PtrUUID(view.ProjectID)
 	return out
@@ -52,20 +53,37 @@ func (h *Handler) listIssueViews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var projectID *uuid.UUID
+	includeCounts := false
 	for key, entries := range values {
-		if key != "project_id" {
+		switch key {
+		case "project_id":
+			id, err := uuid.Parse(entries[0])
+			if len(entries) != 1 || err != nil || id == uuid.Nil {
+				writeValidationError(w, key, "project_id must be a UUID")
+				return
+			}
+			projectID = &id
+		case "include_counts":
+			if len(entries) != 1 {
+				writeValidationError(w, key, "include_counts must be 1, 0, true, or false")
+				return
+			}
+			switch entries[0] {
+			case "1", "true":
+				includeCounts = true
+			case "0", "false", "":
+				includeCounts = false
+			default:
+				writeValidationError(w, key, "include_counts must be 1, 0, true, or false")
+				return
+			}
+		default:
 			writeValidationError(w, key, "unknown issue view list parameter")
 			return
 		}
-		id, err := uuid.Parse(entries[0])
-		if len(entries) != 1 || err != nil || id == uuid.Nil {
-			writeValidationError(w, key, "project_id must be a UUID")
-			return
-		}
-		projectID = &id
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	views, truncated, err := h.issueViews.List(r.Context(), workspace.ID, member.UserID, projectID)
+	views, truncated, err := h.issueViews.ListWithCounts(r.Context(), workspace.ID, member.UserID, projectID, includeCounts)
 	if err != nil {
 		h.writeIssueViewError(w, "list issue views", err)
 		return

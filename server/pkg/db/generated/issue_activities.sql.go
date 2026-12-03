@@ -104,6 +104,60 @@ func (q *Queries) ListIssueActivities(ctx context.Context, arg ListIssueActiviti
 	return items, nil
 }
 
+const listProjectIssueActivities = `-- name: ListProjectIssueActivities :many
+SELECT a.id, a.workspace_id, a.issue_id, a.actor_type, a.actor_id, a.action, a.details, a.created_at, a.public_id, a.source_wakeup_id, i.number AS issue_number, i.title AS issue_title
+FROM issue_activities a
+JOIN issues i ON i.workspace_id = a.workspace_id AND i.id = a.issue_id
+WHERE a.workspace_id = $1 AND i.project_id = $2::uuid
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT $3
+`
+
+type ListProjectIssueActivitiesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	PageSize    int32     `json:"page_size"`
+}
+
+type ListProjectIssueActivitiesRow struct {
+	IssueActivity IssueActivity `json:"issue_activity"`
+	IssueNumber   int32         `json:"issue_number"`
+	IssueTitle    string        `json:"issue_title"`
+}
+
+func (q *Queries) ListProjectIssueActivities(ctx context.Context, arg ListProjectIssueActivitiesParams) ([]ListProjectIssueActivitiesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectIssueActivities, arg.WorkspaceID, arg.ProjectID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectIssueActivitiesRow{}
+	for rows.Next() {
+		var i ListProjectIssueActivitiesRow
+		if err := rows.Scan(
+			&i.IssueActivity.ID,
+			&i.IssueActivity.WorkspaceID,
+			&i.IssueActivity.IssueID,
+			&i.IssueActivity.ActorType,
+			&i.IssueActivity.ActorID,
+			&i.IssueActivity.Action,
+			&i.IssueActivity.Details,
+			&i.IssueActivity.CreatedAt,
+			&i.IssueActivity.PublicID,
+			&i.IssueActivity.SourceWakeupID,
+			&i.IssueNumber,
+			&i.IssueTitle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordRunPendingSources = `-- name: RecordRunPendingSources :execrows
 INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
 SELECT $1, $2, 'agent', $3, 'sources_pending', $4::jsonb, $5

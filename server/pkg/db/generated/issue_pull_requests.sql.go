@@ -84,6 +84,46 @@ func (q *Queries) GetIssuePullRequestByURL(ctx context.Context, arg GetIssuePull
 	return i, err
 }
 
+const listIssuePullRequestSummaries = `-- name: ListIssuePullRequestSummaries :many
+SELECT issue_id,
+    count(*) AS pr_count,
+    (ARRAY_AGG(state ORDER BY CASE state WHEN 'open' THEN 0 WHEN 'draft' THEN 1 WHEN 'merged' THEN 2 ELSE 3 END, updated_at DESC, id DESC))[1]::text AS pr_state
+FROM issue_pull_requests
+WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])
+GROUP BY issue_id
+`
+
+type ListIssuePullRequestSummariesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type ListIssuePullRequestSummariesRow struct {
+	IssueID uuid.UUID `json:"issue_id"`
+	PrCount int64     `json:"pr_count"`
+	PrState string    `json:"pr_state"`
+}
+
+func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIssuePullRequestSummariesParams) ([]ListIssuePullRequestSummariesRow, error) {
+	rows, err := q.db.Query(ctx, listIssuePullRequestSummaries, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssuePullRequestSummariesRow{}
+	for rows.Next() {
+		var i ListIssuePullRequestSummariesRow
+		if err := rows.Scan(&i.IssueID, &i.PrCount, &i.PrState); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssuePullRequests = `-- name: ListIssuePullRequests :many
 SELECT id, workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch, state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at FROM issue_pull_requests
 WHERE workspace_id = $1 AND issue_id = $2
