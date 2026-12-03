@@ -262,6 +262,26 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	}
 }
 
+func TestRunTokenIssueDependencyWrites(t *testing.T) {
+	f := newRunAuthFixture(t)
+	blocker, fields := f.create(t, `{"title":"Prerequisite"}`)
+	path := f.issuePath + "/dependencies"
+	resp, body := f.runRequest(t, "POST", path, fmt.Sprintf(`{"blocker":%s}`, fields["identifier"]))
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("run token add dependency = %d, want 204: %s", resp.StatusCode, body)
+	}
+	resp, body = f.runRequest(t, "DELETE", path+blocker, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("run token remove dependency = %d, want 204: %s", resp.StatusCode, body)
+	}
+
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET is_guest = true WHERE workspace_id = $1 AND id = $2", f.ws, f.bundle.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = f.runRequest(t, "POST", path, fmt.Sprintf(`{"blocker":%s}`, fields["identifier"]))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+}
+
 func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	f := newRunAuthFixture(t)
 	id := uuid.NewString()
@@ -286,7 +306,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
-		"POST": {f.issuePath + "/dependencies", "/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
+		"POST": {"/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			"/api/daemon/register", "/api/daemon/runs/claim", daemon + "/start", daemon + "/heartbeat", daemon + "/finish",
@@ -296,7 +316,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			agent + "/private-mcp-servers/" + id, "/api/me", comment},
 		"PUT": {f.projectPath + "/workflow", "/api/pins/order", "/api/statuses/order", f.workflowPath,
 			skill + "/files", agent + "/skills/" + id, agent + "/mcp-servers/" + id, daemon + "/session", daemon + "/directory-wait"},
-		"DELETE": {f.issuePath, f.issuePath + "/dependencies/" + id, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
+		"DELETE": {f.issuePath, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
 			"/api/statuses/todo", f.workflowPath, skill, skill + "/files", agent + "/skills/" + id, mcp,
 			agent + "/mcp-servers/" + id, agent + "/private-mcp-servers/" + id, "/api/tokens/" + id, comment},
 	} {
@@ -340,6 +360,8 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/move", `{"status_key":"in_progress"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/dependencies", fmt.Sprintf(`{"blocker":%q}`, f.bundle.Run.IssueID))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/comments", `{"body":"x"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	memberComment := f.createComment(t, other+"/comments", `{"body":"Different issue"}`)
@@ -349,8 +371,19 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	ws := f.ws.String()
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws)
 	projectFields(t, resp, body, 200)
-	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", f.otherWorkspace(t).String())
+	otherWorkspace := f.otherWorkspace(t)
+	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", otherWorkspace.String())
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = workspaceResourceRequest(t, f.client, f.server, otherWorkspace, f.csrf, "POST", "/api/issues", `{"title":"Other workspace task"}`)
+	foreign := projectFields(t, resp, body, 201)
+	foreignDependencies := "/api/issues/" + fieldID(t, foreign["id"]) + "/dependencies"
+	dependencyInput := fmt.Sprintf(`{"blocker":%s}`, otherIssue["id"])
+	resp, body = f.bearer(t, f.bundle.RunToken, "POST", foreignDependencies, dependencyInput, otherWorkspace.String())
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, "POST", foreignDependencies, dependencyInput)
+	assertStatusError(t, resp, body, 404, "not_found", "")
+	resp, body = f.runRequest(t, "POST", f.issuePath+"/dependencies", fmt.Sprintf(`{"blocker":%s}`, foreign["id"]))
+	assertStatusError(t, resp, body, 400, "validation", "blocker")
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws, ws)
 	assertStatusError(t, resp, body, 400, "validation", "")
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws+", "+ws)
@@ -640,6 +673,7 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 	for _, badBody := range []string{
 		// Top-level assigned issue without parent_id -> 403
 		fmt.Sprintf(`{"title":"TopAssigned","assignee":{"type":"agent","id":%q}}`, workerAID),
+		`{"title":"Top with dependencies","depends_on":[]}`,
 		// Null assignee on child -> 403
 		fmt.Sprintf(`{"title":"NullAssignee","parent_id":%q,"assignee":null}`, parentID),
 		// Self-squad recursion -> 403
@@ -666,15 +700,18 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 	issueField(t, subA, "project_id", jsonString(projectID))
 	issueField(t, subA, "parent_id", jsonString(parentID))
 
+	blocker, blockerFields := f.create(t, `{"title":"Prerequisite for Sub B"}`)
 	resp, body = f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues", fmt.Sprintf(
-		`{"title":"Sub B","parent_id":%q,"assignee":{"type":"agent","id":%q}}`,
-		parentID, workerBID,
+		`{"title":"Sub B","parent_id":%q,"assignee":{"type":"agent","id":%q},"depends_on":[%s]}`,
+		parentID, workerBID, blockerFields["identifier"],
 	))
 	subB := projectFields(t, resp, body, 201)
 	subBID := strings.Trim(string(subB["id"]), `"`)
 	issueField(t, subB, "project_id", jsonString(projectID))
+	issueField(t, subB, "waiting_count", "1")
+	f.write(t, "POST", blocker+"/move", `{"status_key":"done"}`, 200)
 
-	// Both sub-issues automatically enqueued assign runs! Claim both.
+	// Both sub-issues can now be claimed.
 	b1 := claimNext()
 	b2 := claimNext()
 	bundlesByIssue := map[string]protocol.RunExecutionBundle{

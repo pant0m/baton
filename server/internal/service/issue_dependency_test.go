@@ -39,6 +39,112 @@ func requireDependencyRuns(t *testing.T, f runFixture, issue service.Issue, n in
 	}
 }
 
+func TestRunTokenIssueDependencyRelease(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	dependent, blocker := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
+	bundle := f.mustClaim(t, f.seedRun(t, dependent.ID))
+	principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
+	if err := f.issues.AddDependency(runCtx, f.ws, dependent.Identifier, blocker.Identifier); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Create(runCtx, f.ws, service.Actor{Type: "agent", ID: f.agent}, service.IssueInput{
+		Title: new("Non-leader child"), ParentID: new(pgconv.UUID(dependent.ID)), DependsOn: []string{blocker.Identifier},
+	}); !errors.Is(err, service.ErrRunForbidden) {
+		t.Fatalf("non-leader creating a child with a dependency = %v, want forbidden", err)
+	}
+	if _, err := f.runs.CancelRun(ctx, f.ws, bundle.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.issues.RemoveDependency(runCtx, f.ws, dependent.Identifier, blocker.ID); !errors.Is(err, service.ErrRunTokenRevoked) {
+		t.Fatalf("revoked run removing a dependency = %v, want revoked token", err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, dependent.Identifier, service.IssueInput{
+		SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: f.agent},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if total, released := dependencyRunCount(t, f, dependent); total != 1 || released != 0 {
+		t.Fatalf("runs total=%d dependency=%d, want only the cancelled source run", total, released)
+	}
+	if _, err := f.issues.Move(ctx, f.ws, blocker.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	released := f.claimCollaborationRun(t).Run
+	if released.IssueID != dependent.ID || released.TriggerKind != "dependency" {
+		t.Fatalf("claimed issue %s with trigger %q, want %s with dependency trigger", released.IssueID, released.TriggerKind, dependent.ID)
+	}
+}
+
+func TestSquadLeaderCanSetChildDependencies(t *testing.T) {
+	f := newSquadChildrenFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	blocker := f.createRunIssue(t, "todo")
+	if err := f.issues.AddDependency(f.leaderCtx, f.ws, f.child.Identifier, blocker.Identifier); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.issues.RemoveDependency(f.leaderCtx, f.ws, f.child.Identifier, blocker.ID); err != nil {
+		t.Fatal(err)
+	}
+	child, err := f.issues.Create(f.leaderCtx, f.ws, f.leader, service.IssueInput{
+		Title: new("Dependent child"), ParentID: new(pgconv.UUID(f.parent.ID)), DependsOn: []string{blocker.Identifier},
+		SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: f.frontend.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireDependencyRuns(t, f.runFixture, child, 0)
+	if _, err := f.issues.Move(ctx, f.ws, blocker.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	requireDependencyRuns(t, f.runFixture, child, 1)
+}
+
+func TestChiefOfStaffRunIssueDependencyScope(t *testing.T) {
+	f := newMultiAgentSquadFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	chief, err := f.agents.EnsureChiefOfStaff(ctx, f.ws, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := claimAssignedIssue(t, f, chief.ID)
+	principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
+	target, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Another issue")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.issues.AddDependency(runCtx, f.ws, target.Identifier, bundle.Issue.Identifier); err != nil {
+		t.Fatal(err)
+	}
+	blockerID := bundle.Run.IssueID
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: chief.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle = f.claimByRunID(t, sent.Run.ID)
+	principal, err = f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
+	if err := f.issues.RemoveDependency(chatCtx, f.ws, target.Identifier, blockerID); !errors.Is(err, service.ErrRunForbidden) {
+		t.Fatalf("chief of staff chat run removing a dependency = %v, want forbidden", err)
+	}
+}
+
 func TestIssueDependencyRelease(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)

@@ -105,6 +105,9 @@ func newMockMCPBackend(t *testing.T) *mockMCPBackend {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/ALP-12/comments":
 			fmt.Fprintf(w, `{"comments":[{"id":%q,"body":"Looks good so far","author":{"type":"member","id":%q}}]}`, mcpTestCommentID, mcpTestUserID)
 
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/ALP-12/dependencies":
+			fmt.Fprint(w, testDependencies)
+
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues":
 			w.WriteHeader(http.StatusCreated)
 			resp := map[string]any{
@@ -398,7 +401,7 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		t.Fatalf("expected 2 prompts, got %v", prompts)
 	}
 
-	// 4. tools/list returns all 8 Baton tools.
+	// 4. tools/list returns all Baton tools.
 	h.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
 	toolsResp := h.readLineJSON(t)
 	rawTools := toolsResp["result"].(map[string]any)["tools"].([]any)
@@ -416,6 +419,9 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		"baton_list_issues",
 		"baton_get_issue",
 		"baton_create_issue",
+		"baton_issue_dependencies",
+		"baton_add_issue_dependency",
+		"baton_remove_issue_dependency",
 		"baton_move_issue",
 		"baton_assign_issue",
 		"baton_add_comment",
@@ -654,6 +660,85 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 	// Clean EOF shutdown.
 	if err := h.closeAndWait(); err != nil {
 		t.Fatalf("mcp serve exited with error: %v", err)
+	}
+}
+
+func TestMCPServeIssueDependencies(t *testing.T) {
+	const path = "/api/issues/ALP-12"
+	for _, tc := range []struct {
+		name     string
+		args     map[string]any
+		requests []expectedRequest
+		check    func(*testing.T, map[string]any)
+	}{
+		{
+			name:     "baton_issue_dependencies",
+			args:     map[string]any{"issue": "ALP-12", "workspace": workspaceID},
+			requests: []expectedRequest{{method: "GET", path: path + "/dependencies", response: testDependencies}},
+			check: func(t *testing.T, payload map[string]any) {
+				waiting, _ := payload["waiting_on"].([]any)
+				blocking, _ := payload["blocking"].([]any)
+				if len(waiting) != 3 || waiting[0].(map[string]any)["identifier"] != "ALP-9" ||
+					len(blocking) != 1 || blocking[0].(map[string]any)["identifier"] != "ALP-13" {
+					t.Fatalf("dependencies = %v", payload)
+				}
+			},
+		},
+		{
+			name:     "baton_add_issue_dependency",
+			args:     map[string]any{"issue": testIssueID, "blocker": "ALP-9", "workspace": workspaceID},
+			requests: []expectedRequest{{method: "POST", path: "/api/issues/" + testIssueID + "/dependencies", body: `{"blocker":"ALP-9"}`, status: 204}},
+		},
+		{
+			name: "baton_remove_issue_dependency",
+			args: map[string]any{"issue": "ALP-12", "blocker": "ALP-9", "workspace": workspaceID},
+			requests: []expectedRequest{
+				{method: "GET", path: "/api/issues/ALP-9", response: `{"id":"` + testBlockerID + `"}`},
+				{method: "DELETE", path: path + "/dependencies/" + testBlockerID, status: 204},
+			},
+		},
+		{
+			name: "baton_create_issue",
+			args: map[string]any{"title": "Write tests", "depends_on": []string{"ALP-9", testBlockerID}},
+			requests: []expectedRequest{{
+				method: "POST", path: "/api/issues", body: `{"depends_on":["ALP-9","` + testBlockerID + `"],"title":"Write tests"}`,
+				response: testIssue, status: 201,
+			}},
+		},
+		{
+			name: "baton_get_issue",
+			args: map[string]any{"issue": "ALP-12"},
+			requests: []expectedRequest{
+				{method: "GET", path: path, response: strings.TrimSuffix(testIssue, "}") + `,"waiting_count":2}`},
+				{method: "GET", path: path + "/dependencies", response: testDependencies},
+				{method: "GET", path: path + "/comments", response: `{"comments":[]}`},
+			},
+			check: func(t *testing.T, payload map[string]any) {
+				issue, _ := payload["issue"].(map[string]any)
+				waiting, _ := issue["waiting_on"].([]any)
+				if issue["waiting_count"] != float64(2) || len(waiting) != 2 ||
+					waiting[0].(map[string]any)["identifier"] != "ALP-9" || waiting[1].(map[string]any)["identifier"] != "ALP-8" ||
+					waiting[1].(map[string]any)["state"] != "cancelled" {
+					t.Fatalf("blocked issue = %v", payload)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueTestServer(t, tc.requests...)
+			h := startMCPServeHarness(t, Deps{})
+			h.sendLineJSON(t, map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": tc.name, "arguments": tc.args},
+			})
+			_, payload := decodeToolTextJSON(t, h.readLineJSON(t), false)
+			if tc.check != nil {
+				tc.check(t, payload)
+			}
+			if err := h.closeAndWait(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -1338,7 +1423,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		names = append(names, item.(map[string]any)["name"].(string))
 	}
 	wantReadOnly := []string{
-		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster",
+		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster",
 		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get", "baton_doc_update",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
@@ -1348,7 +1433,10 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	}
 
 	// Write tool calls are rejected locally without touching the backend API.
-	for i, writeTool := range []string{"baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment"} {
+	for i, writeTool := range []string{
+		"baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment",
+		"baton_add_issue_dependency", "baton_remove_issue_dependency",
+	} {
 		h.sendLineJSON(t, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      10 + i,
@@ -1375,6 +1463,16 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	if len(listPayload["issues"].([]any)) != 1 {
 		t.Fatalf("expected read-only baton_list_issues to succeed, got %v", listPayload)
 	}
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      21,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "baton_issue_dependencies", "arguments": map[string]any{"issue": "ALP-12"}},
+	})
+	_, deps := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if len(deps["waiting_on"].([]any)) != 3 {
+		t.Fatalf("expected read-only baton_issue_dependencies to succeed, got %v", deps)
+	}
 	if err := h.closeAndWait(); err != nil {
 		t.Fatal(err)
 	}
@@ -1385,8 +1483,8 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	chief := startMCPServeHarness(t, Deps{Version: "1.5.0"})
 	chief.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	chiefTools := chief.readLineJSON(t)["result"].(map[string]any)["tools"].([]any)
-	if len(chiefTools) != 21 {
-		t.Fatalf("chief chat scope tools/list count = %d, want 21", len(chiefTools))
+	if len(chiefTools) != 24 {
+		t.Fatalf("chief chat scope tools/list count = %d, want 24", len(chiefTools))
 	}
 	chief.sendLineJSON(t, map[string]any{
 		"jsonrpc": "2.0",

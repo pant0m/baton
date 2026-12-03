@@ -517,7 +517,7 @@ func isReadOnlyChatScope() bool {
 
 func isReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel":
 		return true
 	default:
@@ -722,6 +722,39 @@ func (s *mcpStdioServer) handlePromptsGet(req jsonRPCRequest) jsonRPCResponse {
 	}
 }
 
+const issueDependencyRunDescription = " An issue waits until all its prerequisites are complete, then starts automatically if assigned for execution. A cancelled prerequisite keeps the issue blocked."
+
+func issueDependencyMCPTool(name, description string, needsBlocker bool) mcpToolDefinition {
+	required := []string{"issue"}
+	properties := map[string]any{
+		"issue": map[string]any{
+			"type":        "string",
+			"description": "Issue identifier (for example BAT-12) or UUID.",
+		},
+		"workspace": map[string]any{
+			"type":        "string",
+			"description": "Optional workspace slug or UUID override.",
+		},
+	}
+	if needsBlocker {
+		required = append(required, "blocker")
+		properties["blocker"] = map[string]any{
+			"type":        "string",
+			"description": "Prerequisite issue identifier or UUID.",
+		}
+	}
+	return mcpToolDefinition{
+		Name:        name,
+		Description: description + issueDependencyRunDescription,
+		InputSchema: map[string]any{
+			"type":                 "object",
+			"required":             required,
+			"properties":           properties,
+			"additionalProperties": false,
+		},
+	}
+}
+
 func batonMCPTools() []mcpToolDefinition {
 	return []mcpToolDefinition{
 		{
@@ -777,7 +810,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_get_issue",
-			Description: "Get full issue details and recent comments by issue identifier (e.g. BAT-12) or UUID.",
+			Description: "Get full issue details, unfinished prerequisites, and recent comments by issue identifier (e.g. BAT-12) or UUID.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue"},
@@ -796,7 +829,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_create_issue",
-			Description: "Create an issue in a Baton workspace. Assigning an agent or squad triggers execution automatically.",
+			Description: "Create an issue in a Baton workspace. An agent or squad assignment triggers execution when the issue is ready." + issueDependencyRunDescription,
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"title"},
@@ -834,6 +867,11 @@ func batonMCPTools() []mcpToolDefinition {
 						"type":        "string",
 						"description": "Optional parent issue identifier or UUID.",
 					},
+					"depends_on": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional prerequisite issue identifiers or UUIDs.",
+					},
 					"workspace": map[string]any{
 						"type":        "string",
 						"description": "Optional workspace slug or UUID override.",
@@ -842,6 +880,9 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		issueDependencyMCPTool("baton_issue_dependencies", "List an issue's prerequisites (waiting_on) and the issues it blocks (blocking).", false),
+		issueDependencyMCPTool("baton_add_issue_dependency", "Add a prerequisite that the issue must wait for.", true),
+		issueDependencyMCPTool("baton_remove_issue_dependency", "Remove a prerequisite from the issue.", true),
 		{
 			Name:        "baton_move_issue",
 			Description: "Move an issue to a new workflow status.",
@@ -1261,7 +1302,7 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 
 	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
 		switch params.Name {
-		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment",
+		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment", "baton_add_issue_dependency", "baton_remove_issue_dependency",
 			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint":
 			return jsonRPCResponse{
 				JSONRPC: "2.0",
@@ -1284,6 +1325,12 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callGetIssue(ctx, params.Arguments)
 	case "baton_create_issue":
 		result = s.callCreateIssue(ctx, params.Arguments)
+	case "baton_issue_dependencies":
+		result = s.callIssueDependency(ctx, http.MethodGet, params.Arguments)
+	case "baton_add_issue_dependency":
+		result = s.callIssueDependency(ctx, http.MethodPost, params.Arguments)
+	case "baton_remove_issue_dependency":
+		result = s.callIssueDependency(ctx, http.MethodDelete, params.Arguments)
 	case "baton_move_issue":
 		result = s.callMoveIssue(ctx, params.Arguments)
 	case "baton_assign_issue":
@@ -1599,26 +1646,6 @@ func resolveMCPAssignee(ctx context.Context, client *Client, assigneeType, assig
 	return &apiPerson{Type: kind, ID: id.String()}, nil
 }
 
-func resolveIssueRefUUID(ctx context.Context, client *Client, ref string) (string, error) {
-	trimmed := strings.TrimSpace(ref)
-	if id, err := uuid.Parse(trimmed); err == nil {
-		return id.String(), nil
-	}
-	if trimmed == "" {
-		return "", usageError("parent_id requires an issue UUID or identifier")
-	}
-	var parent struct {
-		ID uuid.UUID `json:"id"`
-	}
-	if err := client.Do(ctx, http.MethodGet, issuePath(trimmed), nil, &parent); err != nil {
-		return "", fmt.Errorf("resolve parent issue: %w", err)
-	}
-	if parent.ID == uuid.Nil {
-		return "", errors.New("the API returned no parent issue ID")
-	}
-	return parent.ID.String(), nil
-}
-
 func (s *mcpStdioServer) callListIssues(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
 		Workspace    string `json:"workspace"`
@@ -1691,8 +1718,8 @@ func (s *mcpStdioServer) callGetIssue(ctx context.Context, raw json.RawMessage) 
 		return toolErrorResult(err)
 	}
 
-	var issue json.RawMessage
-	if err := client.Do(ctx, http.MethodGet, issuePath(ref), nil, &issue); err != nil {
+	issue, err := getIssueWithDependencies(ctx, client, ref)
+	if err != nil {
 		return toolErrorResult(err)
 	}
 	var commentsEnvelope struct {
@@ -1719,15 +1746,16 @@ func (s *mcpStdioServer) callGetIssue(ctx context.Context, raw json.RawMessage) 
 
 func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Title        string  `json:"title"`
-		Description  *string `json:"description"`
-		StatusKey    string  `json:"status_key"`
-		Priority     string  `json:"priority"`
-		ProjectID    string  `json:"project_id"`
-		AssigneeType string  `json:"assignee_type"`
-		AssigneeID   string  `json:"assignee_id"`
-		ParentID     string  `json:"parent_id"`
-		Workspace    string  `json:"workspace"`
+		Title        string   `json:"title"`
+		Description  *string  `json:"description"`
+		StatusKey    string   `json:"status_key"`
+		Priority     string   `json:"priority"`
+		ProjectID    string   `json:"project_id"`
+		AssigneeType string   `json:"assignee_type"`
+		AssigneeID   string   `json:"assignee_id"`
+		ParentID     string   `json:"parent_id"`
+		DependsOn    []string `json:"depends_on"`
+		Workspace    string   `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1742,6 +1770,9 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 	hasAssignee := strings.TrimSpace(args.AssigneeType) != "" || strings.TrimSpace(args.AssigneeID) != ""
 
 	input := map[string]any{"title": args.Title}
+	if args.DependsOn != nil {
+		input["depends_on"] = args.DependsOn
+	}
 	if args.Description != nil {
 		input["description"] = *args.Description
 	}
@@ -1772,7 +1803,7 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 	if parent := strings.TrimSpace(args.ParentID); parent != "" {
 		parentUUID, err := resolveIssueRefUUID(ctx, client, parent)
 		if err != nil {
-			return toolErrorResult(err)
+			return toolErrorResult(fmt.Errorf("resolve parent issue: %w", err))
 		}
 		input["parent_id"] = parentUUID
 	}
@@ -1782,6 +1813,40 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(created)
+}
+
+func (s *mcpStdioServer) callIssueDependency(ctx context.Context, method string, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Blocker   string `json:"blocker"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	issue := strings.TrimSpace(args.Issue)
+	blocker := strings.TrimSpace(args.Blocker)
+	if issue == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	if method != http.MethodGet && blocker == "" {
+		return toolErrorResult(usageError("blocker is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if method == http.MethodGet {
+		var response json.RawMessage
+		if err := client.Do(ctx, method, issueDependencyPath(issue), nil, &response); err != nil {
+			return toolErrorResult(err)
+		}
+		return toolSuccessResult(response)
+	}
+	if err := changeIssueDependency(ctx, client, method, issue, blocker); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]bool{"ok": true})
 }
 
 func (s *mcpStdioServer) callMoveIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {

@@ -117,6 +117,29 @@ if (prompt.includes("## Peer Question")) {
   if (res.status !== 0) fail(`baton peer reply failed (${res.status}): ${res.stderr || res.stdout}`);
 }
 
+const dependency = /^\[e2e:mcp-dependency\] ([\w-]+) ([\w-]+)$/mu.exec(prompt);
+if (dependency) {
+  const [, child, blocker] = dependency;
+  const callMCP = (name, toolArgs) => {
+    const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: toolArgs } };
+    const res = spawnSync(process.env.BATON_CLI, ["mcp", "serve"], {
+      input: JSON.stringify(request) + "\n", timeout: 8000, encoding: "utf8",
+    });
+    if (res.error || res.status !== 0) fail(`${name} failed: ${res.error || res.stderr || res.status}`);
+    const response = JSON.parse(res.stdout);
+    if (response.id !== request.id || response.result?.isError !== false) {
+      fail(`${name} failed: ${res.stdout.trim()}`);
+    }
+    return JSON.parse(response.result.content[0].text);
+  };
+
+  callMCP("baton_add_issue_dependency", { issue: child, blocker });
+  const { waiting_on } = callMCP("baton_issue_dependencies", { issue: child });
+  if (!waiting_on.some(row => row.identifier === blocker && row.state === "waiting")) {
+    fail(`Expected ${child} to be waiting on ${blocker} in the MCP response`);
+  }
+}
+
 if (prompt.includes("[e2e:plugin-hooks]") && !isFollowUpReview && !isFollowUpRepair) {
   const sys = typeof options["--append-system-prompt"] === "string" ? options["--append-system-prompt"] : "";
   if (!repeated["--plugin-dir"]?.length) fail("Expected --plugin-dir for Claude plugin run");

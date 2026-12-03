@@ -261,6 +261,7 @@ make update                            # 拉取最新代码、执行数据库迁
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 - `baton mcp serve` 启动基于标准输入输出的 MCP（Model Context Protocol）服务，供 IDE 与本地编码助手直接查询任务、验收条件、评论、智能体与小队并回写交付。
+  用 `baton_issue_dependencies` 列出前置任务，用 `baton_add_issue_dependency` 添加，用 `baton_remove_issue_dependency` 解除。创建任务时可通过 `baton_create_issue` 的 `depends_on` 字段指定前置任务。
 - `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>` 一键将 Baton MCP 服务写入对应客户端配置：
   ```sh
   baton mcp connect cursor
@@ -289,7 +290,10 @@ make update                            # 拉取最新代码、执行数据库迁
 ```sh
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
-baton issue create --title "检查发布流程" --description-file ./description.md
+baton issue create --title "检查发布流程" --description-file ./description.md --depends-on BAT-10 --depends-on BAT-11
+baton issue dependency list BAT-12
+baton issue dependency add BAT-12 BAT-11
+baton issue dependency remove BAT-12 BAT-11
 baton issue status BAT-12 in_progress
 baton issue assign BAT-12 me
 baton issue assign BAT-12 agent:<智能体 UUID>
@@ -302,6 +306,8 @@ baton status list
 baton project list
 baton squad list
 ```
+
+前置任务命令和可重复传入的 `--depends-on` 均接受任务编号或 UUID。已指派的任务会等所有前置任务完成后自动开始，前置任务被取消时会继续等待。接力官可以为本工作区的任意任务设置前置任务，队长只能为自己的任务和直接子任务设置。
 
 用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
 
