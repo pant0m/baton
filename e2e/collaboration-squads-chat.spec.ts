@@ -312,7 +312,9 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
     expect((await detail()).queued_runs).toEqual([]);
     await releasePi(daemon, first.id, "finish");
     await expect(button(page, t("chatStop"))).toBeHidden();
-    await expect(page.getByText(/Streaming the first reply.*Steered:.*Focus on costs/su)).toBeVisible();
+    const firstReply = page.getByText(/Streaming the first reply.*Steered:.*Focus on costs/su);
+    await expect(firstReply).toBeVisible();
+    await expect(firstReply).not.toContainText("baton-followups");
 
     await send("Resume the private conversation");
     await expect(page.getByText("Resumed the private conversation.", { exact: true })).toBeVisible();

@@ -141,4 +141,4 @@ export const projectMessages = {
 
 export const englishProjectMessages = {
   projectWorkflowDefaultLabel: "{name} (default)",
-} as const;
+} satisfies Partial<Record<keyof typeof projectMessages, string>>;

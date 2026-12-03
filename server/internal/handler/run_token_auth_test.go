@@ -77,6 +77,89 @@ func (f runAuthFixture) runRequest(t *testing.T, method, path, input string) (*h
 	return f.bearer(t, f.bundle.RunToken, method, path, input)
 }
 
+func agentListByID(t *testing.T, resp *http.Response, body string) map[string]map[string]json.RawMessage {
+	t.Helper()
+	var rows []map[string]json.RawMessage
+	fields := projectFields(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(fields["agents"], &rows); err != nil {
+		t.Fatalf("decode agent list: %v", err)
+	}
+	byID := make(map[string]map[string]json.RawMessage, len(rows))
+	for _, row := range rows {
+		byID[fieldID(t, row["id"])] = row
+	}
+	return byID
+}
+
+func TestRunTokenAgentRuntimeStatus(t *testing.T) {
+	f := newRunAuthFixture(t)
+	onlineAgent := f.bundle.Run.AgentID.String()
+	offline := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+	if err := db.New(f.server.Pool).TouchRuntimeHeartbeat(t.Context(), db.TouchRuntimeHeartbeatParams{
+		WorkspaceID: f.ws, ID: offline.ID, OwnerUserID: offline.OwnerUserID, Generation: offline.Generation,
+		LastHeartbeatAt: f.server.Clock.Now().Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offlineAgent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Offline","runtime_id":%q}`, offline.ID))
+	unboundAgent := createAgent(t, f.projectFixture, `{"name":"Unbound"}`)
+	other := f.projectFixture
+	other.ws = f.otherWorkspace(t)
+	foreign := registerTestDaemon(t, other, f.pat, testDaemonRegistration())
+	if !foreign.Online {
+		t.Fatal("foreign runtime must be online")
+	}
+	foreignBinding := createAgent(t, f.projectFixture, `{"name":"Foreign Binding"}`)
+	// Agent writes reject foreign bindings, so seed the inconsistent row directly.
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE agents SET runtime_id = $3 WHERE workspace_id = $1 AND id = $2", f.ws, uuid.MustParse(foreignBinding), foreign.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(t *testing.T, row map[string]json.RawMessage, id, status string) {
+		t.Helper()
+		issueField(t, row, "id", jsonString(id))
+		issueField(t, row, "runtime_status", jsonString(status))
+		for key := range row {
+			switch key {
+			case "id", "name", "description", "avatar", "runtime_status", "is_chief_of_staff", "archived_at":
+			default:
+				t.Errorf("ordinary run response contains unexpected field %q", key)
+			}
+		}
+	}
+	resp, body := f.runRequest(t, http.MethodGet, "/api/agents", "")
+	rows := agentListByID(t, resp, body)
+	for _, tc := range []struct{ name, id, status string }{
+		{"online", onlineAgent, "online"},
+		{"offline", offlineAgent, "offline"},
+		{"unbound", unboundAgent, "unbound"},
+		{"foreign", foreignBinding, "offline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, rows[tc.id], tc.id, tc.status)
+			resp, body := f.runRequest(t, http.MethodGet, "/api/agents/"+tc.id, "")
+			check(t, projectFields(t, resp, body, http.StatusOK), tc.id, tc.status)
+		})
+	}
+
+	checkUserAgent := func(row map[string]json.RawMessage) {
+		t.Helper()
+		issueField(t, row, "id", jsonString(onlineAgent))
+		issueField(t, row, "runtime_id", jsonString(f.bundle.Run.RuntimeID.String()))
+		if _, ok := row["runtime_status"]; ok {
+			t.Error("user response contains runtime_status")
+		}
+	}
+	resp, body = agentRequest(t, f.projectFixture, http.MethodGet, "", "")
+	checkUserAgent(agentListByID(t, resp, body)[onlineAgent])
+	resp, body = agentRequest(t, f.projectFixture, http.MethodGet, "/"+onlineAgent, "")
+	checkUserAgent(projectFields(t, resp, body, http.StatusOK))
+	resp, body = f.bearer(t, f.pat, http.MethodGet, "/api/agents", "", f.ws.String())
+	checkUserAgent(agentListByID(t, resp, body)[onlineAgent])
+	resp, body = f.bearer(t, f.pat, http.MethodGet, "/api/agents/"+onlineAgent, "", f.ws.String())
+	checkUserAgent(projectFields(t, resp, body, http.StatusOK))
+}
+
 func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	f := newRunAuthFixture(t)
 	agentPath := "/api/agents/" + f.bundle.Run.AgentID.String()
@@ -116,7 +199,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	var runnerRow map[string]json.RawMessage
 	chiefFound := false
 	for _, row := range agents {
-		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
+		if len(row) != 7 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		if string(row["id"]) == jsonString(f.bundle.Run.AgentID.String()) {
@@ -129,7 +212,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 		t.Fatalf("expected Runner and chief of staff in agents = %s", body)
 	}
 	for _, row := range []map[string]json.RawMessage{runnerRow, detail} {
-		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
+		if len(row) != 7 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		issueField(t, row, "id", jsonString(f.bundle.Run.AgentID.String()))
@@ -179,6 +262,26 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	}
 }
 
+func TestRunTokenIssueDependencyWrites(t *testing.T) {
+	f := newRunAuthFixture(t)
+	blocker, fields := f.create(t, `{"title":"Prerequisite"}`)
+	path := f.issuePath + "/dependencies"
+	resp, body := f.runRequest(t, "POST", path, fmt.Sprintf(`{"blocker":%s}`, fields["identifier"]))
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("run token add dependency = %d, want 204: %s", resp.StatusCode, body)
+	}
+	resp, body = f.runRequest(t, "DELETE", path+blocker, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("run token remove dependency = %d, want 204: %s", resp.StatusCode, body)
+	}
+
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET is_guest = true WHERE workspace_id = $1 AND id = $2", f.ws, f.bundle.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = f.runRequest(t, "POST", path, fmt.Sprintf(`{"blocker":%s}`, fields["identifier"]))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+}
+
 func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	f := newRunAuthFixture(t)
 	id := uuid.NewString()
@@ -203,7 +306,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
-		"POST": {f.issuePath + "/dependencies", "/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
+		"POST": {"/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			"/api/daemon/register", "/api/daemon/runs/claim", daemon + "/start", daemon + "/heartbeat", daemon + "/finish",
@@ -213,7 +316,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			agent + "/private-mcp-servers/" + id, "/api/me", comment},
 		"PUT": {f.projectPath + "/workflow", "/api/pins/order", "/api/statuses/order", f.workflowPath,
 			skill + "/files", agent + "/skills/" + id, agent + "/mcp-servers/" + id, daemon + "/session", daemon + "/directory-wait"},
-		"DELETE": {f.issuePath, f.issuePath + "/dependencies/" + id, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
+		"DELETE": {f.issuePath, attachment, f.projectPath, resources + "/" + id, "/api/pins/issue/" + id,
 			"/api/statuses/todo", f.workflowPath, skill, skill + "/files", agent + "/skills/" + id, mcp,
 			agent + "/mcp-servers/" + id, agent + "/private-mcp-servers/" + id, "/api/tokens/" + id, comment},
 	} {
@@ -257,6 +360,8 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/move", `{"status_key":"in_progress"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/dependencies", fmt.Sprintf(`{"blocker":%q}`, f.bundle.Run.IssueID))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/comments", `{"body":"x"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	memberComment := f.createComment(t, other+"/comments", `{"body":"Different issue"}`)
@@ -266,8 +371,19 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	ws := f.ws.String()
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws)
 	projectFields(t, resp, body, 200)
-	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", f.otherWorkspace(t).String())
+	otherWorkspace := f.otherWorkspace(t)
+	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", otherWorkspace.String())
 	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = workspaceResourceRequest(t, f.client, f.server, otherWorkspace, f.csrf, "POST", "/api/issues", `{"title":"Other workspace task"}`)
+	foreign := projectFields(t, resp, body, 201)
+	foreignDependencies := "/api/issues/" + fieldID(t, foreign["id"]) + "/dependencies"
+	dependencyInput := fmt.Sprintf(`{"blocker":%s}`, otherIssue["id"])
+	resp, body = f.bearer(t, f.bundle.RunToken, "POST", foreignDependencies, dependencyInput, otherWorkspace.String())
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, "POST", foreignDependencies, dependencyInput)
+	assertStatusError(t, resp, body, 404, "not_found", "")
+	resp, body = f.runRequest(t, "POST", f.issuePath+"/dependencies", fmt.Sprintf(`{"blocker":%s}`, foreign["id"]))
+	assertStatusError(t, resp, body, 400, "validation", "blocker")
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws, ws)
 	assertStatusError(t, resp, body, 400, "validation", "")
 	resp, body = f.bearer(t, f.bundle.RunToken, "GET", "/api/issues", "", ws+", "+ws)
@@ -557,6 +673,7 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 	for _, badBody := range []string{
 		// Top-level assigned issue without parent_id -> 403
 		fmt.Sprintf(`{"title":"TopAssigned","assignee":{"type":"agent","id":%q}}`, workerAID),
+		`{"title":"Top with dependencies","depends_on":[]}`,
 		// Null assignee on child -> 403
 		fmt.Sprintf(`{"title":"NullAssignee","parent_id":%q,"assignee":null}`, parentID),
 		// Self-squad recursion -> 403
@@ -583,15 +700,18 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 	issueField(t, subA, "project_id", jsonString(projectID))
 	issueField(t, subA, "parent_id", jsonString(parentID))
 
+	blocker, blockerFields := f.create(t, `{"title":"Prerequisite for Sub B"}`)
 	resp, body = f.bearer(t, leaderBundle.RunToken, "POST", "/api/issues", fmt.Sprintf(
-		`{"title":"Sub B","parent_id":%q,"assignee":{"type":"agent","id":%q}}`,
-		parentID, workerBID,
+		`{"title":"Sub B","parent_id":%q,"assignee":{"type":"agent","id":%q},"depends_on":[%s]}`,
+		parentID, workerBID, blockerFields["identifier"],
 	))
 	subB := projectFields(t, resp, body, 201)
 	subBID := strings.Trim(string(subB["id"]), `"`)
 	issueField(t, subB, "project_id", jsonString(projectID))
+	issueField(t, subB, "waiting_count", "1")
+	f.write(t, "POST", blocker+"/move", `{"status_key":"done"}`, 200)
 
-	// Both sub-issues automatically enqueued assign runs! Claim both.
+	// Both sub-issues can now be claimed.
 	b1 := claimNext()
 	b2 := claimNext()
 	bundlesByIssue := map[string]protocol.RunExecutionBundle{

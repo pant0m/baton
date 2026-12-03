@@ -103,10 +103,12 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 		resp, body := f.runRequest(t, "GET", url, "")
 		projectFields(t, resp, body, 200)
 	}
-	for _, url := range []string{"/api/issues", issuePath + "/move", issuePath + "/comments"} {
+	for _, url := range []string{"/api/issues", issuePath + "/move", issuePath + "/comments", issuePath + "/dependencies"} {
 		resp, body := f.runRequest(t, "POST", url, `{`)
 		assertStatusError(t, resp, body, 403, "forbidden", "")
 	}
+	resp, body = f.runRequest(t, "DELETE", issuePath+"/dependencies/"+uuid.NewString(), "")
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 	resp, body = f.runRequest(t, "GET", path, "")
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	daemonSocket := openDaemon(t, f.projectFixture, f.pat, rt)

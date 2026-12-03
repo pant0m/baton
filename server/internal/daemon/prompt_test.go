@@ -269,6 +269,36 @@ func TestBuildIssuePromptCommentsTruncatesOldestAt64KiB(t *testing.T) {
 	}
 }
 
+func TestBuildChatPromptSuggestFollowUps(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "chat"},
+		Chat: &protocol.ChatExecutionSnapshot{
+			TriggerBody:   "怎样验证 GIN 索引生效？",
+			SessionSynced: true,
+		},
+	}
+	for _, resumed := range []bool{false, true} {
+		bundle.Chat.SuggestFollowUps = false
+		if got := buildRunPrompt(bundle, resumed); got != bundle.Chat.TriggerBody {
+			t.Fatalf("document discussion prompt (resumed=%t) = %q", resumed, got)
+		}
+		bundle.Chat.SuggestFollowUps = true
+		got := buildRunPrompt(bundle, resumed)
+		for _, want := range []string{
+			"up to three useful follow-up questions",
+			"from the user's perspective, continuing from this reply",
+			"use Chinese when the user asks in Chinese",
+			"If there is no worthwhile follow-up, omit the block.",
+			"<baton-followups>\nFirst follow-up question\nOptional second follow-up question\nOptional third follow-up question\n</baton-followups>",
+			bundle.Chat.TriggerBody,
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("chat prompt (resumed=%t) missing %q:\n%s", resumed, want, got)
+			}
+		}
+	}
+}
+
 func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{

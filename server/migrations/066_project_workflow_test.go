@@ -14,7 +14,7 @@ import (
 func TestProjectWorkflowMigrationPinsCurrentDefaults(t *testing.T) {
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
-	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 64)); err != nil {
+	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 65)); err != nil {
 		t.Fatal(err)
 	}
 	wsA, wsB, owner := uuid.New(), uuid.New(), uuid.New()
@@ -34,8 +34,8 @@ func TestProjectWorkflowMigrationPinsCurrentDefaults(t *testing.T) {
 		       ($1, $5, 'Explicit', $6, 'member', $7, now(), now())`, wsA, wsB, legacyA, legacyB, explicit, custom, owner); err != nil {
 		t.Fatal(err)
 	}
-	through065 := migrationsThrough(t, 65)
-	if _, err := migrations.Up(ctx, pool, through065); err != nil {
+	through066 := migrationsThrough(t, 66)
+	if _, err := migrations.Up(ctx, pool, through066); err != nil {
 		t.Fatal(err)
 	}
 	assertBindings := func() {
@@ -59,7 +59,7 @@ func TestProjectWorkflowMigrationPinsCurrentDefaults(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "23502" {
 		t.Fatalf("clearing project workflow after upgrade: %v, want not_null_violation", err)
 	}
-	if _, err := migrations.Down(ctx, pool, through065, 1); err != nil {
+	if _, err := migrations.Down(ctx, pool, through066, 1); err != nil {
 		t.Fatal(err)
 	}
 	assertBindings()

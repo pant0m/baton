@@ -7,6 +7,13 @@ import { CodeSettingsPage } from "./code-settings-page";
 import { failure, library, mountSettings } from "./settings-test-support";
 
 const timestamp = "2026-11-30T08:00:00Z";
+const githubLoginHint = "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN 或 GH_TOKEN，这两件事都和这一项无关。";
+
+async function expectGitHubLoginStatus(status: string) {
+  expect(await screen.findByText(status, { exact: true })).toBeTruthy();
+  expect(screen.getByText("GitHub 账号登录")).toBeTruthy();
+  expect(screen.getByText(githubLoginHint)).toBeTruthy();
+}
 
 function makeCodeSettings(overrides: Record<string, unknown> = {}) {
   return {
@@ -28,7 +35,7 @@ function makeProject(id: string, name: string, icon = "") {
   };
 }
 
-test("CodeSettingsPage shows GitHub OAuth status, lists and adds repositories, and updates PR sync settings", async () => {
+test("CodeSettingsPage shows enabled GitHub sign-in, lists and adds repositories, and updates PR sync settings", async () => {
   let codeSettings = makeCodeSettings();
   const projects = [makeProject("proj-1", "Backend", "🦊")];
   let repositories: Record<string, unknown>[] = [];
@@ -81,7 +88,7 @@ test("CodeSettingsPage shows GitHub OAuth status, lists and adds repositories, a
     return failure("not_found", 404);
   });
 
-  expect(await screen.findByText(t("codeHostingOauthConfigured"))).toBeTruthy();
+  await expectGitHubLoginStatus("已启用");
   expect(screen.getByText(t("codeReposEmpty"))).toBeTruthy();
 
   // Add a Git repository from the workspace code settings dialog.
@@ -135,7 +142,7 @@ test("CodeSettingsPage shows GitHub OAuth status, lists and adds repositories, a
   ]);
 });
 
-test("non-admin members see CodeSettingsPage in read-only mode with unconfigured OAuth badge", async () => {
+test("non-admin members see CodeSettingsPage in read-only mode when GitHub sign-in is disabled", async () => {
   const repos = [{
     id: "res-local",
     project_id: "proj-2",
@@ -158,7 +165,7 @@ test("non-admin members see CodeSettingsPage in read-only mode with unconfigured
   }, "member");
 
   expect(await screen.findByText(t("codeSettingsReadOnly"))).toBeTruthy();
-  expect(await screen.findByText(t("codeHostingNotConnected"))).toBeTruthy();
+  await expectGitHubLoginStatus("服务器未启用");
   expect(await screen.findByText(t("codeRepoKindLocal"))).toBeTruthy();
   expect(screen.getByText("/work/web")).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("codeReposAdd") })).toBeNull();
@@ -168,6 +175,27 @@ test("non-admin members see CodeSettingsPage in read-only mode with unconfigured
   expect(screen.getByLabelText<HTMLSelectElement>(t("codeOnPrMergedLabel")).disabled).toBe(true);
   expect(screen.getByText(`${window.location.origin}/api/vcs/webhooks/${workspace.slug}`)).toBeTruthy();
   expect(screen.queryByLabelText(t("codeVcsWebhookSecretLabel"))).toBeNull();
+});
+
+test("CodeSettingsPage shows the GitHub sign-in label and status in English", async () => {
+  const html = document.documentElement;
+  const originalLanguage = html.lang;
+  html.lang = "en";
+
+  try {
+    mountSettings(<CodeSettingsPage />, path => {
+      if (path === "/api/workspace/code-settings") return Response.json({ code_settings: makeCodeSettings() });
+      if (path === "/api/workspace/repositories") return Response.json({ repositories: [] });
+      if (path === "/api/statuses") return Response.json({ statuses: library });
+      if (path === "/api/projects") return Response.json({ projects: [] });
+      return failure("not_found", 404);
+    });
+
+    expect(await screen.findByText("Enabled", { exact: true })).toBeTruthy();
+    expect(screen.getByText("GitHub sign-in")).toBeTruthy();
+  } finally {
+    html.lang = originalLanguage;
+  }
 });
 
 test("CodeSettingsPage shows inbound VCS webhook URL and lets admins set and rotate the webhook secret", async () => {

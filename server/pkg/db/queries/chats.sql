@@ -155,11 +155,12 @@ ORDER BY turn_seq ASC, created_at ASC, (role = 'assistant') ASC, id ASC;
 
 -- name: UpsertAssistantChatMessage :one
 INSERT INTO chat_messages (
-    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, status, created_at, updated_at
+    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, follow_ups, run_id, status, created_at, updated_at
 )
-VALUES (@workspace_id, @chat_id, @turn_seq, 'assistant', 'agent', @author_id, @body, @run_id, @status, @created_at, @created_at)
+VALUES (@workspace_id, @chat_id, @turn_seq, 'assistant', 'agent', @author_id, @body,
+    COALESCE(sqlc.arg(follow_ups)::text[], '{}'::text[]), @run_id, @status, @created_at, @created_at)
 ON CONFLICT (workspace_id, run_id) WHERE role = 'assistant' AND run_id IS NOT NULL DO UPDATE
-SET body = excluded.body, status = excluded.status, updated_at = excluded.updated_at
+SET body = excluded.body, follow_ups = excluded.follow_ups, status = excluded.status, updated_at = excluded.updated_at
 WHERE chat_messages.chat_id = excluded.chat_id
 RETURNING *;
 

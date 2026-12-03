@@ -506,6 +506,16 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	if mode != "" {
 		mode += "\n\n"
 	}
+	if chat.SuggestFollowUps {
+		mode += `At the end of your reply, you may append up to three useful follow-up questions. Write them from the user's perspective, continuing from this reply, in the language of the user's question (for example, use Chinese when the user asks in Chinese). If there is no worthwhile follow-up, omit the block. Otherwise, put the block at the very end with one question per line and no bullets or code fences, using this exact format:
+<baton-followups>
+First follow-up question
+Optional second follow-up question
+Optional third follow-up question
+</baton-followups>
+
+`
+	}
 	if resumed && chat.SessionSynced {
 		delta := filterChatMessages(chat.Delta, chat.TurnSeq, chat.TriggerBody)
 		if len(delta) == 0 {

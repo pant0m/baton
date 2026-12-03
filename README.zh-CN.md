@@ -242,6 +242,7 @@ make update                            # 拉取最新代码、执行数据库迁
   - 宽屏下「对话」是占满窗口高度的两栏：左侧是对话列表（新建、显示已归档、加载更多），右侧是选中的对话，消息区单独滚动，输入框固定在底部；窄屏下列表和对话分屏显示，对话页顶部可返回列表。
   - 对话顶栏显示智能体、模型（未指定时显示「默认模型」）和「在 机器名（所有者）上执行」。智能体未绑定运行端时，提示显示在输入框旁。空对话会给出几条开场建议，点击只会填入输入框，不会直接发送。
   - 正在进行的回复显示已用时；历史消息显示发送时间，并可一键复制正文。回复中的代码块带「复制代码」按钮。
+  - 完整对话页和快捷对话浮窗会在流式回复正文中隐藏推荐追问标记。
   - 对话列表、新建对话弹窗和对话顶栏都会在智能体旁标出它绑定运行时的 CLI（Pi、Claude Code、Codex、Grok），对话顶栏还显示 CLI 版本。
   - 未选中对话时，右侧列出工作区内未归档的智能体，每张卡片显示 CLI、模型和「在 机器名（所有者）上执行」，点「开始」即可新建对话并进入。没有可用的智能体时只显示空状态提示。
 - 快捷对话：除「对话」页外，每个页面右下角都有「快捷对话」按钮，按 `⌘J`（macOS）或 `Ctrl+J`，或在命令面板选择「打开快捷对话」也能打开或收起。浮窗是非模态的，打开时仍可继续操作当前页面，也不会跳转页面：可以选一位智能体开始新对话（标题可选），在浮窗里发送、实时查看回复、停止或排队，草稿与完整对话页共用；顶部可切换最近的对话，「打开完整页」跳转到该对话并收起浮窗。`Esc` 或「关闭快捷对话」收起浮窗。切换工作区时浮窗状态会重置。「对话」页本身已是完整对话界面，因此不显示该按钮，`⌘J` 也不起作用。
@@ -260,6 +261,7 @@ make update                            # 拉取最新代码、执行数据库迁
 - `baton whoami` 显示当前账号和所选工作区。
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 - `baton mcp serve` 启动基于标准输入输出的 MCP（Model Context Protocol）服务，供 IDE 与本地编码助手直接查询任务、验收条件、评论、智能体与小队并回写交付。
+  用 `baton_issue_dependencies` 列出前置任务，用 `baton_add_issue_dependency` 添加，用 `baton_remove_issue_dependency` 解除。创建任务时可通过 `baton_create_issue` 的 `depends_on` 字段指定前置任务。
 - `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>` 一键将 Baton MCP 服务写入对应客户端配置：
   ```sh
   baton mcp connect cursor
@@ -288,7 +290,10 @@ make update                            # 拉取最新代码、执行数据库迁
 ```sh
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
-baton issue create --title "检查发布流程" --description-file ./description.md
+baton issue create --title "检查发布流程" --description-file ./description.md --depends-on BAT-10 --depends-on BAT-11
+baton issue dependency list BAT-12
+baton issue dependency add BAT-12 BAT-11
+baton issue dependency remove BAT-12 BAT-11
 baton issue status BAT-12 in_progress
 baton issue assign BAT-12 me
 baton issue assign BAT-12 agent:<智能体 UUID>
@@ -301,6 +306,8 @@ baton status list
 baton project list
 baton squad list
 ```
+
+前置任务命令和可重复传入的 `--depends-on` 均接受任务编号或 UUID。已指派的任务会等所有前置任务完成后自动开始，前置任务被取消时会继续等待。接力官可以为本工作区的任意任务设置前置任务，队长只能为自己的任务和直接子任务设置。
 
 用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
 
