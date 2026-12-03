@@ -357,6 +357,12 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   fireEvent.click(
     within(previewDialog).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) }),
   );
+  const confirmPreviewRollback = await screen.findByRole("dialog", {
+    name: t("docRollbackConfirmTitle", { revision: 1 }),
+  });
+  fireEvent.click(
+    within(confirmPreviewRollback).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 1 }) }),
+  );
 
   await waitFor(() =>
     expect(writes.at(-1)).toEqual({
@@ -635,6 +641,8 @@ test("document history localizes stored and newly created rollback summaries whi
 
   // Rolling back to v2 creates v5 ("Rollback to v2") and renders localized summary.
   fireEvent.click(within(initialItems[2]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmRollback = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  fireEvent.click(within(confirmRollback).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }) }));
   await waitFor(async () => {
     const updatedItems = await within(inspector).findAllByRole("listitem");
     expect(updatedItems).toHaveLength(5);
@@ -642,4 +650,63 @@ test("document history localizes stored and newly created rollback summaries whi
     expect(within(updatedItems[0]!).queryByText("Rollback to v2")).toBeNull();
     expect(within(updatedItems[1]!).getByText("Rollback to v2")).toBeTruthy();
   });
+});
+
+test("document rollback asks for confirmation naming the version and cancels cleanly", async () => {
+  let doc = { ...makeDocSummary("doc-confirm-rb", "Release Notes", { revision: 3 }), content: "Current v3 body", block_authors: [] };
+  const revisions = [
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Release Notes", content: "Current v3 body",
+      summary: "Updated v3", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Release Notes", content: "Previous v2 body",
+      summary: "Draft v2", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  const { writes } = mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      if (url.pathname === `/api/docs/${doc.id}/rollback` && method === "POST") {
+        doc = { ...doc, revision: 4, content: "Previous v2 body" };
+        return Response.json(doc);
+      }
+      return undefined;
+    },
+  });
+
+  const contentEl = await screen.findByLabelText(t("docContentLabel"));
+  expect(contentEl.textContent).toContain("Current v3 body");
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const items = await within(inspector).findAllByRole("listitem");
+
+  // Single click in history list opens confirmation dialog naming v2 instead of rolling back immediately.
+  fireEvent.click(within(items[1]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmDialog = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  expect(within(confirmDialog).getByText(t("docRollbackConfirmBody", { revision: 2 }))).toBeTruthy();
+  expect(writes.filter((w) => w.path.endsWith("/rollback"))).toHaveLength(0);
+
+  // Cancel leaves document untouched.
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: t("cancel") }));
+  expect(screen.queryByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) })).toBeNull();
+  expect(writes.filter((w) => w.path.endsWith("/rollback"))).toHaveLength(0);
+  expect(contentEl.textContent).toContain("Current v3 body");
+
+  // Confirming executes the rollback.
+  fireEvent.click(within(items[1]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmAgain = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  fireEvent.click(within(confirmAgain).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }) }));
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}/rollback`,
+      method: "POST",
+      body: { target_revision: 2, expected_revision: 3 },
+    }),
+  );
 });

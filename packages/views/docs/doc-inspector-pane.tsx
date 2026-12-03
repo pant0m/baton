@@ -12,7 +12,7 @@ import {
   type DocRevision,
   type Member,
 } from "@baton/core";
-import { Badge, Button, Callout } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useEffect, useMemo, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -72,6 +72,7 @@ export function DocInspectorPane({
 
   const [replyTo, setReplyTo] = useState<string>();
   const [previewRevision, setPreviewRevision] = useState<DocRevision>();
+  const [confirmRollbackRevision, setConfirmRollbackRevision] = useState<number>();
 
   const comments = commentsQuery.data?.comments ?? [];
   useEffect(() => {
@@ -84,6 +85,11 @@ export function DocInspectorPane({
     [revisionsQuery.data?.revisions],
   );
 
+  function requestRollback(targetRevision: number) {
+    rollbackDoc.reset();
+    setConfirmRollbackRevision(targetRevision);
+  }
+
   function handleRollback(targetRevision: number) {
     rollbackDoc.reset();
     rollbackDoc.mutate(
@@ -93,6 +99,7 @@ export function DocInspectorPane({
       },
       {
         onSuccess: (rolledBack) => {
+          setConfirmRollbackRevision(undefined);
           setPreviewRevision(undefined);
           onAdoptedDoc?.(rolledBack);
         },
@@ -253,7 +260,7 @@ export function DocInspectorPane({
           className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto"
         >
           <LoadFeedback queries={[revisionsQuery]} />
-          {rollbackDoc.isError && !previewRevision && (
+          {rollbackDoc.isError && !previewRevision && confirmRollbackRevision === undefined && (
             <Callout tone="warning" role="alert">
               {errorMessage(rollbackDoc.error)}
             </Callout>
@@ -305,7 +312,7 @@ export function DocInspectorPane({
                           size="sm"
                           loading={rollbackDoc.isPending && rollbackDoc.variables?.input.targetRevision === rev.revision}
                           disabled={rollbackDoc.isPending}
-                          onClick={() => handleRollback(rev.revision)}
+                          onClick={() => requestRollback(rev.revision)}
                         >
                           {t("docHistoryRollbackAction", { revision: rev.revision })}
                         </Button>
@@ -329,10 +336,26 @@ export function DocInspectorPane({
           revisions={revisions}
           currentDoc={doc}
           pendingRollback={rollbackDoc.isPending}
-          rollbackError={rollbackDoc.isError ? errorMessage(rollbackDoc.error) : undefined}
-          onRollback={handleRollback}
+          rollbackError={rollbackDoc.isError && confirmRollbackRevision === undefined ? errorMessage(rollbackDoc.error) : undefined}
+          onRollback={requestRollback}
           onClose={() => setPreviewRevision(undefined)}
         />
+      )}
+
+      {confirmRollbackRevision !== undefined && (
+        <ConfirmDialog
+          title={t("docRollbackConfirmTitle", { revision: confirmRollbackRevision })}
+          cancelLabel={t("cancel")}
+          pending={rollbackDoc.isPending}
+          error={rollbackDoc.isError ? errorMessage(rollbackDoc.error) : undefined}
+          onClose={() => {
+            rollbackDoc.reset();
+            setConfirmRollbackRevision(undefined);
+          }}
+          onConfirm={() => handleRollback(confirmRollbackRevision)}
+        >
+          {t("docRollbackConfirmBody", { revision: confirmRollbackRevision })}
+        </ConfirmDialog>
       )}
     </aside>
   );
