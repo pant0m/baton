@@ -550,7 +550,7 @@ export const settingsMessages = {
   codeGithubLoginLabel: "GitHub 账号登录",
   codeGithubLoginEnabled: "已启用",
   codeGithubLoginDisabled: "服务器未启用",
-  codeHostingHint: "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN，这两件事都和这一项无关。",
+  codeHostingHint: "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN 或 GH_TOKEN，这两件事都和这一项无关。",
   codeReposTitle: "代码仓库",
   codeReposIntro: "汇总当前工作区各项目已关联的 Git 仓库与本地目录。",
   codeReposAdd: "添加仓库",
@@ -1093,5 +1093,5 @@ export const englishSettingsMessages = {
   codeGithubLoginLabel: "GitHub sign-in",
   codeGithubLoginEnabled: "Enabled",
   codeGithubLoginDisabled: "Not enabled on this server",
-  codeHostingHint: "This only shows whether people can sign in to Baton with a GitHub account. A server admin sets it up. Reading and writing code uses the Git credentials on the runtime's machine, and opening pull requests automatically uses GITHUB_TOKEN from the runtime's environment. Neither depends on this setting.",
+  codeHostingHint: "This only shows whether people can sign in to Baton with a GitHub account. A server admin sets it up. Reading and writing code uses the Git credentials on the runtime's machine, and opening pull requests automatically uses GITHUB_TOKEN or GH_TOKEN from the runtime's environment. Neither depends on this setting.",
 } satisfies Partial<Record<keyof typeof settingsMessages, string>>;
