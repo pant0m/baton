@@ -1121,6 +1121,42 @@ func (q *Queries) ListIssuesForWorkflowRemap(ctx context.Context, arg ListIssues
 	return items, nil
 }
 
+const listOpenChildAgentAssignees = `-- name: ListOpenChildAgentAssignees :many
+SELECT DISTINCT c.assignee_id::uuid AS agent_id
+FROM issues c
+JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+WHERE c.workspace_id = $1
+  AND c.parent_id = $2
+  AND c.assignee_type = 'agent'
+  AND c.assignee_id IS NOT NULL
+  AND s.category NOT IN ('done', 'closed')
+`
+
+type ListOpenChildAgentAssigneesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ParentID    pgtype.UUID `json:"parent_id"`
+}
+
+func (q *Queries) ListOpenChildAgentAssignees(ctx context.Context, arg ListOpenChildAgentAssigneesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listOpenChildAgentAssignees, arg.WorkspaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var agent_id uuid.UUID
+		if err := rows.Scan(&agent_id); err != nil {
+			return nil, err
+		}
+		items = append(items, agent_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockIssueAndChildren = `-- name: LockIssueAndChildren :many
 SELECT id FROM issues WHERE workspace_id = $1 AND (id = $2 OR parent_id = $2)
 ORDER BY id FOR UPDATE

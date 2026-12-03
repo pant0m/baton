@@ -302,3 +302,13 @@ SELECT i.id, i.number FROM issues i
 JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
 WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id AND s.category = 'done'
 ORDER BY i.number;
+
+-- name: ListOpenChildAgentAssignees :many
+SELECT DISTINCT c.assignee_id::uuid AS agent_id
+FROM issues c
+JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+WHERE c.workspace_id = @workspace_id
+  AND c.parent_id = @parent_id
+  AND c.assignee_type = 'agent'
+  AND c.assignee_id IS NOT NULL
+  AND s.category NOT IN ('done', 'closed');

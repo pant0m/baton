@@ -140,3 +140,22 @@ func TestSquadBriefPreviewsLocalSourceIntegrationForLeader(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFormatSquadBriefExplainsMentionRunAndOpenSubIssueRule(t *testing.T) {
+	sq := &SquadBriefingSnapshot{
+		ID:   uuid.New(),
+		Name: "Platform Squad",
+		Mode: "leader_dispatch",
+		Role: "leader",
+	}
+	got := FormatSquadBrief(sq, "assign")
+	for _, want := range []string{
+		"an @-mention in any comment starts a run for that member on this issue",
+		"a member who has an open sub-issue is not started again by a mention here, so talk to them on their sub-issue",
+		"refer to members by name without the mention token when you only want to name them",
+	} {
+		if !strings.Contains(strings.ToLower(got), want) {
+			t.Errorf("missing %q in leader squad brief:\n%s", want, got)
+		}
+	}
+}

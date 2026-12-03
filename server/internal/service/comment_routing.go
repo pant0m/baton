@@ -383,6 +383,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		}
 	}
 	var targets = map[uuid.UUID]commentTarget{}
+	var openChildAssignees map[uuid.UUID]bool
 	var human []uuid.UUID
 	explicit := false
 	for _, m := range r.comment.Mentions {
@@ -402,6 +403,23 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			case acting.ID != uuid.Nil && r.agents[acting.LeaderAgentID].ID != uuid.Nil &&
 				r.agents[r.actor.ID].ID != uuid.Nil && squadHasAgent(acting, r.members, r.actor.ID) && squadHasAgent(acting, r.members, m.ID):
 				if acting.LeaderAgentID == r.actor.ID {
+					if openChildAssignees == nil {
+						ids, err := q.ListOpenChildAgentAssignees(ctx, db.ListOpenChildAgentAssigneesParams{
+							WorkspaceID: r.issue.WorkspaceID,
+							ParentID:    pgconv.UUID(r.issue.ID),
+						})
+						if err != nil {
+							return nil, fmt.Errorf("list open sub-issue assignees: %w", err)
+						}
+						openChildAssignees = make(map[uuid.UUID]bool, len(ids))
+						for _, id := range ids {
+							openChildAssignees[id] = true
+						}
+					}
+					// Skip parent dispatch when the member already owns an unfinished direct sub-issue.
+					if openChildAssignees[m.ID] {
+						continue
+					}
 					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_dispatch")
 					if acting.Mode == "maker_checker" && m.ID != acting.LeaderAgentID {
 						t.outcomes = append(t.outcomes, commentHandoff{acting.ID, "maker_checker_return"})
