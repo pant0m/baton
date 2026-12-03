@@ -25,6 +25,13 @@ type DelegatedIssueCreation struct {
 	RunID  uuid.UUID `json:"run_id"`
 }
 
+func CheckIssueCreationPrincipal(ctx context.Context) error {
+	if run, ok := RunPrincipalFrom(ctx); ok && run.IssueCreation {
+		return nil
+	}
+	return DenyChatRunPrincipal(ctx)
+}
+
 func (s *ChatService) DelegateIssueCreation(ctx context.Context, wsID, userID uuid.UUID, in DelegateIssueCreationInput) (DelegatedIssueCreation, error) {
 	prompt, err := validateCommentBody(in.Prompt)
 	if err != nil {

@@ -30,7 +30,7 @@ type InboxItemView struct {
 	OnBehalfOfUserID      *uuid.UUID      `json:"on_behalf_of_user_id,omitempty"`
 	CreationAgentName     string          `json:"creation_agent_name,omitempty"`
 	CreationRequesterName string          `json:"creation_requester_name,omitempty"`
-	SubscribedByAgent     bool            `json:"subscribed_by_agent"`
+	SubscribedByAgent     bool            `json:"subscribed_by_agent,omitempty"`
 	Kind                  string          `json:"kind"`
 	Title                 string          `json:"title"`
 	Body                  string          `json:"body"`

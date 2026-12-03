@@ -192,16 +192,15 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
 	principal, fromRun := RunPrincipalFrom(ctx)
-	if !principal.IssueCreation {
-		if err := DenyChatRunPrincipal(ctx); err != nil {
-			return Issue{}, err
-		}
-	} else if principal.Scope != "chat" || principal.TriggerUserID == uuid.Nil || principal.WorkspaceID != wsID ||
-		actor.Type != ActorAgent || actor.ID != principal.AgentID || in.SetAssignee || in.OwnerID != nil ||
-		in.ParentID != nil || in.DependsOn != nil || in.ChatAttachmentIDs != nil || in.SetLabels {
-		return Issue{}, ErrRunForbidden
+	if err := CheckIssueCreationPrincipal(ctx); err != nil {
+		return Issue{}, err
 	}
 	if principal.IssueCreation {
+		if principal.Scope != "chat" || principal.TriggerUserID == uuid.Nil || principal.WorkspaceID != wsID ||
+			actor.Type != ActorAgent || actor.ID != principal.AgentID || in.SetAssignee || in.OwnerID != nil ||
+			in.ParentID != nil || in.DependsOn != nil || in.ChatAttachmentIDs != nil || in.SetLabels {
+			return Issue{}, ErrRunForbidden
+		}
 		project := pgconv.NonNilUUID(principal.IssueCreationProjectID)
 		if in.ProjectID != nil && *in.ProjectID != project {
 			return Issue{}, ErrValidation{Field: "project_id", Message: "project must match the member's issue creation request"}

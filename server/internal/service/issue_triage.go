@@ -21,7 +21,7 @@ import (
 type IssueSubscribeResult struct {
 	Subscribed        bool        `json:"subscribed"`
 	SubscriberIDs     []uuid.UUID `json:"subscriber_ids"`
-	SubscribedByAgent bool        `json:"subscribed_by_agent"`
+	SubscribedByAgent bool        `json:"subscribed_by_agent,omitempty"`
 }
 
 type IssueReadResult struct {
@@ -101,6 +101,7 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 	if err != nil || actor.Type != ActorMember || actor.ID == uuid.Nil {
 		for i := range issues {
 			issues[i].Subscribed = false
+			issues[i].SubscribedByAgent = false
 			issues[i].Unread = false
 		}
 		return nil

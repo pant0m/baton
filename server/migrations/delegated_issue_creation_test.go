@@ -27,8 +27,8 @@ func TestDelegatedIssueCreationMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws, chat, member, agent := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO chats (id, workspace_id, owner_user_id, agent_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, now(), now())`, chat, ws, member, agent); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO chats (id, workspace_id, owner_user_id, agent_id, title, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, 'Existing chat', now(), now())`, chat, ws, member, agent); err != nil {
 		t.Fatal(err)
 	}
 	through := migrationsThrough(t, version)

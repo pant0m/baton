@@ -38,7 +38,7 @@ type issueResponse struct {
 	Unread                bool                   `json:"unread"`
 	Subscribed            bool                   `json:"subscribed"`
 	SubscriberIDs         []uuid.UUID            `json:"subscriber_ids"`
-	SubscribedByAgent     bool                   `json:"subscribed_by_agent"`
+	SubscribedByAgent     bool                   `json:"subscribed_by_agent,omitempty"`
 	OnBehalfOfUserID      *uuid.UUID             `json:"on_behalf_of_user_id,omitempty"`
 	Position              float64                `json:"position"`
 	Revision              int32                  `json:"revision"`
@@ -419,6 +419,10 @@ func parseIssueListTimestamp(w http.ResponseWriter, field, value string) (pgtype
 }
 
 func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
+	if err := service.CheckIssueCreationPrincipal(r.Context()); err != nil {
+		h.writeIssueError(w, "create issue", err)
+		return
+	}
 	in, ok := h.readIssueInput(w, r)
 	if !ok {
 		return

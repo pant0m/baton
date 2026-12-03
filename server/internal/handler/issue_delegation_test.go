@@ -72,7 +72,9 @@ func TestDelegateIssueCreationBindsProjectAttributionAndSubscription(t *testing.
 	}
 	readMember("POST", issuePath+"/subscribe", `{"subscribed":false}`, 200)
 	readMember("POST", issuePath+"/subscribe", `{"subscribed":true}`, 200)
-	issueField(t, readMember("GET", issuePath, "", 200), "subscribed_by_agent", "false")
+	if _, marked := readMember("GET", issuePath, "", 200)["subscribed_by_agent"]; marked {
+		t.Fatal("manual resubscription kept the agent's attribution")
+	}
 
 	resp, body = f.runRequest(t, "GET", "/api/agents", "")
 	agents := agentListByID(t, resp, body)

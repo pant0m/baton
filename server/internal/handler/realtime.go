@@ -193,6 +193,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 			neutral := event
 			if issue, ok := neutral.Value.(service.Issue); ok {
 				issue.Subscribed = false
+				issue.SubscribedByAgent = false
 				issue.Unread = false
 				neutral.Value = issue
 			} else if comment, ok := neutral.Value.(service.Comment); ok {
