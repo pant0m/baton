@@ -24,7 +24,7 @@ const inactiveLeaderSquad = {
 
 const full = ["backlog", "todo", "doing", "review", "blocked", "done", "cancelled"].map((key, i) => step(key, i));
 const wd = workflow(full);
-const defaultHandoffHelp = "交接只对使用此工作流的项目和任务类型生效；没有项目的任务只使用它的步骤，不触发交接。";
+const defaultHandoffHelp = "交接只对使用此工作流的项目和任务类型生效。没有项目的任务使用它的步骤和人工验收，但不触发交接。";
 const row = (name: string) => within(screen.getByRole("group", { name }));
 const move = (direction: "moveUp" | "moveDown", name: string) => t(direction, { name });
 
