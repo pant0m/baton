@@ -1072,7 +1072,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_schedule",
-			Description: "Schedule a time or condition wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			Description: "Schedule a time, event, or periodic wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"prompt"},
@@ -1088,17 +1088,17 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"fire_at": map[string]any{
 						"type":        "string",
-						"description": "RFC3339 scheduled time or condition deadline. A condition defaults to a 24-hour deadline.",
+						"description": "RFC3339 scheduled time, condition deadline (default 24 hours, max 7 days), or required periodic end time.",
 					},
 					"condition": map[string]any{
 						"type":                 "object",
-						"description":          "Condition to wait for. At the deadline, the wakeup fires even if the condition is still unmet.",
+						"description":          "Event to wait for or periodic check to schedule.",
 						"required":             []string{"type"},
 						"additionalProperties": false,
 						"properties": map[string]any{
 							"type": map[string]any{
 								"type": "string",
-								"enum": []string{"issue_status", "children_done", "pull_request", "run_finished", "member_comment"},
+								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic"},
 							},
 							"issue": map[string]any{
 								"type": "string", "description": "Watched issue identifier or UUID. Defaults to the issue target.",
@@ -1107,12 +1107,23 @@ func batonMCPTools() []mcpToolDefinition {
 								"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace status keys for issue_status.",
 							},
 							"pr_states": map[string]any{
-								"type": "array", "items": map[string]any{"type": "string", "enum": []string{"merged", "closed"}},
+								"type": "array", "items": map[string]any{"type": "string", "enum": []string{"merged", "closed", "checks_finished"}},
 							},
-							"run_id":    map[string]any{"type": "string", "description": "Watched run UUID for run_finished."},
-							"member_id": map[string]any{"type": "string", "description": "Optional workspace member user UUID for member_comment."},
+							"run_id":           map[string]any{"type": "string", "description": "Specific run UUID. Omit to watch future run completions on the selected issue."},
+							"member_id":        map[string]any{"type": "string", "description": "Optional workspace member user UUID for member_comment."},
+							"agent_id":         map[string]any{"type": "string", "description": "Optional agent UUID for run_finished on an issue."},
+							"outcomes":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"completed", "failed", "cancelled"}}},
+							"assignee_type":    map[string]any{"type": "string", "enum": []string{"member", "agent", "squad"}},
+							"assignee_id":      map[string]any{"type": "string", "description": "Assignee UUID for issue_assignee."},
+							"label_id":         map[string]any{"type": "string", "description": "Label UUID for issue_label."},
+							"interval_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 10080, "description": "Periodic interval. Use this or daily_time."},
+							"daily_time":       map[string]any{"type": "string", "description": "Daily local time in HH:mm."},
+							"time_zone":        map[string]any{"type": "string", "description": "IANA time zone for daily_time. Defaults to UTC."},
 						},
 					},
+					"mode":            map[string]any{"type": "string", "enum": []string{"once", "repeat"}, "description": "Event wakeups fire once by default. Periodic wakeups repeat."},
+					"max_fires":       map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "Cap for repeat mode. Defaults to 20."},
+					"deadline_action": map[string]any{"type": "string", "enum": []string{"wake", "end"}, "description": "Wake the agent or end quietly at the deadline. Periodic rules end quietly."},
 					"issue": map[string]any{
 						"type":        "string",
 						"description": "Optional issue identifier or UUID (defaults to BATON_ISSUE_ID when omitted).",
@@ -2151,6 +2162,7 @@ func resolveMCPWakeupPath(issueArg, chatArg, chatIDArg string) (string, error) {
 
 func (s *mcpStdioServer) callWakeupSchedule(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
+		wakeupRuleOptions
 		Prompt       string                  `json:"prompt"`
 		DelayMinutes *int                    `json:"delay_minutes"`
 		FireAt       string                  `json:"fire_at"`
@@ -2185,6 +2197,7 @@ func (s *mcpStdioServer) callWakeupSchedule(ctx context.Context, raw json.RawMes
 	if args.Condition != nil {
 		payload["condition"] = args.Condition
 	}
+	args.addTo(payload)
 	if hasDelay {
 		payload["delay_minutes"] = *args.DelayMinutes
 	}

@@ -1,6 +1,7 @@
 -- name: InsertIssueActivities :exec
-INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
-SELECT i.workspace_id, i.id, @actor_type, @actor_id, change.entry->>'action', change.entry->'details', @created_at
+INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at, source_wakeup_id)
+SELECT i.workspace_id, i.id, @actor_type, @actor_id, change.entry->>'action', change.entry->'details', @created_at,
+    (SELECT r.wakeup_id FROM runs r WHERE r.workspace_id = i.workspace_id AND r.id = sqlc.narg(source_run_id)::uuid)
 FROM issues i
 CROSS JOIN jsonb_array_elements(@changes::jsonb) WITH ORDINALITY AS change(entry, ordinal)
 WHERE i.workspace_id = @workspace_id AND i.id = ANY(@issue_ids::uuid[])

@@ -216,7 +216,9 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     {title}
     {labels}
     <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}<IssueWaitingBadge issue={issue} /></div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}<IssueWaitingBadge issue={issue} />
+        {issue.hasPendingWakeup && <span title={t("issueWaitingWakeupTitle")}><Badge tone="info">{t("issueWaitingWakeup")}</Badge></span>}
+      </div>
       {person}
     </div>
   </>;

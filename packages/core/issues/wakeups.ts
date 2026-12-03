@@ -10,7 +10,7 @@ import type {
 } from "./wakeups-schema";
 
 export * from "./wakeups-schema";
-export { describeWakeup } from "./wakeup-description";
+export { describeWakeup, wakeupRemainingTime } from "./wakeup-description";
 
 export function issueWakeupsQueryOptions(api: ApiClient, wsId: string, issueId: string) {
   return queryOptions({
@@ -59,7 +59,11 @@ async function refreshWakeupScope(
 ) {
   const jobs: Promise<unknown>[] = [];
   if (target.issueId) {
-    jobs.push(invalidateWithFreshRead(client, { queryKey: workKeys.issueWakeups(wsId, target.issueId), exact: true }));
+    jobs.push(
+      invalidateWithFreshRead(client, { queryKey: workKeys.issueWakeups(wsId, target.issueId), exact: true }),
+      invalidateWithFreshRead(client, { queryKey: workKeys.activities(wsId, target.issueId) }),
+      invalidateWithFreshRead(client, { queryKey: workPrefixes.issues(wsId) }),
+    );
   }
   if (target.chatId) {
     jobs.push(

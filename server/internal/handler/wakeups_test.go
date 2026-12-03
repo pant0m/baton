@@ -22,6 +22,8 @@ func TestConditionWakeupHTTPContract(t *testing.T) {
 	assertStatusError(t, resp, body, 400, "validation", "")
 	for _, tc := range []struct{ condition, field string }{
 		{`{"type":"run_finished","run_id":"invalid"}`, "condition.run_id"},
+		{`{"type":"run_finished","issue":"ACM-1","outcomes":["success"]}`, "condition.outcomes"},
+		{`{"type":"periodic","interval_minutes":60}`, "fire_at"},
 		{`{"type":"issue_status","issue":"ACM-1","statuses":["missing"]}`, "condition.statuses"},
 		{`{"type":"pull_request","issue":"ACM-1","pr_states":["open"]}`, "condition.pr_states"},
 	} {
@@ -36,7 +38,8 @@ func TestConditionWakeupHTTPContract(t *testing.T) {
 	issueField(t, wakeup, "observed", `""`)
 	issueField(t, wakeup, "created_run_id", "null")
 	condition := nestedFields(t, wakeup["condition"])
-	assertWorkflowKeys(t, condition, "type", "issue_id", "issue_identifier", "issue_title", "statuses", "pr_states", "run_id", "member_id")
+	assertWorkflowKeys(t, condition, "type", "issue_id", "issue_identifier", "issue_title", "statuses", "pr_states", "run_id", "member_id",
+		"agent_id", "outcomes", "assignee_type", "assignee_id", "label_id", "interval_minutes", "daily_time", "time_zone")
 	issueField(t, condition, "issue_id", string(issue["id"]))
 	issueField(t, condition, "issue_identifier", string(issue["identifier"]))
 	issueField(t, condition, "issue_title", `"Watched issue"`)
@@ -59,6 +62,26 @@ func TestConditionWakeupHTTPContract(t *testing.T) {
 	detail := checkPending("0")
 	message := attachmentRows(t, detail["messages"])[0]
 	issueField(t, message, "wakeup_id", jsonString(id))
+	issueRule := collaborationFields(t, f.projectFixture, "POST", "/api/issues/"+fieldID(t, issue["id"])+"/wakeups",
+		fmt.Sprintf(`{"agent_id":%q,"prompt":"Check next hour","delay_minutes":60}`, agent), 201)
+	checkBoard := func(pending bool) {
+		t.Helper()
+		list := collaborationFields(t, f.projectFixture, "GET", "/api/issues", "", 200)
+		for _, item := range attachmentRows(t, list["issues"]) {
+			if string(item["id"]) == string(issue["id"]) {
+				if pending {
+					issueField(t, item, "has_pending_wakeup", "true")
+				} else if _, exists := item["has_pending_wakeup"]; exists {
+					t.Fatalf("issue still has a pending rule: %s", item["has_pending_wakeup"])
+				}
+				return
+			}
+		}
+		t.Fatal("watched issue missing from list")
+	}
+	checkBoard(true)
+	collaborationFields(t, f.projectFixture, "DELETE", "/api/wakeups/"+fieldID(t, issueRule["id"]), "", 200)
+	checkBoard(false)
 }
 
 func TestIssueRunWakeupCreationScope(t *testing.T) {
@@ -68,6 +91,14 @@ func TestIssueRunWakeupCreationScope(t *testing.T) {
 	wakeup := projectFields(t, resp, body, http.StatusCreated)
 	issueField(t, wakeup, "created_run_id", jsonString(f.bundle.Run.ID.String()))
 	issueField(t, wakeup, "created_by_id", jsonString(f.bundle.Run.AgentID.String()))
+	id := fieldID(t, wakeup["id"])
+	memberRule := collaborationFields(t, f.projectFixture, "POST", f.issuePath+"/wakeups", `{"prompt":"Member instruction","delay_minutes":60}`, 201)
+	memberID := fieldID(t, memberRule["id"])
+	resp, body = f.runRequest(t, http.MethodPatch, "/api/wakeups/"+memberID, `{"prompt":"Unauthorized edit"}`)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, http.MethodPatch, "/api/wakeups/"+id, `{"prompt":"Updated agent instruction"}`)
+	edited := projectFields(t, resp, body, http.StatusOK)
+	issueField(t, edited, "prompt", `"Updated agent instruction"`)
 	issueField(t, nestedFields(t, wakeup["condition"]), "issue_id", jsonString(f.bundle.Run.IssueID.String()))
 
 	other, _ := f.create(t, `{"title":"Different issue"}`)

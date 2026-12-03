@@ -904,7 +904,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <DateField name="due" issue={issue} save={save} />
     <IssueDuplicateSection issue={issue} />
     <IssuePeerAsksSection issueId={issue.id} agents={agents} />
-    <IssueWakeupsSection issueId={issue.id} agents={agents} hasAgentAssignee={issue.assignee?.type === "agent"} />
+    <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />
     {assignment.dialog}

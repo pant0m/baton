@@ -71,15 +71,14 @@ Carry relevant chat files when creating the issue. Add one `--attachment <id>` f
 
 ### Follow up on delegated work in the same conversation
 
-When the user wants the result of delegated work, schedule a condition wakeup before promising to report back. Choose the status keys that match the requested result or wait for all sub-issues of a parent to finish.
+When the user wants the result of delegated work, wait for the agent's run on the issue to finish. Set the wakeup before promising to report back. It observes a completion after scheduling without needing the run UUID. Use `--wait-agent <uuid>` when several agents work on the issue, or `--wait-outcome completed|failed|cancelled` to filter the result.
 
 ```sh
-"$BATON_CLI" wakeup schedule --wait-for issue-status --wait-issue BAT-12 \
-  --wait-status in_review --wait-status blocked --wait-status done \
+"$BATON_CLI" wakeup schedule --wait-for run-finished --wait-issue BAT-12 \
   --prompt "Verify BAT-12 and report the result or blocker the user asked about."
 ```
 
-For a parent issue, use `--wait-for children-done --wait-issue BAT-12`. With MCP, pass the same watch in the `condition` object of `baton_wakeup_schedule`. The current chat is the default destination for a chat run. Record the requested outcome in your instruction and confirm scheduling succeeded before promising a follow-up. The deadline defaults to 24 hours. If it arrives first, the wakeup still asks you to report the current state. Recheck the state yourself and open by reminding the user what they asked for.
+Use `children-done` to wait for a parent issue's sub-issues, or wait for an issue status, assignee, label, member reply, or linked PR state when the user names that signal. For periodic checks, use `--wait-for periodic` with `--interval-minutes` or `--daily-time` and an explicit `--fire-at` end time. With MCP, pass the condition to `baton_wakeup_schedule`. Event wakeups default to a 24-hour deadline. Use `--deadline-action end` for quiet expiry, and `--mode repeat --max-fires <n>` for bounded repetition. The current chat is the default destination for a chat run. Verify scheduling succeeded, and recheck the current state when woken. If you already handled the work, cancel the rule with `baton wakeup cancel <id>` or `baton_wakeup_cancel` so it does not send a second report.
 
 ## 5. Self-Verify with a Read-Only Smoke Issue
 Validate the newly created project and squad using a lightweight, read-only smoke issue:

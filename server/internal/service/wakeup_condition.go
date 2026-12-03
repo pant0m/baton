@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,12 +15,20 @@ import (
 )
 
 type WakeupConditionInput struct {
-	Type     string   `json:"type"`
-	Issue    string   `json:"issue,omitempty"`
-	Statuses []string `json:"statuses,omitempty"`
-	PRStates []string `json:"pr_states,omitempty"`
-	RunID    *string  `json:"run_id,omitempty"`
-	MemberID *string  `json:"member_id,omitempty"`
+	Type            string   `json:"type"`
+	Issue           string   `json:"issue,omitempty"`
+	Statuses        []string `json:"statuses,omitempty"`
+	PRStates        []string `json:"pr_states,omitempty"`
+	RunID           *string  `json:"run_id,omitempty"`
+	AgentID         *string  `json:"agent_id,omitempty"`
+	Outcomes        []string `json:"outcomes,omitempty"`
+	AssigneeType    string   `json:"assignee_type,omitempty"`
+	AssigneeID      *string  `json:"assignee_id,omitempty"`
+	LabelID         *string  `json:"label_id,omitempty"`
+	IntervalMinutes int      `json:"interval_minutes,omitempty"`
+	DailyTime       string   `json:"daily_time,omitempty"`
+	TimeZone        string   `json:"time_zone,omitempty"`
+	MemberID        *string  `json:"member_id,omitempty"`
 }
 
 type WakeupCondition struct {
@@ -33,6 +40,29 @@ type WakeupCondition struct {
 	PRStates        []string   `json:"pr_states"`
 	RunID           *uuid.UUID `json:"run_id"`
 	MemberID        *uuid.UUID `json:"member_id"`
+	AgentID         *uuid.UUID `json:"agent_id"`
+	Outcomes        []string   `json:"outcomes"`
+	AssigneeType    string     `json:"assignee_type"`
+	AssigneeID      *uuid.UUID `json:"assignee_id"`
+	LabelID         *uuid.UUID `json:"label_id"`
+	IntervalMinutes int32      `json:"interval_minutes"`
+	DailyTime       string     `json:"daily_time"`
+	TimeZone        string     `json:"time_zone"`
+}
+
+func wakeupCondition(row db.Wakeup) *WakeupCondition {
+	if row.Kind != "condition" {
+		return nil
+	}
+	return &WakeupCondition{
+		Type: row.ConditionType, IssueID: pgconv.PtrUUID(row.WatchedIssueID),
+		IssueIdentifier: row.WatchedIssueIdentifier, IssueTitle: row.WatchedIssueTitle,
+		Statuses: append([]string{}, row.WatchedStatuses...), PRStates: append([]string{}, row.WatchedPrStates...),
+		RunID: pgconv.PtrUUID(row.WatchedRunID), MemberID: pgconv.PtrUUID(row.WatchedMemberID),
+		AgentID: pgconv.PtrUUID(row.WatchedAgentID), Outcomes: append([]string{}, row.WatchedOutcomes...),
+		AssigneeType: row.WatchedAssigneeType, AssigneeID: pgconv.PtrUUID(row.WatchedAssigneeID), LabelID: pgconv.PtrUUID(row.WatchedLabelID),
+		IntervalMinutes: row.IntervalMinutes, DailyTime: row.DailyTime, TimeZone: row.TimeZone,
+	}
 }
 
 func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams, in *WakeupConditionInput, defaultIssue uuid.UUID) error {
@@ -47,6 +77,12 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 		return nil
 	}
 	p.Kind, p.ConditionType = "condition", in.Type
+	if err := validateWakeupConditionFields(in); err != nil {
+		return err
+	}
+	if in.Type == "periodic" {
+		return nil
+	}
 	workspace, err := issueWorkspace(ctx, q, p.WorkspaceID)
 	if err != nil {
 		return err
@@ -59,12 +95,9 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 		ctx = WithViewer(ctx, member.UserID, member.Role)
 	}
 
-	if in.Type == "run_finished" {
-		if in.RunID == nil {
-			return ErrValidation{Field: "condition.run_id", Message: "a run UUID is required"}
-		}
-		if in.Issue != "" || len(in.Statuses)+len(in.PRStates) != 0 || in.MemberID != nil {
-			return ErrValidation{Field: "condition", Message: "run_finished accepts only run_id"}
+	if in.Type == "run_finished" && in.RunID != nil {
+		if p.Mode == "repeat" {
+			return ErrValidation{Field: "mode", Message: "a specific run can finish only once"}
 		}
 		id, err := uuid.Parse(strings.TrimSpace(*in.RunID))
 		if err != nil || id == uuid.Nil {
@@ -81,15 +114,6 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 		return nil
 	}
 
-	switch in.Type {
-	case "issue_status", "children_done", "pull_request", "member_comment":
-	default:
-		return ErrValidation{Field: "condition.type", Message: "unknown wakeup condition"}
-	}
-	if in.RunID != nil || in.MemberID != nil && in.Type != "member_comment" ||
-		len(in.Statuses) > 0 && in.Type != "issue_status" || len(in.PRStates) > 0 && in.Type != "pull_request" {
-		return ErrValidation{Field: "condition", Message: "fields must match the selected condition type"}
-	}
 	ref := strings.TrimSpace(in.Issue)
 	if ref == "" && defaultIssue != uuid.Nil {
 		ref = defaultIssue.String()
@@ -125,11 +149,47 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 			return ErrValidation{Field: "condition.pr_states", Message: "provide at least one pull request state"}
 		}
 		for _, state := range in.PRStates {
-			if state != "merged" && state != "closed" {
-				return ErrValidation{Field: "condition.pr_states", Message: "pull request states must be merged or closed"}
+			if state != "merged" && state != "closed" && state != "checks_finished" {
+				return ErrValidation{Field: "condition.pr_states", Message: "pull request states must be merged, closed or checks_finished"}
 			}
 		}
 		p.WatchedPrStates = in.PRStates
+	case "issue_assignee":
+		id, err := prepareWatchedAssignee(ctx, q, p.WorkspaceID, in)
+		if err != nil {
+			return err
+		}
+		p.WatchedAssigneeType = in.AssigneeType
+		p.WatchedAssigneeID = pgconv.UUID(id)
+	case "issue_label":
+		id, err := wakeupReferenceID(in.LabelID, "condition.label_id")
+		if err != nil {
+			return err
+		}
+		if _, err := q.GetLabel(ctx, db.GetLabelParams{WorkspaceID: p.WorkspaceID, ID: id}); err != nil {
+			return wakeupReferenceError(err, "condition.label_id")
+		}
+		p.WatchedLabelID = pgconv.UUID(id)
+	case "run_finished":
+		p.WatchedOutcomes = []string{"completed", "failed", "cancelled"}
+		if len(in.Outcomes) > 0 {
+			for _, outcome := range in.Outcomes {
+				if !terminalRun(outcome) {
+					return ErrValidation{Field: "condition.outcomes", Message: "run outcomes must be completed, failed or cancelled"}
+				}
+			}
+			p.WatchedOutcomes = in.Outcomes
+		}
+		if in.AgentID != nil {
+			id, err := wakeupReferenceID(in.AgentID, "condition.agent_id")
+			if err != nil {
+				return err
+			}
+			if _, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: p.WorkspaceID, ID: id}); err != nil {
+				return wakeupReferenceError(err, "condition.agent_id")
+			}
+			p.WatchedAgentID = pgconv.UUID(id)
+		}
 	case "member_comment":
 		if in.MemberID != nil {
 			id, err := uuid.Parse(strings.TrimSpace(*in.MemberID))
@@ -147,6 +207,64 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 		}
 	}
 	return nil
+}
+
+func validateWakeupConditionFields(in *WakeupConditionInput) error {
+	switch in.Type {
+	case "issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic":
+	default:
+		return ErrValidation{Field: "condition.type", Message: "unknown wakeup condition"}
+	}
+	if len(in.Statuses) != 0 && in.Type != "issue_status" ||
+		len(in.PRStates) != 0 && in.Type != "pull_request" ||
+		in.MemberID != nil && in.Type != "member_comment" ||
+		(in.AssigneeID != nil || in.AssigneeType != "") && in.Type != "issue_assignee" ||
+		in.LabelID != nil && in.Type != "issue_label" ||
+		(in.RunID != nil || in.AgentID != nil || len(in.Outcomes) != 0) && in.Type != "run_finished" ||
+		in.RunID != nil && (in.Issue != "" || in.AgentID != nil || len(in.Outcomes) != 0) ||
+		in.Type == "periodic" && in.Issue != "" ||
+		(in.IntervalMinutes != 0 || in.DailyTime != "" || in.TimeZone != "") && in.Type != "periodic" {
+		return ErrValidation{Field: "condition", Message: "fields must match the selected condition type"}
+	}
+	return nil
+}
+
+func wakeupReferenceID(value *string, field string) (uuid.UUID, error) {
+	if value != nil {
+		id, err := uuid.Parse(strings.TrimSpace(*value))
+		if err == nil && id != uuid.Nil {
+			return id, nil
+		}
+	}
+	return uuid.Nil, ErrValidation{Field: field, Message: "provide a valid UUID"}
+}
+
+func wakeupReferenceError(err error, field string) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrValidation{Field: field, Message: "the watched value must belong to this workspace"}
+	}
+	return fmt.Errorf("read %s: %w", field, err)
+}
+
+func prepareWatchedAssignee(ctx context.Context, q *db.Queries, wsID uuid.UUID, in *WakeupConditionInput) (uuid.UUID, error) {
+	id, err := wakeupReferenceID(in.AssigneeID, "condition.assignee_id")
+	if err != nil {
+		return uuid.Nil, err
+	}
+	switch in.AssigneeType {
+	case ActorMember:
+		_, err = q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: id})
+	case ActorAgent:
+		_, err = q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
+	case ActorSquad:
+		_, err = q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: id})
+	default:
+		return uuid.Nil, ErrValidation{Field: "condition.assignee_type", Message: "assignee type must be member, agent or squad"}
+	}
+	if err != nil {
+		return uuid.Nil, wakeupReferenceError(err, "condition.assignee_id")
+	}
+	return id, nil
 }
 
 func readableWakeupRun(ctx context.Context, q *db.Queries, wsID, id, userID uuid.UUID) (db.Run, error) {
@@ -219,90 +337,6 @@ func wakeupCreatorContext(ctx context.Context, q *db.Queries, w db.Wakeup) (cont
 		ctx = WithMemberActor(ctx, userID)
 	}
 	return ctx, nil
-}
-
-func observeWakeupCondition(ctx context.Context, q *db.Queries, w db.Wakeup) (bool, string, string, error) {
-	wsID := w.WorkspaceID
-	if w.ConditionType == "run_finished" {
-		run, err := readableWakeupRun(ctx, q, wsID, w.WatchedRunID.Bytes, w.CreatorUserID.Bytes)
-		if isInaccessibleWakeupReference(err) {
-			return false, "", "", wakeupUnavailable("watched run was deleted or is no longer accessible to the creator")
-		}
-		return terminalRun(run.Status), fmt.Sprintf("Run %s is %s.", run.ID, run.Status),
-			fmt.Sprintf("Run %s reaches a terminal state.", run.ID), err
-	}
-	issue, err := visibleIssue(ctx, q, wsID, w.WatchedIssueID.Bytes)
-	if errors.Is(err, ErrIssueNotFound) {
-		return false, "", "", wakeupUnavailable("watched issue was deleted or is no longer accessible to the creator")
-	}
-	if err != nil {
-		return false, "", "", err
-	}
-	ref := w.WatchedIssueIdentifier
-	switch w.ConditionType {
-	case "issue_status":
-		return slices.Contains(w.WatchedStatuses, issue.StatusKey), fmt.Sprintf("%s is in %s.", ref, issue.StatusKey),
-			fmt.Sprintf("%s reaches one of: %s.", ref, strings.Join(w.WatchedStatuses, ", ")), nil
-	case "children_done":
-		counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: wsID, ParentID: pgconv.UUID(issue.ID)})
-		return counts.Total > 0 && counts.Total == counts.Done,
-			fmt.Sprintf("%s has %d of %d sub-issues done or closed.", ref, counts.Done, counts.Total),
-			fmt.Sprintf("All sub-issues of %s are done or closed.", ref), err
-	case "pull_request":
-		prs, err := q.ListIssuePullRequests(ctx, db.ListIssuePullRequestsParams{WorkspaceID: wsID, IssueID: issue.ID})
-		awaited := fmt.Sprintf("A pull request linked to %s reaches one of: %s.", ref, strings.Join(w.WatchedPrStates, ", "))
-		for _, pr := range prs {
-			if slices.Contains(w.WatchedPrStates, pr.State) {
-				return true, fmt.Sprintf("A pull request linked to %s is %s.", ref, pr.State), awaited, nil
-			}
-		}
-		return false, fmt.Sprintf("None of the %d pull requests linked to %s reached a watched state.", len(prs), ref), awaited, err
-	case "member_comment":
-		_, err := q.WatchWakeupMemberComment(ctx, db.WatchWakeupMemberCommentParams{
-			WorkspaceID: wsID, IssueID: issue.ID, MemberID: w.WatchedMemberID, After: w.CreatedAt,
-		})
-		who := "a workspace member"
-		if w.WatchedMemberID.Valid {
-			who = fmt.Sprintf("workspace member %s", uuid.UUID(w.WatchedMemberID.Bytes))
-		}
-		awaited := fmt.Sprintf("A comment from %s on %s.", who, ref)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, fmt.Sprintf("No matching member comment was posted on %s.", ref), awaited, nil
-		}
-		return err == nil, fmt.Sprintf("A matching member commented on %s.", ref), awaited, err
-	default:
-		return false, "", "", wakeupUnavailable("unknown stored wakeup condition")
-	}
-}
-
-func wakeupDispatchBody(ctx context.Context, q *db.Queries, w db.Wakeup, now time.Time) (body, reason, observed string, err error) {
-	if w.Kind == "time" {
-		if w.FireAt.After(now) {
-			return "", "", "", nil
-		}
-		return "[Scheduled Wakeup] " + w.Prompt, "time", "Scheduled time reached.", nil
-	}
-	creatorCtx, err := wakeupCreatorContext(ctx, q, w)
-	if err != nil {
-		return "", "", "", err
-	}
-	met, observed, awaited, err := observeWakeupCondition(creatorCtx, q, w)
-	if err != nil {
-		return "", "", "", fmt.Errorf("evaluate wakeup condition: %w", err)
-	}
-	switch {
-	case met:
-		reason = "condition_met"
-	case !w.FireAt.After(now):
-		reason = "deadline"
-	default:
-		return "", "", "", nil
-	}
-	if err := checkWakeupDestinationAccess(creatorCtx, q, w); err != nil {
-		return "", "", "", err
-	}
-	body = fmt.Sprintf("[Follow-up Wakeup]\nAwaited: %s\nFired because: %s\nObserved: %s\n\nRe-verify the current state before reporting. Start by reminding the user what they asked for.\n\nYour earlier instruction:\n%s", awaited, reason, observed, w.Prompt)
-	return body, reason, observed, nil
 }
 
 func checkWakeupDestinationAccess(ctx context.Context, q *db.Queries, w db.Wakeup) error {

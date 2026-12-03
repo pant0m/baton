@@ -31,6 +31,8 @@ type IssueActivityContext struct {
 	Handoff            *Actor
 	StatusReason       IssueActivityReason
 	AttachmentsChanged bool
+	SourceRunID        uuid.UUID
+	AddedLabelIDs      []uuid.UUID
 }
 
 type IssueActivityChange struct {
@@ -91,6 +93,11 @@ func ChangedIssueActivities(before *db.Issue, after db.Issue, change IssueActivi
 			issueActivityAssignee(*before), issueActivityAssignee(after),
 		}})
 	}
+	if len(change.AddedLabelIDs) > 0 {
+		out = append(out, IssueActivityChange{"labels_added", struct {
+			IDs []uuid.UUID `json:"ids"`
+		}{change.AddedLabelIDs}})
+	}
 	out = appendActivityDifference(out, "priority_changed", before.Priority, after.Priority)
 	out = appendActivityDifference(out, "title_changed", before.Title, after.Title)
 	if before.Description != after.Description || change.AttachmentsChanged {
@@ -128,9 +135,12 @@ func recordIssueActivitySet(ctx context.Context, q *db.Queries, actor Actor, ids
 	if err != nil {
 		return fmt.Errorf("encode issue activity changes: %w", err)
 	}
+	if principal, ok := RunPrincipalFrom(ctx); ok && change.SourceRunID == uuid.Nil {
+		change.SourceRunID = principal.RunID
+	}
 	if err := q.InsertIssueActivities(ctx, db.InsertIssueActivitiesParams{
 		WorkspaceID: after.WorkspaceID, IssueIds: ids, ActorType: actor.Type, ActorID: actor.ID,
-		Changes: payload, CreatedAt: after.UpdatedAt,
+		Changes: payload, CreatedAt: after.UpdatedAt, SourceRunID: pgconv.NonNilUUID(change.SourceRunID),
 	}); err != nil {
 		return fmt.Errorf("insert issue activities: %w", err)
 	}

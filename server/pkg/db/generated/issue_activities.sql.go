@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deleteIssueActivities = `-- name: DeleteIssueActivities :exec
@@ -27,11 +28,12 @@ func (q *Queries) DeleteIssueActivities(ctx context.Context, arg DeleteIssueActi
 }
 
 const insertIssueActivities = `-- name: InsertIssueActivities :exec
-INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at)
-SELECT i.workspace_id, i.id, $1, $2, change.entry->>'action', change.entry->'details', $3
+INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at, source_wakeup_id)
+SELECT i.workspace_id, i.id, $1, $2, change.entry->>'action', change.entry->'details', $3,
+    (SELECT r.wakeup_id FROM runs r WHERE r.workspace_id = i.workspace_id AND r.id = $4::uuid)
 FROM issues i
-CROSS JOIN jsonb_array_elements($4::jsonb) WITH ORDINALITY AS change(entry, ordinal)
-WHERE i.workspace_id = $5 AND i.id = ANY($6::uuid[])
+CROSS JOIN jsonb_array_elements($5::jsonb) WITH ORDINALITY AS change(entry, ordinal)
+WHERE i.workspace_id = $6 AND i.id = ANY($7::uuid[])
 ORDER BY i.id, change.ordinal
 `
 
@@ -39,6 +41,7 @@ type InsertIssueActivitiesParams struct {
 	ActorType   string      `json:"actor_type"`
 	ActorID     uuid.UUID   `json:"actor_id"`
 	CreatedAt   time.Time   `json:"created_at"`
+	SourceRunID pgtype.UUID `json:"source_run_id"`
 	Changes     []byte      `json:"changes"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	IssueIds    []uuid.UUID `json:"issue_ids"`
@@ -49,6 +52,7 @@ func (q *Queries) InsertIssueActivities(ctx context.Context, arg InsertIssueActi
 		arg.ActorType,
 		arg.ActorID,
 		arg.CreatedAt,
+		arg.SourceRunID,
 		arg.Changes,
 		arg.WorkspaceID,
 		arg.IssueIds,
@@ -57,7 +61,7 @@ func (q *Queries) InsertIssueActivities(ctx context.Context, arg InsertIssueActi
 }
 
 const listIssueActivities = `-- name: ListIssueActivities :many
-SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at, public_id FROM issue_activities
+SELECT id, workspace_id, issue_id, actor_type, actor_id, action, details, created_at, public_id, source_wakeup_id FROM issue_activities
 WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
@@ -88,6 +92,7 @@ func (q *Queries) ListIssueActivities(ctx context.Context, arg ListIssueActiviti
 			&i.Details,
 			&i.CreatedAt,
 			&i.PublicID,
+			&i.SourceWakeupID,
 		); err != nil {
 			return nil, err
 		}

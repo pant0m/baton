@@ -826,7 +826,7 @@ func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent 
 	}
 	run, err := enqueueRun(ctx, q, db.EnqueueRunParams{
 		WorkspaceID: chat.WorkspaceID, ChatID: pgconv.UUID(chat.ID), ChatTurnSeq: pgconv.Int8(msg.TurnSeq),
-		AgentID: agent.ID, RuntimeID: agent.RuntimeID, TriggerKind: kind, TriggerContext: payload,
+		AgentID: agent.ID, RuntimeID: agent.RuntimeID, TriggerKind: kind, TriggerContext: payload, WakeupID: msg.WakeupID,
 		TriggeredByType: triggeredBy.Type, TriggeredByID: triggeredBy.ID, RunMode: "rpc", Attempt: 1, CreatedAt: now,
 	})
 	if err != nil {

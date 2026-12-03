@@ -139,7 +139,8 @@ func TestWakeupMCPTools(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/wakeups":
 			var body map[string]json.RawMessage
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["condition"]) != `{"type":"pull_request","issue":"BAT-12","pr_states":["merged"]}` ||
-				body["delay_minutes"] != nil || body["fire_at"] != nil {
+				body["delay_minutes"] != nil || body["fire_at"] != nil || string(body["mode"]) != `"repeat"` ||
+				string(body["max_fires"]) != "8" || string(body["deadline_action"]) != `"end"` {
 				t.Errorf("unexpected MCP schedule request: %s, %v", body["condition"], err)
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -185,6 +186,7 @@ func TestWakeupMCPTools(t *testing.T) {
 			"arguments": map[string]any{
 				"prompt":    "Re-check PR",
 				"condition": map[string]any{"type": "pull_request", "issue": "BAT-12", "pr_states": []string{"merged"}},
+				"mode":      "repeat", "max_fires": 8, "deadline_action": "end",
 			},
 		},
 	})
@@ -274,6 +276,21 @@ func TestWakeupCLICondition(t *testing.T) {
 	if err := json.Unmarshal(got.Body["condition"], &condition); err != nil ||
 		condition.Type != "issue_status" || condition.Issue != "BAT-12" || strings.Join(condition.Statuses, ",") != "in_review,done" {
 		t.Fatalf("condition payload = %s, %v", got.Body["condition"], err)
+	}
+
+	out.Reset()
+	cmd = NewRootCmd(Deps{Out: &out, Err: &out})
+	agent := uuid.NewString()
+	cmd.SetArgs([]string{"wakeup", "schedule", "--wait-for", "run-finished", "--wait-issue", "BAT-12",
+		"--wait-agent", agent, "--wait-outcome", "failed", "--mode", "repeat", "--max-fires", "2", "--deadline-action", "end",
+		"--prompt", "Report agent results"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	got = <-requests
+	if string(got.Body["condition"]) != `{"type":"run_finished","issue":"BAT-12","agent_id":"`+agent+`","outcomes":["failed"]}` ||
+		string(got.Body["mode"]) != `"repeat"` || string(got.Body["max_fires"]) != "2" || string(got.Body["deadline_action"]) != `"end"` {
+		t.Fatalf("run rule payload = %+v", got.Body)
 	}
 
 	out.Reset()

@@ -27,6 +27,7 @@ const issueFields = z.object({
   sub_issue_done_count: z.number().int(),
   waiting_count: z.number().int().nonnegative().default(0),
   has_cancelled_blocker: z.boolean().default(false),
+  has_pending_wakeup: z.boolean().optional(),
   labels: z.array(LabelSummarySchema).default([]),
   issue_type_key: z.string().nullish(),
   custom_fields: z.record(z.string(), z.string()).nullish(),
@@ -40,7 +41,7 @@ const issueFields = z.object({
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
-  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker,
+  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup,
   issue_type_key, custom_fields, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids,
   ...issue
@@ -57,6 +58,7 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     subscriberIds: subscriber_ids ?? [],
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
+    ...(has_pending_wakeup === undefined ? {} : { hasPendingWakeup: has_pending_wakeup }),
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
   };
 }

@@ -16,6 +16,7 @@ import { isActiveRun, isHttpUrl, isRetryableRun, RunDuration, runFailureKind, ru
 import { RunLogModal } from "../runs/run-log-modal";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
+import { wakeupDescription } from "../shared/wakeup-description";
 import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
 import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
@@ -39,6 +40,15 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
       count: activity.details.identifiers.length, sources: activity.details.identifiers.map(id => activity.details.undetermined?.includes(id) ? t("issueActivityUndeterminedSource", { id }) : id).join(", "),
     });
     case "created": return t("issueActivityCreated", { actor });
+    case "wakeup_added": case "wakeup_removed":
+      return t(activity.action === "wakeup_added" ? "issueWakeupActivityAdded" : "issueWakeupActivityRemoved", {
+        actor, agent: agentName(activity.details.agent_id, agents),
+        condition: wakeupDescription(activity.details, {
+          localIssueId: activity.issueId, statusName: status,
+          actorName: (type, id) => actorLabel({ type, id }, membersReady ? members : undefined, membersTruncated, agents, squads),
+        }),
+      });
+    case "labels_added": return t("issueActivityLabelsAdded", { actor });
     case "issue_summoned": {
       const { target_type, target_id, chat_id: chatId } = activity.details;
       const target = actorLabel({ type: target_type, id: target_id }, membersReady ? members : undefined, membersTruncated, agents, squads);

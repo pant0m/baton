@@ -678,6 +678,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 						TriggeredByID:          row.TriggeredByID,
 						Attempt:                row.Attempt + 1,
 						RetryOfRunID:           pgconv.UUID(row.ID),
+						WakeupID:               row.WakeupID,
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
 						RouteReason:            reason,
@@ -758,7 +759,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if err != nil {
 				return fmt.Errorf("move issue after run failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, SourceRunID: row.ID}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)
@@ -1033,6 +1034,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 						TriggeredByID:          row.TriggeredByID,
 						Attempt:                row.Attempt + 1,
 						RetryOfRunID:           pgconv.UUID(row.ID),
+						WakeupID:               row.WakeupID,
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
 						RouteReason:            reason,
@@ -1107,7 +1109,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if err != nil {
 				return fmt.Errorf("move issue after stranded failover failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, SourceRunID: row.ID}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)
@@ -1406,7 +1408,7 @@ func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Ag
 		WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, ChatID: row.ChatID, ChatTurnSeq: row.ChatTurnSeq,
 		SquadID: row.SquadID, IsGuest: row.IsGuest, WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: actor.Type, TriggeredByID: actor.ID,
-		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc",
+		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc", WakeupID: row.WakeupID,
 	})
 }
 
@@ -1580,6 +1582,7 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 		TriggeredByType: ActorAgent,
 		TriggeredByID:   row.AgentID,
 		ContinuationHop: nextHop,
+		WakeupID:        row.WakeupID,
 		CreatedAt:       now,
 	})
 	if err != nil {

@@ -451,15 +451,16 @@ type Issue struct {
 }
 
 type IssueActivity struct {
-	ID          int64     `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-	ActorType   string    `json:"actor_type"`
-	ActorID     uuid.UUID `json:"actor_id"`
-	Action      string    `json:"action"`
-	Details     []byte    `json:"details"`
-	CreatedAt   time.Time `json:"created_at"`
-	PublicID    uuid.UUID `json:"public_id"`
+	ID             int64       `json:"id"`
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	IssueID        uuid.UUID   `json:"issue_id"`
+	ActorType      string      `json:"actor_type"`
+	ActorID        uuid.UUID   `json:"actor_id"`
+	Action         string      `json:"action"`
+	Details        []byte      `json:"details"`
+	CreatedAt      time.Time   `json:"created_at"`
+	PublicID       uuid.UUID   `json:"public_id"`
+	SourceWakeupID pgtype.UUID `json:"source_wakeup_id"`
 }
 
 type IssueDeliverable struct {
@@ -931,6 +932,7 @@ type Run struct {
 	ContinuationSummary      string             `json:"continuation_summary"`
 	ContinuationFreshSession bool               `json:"continuation_fresh_session"`
 	ContinuationHop          int16              `json:"continuation_hop"`
+	WakeupID                 pgtype.UUID        `json:"wakeup_id"`
 }
 
 type RunDiff struct {
@@ -1192,33 +1194,49 @@ type VisibleInboxItem struct {
 }
 
 type Wakeup struct {
-	ID                     uuid.UUID   `json:"id"`
-	WorkspaceID            uuid.UUID   `json:"workspace_id"`
-	IssueID                pgtype.UUID `json:"issue_id"`
-	ChatID                 pgtype.UUID `json:"chat_id"`
-	AgentID                uuid.UUID   `json:"agent_id"`
-	CreatedByType          string      `json:"created_by_type"`
-	CreatedByID            uuid.UUID   `json:"created_by_id"`
-	Prompt                 string      `json:"prompt"`
-	FireAt                 time.Time   `json:"fire_at"`
-	Status                 string      `json:"status"`
-	FiredRunID             pgtype.UUID `json:"fired_run_id"`
-	FailureReason          string      `json:"failure_reason"`
-	CreatedAt              time.Time   `json:"created_at"`
-	UpdatedAt              time.Time   `json:"updated_at"`
-	Kind                   string      `json:"kind"`
-	ConditionType          string      `json:"condition_type"`
-	WatchedIssueID         pgtype.UUID `json:"watched_issue_id"`
-	WatchedIssueIdentifier string      `json:"watched_issue_identifier"`
-	WatchedIssueTitle      string      `json:"watched_issue_title"`
-	WatchedStatuses        []string    `json:"watched_statuses"`
-	WatchedPrStates        []string    `json:"watched_pr_states"`
-	WatchedRunID           pgtype.UUID `json:"watched_run_id"`
-	WatchedMemberID        pgtype.UUID `json:"watched_member_id"`
-	CreatedRunID           pgtype.UUID `json:"created_run_id"`
-	CreatorUserID          pgtype.UUID `json:"creator_user_id"`
-	FiredReason            string      `json:"fired_reason"`
-	Observed               string      `json:"observed"`
+	ID                     uuid.UUID          `json:"id"`
+	WorkspaceID            uuid.UUID          `json:"workspace_id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	ChatID                 pgtype.UUID        `json:"chat_id"`
+	AgentID                uuid.UUID          `json:"agent_id"`
+	CreatedByType          string             `json:"created_by_type"`
+	CreatedByID            uuid.UUID          `json:"created_by_id"`
+	Prompt                 string             `json:"prompt"`
+	FireAt                 time.Time          `json:"fire_at"`
+	Status                 string             `json:"status"`
+	FiredRunID             pgtype.UUID        `json:"fired_run_id"`
+	FailureReason          string             `json:"failure_reason"`
+	CreatedAt              time.Time          `json:"created_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
+	Kind                   string             `json:"kind"`
+	ConditionType          string             `json:"condition_type"`
+	WatchedIssueID         pgtype.UUID        `json:"watched_issue_id"`
+	WatchedIssueIdentifier string             `json:"watched_issue_identifier"`
+	WatchedIssueTitle      string             `json:"watched_issue_title"`
+	WatchedStatuses        []string           `json:"watched_statuses"`
+	WatchedPrStates        []string           `json:"watched_pr_states"`
+	WatchedRunID           pgtype.UUID        `json:"watched_run_id"`
+	WatchedMemberID        pgtype.UUID        `json:"watched_member_id"`
+	CreatedRunID           pgtype.UUID        `json:"created_run_id"`
+	CreatorUserID          pgtype.UUID        `json:"creator_user_id"`
+	FiredReason            string             `json:"fired_reason"`
+	Observed               string             `json:"observed"`
+	Mode                   string             `json:"mode"`
+	MaxFires               int32              `json:"max_fires"`
+	FireCount              int32              `json:"fire_count"`
+	DeadlineAction         string             `json:"deadline_action"`
+	NextFireAt             pgtype.Timestamptz `json:"next_fire_at"`
+	IntervalMinutes        int32              `json:"interval_minutes"`
+	DailyTime              string             `json:"daily_time"`
+	TimeZone               string             `json:"time_zone"`
+	WatchedAssigneeType    string             `json:"watched_assignee_type"`
+	WatchedAssigneeID      pgtype.UUID        `json:"watched_assignee_id"`
+	WatchedLabelID         pgtype.UUID        `json:"watched_label_id"`
+	WatchedAgentID         pgtype.UUID        `json:"watched_agent_id"`
+	WatchedOutcomes        []string           `json:"watched_outcomes"`
+	EventAt                pgtype.Timestamptz `json:"event_at"`
+	EventID                pgtype.UUID        `json:"event_id"`
+	MatchedKeys            []string           `json:"matched_keys"`
 }
 
 type Workflow struct {

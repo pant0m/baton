@@ -43,6 +43,7 @@ type Issue struct {
 	SubIssueDoneCount   int64
 	WaitingCount        int64
 	HasCancelledBlocker bool
+	HasPendingWakeup    bool
 	Attachments         []db.Attachment
 	// Labels is never nil once an issue has been read for a response.
 	Labels                []LabelSummary
@@ -641,32 +642,37 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			}
 		}
 		labelsChanged = false
-		if in.SetLabels {
-			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
+		var addedLabelIDs []uuid.UUID
+		if in.SetLabels || len(in.AddLabelIDs) > 0 {
+			ids := in.AddLabelIDs
+			if in.SetLabels {
+				ids = in.LabelIDs
+			}
+			if err := lockIssueLabels(ctx, q, wsID, ids); err != nil {
 				return err
 			}
-			labelsChanged, err = replaceIssueLabels(ctx, q, wsID, row.ID, in.LabelIDs, updatedAt)
+			prev, err := q.ListIssueLabelIDs(ctx, db.ListIssueLabelIDsParams{WorkspaceID: wsID, IssueID: row.ID})
 			if err != nil {
-				return err
+				return fmt.Errorf("list issue labels before update: %w", err)
 			}
-		} else if len(in.AddLabelIDs) > 0 {
-			if err := lockIssueLabels(ctx, q, wsID, in.AddLabelIDs); err != nil {
-				return err
+			for _, id := range ids {
+				if !slices.Contains(prev, id) {
+					addedLabelIDs = append(addedLabelIDs, id)
+				}
 			}
-			prevLabels, err := q.ListIssueLabelIDs(ctx, db.ListIssueLabelIDsParams{WorkspaceID: wsID, IssueID: row.ID})
-			if err != nil {
-				return fmt.Errorf("list issue labels before batch add: %w", err)
+			if in.SetLabels {
+				labelsChanged, err = replaceIssueLabels(ctx, q, wsID, row.ID, ids, updatedAt)
+				if err != nil {
+					return err
+				}
+			} else if len(addedLabelIDs) > 0 {
+				if err := q.InsertIssueLabels(ctx, db.InsertIssueLabelsParams{
+					WorkspaceID: wsID, IssueID: row.ID, LabelIds: addedLabelIDs, CreatedAt: updatedAt,
+				}); err != nil {
+					return fmt.Errorf("insert batch issue labels: %w", err)
+				}
+				labelsChanged = true
 			}
-			if err := q.InsertIssueLabels(ctx, db.InsertIssueLabelsParams{
-				WorkspaceID: wsID, IssueID: row.ID, LabelIds: in.AddLabelIDs, CreatedAt: updatedAt,
-			}); err != nil {
-				return fmt.Errorf("insert batch issue labels: %w", err)
-			}
-			nextLabels, err := q.ListIssueLabelIDs(ctx, db.ListIssueLabelIDsParams{WorkspaceID: wsID, IssueID: row.ID})
-			if err != nil {
-				return fmt.Errorf("list issue labels after batch add: %w", err)
-			}
-			labelsChanged = !slices.Equal(prevLabels, nextLabels)
 		}
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
@@ -703,7 +709,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		cancelled = trigger.cancelled
 		handoffActor = trigger.handoff
-		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged}
+		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged, AddedLabelIDs: addedLabelIDs}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
 		}

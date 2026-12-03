@@ -576,6 +576,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
             const issueId = parsed.data.issue_id;
             const alias = cachedIssue(client, wsId, issueId)?.identifier;
             include(workKeys.issueWakeups(wsId, issueId));
+            include(workPrefixes.issues(wsId), false);
+            includeIssueDetail(issueId, alias);
             if (alias) include(workKeys.issueWakeups(wsId, alias));
           }
           if (parsed.data.chat_id) {

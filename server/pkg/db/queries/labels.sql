@@ -48,3 +48,6 @@ FROM issue_labels il
 JOIN labels l ON l.workspace_id = il.workspace_id AND l.id = il.label_id
 WHERE il.workspace_id = @workspace_id AND il.issue_id = ANY(@issue_ids::uuid[])
 ORDER BY il.issue_id, lower(l.name), l.id;
+
+-- name: GetLabel :one
+SELECT * FROM labels WHERE workspace_id = @workspace_id AND id = @id;

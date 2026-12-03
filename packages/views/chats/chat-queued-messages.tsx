@@ -1,16 +1,18 @@
 "use client";
 
-import type { ChatMessage, ChatQueuedAction, Run } from "@baton/core";
+import type { ChatMessage, ChatQueuedAction, Run, Wakeup } from "@baton/core";
 import { Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
+import { wakeupDescription } from "../shared/wakeup-description";
 import { parseMentionText } from "../shared/mention-text";
 
 export function ChatQueuedMessages({
-  runs, messages, activeRunId, compact, stoppingRunId, queueError, activeStopError, onStop, onEdit,
+  runs, messages, wakeups, activeRunId, compact, stoppingRunId, queueError, activeStopError, onStop, onEdit,
 }: {
   runs: readonly Run[];
   messages: readonly ChatMessage[];
+  wakeups?: readonly Wakeup[];
   activeRunId?: string;
   compact: boolean;
   stoppingRunId?: string;
@@ -51,15 +53,19 @@ export function ChatQueuedMessages({
           <ol role="list" className="max-h-32 divide-y divide-divider overflow-y-auto rounded-control border border-divider bg-surface-subtle">
             {runs.map(run => {
               const message = userMessages.get(run.id);
-              const preview = message && (parseMentionText(message.body).text.replace(/\s+/gu, " ").trim()
-                || message.attachments.map(file => file.filename).join("、"));
+              const isWakeup = Boolean(message?.wakeupId) || run.triggerKind === "wakeup";
+              const wakeup = isWakeup ? wakeups?.find(item => item.id === message?.wakeupId || item.firedRunId === run.id) : undefined;
+              const preview = isWakeup
+                ? t("chatQueuedWakeup", { condition: wakeup ? wakeupDescription(wakeup) : t("wakeupDescriptionCondition") })
+                : message && (parseMentionText(message.body).text.replace(/\s+/gu, " ").trim()
+                  || message.attachments.map(file => file.filename).join("、"));
               return (
                 <li key={run.id} className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 py-0.5">
                   <span className="min-w-0 flex-1 truncate text-caption text-ink" title={preview}>
                     {preview || t("chatQueuedMessage")}
                   </span>
                   <div className="ml-auto flex flex-wrap items-center">
-                    <Button
+                    {!isWakeup && <Button
                       size="sm"
                       variant="ghost"
                       aria-label={t("chatQueuedEditLabel")}
@@ -67,7 +73,7 @@ export function ChatQueuedMessages({
                       onClick={() => void edit(run.id)}
                     >
                       {t("chatQueuedEdit")}
-                    </Button>
+                    </Button>}
                     <Button
                       size="sm"
                       variant="ghost"

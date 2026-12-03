@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,38 +28,47 @@ const (
 )
 
 var (
-	ErrWakeupNotFound   = errors.New("wakeup not found")
-	ErrWakeupNotPending = errors.New("wakeup is no longer pending")
+	ErrWakeupNotFound    = errors.New("wakeup not found")
+	ErrWakeupNotPending  = errors.New("wakeup is no longer pending")
+	ErrWakeupUnavailable = errors.New("wakeup is no longer available")
 )
 
 type Wakeup struct {
-	ID            uuid.UUID        `json:"id"`
-	Kind          string           `json:"kind"`
-	Condition     *WakeupCondition `json:"condition"`
-	FiredReason   string           `json:"fired_reason"`
-	Observed      string           `json:"observed"`
-	CreatedRunID  *uuid.UUID       `json:"created_run_id"`
-	WorkspaceID   uuid.UUID        `json:"workspace_id"`
-	IssueID       *uuid.UUID       `json:"issue_id"`
-	ChatID        *uuid.UUID       `json:"chat_id"`
-	AgentID       uuid.UUID        `json:"agent_id"`
-	CreatedByType string           `json:"created_by_type"`
-	CreatedByID   uuid.UUID        `json:"created_by_id"`
-	Prompt        string           `json:"prompt"`
-	FireAt        time.Time        `json:"fire_at"`
-	Status        string           `json:"status"`
-	FiredRunID    *uuid.UUID       `json:"fired_run_id"`
-	FailureReason string           `json:"failure_reason"`
-	CreatedAt     time.Time        `json:"created_at"`
-	UpdatedAt     time.Time        `json:"updated_at"`
+	ID             uuid.UUID        `json:"id"`
+	Kind           string           `json:"kind"`
+	Condition      *WakeupCondition `json:"condition"`
+	Mode           string           `json:"mode"`
+	MaxFires       int32            `json:"max_fires"`
+	FireCount      int32            `json:"fire_count"`
+	DeadlineAction string           `json:"deadline_action"`
+	NextFireAt     *time.Time       `json:"next_fire_at"`
+	FiredReason    string           `json:"fired_reason"`
+	Observed       string           `json:"observed"`
+	CreatedRunID   *uuid.UUID       `json:"created_run_id"`
+	WorkspaceID    uuid.UUID        `json:"workspace_id"`
+	IssueID        *uuid.UUID       `json:"issue_id"`
+	ChatID         *uuid.UUID       `json:"chat_id"`
+	AgentID        uuid.UUID        `json:"agent_id"`
+	CreatedByType  string           `json:"created_by_type"`
+	CreatedByID    uuid.UUID        `json:"created_by_id"`
+	Prompt         string           `json:"prompt"`
+	FireAt         time.Time        `json:"fire_at"`
+	Status         string           `json:"status"`
+	FiredRunID     *uuid.UUID       `json:"fired_run_id"`
+	FailureReason  string           `json:"failure_reason"`
+	CreatedAt      time.Time        `json:"created_at"`
+	UpdatedAt      time.Time        `json:"updated_at"`
 }
 
 type CreateIssueWakeupInput struct {
-	FireAt       *time.Time            `json:"fire_at"`
-	DelayMinutes *int                  `json:"delay_minutes"`
-	Prompt       string                `json:"prompt"`
-	AgentID      *uuid.UUID            `json:"agent_id"`
-	Condition    *WakeupConditionInput `json:"condition"`
+	FireAt         *time.Time            `json:"fire_at"`
+	DelayMinutes   *int                  `json:"delay_minutes"`
+	Prompt         string                `json:"prompt"`
+	AgentID        *uuid.UUID            `json:"agent_id"`
+	Condition      *WakeupConditionInput `json:"condition"`
+	Mode           string                `json:"mode"`
+	MaxFires       *int                  `json:"max_fires"`
+	DeadlineAction string                `json:"deadline_action"`
 }
 
 type CreateChatWakeupInput = CreateIssueWakeupInput
@@ -68,6 +78,7 @@ type UpdateWakeupInput struct {
 	DelayMinutes *int       `json:"delay_minutes"`
 	Prompt       *string    `json:"prompt"`
 	Status       *string    `json:"status"`
+	WakeNow      bool       `json:"wake_now"`
 }
 
 type WakeupService struct {
@@ -103,35 +114,31 @@ func NewWakeupService(pool *pgxpool.Pool, queries *db.Queries, runs *RunService,
 }
 
 func toWakeup(row db.Wakeup) Wakeup {
-	var condition *WakeupCondition
-	if row.Kind == "condition" {
-		condition = &WakeupCondition{
-			Type: row.ConditionType, IssueID: pgconv.PtrUUID(row.WatchedIssueID),
-			IssueIdentifier: row.WatchedIssueIdentifier, IssueTitle: row.WatchedIssueTitle,
-			Statuses: append([]string{}, row.WatchedStatuses...), PRStates: append([]string{}, row.WatchedPrStates...),
-			RunID: pgconv.PtrUUID(row.WatchedRunID), MemberID: pgconv.PtrUUID(row.WatchedMemberID),
-		}
-	}
 	return Wakeup{
-		Kind:          row.Kind,
-		Condition:     condition,
-		FiredReason:   row.FiredReason,
-		Observed:      row.Observed,
-		CreatedRunID:  pgconv.PtrUUID(row.CreatedRunID),
-		ID:            row.ID,
-		WorkspaceID:   row.WorkspaceID,
-		IssueID:       pgconv.PtrUUID(row.IssueID),
-		ChatID:        pgconv.PtrUUID(row.ChatID),
-		AgentID:       row.AgentID,
-		CreatedByType: row.CreatedByType,
-		CreatedByID:   row.CreatedByID,
-		Prompt:        row.Prompt,
-		FireAt:        row.FireAt,
-		Status:        row.Status,
-		FiredRunID:    pgconv.PtrUUID(row.FiredRunID),
-		FailureReason: row.FailureReason,
-		CreatedAt:     row.CreatedAt,
-		UpdatedAt:     row.UpdatedAt,
+		Kind:           row.Kind,
+		Condition:      wakeupCondition(row),
+		Mode:           row.Mode,
+		MaxFires:       row.MaxFires,
+		FireCount:      row.FireCount,
+		DeadlineAction: row.DeadlineAction,
+		NextFireAt:     pgconv.PtrTimestamptz(row.NextFireAt),
+		FiredReason:    row.FiredReason,
+		Observed:       row.Observed,
+		CreatedRunID:   pgconv.PtrUUID(row.CreatedRunID),
+		ID:             row.ID,
+		WorkspaceID:    row.WorkspaceID,
+		IssueID:        pgconv.PtrUUID(row.IssueID),
+		ChatID:         pgconv.PtrUUID(row.ChatID),
+		AgentID:        row.AgentID,
+		CreatedByType:  row.CreatedByType,
+		CreatedByID:    row.CreatedByID,
+		Prompt:         row.Prompt,
+		FireAt:         row.FireAt,
+		Status:         row.Status,
+		FiredRunID:     pgconv.PtrUUID(row.FiredRunID),
+		FailureReason:  row.FailureReason,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
 	}
 }
 
@@ -199,11 +206,14 @@ func checkWakeupLimits(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue
 	return nil
 }
 
-func createWakeup(ctx context.Context, q *db.Queries, p db.CreateWakeupParams, in *WakeupConditionInput) (db.Wakeup, error) {
+func createWakeup(ctx context.Context, q *db.Queries, p db.CreateWakeupParams, in CreateIssueWakeupInput) (db.Wakeup, error) {
 	if err := checkWakeupLimits(ctx, q, p.WorkspaceID, p.IssueID, p.ChatID, Actor{Type: p.CreatedByType, ID: p.CreatedByID}); err != nil {
 		return db.Wakeup{}, err
 	}
-	if err := prepareWakeup(ctx, q, &p, in, p.IssueID.Bytes); err != nil {
+	if err := prepareWakeupOptions(&p, in); err != nil {
+		return db.Wakeup{}, err
+	}
+	if err := prepareWakeup(ctx, q, &p, in.Condition, p.IssueID.Bytes); err != nil {
 		return db.Wakeup{}, err
 	}
 	row, err := q.CreateWakeup(ctx, p)
@@ -379,6 +389,9 @@ func (s *WakeupService) CreateForIssue(ctx context.Context, wsID uuid.UUID, ref 
 			return issueLookupError("lock issue for wakeup", err)
 		}
 
+		if err := checkIssueVisible(ctx, q, wsID, issue); err != nil {
+			return err
+		}
 		var agentID uuid.UUID
 		if in.AgentID != nil {
 			if *in.AgentID == uuid.Nil {
@@ -410,6 +423,9 @@ func (s *WakeupService) CreateForIssue(ctx context.Context, wsID uuid.UUID, ref 
 			return fmt.Errorf("lock wakeup agent: %w", err)
 		}
 
+		if _, err := s.lockWakeupRuns(ctx, q, wsID, nil); err != nil {
+			return err
+		}
 		row, err := createWakeup(ctx, q, db.CreateWakeupParams{
 			WorkspaceID:   wsID,
 			IssueID:       pgconv.UUID(issue.ID),
@@ -419,14 +435,15 @@ func (s *WakeupService) CreateForIssue(ctx context.Context, wsID uuid.UUID, ref 
 			Prompt:        prompt,
 			FireAt:        fireAt,
 			Now:           now,
-		}, in.Condition)
+		}, in)
 		if err != nil {
 			return err
 		}
 		out = toWakeup(row)
-		return nil
+		return recordWakeupActivity(ctx, q, row, actor, "wakeup_added", now)
 	})
 	if err == nil {
+		s.publish(wsID, actor, EventActivityCreated, *out.IssueID)
 		s.publish(wsID, actor, EventWakeupChanged, WakeupChanged{
 			ID:      out.ID,
 			IssueID: out.IssueID,
@@ -498,6 +515,9 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 			return fmt.Errorf("lock chat wakeup agent: %w", err)
 		}
 
+		if _, err := s.lockWakeupRuns(ctx, q, wsID, nil); err != nil {
+			return err
+		}
 		row, err := createWakeup(ctx, q, db.CreateWakeupParams{
 			WorkspaceID:   wsID,
 			ChatID:        pgconv.UUID(chat.ID),
@@ -507,7 +527,7 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 			Prompt:        prompt,
 			FireAt:        fireAt,
 			Now:           now,
-		}, in.Condition)
+		}, in)
 		if err != nil {
 			return err
 		}
@@ -522,171 +542,6 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 		})
 	}
 	return out, err
-}
-
-func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor, in UpdateWakeupInput) (Wakeup, error) {
-	if actor.Type == "" || actor.ID == uuid.Nil {
-		return Wakeup{}, errMissingActor
-	}
-	if (in.FireAt == nil || in.FireAt.IsZero()) && in.DelayMinutes == nil && in.Prompt == nil && in.Status == nil {
-		return Wakeup{}, ErrValidation{Field: "wakeup", Message: "provide fire_at, delay_minutes, prompt, or status"}
-	}
-	var nextPrompt *string
-	if in.Prompt != nil {
-		p, err := validateWakeupPrompt(*in.Prompt)
-		if err != nil {
-			return Wakeup{}, err
-		}
-		nextPrompt = &p
-	}
-	var nextStatus *string
-	if in.Status != nil {
-		st := strings.TrimSpace(*in.Status)
-		if st != "cancelled" && st != "pending" {
-			return Wakeup{}, ErrValidation{Field: "status", Message: "status must be cancelled or pending"}
-		}
-		nextStatus = &st
-	}
-	now := s.now()
-	var out Wakeup
-	var audience *uuid.UUID
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		initial, err := q.GetWakeup(ctx, db.GetWakeupParams{WorkspaceID: wsID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrWakeupNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("read wakeup to update: %w", err)
-		}
-		var chat db.Chat
-		if initial.ChatID.Valid {
-			chat, err = loadAccessibleWakeupChat(ctx, q, wsID, initial.ChatID.Bytes, true)
-			if errors.Is(err, ErrChatNotFound) {
-				return ErrWakeupNotFound
-			}
-			if err != nil {
-				return err
-			}
-			audience = chatAudience(chat)
-		} else if initial.IssueID.Valid {
-			if err := checkIssueWakeupAccess(ctx, wsID, initial.IssueID.Bytes); err != nil {
-				return err
-			}
-			issue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})
-			if err != nil {
-				return issueLookupError("lock wakeup issue to update", err)
-			}
-			if err := checkIssueVisible(ctx, q, wsID, issue); err != nil {
-				return err
-			}
-		}
-		row, err := q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: wsID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrWakeupNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("lock wakeup to update: %w", err)
-		}
-		retry := row.Status == "failed" && nextStatus != nil && *nextStatus == "pending"
-		if row.Status != "pending" && !retry {
-			return ErrWakeupNotPending
-		}
-		if retry {
-			if chat.ArchivedAt.Valid {
-				return ErrChatArchived
-			}
-			creator := Actor{Type: row.CreatedByType, ID: row.CreatedByID}
-			if err := checkWakeupLimits(ctx, q, wsID, row.IssueID, row.ChatID, creator); err != nil {
-				return err
-			}
-		}
-		fireAt := row.FireAt
-		if (in.FireAt != nil && !in.FireAt.IsZero()) || in.DelayMinutes != nil {
-			fireAt, err = resolveWakeupFireAt(now, in.FireAt, in.DelayMinutes, row.Kind == "condition")
-			if err != nil {
-				return err
-			}
-		}
-		prompt := row.Prompt
-		if nextPrompt != nil {
-			prompt = *nextPrompt
-		}
-		status := row.Status
-		if nextStatus != nil {
-			status = *nextStatus
-		}
-
-		updated, err := q.UpdateWakeup(ctx, db.UpdateWakeupParams{
-			WorkspaceID: wsID,
-			ID:          id,
-			FireAt:      fireAt,
-			Prompt:      prompt,
-			Status:      status,
-			UpdatedAt:   now,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrWakeupNotPending
-		}
-		if err != nil {
-			return fmt.Errorf("update wakeup: %w", err)
-		}
-		out = toWakeup(updated)
-		return nil
-	})
-	if err == nil {
-		s.publishScoped(wsID, actor, audience, EventWakeupChanged, WakeupChanged{
-			ID:      out.ID,
-			IssueID: out.IssueID,
-			ChatID:  out.ChatID,
-		})
-	}
-	return out, err
-}
-
-func (s *WakeupService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor) error {
-	if actor.Type == "" || actor.ID == uuid.Nil {
-		return errMissingActor
-	}
-	var row db.Wakeup
-	var audience *uuid.UUID
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		var err error
-		row, err = q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: wsID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrWakeupNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("lock wakeup for delete: %w", err)
-		}
-		if row.ChatID.Valid {
-			chat, chatErr := loadAccessibleWakeupChat(ctx, q, wsID, row.ChatID.Bytes, false)
-			if errors.Is(chatErr, ErrChatNotFound) {
-				return ErrWakeupNotFound
-			}
-			if chatErr != nil {
-				return chatErr
-			}
-			audience = chatAudience(chat)
-		} else if row.IssueID.Valid {
-			if err := checkIssueWakeupAccess(ctx, wsID, row.IssueID.Bytes); err != nil {
-				return err
-			}
-		}
-		if _, err := q.DeleteWakeup(ctx, db.DeleteWakeupParams{WorkspaceID: wsID, ID: id}); err != nil {
-			return fmt.Errorf("delete wakeup: %w", err)
-		}
-		return nil
-	})
-	if err == nil {
-		s.publishScoped(wsID, actor, audience, EventWakeupChanged, WakeupChanged{
-			ID:      row.ID,
-			IssueID: pgconv.PtrUUID(row.IssueID),
-			ChatID:  pgconv.PtrUUID(row.ChatID),
-		})
-	}
-	return err
 }
 
 type wakeupFireEffect struct {
@@ -718,16 +573,16 @@ func (s *WakeupService) RunDueOnce(ctx context.Context) {
 		}
 		if w.FireAt.After(now) {
 			// Avoid locking a destination merely to check a condition still waiting.
-			_, reason, _, err := wakeupDispatchBody(ctx, s.queries, w, now)
+			dispatch, err := wakeupDispatchBody(ctx, s.queries, w, now, false)
 			if err != nil && !isWakeupUnavailable(err) {
 				s.logger.WarnContext(ctx, "evaluate pending wakeup", "wakeup_id", w.ID, "error", err)
 				continue
 			}
-			if err == nil && reason == "" {
+			if err == nil && dispatch.reason == "" && (w.Mode != "repeat" || slices.Equal(w.MatchedKeys, dispatch.matchedKeys)) {
 				continue
 			}
 		}
-		eff, err := s.processWakeupCandidate(ctx, w, now)
+		eff, err := s.processWakeupCandidate(ctx, w, now, nil)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.logger.WarnContext(ctx, "process wakeup", "wakeup_id", w.ID, "error", err)
@@ -739,29 +594,33 @@ func (s *WakeupService) RunDueOnce(ctx context.Context) {
 		}
 		processed++
 
-		wsID := eff.wakeup.WorkspaceID
-		if eff.comment != nil {
-			s.publish(wsID, eff.actor, EventCommentCreated, *eff.comment)
+		s.publishWakeupFire(eff)
+	}
+}
+
+func (s *WakeupService) publishWakeupFire(eff wakeupFireEffect) {
+	wsID := eff.wakeup.WorkspaceID
+	if eff.comment != nil {
+		s.publish(wsID, eff.actor, EventCommentCreated, *eff.comment)
+	}
+	if eff.chat != nil {
+		s.publishScoped(wsID, eff.actor, eff.audience, EventChatChanged, *eff.chat)
+	}
+	if eff.chatMessage != nil {
+		s.publishScoped(wsID, eff.actor, eff.audience, EventChatMessageChanged, *eff.chatMessage)
+	}
+	if s.runs != nil && eff.queuedRun != nil {
+		s.runs.publishQueued(eff.actor, *eff.queuedRun, eff.audience)
+		if eff.queuedRunInput != nil {
+			s.runs.publishRunInput(eff.actor, *eff.queuedRun, *eff.queuedRunInput, eff.audience)
 		}
-		if eff.chat != nil {
-			s.publishScoped(wsID, eff.actor, eff.audience, EventChatChanged, *eff.chat)
-		}
-		if eff.chatMessage != nil {
-			s.publishScoped(wsID, eff.actor, eff.audience, EventChatMessageChanged, *eff.chatMessage)
-		}
-		if s.runs != nil && eff.queuedRun != nil {
-			s.runs.publishQueued(eff.actor, *eff.queuedRun, eff.audience)
-			if eff.queuedRunInput != nil {
-				s.runs.publishRunInput(eff.actor, *eff.queuedRun, *eff.queuedRunInput, eff.audience)
-			}
-		}
-		if !eff.suppressWakeup {
-			s.publishScoped(wsID, eff.actor, eff.audience, EventWakeupChanged, WakeupChanged{
-				ID:      eff.wakeup.ID,
-				IssueID: eff.wakeup.IssueID,
-				ChatID:  eff.wakeup.ChatID,
-			})
-		}
+	}
+	if !eff.suppressWakeup {
+		s.publishScoped(wsID, eff.actor, eff.audience, EventWakeupChanged, WakeupChanged{
+			ID:      eff.wakeup.ID,
+			IssueID: eff.wakeup.IssueID,
+			ChatID:  eff.wakeup.ChatID,
+		})
 	}
 }
 
@@ -806,11 +665,22 @@ func lockWakeupDestination(ctx context.Context, q *db.Queries, w db.Wakeup) (wak
 	return wakeupDestination{chat: chat}, nil
 }
 
-func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db.Wakeup, now time.Time) (wakeupFireEffect, error) {
+func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db.Wakeup, now time.Time, manual *Actor) (wakeupFireEffect, error) {
 	var eff wakeupFireEffect
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		dest, failure := lockWakeupDestination(ctx, q, candidate)
+		if manual != nil {
+			if err := checkWakeupEditor(ctx, q, candidate, dest, *manual); err != nil {
+				return err
+			}
+			if failure != nil {
+				if isWakeupUnavailable(failure) {
+					return ErrWakeupUnavailable
+				}
+				return failure
+			}
+		}
 		if failure != nil && !isWakeupUnavailable(failure) {
 			return failure
 		}
@@ -825,36 +695,72 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 				return fmt.Errorf("lock wakeup agent: %w", err)
 			}
 		}
+		if manual != nil {
+			if _, err := s.lockWakeupRuns(ctx, q, candidate.WorkspaceID, nil); err != nil {
+				return err
+			}
+		}
 		w, err := q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: candidate.WorkspaceID, ID: candidate.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
+			if manual != nil {
+				return ErrWakeupNotFound
+			}
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("lock pending wakeup: %w", err)
 		}
-		if w.Status != "pending" || w.Kind == "time" && w.FireAt.After(now) {
+		if w.Status != "pending" {
+			if manual != nil {
+				return ErrWakeupNotPending
+			}
 			return nil
 		}
 
 		if failure == nil {
-			body, reason, observed, err := wakeupDispatchBody(ctx, q, w, now)
+			d, err := wakeupDispatchBody(ctx, q, w, now, manual != nil)
 			if err != nil && !isWakeupUnavailable(err) {
 				return err
 			}
 			failure = err
 			if err == nil {
-				if reason == "" {
+				switch {
+				case d.reason == "":
+					if w.Mode == "repeat" && !slices.Equal(w.MatchedKeys, d.matchedKeys) {
+						if err := q.SetWakeupMatches(ctx, db.SetWakeupMatchesParams{
+							WorkspaceID: w.WorkspaceID, ID: w.ID, MatchedKeys: append([]string{}, d.matchedKeys...),
+						}); err != nil {
+							return fmt.Errorf("refresh wakeup condition snapshot: %w", err)
+						}
+					}
 					return nil
+				case d.reason == "deadline" && w.DeadlineAction == "end":
+					expired, err := q.ExpireWakeup(ctx, db.ExpireWakeupParams{WorkspaceID: w.WorkspaceID, ID: w.ID, Observed: d.seen, UpdatedAt: now})
+					if err != nil {
+						return fmt.Errorf("expire wakeup: %w", err)
+					}
+					eff = wakeupFireEffect{wakeup: toWakeup(expired), actor: Actor{Type: w.CreatedByType, ID: w.CreatedByID}}
+					if dest.chat.ID != uuid.Nil {
+						eff.audience = chatAudience(dest.chat)
+					}
+					return nil
+				default:
+					failure = pgx.BeginFunc(ctx, tx, func(subTx pgx.Tx) error {
+						var err error
+						eff, err = s.dispatchDueWakeupTx(ctx, s.queries.WithTx(subTx), w, dest, agent, d, now)
+						return err
+					})
 				}
-				failure = pgx.BeginFunc(ctx, tx, func(subTx pgx.Tx) error {
-					var err error
-					eff, err = s.dispatchDueWakeupTx(ctx, s.queries.WithTx(subTx), w, dest, agent, body, reason, observed, now)
-					return err
-				})
 			}
 		}
 		if failure == nil {
 			return nil
+		}
+		if manual != nil {
+			if isWakeupUnavailable(failure) {
+				return ErrWakeupUnavailable
+			}
+			return failure
 		}
 		s.logger.WarnContext(ctx, "dispatch scheduled wakeup failed, marking failed", "wakeup_id", w.ID, "error", failure)
 		failed, err := q.MarkWakeupFailed(ctx, db.MarkWakeupFailedParams{
@@ -875,16 +781,16 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 	return eff, err
 }
 
-func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, w db.Wakeup, dest wakeupDestination, agent db.Agent, body, reason, observed string, now time.Time) (wakeupFireEffect, error) {
+func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, w db.Wakeup, dest wakeupDestination, agent db.Agent, d wakeupDispatch, now time.Time) (wakeupFireEffect, error) {
 	actor := Actor{Type: w.CreatedByType, ID: w.CreatedByID}
 	trigger := actor
-	if w.Kind == "condition" && w.CreatorUserID.Valid {
+	if w.CreatorUserID.Valid {
 		trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
 	}
 
 	if w.IssueID.Valid {
 		issue := dest.issue
-		mentions, mentionsPayload, err := parseCommentMentions(body)
+		mentions, mentionsPayload, err := parseCommentMentions(d.body)
 		if err != nil {
 			return wakeupFireEffect{}, err
 		}
@@ -893,7 +799,7 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			IssueID:     issue.ID,
 			AuthorType:  w.CreatedByType,
 			AuthorID:    w.CreatedByID,
-			Body:        body,
+			Body:        d.body,
 			IsNote:      false,
 			Mentions:    mentionsPayload,
 			CreatedAt:   now,
@@ -914,6 +820,7 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			AgentID:         agent.ID,
 			RuntimeID:       agent.RuntimeID,
 			TriggerKind:     "wakeup",
+			WakeupID:        pgconv.UUID(w.ID),
 			TriggeredByType: trigger.Type,
 			TriggeredByID:   trigger.ID,
 			Attempt:         1,
@@ -940,21 +847,14 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			SquadID:         squadID,
 			AuthorType:      w.CreatedByType,
 			AuthorID:        w.CreatedByID,
-			Body:            body,
+			Body:            d.body,
 			Status:          "pending",
 			CreatedAt:       now,
 		})
 		if err != nil {
 			return wakeupFireEffect{}, fmt.Errorf("insert wakeup run input: %w", err)
 		}
-		fired, err := q.MarkWakeupFired(ctx, db.MarkWakeupFiredParams{
-			WorkspaceID: w.WorkspaceID,
-			ID:          w.ID,
-			FiredRunID:  run.ID,
-			FiredReason: reason,
-			Observed:    observed,
-			UpdatedAt:   now,
-		})
+		fired, err := markWakeupFired(ctx, q, w, run.ID, d, now)
 		if err != nil {
 			return wakeupFireEffect{}, fmt.Errorf("mark issue wakeup fired: %w", err)
 		}
@@ -989,7 +889,7 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			Role:        "user",
 			AuthorType:  w.CreatedByType,
 			AuthorID:    w.CreatedByID,
-			Body:        body,
+			Body:        d.body,
 			Status:      "committed",
 			CreatedAt:   now,
 			WakeupID:    pgconv.UUID(w.ID),
@@ -1002,14 +902,7 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			return wakeupFireEffect{}, fmt.Errorf("enqueue wakeup chat run: %w", err)
 		}
 		msg.RunID = pgconv.UUID(run.ID)
-		fired, err := q.MarkWakeupFired(ctx, db.MarkWakeupFiredParams{
-			WorkspaceID: w.WorkspaceID,
-			ID:          w.ID,
-			FiredRunID:  run.ID,
-			FiredReason: reason,
-			Observed:    observed,
-			UpdatedAt:   now,
-		})
+		fired, err := markWakeupFired(ctx, q, w, run.ID, d, now)
 		if err != nil {
 			return wakeupFireEffect{}, fmt.Errorf("mark chat wakeup fired: %w", err)
 		}

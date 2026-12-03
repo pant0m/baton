@@ -315,7 +315,7 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   expect(screen.getByRole("link", { name: /Coder Bot/ })).toBeTruthy();
   expect(screen.getByText(t("chatMessageCancelled"))).toBeTruthy();
   expect(screen.getByText(t("chatMessageFailed"))).toBeTruthy();
-  expect(screen.getByText(t("chatQueuedCount", { count: 1 }))).toBeTruthy();
+  expect(await screen.findByText(t("chatQueuedCount", { count: 1 }))).toBeTruthy();
 
   // Verify turn_seq order: m1 appears before m2 which appears before m3.
   const firstMsg = screen.getByText("第一条问题");
@@ -963,7 +963,7 @@ test("the pinned queue offers confirmed send-now for its head and delete keeps t
   let detail = {
     chat: wireChat(),
     messages: [
-      wireMessage({ id: "m-q1", turn_seq: 1, run_id: "run-q1", body: "队首消息" }),
+      wireMessage({ id: "m-q1", turn_seq: 1, run_id: "run-q1", wakeup_id: "wk-queued", body: "[Follow-up Wakeup] internal instructions" }),
       wireMessage({ id: "m-q2", turn_seq: 2, run_id: "run-q2", body: "待删除消息" }),
     ],
     active_run: wireRun({ id: "run-live", status: "running" }) as ReturnType<typeof wireRun> | null,
@@ -975,6 +975,11 @@ test("the pinned queue offers confirmed send-now for its head and delete keeps t
   };
   const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
     if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detail);
+    if (path === "/api/chats/chat-1/wakeups") return Response.json({ wakeups: [{
+      id: "wk-queued", workspace_id: workspace.id, chat_id: "chat-1", agent_id: boundAgent.id, kind: "condition",
+      condition: { type: "children_done", issue_identifier: "BAT-12" },
+      status: "fired", prompt: "Check BAT-12", fire_at: laterTime, created_at: time, updated_at: time,
+    }] });
     if (path === "/api/chats/chat-1/runs/run-live/events") {
       return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     }
@@ -997,6 +1002,9 @@ test("the pinned queue offers confirmed send-now for its head and delete keeps t
   expect(queue.parentElement).toBe(composer.closest("section")?.parentElement);
   expect(queue.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const [first, second] = within(queue).getAllByRole("listitem");
+  expect(await within(first!).findByText(t("chatQueuedWakeup", { condition: t("wakeupDescriptionChildren", { issue: "BAT-12" }) }))).toBeTruthy();
+  expect(within(first!).queryByText(/internal instructions/u)).toBeNull();
+  expect(within(first!).queryByRole("button", { name: t("chatQueuedEditLabel") })).toBeNull();
   expect(within(second!).queryByRole("button", { name: "立即发送" })).toBeNull();
   fireEvent.click(within(first!).getByRole("button", { name: "立即发送" }));
   const confirm = await screen.findByRole("dialog");
@@ -1620,13 +1628,14 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
     condition: { ...wakeup.condition, type: "children_done", issue_identifier: "BAT-91" },
   };
   let failed = { ...unmatched, id: "failed-wakeup", status: "failed" };
-  const fired = { ...unmatched, id: "fired-wakeup", status: "fired", fired_reason: "deadline" };
+  const fired = { ...unmatched, id: "fired-wakeup", status: "fired", mode: "repeat", fired_reason: "deadline" };
   let confirmRetry: (() => void) | undefined;
+  const earlierFire = "[Follow-up Wakeup]\nAwaited: Sub-issues done.\nFired because: condition_met\nObserved: Done.";
   const detail = chatRouteResponder({
     chat: wireChat({ pending_wakeups: 2 }),
     messages: [
       wireMessage({ role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "I will follow up." }),
-      wireMessage({ id: "fired-message", turn_seq: 2, run_id: "another-run", wakeup_id: "fired-wakeup", body: "[Scheduled Wakeup] Check BAT-12" }),
+      wireMessage({ id: "fired-message", turn_seq: 2, run_id: "another-run", wakeup_id: "fired-wakeup", body: earlierFire }),
     ],
   });
   const { writes } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) => {
@@ -1650,7 +1659,7 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
   const card = await screen.findByText(/会回来汇报.*BAT-12/);
   expect(card.textContent).toContain("「审核中」或「已完成」");
   expect(card.closest("details")?.previousElementSibling?.textContent).toContain("I will follow up.");
-  const bar = screen.getByRole("button", { name: /等待中.*BAT-12.*截止/ });
+  const bar = await screen.findByRole("button", { name: /等待中.*BAT-12.*截止/ });
   expect(bar.textContent).toContain(t("wakeupPendingSummary", { count: 2 }));
   expect(bar.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(bar);
@@ -1674,11 +1683,11 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
     path: "/api/wakeups/wakeup-1", method: "PATCH", body: { delay_minutes: 60 },
   }));
 
-  const divider = screen.getByText("回来汇报 · 已到截止时间");
+  const divider = screen.getByText("回来汇报 · 条件已满足");
   expect(divider.closest("details")?.open).toBe(false);
   fireEvent.click(divider);
   expect(divider.closest("details")?.open).toBe(true);
-  expect(screen.getByText("[Scheduled Wakeup] Check BAT-12")).toBeTruthy();
+  expect(screen.getByText(earlierFire.split(/\n/u).join(" "))).toBeTruthy();
 });
 
 test("the chat list shows waiting for idle chats and omits it during a reply", async () => {
