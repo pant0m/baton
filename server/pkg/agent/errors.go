@@ -43,7 +43,7 @@ func classifyProvider(message string) (string, bool) {
 			switch code {
 			case "invalid_authentication_error", "invalid_api_key", "authentication_error", "permission_denied":
 				return FailureCodeAuthFailed, true
-			case "insufficient_quota", "billing_hard_limit_reached":
+			case "insufficient_quota", "billing_hard_limit_reached", "usagelimitexceeded", "usage_limit_exceeded":
 				return FailureCodeQuotaExceeded, true
 			case "rate_limit_error", "rate_limit_exceeded", "rate_limited", "too_many_requests", "concurrency_limit_exceeded":
 				return FailureCodeRateLimited, true
@@ -82,7 +82,7 @@ func classifyProvider(message string) (string, bool) {
 			return FailureCodeAuthFailed, true
 		}
 	}
-	for _, part := range []string{"billing quota", "insufficient credits", "insufficient quota", "quota exceeded", "quota exhausted"} {
+	for _, part := range []string{"billing quota", "insufficient credits", "insufficient quota", "quota exceeded", "quota exhausted", "usage limit exceeded", "you've hit your usage limit", "you’ve hit your usage limit"} {
 		if strings.Contains(lower, part) {
 			return FailureCodeQuotaExceeded, true
 		}

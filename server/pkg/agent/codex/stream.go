@@ -83,15 +83,22 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 		}
 		e.Event(protocol.EventKindStatus, protocol.Status(protocol.StatusTurnEnd))
 	case "turn.failed":
-		p.failure = errorText(r.Error, r.Message)
-		if p.failure == "" {
+		msg := errorText(r.Error, r.Message)
+		if msg != "" && (p.errored == "" || agent.ClassifyFailureCode(p.errored) == "" || agent.ClassifyFailureCode(msg) != "") {
+			p.failure = msg
+		} else if p.errored != "" {
+			p.failure = p.errored
+		} else {
 			p.failure = "Codex turn failed"
 		}
 		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusTurnEnd, Subtype: "failed", IsError: true})
 	case "error":
-		p.errored = errorText(r.Error, r.Message)
-		if p.errored == "" {
-			p.errored = "Codex reported an error"
+		msg := errorText(r.Error, r.Message)
+		if msg == "" {
+			msg = "Codex reported an error"
+		}
+		if p.errored == "" || agent.ClassifyFailureCode(p.errored) == "" || agent.ClassifyFailureCode(msg) != "" {
+			p.errored = msg
 		}
 	}
 }

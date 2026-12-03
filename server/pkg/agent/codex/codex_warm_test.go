@@ -32,7 +32,7 @@ func writeMockAppServer(t *testing.T, body string) string {
 func TestCodexWarmSessionPoolReuseEnvRotationAndUsageDelta(t *testing.T) {
 	stateDir := t.TempDir()
 	bin := writeMockAppServer(t, `
-state_dir = `+ strconv.Quote(stateDir) +`
+state_dir = `+strconv.Quote(stateDir)+`
 
 if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.180.0")
@@ -266,7 +266,7 @@ for raw in sys.stdin:
         send({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": "th-steer", "turnId": "tu-1", "item": {"id": "m1", "type": "agentMessage", "text": "ack:" + steered_text}}})
         send({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": "th-steer", "turn": {"id": "tu-1", "status": "completed"}}})
     elif m == "turn/interrupt":
-        with open(`+ strconv.Quote(interruptFile) +`, "w") as f:
+        with open(`+strconv.Quote(interruptFile)+`, "w") as f:
             f.write(msg["params"]["threadId"] + ":" + msg["params"]["turnId"])
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
         send({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": "th-steer", "turn": {"id": "tu-1", "status": "interrupted"}}})
@@ -515,5 +515,88 @@ for raw in sys.stdin:
 				}
 			}
 		})
+	}
+}
+
+func TestCodexWarmUsageLimitExceededClassifiesAsPermanentQuotaFailure(t *testing.T) {
+	bin := writeMockAppServer(t, `
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.180.0")
+    sys.exit(0)
+if sys.argv[1:] == ["app-server", "--help"]:
+    print("Usage: codex app-server --listen stdio://")
+    sys.exit(0)
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    m = msg.get("method", "")
+    rid = msg.get("id")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"serverInfo": {"name": "codex"}}})
+    elif m == "thread/start":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"thread": {"id": "thread-quota-1"}}})
+    elif m == "turn/start":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"turn": {"id": "turn-quota-1"}}})
+        send({
+            "jsonrpc": "2.0",
+            "method": "error",
+            "params": {
+                "threadId": "thread-quota-1",
+                "willRetry": False,
+                "error": {
+                    "codexErrorInfo": "usageLimitExceeded",
+                    "message": "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 1:41 PM."
+                }
+            }
+        })
+        sys.stderr.write("\x1b[2m2026-12-02T17:41:00Z\x1b[0m \x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(mcp))\n")
+        sys.stderr.flush()
+        send({
+            "jsonrpc": "2.0",
+            "method": "turn/completed",
+            "params": {
+                "threadId": "thread-quota-1",
+                "turn": {
+                    "id": "turn-quota-1",
+                    "status": "failed",
+                    "error": {
+                        "message": "worker quit with fatal: Transport channel closed"
+                    }
+                }
+            }
+        })
+`)
+
+	pool := warmpool.New(warmpool.Config{MaxIdle: 4, IdleTTL: time.Minute})
+	defer pool.Close()
+
+	a := Adapter{BinaryPath: bin}
+	s, err := a.Start(t.Context(), agent.RunOptions{
+		WorkDir:  t.TempDir(),
+		Prompt:   "check quota",
+		WarmPool: pool,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, res := collect(s)
+	if res.Outcome != "failed" {
+		t.Fatalf("outcome = %q, want failed", res.Outcome)
+	}
+	if !strings.Contains(res.FailureMessage, "Transport channel closed") {
+		t.Fatalf("expected trailing transport stderr in FailureMessage, got %q", res.FailureMessage)
+	}
+	if res.FailureKind != agent.FailurePermanent {
+		t.Fatalf("FailureKind = %q, want %q (message=%q)", res.FailureKind, agent.FailurePermanent, res.FailureMessage)
+	}
+	if code := agent.ClassifyFailureCode(res.FailureMessage); code != agent.FailureCodeQuotaExceeded {
+		t.Fatalf("ClassifyFailureCode = %q, want %q (message=%q)", code, agent.FailureCodeQuotaExceeded, res.FailureMessage)
 	}
 }

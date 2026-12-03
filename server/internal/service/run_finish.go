@@ -192,8 +192,13 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
 			req.FailureCode = agent.FailureCodeRateLimited
 		}
+		if req.FailureCode == "" && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeQuotaExceeded {
+			req.FailureCode = agent.FailureCodeQuotaExceeded
+		}
 		if req.FailureCode == agent.FailureCodeRateLimited {
 			req.FailureKind = agent.FailureTransient
+		} else if req.FailureCode == agent.FailureCodeQuotaExceeded {
+			req.FailureKind = agent.FailurePermanent
 		}
 	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
