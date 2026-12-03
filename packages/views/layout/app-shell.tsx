@@ -1,10 +1,10 @@
 "use client";
 
-import { inboxQueryOptions, matchesSection, myReviewsQuery, paths } from "@baton/core";
+import { chatSummaryQueryOptions, inboxQueryOptions, matchesSection, myReviewsQuery, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
-  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, TeamIcon, useCopy, UserIcon,
+  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy, UserIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -125,9 +125,10 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   );
 }
 
-function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenCreate }: {
+function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOpenSearch, onOpenCreate }: {
   id: string;
   collapsed: boolean;
+  unreadChatCount: number;
   onClick?: MouseEventHandler<HTMLElement>;
   onCloseDrawer?: () => void;
   onOpenSearch: () => void;
@@ -145,9 +146,9 @@ function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenC
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
-    const badgeCount = key === "inbox" ? inboxUnreadCount : key === "myReviews" ? reviewsPendingCount : 0;
+    const badgeCount = key === "inbox" ? inboxUnreadCount : key === "myReviews" ? reviewsPendingCount : key === "chats" ? unreadChatCount : 0;
     const collapsedIndicatorLabel =
-      key === "inbox" ? t("inboxUnreadIndicator") : key === "myReviews" ? t("myReviewsPendingIndicator") : undefined;
+      key === "inbox" ? t("inboxUnreadIndicator") : key === "myReviews" ? t("myReviewsPendingIndicator") : key === "chats" ? t("chatUnreadCountUnit") : undefined;
     return (
       <NavigationLink key={key} ref={isSettings ? settingsLink : undefined} href={href(workspace.slug)}
         matchPaths={matchPaths?.map(fn => fn(workspace.slug))}
@@ -223,7 +224,7 @@ function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenC
   );
 }
 
-function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatValue; restoreFocus: boolean }) {
+function QuickChatLauncher({ quickChat, restoreFocus, runningCount }: { quickChat: QuickChatValue; restoreFocus: boolean; runningCount: number }) {
   const launcher = useRef<HTMLButtonElement>(null);
   // Closing the drawer removes whatever was focused inside it; hand focus back unless it already moved on.
   useLayoutEffect(() => {
@@ -233,12 +234,16 @@ function QuickChatLauncher({ quickChat, restoreFocus }: { quickChat: QuickChatVa
   }, [restoreFocus]);
   return (
     <button ref={launcher} type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+J Control+J"
+      aria-label={runningCount > 0 ? t("quickChatLauncherRunning", { count: runningCount }) : undefined}
       onClick={() => quickChat.openDrawer()}
       className="fixed right-5 bottom-5 z-40 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-divider bg-surface px-3.5
         text-control font-medium text-ink shadow-(--shadow-popover) transition-colors hover:border-border-strong hover:bg-surface-subtle
         focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action max-sm:right-4 max-sm:bottom-4">
       <span className="text-info-ink"><SpeechIcon /></span>
       <span>{t("quickChatLauncher")}</span>
+      {runningCount > 0 && <span aria-hidden="true" className="inline-flex items-center gap-1 rounded-full bg-info-surface px-1.5 py-0.5 text-dense text-info-ink tabular-nums">
+        <StatusDot tone="busy" className="motion-safe:animate-pulse" />{runningCount}
+      </span>}
       <kbd aria-hidden="true" className="rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted max-sm:hidden">⌘J</kbd>
     </button>
   );
@@ -385,6 +390,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { me } = useAuth();
   useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();
+  const { data: chatSummary } = useQuery(chatSummaryQueryOptions(useApi(), workspace.id));
   const { pathname, push } = useNavigation();
   const quickChat = useQuickChat();
   const quickChatOpen = quickChat?.open ?? false;
@@ -676,12 +682,12 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         </div>
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>
-            <ShellNav id={navId} collapsed={false} onClick={closeOnNavigation} onCloseDrawer={closeDrawer}
+            <ShellNav id={navId} collapsed={false} unreadChatCount={chatSummary?.unreadCount ?? 0} onClick={closeOnNavigation} onCloseDrawer={closeDrawer}
               onOpenSearch={openPalette} onOpenCreate={openCreate} />
           </Drawer>
         ) : (
           <div className="hidden flex-1 flex-col gap-4 md:flex">
-            <ShellNav id={navId} collapsed={collapsed} onOpenSearch={openPalette} onOpenCreate={openCreate} />
+            <ShellNav id={navId} collapsed={collapsed} unreadChatCount={chatSummary?.unreadCount ?? 0} onOpenSearch={openPalette} onOpenCreate={openCreate} />
           </div>
         )}
       </aside>
@@ -712,7 +718,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       )}
       {quickChat && !onChatsRoute && (quickChat.open
         ? <Suspense fallback={<OverlayLoading />}><QuickChatDrawer quickChat={quickChat} /></Suspense>
-        : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} />)}
+        : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} runningCount={chatSummary?.runningCount ?? 0} />)}
       {paletteOpen && (
         <Suspense fallback={<OverlayLoading />}>
           <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}

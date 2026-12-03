@@ -108,9 +108,16 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
     runId = detail.active_run?.id;
     return runId;
   }).toBeDefined();
+  await button(drawer, t("quickChatClose")).click();
+  await expect(drawer).toBeHidden();
+  await expect(button(page, t("quickChatLauncherRunning", { count: 1 }))).toBeVisible();
   await releasePi(daemon, runId!, "finish");
+  await expect(launcherOf(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(`^${t("navChats")}\\s*1$`, "u") })).toBeVisible();
+  await launcherOf(page).click();
   await expect(button(drawer, t("chatStop"))).toBeHidden();
   await expect(drawer.getByRole("article").filter({ hasText: /Streaming the first reply\./u })).toBeVisible();
+  await expect(page.getByRole("link", { name: t("navChats"), exact: true })).toBeVisible();
   await expect(page).toHaveURL(`/${owner.slug}/issues`);
 
   // Hand off to the full chat page with the transcript intact; the launcher stays away from the full composer.

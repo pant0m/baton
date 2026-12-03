@@ -91,13 +91,24 @@ export const ChatMessageSchema = z.object({
   updatedAt: row.updated_at ?? row.created_at,
 }));
 
+export const ChatListItemSchema = ChatSchema.and(z.object({
+  pinned_at: timestamp.nullish(),
+  running: z.boolean().default(false),
+  unread: z.boolean().default(false),
+}).transform(({ pinned_at, running, unread }) => ({ pinnedAt: pinned_at ?? null, running, unread })));
+
 export const ChatListPageSchema = z.object({
-  chats: z.array(ChatSchema),
+  chats: z.array(ChatListItemSchema),
   next_cursor: z.string().nullish(),
 }).transform(({ chats, next_cursor }) => ({
   chats,
   nextCursor: next_cursor ?? null,
 }));
+
+export const ChatSummarySchema = z.object({
+  unread_count: z.number().int().nonnegative(),
+  running_count: z.number().int().nonnegative(),
+}).transform(({ unread_count, running_count }) => ({ unreadCount: unread_count, runningCount: running_count }));
 
 export const ChatRunSummarySchema = z.object({
   id: z.string(),
@@ -131,6 +142,7 @@ export const ChatDetailSchema = z.object({
   run_summaries: z.array(ChatRunSummarySchema).nullish().transform(items => items ?? []),
   draft_attachments: z.array(AttachmentSchema).default([]),
   pending_draft_recovery: PendingDraftRecoverySchema.nullish(),
+  unread_message_id: z.string().nullish(),
   next_before_turn_seq: z.number().int().positive().nullish(),
 }).transform(row => ({
   chat: row.chat,
@@ -140,6 +152,7 @@ export const ChatDetailSchema = z.object({
   runSummaries: row.run_summaries,
   draftAttachments: row.draft_attachments,
   pendingDraftRecovery: row.pending_draft_recovery ?? null,
+  ...(row.unread_message_id ? { unreadMessageId: row.unread_message_id } : {}),
   ...(row.next_before_turn_seq === undefined ? {} : { nextBeforeTurnSeq: row.next_before_turn_seq }),
 }));
 
@@ -219,6 +232,8 @@ export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;
 export type ChatVisibilityFilter = "all" | ChatVisibility;
 export type PendingDraftRecovery = z.infer<typeof PendingDraftRecoverySchema>;
 export type Chat = z.infer<typeof ChatSchema>;
+export type ChatListItem = z.infer<typeof ChatListItemSchema>;
+export type ChatSummary = z.infer<typeof ChatSummarySchema>;
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 export type ChatMessageAuthorType = z.infer<typeof ChatMessageAuthorTypeSchema>;
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;

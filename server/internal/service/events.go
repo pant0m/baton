@@ -40,6 +40,7 @@ const (
 	EventChatChanged             = "chat:changed"
 	EventChatDeleted             = "chat:deleted"
 	EventChatMessageChanged      = "chat_message:changed"
+	EventChatViewChanged         = "chat_view:changed"
 	EventRunEventCreated         = "run_event:created"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"

@@ -12,6 +12,14 @@ export function chatsQueryOptions(api: ApiClient, wsId: string, options: ListCha
   });
 }
 
+export function chatSummaryQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.chatSummary(wsId),
+    queryFn: ({ signal }) => api.getChatSummary({ workspaceId: wsId, signal }),
+    enabled: typeof api.getChatSummary === "function",
+  });
+}
+
 export function chatsInfiniteQueryOptions(
   api: ApiClient,
   wsId: string,

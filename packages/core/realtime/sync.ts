@@ -317,6 +317,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "chat:changed": {
+        include(workKeys.chatSummary(wsId));
         include(workKeys.agentWorkload(wsId));
         include(workPrefixes.issueSummons(wsId), false);
         include(workPrefixes.chats(wsId), false);
@@ -331,6 +332,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "chat:deleted": {
+        include(workKeys.chatSummary(wsId));
         include(workKeys.agentWorkload(wsId));
         include(workPrefixes.issueSummons(wsId), false);
         include(workPrefixes.chats(wsId), false);
@@ -352,6 +354,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "chat_message:changed": {
+        include(workKeys.chatSummary(wsId));
         include(workPrefixes.chats(wsId), false);
         const parsed = chatRefSchema.safeParse(payload);
         if (parsed.success) {
@@ -361,6 +364,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         } else {
           include(workPrefixes.chat(wsId), false);
         }
+        break;
+      }
+      case "chat_view:changed": {
+        include(workKeys.chatSummary(wsId));
+        include(workPrefixes.chats(wsId), false);
         break;
       }
       case "skill:changed": {
@@ -382,6 +390,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workKeys.agentWorkload(wsId));
         const change = runChangeSchema.safeParse(payload).data;
         if (!change) {
+          include(workKeys.chatSummary(wsId));
           waitReasonsChanged = true;
           include(workPrefixes.issueUsage(wsId), false);
           include(workPrefixes.runs(wsId), false);
@@ -394,6 +403,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         }
         const isChat = change.scope === "chat" || (change.chat_id != null && change.chat_id !== "");
         if (isChat) {
+          include(workKeys.chatSummary(wsId));
           include(workPrefixes.chats(wsId), false);
           include(workPrefixes.issueSummons(wsId), false);
           include(workKeys.runInputs(wsId, change.id));

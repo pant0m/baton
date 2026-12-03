@@ -99,8 +99,8 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   await screen.findByText("content");
   const button = launcher()!;
   expect(button.getAttribute("aria-keyshortcuts")).toBe("Meta+J Control+J");
-  // Nothing about chats loads until the drawer opens.
-  expect(fetch.mock.calls.some(([url]) => String(url).includes("/api/chats"))).toBe(false);
+  // The launcher may load counts, while the drawer fetches the chat list on open.
+  expect(fetch.mock.calls.some(([url]) => new URL(String(url)).pathname === "/api/chats")).toBe(false);
 
   fireEvent.click(button);
   const panel = await findDrawer();

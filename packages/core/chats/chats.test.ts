@@ -264,7 +264,7 @@ test("chat API client functions call the frozen endpoints and serialize paramete
   const api = createApiClient({ baseUrl: "", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
 
   await expect(api.listChats({ includeArchived: true, limit: 25, cursor: "c0" })).resolves.toEqual({
-    chats: [parsedChat],
+    chats: [{ ...parsedChat, pinnedAt: null, running: false, unread: false }],
     nextCursor: "cur-1",
   });
   await expect(api.createChat({ agent_id: "agent-1", title: "Debug build" })).resolves.toEqual(parsedChat);

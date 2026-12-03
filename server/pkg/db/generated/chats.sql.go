@@ -670,43 +670,62 @@ const listChats = `-- name: ListChats :many
 SELECT chats.id, chats.workspace_id, chats.owner_user_id, chats.agent_id, chats.title, chats.next_turn_seq, chats.pending_draft_recovery, chats.archived_at, chats.created_at, chats.updated_at, chats.visibility, chats.auto_mode, chats.doc_id, chats.doc_thread_id, (
     SELECT count(*) FROM wakeups w
     WHERE w.workspace_id = chats.workspace_id AND w.chat_id = chats.id AND w.status = 'pending'
-)::bigint AS pending_wakeups
+)::bigint AS pending_wakeups,
+    states.pinned_at,
+    EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r.workspace_id = chats.workspace_id AND r.chat_id = chats.id AND r.status IN ('claimed', 'running')
+    ) AS running,
+    EXISTS (
+        SELECT 1 FROM chat_messages m WHERE m.workspace_id = chats.workspace_id AND m.chat_id = chats.id
+            AND m.role = 'assistant' AND m.status = 'committed' AND m.withdrawn_at IS NULL
+            AND (states.last_read_at IS NULL OR (m.created_at, m.turn_seq) > (states.last_read_at, states.last_read_turn_seq))
+    ) AS unread
 FROM chats
-WHERE chats.workspace_id = $1
+LEFT JOIN chat_user_states states ON states.workspace_id = chats.workspace_id AND states.chat_id = chats.id
+    AND states.user_id = $1
+WHERE chats.workspace_id = $2
     AND doc_id IS NULL
     AND (
-        ($2::text = '' AND (visibility = 'workspace' OR owner_user_id = $3))
-        OR ($2::text = 'private' AND visibility = 'private' AND owner_user_id = $3)
-        OR ($2::text = 'workspace' AND visibility = 'workspace')
+        ($3::text = '' AND (visibility = 'workspace' OR owner_user_id = $1))
+        OR ($3::text = 'private' AND visibility = 'private' AND owner_user_id = $1)
+        OR ($3::text = 'workspace' AND visibility = 'workspace')
     )
     AND ($4::boolean OR archived_at IS NULL)
-    AND (NOT $5::boolean OR (updated_at, id) < ($6::timestamptz, $7::uuid))
-ORDER BY updated_at DESC, id DESC LIMIT $8
+    AND (NOT $5::boolean
+        OR (COALESCE(states.pinned_at, '-infinity'), chats.updated_at, chats.id) <
+            (COALESCE($6::timestamptz, '-infinity'), $7::timestamptz, $8::uuid))
+ORDER BY COALESCE(states.pinned_at, '-infinity') DESC, chats.updated_at DESC, chats.id DESC LIMIT $9
 `
 
 type ListChatsParams struct {
-	WorkspaceID      uuid.UUID `json:"workspace_id"`
-	VisibilityFilter string    `json:"visibility_filter"`
-	OwnerUserID      uuid.UUID `json:"owner_user_id"`
-	IncludeArchived  bool      `json:"include_archived"`
-	HasCursor        bool      `json:"has_cursor"`
-	AfterUpdatedAt   time.Time `json:"after_updated_at"`
-	AfterID          uuid.UUID `json:"after_id"`
-	PageSize         int32     `json:"page_size"`
+	OwnerUserID      uuid.UUID          `json:"owner_user_id"`
+	WorkspaceID      uuid.UUID          `json:"workspace_id"`
+	VisibilityFilter string             `json:"visibility_filter"`
+	IncludeArchived  bool               `json:"include_archived"`
+	HasCursor        bool               `json:"has_cursor"`
+	AfterPinnedAt    pgtype.Timestamptz `json:"after_pinned_at"`
+	AfterUpdatedAt   time.Time          `json:"after_updated_at"`
+	AfterID          uuid.UUID          `json:"after_id"`
+	PageSize         int32              `json:"page_size"`
 }
 
 type ListChatsRow struct {
-	Chat           Chat  `json:"chat"`
-	PendingWakeups int64 `json:"pending_wakeups"`
+	Chat           Chat               `json:"chat"`
+	PendingWakeups int64              `json:"pending_wakeups"`
+	PinnedAt       pgtype.Timestamptz `json:"pinned_at"`
+	Running        bool               `json:"running"`
+	Unread         bool               `json:"unread"`
 }
 
 func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListChatsRow, error) {
 	rows, err := q.db.Query(ctx, listChats,
+		arg.OwnerUserID,
 		arg.WorkspaceID,
 		arg.VisibilityFilter,
-		arg.OwnerUserID,
 		arg.IncludeArchived,
 		arg.HasCursor,
+		arg.AfterPinnedAt,
 		arg.AfterUpdatedAt,
 		arg.AfterID,
 		arg.PageSize,
@@ -734,6 +753,9 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 			&i.Chat.DocID,
 			&i.Chat.DocThreadID,
 			&i.PendingWakeups,
+			&i.PinnedAt,
+			&i.Running,
+			&i.Unread,
 		); err != nil {
 			return nil, err
 		}

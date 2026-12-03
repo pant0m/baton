@@ -1696,19 +1696,26 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
 
 test("the chat list shows waiting for idle chats and omits it during a reply", async () => {
   const idle = wireChat({ pending_wakeups: 1 });
-  const busy = wireChat({ id: "chat-busy", title: "正在检查", pending_wakeups: 2 });
+  const busy = wireChat({ id: "chat-busy", title: "正在检查", pending_wakeups: 2, running: true, pinned_at: laterTime });
   const detail = chatRouteResponder({ chat: idle, messages: [] });
   const { client } = mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), (path, method) => {
-    if (path === "/api/chats") return Response.json({ chats: [idle, busy] });
+    if (path === "/api/chats") return Response.json({ chats: [busy, idle] });
     if (path === "/api/chats/chat-busy") {
       return Response.json({ chat: busy, messages: [], active_run: wireRun({ chat_id: busy.id, status: "running" }) });
     }
     return detail(path, method);
   });
   expect(await screen.findByText(t("chatWakeupWaitingPreview"))).toBeTruthy();
-  await waitFor(() => expect(client.getQueryState(workKeys.chat(workspace.id, busy.id, { limit: 1 }))?.status).toBe("success"));
   const busyRow = screen.getByRole("link", { name: busy.title }).closest("li");
+  expect(client.getQueryState(workKeys.chat(workspace.id, busy.id, { limit: 1 }))).toBeUndefined();
+  expect(busyRow?.textContent).toContain("正在输入…");
   expect(busyRow?.textContent).not.toContain(t("chatWakeupWaitingPreview"));
+  expect(within(busyRow!).getByLabelText("已置顶")).toBeTruthy();
+  fireEvent.click(within(busyRow!).getByRole("button", { name: /更多操作/u }));
+  expect(screen.getByRole("menuitem", { name: "取消置顶" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: t("chatRename") })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: t("chatArchive") })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: t("chatAgentSettings") })).toBeTruthy();
 });
 
 test("chat composer accepts pasted, dropped, and picked files and waits for uploads before sending", async () => {
@@ -1794,6 +1801,28 @@ test("queued wakeups display their instruction and disable editing", async () =>
   expect(within(queue).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
   expect(within(queue).getByRole("button", { name: t("chatQueuedDeleteLabel") })).toHaveProperty("disabled", false);
   expect(within(queue).getByRole("button", { name: t("chatQueuedSendNow") })).toHaveProperty("disabled", false);
+});
+
+test("viewing a chat records only the last committed reply in the visible transcript", async () => {
+  let newest = "seen-reply";
+  const { writes, client } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) => {
+    if (path.endsWith("/read")) return new Response(null, { status: 204 });
+    return chatRouteResponder({
+      ...emptyDetail,
+      unread_message_id: newest,
+      messages: [wireMessage({ id: newest, role: "assistant", author_type: "agent", body: "Latest reply" })],
+    })(path, method);
+  });
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/chats/chat-1/read", method: "POST", body: { message_id: "seen-reply" },
+  }));
+  newest = "next-reply";
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: workKeys.chat(workspace.id, "chat-1") });
+  });
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/chats/chat-1/read", method: "POST", body: { message_id: "next-reply" },
+  }));
 });
 
 test("issue references in chat render live chips and preserve the focus preview", async () => {

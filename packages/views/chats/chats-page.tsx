@@ -1,17 +1,17 @@
 "use client";
 
 import {
-  matchesSection, paths, useChat, useCreateChat, useInfiniteChats,
-  type Agent, type Chat, type ChatVisibilityFilter, type Member, type Runtime,
+  matchesSection, paths, useCreateChat, useInfiniteChats,
+  type Agent, type ChatListItem, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
+  Avatar, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
 } from "@baton/ui";
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
-import { IssueTime } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
-import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useAuth } from "../platform/auth-context";
+import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
@@ -19,22 +19,11 @@ import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
 import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatExecutorData } from "./chat-executor-data";
+import { ChatListRow } from "./chat-list-row";
 
 const NewChatDialog = lazy(() =>
   import("./new-chat-dialog").then(({ NewChatDialog }) => ({ default: NewChatDialog })),
 );
-
-function ChatWaitingPreview({ chatId, agentName }: { chatId: string; agentName: string }) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  // The list returns only the wakeup count. A one-turn detail page supplies the reply state.
-  const { data } = useChat(api, workspace.id, chatId, { limit: 1 });
-  return (
-    <span className="truncate">
-      {data && !data.activeRun && data.queuedRuns.length === 0 ? t("chatWakeupWaitingPreview") : agentName}
-    </span>
-  );
-}
 
 function QuickNewChatPopover({
   anchorRef,
@@ -208,7 +197,7 @@ function QuickNewChatPopover({
 function ChatList({ selected }: { selected: boolean }) {
   const workspace = useWorkspace();
   const api = useApi();
-  const { pathname } = useNavigation();
+  const { me } = useAuth();
   const headingId = useId();
   const pickerAnchorRef = useRef<HTMLDivElement>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -223,7 +212,7 @@ function ChatList({ selected }: { selected: boolean }) {
 
   const chats = useMemo(() => {
     if (!chatsQuery.data) return undefined;
-    const byId = new Map<string, Chat>();
+    const byId = new Map<string, ChatListItem>();
     for (const page of chatsQuery.data.pages) {
       for (const chat of page.chats) {
         if (!byId.has(chat.id)) byId.set(chat.id, chat);
@@ -336,45 +325,11 @@ function ChatList({ selected }: { selected: boolean }) {
         {!!visibleChats?.length && (
           <ul className="grid gap-1">
             {visibleChats.map(chat => {
-              const href = paths.chat(workspace.slug, chat.id);
-              const current = pathname === href;
               const agent = findById(agents, chat.agentId);
-              const displayAgentName = agentName(chat.agentId, agents);
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
-              const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
-              return (
-                <li
-                  key={chat.id}
-                  className={`relative flex min-w-0 items-center gap-2.5 rounded-control px-3 py-2 transition-colors
-                    ${current ? "bg-surface-subtle" : "hover:bg-canvas"}`}
-                >
-                  <Avatar name={displayAgentName} kind="agent" size="sm" className="mt-0.5"
-                    avatar={agent?.avatar} seed={agent?.id ?? chat.agentId} isChiefOfStaff={agent?.isChiefOfStaff}
-                    badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
-                  <div className="grid min-w-0 flex-1 gap-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {/* The link stretches over the row so the whole item is clickable while its name stays the title. */}
-                      <NavigationLink
-                        variant="title"
-                        className="min-w-0 flex-1 truncate text-[13.5px] after:absolute after:inset-0 after:rounded-control"
-                        href={href}
-                      >
-                        {chat.title.trim() || displayAgentName}
-                      </NavigationLink>
-                      <span className="shrink-0 text-caption text-muted"><IssueTime value={chat.updatedAt} /></span>
-                    </div>
-                    <div className="flex min-w-0 items-center gap-2 text-caption text-muted">
-                      {chat.pendingWakeups > 0
-                        ? <ChatWaitingPreview chatId={chat.id} agentName={displayAgentName} />
-                        : <span className="truncate">{displayAgentName}</span>}
-                      {chat.visibility === "workspace" && (
-                        <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
-                      )}
-                      {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
-                    </div>
-                  </div>
-                </li>
-              );
+              return <ChatListRow key={chat.id} chat={chat} agent={agent} agentName={agentName(chat.agentId, agents)}
+                runtimeOnline={executor.runtimeOnline}
+                canManage={chat.ownerUserId === me.user.id || (chat.visibility === "workspace" && workspace.role !== "member")} />;
             })}
           </ul>
         )}

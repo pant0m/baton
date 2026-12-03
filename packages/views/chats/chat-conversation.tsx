@@ -9,6 +9,7 @@ import {
   useAckChatDraftRecovery,
   useChat,
   useChatWakeups,
+  useMarkChatRead,
   useRestoreChat,
   useSendChatMessage,
   useSquads,
@@ -595,6 +596,26 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
   const latestTurnMessage = orderedMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
+  const unreadMessageId = detail?.unreadMessageId;
+  const showingUnreadReply = Boolean(unreadMessageId && orderedMessages.some(message => message.id === unreadMessageId));
+  const { mutate: markChatRead } = useMarkChatRead(api, workspace.id);
+  const markedReply = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!unreadMessageId || !showingUnreadReply || scrolledUp) return;
+    const markVisibleReply = () => {
+      if (document.hidden || markedReply.current === unreadMessageId) return;
+      markedReply.current = unreadMessageId;
+      markChatRead({ chatId: id, messageId: unreadMessageId }, {
+        onError: () => {
+          if (markedReply.current === unreadMessageId) markedReply.current = undefined;
+        },
+      });
+    };
+    markVisibleReply();
+    document.addEventListener("visibilitychange", markVisibleReply);
+    return () => document.removeEventListener("visibilitychange", markVisibleReply);
+  }, [id, markChatRead, scrolledUp, showingUnreadReply, unreadMessageId]);
+
   // Keep following the newest turn while the reader is at the bottom; leave them alone once they scroll up.
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);

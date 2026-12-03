@@ -6,7 +6,7 @@ import { CommentSchema, CommentListSchema, CommentRoutingPreviewSchema, CommentR
 import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import {
-  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, ChatSuggestionListSchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
+  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, ChatSuggestionListSchema, ChatSummarySchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
   PublishedIssueBundleSchema, parseSynthesizedChatDraftResponse, publishChatIssueBundleBody, synthesizeChatDraftBody,
 } from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
@@ -55,6 +55,15 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         scope,
         data => ChatListPageSchema.parse(data),
       );
+    },
+    getChatSummary(scope = {}) {
+      return request(`${chatsPath}/summary`, scope, data => ChatSummarySchema.parse(data));
+    },
+    markChatRead(chatId, messageId, scope = {}) {
+      return request(() => `${chatPath(chatId)}/read`, { ...scope, method: "POST", body: { message_id: messageId } });
+    },
+    setChatPinned(chatId, pinned, scope = {}) {
+      return request(() => `${chatPath(chatId)}/pin`, { ...scope, method: "PUT", body: { pinned } });
     },
     createChat({ agent_id, title, visibility, auto_mode }) {
       return request(

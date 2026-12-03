@@ -149,6 +149,7 @@ type ChatListInput struct {
 type chatCursor struct {
 	WorkspaceID, OwnerUserID, ID uuid.UUID
 	UpdatedAt                    time.Time
+	PinnedAt                     *time.Time
 }
 
 func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatListInput) ([]db.ListChatsRow, *string, error) {
@@ -176,14 +177,18 @@ func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatLis
 			return nil, nil, ErrValidation{Field: "cursor", Message: "invalid chat cursor"}
 		}
 		p.HasCursor, p.AfterUpdatedAt, p.AfterID = true, c.UpdatedAt, c.ID
+		p.AfterPinnedAt = pgconv.TimestamptzPtr(c.PinnedAt)
 	}
 	rows, err := s.queries.ListChats(ctx, p)
 	if err != nil || len(rows) <= int(limit) {
 		return rows, nil, err
 	}
 	rows = rows[:limit]
-	last := rows[len(rows)-1].Chat
-	raw, err := json.Marshal(chatCursor{WorkspaceID: ws, OwnerUserID: userID, ID: last.ID, UpdatedAt: last.UpdatedAt})
+	last := rows[len(rows)-1]
+	raw, err := json.Marshal(chatCursor{
+		WorkspaceID: ws, OwnerUserID: userID, ID: last.Chat.ID, UpdatedAt: last.Chat.UpdatedAt,
+		PinnedAt: pgconv.PtrTimestamptz(last.PinnedAt),
+	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode chat cursor: %w", err)
 	}
@@ -304,6 +309,7 @@ type ChatDetail struct {
 	Chat                 db.Chat
 	PendingWakeups       int64
 	Messages             []db.ChatMessage
+	UnreadMessageID      *uuid.UUID
 	MessageAttachments   map[uuid.UUID][]db.Attachment
 	DraftAttachments     []db.Attachment
 	ActiveRun            *db.Run
@@ -325,6 +331,15 @@ func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in Chat
 			return chatLookupError(err)
 		}
 		out.Chat = chat
+		if in.BeforeTurnSeq == nil && !chat.DocID.Valid {
+			unreadID, err := q.LatestUnreadChatReply(ctx, db.LatestUnreadChatReplyParams{WorkspaceID: ws, ChatID: id, UserID: userID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("find latest unread chat reply: %w", err)
+			}
+			if err == nil {
+				out.UnreadMessageID = &unreadID
+			}
+		}
 		out.PendingWakeups, err = q.CountPendingChatWakeups(ctx, db.CountPendingChatWakeupsParams{WorkspaceID: ws, ChatID: id})
 		if err != nil {
 			return fmt.Errorf("count pending chat wakeups: %w", err)
@@ -1193,6 +1208,9 @@ func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) erro
 		}
 		if err := q.DeleteWakeupsByChat(ctx, db.DeleteWakeupsByChatParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
+		}
+		if err := q.DeleteChatUserStates(ctx, db.DeleteChatUserStatesParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return fmt.Errorf("delete chat user states: %w", err)
 		}
 		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id})
 	})
