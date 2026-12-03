@@ -7,7 +7,7 @@ import { CodeSettingsPage } from "./code-settings-page";
 import { failure, library, mountSettings } from "./settings-test-support";
 
 const timestamp = "2026-11-30T08:00:00Z";
-const githubLoginHint = "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN，这两件事都和这一项无关。";
+const githubLoginHint = "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN 或 GH_TOKEN，这两件事都和这一项无关。";
 
 async function expectGitHubLoginStatus(status: string) {
   expect(await screen.findByText(status, { exact: true })).toBeTruthy();
