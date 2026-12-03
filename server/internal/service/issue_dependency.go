@@ -100,9 +100,6 @@ func (s *IssueService) RemoveDependency(ctx context.Context, ws uuid.UUID, ref s
 }
 
 func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, blockerRef string, remove *uuid.UUID) error {
-	if _, isRun := RunPrincipalFrom(ctx); isRun {
-		return ErrRunForbidden
-	}
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
 		return err
@@ -120,6 +117,14 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 		issue, err := LoadIssue(ctx, q, workspace, ref)
 		if err != nil {
 			return err
+		}
+		if run, ok := RunPrincipalFrom(ctx); ok {
+			if run.WorkspaceID != ws || run.IsGuest || run.Scope == "chat" {
+				return ErrRunForbidden
+			}
+			if !run.IsChiefOfStaff && run.IssueID != issue.ID && !runManagesChild(run, issue) {
+				return ErrRunForbidden
+			}
 		}
 		issueID = issue.ID
 		// A normal assignee edit can take the issue lock without the workspace lock.
@@ -146,17 +151,23 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 			if cycle {
 				return ErrDependencyCycle
 			}
-			return s.insertIssueDependency(ctx, q, actor, ws, issueID, blockerID)
+			if err := s.insertIssueDependency(ctx, q, actor, ws, issueID, blockerID); err != nil {
+				return err
+			}
+		} else {
+			blockerID = *remove
+			deleted, err := q.DeleteIssueDependency(ctx, db.DeleteIssueDependencyParams{WorkspaceID: ws, IssueID: issueID, BlockerID: blockerID})
+			if err != nil {
+				return fmt.Errorf("remove issue dependency: %w", err)
+			}
+			if deleted == 0 {
+				return ErrDependencyNotFound
+			}
+			if err := s.Runs.recordDependencyActivity(ctx, q, actor, ws, issueID, "dependency_removed", blockerID); err != nil {
+				return err
+			}
 		}
-		blockerID = *remove
-		deleted, err := q.DeleteIssueDependency(ctx, db.DeleteIssueDependencyParams{WorkspaceID: ws, IssueID: issueID, BlockerID: blockerID})
-		if err != nil {
-			return fmt.Errorf("remove issue dependency: %w", err)
-		}
-		if deleted == 0 {
-			return ErrDependencyNotFound
-		}
-		return s.Runs.recordDependencyActivity(ctx, q, actor, ws, issueID, "dependency_removed", blockerID)
+		return fenceRunWrite(ctx, q, ws, s.now)
 	})
 	if err != nil {
 		return err
