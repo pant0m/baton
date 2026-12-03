@@ -428,7 +428,13 @@ func (h *Handler) stopChatRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, userID := chatScope(r)
-	out, err := h.chats.StopRun(r.Context(), ws, userID, id, runID)
+	var data struct {
+		QueuedAction string `json:"queued_action"`
+	}
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &data, 64<<10) {
+		return
+	}
+	out, err := h.chats.StopRun(r.Context(), ws, userID, id, runID, service.StopChatRunOptions{QueuedAction: data.QueuedAction})
 	if err != nil {
 		h.collaborationError(w, "stop chat run", err)
 		return

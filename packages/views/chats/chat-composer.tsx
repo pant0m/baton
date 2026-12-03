@@ -25,12 +25,16 @@ import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
+import { chatComposerPreferences, useChatComposerPreferences } from "../platform/chat-composer-preferences";
+import { useCurrentWorkPage, useRecentWorkPages } from "../platform/current-work-page";
+import { ChatPageContextChip, pageMentionOption } from "./chat-page-context";
 import { useChatDraftStore } from "./chat-draft-store";
 import { findById, findMember } from "../shared/actor-directory";
 import { useAgentWorkload } from "../shared/agent-workload";
 import {
   DEFAULT_MENTION_GROUP_ORDER,
   detectComposerTrigger,
+  formatMentionMarkdown,
   groupMentionOptions,
   UnifiedComposerPopover,
   type ComposerTrigger,
@@ -40,6 +44,8 @@ import {
 import { MentionHighlight } from "../shared/mention-highlight";
 import { parseMentionText, useMentionText } from "../shared/mention-text";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
+
+const CHAT_MENTION_GROUP_ORDER = ["current-page", "recent-pages", ...DEFAULT_MENTION_GROUP_ORDER] as const;
 
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
 
@@ -222,6 +228,7 @@ export function describeChatExecutor(
 
 export const chatErrorMessage = errorDescriber({
   chat_archived: "chatErrorArchived",
+  run_already_finished: "chatRunAlreadyFinished",
   busy_runs_require_action: "chatErrorBusyRequiresAction",
   run_not_steerable: "chatErrorNotSteerable",
   busy_run_state_changed: "chatErrorStateChanged",
@@ -299,7 +306,13 @@ export function ChatComposer({
   const dismissRecoveryNotice = useChatDraftStore(draftScope, state => state.dismissRecoveryNotice);
 
   const [validationError, setValidationError] = useState<string>();
-  const [busyPreference, setBusyPreference] = useState<{ runId: string; mode: ChatBusyAction }>();
+  const busyPreference = useChatComposerPreferences(state => state.busyModes[draftScope.userId]) ?? "steer";
+  const { pathname, page: currentPage } = useCurrentWorkPage();
+  const pageSelectionKey = `${draftScope.userId}:${workspace.id}:${draftScope.chatId}:${pathname}`;
+  const [attachedPageKey, setAttachedPageKey] = useState<string>();
+  const currentPageOption = currentPage ? pageMentionOption(currentPage) : undefined;
+  const attachedPage = currentPageOption !== undefined && attachedPageKey === pageSelectionKey;
+  const pageMention = attachedPage ? formatMentionMarkdown(currentPageOption).trimEnd() : undefined;
   const [trigger, setTrigger] = useState<ComposerTrigger>();
   const [activeIndexRaw, setActiveIndexRaw] = useState(0);
   const [selectedSkill, setSelectedSkill] = useState<SkillSlashOption>();
@@ -362,7 +375,11 @@ export function ChatComposer({
 
   useEffect(() => {
     pendingOpIdRef.current = null;
-  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, draft, selectedSkill?.name, selectedProjectId]);
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, storedDraft, selectedSkill?.name, selectedProjectId, pageMention]);
+
+  useEffect(() => {
+    setAttachedPageKey(undefined);
+  }, [pageSelectionKey]);
 
   useEffect(() => {
     setSelectedSkill(undefined);
@@ -389,14 +406,13 @@ export function ChatComposer({
   const canSend = !readOnly && !executorBlocked;
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
   const isSteerable = activeRun?.status === "running" && activeRun.steerable;
-  const selectedMode: ChatBusyAction = isSteerable
-    ? (busyPreference?.runId === activeRun.id ? busyPreference.mode : "steer")
-    : "queue";
+  const selectedMode: ChatBusyAction = isSteerable ? busyPreference : "queue";
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
   const mentionTerm = trigger?.kind === "mention" ? trigger.term : "";
   const skillTerm = trigger?.kind === "skill" ? trigger.term : "";
+  const recentPages = useRecentWorkPages(draftScope.userId, mentionActive, currentPage);
 
   const agentsQuery = useQuery({ ...agentsQueryOptions(api, workspace.id), enabled: mentionActive });
   const workloadMap = useAgentWorkload(mentionActive);
@@ -483,7 +499,17 @@ export function ChatComposer({
       }
     }
   }
-  const { flat: mentionOptions } = groupMentionOptions(rawMentionOptions, DEFAULT_MENTION_GROUP_ORDER);
+  const pageOptions: UnifiedMentionOption[] = [];
+  if (mentionActive) {
+    if (currentPageOption) pageOptions.push({ ...currentPageOption, group: "current-page" });
+    for (const page of recentPages) pageOptions.push({ ...pageMentionOption(page), group: "recent-pages" });
+  }
+  const matchingPages = pageOptions.filter(option => option.insertLabel?.toLowerCase().includes(mentionTerm.toLowerCase()));
+  const prioritizedPages = new Set(matchingPages.map(option => `${option.type}:${option.id}`));
+  const { flat: mentionOptions } = groupMentionOptions(
+    [...matchingPages, ...rawMentionOptions.filter(option => !prioritizedPages.has(`${option.type}:${option.id}`))],
+    CHAT_MENTION_GROUP_ORDER,
+  );
 
   const skillOptions: SkillSlashOption[] = skillActive
     ? (skillsQuery.data?.skills ?? [])
@@ -599,7 +625,7 @@ export function ChatComposer({
     setValidationError(undefined);
     setTrigger(undefined);
     setProjectMenuOpen(false);
-    const body = storedDraft;
+    const body = pageMention ? `${pageMention}\n\n${storedDraft}` : storedDraft;
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
@@ -618,6 +644,7 @@ export function ChatComposer({
     if (succeeded) {
       pendingOpIdRef.current = null;
       setSelectedSkill(undefined);
+      setAttachedPageKey(undefined);
       clearDraft();
     }
   }
@@ -659,6 +686,14 @@ export function ChatComposer({
         </Callout>
       )}
       {canSend && executorNotice && <p role="status" className="text-caption text-muted">{executorNotice}</p>}
+      {!readOnly && currentPageOption?.insertLabel && (
+        <ChatPageContextChip
+          label={currentPageOption.insertLabel}
+          attached={attachedPage}
+          disabled={sending}
+          onToggle={() => setAttachedPageKey(attachedPage ? undefined : pageSelectionKey)}
+        />
+      )}
 
       <form
         className="grid min-w-0 gap-2.5"
@@ -679,6 +714,7 @@ export function ChatComposer({
               mode="mention"
               id={listId}
               options={mentionOptions}
+              groupOrder={CHAT_MENTION_GROUP_ORDER}
               activeIndex={activeIndex}
               onSelect={selectMention}
               placement="above"
@@ -906,7 +942,7 @@ export function ChatComposer({
                             value={option}
                             checked={checked}
                             disabled={sending}
-                            onChange={() => setBusyPreference({ runId: activeRun.id, mode: option })}
+                            onChange={() => chatComposerPreferences.getState().setBusyMode(draftScope.userId, option)}
                           />
                           <span>{t(option === "steer" ? "chatBusySteer" : "chatBusyQueue")}</span>
                         </label>

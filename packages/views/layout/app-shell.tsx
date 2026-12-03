@@ -19,6 +19,7 @@ import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
+import { useRecordWorkPageVisit } from "../platform/current-work-page";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
@@ -373,6 +374,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function AppShellFrame({ children }: { children: ReactNode }) {
   const { me } = useAuth();
+  useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();
   const { pathname, push } = useNavigation();
   const quickChat = useQuickChat();

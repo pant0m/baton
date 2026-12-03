@@ -79,10 +79,13 @@ test("recovers the real issue after losing the private publication response and 
   expect(issues.map((i) => i.identifier)).toEqual([identifier]);
 });
 
-test("a private draft survives switching surfaces and the issue reference stays editable", async ({ page }) => {
+test("a private draft survives switching surfaces and current-page context is removable", async ({ page }) => {
   const ws = await workspace(page);
   const parent = await write(page, "POST", "/api/issues", ws.id, { title: "Gray release" });
   const { identifier } = (await parent.json()) as { identifier: string };
+  const project = await write(page, "POST", "/api/projects", ws.id, { name: "Release planning" });
+  expect(project.status()).toBe(201);
+  const { id: projectId } = (await project.json()) as { id: string };
   const agent = await write(page, "POST", "/api/agents", ws.id, { name: "Private planner" });
   const { id: agentId } = (await agent.json()) as { id: string };
   const chat = await write(page, "POST", "/api/chats", ws.id, { agent_id: agentId, title: "Private draft" });
@@ -90,17 +93,26 @@ test("a private draft survives switching surfaces and the issue reference stays 
     chat: { id },
   } = (await chat.json()) as { chat: { id: string } };
   await write(page, "POST", `/api/chats/${id}/messages`, ws.id, { body: "Release note with private context." });
+  await page.goto(`/${ws.slug}/projects/${projectId}`);
+  await expect(page.getByRole("heading", { name: "Release planning", exact: true })).toBeVisible();
   const detail = `/${ws.slug}/issues/${identifier}`;
   await page.goto(detail);
   await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle") });
   await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
   const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
+  await editor.fill("@");
+  const picker = drawer.getByRole("listbox", { name: t("mentionActors") });
+  await expect(picker.getByText("当前页", { exact: true })).toBeVisible();
+  await expect(picker.getByText("最近访问", { exact: true })).toBeVisible();
+  await expect(picker.getByRole("option").nth(0)).toContainText("Gray release");
+  await expect(picker.getByRole("option").nth(1)).toContainText("Release planning");
   await editor.fill("Please check this task.");
-  await drawer.getByRole("button", { name: `${t("chatAttachIssue")} · ${identifier}` }).click();
-  await expect(editor).toHaveValue(new RegExp(identifier));
-  await drawer.getByRole("button", { name: t("chatRemoveIssue") }).click();
+  await drawer.getByRole("button", { name: `把当前页加为上下文：${identifier} Gray release` }).click();
   await expect(editor).toHaveValue("Please check this task.");
+  await drawer.getByRole("button", { name: "移除当前页上下文" }).click();
+  await drawer.getByRole("button", { name: `把当前页加为上下文：${identifier} Gray release` }).click();
+  await expect(drawer.getByRole("button", { name: "移除当前页上下文" })).toBeVisible();
   await drawer.getByRole("button", { name: t("chatIssueCreate") }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Public release note");
@@ -108,6 +120,7 @@ test("a private draft survives switching surfaces and the issue reference stays 
   await dialog.getByRole("button", { name: t("cancel"), exact: true }).click();
   await drawer.getByRole("link", { name: t("quickChatOpenFull") }).click();
   await expect(page).toHaveURL(`/${ws.slug}/chats/${id}`);
+  await expect(page.getByRole("button", { name: "移除当前页上下文" })).toHaveCount(0);
   await page.reload();
   await page.getByRole("button", { name: t("chatIssueCreate") }).click();
   await expect(dialog.getByLabel(t("issueDescription"), { exact: true })).toHaveValue(

@@ -20,6 +20,7 @@ import {
   workflowsQueryOptions,
   type Agent,
   type ChatMessage,
+  type ChatQueuedAction,
   type ChatRunSummary,
   type ChatVisibility,
   type Member,
@@ -46,7 +47,8 @@ import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposer
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
-import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
+import { ChatIssueAction } from "./chat-issue-action";
+import { ChatQueuedMessages } from "./chat-queued-messages";
 import { findById, findMember } from "../shared/actor-directory";
 import { formatCompactDuration, formatRunTimeWindow } from "../runs/run-display";
 import { RunLogModal } from "../runs/run-log-modal";
@@ -449,14 +451,15 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     }
   }
 
-  async function stop(runId: string) {
+  async function stop(runId: string, queuedAction?: ChatQueuedAction): Promise<boolean> {
     try {
-      const result = await stopRun.mutateAsync({ chatId: id, runId });
+      const result = await stopRun.mutateAsync({ chatId: id, runId, queuedAction });
       if (result.restoredDraft !== null) {
         recoverAndAck(id, runId, result.restoredDraft);
       }
+      return true;
     } catch {
-      // Error surfaced via stopRun.error in ChatStreamTurn or queued runs panel.
+      return false;
     }
   }
 
@@ -809,9 +812,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: hasWorkflowMention });
 
   const stoppingRunId = stopRun.isPending ? stopRun.variables?.runId : undefined;
-  const queuedStopError = stopRun.isError && (!activeRun || stopRun.variables?.runId !== activeRun.id)
-    ? chatErrorMessage(stopRun.error)
-    : undefined;
+  const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
   const hasDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
@@ -1022,54 +1023,6 @@ export function ChatConversationPane({ conversation, compact = false }: {
               </>
             )}
 
-            {queuedRuns.length > 0 && (
-              <Callout tone="info" role="status">
-                <div className="grid gap-3 text-caption">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {t("chatQueuedCount", { count: queuedRuns.length })}
-                    </span>
-                    <span className="text-muted">{t("chatQueuedHint")}</span>
-                  </div>
-                  <ol className="grid gap-2">
-                    {queuedRuns.map((queuedRun, index) => {
-                      const linkedMessage = orderedMessages.find(
-                        message => message.runId === queuedRun.id && message.role === "user",
-                      );
-                      return (
-                        <li
-                          key={queuedRun.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface px-3 py-2"
-                        >
-                          <div className="grid min-w-0 gap-0.5">
-                            <span className="font-medium text-ink">
-                              {t("chatQueuedItemLabel", { index: index + 1 })}
-                            </span>
-                            {linkedMessage && (
-                              <span className="truncate text-muted">{linkedMessage.body}</span>
-                            )}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <IssueTime value={queuedRun.createdAt} />
-                            <Button
-                              variant="ghost"
-                              loading={stoppingRunId === queuedRun.id}
-                              disabled={stopRun.isPending}
-                              onClick={() => void stop(queuedRun.id)}
-                            >
-                              {t("chatStop")}
-                            </Button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                  {queuedStopError && (
-                    <Callout tone="warning" role="alert">{queuedStopError}</Callout>
-                  )}
-                </div>
-              </Callout>
-            )}
           </section>
         </div>
 
@@ -1088,7 +1041,18 @@ export function ChatConversationPane({ conversation, compact = false }: {
       </div>
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
-        {!chat.docThreadId && !chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
+        <ChatQueuedMessages
+          key={chat.id}
+          runs={queuedRuns}
+          messages={orderedMessages}
+          activeRunId={activeRun?.id}
+          compact={compact}
+          stoppingRunId={stoppingRunId}
+          queueError={queuedStopError}
+          activeStopError={stopRun.isError && stopRun.variables?.runId === activeRun?.id ? chatErrorMessage(stopRun.error) : undefined}
+          onStop={stop}
+          onEdit={() => composerRef.current?.focusInput()}
+        />
         <ChatComposer
           draftScope={draftScope}
           composerRef={composerRef}

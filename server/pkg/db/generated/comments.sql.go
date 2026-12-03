@@ -429,6 +429,51 @@ func (q *Queries) ListIssueDeltaCommentsInternal(ctx context.Context, arg ListIs
 	return items, nil
 }
 
+const listLatestChatIssueComments = `-- name: ListLatestChatIssueComments :many
+SELECT author_type, author_id, created_at, body
+FROM comments
+WHERE workspace_id = $1 AND issue_id = $2 AND deleted_at IS NULL
+ORDER BY created_at DESC, id DESC
+LIMIT 5
+`
+
+type ListLatestChatIssueCommentsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+type ListLatestChatIssueCommentsRow struct {
+	AuthorType string    `json:"author_type"`
+	AuthorID   uuid.UUID `json:"author_id"`
+	CreatedAt  time.Time `json:"created_at"`
+	Body       string    `json:"body"`
+}
+
+func (q *Queries) ListLatestChatIssueComments(ctx context.Context, arg ListLatestChatIssueCommentsParams) ([]ListLatestChatIssueCommentsRow, error) {
+	rows, err := q.db.Query(ctx, listLatestChatIssueComments, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestChatIssueCommentsRow{}
+	for rows.Next() {
+		var i ListLatestChatIssueCommentsRow
+		if err := rows.Scan(
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.CreatedAt,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadAgentAuthors = `-- name: ListThreadAgentAuthors :many
 SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id, author_squad_id, author_is_guest, source_run_id, resolved_at, resolved_by, issue_seq FROM comments WHERE workspace_id = $1 AND issue_id = $2
     AND (id = $3 OR root_id = $3)

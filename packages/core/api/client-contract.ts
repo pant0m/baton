@@ -22,7 +22,7 @@ import type {
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
   Chat, ChatDetail, ChatListPage, ChatSuggestionList, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
-  StopChatRunResponse, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
+  StopChatRunResponse, ChatQueuedAction, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
 import type { MCPServer, MCPServerList, MCPOAuthStartResponse, WorkspaceMCPServer, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
@@ -263,7 +263,7 @@ export interface ApiClient {
   updateChat(id: string, input: UpdateChatInput): Promise<Chat>;
   sendChatMessage(id: string, input: SendChatMessageInput): Promise<SendChatMessageResponse>;
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
-  stopChatRun(chatId: string, runId: string): Promise<StopChatRunResponse>;
+  stopChatRun(chatId: string, runId: string, queuedAction?: ChatQueuedAction): Promise<StopChatRunResponse>;
   ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
   listChatSuggestions(chatId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
   archiveChat(id: string): Promise<Chat>;

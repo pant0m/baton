@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChatDocReferenceContextAndVisibility(t *testing.T) {
@@ -171,7 +172,7 @@ func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
 	privProjUUID := pgconv.UUID(privProj.ID)
 	privIssue, err := f.issues.Create(ownerCtx, f.ws, f.actor, service.IssueInput{
 		Title:       new("Secret Task"),
-		Description: new("Confidential task payload"),
+		Description: new("First line\nSecond line\n" + strings.Repeat("描", 3000-23) + "description overflow"),
 		Priority:    new("urgent"),
 		ProjectID:   &privProjUUID,
 	})
@@ -184,6 +185,18 @@ func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	for i := range 7 {
+		body := fmt.Sprintf("private comment %d \nDetails ", i) + strings.Repeat("評", 1000) + "comment overflow"
+		at := statusClock().Add(time.Duration(i) * time.Minute)
+		_, err := f.pool.Exec(ownerCtx, `INSERT INTO comments
+			(id, workspace_id, issue_id, author_type, author_id, body, created_at, updated_at, deleted_at)
+			VALUES ($1, $2, $3, 'member', $4, $5, $6, $6, CASE WHEN $7 THEN $6::timestamptz END)`,
+			uuid.New(), f.ws, privIssue.ID, f.owner, body, at, i == 6)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	outsider := createWorkspaceUser(t, f.q, "chat-ref-outsider@example.test")
@@ -251,16 +264,62 @@ func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	issueRefs := []string{fmt.Sprintf("[private](mention://issue/%s)", privIssue.ID), fmt.Sprintf("[public](mention://issue/%s)", pubIssue.ID)}
+	var beyondBudget uuid.UUID
+	for i := range 2 {
+		issue, err := f.issues.Create(ownerCtx, f.ws, f.actor, service.IssueInput{Title: new(fmt.Sprintf("Additional task %d", i))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		issueRefs = append(issueRefs, fmt.Sprintf("[extra](mention://issue/%s)", issue.ID))
+		beyondBudget = issue.ID
+	}
 	ownerSent, err := chats.SendMessage(ownerCtx, f.ws, f.owner, ownerChat.ID, service.SendChatMessageInput{
-		Body:             fmt.Sprintf("[x](mention://issue/%s)", privIssue.ID),
+		Body:             strings.Join(issueRefs, " "),
 		ContextProjectID: &privProj.ID,
 	})
 	if err != nil {
 		t.Fatalf("owner context_project_id failed: %v", err)
 	}
 	ownerBundle := f.claimByRunID(t, ownerSent.Run.ID)
-	if len(ownerBundle.Chat.ContextItems) != 2 {
-		t.Errorf("owner context items = %+v, want 2", ownerBundle.Chat.ContextItems)
+	if len(ownerBundle.Chat.ContextItems) != 4 {
+		t.Fatalf("owner context items = %d, want one project and three issues", len(ownerBundle.Chat.ContextItems))
+	}
+
+	owner, err := f.q.GetUserByID(ownerCtx, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundPrivateIssue bool
+	for _, item := range ownerBundle.Chat.ContextItems {
+		if item.ID == beyondBudget.String() {
+			t.Errorf("fourth issue exceeded the context budget")
+		}
+		if item.ID != privIssue.ID.String() {
+			continue
+		}
+		foundPrivateIssue = true
+		if got := strings.Count(item.Summary, "private comment "); got != 5 {
+			t.Errorf("included %d comments, want 5", got)
+		}
+		for _, expected := range []string{
+			"First line\n    Second line", strings.Repeat("描", 3000-23),
+			"private comment 1", "private comment 5", "\n    Details ",
+			owner.Name + " (" + statusClock().Add(5*time.Minute).Format(time.RFC3339) + ")",
+		} {
+			if !strings.Contains(item.Summary, expected) {
+				t.Errorf("expected content missing from issue context (length %d)", len(expected))
+			}
+		}
+		for _, unexpected := range []string{"description overflow", "comment overflow", "private comment 0 ", "private comment 6 "} {
+			if strings.Contains(item.Summary, unexpected) {
+				t.Errorf("unexpected issue context: %s", unexpected)
+			}
+		}
+	}
+
+	if !foundPrivateIssue {
+		t.Error("the owner did not receive the referenced private issue")
 	}
 
 	hiddenChat, err := chats.Create(outsiderCtx, f.ws, outsider, service.CreateChatInput{
@@ -294,4 +353,3 @@ func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
 		t.Errorf("run without a trigger member lost a private task: %v", err)
 	}
 }
-

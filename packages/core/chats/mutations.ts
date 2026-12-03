@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
-import { parseBusyRunConflict } from "../api/errors";
+import { ApiError, parseBusyRunConflict } from "../api/errors";
 import { invalidateWithFreshRead, writeIssue } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type {
   Chat,
   ChatDetail,
+  ChatQueuedAction,
   CreateChatInput,
   PublishChatIssueBundleInput,
   SendChatMessageInput,
@@ -67,12 +68,18 @@ export function useSendChatMessage(api: ApiClient, wsId: string) {
 export function useStopChatRun(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ chatId, runId }: { chatId: string; runId: string }) => api.stopChatRun(chatId, runId),
+    mutationFn: ({ chatId, runId, queuedAction }: { chatId: string; runId: string; queuedAction?: ChatQueuedAction }) =>
+      api.stopChatRun(chatId, runId, queuedAction),
     onSuccess: async (_, { chatId, runId }) => {
       await Promise.all([
         refreshChat(client, wsId, chatId),
         invalidateWithFreshRead(client, { queryKey: workKeys.runInputs(wsId, runId), exact: true }),
       ]);
+    },
+    onError: async (error, { chatId }) => {
+      if (error instanceof ApiError && (error.code === "busy_run_state_changed" || error.code === "run_already_finished")) {
+        await refreshChat(client, wsId, chatId);
+      }
     },
   });
 }

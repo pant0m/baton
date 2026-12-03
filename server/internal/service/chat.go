@@ -840,7 +840,19 @@ type StopChatRunResult struct {
 	RestoredDraft *string
 }
 
-func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UUID) (StopChatRunResult, error) {
+type StopChatRunOptions struct {
+	QueuedAction string
+}
+
+func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UUID, options ...StopChatRunOptions) (StopChatRunResult, error) {
+	var action string
+	if len(options) > 0 {
+		action = options[0].QueuedAction
+	}
+	if action != "" && action != "edit" && action != "delete" {
+		return StopChatRunResult{}, ErrValidation{Field: "queued_action", Message: "expected edit or delete"}
+	}
+	discard := action == "delete"
 	var out StopChatRunResult
 	var chat db.Chat
 	var inputs []db.RunInput
@@ -859,6 +871,9 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		}
 		out.Run = run
 		if run.Status == "cancelled" {
+			if discard {
+				return nil
+			}
 			draft, err := readDraftRecovery(chat)
 			if draft != nil && draft.RunID == runID {
 				out.RestoredDraft = &draft.Body
@@ -867,6 +882,9 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		}
 		if terminalRun(run.Status) {
 			return ErrRunAlreadyFinished
+		}
+		if action != "" && run.Status != "queued" {
+			return ErrBusyRunStateChanged
 		}
 		now := s.now()
 		queuedInputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: runID})
@@ -910,7 +928,7 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		}
 		// The visible turn can move to a retry or fallback, but its withdrawn receipt belongs to the original send.
 		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: pgconv.Timestamptz(now)})
-		if err != nil || len(messages) == 0 {
+		if err != nil || len(messages) == 0 || discard {
 			return err
 		}
 		parts := make([]string, 0, len(messages)+1)

@@ -1376,6 +1376,9 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 	seen := make(map[Mention]struct{}, len(mentions))
 	items := make([]protocol.ChatContextItem, 0, len(mentions))
 	var issuePrefix string
+	// Each detailed issue contributes at most 3,000 description and 5,000 comment characters.
+	const maxReferencedIssues = 3
+	issueCount := 0
 	for _, m := range mentions {
 		if _, dup := seen[m]; dup {
 			continue
@@ -1441,6 +1444,9 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 				Label: name,
 			})
 		case "issue":
+			if issueCount == maxReferencedIssues {
+				continue
+			}
 			issue, err := visibleIssue(ctx, q, ws, m.ID)
 			if errors.Is(err, ErrIssueNotFound) {
 				continue
@@ -1456,18 +1462,16 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 				issuePrefix = wsRow.IssuePrefix
 			}
 			identifier := FormatIssueIdentifier(issuePrefix, issue.Number)
-			summaryParts := []string{"status=" + issue.StatusKey}
-			if issue.Priority != "" && issue.Priority != PriorityNone {
-				summaryParts = append(summaryParts, "priority="+issue.Priority)
+			summary, err := chatIssueSummary(ctx, q, issue)
+			if err != nil {
+				return nil, err
 			}
-			if desc := summarizeContextText(NeutralDocMentions(issue.Description), 200); desc != "" {
-				summaryParts = append(summaryParts, desc)
-			}
+			issueCount++
 			items = append(items, protocol.ChatContextItem{
 				Kind:    "issue",
 				ID:      issue.ID.String(),
 				Label:   identifier + " " + issue.Title,
-				Summary: strings.Join(summaryParts, " "),
+				Summary: summary,
 			})
 		case "project":
 			project, err := visibleProject(ctx, q, ws, m.ID)
@@ -1540,6 +1544,41 @@ func loadChatRequestedSkill(ctx context.Context, q *db.Queries, ws uuid.UUID, sl
 		bundle.Files = append(bundle.Files, protocol.SkillFileBundle{RelPath: f.RelPath, Content: f.Content})
 	}
 	return bundle, nil
+}
+
+func chatIssueSummary(ctx context.Context, q *db.Queries, issue db.Issue) (string, error) {
+	var summary strings.Builder
+	summary.WriteString("status=" + issue.StatusKey)
+	if issue.Priority != "" && issue.Priority != PriorityNone {
+		summary.WriteString(" priority=" + issue.Priority)
+	}
+	if description := chatContextExcerpt(issue.Description, 3000); description != "" {
+		fmt.Fprintf(&summary, "\n  Description: %s", description)
+	}
+	comments, err := q.ListLatestChatIssueComments(ctx, db.ListLatestChatIssueCommentsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if err != nil {
+		return "", fmt.Errorf("load referenced issue comments: %w", err)
+	}
+	if len(comments) > 0 {
+		summary.WriteString("\n  Recent comments (newest first):")
+	}
+	for _, comment := range comments {
+		name, err := runAuthorName(ctx, q, issue.WorkspaceID, comment.AuthorType, comment.AuthorID)
+		if err != nil {
+			return "", fmt.Errorf("load referenced issue comment author: %w", err)
+		}
+		if name == "" {
+			name = comment.AuthorType
+		}
+		fmt.Fprintf(&summary, "\n  - %s (%s): %s", summarizeContextText(name, 200), comment.CreatedAt.UTC().Format(time.RFC3339),
+			chatContextExcerpt(comment.Body, 1000))
+	}
+	return summary.String(), nil
+}
+
+func chatContextExcerpt(body string, maxRunes int) string {
+	text := truncateRunesSafe(strings.TrimSpace(NeutralDocMentions(body)), maxRunes)
+	return strings.ReplaceAll(text, "\n", "\n    ")
 }
 
 func summarizeContextText(raw string, maxRunes int) string {

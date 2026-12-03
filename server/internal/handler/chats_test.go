@@ -165,7 +165,12 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 
 	queued := collaborationFields(t, f.projectFixture, "POST", path+"/messages", `{"body":"Restore me"}`, 201)
 	recoveryID := fieldID(t, nestedFields(t, queued["run"])["id"])
-	stopped := collaborationFields(t, f.projectFixture, "POST", path+"/runs/"+recoveryID+"/stop", "", 200)
+	stopPath := path + "/runs/" + recoveryID + "/stop"
+	resp, body = collaborationRequest(t, f.projectFixture, "POST", stopPath, `{"queued_action":"unknown"}`)
+	assertStatusError(t, resp, body, 400, "validation", "queued_action")
+	resp, body = collaborationRequest(t, f.projectFixture, "POST", stopPath, `{"unknown":true}`)
+	assertStatusError(t, resp, body, 400, "validation", "")
+	stopped := collaborationFields(t, f.projectFixture, "POST", stopPath, `{"queued_action":"edit"}`, 200)
 	assertWorkflowKeys(t, stopped, "run", "restored_draft")
 	issueField(t, stopped, "restored_draft", `"Restore me"`)
 	recovery := collaborationFields(t, f.projectFixture, "GET", path, "", 200)
