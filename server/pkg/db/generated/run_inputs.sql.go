@@ -270,6 +270,54 @@ func (q *Queries) InsertRunInput(ctx context.Context, arg InsertRunInputParams) 
 	return i, err
 }
 
+const listCommentSteering = `-- name: ListCommentSteering :many
+SELECT i.source_comment_id, r.agent_id, a.name AS agent_name, i.delivered_at
+FROM run_inputs i
+JOIN runs r ON r.workspace_id = i.workspace_id AND r.id = i.run_id AND r.issue_id = $1
+JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+WHERE i.workspace_id = $2 AND i.kind = 'steer_comment'
+    AND i.source_comment_id = ANY($3::uuid[])
+ORDER BY i.created_at ASC, i.id ASC
+`
+
+type ListCommentSteeringParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	CommentIds  []uuid.UUID `json:"comment_ids"`
+}
+
+type ListCommentSteeringRow struct {
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	AgentID         uuid.UUID          `json:"agent_id"`
+	AgentName       string             `json:"agent_name"`
+	DeliveredAt     pgtype.Timestamptz `json:"delivered_at"`
+}
+
+func (q *Queries) ListCommentSteering(ctx context.Context, arg ListCommentSteeringParams) ([]ListCommentSteeringRow, error) {
+	rows, err := q.db.Query(ctx, listCommentSteering, arg.IssueID, arg.WorkspaceID, arg.CommentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentSteeringRow{}
+	for rows.Next() {
+		var i ListCommentSteeringRow
+		if err := rows.Scan(
+			&i.SourceCommentID,
+			&i.AgentID,
+			&i.AgentName,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueRunInputs = `-- name: ListIssueRunInputs :many
 SELECT i.id, i.workspace_id, i.run_id, i.kind, i.source_comment_id, i.source_chat_message_id, i.source_run_id, i.root_id, i.squad_id, i.squad_role, i.is_guest, i.author_type, i.author_id, i.body, i.status, i.failure_reason, i.fallback_run_id, i.bundled_at, i.delivered_at, i.created_at, i.updated_at FROM run_inputs i JOIN runs r ON r.workspace_id = i.workspace_id AND r.id = i.run_id
 WHERE i.workspace_id = $1 AND i.run_id = $2 AND r.issue_id IS NOT NULL

@@ -17,7 +17,6 @@ import (
 )
 
 func (h *Handler) skillRoutes(scoped, writes chi.Router) {
-	scoped.Get("/api/skills", h.listSkills)
 	scoped.Get("/api/skills/{id}", h.getSkill)
 	scoped.Get("/api/agents/{id}/skills", h.listAgentSkills)
 

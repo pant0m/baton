@@ -11,6 +11,8 @@ English | [简体中文](README.zh-CN.md)
 
 Each new workspace includes a Chief of Staff named 接力官. Tell it what you need in chat. It can answer directly or create a task, assign it to an agent or squad, and tell you where to follow progress. Its agent page shows the built-in role and lets workspace admins add notes for both chats and tasks.
 
+Ask the Chief of Staff to take a piece of work from assignment through acceptance in the same chat. When setup requires a new agent or squad, it previews the role, runtime, full instructions, and steps for an administrator to confirm. It can assign the task, schedule a follow-up, verify the delivery, and close the task when its workflow allows. If you add a requirement mid-run, it can update the issue and send the requirement to the assigned agent's live run or queue it for the next one.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">
@@ -60,6 +62,7 @@ Each new workspace includes a Chief of Staff named 接力官. Tell it what you n
   - Before you post an issue comment, see who it will wake, who is already running, and why any recipients will be skipped. Workspace members can preview routing with `POST /api/issues/{issue}/comments/preview`, using `body` and an optional `reply_to_id`.
   - When an assignment would trigger a run, choose to start now, assign and move the issue to Backlog in one update, or cancel. Leaving Backlog prompts for confirmation if the current assignee would start, with one count for a batch. The create form shows whether its chosen assignee will start and what will hold the start.
   - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
+  - The comment timeline names each agent that received a live steering attempt and shows a read receipt once the runtime confirms it. CLI and MCP callers can request steering with `--steer <agent-uuid>` or `steer_agent_id`. The response reports `steered` or `queued`.
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent. Publish a chat message as a tracked issue and carry its files onto the issue.
   - Scheduled and condition-based follow-ups appear below the assistant reply that created them. The waiting bar above the composer shows the next wakeup and opens the history, where you can schedule, reschedule, cancel, retry, or remove records. Manual scheduling is also available from the chat menu.
@@ -316,6 +319,7 @@ baton config get server_url
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
 baton issue create --title "Audit release pipeline" --description-file ./desc.md --depends-on BAT-10 --depends-on BAT-11
+baton issue update BAT-12 --description-file ./updated-desc.md --revision 2
 baton issue dependency list BAT-12
 baton issue dependency add BAT-12 BAT-11
 baton issue dependency remove BAT-12 BAT-11
@@ -323,6 +327,7 @@ baton issue status BAT-12 in_progress
 baton issue status BAT-12 in_review --review-summary "All checks green"
 baton issue assign BAT-12 agent:<agent-uuid>
 baton issue comment add BAT-12 --body "Starting investigation"
+baton comment add BAT-12 --steer '<agent-uuid>' --body 'Also check the changelog. [@Reviewer](mention://agent/<agent-uuid>)'
 baton issue comment list BAT-12
 baton issue ci-report BAT-12 --status failed --check "ci/test" --summary "2 unit tests failed" --pr-url https://github.com/org/repo/pull/42
 
@@ -331,8 +336,10 @@ baton agent list
 baton squad list
 baton squad get <squad-uuid>
 baton runtime list
+baton runtime models '<runtime-uuid>'
 baton status list
 baton project list
+baton skill list
 baton skill import ./my-skill --on-conflict=rename
 baton mcp serve
 baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>
@@ -341,6 +348,8 @@ baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>
 The dependency commands and the repeatable `--depends-on` flag accept issue identifiers or UUIDs. An assigned issue starts automatically once all its prerequisites are done. A canceled prerequisite keeps it waiting. The Chief of Staff can set prerequisites on any issue in the workspace. Squad leaders can set them only on their current issue and its direct sub-issues.
 
 During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
+
+The matching MCP tools are `baton_update_issue`, `baton_add_comment`, `baton_create_agent`, `baton_list_runtimes`, and `baton_list_runtime_models`. A Chief of Staff run may change issue titles and descriptions across its workspace. Other issue runs may change the title and description of their own issue. Agent creation and model discovery use the existing workspace administrator permission, including Chief of Staff runs initiated by an administrator.
 
 ### Stable Exit-Code Taxonomy (`server/internal/cli/exit.go`)
 

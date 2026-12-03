@@ -32,6 +32,10 @@ type commentHandoff struct {
 	outcome string
 }
 
+func (t commentTarget) canSteer(run db.Run, hasAttachments bool) bool {
+	return run.Status == "running" && run.Steerable && !hasAttachments && run.SquadID == t.squad && run.IsGuest == t.guest
+}
+
 type routedRunInput struct {
 	run db.Run
 	row db.RunInput
@@ -85,6 +89,13 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 		return effects, err
 	}
 	targets := plan.targets
+	actions := in.BusyActions
+	if in.SteerAgentID != nil {
+		if !slices.ContainsFunc(targets, func(target commentTarget) bool { return target.agent == *in.SteerAgentID }) {
+			return effects, ErrValidation{Field: "steer_agent_id", Message: "the comment must address this agent"}
+		}
+		actions = map[uuid.UUID]BusyRunAction{*in.SteerAgentID: {Action: "queue"}}
+	}
 	candidates, err := r.unfinishedRuns(ctx, q, targets)
 	if err != nil {
 		return effects, err
@@ -132,20 +143,23 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 			if err != nil {
 				return effects, err
 			}
-			rec.Steerable = rec.Steerable && run.Status == "running" && len(in.AttachmentIDs) == 0 && run.SquadID == target.squad && run.IsGuest == target.guest
+			rec.Steerable = target.canSteer(run, len(in.AttachmentIDs) > 0)
+			if rec.Steerable && in.SteerAgentID != nil && target.agent == *in.SteerAgentID {
+				actions[target.agent] = BusyRunAction{Action: "steer"}
+			}
 			busy = append(busy, rec)
 		}
 	}
 	var requiresAction, stale, unsteerable bool
 	for _, target := range targets {
 		run := active[target.agent]
-		action := in.BusyActions[target.agent]
+		action := actions[target.agent]
 		switch action.Action {
 		case "steer", "restart":
 			if action.TargetRunID != nil && (run.ID == uuid.Nil || run.ID != *action.TargetRunID) {
 				stale = true
 			}
-			if action.Action == "steer" && (run.Status != "running" || !run.Steerable || len(in.AttachmentIDs) != 0 || run.SquadID != target.squad || run.IsGuest != target.guest) {
+			if action.Action == "steer" && !target.canSteer(run, len(in.AttachmentIDs) > 0) {
 				unsteerable = true
 			}
 		case "":
@@ -166,7 +180,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	var oldInputIDs []uuid.UUID
 	for _, target := range targets {
 		run := active[target.agent]
-		if in.BusyActions[target.agent].Action != "restart" || run.ID == uuid.Nil {
+		if actions[target.agent].Action != "restart" || run.ID == uuid.Nil {
 			continue
 		}
 		pending, err := q.ListPendingRunSteers(ctx, db.ListPendingRunSteersParams{WorkspaceID: ws, RunID: run.ID})
@@ -183,7 +197,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 		}
 	}
 	for _, target := range targets {
-		action := in.BusyActions[target.agent].Action
+		action := actions[target.agent].Action
 		if action == "ignore" {
 			continue
 		}

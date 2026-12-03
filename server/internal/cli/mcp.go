@@ -756,7 +756,7 @@ func issueDependencyMCPTool(name, description string, needsBlocker bool) mcpTool
 }
 
 func batonMCPTools() []mcpToolDefinition {
-	return []mcpToolDefinition{
+	return append([]mcpToolDefinition{
 		{
 			Name:        "baton_list_workspaces",
 			Description: "List Baton workspaces accessible to the authenticated user or token.",
@@ -978,6 +978,10 @@ func batonMCPTools() []mcpToolDefinition {
 					"reply_to_id": map[string]any{
 						"type":        "string",
 						"description": "Optional UUID of the comment to reply to.",
+					},
+					"steer_agent_id": map[string]any{
+						"type":        "string",
+						"description": "UUID of an agent addressed by the comment. The result reports delivery as steered (awaiting acknowledgement) or queued.",
 					},
 					"workspace": map[string]any{
 						"type":        "string",
@@ -1277,7 +1281,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
-	}
+	}, chiefWorkflowMCPTools()...)
 }
 
 func toolSuccessResult(value any) mcpCallToolResult {
@@ -1344,7 +1348,7 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
 		switch params.Name {
 		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment", "baton_add_issue_dependency", "baton_remove_issue_dependency",
-			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint":
+			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint", "baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models":
 			return jsonRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
@@ -1366,6 +1370,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callGetIssue(ctx, params.Arguments)
 	case "baton_create_issue":
 		result = s.callCreateIssue(ctx, params.Arguments)
+	case "baton_update_issue":
+		result = s.callUpdateIssue(ctx, params.Arguments)
 	case "baton_download_attachment":
 		result = s.callDownloadAttachment(ctx, params.Arguments)
 	case "baton_issue_dependencies":
@@ -1382,6 +1388,12 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callAddComment(ctx, params.Arguments)
 	case "baton_list_roster":
 		result = s.callListRoster(ctx, params.Arguments)
+	case "baton_create_agent":
+		result = s.callCreateAgent(ctx, params.Arguments)
+	case "baton_list_runtimes":
+		result = s.callListRuntimes(ctx, params.Arguments)
+	case "baton_list_runtime_models":
+		result = s.callListRuntimeModels(ctx, params.Arguments)
 	case "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add":
 		result = s.callDocOperation(ctx, params.Name, params.Arguments)
 	case "baton_doc_get":
@@ -1971,10 +1983,11 @@ func (s *mcpStdioServer) callAssignIssue(ctx context.Context, raw json.RawMessag
 
 func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Issue     string `json:"issue"`
-		Body      string `json:"body"`
-		ReplyToID string `json:"reply_to_id"`
-		Workspace string `json:"workspace"`
+		Issue        string  `json:"issue"`
+		Body         string  `json:"body"`
+		ReplyToID    string  `json:"reply_to_id"`
+		SteerAgentID *string `json:"steer_agent_id"`
+		Workspace    string  `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1998,6 +2011,13 @@ func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage
 			return toolErrorResult(usageError("reply_to_id must be a UUID"))
 		}
 		input["reply_to_id"] = id.String()
+	}
+	if args.SteerAgentID != nil {
+		id, err := uuid.Parse(*args.SteerAgentID)
+		if err != nil || id == uuid.Nil {
+			return toolErrorResult(usageError("steer_agent_id must be an agent UUID"))
+		}
+		input["steer_agent_id"] = id.String()
 	}
 
 	var created json.RawMessage

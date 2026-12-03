@@ -119,6 +119,54 @@ func TestCommentRoutingConflictsAndRunInputFallback(t *testing.T) {
 	sameRealtimeJSON(t, recovered["run"], collaborationFields(t, user, "POST", fallback, "", 200)["run"])
 }
 
+func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
+	f := newRunAuthFixture(t)
+	run := f.bundle.Run
+	target := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Copywriter","runtime_id":%q}`, run.RuntimeID))
+	other := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Other writer","runtime_id":%q}`, run.RuntimeID))
+	path := f.issuePath + "/comments"
+	commentInput := func(recipient, operation, text string) string {
+		return fmt.Sprintf(`{"body":%q,"steer_agent_id":%q,"client_op_id":%q}`, "[@Copywriter](mention://agent/"+target+") "+text, recipient, operation)
+	}
+	resp, body := f.runRequest(t, "POST", path, commentInput(other, "wrong-recipient", "Wrong recipient"))
+	assertStatusError(t, resp, body, 400, "validation", "steer_agent_id")
+
+	resp, body = f.runRequest(t, "POST", path, commentInput(target, "queue", "Initial request"))
+	queued := projectFields(t, resp, body, 201)
+	issueField(t, queued, "delivery", `"queued"`)
+	issueField(t, attachmentRows(t, queued["run_inputs"])[0], "kind", `"initial_comment"`)
+
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: run.RuntimeID, Generation: run.Generation})
+	var worker protocol.RunExecutionBundle
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &worker) != nil || worker.Run.AgentID.String() != target {
+		t.Fatalf("claim target = %d %s", resp.StatusCode, body)
+	}
+	resp, body = f.runRequest(t, "POST", path, commentInput(target, "not-ready", "Wait for the next turn"))
+	waiting := projectFields(t, resp, body, 201)
+	issueField(t, waiting, "delivery", `"queued"`)
+	issueField(t, attachmentRows(t, waiting["run_inputs"])[0], "kind", `"followup_comment"`)
+
+	daemon := "/api/daemon/runs/" + worker.Run.ID.String()
+	resp, body = daemonRequest(t, f.projectFixture, f.pat, daemon+"/start", protocol.StartRunRequest{
+		RuntimeID: run.RuntimeID, Generation: run.Generation, Steerable: true,
+	})
+	issueField(t, projectFields(t, resp, body, 200), "steerable", "true")
+
+	steer := commentInput(target, "steer", "Also include 开业")
+	resp, body = f.runRequest(t, "POST", path, steer)
+	sent := projectFields(t, resp, body, 201)
+	issueField(t, sent, "delivery", `"steered"`)
+	issueField(t, nestedFields(t, sent["comment"]), "author", fmt.Sprintf(`{"type":"agent","id":%q}`, run.AgentID))
+	input := attachmentRows(t, sent["run_inputs"])[0]
+	issueField(t, input, "run_id", jsonString(worker.Run.ID.String()))
+	issueField(t, input, "kind", `"steer_comment"`)
+	issueField(t, input, "status", `"pending"`)
+	resp, body = f.runRequest(t, "POST", path, steer)
+	replay := projectFields(t, resp, body, 200)
+	issueField(t, replay, "delivery", `"steered"`)
+	sameRealtimeJSON(t, sent["run_inputs"], replay["run_inputs"])
+}
+
 func TestIssueMoveRunTokenWorkflowStepAndGuestGuards(t *testing.T) {
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

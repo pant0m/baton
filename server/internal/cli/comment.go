@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -42,6 +43,13 @@ func commentCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("reply-to") {
 				input["reply_to_id"] = cmd.Flag("reply-to").Value.String()
 			}
+			if cmd.Flags().Changed("steer") {
+				id, err := uuid.Parse(cmd.Flag("steer").Value.String())
+				if err != nil || id == uuid.Nil {
+					return usageError("--steer must be an agent UUID")
+				}
+				input["steer_agent_id"] = id.String()
+			}
 			var response json.RawMessage
 			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/comments", input, &response); err != nil {
 				return err
@@ -50,19 +58,28 @@ func commentCommand(deps Deps) *cobra.Command {
 				return printJSON(cmd, client, response)
 			}
 			var envelope struct {
-				Comment json.RawMessage `json:"comment"`
+				Comment  json.RawMessage `json:"comment"`
+				Delivery string          `json:"delivery"`
 			}
 			if err := json.Unmarshal(response, &envelope); err == nil && len(envelope.Comment) > 0 && envelope.Comment[0] == '{' {
 				response = envelope.Comment
 			}
-			return printResource(cmd, client, response, func(rows []commentRow) error {
+			if err := printResource(cmd, client, response, func(rows []commentRow) error {
 				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
-			})
+			}); err != nil {
+				return err
+			}
+			if envelope.Delivery != "" {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "Delivery:", terminalText(client.redact(envelope.Delivery)))
+				return err
+			}
+			return nil
 		},
 	}
 	add.Flags().String("body", "", "Comment body")
 	add.Flags().String("body-file", "", "Read the comment from a file")
 	add.Flags().String("reply-to", "", "UUID of the comment to reply to")
+	add.Flags().String("steer", "", "Try to send to the addressed agent's current run (agent UUID). Queue normally if unavailable.")
 	cmd.AddCommand(add, &cobra.Command{
 		Use:   "list <id|identifier>",
 		Short: "List issue comments",

@@ -130,15 +130,19 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	if r.Method == http.MethodPost && run && principal.Scope == "chat" && principal.IsChiefOfStaff {
 		allowedRunFields = append(allowedRunFields, "attachment_ids")
 	}
-	// A run may only reassign through PATCH; the service limits it to the sub-issues of its own issue.
+	// The service scopes text edits and squad reassignments to their permitted issues.
 	if r.Method == http.MethodPatch && run {
-		if principal.Scope != "issue" || !principal.IsSquadLeader || principal.IsGuest {
+		switch {
+		case fields["title"] != nil || fields["description"] != nil:
+			allowedRunFields = []string{"title", "description", "revision"}
+		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:
+			allowedRunFields = []string{"assignee"}
+		default:
 			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 			return service.IssueInput{}, false
 		}
-		allowedRunFields = []string{"assignee"}
 		for field := range fields {
-			if field != "assignee" {
+			if !slices.Contains(allowedRunFields, field) {
 				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 				return service.IssueInput{}, false
 			}

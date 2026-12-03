@@ -76,8 +76,32 @@ func skillCommand(deps Deps) *cobra.Command {
 	importCmd.Flags().StringVar(&name, "name", "", "Override the skill name")
 	importCmd.Flags().StringVar(&description, "description", "", "Override the skill description")
 	importCmd.Flags().StringVar(&policy, "on-conflict", "abort", "Name conflict policy: abort, overwrite, rename, or skip")
-	command.AddCommand(importCmd)
+	command.AddCommand(importCmd, skillListCommand(deps))
 	return command
+}
+
+func skillListCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use: "list", Short: "List workspace skills", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Skills json.RawMessage `json:"skills"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, "/api/skills", nil, &result); err != nil {
+				return err
+			}
+			type skillRow struct{ ID, Name, Description string }
+			return printCollection(cmd, client, result.Skills, func(rows []skillRow) error {
+				return printTable(cmd, []string{"ID", "NAME", "DESCRIPTION"}, rows, func(row skillRow) []string {
+					return []string{row.ID, row.Name, row.Description}
+				})
+			})
+		},
+	}
 }
 
 func addSkillUpload(form *multipart.Writer, payload *bytes.Buffer, path string) error {

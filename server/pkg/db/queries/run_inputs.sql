@@ -28,6 +28,15 @@ ORDER BY created_at ASC, id ASC;
 SELECT * FROM run_inputs WHERE workspace_id = @workspace_id AND source_comment_id = @source_comment_id
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListCommentSteering :many
+SELECT i.source_comment_id, r.agent_id, a.name AS agent_name, i.delivered_at
+FROM run_inputs i
+JOIN runs r ON r.workspace_id = i.workspace_id AND r.id = i.run_id AND r.issue_id = @issue_id
+JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+WHERE i.workspace_id = @workspace_id AND i.kind = 'steer_comment'
+    AND i.source_comment_id = ANY(@comment_ids::uuid[])
+ORDER BY i.created_at ASC, i.id ASC;
+
 -- name: ListRunInputsByChatMessage :many
 SELECT * FROM run_inputs WHERE workspace_id = @workspace_id AND source_chat_message_id = @source_chat_message_id
 ORDER BY created_at ASC, id ASC;

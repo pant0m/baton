@@ -11,6 +11,8 @@
 
 每个新工作区都有一位默认名为「接力官」的总控。把需求告诉它，它可以直接回答，也可以建任务、指派给合适的智能体或小队，并告诉你去哪看进展。管理员可在智能体详情页查看内置角色说明，追加在对话和任务中都生效的工作区备注。
 
+可以请接力官从对话里交办任务、安排唤醒、查验交付，并按工作流关闭任务后回到同一对话汇报。需要新建智能体或小队时，它会先展示职责、运行时、完整指令和接下来的步骤，等管理员确认。执行中有补充需求时，它可以更新任务描述，并把补充发给智能体当前的运行或排入下一轮。
+
 通过 `baton wakeup schedule` 或 MCP 的 `baton_wakeup_schedule`，可在对话或任务中安排一次跟进。智能体可以等待任务进入指定状态、子任务全部结束、关联的拉取请求合并或关闭、运行结束，或成员发表评论。条件满足时触发，到期仍未满足也会汇报现状。条件唤醒默认等 24 小时，最长 7 天，定时唤醒最远可排到 30 天后。失败的唤醒可以重试，归档对话会取消其中所有待触发的唤醒。
 
 <p align="center">
@@ -237,6 +239,7 @@ make update                            # 拉取最新代码、执行数据库迁
 
 - 在自定义工作流中，可以为步骤指定智能体或小队并填写交接指令。任务进入该步骤时，系统自动交接并触发运行。没有项目且任务类型未绑定工作流的任务沿用默认工作流的步骤，进入人工验收步骤时仍会生成待审轮次。此类任务不触发自动交接。智能体可以用 `baton issue status` 推进任务，接手人仍是当前智能体时不会重复启动。待规划任务不会触发运行。
 - 在任务评论中，用 `@` 选择智能体或小队来请求处理。发送前，评论框会预览会唤醒谁、谁正在运行，以及哪些接收者不会启动和原因。预览依据当前任务、评论和运行状态，发送时会重新判断。同一任务中，发给同一接手人且小队上下文相同的评论会合并到一个排队运行。`/note` 开头的评论只记录内容。智能体忙碌时，可以选择「加入当前运行」「下一轮处理」「停下重来」或「这次不触发」。能否加入当前运行取决于引擎：Pi 1.6.1 通过 RPC 接收，Claude Code 通过流式输入接收，Codex 和 Grok 一次运行只读取一次提示，对话框会注明「此引擎不支持加入当前运行」，只能选下一轮处理。「已送达当前运行」只在引擎确认后显示：Pi 确认收到即算，Claude Code 要等它在当前工具调用或回复结束后把这条评论纳入对话并回显（最多等 2 分钟）。超时未被纳入的评论会从 Claude Code 的队列里撤回并标为「未能送达」，可以在运行详情里点「作为新运行发送」转到下一轮；执行端断线重连不会让同一条评论被处理两次。
+- 任务时间线在加入当前运行的评论上显示「插话给 智能体名称」。执行端确认后，再显示「智能体名称 已读取」。CLI 可用 `--steer <智能体 UUID>`，MCP 可用 `steer_agent_id`，结果中的 `delivery` 会说明已发到当前运行（`steered`）还是排队（`queued`）。
 - 「小队」列表以卡片展示每个小队的协作模式、队长和成员头像。详情页用示意图说明协作模式，并按「队长」「队员」列出成员、职责和运行时在线状态；点「编辑小队」在弹窗中修改名称、指令、队长和成员职责。小队支持 **4 种协作模式**：
   1. **队长派单（`leader_dispatch`）**：任务先交由队长拆解，队长可在评论中 `@` 提及队员委派子工作，队员完成后回报队长汇总。
   2. **成员直接交接（`direct_handoff`）**：队员之间可在评论中 `@` 下一位队员接力处理；在同一对成员来回满 3 轮或同一任务 24 小时内满 20 次时自动升级转交队长裁决。
@@ -301,6 +304,7 @@ make update                            # 拉取最新代码、执行数据库迁
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
 baton issue create --title "检查发布流程" --description-file ./description.md --depends-on BAT-10 --depends-on BAT-11
+baton issue update BAT-12 --description-file ./updated-description.md --revision 2
 baton issue dependency list BAT-12
 baton issue dependency add BAT-12 BAT-11
 baton issue dependency remove BAT-12 BAT-11
@@ -308,10 +312,13 @@ baton issue status BAT-12 in_progress
 baton issue assign BAT-12 me
 baton issue assign BAT-12 agent:<智能体 UUID>
 baton issue comment add BAT-12 --body "开始检查"
+baton comment add BAT-12 --steer '<智能体 UUID>' --body '请同时检查更新日志。[@审核员](mention://agent/<智能体 UUID>)'
 baton issue comment list BAT-12
 baton issue ci-report BAT-12 --status failed --check "ci/test" --summary "单元测试失败" --pr-url https://github.com/org/repo/pull/42
 baton agent list
 baton runtime list
+baton runtime models '<运行时 UUID>'
+baton skill list
 baton status list
 baton project list
 baton squad list
@@ -320,6 +327,8 @@ baton squad list
 前置任务命令和可重复传入的 `--depends-on` 均接受任务编号或 UUID。已指派的任务会等所有前置任务完成后自动开始，前置任务被取消时会继续等待。接力官可以为本工作区的任意任务设置前置任务，队长只能为自己的任务和直接子任务设置。
 
 用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
+
+对应 MCP 工具有 `baton_update_issue`、`baton_add_comment`、`baton_create_agent`、`baton_list_runtimes` 和 `baton_list_runtime_models`。接力官运行可以编辑本工作区任务的标题或描述，其他任务运行只能编辑自己的任务。创建智能体和查询运行时模型需要工作区管理员身份，管理员发起的接力官运行也可使用。
 
 默认显示表格。任务、评论和小队表格在能查到成员、智能体或小队名称时显示名称，否则回退显示类型和 ID。`--output json` 输出接口返回的对象或列表，可供脚本使用，访问令牌会在 JSON 的键和值中隐藏。此格式可能包含控制字符，请通过管道传给下游程序，避免直接在终端查看。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
 

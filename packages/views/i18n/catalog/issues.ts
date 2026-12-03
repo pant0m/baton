@@ -551,6 +551,8 @@ export const issueMessages = {
   commentResolveAction: "标为已解决",
   commentReopenAction: "重新打开",
   commentResolvedBadge: "已解决讨论",
+  commentSteeredTo: "插话给 {name}",
+  commentSteerRead: "{name} 已读取",
   commentResolvedExpand: "展开",
   commentResolvedCollapse: "收起",
   commentResolvedRepliesCount: "{count} 条回复",

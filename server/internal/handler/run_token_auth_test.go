@@ -282,6 +282,26 @@ func TestRunTokenIssueDependencyWrites(t *testing.T) {
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 }
 
+func TestRunTokenUpdatesOnlyOwnIssueText(t *testing.T) {
+	f := newRunAuthFixture(t)
+	otherPath, _ := f.create(t, `{"title":"Another issue"}`)
+	for _, tc := range []struct{ path, input string }{
+		{"/api/issues" + otherPath, `{"description":"Out of scope"}`},
+		{f.issuePath, `{"title":"Mixed edit","priority":"urgent"}`},
+		{f.issuePath, `{"status_key":"done"}`},
+	} {
+		resp, body := f.runRequest(t, "PATCH", tc.path, tc.input)
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+	}
+	resp, body := f.runRequest(t, "PATCH", f.issuePath, `{"title":"Revised title","description":"Revised brief","revision":1}`)
+	fields := projectFields(t, resp, body, 200)
+	issueField(t, fields, "title", `"Revised title"`)
+	issueField(t, fields, "description", `"Revised brief"`)
+	issueField(t, fields, "revision", "2")
+	resp, body = f.runRequest(t, "PATCH", f.issuePath, `{"description":"Stale edit","revision":1}`)
+	assertStatusError(t, resp, body, 409, "stale_revision", "")
+}
+
 func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	f := newRunAuthFixture(t)
 	id := uuid.NewString()
