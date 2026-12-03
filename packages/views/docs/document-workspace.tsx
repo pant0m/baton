@@ -13,6 +13,7 @@ import {
   useDocRecoveredDrafts,
   useUpdateDocMutation,
   type DocDetail,
+  type DocFolder,
   type DocSummary,
   type Member,
   type Agent,
@@ -30,6 +31,7 @@ import { errorMessage } from "../shared/error-message";
 import { DocCommentComposer } from "./doc-comment-composer";
 import { MoveDocDialog } from "./doc-dialogs";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
+import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocumentConflict, DocumentSession } from "./document-session";
 import type { SelectionAnchor } from "./body-decorations";
 import { RichBody, type BodyInfo } from "./rich-body";
@@ -135,9 +137,29 @@ function guardUnsaved(event: BeforeUnloadEvent) {
     event.returnValue = "";
   }
 }
+function getFolderChain(
+  folders: readonly DocFolder[] | undefined,
+  folderId: string | null | undefined,
+): DocFolder[] {
+  if (!folders?.length || !folderId) return [];
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const chain: DocFolder[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = folderId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const current = byId.get(cursor);
+    if (!current) break;
+    chain.push(current);
+    cursor = current.parentId;
+  }
+  return chain.reverse();
+}
+
 export default function DocumentWorkspace({
   doc,
   allDocs,
+  folders,
   slug,
   threadId,
   members,
@@ -148,6 +170,7 @@ export default function DocumentWorkspace({
 }: {
   doc: DocDetail;
   allDocs: readonly DocSummary[];
+  folders?: readonly DocFolder[];
   slug: string;
   threadId: string | null;
   members: readonly Member[];
@@ -283,6 +306,8 @@ export default function DocumentWorkspace({
       agents,
     );
   const panel = tab !== "outline" || info.outline.length >= 3;
+  const docAncestors = getDocAncestors(allDocs, doc.id);
+  const folderAncestors = getFolderChain(folders, docAncestors[0]?.folderId ?? doc.folderId);
   function action(fn: () => void) {
     setMenu(false);
     fn();
@@ -294,7 +319,12 @@ export default function DocumentWorkspace({
           <NavigationLink href={paths.docs(slug)}>
             {t("navDocs")}
           </NavigationLink>
-          {getDocAncestors(allDocs, doc.id).map((a) => (
+          {folderAncestors.map((folder) => (
+            <span key={folder.id} className="truncate">
+              › {folder.name}
+            </span>
+          ))}
+          {docAncestors.map((a) => (
             <span key={a.id}>
               ›{" "}
               <NavigationLink href={paths.doc(slug, a.id)}>
@@ -339,6 +369,10 @@ export default function DocumentWorkspace({
                           : "docUnsaved",
             )}
           </span>
+          <DocOutlineToggle
+            docId={doc.id}
+            content={session.draft.content}
+          />
           <Button
             size="sm"
             variant="ghost"

@@ -65,7 +65,7 @@ export function DocOutlineToggle({
   }, [open]);
 
   return (
-    <div ref={containerRef} className="relative mb-2 flex items-center justify-end">
+    <div ref={containerRef} className="relative">
       <Button
         size="sm"
         variant={open ? "secondary" : "ghost"}

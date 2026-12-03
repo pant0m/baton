@@ -19,7 +19,6 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
-import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
 
 const DocumentWorkspace = lazy(() => import("./document-workspace"));
@@ -124,26 +123,21 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         ) : !detailQuery.data ? (
           <LoadFeedback queries={[detailQuery]} />
         ) : (
-          <>
-            <DocOutlineToggle
-              docId={detailQuery.data.id}
-              content={detailQuery.data.content}
+          <Suspense fallback={<LoadFeedback queries={[detailQuery]} />}>
+            <DocumentWorkspace
+              key={[workspace.id, account, detailQuery.data.id].join("/")}
+              doc={detailQuery.data}
+              allDocs={allDocs}
+              folders={folders}
+              slug={workspace.slug}
+              threadId={threadId}
+              members={members}
+              membersTruncated={membersQuery.data?.truncated}
+              agents={agents}
+              onAccessCheck={() => void detailQuery.refetch()}
+              onDeletedDoc={() => handleDeletedDoc(detailQuery.data.id)}
             />
-            <Suspense fallback={<LoadFeedback queries={[detailQuery]} />}>
-              <DocumentWorkspace
-                key={[workspace.id, account, detailQuery.data.id].join("/")}
-                doc={detailQuery.data}
-                allDocs={allDocs}
-                slug={workspace.slug}
-                threadId={threadId}
-                members={members}
-                membersTruncated={membersQuery.data?.truncated}
-                agents={agents}
-                onAccessCheck={() => void detailQuery.refetch()}
-                onDeletedDoc={() => handleDeletedDoc(detailQuery.data.id)}
-              />
-            </Suspense>
-          </>
+          </Suspense>
         )}
       </div>
 

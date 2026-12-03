@@ -254,9 +254,12 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
   await waitFor(() => expect(within(sidebar).getByText(/consensus protocol/)).toBeTruthy());
   expect(within(sidebar).queryByText("Engineering")).toBeNull();
 
-  // Clear search -> tree restored.
+  // Clear search -> tree restored and header breadcrumb includes folder chain.
   await act(async () => {
     fireEvent.change(searchInput, { target: { value: "" } });
   });
   expect(await within(sidebar).findByText("Engineering")).toBeTruthy();
+  const breadcrumb = screen.getByRole("link", { name: t("navDocs") }).closest("nav");
+  expect(breadcrumb?.textContent).toContain("Engineering");
+  expect(breadcrumb?.textContent).toContain("API");
 });

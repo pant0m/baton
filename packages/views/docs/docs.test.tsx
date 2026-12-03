@@ -482,9 +482,11 @@ test("the document menu copies its canonical link, archives and confirms deletio
   const controls = within(more.parentElement!);
   expect(controls.getByRole("status").textContent).toBe(t("docSaved"));
   expect(controls.getAllByRole("button")).toEqual([
-    controls.getByRole("button", { name: t("docTabComments") + " 0" }), more,
+    controls.getByRole("button", { name: t("docsOutlineToggle") }),
+    controls.getByRole("button", { name: t("docTabComments") + " 0" }),
+    more,
   ]);
-  expect(more.parentElement!.children).toHaveLength(3);
+  expect(more.parentElement!.children).toHaveLength(4);
   const tree = screen.getByRole("complementary", { name: t("docsSidebarLabel") });
   expect(screen.getAllByRole("button", { name: t("docsCreateMenu") })).toEqual([
     within(tree).getByRole("button", { name: t("docsCreateMenu") }),
