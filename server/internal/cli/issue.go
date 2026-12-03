@@ -63,11 +63,15 @@ func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool)
 			for _, dep := range rows[0].WaitingOn {
 				label := tableText(dep.Identifier)
 				if dep.State == "cancelled" {
-					label += "（已取消）"
+					label += " (cancelled)"
 				}
 				identifiers = append(identifiers, label)
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "\n等待 %d 个前置任务（%s）\n", len(identifiers), strings.Join(identifiers, "、"))
+			prerequisite := "prerequisites"
+			if len(identifiers) == 1 {
+				prerequisite = "prerequisite"
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "\nWaiting on %d %s: %s\n", len(identifiers), prerequisite, strings.Join(identifiers, ", "))
 			return err
 		}
 		return nil
@@ -235,7 +239,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
-	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "添加前置任务编号或 UUID（可重复）")
+	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable)")
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
 	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
