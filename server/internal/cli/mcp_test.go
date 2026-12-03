@@ -631,15 +631,24 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 	}
 	firstAgent := agents[0].(map[string]any)
 	secondAgent := agents[1].(map[string]any)
-	if firstAgent["runtime_online"] != true || firstAgent["runtime_machine"] != "dev-macbook" {
+	if firstAgent["runtime_status"] != "online" || firstAgent["runtime_online"] != true ||
+		firstAgent["runtime_machine"] != "dev-macbook" || firstAgent["runtime_cli_kind"] != agent.EngineKinds()[0] {
 		t.Fatalf("expected first agent online on dev-macbook, got %v", firstAgent)
 	}
-	if secondAgent["runtime_online"] != false {
+	if secondAgent["runtime_status"] != "offline" || secondAgent["runtime_online"] != false {
 		t.Fatalf("expected second agent offline, got %v", secondAgent)
 	}
 	squads := rosterPayload["squads"].([]any)
-	if len(squads) != 1 || squads[0].(map[string]any)["leader_runtime_online"] != true {
-		t.Fatalf("expected squad leader online status true, got %v", squads)
+	if len(squads) != 1 {
+		t.Fatalf("expected one squad, got %v", squads)
+	}
+	squad := squads[0].(map[string]any)
+	if squad["leader_runtime_status"] != "online" || squad["leader_runtime_online"] != true {
+		t.Fatalf("expected squad leader online, got %v", squad)
+	}
+	runtimes, ok := rosterPayload["runtimes"].([]any)
+	if !ok || len(runtimes) != 2 || runtimes[0].(map[string]any)["id"] != mcpTestRuntimeOnline {
+		t.Fatalf("expected runtime list, got %v", rosterPayload["runtimes"])
 	}
 
 	// Clean EOF shutdown.
