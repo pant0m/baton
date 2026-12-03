@@ -18,7 +18,7 @@ import (
 
 func (h *Handler) skillRoutes(scoped, writes chi.Router) {
 	scoped.Get("/api/skills/{id}", h.getSkill)
-	scoped.Get("/api/agents/{id}/skills", h.listAgentSkills)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/skills", h.listAgentSkills)
 
 	writes.Post("/api/skills", h.createSkill)
 	writes.Patch("/api/skills/{id}", h.updateSkill)
@@ -28,8 +28,8 @@ func (h *Handler) skillRoutes(scoped, writes chi.Router) {
 	writes.Post("/api/skills/import/upload", h.importSkillUpload)
 	writes.Post("/api/skills/import/github", h.importSkillGitHub)
 	writes.Post("/api/skills/{id}/refresh", h.refreshSkill)
-	writes.Put("/api/agents/{id}/skills/{skill_id}", h.bindSkill)
-	writes.Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
+	writes.With(h.requireVisibleAgent).Put("/api/agents/{id}/skills/{skill_id}", h.bindSkill)
+	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
 }
 
 func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err error) {

@@ -44,6 +44,7 @@ LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_
 LEFT JOIN workload w ON w.agent_id = a.id
 LEFT JOIN latest l ON l.agent_id = a.id
 WHERE a.workspace_id = @workspace_id
+    AND (a.visibility = 'workspace' OR a.created_by = sqlc.narg(chat_owner)::uuid)
 ORDER BY a.id;
 
 -- name: ListRunWaitReasons :many

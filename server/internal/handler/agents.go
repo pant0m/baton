@@ -23,6 +23,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
 		FallbackRoutes     json.RawMessage `json:"fallback_routes"`
+		Visibility         json.RawMessage `json:"visibility"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -104,7 +105,30 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		}
 		in.AgentInput.FallbackRoutes = &routes
 	}
+	if in.Visibility != nil {
+		var visibility *string
+		if err := json.Unmarshal(in.Visibility, &visibility); err != nil || visibility == nil {
+			writeValidationError(w, "visibility", "expected workspace or private")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.Visibility = visibility
+	}
 	return in.AgentInput, true
+}
+
+func (h *Handler) requireVisibleAgent(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+		if !ok {
+			return
+		}
+		ws, _, _ := middleware.WorkspaceFrom(r.Context())
+		if _, err := h.agents.Get(r.Context(), ws.ID, id); err != nil {
+			h.writeAgentError(w, "check agent visibility", err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type agentDisplay struct {
@@ -149,6 +173,7 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 		h.writeAgentError(w, "list agents", err)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
 		online, err := h.runtimes.OnlineByID(r.Context(), ws.ID)
 		if err != nil {
@@ -181,6 +206,7 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 		h.writeAgentError(w, "get agent", err)
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
 		online, err := h.runtimes.IsOnline(r.Context(), ws.ID, agent.RuntimeID)
 		if err != nil {

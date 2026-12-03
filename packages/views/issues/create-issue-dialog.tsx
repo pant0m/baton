@@ -3,9 +3,9 @@ import {
   resolveIssueWorkflow, statusesQueryOptions, useCreateIssueMutation,
   type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
-import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea } from "@baton/ui";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, SegmentedControl, Select, Textarea } from "@baton/ui";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
@@ -20,6 +20,8 @@ import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
+
+const AgentCreateIssuePanel = lazy(() => import("./agent-create-issue-panel"));
 
 export function CreateIssueDialog({
   initialProjectId, defaultProjectId, fixedProject, defaultProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
@@ -78,6 +80,8 @@ export function CreateIssueDialog({
   const [dueDate, setDueDate] = useState("");
   const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? initialDescription ?? "");
   const [busy, setBusy] = useState(false);
+  const [creationMode, setCreationMode] = useState<"manual" | "agent">("manual");
+  const [delegating, setDelegating] = useState(false);
   const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; dueDate?: string; submit?: string }>({});
 
   const selectedType = issueTypes?.find(item => item.key === selectedTypeKey);
@@ -233,8 +237,17 @@ export function CreateIssueDialog({
     }
   }
 
-  return <Dialog title={t("issueNew")} busy={busy} onClose={onClose}>
-    <DialogForm noValidate onSubmit={submit}>
+  return <Dialog title={t("issueNew")} busy={busy || delegating} onClose={onClose}>
+    {!chatDraft && <SegmentedControl label={t("issueCreationMode")} mode="radiogroup" value={creationMode}
+      className="mb-3 self-start" onChange={setCreationMode} options={[
+        { value: "manual", label: t("issueCreateManually"), disabled: busy || delegating },
+        { value: "agent", label: t("issueCreateWithAgent"), disabled: busy || delegating },
+      ]} />}
+    {creationMode === "agent" ? <Suspense fallback={<p role="status" className="text-control text-muted">{t("loading")}</p>}>
+      <AgentCreateIssuePanel agents={agents} workload={workload} projects={projects} fixedProject={fixedProject}
+        initialProjectId={chosenProject ?? undefined} feedback={<LoadFeedback queries={[agentQuery]} />}
+        onClose={onClose} onPendingChange={setDelegating} />
+    </Suspense> : <DialogForm noValidate onSubmit={submit}>
       <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
         {chatDraft && <p className="text-caption text-muted">{t("chatIssuePublishNotice")}</p>}
         {attachmentNames && <p className="wrap-anywhere text-caption text-muted">
@@ -442,7 +455,7 @@ export function CreateIssueDialog({
         <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
         <Button type="submit" disabled={unavailableAssignee} loading={busy}>{t("issueCreate")}</Button>
       </DialogFooter>
-    </DialogForm>
+    </DialogForm>}
   </Dialog>;
 }
 

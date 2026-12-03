@@ -171,6 +171,7 @@ type AgentResponse struct {
 	MaxRunCostUSD       *float64        `json:"max_run_cost_usd"`
 	DoomLoopProtection  bool            `json:"doom_loop_protection"`
 	IsChiefOfStaff      bool            `json:"is_chief_of_staff"`
+	Visibility          string          `json:"visibility"`
 	FallbackRoutes      []FallbackRoute `json:"fallback_routes"`
 	ArchivedAt          *time.Time      `json:"archived_at"`
 	CreatedBy           uuid.UUID       `json:"created_by"`
@@ -195,6 +196,7 @@ type AgentInput struct {
 	CustomArgs         []string           `json:"custom_args"`
 	EnvVars            map[string]*string `json:"env_vars"`
 	FallbackRoutes     *[]FallbackRoute   `json:"fallback_routes"`
+	Visibility         *string            `json:"visibility"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
 	RuntimeID *pgtype.UUID `json:"-"`
 }
@@ -228,7 +230,7 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		Description: row.Description, Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
-		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff,
+		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff, Visibility: row.Visibility,
 		FallbackRoutes: decodeFallbackRoutes(row.FallbackRoutes),
 		CreatedBy:      row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
@@ -248,7 +250,10 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 }
 
 func (s *AgentService) List(ctx context.Context, wsID uuid.UUID, includeArchived bool) ([]AgentResponse, error) {
-	rows, err := s.queries.ListAgents(ctx, db.ListAgentsParams{WorkspaceID: wsID, IncludeArchived: includeArchived})
+	actor, _ := ActorFromContext(ctx)
+	rows, err := s.queries.ListAgents(ctx, db.ListAgentsParams{
+		WorkspaceID: wsID, IncludeArchived: includeArchived, ViewerID: agentRequester(ctx, actor),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
@@ -267,6 +272,10 @@ func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentRespon
 	row, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
 	if err != nil {
 		return AgentResponse{}, agentWriteError("get agent", err)
+	}
+	actor, _ := ActorFromContext(ctx)
+	if !canAccessAgent(row, agentRequester(ctx, actor)) {
+		return AgentResponse{}, ErrAgentNotFound
 	}
 	return agentResponse(row)
 }
@@ -349,7 +358,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
-		row := db.Agent{MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]")}
+		row := db.Agent{Visibility: AgentVisibilityWorkspace, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]")}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
@@ -364,7 +373,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
-			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: now,
+			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: now, Visibility: row.Visibility,
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
@@ -424,7 +433,8 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 	if err := validateAgentInput(&in); err != nil {
 		return AgentResponse{}, err
 	}
-	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+	var becamePrivate bool
+	view, err := s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
@@ -436,6 +446,27 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return db.Agent{}, agentWriteError("lock agent for update", err)
+		}
+		actor, _ := ActorFromContext(ctx)
+		userID := agentRequester(ctx, actor)
+		if !canAccessAgent(row, userID) {
+			return db.Agent{}, ErrAgentNotFound
+		}
+		becamePrivate = in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate && row.Visibility != AgentVisibilityPrivate
+		if becamePrivate {
+			if row.IsChiefOfStaff {
+				return db.Agent{}, ErrValidation{Field: "visibility", Message: "the Chief of Staff must be visible to the workspace"}
+			}
+			if userID != row.CreatedBy {
+				return db.Agent{}, ErrRunForbidden
+			}
+			bound, err := q.AgentHasSharedBindings(ctx, db.AgentHasSharedBindingsParams{WorkspaceID: wsID, AgentID: id})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("check shared agent bindings: %w", err)
+			}
+			if bound {
+				return db.Agent{}, ErrValidation{Field: "visibility", Message: "remove shared bindings and finish active runs before making the agent private"}
+			}
 		}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
@@ -455,7 +486,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
-			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: now,
+			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: now, Visibility: row.Visibility,
 		})
 		if err != nil {
 			return row, agentWriteError("update agent", err)
@@ -477,6 +508,11 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		}
 		return row, nil
 	})
+	if err == nil && becamePrivate {
+		// Existing workspace clients need to discard their formerly public copy.
+		s.publishByContext(ctx, wsID, EventAgentChanged, id)
+	}
+	return view, err
 }
 
 func (s *AgentService) Archive(ctx context.Context, wsID, id uuid.UUID) (AgentResponse, error) {
@@ -501,6 +537,10 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
+		}
+		actor, _ := ActorFromContext(ctx)
+		if !canAccessAgent(row, agentRequester(ctx, actor)) {
+			return db.Agent{}, ErrAgentNotFound
 		}
 		if archive && row.IsChiefOfStaff {
 			return db.Agent{}, ErrValidation{Field: "agent", Message: "cannot archive workspace chief of staff"}
@@ -630,7 +670,12 @@ func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pg
 	if err != nil {
 		return AgentResponse{}, err
 	}
-	s.publishByContext(ctx, wsID, EventAgentChanged, view.ID)
+	actor, _ := ActorFromContext(ctx)
+	var audience *uuid.UUID
+	if view.Visibility == AgentVisibilityPrivate {
+		audience = &view.CreatedBy
+	}
+	s.publishScoped(wsID, actor, audience, EventAgentChanged, view.ID)
 	return view, nil
 }
 
@@ -684,6 +729,9 @@ func agentWriteError(action string, err error) error {
 }
 
 func validateAgentInput(in *AgentInput) error {
+	if in.Visibility != nil && *in.Visibility != AgentVisibilityWorkspace && *in.Visibility != AgentVisibilityPrivate {
+		return ErrValidation{Field: "visibility", Message: "visibility must be workspace or private"}
+	}
 	if in.Name != nil {
 		name, err := validateDisplayName(*in.Name)
 		if err != nil {
@@ -757,6 +805,9 @@ func validateAgentInput(in *AgentInput) error {
 }
 
 func applyAgentInput(row *db.Agent, in AgentInput) error {
+	if in.Visibility != nil {
+		row.Visibility = *in.Visibility
+	}
 	if in.RuntimeID != nil {
 		row.RuntimeID = *in.RuntimeID
 	}

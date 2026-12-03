@@ -26,6 +26,8 @@ type RunPrincipal struct {
 	IsGuest                                               bool
 	IsChiefOfStaff                                        bool
 	IsSquadLeader                                         bool
+	IssueCreation                                         bool
+	IssueCreationProjectID                                uuid.UUID
 	TriggerUserID                                         uuid.UUID
 	TriggerUserRole                                       string
 }

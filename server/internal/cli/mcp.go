@@ -20,6 +20,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"baton/server/pkg/protocol"
 )
 
 const (
@@ -508,7 +510,11 @@ func isReadOnlyChatScope() bool {
 	if re.fromFile && (re.err != nil || re.RunToken() == "") {
 		return true
 	}
-	if !strings.EqualFold(strings.TrimSpace(re.get("BATON_RUN_SCOPE")), "chat") {
+	scope := strings.TrimSpace(re.get("BATON_RUN_SCOPE"))
+	if scope == protocol.ChatIssueCreationToolScope {
+		return true
+	}
+	if !strings.EqualFold(scope, "chat") {
 		return false
 	}
 	chief := strings.ToLower(strings.TrimSpace(re.get("BATON_IS_CHIEF")))
@@ -516,6 +522,10 @@ func isReadOnlyChatScope() bool {
 }
 
 func isReadOnlyMCPTool(name string) bool {
+	if name == "baton_create_issue" {
+		re := loadRunEnv()
+		return re.err == nil && re.RunToken() != "" && re.get("BATON_RUN_SCOPE") == protocol.ChatIssueCreationToolScope
+	}
 	switch name {
 	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":

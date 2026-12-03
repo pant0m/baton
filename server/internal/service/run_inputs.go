@@ -226,6 +226,9 @@ func (s *RunService) FallbackFailedInput(ctx context.Context, ws, runID, inputID
 		if err != nil {
 			return agentWriteError("lock agent for fallback", err)
 		}
+		if !canAccessAgent(agent, actor.ID) {
+			return ErrRunNotFound
+		}
 		if agent.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived
 		}

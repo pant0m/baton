@@ -69,7 +69,8 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { RuntimeStatus, runtimeStatusLabel, useRuntimes } from "../shared/runtime-display";
 import { WeixinConnectDialog } from "../shared/weixin-connect-dialog";
 import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-skill-source";
-import { agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields } from "./agent-fields";
+import { AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields } from "./agent-fields";
+import { useAuth } from "../platform/auth-context";
 import { AgentModelField } from "./agent-model-field";
 import { useSaveScope } from "./agent-save";
 import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
@@ -315,6 +316,7 @@ export function AgentSettingsDialog({
   const boundRuntime = findById(liveRuntimes, agent.runtimeId);
 
   const dirtyGeneral = values.name !== savedBaseline.name
+    || values.visibility !== savedBaseline.visibility
     || values.avatar !== savedBaseline.avatar
     || values.description !== savedBaseline.description
     || values.instructions !== savedBaseline.instructions
@@ -389,6 +391,7 @@ export function AgentSettingsDialog({
       // Send secret values directly so they never enter TanStack's mutation cache.
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
+        visibility: input.visibility === agent.visibility ? undefined : input.visibility,
         avatar: values.avatar === agent.avatar ? undefined : values.avatar,
         description: input.description === agent.description ? undefined : input.description,
         instructions: input.instructions === agent.instructions ? undefined : input.instructions,
@@ -407,6 +410,7 @@ export function AgentSettingsDialog({
       setSavedBaseline(saved);
       change({
         name: saved.name,
+        visibility: saved.visibility,
         avatar: saved.avatar,
         description: saved.description,
         instructions: saved.instructions,
@@ -666,6 +670,7 @@ function GeneralSettingsSection({
   workspaceId: string;
 }) {
   const selectedRuntime = findById(runtimes, values.runtimeId);
+  const { me } = useAuth();
 
   return (
     <>
@@ -687,6 +692,7 @@ function GeneralSettingsSection({
           />
         )}
       </Field>
+      <AgentVisibilityField value={values.visibility} change={change} disabled={agent.isChiefOfStaff || agent.createdBy !== me.user.id} />
       <Field label={t("agentDescription")}>
         {control => (
           <Textarea

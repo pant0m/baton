@@ -17,19 +17,19 @@ import (
 
 func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
 	scoped.Get("/api/mcp-servers", h.listMCPServers)
-	scoped.Get("/api/agents/{id}/mcp-servers", h.listMCPAssignments)
-	scoped.Get("/api/agents/{id}/private-mcp-servers", h.listPrivateMCPServers)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/mcp-servers", h.listMCPAssignments)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/private-mcp-servers", h.listPrivateMCPServers)
 
 	writes.Post("/api/mcp-servers", h.createMCPServer)
 	writes.Patch("/api/mcp-servers/{id}", h.updateMCPServer)
 	writes.Delete("/api/mcp-servers/{id}", h.deleteMCPServer)
 	writes.Post("/api/mcp-servers/{id}/oauth/start", h.startMCPServerOAuth)
 	writes.Post("/api/mcp-servers/{id}/oauth/disconnect", h.disconnectMCPServerOAuth)
-	writes.Put("/api/agents/{id}/mcp-servers/{mcp_id}", h.assignMCPServer)
-	writes.Delete("/api/agents/{id}/mcp-servers/{mcp_id}", h.unassignMCPServer)
-	writes.Post("/api/agents/{id}/private-mcp-servers", h.createPrivateMCPServer)
-	writes.Patch("/api/agents/{id}/private-mcp-servers/{pid}", h.updatePrivateMCPServer)
-	writes.Delete("/api/agents/{id}/private-mcp-servers/{pid}", h.deletePrivateMCPServer)
+	writes.With(h.requireVisibleAgent).Put("/api/agents/{id}/mcp-servers/{mcp_id}", h.assignMCPServer)
+	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/mcp-servers/{mcp_id}", h.unassignMCPServer)
+	writes.With(h.requireVisibleAgent).Post("/api/agents/{id}/private-mcp-servers", h.createPrivateMCPServer)
+	writes.With(h.requireVisibleAgent).Patch("/api/agents/{id}/private-mcp-servers/{pid}", h.updatePrivateMCPServer)
+	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/private-mcp-servers/{pid}", h.deletePrivateMCPServer)
 }
 
 func (h *Handler) readMCPJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

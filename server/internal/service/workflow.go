@@ -474,7 +474,7 @@ func lockWorkflowHandlers(ctx context.Context, q *db.Queries, wsID uuid.UUID, in
 	if len(agentIDs) == 0 {
 		return nil
 	}
-	active, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: agentIDs})
+	active, err := q.LockActiveWorkspaceAgents(ctx, db.LockActiveWorkspaceAgentsParams{WorkspaceID: wsID, Ids: agentIDs})
 	if err != nil {
 		return fmt.Errorf("validate workflow agents: %w", err)
 	}

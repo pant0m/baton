@@ -27,7 +27,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_create_agent",
-			Description: "Create a workspace agent. Requires a workspace administrator or a Chief of Staff run started by one.",
+			Description: "Create an agent. Requires a workspace administrator or a Chief of Staff run started by one.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"name"},
@@ -39,6 +39,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 					"model":           map[string]any{"type": "string", "description": "Model ID. Omit to use the runtime's configured default."},
 					"thinking_level":  map[string]any{"type": "string"},
 					"max_concurrency": map[string]any{"type": "integer", "minimum": 1},
+					"visibility":      map[string]any{"type": "string", "enum": []string{"workspace", "private"}, "description": "Defaults to workspace. Private restricts access to the creating member."},
 					"workspace":       map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
@@ -99,6 +100,7 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 		Model          *string `json:"model"`
 		ThinkingLevel  *string `json:"thinking_level"`
 		MaxConcurrency *int    `json:"max_concurrency"`
+		Visibility     *string `json:"visibility"`
 		Workspace      string  `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
@@ -108,6 +110,12 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 		return toolErrorResult(usageError("name is required"))
 	}
 	input := map[string]any{"name": args.Name}
+	if args.Visibility != nil {
+		if err := validateAgentVisibilityFlag(*args.Visibility); err != nil {
+			return toolErrorResult(usageError("visibility must be workspace or private"))
+		}
+		input["visibility"] = *args.Visibility
+	}
 	for field, value := range map[string]*string{
 		"description": args.Description, "instructions": args.Instructions, "model": args.Model, "thinking_level": args.ThinkingLevel,
 	} {

@@ -61,9 +61,9 @@ func TestChiefWorkflowMCP(t *testing.T) {
 	}{
 		{
 			name: "baton_create_agent",
-			args: map[string]any{"name": "文案助手", "description": "Short copy", "instructions": "Write in Chinese.", "model": "default", "runtime_id": mcpTestRuntimeOnline, "thinking_level": "low", "max_concurrency": 1},
+			args: map[string]any{"name": "文案助手", "description": "Short copy", "instructions": "Write in Chinese.", "model": "default", "runtime_id": mcpTestRuntimeOnline, "thinking_level": "low", "max_concurrency": 1, "visibility": "private"},
 			request: expectedRequest{method: "POST", path: "/api/agents", status: 201,
-				body:     `{"description":"Short copy","instructions":"Write in Chinese.","max_concurrency":1,"model":"default","name":"文案助手","runtime_id":"` + mcpTestRuntimeOnline + `","thinking_level":"low"}`,
+				body:     `{"description":"Short copy","instructions":"Write in Chinese.","max_concurrency":1,"model":"default","name":"文案助手","runtime_id":"` + mcpTestRuntimeOnline + `","thinking_level":"low","visibility":"private"}`,
 				response: `{"name":"文案助手"}`},
 			want: `"name":"文案助手"`,
 		},
@@ -108,5 +108,18 @@ func TestChiefWorkflowMCP(t *testing.T) {
 				t.Fatalf("result = %s, want %s", out, tc.want)
 			}
 		})
+	}
+}
+
+func TestDelegatedChatExposesIssueCreationWithoutChiefTools(t *testing.T) {
+	t.Setenv("BATON_RUN_SCOPE", "chat_issue_creation")
+	t.Setenv("BATON_RUN_TOKEN", "test-token")
+	available := make(map[string]bool)
+	for _, tool := range availableMCPTools() {
+		available[tool.Name] = true
+	}
+	if !available["baton_create_issue"] || !available["baton_list_issues"] ||
+		available["baton_move_issue"] || available["baton_create_agent"] {
+		t.Fatalf("unexpected MCP tools for delegated chat: %v", available)
 	}
 }

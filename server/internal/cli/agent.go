@@ -26,6 +26,7 @@ type agentRow struct {
 	ThinkingLevel  string  `json:"thinking_level"`
 	MaxConcurrency int     `json:"max_concurrency"`
 	ArchivedAt     *string `json:"archived_at"`
+	Visibility     string  `json:"visibility"`
 }
 
 func (row agentRow) status() string {
@@ -82,6 +83,11 @@ func printAgentRows(cmd *cobra.Command, client *Client, rows []agentRow, showDet
 	}
 	if showDetails && len(rows) > 0 {
 		row := rows[0]
+		if row.Visibility != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nVisibility: %s\n", tableText(row.Visibility)); err != nil {
+				return err
+			}
+		}
 		if row.Description != "" {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nDescription: %s\n", tableText(row.Description)); err != nil {
 				return err
@@ -167,6 +173,7 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 		model          string
 		thinkingLevel  string
 		maxConcurrency int
+		visibility     string
 	)
 	cmd := &cobra.Command{
 		Use:   "create --name <name>",
@@ -178,6 +185,12 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			input := map[string]any{"name": name}
+			if cmd.Flags().Changed("visibility") {
+				if err := validateAgentVisibilityFlag(visibility); err != nil {
+					return err
+				}
+				input["visibility"] = visibility
+			}
 			if cmd.Flags().Changed("description") {
 				input["description"] = description
 			}
@@ -224,6 +237,7 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Runtime UUID or none")
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level (off, minimal, low, medium, high, xhigh)")
+	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace or private)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	return cmd
 }
@@ -236,6 +250,7 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 		model          string
 		thinkingLevel  string
 		maxConcurrency int
+		visibility     string
 	)
 	cmd := &cobra.Command{
 		Use:   "update <id>",
@@ -247,6 +262,12 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			input := map[string]any{}
+			if cmd.Flags().Changed("visibility") {
+				if err := validateAgentVisibilityFlag(visibility); err != nil {
+					return err
+				}
+				input["visibility"] = visibility
+			}
 			if cmd.Flags().Changed("name") {
 				input["name"] = name
 			}
@@ -298,6 +319,14 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Runtime UUID or none")
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level")
+	cmd.Flags().StringVar(&visibility, "visibility", "", "Agent visibility (workspace or private)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	return cmd
+}
+
+func validateAgentVisibilityFlag(visibility string) error {
+	if visibility != "workspace" && visibility != "private" {
+		return usageError("--visibility must be workspace or private")
+	}
+	return nil
 }

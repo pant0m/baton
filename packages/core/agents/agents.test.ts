@@ -29,6 +29,13 @@ const baseAgent = {
   updated_at: now,
 };
 
+test("agent visibility defaults to workspace and sends explicit private settings", () => {
+  expect(AgentSchema.parse(baseAgent).visibility).toBe("workspace");
+  expect(AgentSchema.parse({ ...baseAgent, visibility: "private" }).visibility).toBe("private");
+  expect(AgentSchema.parse({ ...baseAgent, visibility: "future" }).visibility).toBe("unknown");
+  expect(agentBody({ visibility: "private" }).visibility).toBe("private");
+});
+
 test("AgentSchema applies safe defaults when guardrail wire fields are omitted or null", () => {
   const omitted = AgentSchema.parse(baseAgent);
   expect(omitted.maxRunTokens).toBeNull();

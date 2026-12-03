@@ -36,7 +36,7 @@ import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { IssueUsageSection } from "./issue-usage";
 import { IssuePeerAsksSection } from "./issue-peer-asks-section";
-import { IssueDuplicateSection, IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";
+import { IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
 
 const IssueRunList = lazy(() => import("./issue-run-list"));
@@ -836,6 +836,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
     <IssueSubscriptionSection issue={issue} />
+    {issue.subscribedByAgent && <p className="text-caption text-muted">{t("issueSubscribedByAgent")}</p>}
     <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
@@ -904,7 +905,6 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <IssueDependenciesSection issue={issue} statuses={statuses} />
     <DateField name="start" issue={issue} save={save} />
     <DateField name="due" issue={issue} save={save} />
-    <IssueDuplicateSection issue={issue} />
     <IssuePeerAsksSection issueId={issue.id} agents={agents} />
     <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />

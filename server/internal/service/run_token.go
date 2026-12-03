@@ -109,10 +109,27 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 			isSquadLeader = squad.LeaderAgentID == row.AgentID
 		}
 	}
+	var delegatedChat, issueCreation bool
+	var issueCreationProjectID uuid.UUID
+	if row.Scope == "chat" {
+		chat, err := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: row.WorkspaceID, ID: row.ChatID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RunPrincipal{}, ErrInvalidRunToken
+		}
+		if err != nil {
+			return RunPrincipal{}, fmt.Errorf("verify run token chat: %w", err)
+		}
+		delegatedChat = chat.IssueCreation
+		issueCreation = delegatedChat && triggerUserID != uuid.Nil && chat.OwnerUserID == triggerUserID && chat.AgentID == row.AgentID
+		if issueCreation {
+			issueCreationProjectID = chat.IssueCreationProjectID.Bytes
+		}
+	}
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
 		WorkspaceID: row.WorkspaceID, SquadID: squadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil
 }
 
@@ -129,12 +146,19 @@ func DenyChatRunPrincipal(ctx context.Context) error {
 }
 
 func fenceRunWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, now func() time.Time) error {
+	if err := DenyChatRunPrincipal(ctx); err != nil {
+		return err
+	}
+	return fenceRunTokenWrite(ctx, q, workspaceID, now)
+}
+
+func fenceRunTokenWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUID, now func() time.Time) error {
 	authenticated, ok := ctx.Value(runPrincipalContextKey{}).(runAuthentication)
 	if !ok {
 		return nil
 	}
 	run := authenticated.principal
-	if (run.Scope == "chat" && !run.IsChiefOfStaff) || run.WorkspaceID != workspaceID {
+	if run.WorkspaceID != workspaceID {
 		return ErrRunForbidden
 	}
 	status, err := q.LockRunStatusForShare(ctx, db.LockRunStatusForShareParams{WorkspaceID: workspaceID, ID: run.RunID})

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient, type QueryFilters } from
 import type { ApiClient } from "../api/client";
 import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
-import type { BatchIssuesInput, CreateIssueInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
+import type { BatchIssuesInput, CreateIssueInput, DelegateIssueCreationInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
 import type { CreateIssueSummonInput } from "./summons-schema";
 
 export { useMoveIssueMutation } from "./move";
@@ -81,6 +81,14 @@ export function useStartDeferredIssueMutation(api: ApiClient, wsId: string) {
   });
 }
 
+export function useDelegateIssueCreationMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DelegateIssueCreationInput) => api.delegateIssueCreation(input, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+  });
+}
+
 export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -127,14 +135,17 @@ export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
 export function useIssueDependencyMutation(api: ApiClient, wsId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (change: { blocker: string } | { removeId: string }) => "blocker" in change
-      ? api.addIssueDependency(issueId, change.blocker)
-      : api.removeIssueDependency(issueId, change.removeId),
+    mutationFn: (change: { blocker: string } | { removeId: string } | { blocks: string } | { unblock: string }) => {
+      if ("blocks" in change) return api.addIssueDependency(change.blocks, issueId);
+      if ("unblock" in change) return api.removeIssueDependency(change.unblock, issueId);
+      if ("blocker" in change) return api.addIssueDependency(issueId, change.blocker);
+      return api.removeIssueDependency(issueId, change.removeId);
+    },
     onSuccess: async () => {
       await Promise.all([
         workPrefixes.issueDependencies(wsId), workPrefixes.issues(wsId), workPrefixes.issue(wsId),
         workPrefixes.issueChildren(wsId), workPrefixes.issueSubtaskGraph(wsId), workPrefixes.squadActiveGraph(wsId),
-        workKeys.activities(wsId, issueId), workPrefixes.issueRuns(wsId),
+        workPrefixes.activities(wsId), workPrefixes.issueRuns(wsId),
       ].map(queryKey => invalidateWithFreshRead(client, { queryKey })));
     },
   });
@@ -205,16 +216,17 @@ export function useSetIssueSubscribedMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ id, subscribed }: { id: string; subscribed: boolean }) =>
       api.setIssueSubscribed(id, subscribed, { workspaceId: wsId }),
-    onSuccess: async ({ subscribed, subscriberIds }, { id }) => {
+    onSuccess: async ({ subscribed, subscriberIds, subscribedByAgent }, { id }) => {
       const current = cachedIssue(client, wsId, id);
       const refs = new Set([id, ...(current ? issueRefs(current) : [])]);
       for (const ref of refs) {
         client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
-          prev ? { ...prev, subscribed, subscriberIds } : prev);
+          prev ? { ...prev, subscribed, subscriberIds, subscribedByAgent } : prev);
       }
       await Promise.all([
         ...Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
         client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+        client.invalidateQueries({ queryKey: workPrefixes.inbox(wsId) }),
       ]);
     },
   });

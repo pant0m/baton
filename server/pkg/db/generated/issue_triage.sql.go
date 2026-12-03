@@ -153,7 +153,7 @@ func (q *Queries) ListIssueReadsForUser(ctx context.Context, arg ListIssueReadsF
 }
 
 const listIssueSubscribersForIssues = `-- name: ListIssueSubscribersForIssues :many
-SELECT s.issue_id, s.user_id
+SELECT s.issue_id, s.user_id, s.subscribed_by_agent_id
 FROM issue_subscribers s
 JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
 WHERE s.workspace_id = $1 AND s.issue_id = ANY($2::uuid[])
@@ -166,8 +166,9 @@ type ListIssueSubscribersForIssuesParams struct {
 }
 
 type ListIssueSubscribersForIssuesRow struct {
-	IssueID uuid.UUID `json:"issue_id"`
-	UserID  uuid.UUID `json:"user_id"`
+	IssueID             uuid.UUID   `json:"issue_id"`
+	UserID              uuid.UUID   `json:"user_id"`
+	SubscribedByAgentID pgtype.UUID `json:"subscribed_by_agent_id"`
 }
 
 func (q *Queries) ListIssueSubscribersForIssues(ctx context.Context, arg ListIssueSubscribersForIssuesParams) ([]ListIssueSubscribersForIssuesRow, error) {
@@ -179,7 +180,7 @@ func (q *Queries) ListIssueSubscribersForIssues(ctx context.Context, arg ListIss
 	items := []ListIssueSubscribersForIssuesRow{}
 	for rows.Next() {
 		var i ListIssueSubscribersForIssuesRow
-		if err := rows.Scan(&i.IssueID, &i.UserID); err != nil {
+		if err := rows.Scan(&i.IssueID, &i.UserID, &i.SubscribedByAgentID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -197,7 +198,7 @@ SET duplicate_of_id = $1,
     position = $3,
     updated_at = $4
 WHERE workspace_id = $5 AND id = $6
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id
 `
 
 type SetIssueDuplicateParams struct {
@@ -247,6 +248,7 @@ func (q *Queries) SetIssueDuplicate(ctx context.Context, arg SetIssueDuplicatePa
 		&i.DuplicateOfID,
 		&i.ActivitySeq,
 		&i.StartDeferred,
+		&i.OnBehalfOfUserID,
 	)
 	return i, err
 }
@@ -279,17 +281,18 @@ func (q *Queries) UpsertIssueRead(ctx context.Context, arg UpsertIssueReadParams
 }
 
 const upsertIssueSubscribers = `-- name: UpsertIssueSubscribers :exec
-INSERT INTO issue_subscribers (workspace_id, issue_id, user_id, created_at)
-SELECT $1, $2, uid, $3
-FROM unnest($4::uuid[]) AS uid
+INSERT INTO issue_subscribers (workspace_id, issue_id, user_id, created_at, subscribed_by_agent_id)
+SELECT $1, $2, uid, $3, $4
+FROM unnest($5::uuid[]) AS uid
 ON CONFLICT (workspace_id, issue_id, user_id) DO NOTHING
 `
 
 type UpsertIssueSubscribersParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	IssueID     uuid.UUID   `json:"issue_id"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UserIds     []uuid.UUID `json:"user_ids"`
+	WorkspaceID         uuid.UUID   `json:"workspace_id"`
+	IssueID             uuid.UUID   `json:"issue_id"`
+	CreatedAt           time.Time   `json:"created_at"`
+	SubscribedByAgentID pgtype.UUID `json:"subscribed_by_agent_id"`
+	UserIds             []uuid.UUID `json:"user_ids"`
 }
 
 func (q *Queries) UpsertIssueSubscribers(ctx context.Context, arg UpsertIssueSubscribersParams) error {
@@ -297,6 +300,7 @@ func (q *Queries) UpsertIssueSubscribers(ctx context.Context, arg UpsertIssueSub
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.CreatedAt,
+		arg.SubscribedByAgentID,
 		arg.UserIds,
 	)
 	return err

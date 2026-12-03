@@ -19,7 +19,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import { DescriptionEditor } from "./description-editor";
-import { actorLabel } from "./issue-display";
+import { issueCreationText } from "./issue-display";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssueTitle } from "./issue-title";
 import { SubIssues } from "./sub-issues";
@@ -155,9 +155,9 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
         )}
         <div className="grid gap-1">
           <IssueTitle issue={issue} save={save} discard={discard} />
-          <p className="text-caption text-muted wrap-anywhere">{t("issueCreatedBy", {
-            name: actorLabel(issue.creator, members.data?.members, references.membersTruncated, agents),
-          })}</p>
+          <p className="text-caption text-muted wrap-anywhere">
+            {issueCreationText(issue, members.data?.members, references.membersTruncated, agents)}
+          </p>
         </div>
         <DescriptionEditor issue={issue} members={references.members} membersTruncated={references.membersTruncated} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
           save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {

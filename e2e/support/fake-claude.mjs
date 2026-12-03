@@ -82,12 +82,26 @@ const { BATON_RUN_ID } = assertRunEnvAndNoTokenLeak({
 assertScrubbedDaemonEnv();
 if (options["--mcp-config"]) JSON.parse(readFileSync(options["--mcp-config"], "utf8"));
 
-if (process.env.BATON_RUN_SCOPE === "chat") {
+if (process.env.BATON_RUN_SCOPE === "chat" || process.env.BATON_RUN_SCOPE === "chat_issue_creation") {
   const sessionId = options["--resume"] ?? `claude-session-${BATON_RUN_ID}`;
   const resumed = Boolean(options["--resume"]);
   const hasDelta = prompt.includes("## Intervening Conversation Delta");
   const hasFullHistory = prompt.includes("Conversation history:");
-  const chatReply = `Claude Code chat reply [session=${sessionId}, resumed=${resumed}, delta=${hasDelta}, full_history=${hasFullHistory}]`;
+  let chatReply = `Claude Code chat reply [session=${sessionId}, resumed=${resumed}, delta=${hasDelta}, full_history=${hasFullHistory}]`;
+  if (process.env.BATON_RUN_SCOPE === "chat_issue_creation") {
+    const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "baton_create_issue",
+      arguments: { title: "Verify staging rollout", description: "Check the canary before promoting the release." },
+    } };
+    const result = spawnSync(process.env.BATON_CLI, ["mcp", "serve"], {
+      input: JSON.stringify(request) + "\n", timeout: 8000, encoding: "utf8",
+    });
+    if (result.error || result.status !== 0) fail(`Create delegated issue failed: ${result.error || result.stderr || result.status}`);
+    const reply = JSON.parse(result.stdout);
+    if (reply.result?.isError !== false) fail(`Create delegated issue rejected: ${result.stdout.trim()}`);
+    const { id, identifier } = JSON.parse(reply.result.content[0].text);
+    chatReply = `Created [${identifier}](mention://issue/${id}).`;
+  }
   const usage = { input_tokens: 115, output_tokens: 26, cache_read_input_tokens: resumed ? 75 : 0, cache_creation_input_tokens: 0 };
   emit({ type: "system", subtype: "init", session_id: sessionId, model, cwd: process.cwd(), tools: ["Bash"] });
   if (opening) {

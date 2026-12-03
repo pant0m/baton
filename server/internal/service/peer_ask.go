@@ -321,6 +321,9 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 		if err != nil {
 			return fmt.Errorf("read target agent for peer ask: %w", err)
 		}
+		if !canAccessAgent(targetPreview, principal.TriggerUserID) {
+			return ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}
+		}
 		if targetPreview.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived
 		}
@@ -416,6 +419,9 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 				}
 				if aErr != nil {
 					return fmt.Errorf("lock target agent: %w", aErr)
+				}
+				if !canAccessAgent(a, principal.TriggerUserID) {
+					return ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}
 				}
 				if a.ArchivedAt.Valid {
 					return ErrAgentAlreadyArchived

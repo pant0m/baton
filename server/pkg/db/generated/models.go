@@ -45,6 +45,7 @@ type Agent struct {
 	IsChiefOfStaff     bool               `json:"is_chief_of_staff"`
 	Avatar             string             `json:"avatar"`
 	FallbackRoutes     []byte             `json:"fallback_routes"`
+	Visibility         string             `json:"visibility"`
 }
 
 type AgentChatSession struct {
@@ -217,20 +218,22 @@ type AutopilotRun struct {
 }
 
 type Chat struct {
-	ID                   uuid.UUID          `json:"id"`
-	WorkspaceID          uuid.UUID          `json:"workspace_id"`
-	OwnerUserID          uuid.UUID          `json:"owner_user_id"`
-	AgentID              uuid.UUID          `json:"agent_id"`
-	Title                string             `json:"title"`
-	NextTurnSeq          int64              `json:"next_turn_seq"`
-	PendingDraftRecovery []byte             `json:"pending_draft_recovery"`
-	ArchivedAt           pgtype.Timestamptz `json:"archived_at"`
-	CreatedAt            time.Time          `json:"created_at"`
-	UpdatedAt            time.Time          `json:"updated_at"`
-	Visibility           string             `json:"visibility"`
-	AutoMode             bool               `json:"auto_mode"`
-	DocID                pgtype.UUID        `json:"doc_id"`
-	DocThreadID          pgtype.UUID        `json:"doc_thread_id"`
+	ID                     uuid.UUID          `json:"id"`
+	WorkspaceID            uuid.UUID          `json:"workspace_id"`
+	OwnerUserID            uuid.UUID          `json:"owner_user_id"`
+	AgentID                uuid.UUID          `json:"agent_id"`
+	Title                  string             `json:"title"`
+	NextTurnSeq            int64              `json:"next_turn_seq"`
+	PendingDraftRecovery   []byte             `json:"pending_draft_recovery"`
+	ArchivedAt             pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt              time.Time          `json:"created_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
+	Visibility             string             `json:"visibility"`
+	AutoMode               bool               `json:"auto_mode"`
+	DocID                  pgtype.UUID        `json:"doc_id"`
+	DocThreadID            pgtype.UUID        `json:"doc_thread_id"`
+	IssueCreation          bool               `json:"issue_creation"`
+	IssueCreationProjectID pgtype.UUID        `json:"issue_creation_project_id"`
 }
 
 type ChatMessage struct {
@@ -458,6 +461,7 @@ type Issue struct {
 	DuplicateOfID       pgtype.UUID `json:"duplicate_of_id"`
 	ActivitySeq         int64       `json:"activity_seq"`
 	StartDeferred       bool        `json:"start_deferred"`
+	OnBehalfOfUserID    pgtype.UUID `json:"on_behalf_of_user_id"`
 }
 
 type IssueActivity struct {
@@ -630,10 +634,11 @@ type IssueStatus struct {
 }
 
 type IssueSubscriber struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	CreatedAt   time.Time `json:"created_at"`
+	WorkspaceID         uuid.UUID   `json:"workspace_id"`
+	IssueID             uuid.UUID   `json:"issue_id"`
+	UserID              uuid.UUID   `json:"user_id"`
+	CreatedAt           time.Time   `json:"created_at"`
+	SubscribedByAgentID pgtype.UUID `json:"subscribed_by_agent_id"`
 }
 
 type IssueSummon struct {

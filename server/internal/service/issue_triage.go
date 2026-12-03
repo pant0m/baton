@@ -19,8 +19,9 @@ import (
 )
 
 type IssueSubscribeResult struct {
-	Subscribed    bool        `json:"subscribed"`
-	SubscriberIDs []uuid.UUID `json:"subscriber_ids"`
+	Subscribed        bool        `json:"subscribed"`
+	SubscriberIDs     []uuid.UUID `json:"subscriber_ids"`
+	SubscribedByAgent bool        `json:"subscribed_by_agent,omitempty"`
 }
 
 type IssueReadResult struct {
@@ -92,10 +93,15 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 		return fmt.Errorf("list issue subscribers: %w", err)
 	}
 	subsByIssue := make(map[uuid.UUID][]uuid.UUID, len(issues))
+	agentSubsByIssue := make(map[uuid.UUID][]uuid.UUID)
 	for _, r := range subRows {
 		subsByIssue[r.IssueID] = append(subsByIssue[r.IssueID], r.UserID)
+		if r.SubscribedByAgentID.Valid {
+			agentSubsByIssue[r.IssueID] = append(agentSubsByIssue[r.IssueID], r.UserID)
+		}
 	}
 	for i := range issues {
+		issues[i].AgentSubscriberIDs = agentSubsByIssue[issues[i].ID]
 		if subs := subsByIssue[issues[i].ID]; len(subs) > 0 {
 			issues[i].SubscriberIDs = subs
 		} else {
@@ -107,6 +113,7 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 	if err != nil || actor.Type != ActorMember || actor.ID == uuid.Nil {
 		for i := range issues {
 			issues[i].Subscribed = false
+			issues[i].SubscribedByAgent = false
 			issues[i].Unread = false
 		}
 		return nil
@@ -127,6 +134,7 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 
 	for i := range issues {
 		issues[i].Subscribed = slices.Contains(issues[i].SubscriberIDs, actor.ID)
+		issues[i].SubscribedByAgent = slices.Contains(issues[i].AgentSubscriberIDs, actor.ID)
 		untouchedOwn := issues[i].CreatorType == ActorMember &&
 			issues[i].CreatorID == actor.ID &&
 			issues[i].UpdatedAt.Equal(issues[i].CreatedAt)
@@ -146,10 +154,12 @@ func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID
 	out := row
 	if userID == uuid.Nil {
 		out.Subscribed = false
+		out.SubscribedByAgent = false
 		out.Unread = false
 		return out
 	}
 	out.Subscribed = slices.Contains(out.SubscriberIDs, userID)
+	out.SubscribedByAgent = slices.Contains(out.AgentSubscriberIDs, userID)
 	untouchedOwn := out.CreatorType == ActorMember &&
 		out.CreatorID == userID &&
 		out.UpdatedAt.Equal(out.CreatedAt)
@@ -184,6 +194,9 @@ func autoSubscribeIssueCreate(ctx context.Context, q *db.Queries, row db.Issue, 
 	if row.CreatorType == ActorMember {
 		add(row.CreatorID)
 	}
+	if row.OnBehalfOfUserID.Valid {
+		add(row.OnBehalfOfUserID.Bytes)
+	}
 	if row.OwnerID.Valid {
 		add(row.OwnerID.Bytes)
 	}
@@ -193,11 +206,16 @@ func autoSubscribeIssueCreate(ctx context.Context, q *db.Queries, row db.Issue, 
 	if len(userIDs) == 0 {
 		return nil
 	}
+	var agentID pgtype.UUID
+	if row.CreatorType == ActorAgent {
+		agentID = pgconv.UUID(row.CreatorID)
+	}
 	if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
-		WorkspaceID: row.WorkspaceID,
-		IssueID:     row.ID,
-		UserIds:     userIDs,
-		CreatedAt:   now,
+		WorkspaceID:         row.WorkspaceID,
+		IssueID:             row.ID,
+		UserIds:             userIDs,
+		CreatedAt:           now,
+		SubscribedByAgentID: agentID,
 	}); err != nil {
 		return fmt.Errorf("auto-subscribe issue actors: %w", err)
 	}
@@ -221,11 +239,16 @@ func autoSubscribeIssueUpdate(ctx context.Context, q *db.Queries, before, after 
 	if len(userIDs) == 0 {
 		return nil
 	}
+	var agentID pgtype.UUID
+	if principal, ok := RunPrincipalFrom(ctx); ok {
+		agentID = pgconv.UUID(principal.AgentID)
+	}
 	if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
-		WorkspaceID: after.WorkspaceID,
-		IssueID:     after.ID,
-		UserIds:     userIDs,
-		CreatedAt:   now,
+		WorkspaceID:         after.WorkspaceID,
+		IssueID:             after.ID,
+		UserIds:             userIDs,
+		CreatedAt:           now,
+		SubscribedByAgentID: agentID,
 	}); err != nil {
 		return fmt.Errorf("auto-subscribe updated issue actors: %w", err)
 	}
@@ -348,11 +371,12 @@ func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref st
 		ids := make([]uuid.UUID, 0, len(rows))
 		for _, r := range rows {
 			ids = append(ids, r.UserID)
+			if r.UserID == userID && r.SubscribedByAgentID.Valid {
+				out.SubscribedByAgent = true
+			}
 		}
-		out = IssueSubscribeResult{
-			Subscribed:    subscribed,
-			SubscriberIDs: ids,
-		}
+		out.Subscribed = subscribed
+		out.SubscriberIDs = ids
 		return nil
 	})
 	if err == nil {

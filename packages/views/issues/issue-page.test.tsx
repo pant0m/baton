@@ -1042,6 +1042,40 @@ test("the dependency sidebar links both directions and adds or removes blockers"
   ]);
 });
 
+test("Relations creates and removes an outgoing dependency by writing the waiting issue", async () => {
+  const dependent = { id: "dependent", identifier: "ACM-6", title: "Follow-on", status_key: "todo", state: "waiting" };
+  let blocking: (typeof dependent)[] = [];
+  const { writes } = mount({
+    respond: ({ path, method }) => {
+      if (path === endpoint + "/dependencies") return Response.json({ waiting_on: [], blocking });
+      if (path === "/api/issues/ACM-6/dependencies" && method === "POST") {
+        blocking = [dependent];
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/api/issues/dependent/dependencies/" + parent.id && method === "DELETE") {
+        blocking = [];
+        return new Response(null, { status: 204 });
+      }
+    },
+  });
+  const section = within(await screen.findByRole("region", { name: t("issueDependencies") }));
+  fireEvent.click(section.getByRole("button", { name: "关联操作" }));
+  expect(section.getByRole("menuitem", { name: "等待其他任务" })).toBeTruthy();
+  expect(section.getByRole("menuitem", { name: "标记为重复（此任务将取消）" })).toBeTruthy();
+  fireEvent.click(section.getByRole("menuitem", { name: "阻塞其他任务" }));
+  fireEvent.change(section.getByLabelText("受阻任务编号"), { target: { value: "ACM-6" } });
+  fireEvent.click(section.getByRole("button", { name: "添加受阻任务" }));
+  await section.findByRole("link", { name: "ACM-6 Follow-on" });
+  const remove = section.getByRole<HTMLButtonElement>("button", { name: "解除对 ACM-6 的阻塞" });
+  await waitFor(() => expect(remove.disabled).toBe(false));
+  fireEvent.click(remove);
+  await waitFor(() => expect(section.queryByRole("link", { name: "ACM-6 Follow-on" })).toBeNull());
+  expect(writes).toEqual([
+    { path: "/api/issues/ACM-6/dependencies", method: "POST", body: { blocker: parent.id } },
+    { path: "/api/issues/dependent/dependencies/" + parent.id, method: "DELETE", body: undefined },
+  ]);
+});
+
 test("shows workload in the native assignee option and renders partial issue usage", async () => {
   mount({ respond: ({ path }) => {
     if (path === "/api/agents") return Response.json({ agents: [activeAgent] });

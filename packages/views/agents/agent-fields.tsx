@@ -13,6 +13,7 @@ const maxArgs = 32;
 
 export type AgentFieldValues = {
   name: string;
+  visibility?: Agent["visibility"];
   avatar: string;
   description: string;
   instructions: string;
@@ -51,6 +52,7 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   // including "unbound", and a later choice by the user is never overwritten.
   const [values, setValues] = useState<AgentFieldValues>(() => ({
     name: agent?.name ?? draft?.name ?? "",
+    visibility: agent?.visibility,
     avatar: agent?.avatar ?? "",
     description: agent?.description ?? draft?.description ?? "",
     instructions: agent?.instructions ?? draft?.instructions ?? "",
@@ -98,6 +100,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   const thinkingLevel = thinkingLevels.find(level => level === values.thinking);
   return { input: {
     name,
+    ...(values.visibility && values.visibility !== "unknown" && { visibility: values.visibility }),
     ...(values.avatar !== "" && { avatar: values.avatar }),
     description: values.description,
     instructions: values.instructions,
@@ -147,11 +150,13 @@ export function AgentIdentityFields({
   change,
   agentId,
   isChiefOfStaff = false,
+  visibilityLocked = false,
 }: {
   values: AgentFieldValues;
   change: ChangeAgentFields;
   agentId?: string;
   isChiefOfStaff?: boolean;
+  visibilityLocked?: boolean;
 }) {
   return <>
     <AvatarPicker
@@ -165,6 +170,7 @@ export function AgentIdentityFields({
     <Field label={t("agentName")}>
       {control => <Input {...control} autoFocus required value={values.name} onChange={event => change({ name: event.target.value })} />}
     </Field>
+    <AgentVisibilityField value={values.visibility} change={change} disabled={isChiefOfStaff || visibilityLocked} />
     <Field label={t("agentDescription")}>
       {control => <Textarea {...control} value={values.description} onChange={event => change({ description: event.target.value })} />}
     </Field>
@@ -173,6 +179,21 @@ export function AgentIdentityFields({
         onChange={event => change({ instructions: event.target.value })} />}
     </Field>
   </>;
+}
+
+export function AgentVisibilityField({ value, change, disabled }: {
+  value: AgentFieldValues["visibility"];
+  change: ChangeAgentFields;
+  disabled?: boolean;
+}) {
+  return <Field label={t("agentVisibility")}>
+    {control => <Select {...control} disabled={disabled} value={value ?? "workspace"}
+      onChange={event => change({ visibility: event.target.value === "private" ? "private" : "workspace" })}>
+      {value === "unknown" && <option value="unknown" disabled>{t("agentVisibilityUnknown")}</option>}
+      <option value="workspace">{t("agentVisibilityWorkspace")}</option>
+      <option value="private">{t("agentVisibilityPrivate")}</option>
+    </Select>}
+  </Field>;
 }
 
 export function AgentExecutionFields({ values, change, nextId, workspaceId, runtimes }: {

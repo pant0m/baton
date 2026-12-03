@@ -5,6 +5,8 @@ import { RunStatusSchema } from "../runs/schema";
 const timestamp = z.iso.datetime({ offset: true });
 const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const stringList = z.array(z.string()).nullish().transform(items => items ?? []);
+const agentVisibility = ["workspace", "private"] as const;
+export type AgentVisibility = (typeof agentVisibility)[number];
 
 export const fallbackRouteErrors = [
   "quota_exceeded",
@@ -47,6 +49,7 @@ export const AgentSchema = z.object({
   max_run_cost_usd: z.number().nonnegative().nullish(),
   doom_loop_protection: z.boolean().nullish(),
   is_chief_of_staff: z.boolean().nullish(),
+  visibility: withUnknown(agentVisibility).default("workspace"),
   archived_at: timestamp.nullish(),
   created_by: z.string(),
   created_at: timestamp,
@@ -70,6 +73,7 @@ export const AgentSchema = z.object({
   maxRunCostUsd: row.max_run_cost_usd ?? null,
   doomLoopProtection: row.doom_loop_protection ?? true,
   isChiefOfStaff: row.is_chief_of_staff ?? false,
+  visibility: row.visibility,
   archivedAt: row.archived_at ?? null,
   createdBy: row.created_by,
   createdAt: row.created_at,
@@ -119,6 +123,7 @@ export interface UpdateAgentInput {
   maxRunTokens?: number | null;
   maxRunCostUsd?: number | null;
   doomLoopProtection?: boolean;
+  visibility?: AgentVisibility;
 }
 
 export interface CreateAgentInput extends UpdateAgentInput {
@@ -154,6 +159,7 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
     max_run_tokens: input.maxRunTokens,
     max_run_cost_usd: input.maxRunCostUsd,
     doom_loop_protection: input.doomLoopProtection,
+    visibility: input.visibility,
     auto_bind_defaults: input.autoBindDefaults,
   };
 }

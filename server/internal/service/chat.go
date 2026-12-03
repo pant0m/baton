@@ -206,10 +206,12 @@ func chatPageSize(limit, defaultSize int32) (int32, error) {
 }
 
 type CreateChatInput struct {
-	AgentID    uuid.UUID `json:"agent_id"`
-	Title      string    `json:"title"`
-	Visibility string    `json:"visibility"`
-	AutoMode   bool      `json:"auto_mode"`
+	AgentID                uuid.UUID `json:"agent_id"`
+	Title                  string    `json:"title"`
+	Visibility             string    `json:"visibility"`
+	AutoMode               bool      `json:"auto_mode"`
+	issueCreation          bool
+	issueCreationProjectID pgtype.UUID
 }
 
 func chatTitle(title string) (string, error) {
@@ -258,7 +260,16 @@ func (s *ChatService) createChat(ctx context.Context, q *db.Queries, ws, userID 
 	if err != nil {
 		return db.Chat{}, db.Agent{}, err
 	}
-	chat, err := q.CreateChat(ctx, db.CreateChatParams{WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility, AutoMode: in.AutoMode, CreatedAt: s.now()})
+	if !canAccessAgent(agent, userID) {
+		return db.Chat{}, db.Agent{}, ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+	}
+	if agent.Visibility == AgentVisibilityPrivate && in.Visibility != ChatVisibilityPrivate {
+		return db.Chat{}, db.Agent{}, ErrValidation{Field: "visibility", Message: "conversations with a private agent must be private"}
+	}
+	chat, err := q.CreateChat(ctx, db.CreateChatParams{
+		WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility,
+		AutoMode: in.AutoMode, CreatedAt: s.now(), IssueCreation: in.issueCreation, IssueCreationProjectID: in.issueCreationProjectID,
+	})
 	return chat, agent, err
 }
 
@@ -527,6 +538,18 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 			if err := validateChatVisibility(*in.Visibility); err != nil {
 				return err
 			}
+			if *in.Visibility == ChatVisibilityWorkspace {
+				if current.IssueCreation {
+					return ErrValidation{Field: "visibility", Message: "issue creation conversations must be private"}
+				}
+				agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: ws, ID: current.AgentID})
+				if err != nil {
+					return agentWriteError("lock chat agent for sharing", err)
+				}
+				if agent.Visibility == AgentVisibilityPrivate {
+					return ErrValidation{Field: "visibility", Message: "conversations with a private agent must be private"}
+				}
+			}
 			current.Visibility = *in.Visibility
 		}
 		if in.AutoMode != nil {
@@ -672,6 +695,9 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		targetAgent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: chat.AgentID})
 		if err != nil {
 			return agentWriteError("lock chat agent", err)
+		}
+		if !canAccessAgent(targetAgent, userID) {
+			return ErrChatForbidden
 		}
 		if targetAgent.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived

@@ -1,6 +1,6 @@
 -- name: UpsertIssueSubscribers :exec
-INSERT INTO issue_subscribers (workspace_id, issue_id, user_id, created_at)
-SELECT @workspace_id, @issue_id, uid, @created_at
+INSERT INTO issue_subscribers (workspace_id, issue_id, user_id, created_at, subscribed_by_agent_id)
+SELECT @workspace_id, @issue_id, uid, @created_at, sqlc.narg(subscribed_by_agent_id)
 FROM unnest(@user_ids::uuid[]) AS uid
 ON CONFLICT (workspace_id, issue_id, user_id) DO NOTHING;
 
@@ -9,7 +9,7 @@ DELETE FROM issue_subscribers
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND user_id = @user_id;
 
 -- name: ListIssueSubscribersForIssues :many
-SELECT s.issue_id, s.user_id
+SELECT s.issue_id, s.user_id, s.subscribed_by_agent_id
 FROM issue_subscribers s
 JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
 WHERE s.workspace_id = @workspace_id AND s.issue_id = ANY(@issue_ids::uuid[])

@@ -27,6 +27,10 @@ SELECT
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
     COALESCE(iss.title, '') AS issue_title,
+    iss.on_behalf_of_user_id,
+    COALESCE(creator.name, '')::text AS creation_agent_name,
+    COALESCE(requester.name, '')::text AS creation_requester_name,
+    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -39,8 +43,14 @@ SELECT
 FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
+LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
+    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
+LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
+    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
+    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -64,6 +74,10 @@ SELECT
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
     COALESCE(iss.title, '') AS issue_title,
+    iss.on_behalf_of_user_id,
+    COALESCE(creator.name, '')::text AS creation_agent_name,
+    COALESCE(requester.name, '')::text AS creation_requester_name,
+    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -76,8 +90,14 @@ SELECT
 FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
+LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
+    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
+LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
+    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
+    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -101,6 +121,10 @@ SELECT
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
     COALESCE(iss.title, '') AS issue_title,
+    iss.on_behalf_of_user_id,
+    COALESCE(creator.name, '')::text AS creation_agent_name,
+    COALESCE(requester.name, '')::text AS creation_requester_name,
+    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -113,8 +137,14 @@ SELECT
 FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
+LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
+    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
+LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
+    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
+    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -148,6 +178,10 @@ SELECT
     i.snoozed_until, i.returned_at, i.created_at,
     CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
     COALESCE(iss.title, '') AS issue_title,
+    iss.on_behalf_of_user_id,
+    COALESCE(creator.name, '')::text AS creation_agent_name,
+    COALESCE(requester.name, '')::text AS creation_requester_name,
+    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -160,8 +194,14 @@ SELECT
 FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
+LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
+    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
+LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
+    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
+    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))

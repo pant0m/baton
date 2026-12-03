@@ -630,7 +630,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			MaxRunTokens: pgconv.PtrInt8(agent.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(agent.MaxRunCostUsd),
 			DoomLoopProtection: agent.DoomLoopProtection, IsChiefOfStaff: agent.IsChiefOfStaff,
 		}
-		if agent.IsChiefOfStaff {
+		if agent.IsChiefOfStaff && !row.ChatID.Valid {
 			out.Agent.Instructions = composeChiefInstructions(agent.Name, agent.Instructions)
 		}
 		if row.EffectiveModel != "" {
@@ -704,7 +704,13 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			}
 		}
 		if row.ChatID.Valid {
-			return loadChatExecution(ctx, q, row, out)
+			if err := loadChatExecution(ctx, q, row, out); err != nil {
+				return err
+			}
+			if out.Agent.IsChiefOfStaff {
+				out.Agent.Instructions = composeChiefInstructions(agent.Name, agent.Instructions)
+			}
+			return nil
 		}
 		if isJoinedRun(row.TriggerKind, row.TriggerContext) {
 			children, err := loadSynthesis(ctx, q, row, s.now())
@@ -1250,12 +1256,20 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	out.Chat = &protocol.ChatExecutionSnapshot{
 		ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode,
 		SuggestFollowUps: !chat.DocID.Valid, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body),
+		IssueCreation: chat.IssueCreation && run.TriggeredByType == ActorMember && run.TriggeredByID == chat.OwnerUserID && chat.AgentID == run.AgentID,
+	}
+	if chat.IssueCreation {
+		out.Agent.IsChiefOfStaff = false
 	}
 	viewer, err := docRunViewer(ctx, q, run)
 	if err != nil {
 		return err
 	}
-	contextItems, err := loadChatContextItems(viewer, q, ws, msg.Body, trigger.ContextProjectID)
+	projectID := trigger.ContextProjectID
+	if out.Chat.IssueCreation {
+		projectID = pgconv.PtrUUID(chat.IssueCreationProjectID)
+	}
+	contextItems, err := loadChatContextItems(viewer, q, ws, msg.Body, projectID)
 	if err != nil {
 		return err
 	}

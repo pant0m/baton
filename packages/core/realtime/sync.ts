@@ -608,6 +608,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       }
       case "issue_subscriber:changed":
       case "issue_read:changed": {
+        if (type === "issue_subscriber:changed") include(workPrefixes.inbox(wsId), false);
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) {
           const issueId = parsed.data.issue_id;

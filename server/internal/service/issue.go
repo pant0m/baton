@@ -52,6 +52,8 @@ type Issue struct {
 	Unread                bool
 	Subscribed            bool
 	SubscriberIDs         []uuid.UUID
+	AgentSubscriberIDs    []uuid.UUID
+	SubscribedByAgent     bool
 }
 
 type IssueInput struct {
@@ -191,10 +193,23 @@ func (s *IssueService) Get(ctx context.Context, wsID uuid.UUID, ref string) (Iss
 }
 
 func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in IssueInput) (Issue, error) {
-	if err := DenyChatRunPrincipal(ctx); err != nil {
+	principal, fromRun := RunPrincipalFrom(ctx)
+	if err := CheckIssueCreationPrincipal(ctx); err != nil {
 		return Issue{}, err
 	}
-	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
+	if principal.IssueCreation {
+		if principal.Scope != "chat" || principal.TriggerUserID == uuid.Nil || principal.WorkspaceID != wsID ||
+			actor.Type != ActorAgent || actor.ID != principal.AgentID || in.SetAssignee || in.OwnerID != nil ||
+			in.ParentID != nil || in.DependsOn != nil || in.ChatAttachmentIDs != nil || in.SetLabels {
+			return Issue{}, ErrRunForbidden
+		}
+		project := pgconv.NonNilUUID(principal.IssueCreationProjectID)
+		if in.ProjectID != nil && *in.ProjectID != project {
+			return Issue{}, ErrValidation{Field: "project_id", Message: "project must match the member's issue creation request"}
+		}
+		in.ProjectID = &project
+	}
+	if in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
 		return Issue{}, ErrRunForbidden
 	}
 	if in.ChatAttachmentIDs != nil {
@@ -205,7 +220,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return Issue{}, ErrRunForbidden
 		}
 	}
-	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff {
+	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff && !principal.IssueCreation {
 		isOwnChild := in.ParentID != nil && in.ParentID.Valid && in.ParentID.Bytes == run.IssueID
 		if in.ParentID != nil && !isOwnChild {
 			return Issue{}, ErrRunForbidden
@@ -242,6 +257,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, err
 	}
 	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: PriorityNone, CreatorType: actor.Type, CreatorID: actor.ID}
+	if fromRun && actor.Type == ActorAgent && actor.ID == principal.AgentID && principal.TriggerUserRole != "" {
+		row.OnBehalfOfUserID = pgconv.NonNilUUID(principal.TriggerUserID)
+	}
 	applyIssueInput(&row, in)
 	if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
 		return Issue{}, err
@@ -260,6 +278,11 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
+		}
+		if principal.IssueCreation && row.ProjectID.Valid {
+			if err := validateDelegatedProject(ctx, q, wsID, row.ProjectID.Bytes); err != nil {
+				return err
+			}
 		}
 		if source := in.ChatSource; source != nil {
 			if _, err := chatMember(ctx, q, wsID, actor.ID); err != nil {
@@ -373,7 +396,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
 			WorkspaceID: wsID, Number: number, Title: row.Title, Description: row.Description,
 			AcceptanceCriteria: row.AcceptanceCriteria,
-			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
+			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID, OnBehalfOfUserID: row.OnBehalfOfUserID,
 			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, ProjectID: row.ProjectID, ParentID: row.ParentID,
 			StartDate: row.StartDate, DueDate: row.DueDate, Position: position, CreatedAt: s.now(),
@@ -419,7 +442,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return err
 		}
-		if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
 			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
@@ -476,6 +499,13 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				ActorType:   actor.Type,
 				ActorID:     &actorID,
 				Details:     map[string]any{"status_key": issue.StatusKey},
+			})
+		}
+		if s.Inbox != nil && issue.OnBehalfOfUserID.Valid &&
+			(issue.AssigneeType.String != ActorMember || issue.AssigneeID != issue.OnBehalfOfUserID) {
+			s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
+				WorkspaceID: wsID, UserID: issue.OnBehalfOfUserID.Bytes, IssueID: &issue.ID,
+				Kind: "issue_created_on_behalf", Title: issue.Title, Body: issue.Description, ActorType: actor.Type, ActorID: &actor.ID,
 			})
 		}
 	}

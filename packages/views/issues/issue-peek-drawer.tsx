@@ -30,7 +30,7 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { Markdown } from "../shared/markdown";
-import { actorLabel, memberName } from "./issue-display";
+import { actorLabel, issueCreationText, memberName } from "./issue-display";
 import { HandoffConfirm } from "./handoff-confirm";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "./issue-priority";
@@ -213,9 +213,7 @@ export function IssuePeekDrawer({
                 {detail.title}
               </h2>
               <p className="text-caption text-muted">
-                {t("issueCreatedBy", {
-                  name: actorLabel(detail.creator, members, membersTruncated, agents),
-                })}
+                {issueCreationText(detail, members, membersTruncated, agents)}
               </p>
             </div>
 

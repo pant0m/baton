@@ -689,8 +689,8 @@ func (s *AutopilotService) validateAutopilotConfig(
 			}
 		case ActorAgent:
 			ag, aErr := s.q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: assigneeID.Bytes})
-			if aErr != nil || ag.ArchivedAt.Valid {
-				err = ErrValidation{Field: "assignee_id", Message: "assignee must be an active agent in this workspace"}
+			if aErr != nil || ag.ArchivedAt.Valid || ag.Visibility == AgentVisibilityPrivate {
+				err = ErrValidation{Field: "assignee_id", Message: "assignee must be an active workspace-visible agent"}
 				return
 			}
 		case ActorSquad:

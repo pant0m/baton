@@ -255,7 +255,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			recipient = leaderFor[candidate.ID]
 			valid = agents[recipient].ID != uuid.Nil
 		case ActorAgent:
-			valid = agents[recipient].ID != uuid.Nil
+			valid = agents[recipient].ID != uuid.Nil && canAccessAgent(agents[recipient], agentRequester(ctx, actor))
 		}
 		if valid && (fromStep || fromType) {
 			setIssueAssignee(row, candidate)

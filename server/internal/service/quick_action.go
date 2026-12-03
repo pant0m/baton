@@ -107,8 +107,8 @@ func validateQuickActionFields(ctx context.Context, q *db.Queries, wsID uuid.UUI
 	}
 	if agentID.Valid {
 		agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: agentID.Bytes})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
-			return "", "", "", "", ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active agent in this workspace"}
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (agent.ArchivedAt.Valid || agent.Visibility == AgentVisibilityPrivate)) {
+			return "", "", "", "", ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active workspace-visible agent"}
 		}
 		if err != nil {
 			return "", "", "", "", fmt.Errorf("check quick action target agent: %w", err)
