@@ -15,9 +15,9 @@ import (
 )
 
 type DelegateIssueCreationInput struct {
-	AgentID   uuid.UUID  `json:"agent_id"`
-	ProjectID *uuid.UUID `json:"project_id"`
-	Prompt    string     `json:"prompt"`
+	AgentID   uuid.UUID
+	ProjectID *uuid.UUID
+	Prompt    string
 }
 
 type DelegatedIssueCreation struct {

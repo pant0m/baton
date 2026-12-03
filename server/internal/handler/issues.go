@@ -442,9 +442,25 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) delegateIssueCreation(w http.ResponseWriter, r *http.Request) {
-	var in service.DelegateIssueCreationInput
-	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
+	var data struct {
+		AgentID   json.RawMessage `json:"agent_id"`
+		ProjectID json.RawMessage `json:"project_id"`
+		Prompt    string          `json:"prompt"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 128<<10) {
 		return
+	}
+	agent, ok := readIssueUUID(w, "agent_id", data.AgentID)
+	if !ok {
+		return
+	}
+	in := service.DelegateIssueCreationInput{AgentID: agent.Bytes, Prompt: data.Prompt}
+	if data.ProjectID != nil {
+		project, ok := readIssueUUID(w, "project_id", data.ProjectID)
+		if !ok {
+			return
+		}
+		in.ProjectID = pgconv.PtrUUID(*project)
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
 	result, err := h.chats.DelegateIssueCreation(r.Context(), ws.ID, member.UserID, in)

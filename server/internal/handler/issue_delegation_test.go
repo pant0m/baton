@@ -22,6 +22,14 @@ func TestDelegateIssueCreationBindsProjectAttributionAndSubscription(t *testing.
 		t.Helper()
 		return collaborationFields(t, member, method, path, input, status)
 	}
+	for _, tc := range []struct{ input, field string }{
+		{`{"agent_id":"invalid","prompt":"Ship"}`, "agent_id"},
+		{fmt.Sprintf(`{"agent_id":%q,"project_id":"invalid","prompt":"Ship"}`, agent), "project_id"},
+		{fmt.Sprintf(`{"agent_id":%q,"prompt":"Ship","user_id":"untrusted"}`, agent), ""},
+	} {
+		resp, body := workspaceResourceRequest(t, member.client, member.server, member.ws, member.csrf, "POST", "/api/issues/delegate", tc.input)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+	}
 	created := readMember("POST", "/api/issues/delegate", payload, 201)
 	chatID, runID := fieldID(t, created["chat_id"]), fieldID(t, created["run_id"])
 	chatPath := "/api/chats/" + chatID
