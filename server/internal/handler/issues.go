@@ -38,6 +38,8 @@ type issueResponse struct {
 	Unread                bool                   `json:"unread"`
 	Subscribed            bool                   `json:"subscribed"`
 	SubscriberIDs         []uuid.UUID            `json:"subscriber_ids"`
+	SubscribedByAgent     bool                   `json:"subscribed_by_agent"`
+	OnBehalfOfUserID      *uuid.UUID             `json:"on_behalf_of_user_id,omitempty"`
 	Position              float64                `json:"position"`
 	Revision              int32                  `json:"revision"`
 	CreatedAt             time.Time              `json:"created_at"`
@@ -83,6 +85,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		StartDate: projectDateString(row.StartDate), DueDate: projectDateString(row.DueDate),
 		DuplicateOfID: dupID, DuplicateOfIdentifier: row.DuplicateOfIdentifier,
 		Unread: row.Unread, Subscribed: row.Subscribed, SubscriberIDs: subscriberIDs,
+		SubscribedByAgent: row.SubscribedByAgent, OnBehalfOfUserID: pgconv.PtrUUID(row.OnBehalfOfUserID),
 		Position: row.Position, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
 		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker,
@@ -121,9 +124,14 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		writeValidationError(w, "", "expected a JSON object with issue fields")
 		return service.IssueInput{}, false
 	}
-	dropUnknownJSONFields(r, fields, issueInputFields...)
 	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
 	principal, run := middleware.RunPrincipalFrom(r.Context())
+	if !principal.IssueCreation {
+		dropUnknownJSONFields(r, fields, issueInputFields...)
+	}
+	if r.Method == http.MethodPost && principal.IssueCreation {
+		allowedRunFields = []string{"title", "description", "priority", "status_key", "project_id", "issue_type_key", "custom_fields"}
+	}
 	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
 		allowedRunFields = append(allowedRunFields, "assignee", "project_id", "depends_on")
 	}
@@ -427,6 +435,20 @@ func (h *Handler) createIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toIssueDetailResponse(issue))
+}
+
+func (h *Handler) delegateIssueCreation(w http.ResponseWriter, r *http.Request) {
+	var in service.DelegateIssueCreationInput
+	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.chats.DelegateIssueCreation(r.Context(), ws.ID, member.UserID, in)
+	if err != nil {
+		h.writeChatManagementError(w, "delegate issue creation", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, result)
 }
 
 func (h *Handler) getIssue(w http.ResponseWriter, r *http.Request) {

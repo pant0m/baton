@@ -1,4 +1,4 @@
-import type { Actor, Agent, Member, Squad } from "@baton/core";
+import type { Actor, Agent, Issue, Member, Squad } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { t } from "../i18n";
 import { agentName, isSquadSelectable, squadName } from "../shared/actor-options";
@@ -33,6 +33,16 @@ export function assigneeActivityText({ actor, from, to, reason }: {
     return t("issueActivityAssigneeSquadArchived", { actor, from, to });
   }
   return t("issueActivityAssignee", { actor, from, to });
+}
+
+export function issueCreationText(
+  issue: Pick<Issue, "creator" | "onBehalfOfUserId">, members?: readonly Member[],
+  truncated = false, agents?: readonly Agent[],
+) {
+  const name = actorLabel(issue.creator, members, truncated, agents);
+  return issue.onBehalfOfUserId
+    ? t("issueCreatedOnBehalf", { agent: name, user: memberName(issue.onBehalfOfUserId, members, truncated) })
+    : t("issueCreatedBy", { name });
 }
 
 export function SquadAssigneeBadge({ squadId, squads, agents }: {

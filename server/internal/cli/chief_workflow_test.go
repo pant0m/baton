@@ -110,3 +110,16 @@ func TestChiefWorkflowMCP(t *testing.T) {
 		})
 	}
 }
+
+func TestDelegatedChatExposesIssueCreationWithoutChiefTools(t *testing.T) {
+	t.Setenv("BATON_RUN_SCOPE", "chat_issue_creation")
+	t.Setenv("BATON_RUN_TOKEN", "test-token")
+	available := make(map[string]bool)
+	for _, tool := range availableMCPTools() {
+		available[tool.Name] = true
+	}
+	if !available["baton_create_issue"] || !available["baton_list_issues"] ||
+		available["baton_move_issue"] || available["baton_create_agent"] {
+		t.Fatalf("unexpected MCP tools for delegated chat: %v", available)
+	}
+}

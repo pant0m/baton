@@ -1459,7 +1459,9 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 	if bundle.Chat != nil && bundle.Chat.Visibility == "workspace" {
 		chatType = "shared workspace topic"
 	}
-	if bundle.Agent.IsChiefOfStaff {
+	if bundle.Chat != nil && bundle.Chat.IssueCreation {
+		instructions += "\nThe member has delegated Baton issue creation to you. Turn their request into actionable issues with clear titles and descriptions. Create them using baton_create_issue or baton issue create. The server applies the project the member selected. Link each confirmed result as [ISSUE-ID](mention://issue/<issue UUID>). Ask for clarification if you lack essential details."
+	} else if bundle.Agent.IsChiefOfStaff {
 		instructions += "\nYou are the workspace Chief of Staff"
 		if name := strings.TrimSpace(bundle.Agent.Name); name != "" {
 			instructions += ", named " + name
@@ -1643,6 +1645,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	} else if bundle.Run.ChatID != nil && *bundle.Run.ChatID != uuid.Nil {
 		chatIDStr = bundle.Run.ChatID.String()
 	}
+	toolScope := scope
+	if bundle.Chat != nil && bundle.Chat.IssueCreation {
+		toolScope = protocol.ChatIssueCreationToolScope
+	}
 	options := agent.RunOptions{
 		RuntimeKind: d.adapter.Kind(),
 		WorkDir:     work.Name(), SessionDir: dir, SessionID: sessionID,
@@ -1663,7 +1669,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			CLIPath: batonCLIPath(), AttachmentDir: attachmentDir,
 			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID,
-			IssueID: issueIDStr, ChatID: chatIDStr, Scope: scope,
+			IssueID: issueIDStr, ChatID: chatIDStr, Scope: toolScope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
 	}

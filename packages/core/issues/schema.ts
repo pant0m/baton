@@ -36,13 +36,15 @@ const issueFields = z.object({
   unread: z.boolean().optional(),
   subscribed: z.boolean().optional(),
   subscriber_ids: z.array(z.string()).nullish(),
+  on_behalf_of_user_id: z.string().nullish(),
+  subscribed_by_agent: z.boolean().optional(),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
   sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker,
   issue_type_key, custom_fields, owner_id,
-  duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids,
+  duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids, on_behalf_of_user_id, subscribed_by_agent,
   ...issue
 }: T) {
   return {
@@ -55,6 +57,8 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     unread: unread ?? false,
     subscribed: subscribed ?? false,
     subscriberIds: subscriber_ids ?? [],
+    ...(on_behalf_of_user_id && { onBehalfOfUserId: on_behalf_of_user_id }),
+    ...(subscribed_by_agent && { subscribedByAgent: subscribed_by_agent }),
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
@@ -255,11 +259,25 @@ export function batchIssuesBody(input: BatchIssuesInput) {
 export const IssueSubscriptionResultSchema = z.object({
   subscribed: z.boolean(),
   subscriber_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
-}).transform(({ subscribed, subscriber_ids }) => ({
+  subscribed_by_agent: z.boolean().optional(),
+}).transform(({ subscribed, subscriber_ids, subscribed_by_agent }) => ({
   subscribed,
   subscriberIds: subscriber_ids,
+  ...(subscribed_by_agent && { subscribedByAgent: subscribed_by_agent }),
 }));
 export type IssueSubscriptionResult = z.infer<typeof IssueSubscriptionResultSchema>;
+
+export interface DelegateIssueCreationInput {
+  agentId: string;
+  projectId?: string;
+  prompt: string;
+}
+
+export const DelegatedIssueCreationSchema = z.object({
+  chat_id: z.string(),
+  run_id: z.string(),
+}).transform(({ chat_id, run_id }) => ({ chatId: chat_id, runId: run_id }));
+export type DelegatedIssueCreation = z.infer<typeof DelegatedIssueCreationSchema>;
 
 export const IssueReadResultSchema = z.object({
   issue_id: z.string(),

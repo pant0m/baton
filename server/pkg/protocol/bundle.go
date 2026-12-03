@@ -212,11 +212,14 @@ type RunInputSnapshot struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+const ChatIssueCreationToolScope = "chat_issue_creation"
+
 type ChatExecutionSnapshot struct {
 	ID                 uuid.UUID            `json:"id"`
 	Title              string               `json:"title"`
 	Visibility         string               `json:"visibility,omitempty"` // "private" or "workspace"
 	AutoMode           bool                 `json:"auto_mode,omitempty"`
+	IssueCreation      bool                 `json:"issue_creation,omitempty"`
 	SuggestFollowUps   bool                 `json:"suggest_follow_ups,omitempty"`
 	TurnSeq            int64                `json:"turn_seq"`
 	TriggerMessageID   uuid.UUID            `json:"trigger_message_id"`

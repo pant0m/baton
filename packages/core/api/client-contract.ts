@@ -80,6 +80,7 @@ import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, Upd
 import type {
   IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
   BatchIssuesInput, BatchIssuesResult, IssueSubscriptionResult, IssueReadResult,
+  DelegateIssueCreationInput, DelegatedIssueCreation,
 } from "../issues/schema";
 import type {
   CreateChatWakeupInput, CreateIssueWakeupInput, DeleteWakeupResult, UpdateWakeupInput, Wakeup, WakeupList,
@@ -302,6 +303,7 @@ export interface ApiClient {
   addIssueDependency(idOrIdentifier: string, blocker: string): Promise<void>;
   removeIssueDependency(idOrIdentifier: string, blockerId: string): Promise<void>;
   createIssue(input: CreateIssueInput, scope?: WriteScope): Promise<IssueDetail>;
+  delegateIssueCreation(input: DelegateIssueCreationInput, scope?: WriteScope): Promise<DelegatedIssueCreation>;
   publishChatIssue(chatId: string, messageId: string, input: CreateIssueInput, replaceDeletedIssueId?: string): Promise<IssueDetail>;
   getChatIssueReceipt(chatId: string, messageId: string, scope?: RequestScope): Promise<{ issueId: string | null; deletedIssueId?: string }>;
   synthesizeChatDraft(chatId: string, input?: SynthesizeChatDraftInput, scope?: WriteScope): Promise<SynthesizedChatDraft>;

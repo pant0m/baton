@@ -1,6 +1,8 @@
 -- name: CreateChat :one
-INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, visibility, auto_mode, created_at, updated_at)
-VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @visibility, @auto_mode, @created_at, @created_at)
+INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, visibility, auto_mode, created_at, updated_at,
+    issue_creation, issue_creation_project_id)
+VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @visibility, @auto_mode, @created_at, @created_at,
+    @issue_creation, sqlc.narg(issue_creation_project_id))
 RETURNING *;
 
 -- name: ListChats :many

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient, type QueryFilters } from
 import type { ApiClient } from "../api/client";
 import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
-import type { BatchIssuesInput, CreateIssueInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
+import type { BatchIssuesInput, CreateIssueInput, DelegateIssueCreationInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
 import type { CreateIssueSummonInput } from "./summons-schema";
 
 export { useMoveIssueMutation } from "./move";
@@ -59,6 +59,14 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
         }),
       ]);
     },
+  });
+}
+
+export function useDelegateIssueCreationMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DelegateIssueCreationInput) => api.delegateIssueCreation(input, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
   });
 }
 
@@ -189,16 +197,17 @@ export function useSetIssueSubscribedMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ id, subscribed }: { id: string; subscribed: boolean }) =>
       api.setIssueSubscribed(id, subscribed, { workspaceId: wsId }),
-    onSuccess: async ({ subscribed, subscriberIds }, { id }) => {
+    onSuccess: async ({ subscribed, subscriberIds, subscribedByAgent }, { id }) => {
       const current = cachedIssue(client, wsId, id);
       const refs = new Set([id, ...(current ? issueRefs(current) : [])]);
       for (const ref of refs) {
         client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
-          prev ? { ...prev, subscribed, subscriberIds } : prev);
+          prev ? { ...prev, subscribed, subscriberIds, subscribedByAgent } : prev);
       }
       await Promise.all([
         ...Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
         client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+        client.invalidateQueries({ queryKey: workPrefixes.inbox(wsId) }),
       ]);
     },
   });

@@ -40,12 +40,13 @@ FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key;
 INSERT INTO issues (
     workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id,
     creator_type, creator_id, project_id, parent_id, start_date, due_date, position, created_at, updated_at, acceptance_criteria,
-    issue_type_key, custom_fields, owner_id
+    issue_type_key, custom_fields, owner_id, on_behalf_of_user_id
 )
 VALUES (
     @workspace_id, @number, @title, @description, @status_key, @priority, @assignee_type, @assignee_id,
     @creator_type, @creator_id, @project_id, @parent_id, @start_date, @due_date, @position, @created_at, @created_at, @acceptance_criteria,
-    COALESCE(NULLIF(@issue_type_key::text, ''), 'task'), COALESCE(sqlc.narg(custom_fields)::jsonb, '{}'::jsonb), @owner_id
+    COALESCE(NULLIF(@issue_type_key::text, ''), 'task'), COALESCE(sqlc.narg(custom_fields)::jsonb, '{}'::jsonb), @owner_id,
+    sqlc.narg(on_behalf_of_user_id)
 )
 RETURNING *;
 

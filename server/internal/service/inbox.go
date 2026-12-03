@@ -21,24 +21,28 @@ import (
 var ErrInboxItemNotFound = errors.New("inbox item not found")
 
 type InboxItemView struct {
-	ID              uuid.UUID       `json:"id"`
-	WorkspaceID     uuid.UUID       `json:"workspace_id"`
-	UserID          uuid.UUID       `json:"user_id"`
-	IssueID         *uuid.UUID      `json:"issue_id"`
-	IssueIdentifier string          `json:"issue_identifier"`
-	IssueTitle      string          `json:"issue_title"`
-	Kind            string          `json:"kind"`
-	Title           string          `json:"title"`
-	Body            string          `json:"body"`
-	ActorType       string          `json:"actor_type"`
-	ActorID         *uuid.UUID      `json:"actor_id"`
-	ActorName       string          `json:"actor_name"`
-	Details         json.RawMessage `json:"details"`
-	ReadAt          *time.Time      `json:"read_at"`
-	ArchivedAt      *time.Time      `json:"archived_at"`
-	SnoozedUntil    *time.Time      `json:"snoozed_until"`
-	ReturnedAt      *time.Time      `json:"returned_at"`
-	CreatedAt       time.Time       `json:"created_at"`
+	ID                    uuid.UUID       `json:"id"`
+	WorkspaceID           uuid.UUID       `json:"workspace_id"`
+	UserID                uuid.UUID       `json:"user_id"`
+	IssueID               *uuid.UUID      `json:"issue_id"`
+	IssueIdentifier       string          `json:"issue_identifier"`
+	IssueTitle            string          `json:"issue_title"`
+	OnBehalfOfUserID      *uuid.UUID      `json:"on_behalf_of_user_id,omitempty"`
+	CreationAgentName     string          `json:"creation_agent_name,omitempty"`
+	CreationRequesterName string          `json:"creation_requester_name,omitempty"`
+	SubscribedByAgent     bool            `json:"subscribed_by_agent"`
+	Kind                  string          `json:"kind"`
+	Title                 string          `json:"title"`
+	Body                  string          `json:"body"`
+	ActorType             string          `json:"actor_type"`
+	ActorID               *uuid.UUID      `json:"actor_id"`
+	ActorName             string          `json:"actor_name"`
+	Details               json.RawMessage `json:"details"`
+	ReadAt                *time.Time      `json:"read_at"`
+	ArchivedAt            *time.Time      `json:"archived_at"`
+	SnoozedUntil          *time.Time      `json:"snoozed_until"`
+	ReturnedAt            *time.Time      `json:"returned_at"`
+	CreatedAt             time.Time       `json:"created_at"`
 }
 
 type InboxListResult struct {
@@ -75,24 +79,28 @@ func NewInboxService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *I
 }
 
 type enrichedInboxFields struct {
-	ID              uuid.UUID
-	WorkspaceID     uuid.UUID
-	UserID          uuid.UUID
-	IssueID         pgtype.UUID
-	Kind            string
-	Title           string
-	Body            string
-	ActorType       string
-	ActorID         pgtype.UUID
-	Details         []byte
-	ReadAt          pgtype.Timestamptz
-	ArchivedAt      pgtype.Timestamptz
-	SnoozedUntil    pgtype.Timestamptz
-	ReturnedAt      pgtype.Timestamptz
-	CreatedAt       time.Time
-	IssueIdentifier string
-	IssueTitle      string
-	ActorName       string
+	ID                    uuid.UUID
+	WorkspaceID           uuid.UUID
+	UserID                uuid.UUID
+	IssueID               pgtype.UUID
+	Kind                  string
+	Title                 string
+	Body                  string
+	ActorType             string
+	ActorID               pgtype.UUID
+	Details               []byte
+	ReadAt                pgtype.Timestamptz
+	ArchivedAt            pgtype.Timestamptz
+	SnoozedUntil          pgtype.Timestamptz
+	ReturnedAt            pgtype.Timestamptz
+	CreatedAt             time.Time
+	IssueIdentifier       string
+	IssueTitle            string
+	OnBehalfOfUserID      pgtype.UUID
+	CreationAgentName     string
+	CreationRequesterName string
+	SubscribedByAgent     bool
+	ActorName             string
 }
 
 func toInboxItemView(row enrichedInboxFields) InboxItemView {
@@ -101,24 +109,28 @@ func toInboxItemView(row enrichedInboxFields) InboxItemView {
 		details = json.RawMessage("{}")
 	}
 	return InboxItemView{
-		ID:              row.ID,
-		WorkspaceID:     row.WorkspaceID,
-		UserID:          row.UserID,
-		IssueID:         pgconv.PtrUUID(row.IssueID),
-		IssueIdentifier: row.IssueIdentifier,
-		IssueTitle:      row.IssueTitle,
-		Kind:            row.Kind,
-		Title:           row.Title,
-		Body:            truncateInboxText(NeutralDocMentions(row.Body), 500),
-		ActorType:       row.ActorType,
-		ActorID:         pgconv.PtrUUID(row.ActorID),
-		ActorName:       row.ActorName,
-		Details:         details,
-		ReadAt:          pgconv.PtrTimestamptz(row.ReadAt),
-		ArchivedAt:      pgconv.PtrTimestamptz(row.ArchivedAt),
-		SnoozedUntil:    pgconv.PtrTimestamptz(row.SnoozedUntil),
-		ReturnedAt:      pgconv.PtrTimestamptz(row.ReturnedAt),
-		CreatedAt:       row.CreatedAt,
+		ID:                    row.ID,
+		WorkspaceID:           row.WorkspaceID,
+		UserID:                row.UserID,
+		IssueID:               pgconv.PtrUUID(row.IssueID),
+		IssueIdentifier:       row.IssueIdentifier,
+		IssueTitle:            row.IssueTitle,
+		OnBehalfOfUserID:      pgconv.PtrUUID(row.OnBehalfOfUserID),
+		CreationAgentName:     row.CreationAgentName,
+		CreationRequesterName: row.CreationRequesterName,
+		SubscribedByAgent:     row.SubscribedByAgent,
+		Kind:                  row.Kind,
+		Title:                 row.Title,
+		Body:                  truncateInboxText(NeutralDocMentions(row.Body), 500),
+		ActorType:             row.ActorType,
+		ActorID:               pgconv.PtrUUID(row.ActorID),
+		ActorName:             row.ActorName,
+		Details:               details,
+		ReadAt:                pgconv.PtrTimestamptz(row.ReadAt),
+		ArchivedAt:            pgconv.PtrTimestamptz(row.ArchivedAt),
+		SnoozedUntil:          pgconv.PtrTimestamptz(row.SnoozedUntil),
+		ReturnedAt:            pgconv.PtrTimestamptz(row.ReturnedAt),
+		CreatedAt:             row.CreatedAt,
 	}
 }
 

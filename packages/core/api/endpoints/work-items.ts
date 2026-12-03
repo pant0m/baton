@@ -20,6 +20,7 @@ import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBod
 import {
   IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema,
   BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
+  DelegatedIssueCreationSchema,
   batchIssuesBody, issueBody, issueListPath,
 } from "../../issues/schema";
 import {
@@ -184,6 +185,11 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     createIssue(input, scope = {}) {
       return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
+    },
+    delegateIssueCreation({ agentId, projectId, prompt }, scope = {}) {
+      return request("/api/issues/delegate", { ...scope, method: "POST", body: {
+        agent_id: agentId, project_id: projectId, prompt,
+      } }, data => DelegatedIssueCreationSchema.parse(data));
     },
     getIssueSubtaskGraph(id, scope = {}) {
       return request(() => `${issuePath(id)}/subtask-graph`, scope, (data) => SubtaskGraphSchema.parse(data));

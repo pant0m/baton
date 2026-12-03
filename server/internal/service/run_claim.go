@@ -1250,12 +1250,17 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	out.Chat = &protocol.ChatExecutionSnapshot{
 		ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode,
 		SuggestFollowUps: !chat.DocID.Valid, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body),
+		IssueCreation: chat.IssueCreation && run.TriggeredByType == ActorMember && run.TriggeredByID == chat.OwnerUserID,
 	}
 	viewer, err := docRunViewer(ctx, q, run)
 	if err != nil {
 		return err
 	}
-	contextItems, err := loadChatContextItems(viewer, q, ws, msg.Body, trigger.ContextProjectID)
+	projectID := trigger.ContextProjectID
+	if out.Chat.IssueCreation {
+		projectID = pgconv.PtrUUID(chat.IssueCreationProjectID)
+	}
+	contextItems, err := loadChatContextItems(viewer, q, ws, msg.Body, projectID)
 	if err != nil {
 		return err
 	}

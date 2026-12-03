@@ -834,6 +834,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
     <IssueSubscriptionSection issue={issue} />
+    {issue.subscribedByAgent && <p className="text-caption text-muted">{t("issueSubscribedByAgent")}</p>}
     <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {

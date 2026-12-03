@@ -118,6 +118,32 @@ test("create on the fixed project board sends that project and no other unchosen
   } }]);
 });
 
+test.each([true, false])("delegation picks the online chief only when available (%s)", async chiefOnline => {
+  const chief = { ...activeAgent, id: "chief", name: "Chief", is_chief_of_staff: true };
+  const { writes, navigation } = mountIssues(<IssueBoard projectId={project.id} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent, chief, archivedAgent] });
+      if (url.pathname === "/api/agents/workload") return Response.json({
+        agents: [{ agent_id: chief.id, online: chiefOnline, queued: 0, running: 0 }],
+      });
+      if (url.pathname === "/api/issues/delegate" && method === "POST") {
+        return Response.json({ chat_id: "delegated-chat", run_id: "delegated-run" }, { status: 201 });
+      }
+    },
+  });
+  const dialog = within(await open());
+  fireEvent.click(dialog.getByRole("radio", { name: "让智能体创建" }));
+  const agent = await dialog.findByLabelText("创建任务的智能体");
+  await waitFor(() => expect(agent).toHaveProperty("value", chiefOnline ? chief.id : activeAgent.id));
+  expect(dialog.getByLabelText(t("projects"))).toHaveProperty("value", project.id);
+  fireEvent.change(dialog.getByLabelText("任务要求"), { target: { value: "  Plan the rollout  " } });
+  fireEvent.click(dialog.getByRole("button", { name: "发起创建" }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/chats/delegated-chat`));
+  expect(writes).toEqual([{ path: "/api/issues/delegate", method: "POST", body: {
+    agent_id: chiefOnline ? chief.id : activeAgent.id, project_id: project.id, prompt: "Plan the rollout",
+  } }]);
+});
+
 test("create groups assignees and sends an active agent without offering archived agents", async () => {
   const { reads, writes } = mountIssues(<IssuesPage />, { respond: (url, method) => {
     if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent, archivedAgent] });
