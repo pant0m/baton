@@ -700,9 +700,14 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await releasePi(daemon, chatState.active_run!.id, "finish");
     await expect.poll(async () => (await apiGet<{ active_run: unknown }>(page, owner.id, `/api/chats/${chatId}`)).active_run).toBeNull();
 
-    // Verify Follow-Up Suggestion Chips appear below completed assistant turn!
+    const firstFollowUp = "Which changes affect the release date?";
     const chipGroup = page.getByRole("group", { name: t("chatFollowUpGroupLabel"), exact: true });
     await expect(chipGroup).toBeVisible();
+    await expect(chipGroup.getByRole("button").filter({ hasText: /\S/u })).toHaveText([
+      firstFollowUp,
+      "What should I verify before release?",
+    ]);
+    await expect(page.getByText(/baton-followups/u)).toBeHidden();
 
     // Open Voice Dictation Vocabulary Popover (`词表`) and add domain terms (`Baton`, `PKCE`)!
     await page.getByRole("button", { name: t("chatComposerAdd"), exact: true }).click();
@@ -716,9 +721,9 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
 
     // Close vocabulary popover and click the pencil icon on the first suggestion chip to insert into composer!
     await page.keyboard.press("Escape");
-    const editChipBtn = chipGroup.locator("button").nth(1);
+    const editChipBtn = chipGroup.getByRole("button", { name: t("chatFollowUpEditAria", { label: firstFollowUp }), exact: true });
     await editChipBtn.click();
-    await expect(composer).not.toHaveValue("");
+    await expect(composer).toHaveValue(firstFollowUp);
   });
 });
 
