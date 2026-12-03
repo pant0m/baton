@@ -146,7 +146,7 @@ export function IssuePeekDrawer({
 
   function changeStatus(statusKey: string) {
     if (!detail || !statusKey || statusKey === detail.statusKey) return;
-    const apply = () => { void patchField({ statusKey }); };
+    const apply = (deferStart?: true) => { void patchField({ statusKey, ...(deferStart && { deferStart }) }); };
     if (resolved && detail.statusKey === "backlog") {
       const requiresReview = steps?.find(step => step.statusKey === statusKey)?.requiresReview;
       const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;

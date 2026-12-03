@@ -28,6 +28,23 @@ ORDER BY created_at ASC, id ASC;
 SELECT * FROM run_inputs WHERE workspace_id = @workspace_id AND source_comment_id = @source_comment_id
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListIssueRunOrigins :many
+SELECT r.id AS run_id, c.id AS comment_id, c.deleted_at,
+    left(split_part(ltrim(c.body, E'\n\r \t'), E'\n', 1), 160)::text AS excerpt
+FROM runs r
+CROSS JOIN LATERAL (
+    SELECT i.source_comment_id
+    FROM run_inputs i
+    WHERE i.workspace_id = r.workspace_id AND i.run_id = r.id
+        AND i.source_comment_id IS NOT NULL
+        AND i.kind IN ('initial_comment', 'followup_comment', 'restart_comment')
+    ORDER BY i.created_at, i.id
+    LIMIT 1
+) origin
+JOIN comments c ON c.workspace_id = r.workspace_id AND c.issue_id = r.issue_id AND c.id = origin.source_comment_id
+WHERE r.workspace_id = @workspace_id AND r.id = ANY(@run_ids::uuid[])
+    AND r.trigger_kind IN ('mention', 'reply', 'squad_dispatch', 'squad_handoff', 'squad_escalation', 'followup', 'restart', 'retry', 'failover');
+
 -- name: ListRunInputsByChatMessage :many
 SELECT * FROM run_inputs WHERE workspace_id = @workspace_id AND source_chat_message_id = @source_chat_message_id
 ORDER BY created_at ASC, id ASC;

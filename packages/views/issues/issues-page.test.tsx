@@ -584,13 +584,14 @@ test.each([false, true])("board backlog exit uses one confirmation (member hando
   });
   await screen.findByRole("link", { name: "Task 1" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusTodo")) }));
-  const prompt = handoff ? t("issueConfirmMove") : "现在开始吗？";
+  const prompt = t(handoff ? "issueConfirmMove" : "issueBacklogStartTitle");
   const confirmation = await screen.findByRole("dialog", { name: prompt });
   expect(screen.getAllByRole("dialog")).toEqual([confirmation]);
   expect(writes).toEqual([]);
-  fireEvent.click(within(confirmation).getByRole("button", { name: handoff ? t("issueConfirmMove") : "开始" }));
+  fireEvent.click(within(confirmation).getByRole("button", { name: t(handoff ? "issueConfirmMove" : "issueBacklogDefer") }));
   await waitFor(() => expect(writes).toEqual([{
-    path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: null, after_id: null },
+    path: "/api/issues/id-1/move", method: "POST",
+    body: { status_key: "todo", before_id: null, after_id: null, ...(handoff ? {} : { defer_start: true }) },
   }]));
   expect(screen.queryByRole("dialog")).toBeNull();
 });

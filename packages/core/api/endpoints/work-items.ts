@@ -224,10 +224,13 @@ export function workItemEndpoints({ request }: RequestContext) {
     deleteIssue(id) {
       return request(() => issuePath(id), { method: "DELETE" });
     },
-    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId }, scope = {}) {
+    moveIssue(id, { statusKey, beforeId, afterId, reviewSummary, reviewCommentId, deferStart }, scope = {}) {
       return request(() => `${issuePath(id)}/move`, {
-        ...scope, method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId },
+        ...scope, method: "POST", body: { status_key: statusKey, before_id: beforeId, after_id: afterId, review_summary: reviewSummary, review_comment_id: reviewCommentId, defer_start: deferStart },
       }, (data) => MovedIssueSchema.parse(data));
+    },
+    startDeferredIssue(id, scope = {}) {
+      return request(() => `${issuePath(id)}/start`, { ...scope, method: "POST" }, (data) => IssueDetailSchema.parse(data));
     },
     listChildren(id, scope = {}) {
       return request(() => `${issuePath(id)}/children`, scope, (data, headers) => ({

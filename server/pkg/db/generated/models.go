@@ -448,6 +448,7 @@ type Issue struct {
 	OwnerID             pgtype.UUID `json:"owner_id"`
 	DuplicateOfID       pgtype.UUID `json:"duplicate_of_id"`
 	ActivitySeq         int64       `json:"activity_seq"`
+	StartDeferred       bool        `json:"start_deferred"`
 }
 
 type IssueActivity struct {

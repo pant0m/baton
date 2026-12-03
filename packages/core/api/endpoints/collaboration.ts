@@ -165,12 +165,13 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         ...scope, method: "POST", body: { body, reply_to_id: replyToId },
       }, data => CommentRoutingPreviewSchema.parse(data));
     },
-    createComment(issueId, { body, replyToId, attachmentIds, client_op_id, busy_actions }) {
+    createComment(issueId, { body, replyToId, isNote, attachmentIds, client_op_id, busy_actions }) {
       return request(() => `${issuePath(issueId)}/comments`, {
         method: "POST",
         body: {
           body,
           reply_to_id: replyToId,
+          is_note: isNote,
           attachment_ids: attachmentIds,
           client_op_id,
           busy_actions,

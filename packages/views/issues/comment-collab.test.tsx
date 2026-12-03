@@ -27,6 +27,32 @@ const comment = { id: "comment", issue_id: "issue", root_id: null, reply_to_id: 
 const editor = <NewComment issueId="issue" members={[member]} membersReady apiBase="https://baton.test" />;
 const opId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
 
+test("the empty composer offers a recipient and sends a plain note for one comment", async () => {
+  const { writes } = mountSettings(<NewComment issueId="issue" members={[member]} membersReady apiBase=""
+    assignee={{ type: "agent", id: agent.id }} />, (path, method) => {
+    if (path === commentPath + "/preview") return Response.json({
+      recipients: [{ type: "agent", id: agent.id, name: agent.name, outcome: "start", reason: "routed" }],
+    });
+    if (path === commentPath && method === "POST") {
+      return Response.json({ comment, triggered_runs: [], run_inputs: [] }, { status: 201 });
+    }
+    return failure("unexpected", 500);
+  });
+  const field = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  expect(field).toHaveProperty("value", "");
+  fireEvent.click(await screen.findByRole("button", { name: `${agent.name} · 发送后开始` }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByText(`${agent.name} · 负责人`)).toBeTruthy();
+  expect(within(menu).getByRole("menuitemradio", { name: "发送后开始 — 立即开始。", checked: true })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: "本次不会开始" }));
+  fireEvent.change(field, { target: { value: "Context only" } });
+  click(t("issueSend"));
+  await waitFor(() => expect(writes.filter(row => row.path === commentPath).at(-1)?.body).toMatchObject({
+    body: "Context only", is_note: true,
+  }));
+  expect(await screen.findByRole("button", { name: `${agent.name} · 发送后开始` })).toBeTruthy();
+});
+
 test.each([
   ["member", member.userId, "Ali", "Alice \\[QA\\]", "mentionMember"],
   ["agent", agent.id, "Dispatch", agent.name, "mentionAgent"],
@@ -372,11 +398,12 @@ test("editing a saved comment resolves document mention titles without losing ed
   await waitFor(() => expect(submittedEdited).toHaveBeenCalledWith(`! ${savedMarkdown}`, []));
 });
 
-test("previews a reply politely and posting is independent of the preview", async () => {
-  let previewAttempts = 0;
-  const { writes } = mountSettings(<NewComment issueId="issue" replyToId="root" members={[member]} membersReady apiBase="https://baton.test" />, path => {
+test("the routing preview follows the reply draft and a failed preview allows posting", async () => {
+  const previews: unknown[] = [];
+  const { writes } = mountSettings(<NewComment issueId="issue" replyToId="root" members={[member]} membersReady apiBase="https://baton.test" />, (path, _method, body) => {
     if (path === commentPath + "/preview") {
-      if (++previewAttempts > 1) return failure("unexpected", 500);
+      previews.push(body);
+      if (previews.length > 1) return failure("unexpected", 500);
       return Response.json({ recipients: [
         { type: "agent", id: agent.id, name: agent.name, outcome: "start", reason: "routed" },
         { type: "squad", id: squad.id, name: squad.name, outcome: "skipped", reason: "backlog" },
@@ -387,16 +414,11 @@ test("previews a reply politely and posting is independent of the preview", asyn
     return failure("unexpected", 500);
   });
   await screen.findByRole("textbox", { name: t("issueReplyBody") });
-  fill(t("issueReplyBody"), "Please continue");
-  const previewText = t("commentPreviewStarts", { names: agent.name });
-  const hint = await screen.findByText(previewText);
-  expect(hint.closest('[aria-live="polite"]')).toBeTruthy();
-  expect(screen.getByText(`不会开始：${squad.name}（任务在待规划）、Another bot（暂不可用）`)).toBeTruthy();
-  expect(writes[0]?.body).toEqual({ body: "Please continue", reply_to_id: "root" });
-
+  expect(await screen.findByRole("button", { name: `${agent.name} · ${t("commentRecipientStart")}` })).toBeTruthy();
+  expect(previews).toEqual([{ body: "", reply_to_id: "root" }]);
   fill(t("issueReplyBody"), "A correction");
-  await waitFor(() => expect(previewAttempts).toBe(2));
-  expect(screen.queryByText(previewText)).toBeNull();
+  expect(await screen.findByRole("button", { name: t("commentRecipientUnavailable") })).toBeTruthy();
+  expect(previews.at(-1)).toEqual({ body: "A correction", reply_to_id: "root" });
   click(t("issueSend"));
   await waitFor(() => expect(writes.at(-1)).toMatchObject({
     path: commentPath, body: { body: "A correction", reply_to_id: "root" },

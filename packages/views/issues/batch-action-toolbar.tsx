@@ -94,11 +94,11 @@ export function BatchActionToolbar({
   const selectedIssues = () => selectedIds.map(findIssueById).filter(row => row !== undefined);
 
   function changeStatus(statusKey: string) {
-    const apply = () => { void runBatch({ action: "update", statusKey }); };
+    const apply = (deferStart?: true) => { void runBatch({ action: "update", statusKey, deferStart }); };
     const moves = selectedIssues()
       .filter(issue => issue.statusKey === "backlog")
       .map(issue => ({ issue, workflow: resolveWorkflow(issue) }));
-    if (!start.confirmBacklogExit(moves, statusKey, apply, true)) apply();
+    if (!start.confirmBacklogExit(moves, statusKey, apply, { batch: true })) apply();
   }
 
   async function runBatch(patch: Omit<BatchIssuesInput, "issueIds">) {

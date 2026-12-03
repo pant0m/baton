@@ -61,6 +61,7 @@ type IssueInput struct {
 	Title, Description, StatusKey, Priority *string
 	Assignee                                *Actor
 	SetAssignee                             bool
+	DeferStart                              bool
 	IssueTypeKey                            *string
 	CustomFields                            map[string]string
 	// A nil pointer leaves the field alone. An invalid value clears it.
@@ -359,7 +360,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return err
 		}
-		trigger, err := resolveIssueRunTrigger(ctx, q, actor, nil, &row, step, in.SetAssignee, false, s.now)
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, nil, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee}, s.now)
 		if err != nil {
 			return err
 		}
@@ -485,6 +486,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 }
 
 func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
+	if in.DeferStart && in.StatusKey == nil {
+		return Issue{}, ErrValidation{Field: "defer_start", Message: "requires a status change"}
+	}
 	if in.ChatAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "attachment_ids", Message: "chat attachments can only be copied when creating an issue"}
 	}
@@ -503,6 +507,9 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	// The Chief of Staff keeps its batch edits; any other run is limited below.
 	principal, run := RunPrincipalFrom(ctx)
+	if run && in.DeferStart {
+		return Issue{}, ErrRunForbidden
+	}
 	runWrite := run && !(batch && principal.IsChiefOfStaff)
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
@@ -674,7 +681,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, runWrite, s.now)
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite}, s.now)
 		if err != nil {
 			return err
 		}
@@ -697,7 +704,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := autoSubscribeIssueUpdate(ctx, q, before, updated, updatedAt); err != nil {
 			return err
 		}
-		queued, err = trigger.persist(ctx, q, &updated)
+		queued, err = trigger.persistIssueUpdate(ctx, q, before, &updated, step.Category, in.DeferStart)
 		if err != nil {
 			return err
 		}

@@ -1,4 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type SyntheticEvent } from "react";
+import { Button } from "./button";
+import { CloseIcon } from "./icons";
 
 const widths = {
   md: "max-w-md",
@@ -38,19 +40,23 @@ export function useModalDialog({ onClose, busy = false }: { onClose: () => void;
 
 // The dialog is a height-capped flex column so DialogBody can be the only scroller.
 // Do not add transform, filter or contain here: fixed-position popups inside rely on the viewport as containing block.
-export function Dialog({ title, children, onClose, busy, size = "md" }: {
+export function Dialog({ title, children, onClose, busy, size = "md", closeLabel }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   busy?: boolean;
   size?: DialogSize;
+  closeLabel?: string;
 }) {
   const heading = useId();
   const modal = useModalDialog({ onClose, busy });
 
   return (
     <dialog {...modal} aria-labelledby={heading} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-5 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${widths[size]}`}>
-      <h2 id={heading} className="mb-4 shrink-0 text-heading font-semibold tracking-tight">{title}</h2>
+      <div className="mb-4 flex shrink-0 items-start justify-between gap-2">
+        <h2 id={heading} className="text-heading font-semibold tracking-tight">{title}</h2>
+        {closeLabel && <Button variant="ghost" size="sm" aria-label={closeLabel} onClick={onClose} disabled={busy}><CloseIcon /></Button>}
+      </div>
       {children}
     </dialog>
   );

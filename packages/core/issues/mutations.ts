@@ -62,6 +62,25 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
   });
 }
 
+export function useStartDeferredIssueMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.startDeferredIssue(id, { workspaceId: wsId }),
+    onSuccess: async (issue) => {
+      const before = cachedIssue(client, wsId, issue.id);
+      for (const ref of issueRefs(issue)) {
+        await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      }
+      writeIssue(client, wsId, issue);
+      await Promise.all([
+        refreshIssueChange(client, wsId, { before, after: issue }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.issueUsage(wsId, issue.id), exact: true }),
+      ]);
+    },
+  });
+}
+
 export function useDeleteIssueMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({

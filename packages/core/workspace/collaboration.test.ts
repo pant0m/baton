@@ -5,7 +5,7 @@ import {
   activitiesQueryOptions, commentsQueryOptions, createApiClient, issueAttachmentsQueryOptions, pinsQueryOptions,
   PinListSchema, useCreateCommentMutation, useUpdateCommentMutation, useDeleteCommentMutation,
   useDeleteAttachmentMutation, useCreatePinMutation, useDeletePinMutation,
-  useReorderPinsMutation, workKeys, type PinList,
+  useReorderPinsMutation, workKeys, type CommentList, type PinList,
 } from "../index";
 
 let client: QueryClient;
@@ -51,6 +51,7 @@ function seed() {
     workKeys.comments("other", issueId), pins(), workKeys.pins("other")]) {
     client.setQueryData(key, { id: key === detail || key === alias ? issueId : "other" });
   }
+  client.setQueryData<CommentList>(thread, { comments: [], truncated: false });
   return { thread, index, detail, alias };
 }
 
@@ -84,7 +85,8 @@ test.each([false, true])("comment create invalidates the thread and conditionall
     triggered_runs: [],
     run_inputs: [],
   }));
-  await useCreateCommentMutation(api, ws).mutateAsync({ issueId, input: { body: "Note", attachmentIds: attached ? ["file"] : [] } });
+  const saved = await useCreateCommentMutation(api, ws).mutateAsync({ issueId, input: { body: "Note", attachmentIds: attached ? ["file"] : [] } });
+  expect(client.getQueryData<CommentList>(thread)?.comments).toEqual([saved.comment]);
   expectInvalidations(...(attached ? [thread, index] : [thread]));
 });
 

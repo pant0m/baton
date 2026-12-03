@@ -37,12 +37,16 @@ func (s *CommentService) PreviewRouting(ctx context.Context, wsID uuid.UUID, ref
 	if actor.Type != ActorMember {
 		return nil, ErrRunForbidden
 	}
-	body, err := validateCommentBody(in.Body)
-	if err != nil {
-		return nil, err
+	body := in.Body
+	if body != "" {
+		var err error
+		body, err = validateCommentBody(body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := []CommentPreviewRecipient{}
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {

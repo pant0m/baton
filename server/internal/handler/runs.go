@@ -57,6 +57,9 @@ type runResponse struct {
 	RoutedFromRunID         *uuid.UUID `json:"routed_from_run_id"`
 	RouteReason             string     `json:"route_reason"`
 	EffectiveModel          string     `json:"effective_model"`
+	TriggerCommentID        *uuid.UUID `json:"trigger_comment_id,omitempty"`
+	TriggerCommentExcerpt   string     `json:"trigger_comment_excerpt,omitempty"`
+	CostUSD                 *float64   `json:"cost_usd,omitempty"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -371,6 +374,19 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 	responses := toRunResponses(runs)
 	for i := range responses {
 		responses[i].RunWait = waits[responses[i].ID]
+	}
+	if in.IssueRef != "" {
+		details, err := h.runs.IssueRunDetails(r.Context(), ws.ID, runs)
+		if err != nil {
+			h.writeRunError(w, "list issue run details", err)
+			return
+		}
+		for i := range responses {
+			detail := details[responses[i].ID]
+			responses[i].TriggerCommentID = detail.TriggerCommentID
+			responses[i].TriggerCommentExcerpt = detail.TriggerCommentExcerpt
+			responses[i].CostUSD = detail.CostUSD
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Runs       []runResponse `json:"runs"`

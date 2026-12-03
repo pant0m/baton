@@ -45,14 +45,14 @@ test("keeps a deleted root and flat replies including a dangling reply target", 
     { comments: [dangling, comment("empty deleted root", 1, { deleted: true }), reply, root], truncated: false },
     { activities: [], truncated: true },
   );
-  expect(rows).toEqual([{ kind: "thread", id: root.id, root, replies: [reply, dangling] }]);
+  expect(rows).toEqual([{ kind: "thread", id: root.id, root, replies: [reply, dangling], runs: [], activities: [] }]);
   expect(truncated).toBe(true);
 });
 
 test("keeps replies when a truncated list omits their root", () => {
   const reply = comment("reply", 3, { rootId: "omitted", replyToId: "missing" });
   expect(buildTimeline({ comments: [reply], truncated: true }, { activities: [], truncated: false }).rows)
-    .toEqual([{ kind: "thread", id: "omitted", root: undefined, replies: [reply] }]);
+    .toEqual([{ kind: "thread", id: "omitted", root: undefined, replies: [reply], runs: [], activities: [] }]);
 });
 
 test("the latest reply marks the collapse boundary with sub-millisecond precision", () => {

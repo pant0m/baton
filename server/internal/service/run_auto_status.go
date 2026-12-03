@@ -143,7 +143,7 @@ func (s *RunService) maybeAdvanceIssueOnRunStart(ctx context.Context, wsID uuid.
 		if err != nil {
 			return fmt.Errorf("move issue on run start: %w", err)
 		}
-		if err := RecordIssueActivities(ctx, q, actor, &lockedIssue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunStarted}); err != nil {
+		if err := RecordIssueActivities(ctx, q, actor, &lockedIssue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunStarted, RunID: &row.ID}); err != nil {
 			return err
 		}
 		workspace, err := issueWorkspace(ctx, q, wsID)

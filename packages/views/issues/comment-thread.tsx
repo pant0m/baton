@@ -2,11 +2,11 @@ import {
   activeIssueRunsQueryOptions, adoptCommentRevision, generateClientOpId, parseBusyRunConflict, paths, QUICK_REACTION_EMOJIS,
   useCreateCommentMutation, useDeleteCommentMutation, useResolveCommentMutation, useToggleCommentReactionMutation,
   useUpdateCommentMutation,
-  type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
+  type Actor, type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
@@ -30,11 +30,13 @@ import { Markdown } from "../shared/markdown";
 import { findById, findMember } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
 
-type Context = { issueId: string; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
+export type CommentContext = { issueId: string; assignee?: Actor | null; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
+type Context = CommentContext;
+type ThreadProps = Context & { root?: Comment; replies: readonly Comment[]; afterComment?: (comment: Comment) => ReactNode; footer?: ReactNode };
 type Receipt = Pick<CreateCommentResponse, "triggeredRuns" | "runInputs">;
 
-export function NewComment({ issueId, agents, members, membersReady, membersTruncated, replyToId, close, compact }: Context & {
-  replyToId?: string; close?: () => void; compact?: boolean;
+export function NewComment({ issueId, assignee, agents, members, membersReady, membersTruncated, replyToId, close, compact, inline }: Context & {
+  replyToId?: string; close?: () => void; compact?: boolean; inline?: boolean;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -70,14 +72,14 @@ export function NewComment({ issueId, agents, members, membersReady, membersTrun
   }
 
   return <>
-    {(!replyToId || !receipt) && <CommentEditor key={generation} issueId={issueId} replyToId={replyToId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
+    {(!replyToId || !close || !receipt) && <CommentEditor key={generation} issueId={issueId} replyToId={replyToId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
       label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create" compact={compact}
-      submitLabel={t("issueSend")} autoFocus={!!replyToId}
+      submitLabel={t(inline ? "issueSendReply" : "issueSend")} autoFocus={!!replyToId && !inline} assignee={assignee} recipientAgents={agents}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}
       onDraftChange={() => { attempt.current = null; }}
-      onSubmit={(body, attachmentIds) => {
+      onSubmit={(body, attachmentIds, isNote) => {
         const nextInput = attempt.current ?? {
-          body, replyToId, attachmentIds, client_op_id: generateClientOpId(),
+          body, replyToId, attachmentIds, ...(isNote && { isNote }), client_op_id: generateClientOpId(),
         };
         attempt.current = nextInput;
         return submit(nextInput);
@@ -217,12 +219,14 @@ function CommentReactionsBar({ issueId, comment }: { issueId: string; comment: C
 function LiveComment({
   comment,
   isRoot = false,
+  embedded = false,
   onToggleResolve,
   resolvePending = false,
   ...context
 }: Context & {
   comment: Comment;
   isRoot?: boolean;
+  embedded?: boolean;
   onToggleResolve?: (resolved: boolean) => void;
   resolvePending?: boolean;
 }) {
@@ -256,7 +260,8 @@ function LiveComment({
     setSelectedQuote(text);
   }
 
-  return <article id={`comment-${comment.id}`} className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
+  return <article id={`comment-${comment.id}`} className={embedded ? "grid min-w-0 gap-2"
+    : "grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)"}>
     <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
       <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
         {author !== t("issueMemberUnavailable") &&
@@ -335,7 +340,7 @@ function LiveComment({
   </article>;
 }
 
-function CommentThreadBody({ root, replies, ...context }: Context & { root?: Comment; replies: readonly Comment[] }) {
+function CommentThreadBody({ root, replies, afterComment, footer, ...context }: ThreadProps) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const resolveMutation = useResolveCommentMutation(api, wsId);
@@ -393,7 +398,8 @@ function CommentThreadBody({ root, replies, ...context }: Context & { root?: Com
     );
   }
 
-  return <>
+  return <div role={afterComment ? "region" : undefined} aria-label={afterComment ? t("issueRunCommentThread") : undefined}
+    className={afterComment ? "grid gap-3 rounded-panel border border-divider bg-surface p-3" : undefined}>
     {root && isResolved && expanded && (
       <div
         data-resolved-thread={root.id}
@@ -424,6 +430,7 @@ function CommentThreadBody({ root, replies, ...context }: Context & { root?: Com
       <LiveComment
         {...context}
         comment={root}
+        embedded={!!afterComment}
         isRoot
         onToggleResolve={handleResolve}
         resolvePending={resolveMutation.isPending}
@@ -434,13 +441,18 @@ function CommentThreadBody({ root, replies, ...context }: Context & { root?: Com
         {root && <IssueTime value={root.createdAt} />}
       </div>
     )}
+    {root && !root.deleted && afterComment?.(root)}
     {replies.length > 0 && <ol className="mt-3 grid gap-4 border-s border-divider ps-4">
-      {replies.map(reply => <li key={reply.id}><LiveComment {...context} comment={reply} /></li>)}
+      {replies.map(reply => <li key={reply.id} className={afterComment ? "grid gap-2" : undefined}>
+        <LiveComment {...context} comment={reply} embedded={!!afterComment} />
+        {afterComment?.(reply)}
+      </li>)}
     </ol>}
-  </>;
+    {footer}
+  </div>;
 }
 
-export function CommentThread(props: Context & { root?: Comment; replies: readonly Comment[] }) {
+export function CommentThread(props: ThreadProps) {
   const inheritedTray = useOptionalAnnotationTray();
   const localTray = useAnnotationTrayState();
   if (inheritedTray) {

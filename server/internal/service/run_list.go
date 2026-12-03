@@ -22,6 +22,42 @@ type RunListInput struct {
 	Limit            int32
 }
 
+type IssueRunDetails struct {
+	TriggerCommentID      *uuid.UUID
+	TriggerCommentExcerpt string
+	CostUSD               *float64
+}
+
+func (s *RunService) IssueRunDetails(ctx context.Context, wsID uuid.UUID, runs []db.Run) (map[uuid.UUID]IssueRunDetails, error) {
+	details := make(map[uuid.UUID]IssueRunDetails, len(runs))
+	if len(runs) == 0 {
+		return details, nil
+	}
+	ids := make([]uuid.UUID, 0, len(runs))
+	for _, run := range runs {
+		ids = append(ids, run.ID)
+	}
+	origins, err := s.queries.ListIssueRunOrigins(ctx, db.ListIssueRunOriginsParams{WorkspaceID: wsID, RunIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("list issue run origins: %w", err)
+	}
+	for _, origin := range origins {
+		if !origin.DeletedAt.Valid {
+			details[origin.RunID] = IssueRunDetails{TriggerCommentID: &origin.CommentID, TriggerCommentExcerpt: NeutralDocMentions(origin.Excerpt)}
+		}
+	}
+	costs, err := s.queries.ListRunCosts(ctx, db.ListRunCostsParams{WorkspaceID: wsID, RunIds: ids})
+	if err != nil {
+		return nil, fmt.Errorf("list issue run costs: %w", err)
+	}
+	for _, cost := range costs {
+		detail := details[cost.RunID]
+		detail.CostUSD = &cost.CostUsd
+		details[cost.RunID] = detail
+	}
+	return details, nil
+}
+
 type runCursor struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	CreatedAt   time.Time `json:"created_at"`

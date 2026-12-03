@@ -74,9 +74,10 @@ function mount(options: {
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const req = { path, method, body };
-    if (method !== "GET") writes.push(req);
+    if (method !== "GET" && path !== endpoint + "/comments/preview") writes.push(req);
     const overridden = options.respond?.(req, url.searchParams);
     if (overridden) return overridden;
+    if (path === endpoint + "/comments/preview") return Response.json({ recipients: [] });
     if (path === "/api/agents") return Response.json({ agents: [] });
     if (path === "/api/labels") return Response.json({ labels: [
       { id: "bug", name: "Bug", color: "#ef4444", description: "", created_at: date, updated_at: date },
@@ -1460,15 +1461,14 @@ test("the sidebar confirms starting the assignee when leaving backlog", async ()
   const status = await screen.findByLabelText(t("issueStatus"));
   await waitFor(() => expect(status).toHaveProperty("disabled", false));
   fill(t("issueStatus"), "todo");
-  const dialog = await screen.findByRole("dialog", { name: "现在开始吗？" });
-  expect(within(dialog).getByText(`${activeAgent.name} 会立即开始。`)).toBeTruthy();
-  expect(within(dialog).getAllByRole("button")).toHaveLength(2);
-  click(t("cancel"));
+  const dialog = await screen.findByRole("dialog", { name: "现在开始处理？" });
+  expect(within(dialog).getByText(`把这个任务移到 ${t("statusTodo")}；符合运行条件时 ${activeAgent.name} 会立即开始处理。`)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: t("close") }));
   expect(status).toHaveProperty("value", "backlog");
   expect(writes).toEqual([]);
   fill(t("issueStatus"), "todo");
-  click("开始");
-  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "todo" } }]));
+  fireEvent.click(await screen.findByRole("button", { name: "暂不开始" }));
+  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "todo", defer_start: true } }]));
 });
 
 test("a quick action moving out of backlog waits for start confirmation", async () => {
@@ -1488,9 +1488,9 @@ test("a quick action moving out of backlog waits for start confirmation", async 
   });
   await screen.findByRole("option", { name: activeAgent.name });
   fireEvent.click(await screen.findByRole("button", { name: "Run QA" }));
-  const start = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  const start = await screen.findByRole("dialog", { name: t("issueBacklogStartTitle") });
   expect(writes).toEqual([]);
-  fireEvent.click(within(start).getByRole("button", { name: "开始" }));
+  fireEvent.click(within(start).getByRole("button", { name: t("issueBacklogStart") }));
   await waitFor(() => expect(writes).toEqual([
     { path: endpoint + "/quick-actions/start-qa/run", method: "POST", body: undefined },
   ]));

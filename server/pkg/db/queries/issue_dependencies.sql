@@ -47,11 +47,16 @@ ORDER BY issue_id;
 UPDATE issues SET dependency_start_held = @held
 WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: SetIssueStartDeferred :exec
+UPDATE issues SET start_deferred = @deferred,
+    dependency_start_held = dependency_start_held AND NOT @deferred
+WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: ListReadyHeldIssues :many
 SELECT i.id
 FROM issues i
 JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = @workspace_id AND i.dependency_start_held
+WHERE i.workspace_id = @workspace_id AND i.dependency_start_held AND NOT i.start_deferred
     AND (NOT @filter_ids::boolean OR i.id = ANY(@ids::uuid[]))
     AND i.status_key <> 'backlog' AND s.category NOT IN ('backlog', 'done', 'closed')
     AND i.assignee_type IN ('agent', 'squad')
