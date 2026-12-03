@@ -73,7 +73,7 @@ test("saved view schema maps the wire shape onto the toolbar filters", () => {
 
 test("saved view schema tolerates missing optional fields and values this client cannot express", () => {
   const parsed = SavedIssueViewSchema.parse({
-    id: "view-2", name: "Sparse", layout: "table", shared: false, owner: { id: "bob", name: "Bob" }, mine: false,
+    id: "view-2", name: "Sparse", layout: "calendar", shared: false, owner: { id: "bob", name: "Bob" }, mine: false,
     filters: { assignee: "team:1", priority: "critical", sort: "updated" }, unavailable_filters: ["project_id", "assignee", "later"],
     created_at: time, updated_at: time,
   });

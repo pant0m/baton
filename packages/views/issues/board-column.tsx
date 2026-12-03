@@ -1,7 +1,8 @@
 import {
-  boardColumnQueryOptions, type Agent, type BoardColumnFilters, type Issue, type Member,
+  boardColumnQueryOptions, type Agent, type BoardColumnFilters, type CardPropertyKey, type Issue, type Member,
+  type ProjectListItem,
 } from "@baton/core";
-import { Button, CollapseColumnIcon } from "@baton/ui";
+import { Button, CollapseColumnIcon, Menu, PlusIcon } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -33,8 +34,9 @@ function StatusDot({ color }: { color?: string }) {
 }
 
 export function BoardColumn({
-  statusKey, filters, other, list, blocked, collapsed = false, onToggleCollapse, color, members, membersTruncated,
-  agents, statusName, destinations, onMove, restoreMenuFocus,
+  statusKey, filters, other, list, blocked, collapsed = false, onToggleCollapse, onQuickCreate, onHideColumn,
+  color, members, membersTruncated, agents, projects, cardProperties, statusName, destinations, onMove,
+  onQuickPriority, onQuickUnassign, onCopyLink, onQuickDelete, restoreMenuFocus,
 }: {
   statusKey: string;
   filters: BoardColumnFilters;
@@ -43,13 +45,21 @@ export function BoardColumn({
   blocked: boolean;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  onQuickCreate?: (statusKey: string) => void;
+  onHideColumn?: (statusKey: string) => void;
   color?: string;
   members?: readonly Member[];
   agents?: readonly Agent[];
   membersTruncated?: boolean;
+  projects?: readonly ProjectListItem[];
+  cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
+  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign?: (issue: Issue) => void;
+  onCopyLink?: (issue: Issue) => void;
+  onQuickDelete?: (issue: Issue) => void;
   restoreMenuFocus: () => void;
 }) {
   const { id: wsId } = useWorkspace();
@@ -67,10 +77,11 @@ export function BoardColumn({
   const empty = !!query.data && cards.length === 0;
   const emptyText = t("issueColumnEmpty");
   const listItems = <ul className={list ? "divide-y divide-divider/80" : "grid gap-2"} aria-labelledby={heading}>
-    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName}
+    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} projects={projects} cardProperties={cardProperties} statusName={statusName}
         statuses={destinations(issue)} blocked={blocked} other={other}
         previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
-        onMove={target => onMove(issue, target)} />)}
+        onMove={target => onMove(issue, target)}
+        onQuickPriority={onQuickPriority} onQuickUnassign={onQuickUnassign} onCopyLink={onCopyLink} onQuickDelete={onQuickDelete} />)}
   </ul>;
   const more = query.hasNextPage && (
     <Button variant="ghost" size="sm" className="w-full" loading={query.isFetchingNextPage}
@@ -142,20 +153,46 @@ export function BoardColumn({
   }
 
   const content = <>
-    <div className="flex min-w-0 items-center gap-2 px-1 pb-2">
+    <div className="flex min-w-0 items-center gap-1.5 px-1 pb-2">
       {title}
-      {onToggleCollapse && (
-        <button
-          type="button"
-          aria-expanded={true}
-          aria-label={t("issueColumnCollapse", { name: statusName(statusKey) })}
-          title={t("issueColumnCollapse", { name: statusName(statusKey) })}
-          onClick={onToggleCollapse}
-          className="ml-auto inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-        >
-          <CollapseColumnIcon />
-        </button>
-      )}
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        {onQuickCreate && (
+          <button
+            type="button"
+            aria-label={t("issueColumnQuickCreate", { name: statusName(statusKey) })}
+            title={t("issueColumnQuickCreate", { name: statusName(statusKey) })}
+            onClick={() => onQuickCreate(statusKey)}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          >
+            <PlusIcon />
+          </button>
+        )}
+        {onHideColumn && (
+          <Menu
+            label={t("issueColumnMenu", { name: statusName(statusKey) })}
+            icon="⋯"
+            triggerClassName="h-6! min-h-0! w-6 px-0! text-muted hover:bg-surface hover:text-ink"
+            panelClassName="end-0 w-36"
+            items={[{
+              id: "hide",
+              label: t("issueColumnHide"),
+              onSelect: () => onHideColumn(statusKey),
+            }]}
+          />
+        )}
+        {onToggleCollapse && (
+          <button
+            type="button"
+            aria-expanded={true}
+            aria-label={t("issueColumnCollapse", { name: statusName(statusKey) })}
+            title={t("issueColumnCollapse", { name: statusName(statusKey) })}
+            onClick={onToggleCollapse}
+            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          >
+            <CollapseColumnIcon />
+          </button>
+        )}
+      </div>
     </div>
     {blocked && <p className="mb-2 px-1 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
     <div className="px-1 empty:hidden"><LoadFeedback queries={[query]} /></div>

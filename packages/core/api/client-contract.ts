@@ -8,7 +8,7 @@ import type { IssueReviews, PendingReviews, ReviewDecisionInput } from "../issue
 import type {
   CreateReviewLineCommentInput, ReviewDiffResponse, ReviewLineComment,
 } from "../reviews/schema";
-import type { ActivityList } from "../activities/schema";
+import type { ActivityList, ProjectActivityList } from "../activities/schema";
 import type { Attachment, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
 import type {
@@ -208,6 +208,7 @@ export interface ApiClient {
   updateProjectResource(projectId: string, resourceId: string, input: UpdateProjectResourceInput): Promise<ProjectResource>;
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
   listProjectMembers(projectId: string, scope?: RequestScope): Promise<ProjectMemberList>;
+  listProjectActivities(projectId: string, scope?: RequestScope): Promise<ProjectActivityList>;
   addProjectMember(projectId: string, input: AddProjectMemberInput | string, scope?: WriteScope): Promise<ProjectMember>;
   removeProjectMember(projectId: string, userId: string, scope?: WriteScope): Promise<void>;
   listRuntimes(scope?: RequestScope): Promise<RuntimeList>;
@@ -388,7 +389,7 @@ export interface ApiClient {
   deletePin(itemType: PinItemType, itemId: string): Promise<void>;
   reorderPins(ids: readonly string[]): Promise<PinList>;
   /** Lists the saved views of the issues page, or of one project page when `projectId` is given. */
-  listIssueViews(projectId?: string, scope?: RequestScope): Promise<SavedIssueViewList>;
+  listIssueViews(projectId?: string, scope?: RequestScope & { includeCounts?: boolean }): Promise<SavedIssueViewList>;
   getIssueView(id: string, scope?: RequestScope): Promise<SavedIssueView>;
   createIssueView(input: CreateSavedIssueViewInput): Promise<SavedIssueView>;
   updateIssueView(id: string, input: UpdateSavedIssueViewInput): Promise<SavedIssueView>;

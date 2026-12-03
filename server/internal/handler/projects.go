@@ -227,6 +227,44 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toProjectResponse(project))
 }
 
+type projectActivityResponse struct {
+	issueActivityResponse
+	IssueIdentifier string `json:"issue_identifier"`
+	IssueTitle      string `json:"issue_title"`
+}
+
+func (h *Handler) listProjectActivities(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	rows, truncated, err := h.issues.ProjectActivities(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeProjectError(w, "list project activities", err)
+		return
+	}
+	out := make([]projectActivityResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, projectActivityResponse{
+			issueActivityResponse: issueActivityResponse{
+				ID:        row.PublicID,
+				IssueID:   row.IssueID,
+				Actor:     projectPerson{Type: row.ActorType, ID: row.ActorID},
+				Action:    row.Action,
+				Details:   row.Details,
+				CreatedAt: row.CreatedAt,
+			},
+			IssueIdentifier: row.IssueIdentifier,
+			IssueTitle:      row.IssueTitle,
+		})
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
+		Activities []projectActivityResponse `json:"activities"`
+	}{Activities: out})
+}
+
 func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	in, ok := h.readProjectInput(w, r, true)
 	if !ok {

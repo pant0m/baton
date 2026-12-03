@@ -32,6 +32,7 @@ import {
   SquadsPage,
   TeamMembersPage,
   TeamUsagePage,
+  ViewsDirectoryPage,
   useNavigation,
   WorkspaceGuard,
 } from "@baton/views";
@@ -55,6 +56,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <WorkspaceHomeRedirect slug={slug} />;
     case "issues":
       return <IssuesPage />;
+    case "views":
+      return <ViewsDirectoryPage />;
     case "issue":
       return <IssuePage issue={route.issue} />;
     case "inbox":

@@ -329,7 +329,7 @@ test("menu supports arrow navigation, Home, End, Escape, and outside click", asy
   await screen.findByRole("link", { name: "Task 1" });
   const menu = moves(1);
   const down = menu.getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) });
-  const last = menu.getByRole("menuitem", { name: movedTo(t("statusCancelled")) });
+  const last = menu.getByRole("menuitem", { name: t("issueCardQuickDelete") });
   expect(document.activeElement).toBe(down);
   fireEvent.keyDown(down, { key: "End" });
   expect(document.activeElement).toBe(last);

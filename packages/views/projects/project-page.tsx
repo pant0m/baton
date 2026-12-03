@@ -4,7 +4,7 @@ import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeletePro
   useUpdateProjectMutation, workflowsQueryOptions, type Project, type ProjectContents } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
@@ -20,6 +20,15 @@ import { getProjectVisibility, ProjectMembersDialog } from "./project-members-di
 import { ResourcesPanel } from "./resources-panel";
 import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
 import { findMember } from "../shared/actor-directory";
+
+const ProjectDocsTab = lazy(() =>
+  import("./project-docs-tab").then(({ ProjectDocsTab }) => ({ default: ProjectDocsTab })),
+);
+const ProjectActivityTab = lazy(() =>
+  import("./project-activity-tab").then(({ ProjectActivityTab }) => ({ default: ProjectActivityTab })),
+);
+
+type ProjectTab = "tasks" | "overview" | "docs" | "activity";
 
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const workspace = useWorkspace();
@@ -71,6 +80,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
   const update = useUpdateProjectMutation(api, workspace.id);
   const [dialog, setDialog] = useState<"edit" | "delete" | "members">();
+  const [activeTab, setActiveTab] = useState<ProjectTab>("tasks");
   // Component state on purpose: the panel reopens on the next visit.
   const [detailsOpen, setDetailsOpen] = useState(true);
   const progressHeading = useId();
@@ -131,59 +141,132 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
         </div>
       </header>
       <LoadFeedback queries={[members]} />
-      <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
-        <div className="min-w-0">{!deleting && board}</div>
-        {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
-          <div className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-            {project.description && <p className="text-[13.5px] whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-              <div><dt className="text-caption text-muted">{t("projectStatus")}</dt>
-                <dd><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
-              <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
-              {members.data && <div className="col-span-2">
-                <dt className="text-caption text-muted">{t("projectLead")}</dt>
-                <dd className="flex min-w-0 items-center gap-2 wrap-anywhere">
-                  {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" avatar={leadMember.avatar} seed={leadMember.userId} />}
-                  <span className="min-w-0">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</span>
-                </dd>
-              </div>}
-              <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
-              <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
-              {!canSwitch && activeWorkflow && (
-                <div className="col-span-2">
-                  <dt className="text-caption text-muted">{t("workflows")}</dt>
-                  <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
-                    <NavigationLink variant="inline" href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
-                      {activeWorkflow.name}
-                    </NavigationLink>
-                    {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
+      <div role="tablist" aria-label={project.name} className="flex flex-wrap items-center gap-1 border-b border-divider pb-1">
+        {([
+          ["tasks", "projectTabTasks"],
+          ["overview", "projectTabOverview"],
+          ["docs", "projectTabDocs"],
+          ["activity", "projectTabActivity"],
+        ] as const).map(([tabKey, labelKey]) => {
+          const selected = activeTab === tabKey;
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(tabKey)}
+              className={`cursor-pointer rounded-control px-3 py-1.5 text-control font-medium transition-colors ${
+                selected
+                  ? "bg-surface-subtle text-ink shadow-xs ring-1 ring-divider"
+                  : "text-muted hover:bg-surface-subtle/60 hover:text-ink"
+              }`}
+            >
+              {t(labelKey)}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === "tasks" && (
+        <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
+          <div className="min-w-0">{!deleting && board}</div>
+          {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
+            <div className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+              {project.description && <p className="text-[13.5px] whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                <div><dt className="text-caption text-muted">{t("projectStatus")}</dt>
+                  <dd><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
+                <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
+                {members.data && <div className="col-span-2">
+                  <dt className="text-caption text-muted">{t("projectLead")}</dt>
+                  <dd className="flex min-w-0 items-center gap-2 wrap-anywhere">
+                    {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" avatar={leadMember.avatar} seed={leadMember.userId} />}
+                    <span className="min-w-0">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</span>
                   </dd>
-                </div>
-              )}
-            </dl>
-            {canSwitch && <ProjectWorkflowSwitch project={project} />}
-          </div>
-          <section aria-labelledby={progressHeading}
-            className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+                </div>}
+                <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
+                <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
+                {!canSwitch && activeWorkflow && (
+                  <div className="col-span-2">
+                    <dt className="text-caption text-muted">{t("workflows")}</dt>
+                    <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
+                      <NavigationLink variant="inline" href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
+                        {activeWorkflow.name}
+                      </NavigationLink>
+                      {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {canSwitch && <ProjectWorkflowSwitch project={project} />}
+            </div>
+            <section aria-labelledby={progressHeading}
+              className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
+                <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
+              </div>
+              <ProjectProgressBar project={project} />
+              <dl className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">
+                {([
+                  ["projectDoneCount", done], ["projectTotalCount", total], ["projectCancelledCountLabel", cancelled],
+                ] as const).map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-caption text-muted">{t(label)}</dt>
+                    <dd className="font-medium">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <ResourcesPanel projectId={project.id} deleting={deleting} />
+          </aside>}
+        </div>
+      )}
+
+      {activeTab === "overview" && (
+        <div data-project-overview-tab="" className="grid max-w-4xl gap-5">
+          <section className="grid gap-2.5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
+            <h2 className="text-heading font-semibold">{t("projectOverviewDescription")}</h2>
+            {project.description ? (
+              <p className="text-[14px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-ink">{project.description}</p>
+            ) : (
+              <p className="text-control text-muted">{t("projectOverviewNoDescription")}</p>
+            )}
+          </section>
+          <section className="grid gap-3.5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
+              <h2 className="text-heading font-semibold">{t("projectOverviewStats")}</h2>
               <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
             </div>
             <ProjectProgressBar project={project} />
-            <dl className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">
-              {([
-                ["projectDoneCount", done], ["projectTotalCount", total], ["projectCancelledCountLabel", cancelled],
-              ] as const).map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-caption text-muted">{t(label)}</dt>
-                  <dd className="font-medium">{value}</dd>
-                </div>
-              ))}
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div><dt className="text-caption text-muted">{t("projectStatus")}</dt><dd className="mt-1"><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
+              <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd className="mt-1 font-medium">{projectPriorityLabel(project.priority)}</dd></div>
+              <div><dt className="text-caption text-muted">{t("projectDoneCount")}</dt><dd className="mt-1 font-medium tabular-nums">{done} / {total}</dd></div>
+              <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd className="mt-1 tabular-nums"><ProjectDate value={project.targetDate} /></dd></div>
             </dl>
+            {canSwitch && <ProjectWorkflowSwitch project={project} />}
           </section>
           <ResourcesPanel projectId={project.id} deleting={deleting} />
-        </aside>}
-      </div>
+        </div>
+      )}
+
+      {activeTab === "docs" && (
+        <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+          <ProjectDocsTab projectId={project.id} />
+        </Suspense>
+      )}
+
+      {activeTab === "activity" && (
+        <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+          <ProjectActivityTab
+            projectId={project.id}
+            members={members.data?.members}
+            membersTruncated={members.data?.truncated}
+          />
+        </Suspense>
+      )}
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
         membersTruncated={members.data.truncated} canChangeLead={canChangeLead}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}

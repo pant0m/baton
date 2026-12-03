@@ -277,3 +277,46 @@ func resolveSummonActivities(ctx context.Context, q *db.Queries, wsID, issueID u
 	}
 	return nil
 }
+
+type ProjectActivity struct {
+	db.IssueActivity
+	IssueIdentifier string
+	IssueTitle      string
+}
+
+func (s *IssueService) ProjectActivities(ctx context.Context, wsID, projectID uuid.UUID) ([]ProjectActivity, bool, error) {
+	var out []ProjectActivity
+	var truncated bool
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		if err := ensureOptionalProjectIDVisible(ctx, q, wsID, pgconv.UUID(projectID), ErrProjectNotFound); err != nil {
+			return err
+		}
+		rows, err := q.ListProjectIssueActivities(ctx, db.ListProjectIssueActivitiesParams{
+			WorkspaceID: wsID,
+			ProjectID:   projectID,
+			PageSize:    issueActivitiesLimit + 1,
+		})
+		if err != nil {
+			return fmt.Errorf("list project activities: %w", err)
+		}
+		truncated = len(rows) > issueActivitiesLimit
+		if truncated {
+			rows = rows[:issueActivitiesLimit]
+		}
+		out = make([]ProjectActivity, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, ProjectActivity{
+				IssueActivity:   row.IssueActivity,
+				IssueIdentifier: FormatIssueIdentifier(workspace.IssuePrefix, row.IssueNumber),
+				IssueTitle:      row.IssueTitle,
+			})
+		}
+		return nil
+	})
+	return out, truncated, err
+}

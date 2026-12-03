@@ -24,13 +24,16 @@ import { useWorkspaceIssueTypes } from "./use-issue-types";
 const AgentCreateIssuePanel = lazy(() => import("./agent-create-issue-panel"));
 
 export function CreateIssueDialog({
-  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
+  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialStatusKey, initialPriority, initialParent, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
 }: {
   chatDraft?: ChatIssueDraft;
   initialProjectId?: string;
   defaultProjectId?: string;
   fixedProject?: ProjectListItem;
   defaultProject?: ProjectListItem;
+  initialStatusKey?: string;
+  initialPriority?: CreateIssueInput["priority"];
+  initialParent?: string;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
   initialTitle?: string;
   initialDescription?: string;
@@ -49,8 +52,8 @@ export function CreateIssueDialog({
   const attachmentNames = chatDraft?.attachmentNames?.join("、");
   const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
   const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
-  const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
-  const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority);
+  const [statusKey, setStatusKey] = useState(fields?.statusKey ?? initialStatusKey ?? "");
+  const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority ?? initialPriority);
   const issueTypesQuery = useWorkspaceIssueTypes();
   const issueTypes = issueTypesQuery.data?.issueTypes;
   const [selectedTypeKey, setSelectedTypeKey] = useState("task");
@@ -75,7 +78,7 @@ export function CreateIssueDialog({
     const timer = setTimeout(() => setDebouncedDependencies(dependencies), 350);
     return () => clearTimeout(timer);
   }, [dependencies]);
-  const [parent, setParent] = useState(fields?.parent ?? "");
+  const [parent, setParent] = useState(fields?.parent ?? initialParent ?? "");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? initialDescription ?? "");

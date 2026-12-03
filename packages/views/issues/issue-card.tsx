@@ -1,5 +1,8 @@
-import { paths, type Agent, type Issue, type Member } from "@baton/core";
-import { Avatar, Badge, Button, Checkbox, Icon, Menu, type BadgeTone } from "@baton/ui";
+import {
+  DEFAULT_CARD_PROPERTIES, paths,
+  type Agent, type CardPropertyKey, type Issue, type Member, type ProjectListItem,
+} from "@baton/core";
+import { Avatar, Badge, Button, Checkbox, Icon, Menu, StatusDot, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { t } from "../i18n";
@@ -25,12 +28,18 @@ type CardProps = {
   members?: readonly Member[];
   agents?: readonly Agent[];
   membersTruncated?: boolean;
+  projects?: readonly ProjectListItem[];
+  cardProperties?: readonly CardPropertyKey[];
   statuses: readonly string[];
   statusName: (key: string) => string;
   previous?: string;
   next?: string;
   inSwimlane?: boolean;
   onMove: (target: MoveTarget) => void;
+  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign?: (issue: Issue) => void;
+  onCopyLink?: (issue: Issue) => void;
+  onQuickDelete?: (issue: Issue) => void;
 };
 
 export const priorityTones: Record<Issue["priority"], BadgeTone> = {
@@ -40,7 +49,11 @@ export const priorityTones: Record<Issue["priority"], BadgeTone> = {
 // Quiet icon-sized trigger; it stays in the DOM and clickable so keyboard and pointer users always reach it.
 const moveTrigger = "min-h-0! px-0! text-muted opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
 
-function CardContent({ issue, members, membersTruncated, agents, statuses, statusName, previous, next, inSwimlane, onMove, handle, row }: CardProps & {
+function CardContent({
+  issue, members, membersTruncated, agents, projects, cardProperties = DEFAULT_CARD_PROPERTIES,
+  statuses, statusName, previous, next, inSwimlane, onMove, onQuickPriority, onQuickUnassign, onCopyLink, onQuickDelete,
+  handle, row,
+}: CardProps & {
   handle?: ReactNode;
   row?: boolean;
 }) {
@@ -48,6 +61,8 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   const peek = useOptionalIssuePeek();
   const batchSelection = useIssueBatchSelection();
   const shiftClickRef = useRef(false);
+  const showProp = (prop: CardPropertyKey) => cardProperties.includes(prop);
+  const todayStr = new Date().toISOString().slice(0, 10);
   const familyCtx = useIssueFamilyContext();
   const familyId = familyCtx?.familyIdFor(issue) ?? null;
   const directParent = familyCtx?.directParentFor(issue);
@@ -128,17 +143,50 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     className={row ? "min-w-0 flex-1 basis-40 truncate text-[13.5px] leading-5" : "block text-[13.5px] leading-snug wrap-anywhere"}>
     {issue.title}
   </NavigationLink>;
-  const priority = issue.priority === "none"
+  const priority = showProp("priority") && (issue.priority === "none"
     ? <span className="shrink-0 text-caption text-muted/65">{issuePriorityLabel(issue.priority)}</span>
-    : <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>;
-  const progress = issue.subIssueCount > 0 && <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider"
+    : <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>);
+  const progress = showProp("subtasks") && issue.subIssueCount > 0 && <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-inset ring-divider"
     aria-label={t("issueSubtaskProgress", { done: issue.subIssueDoneCount, total: issue.subIssueCount })}>
     {issue.subIssueDoneCount}/{issue.subIssueCount}
   </span>;
-  const labels = issue.labels.length > 0 && <LabelChips labels={issue.labels} className={row ? "shrink-0 flex-nowrap" : ""} />;
+  const labels = showProp("labels") && issue.labels.length > 0 && <LabelChips labels={issue.labels} className={row ? "shrink-0 flex-nowrap" : ""} />;
+  const descriptionSnippet = !row && showProp("description") && issue.description.trim() && (
+    <p className="line-clamp-2 text-caption text-muted wrap-anywhere">{issue.description.trim()}</p>
+  );
+  const projectObj = showProp("project") && issue.projectId ? projects?.find(p => p.id === issue.projectId) : undefined;
+  const projectBadge = projectObj && (
+    <Badge tone="neutral">{projectObj.name}</Badge>
+  );
+  const startDateBadge = showProp("startDate") && issue.startDate && (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 font-mono text-dense tabular-nums text-muted ring-1 ring-inset ring-divider">
+      {issue.startDate}
+    </span>
+  );
+  const isOverdue = Boolean(issue.dueDate && issue.dueDate < todayStr);
+  const dueDateBadge = showProp("dueDate") && issue.dueDate && (
+    <Badge tone={isOverdue ? "danger" : "neutral"}>
+      {isOverdue ? t("issueDueOverdueBadge", { date: issue.dueDate }) : issue.dueDate}
+    </Badge>
+  );
+  const prBadge = showProp("pr") && issue.prCount ? (
+    <Badge tone={issue.prState === "merged" ? "success" : issue.prState === "open" ? "info" : "neutral"}>
+      {t("issueCardPrBadge", { count: issue.prCount })}
+    </Badge>
+  ) : null;
+  const activeRunBadge = issue.activeRunStatus && (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-info-surface px-1.5 py-0.5 text-dense font-medium text-info-ink">
+      <StatusDot tone="busy" className="motion-safe:animate-pulse" />
+      <span className="max-w-28 truncate">
+        {issue.activeRunStatus === "running"
+          ? t("issueCardRunningBadge", { agent: issue.activeAgentName ?? "" })
+          : t("issueCardQueuedBadge", { agent: issue.activeAgentName ?? "" })}
+      </span>
+    </span>
+  );
   const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
   const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
-  const person = assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted">
+  const person = showProp("assignee") && assignee && assigneeName && <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-muted">
     {assigneeName !== t("issueMemberUnavailable") && <Avatar name={assigneeName} size="xs"
       kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
       avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
@@ -147,7 +195,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     <span className={row ? "max-w-36 truncate" : "wrap-anywhere"}>{assigneeName}</span>
   </span>;
   const menu = <Menu label={t("issueMove", { name: issue.identifier })} icon="⋯"
-    triggerClassName={`${moveTrigger} ${row ? "h-7 w-7" : "h-6 w-6"}`} panelClassName="end-0 w-44"
+    triggerClassName={`${moveTrigger} ${row ? "h-7 w-7" : "h-6 w-6"}`} panelClassName="end-0 w-48 max-h-[min(28rem,70dvh)]!"
     items={[
       reorder(previous, "moveUp"),
       reorder(next, "moveDown"),
@@ -156,6 +204,31 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
         label: t("issueMoveToTop", { status: statusName(statusKey) }),
         onSelect: (menuTrigger: HTMLButtonElement) => onMove({ statusKey, slot: { kind: "top" }, menuTrigger }),
       })),
+      ...(onQuickPriority ? (["urgent", "high", "medium", "low"] as const).map(p => ({
+        id: `priority:${p}`,
+        group: t("issuePriority"),
+        label: t("issueCardQuickPriority", { priority: issuePriorityLabel(p) }),
+        checked: issue.priority === p,
+        onSelect: () => onQuickPriority(issue, p),
+      })) : []),
+      ...(onQuickUnassign && issue.assignee ? [{
+        id: "action:unassign",
+        group: t("issueAssignee"),
+        label: t("issueCardQuickUnassign"),
+        onSelect: () => onQuickUnassign(issue),
+      }] : []),
+      ...(onCopyLink ? [{
+        id: "action:copy-link",
+        group: t("issueCardMoreActions"),
+        label: t("issueCardQuickCopyLink"),
+        onSelect: () => onCopyLink(issue),
+      }] : []),
+      ...(onQuickDelete ? [{
+        id: "action:delete",
+        group: t("issueCardMoreActions"),
+        label: t("issueCardQuickDelete"),
+        onSelect: () => onQuickDelete(issue),
+      }] : []),
     ]} />;
 
   const peekButton = peek && (
@@ -172,29 +245,40 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
       </Icon>
     </Button>
   );
-  const rowCheckbox = row && batchSelection && (
-    <Checkbox
-      aria-label={t("batchSelectIssue", { identifier: issue.identifier })}
-      checked={batchSelection.isSelected(issue.id)}
-      onClick={event => {
-        shiftClickRef.current = event.shiftKey;
-      }}
-      onChange={() => {
-        const shift = shiftClickRef.current;
-        shiftClickRef.current = false;
-        batchSelection.toggleIssue(issue.id, shift);
-      }}
-    />
+  const isCardSelected = batchSelection?.isSelected(issue.id) ?? false;
+  const selectCheckbox = batchSelection && (
+    <span className={row || isCardSelected || batchSelection.hasSelection
+      ? "inline-flex shrink-0"
+      : "inline-flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"}
+    >
+      <Checkbox
+        aria-label={t("batchSelectIssue", { identifier: issue.identifier })}
+        checked={isCardSelected}
+        onClick={event => {
+          shiftClickRef.current = event.shiftKey;
+        }}
+        onChange={() => {
+          const shift = shiftClickRef.current;
+          shiftClickRef.current = false;
+          batchSelection.toggleIssue(issue.id, shift);
+        }}
+      />
+    </span>
   );
 
   if (row) return <>
-    {rowCheckbox}
+    {selectCheckbox}
     {identifier}
     {typeBadge}
     {parentLineage}
     {title}
-    <div className="flex shrink-0 items-center gap-2.5">
+    <div className="flex shrink-0 items-center gap-2">
+      {activeRunBadge}
+      {projectBadge}
       {labels}
+      {prBadge}
+      {startDateBadge}
+      {dueDateBadge}
       {progress}
       <IssueWaitingBadge issue={issue} />
       {priority}
@@ -206,6 +290,7 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
   return <>
     <div className="flex min-w-0 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {selectCheckbox}
         {identifier}
         {typeBadge}
         {parentBadge}
@@ -214,7 +299,17 @@ function CardContent({ issue, members, membersTruncated, agents, statuses, statu
     </div>
     {parentLineage && <div className="min-w-0">{parentLineage}</div>}
     {title}
+    {descriptionSnippet}
     {labels}
+    {(activeRunBadge || projectBadge || prBadge || startDateBadge || dueDateBadge) && (
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {activeRunBadge}
+        {projectBadge}
+        {prBadge}
+        {startDateBadge}
+        {dueDateBadge}
+      </div>
+    )}
     <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">{priority}{progress}<IssueWaitingBadge issue={issue} />
         {issue.hasPendingWakeup && <span title={t("issueWaitingWakeupTitle")}><Badge tone="info">{t("issueWaitingWakeup")}</Badge></span>}

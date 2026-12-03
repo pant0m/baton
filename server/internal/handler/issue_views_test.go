@@ -241,7 +241,7 @@ func TestIssueViewValidation(t *testing.T) {
 		{"name", `{"name":"bad\nname","layout":"board","filters":{}}`},
 		{"name", fmt.Sprintf(`{"name":%q,"layout":"board","filters":{}}`, strings.Repeat("界", 61))},
 		{"layout", `{"name":"A","filters":{}}`},
-		{"layout", `{"name":"A","layout":"table","filters":{}}`},
+		{"layout", `{"name":"A","layout":"calendar","filters":{}}`},
 		{"filters", `{"name":"A","layout":"board"}`},
 		{"filters", `{"name":"A","layout":"board","filters":[]}`},
 		{"filters.sort", `{"name":"A","layout":"board","filters":{"sort":"updated"}}`},
@@ -266,7 +266,7 @@ func TestIssueViewValidation(t *testing.T) {
 	}
 	for _, tc := range []struct{ field, input string }{
 		{"name", `{"name":""}`},
-		{"layout", `{"layout":"table"}`},
+		{"layout", `{"layout":"calendar"}`},
 		{"filters.q", `{"filters":{"q":7}}`},
 		{"shared", `{"shared":null}`},
 		// A view cannot move to another page.

@@ -45,3 +45,11 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id = @id AND sta
 -- name: ListIssuesLinkedToPullRequest :many
 SELECT i.number FROM issue_pull_requests p JOIN issues i ON i.id = p.issue_id AND i.workspace_id = p.workspace_id
 WHERE p.workspace_id = @workspace_id AND p.url = @url ORDER BY i.number;
+
+-- name: ListIssuePullRequestSummaries :many
+SELECT issue_id,
+    count(*) AS pr_count,
+    (ARRAY_AGG(state ORDER BY CASE state WHEN 'open' THEN 0 WHEN 'draft' THEN 1 WHEN 'merged' THEN 2 ELSE 3 END, updated_at DESC, id DESC))[1]::text AS pr_state
+FROM issue_pull_requests
+WHERE workspace_id = @workspace_id AND issue_id = ANY(@issue_ids::uuid[])
+GROUP BY issue_id;

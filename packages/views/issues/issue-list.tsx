@@ -11,6 +11,7 @@ export { BatchActionToolbar } from "./batch-action-toolbar";
 export interface IssueBatchSelectionContextValue {
   isSelected: (id: string) => boolean;
   toggleIssue: (id: string, shiftKey: boolean) => void;
+  hasSelection: boolean;
 }
 
 const IssueBatchSelectionContext = createContext<IssueBatchSelectionContextValue | null>(null);
@@ -22,6 +23,7 @@ export function useIssueBatchSelection() {
 export function IssueList({
   filterResetKey = "",
   visibleIssueIds = [],
+  showSelectAllBar = true,
   findIssueById,
   resolveWorkflow,
   statuses = [],
@@ -33,6 +35,7 @@ export function IssueList({
 }: {
   filterResetKey?: string;
   visibleIssueIds?: readonly string[];
+  showSelectAllBar?: boolean;
   findIssueById: (id: string) => Issue | undefined;
   resolveWorkflow: (issue: Issue) => ResolvedIssueWorkflow;
   statuses?: readonly Status[];
@@ -94,9 +97,10 @@ export function IssueList({
     [selectedSet, visibleSet],
   );
 
+  const hasSelection = activeSelectedIds.length > 0;
   const contextValue = useMemo<IssueBatchSelectionContextValue>(
-    () => ({ isSelected, toggleIssue }),
-    [isSelected, toggleIssue],
+    () => ({ isSelected, toggleIssue, hasSelection }),
+    [hasSelection, isSelected, toggleIssue],
   );
 
   const allVisibleSelected =
@@ -126,7 +130,7 @@ export function IssueList({
           </Callout>
         )}
 
-        {visibleIssueIds.length > 0 && (
+        {showSelectAllBar && visibleIssueIds.length > 0 && (
           <div className="flex items-center justify-between gap-2 rounded-control border border-divider/70 bg-surface px-3.5 py-1.5 text-caption text-muted">
             <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
               <Checkbox

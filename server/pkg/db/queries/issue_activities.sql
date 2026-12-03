@@ -13,6 +13,14 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id
 ORDER BY created_at DESC, id DESC
 LIMIT @page_size;
 
+-- name: ListProjectIssueActivities :many
+SELECT sqlc.embed(a), i.number AS issue_number, i.title AS issue_title
+FROM issue_activities a
+JOIN issues i ON i.workspace_id = a.workspace_id AND i.id = a.issue_id
+WHERE a.workspace_id = @workspace_id AND i.project_id = @project_id::uuid
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT @page_size;
+
 -- name: DeleteIssueActivities :exec
 DELETE FROM issue_activities WHERE workspace_id = @workspace_id AND issue_id = @issue_id;
 -- name: RecordRunPendingSources :execrows

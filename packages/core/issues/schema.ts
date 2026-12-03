@@ -40,6 +40,10 @@ const issueFields = z.object({
   subscriber_ids: z.array(z.string()).nullish(),
   on_behalf_of_user_id: z.string().nullish(),
   subscribed_by_agent: z.boolean().optional(),
+  active_run_status: z.enum(["queued", "claimed", "running"]).optional().catch(undefined),
+  active_agent_name: z.string().optional(),
+  pr_count: z.number().int().nonnegative().optional(),
+  pr_state: z.enum(["open", "draft", "merged", "closed"]).optional().catch(undefined),
 });
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
@@ -47,6 +51,7 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
   sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred,
   issue_type_key, custom_fields, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids, on_behalf_of_user_id, subscribed_by_agent,
+  active_run_status, active_agent_name, pr_count, pr_state,
   ...issue
 }: T) {
   return {
@@ -61,6 +66,10 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     subscriberIds: subscriber_ids ?? [],
     ...(on_behalf_of_user_id && { onBehalfOfUserId: on_behalf_of_user_id }),
     ...(subscribed_by_agent && { subscribedByAgent: subscribed_by_agent }),
+    ...(active_run_status ? { activeRunStatus: active_run_status } : {}),
+    ...(active_agent_name ? { activeAgentName: active_agent_name } : {}),
+    ...(pr_count ? { prCount: pr_count } : {}),
+    ...(pr_state ? { prState: pr_state } : {}),
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker, startDeferred: start_deferred,
     ...(has_pending_wakeup === undefined ? {} : { hasPendingWakeup: has_pending_wakeup }),
@@ -127,19 +136,77 @@ export function issueDateWindowMs(window: IssueDateWindow): number {
   return DATE_WINDOW_MS[window];
 }
 
+export const ISSUE_ASSIGNEE_TYPES = ["member", "agent", "squad", "unassigned"] as const;
+export const IssueAssigneeTypeSchema = z.enum(ISSUE_ASSIGNEE_TYPES);
+export type IssueAssigneeType = z.infer<typeof IssueAssigneeTypeSchema>;
+
+export const ISSUE_AGENT_STATUSES = ["running", "waiting", "failed", "idle"] as const;
+export const IssueAgentStatusSchema = z.enum(ISSUE_AGENT_STATUSES);
+export type IssueAgentStatus = z.infer<typeof IssueAgentStatusSchema>;
+
+export const ISSUE_READ_STATES = ["unread", "read"] as const;
+export const IssueReadStateSchema = z.enum(ISSUE_READ_STATES);
+export type IssueReadState = z.infer<typeof IssueReadStateSchema>;
+
+export const ISSUE_RELATIONS = ["blocking", "blocked", "has_subtasks", "duplicate"] as const;
+export const IssueRelationSchema = z.enum(ISSUE_RELATIONS);
+export type IssueRelation = z.infer<typeof IssueRelationSchema>;
+
+export const ISSUE_DUE_FILTERS = ["overdue", "today", "week", "none"] as const;
+export const IssueDueFilterSchema = z.enum(ISSUE_DUE_FILTERS);
+export type IssueDueFilter = z.infer<typeof IssueDueFilterSchema>;
+
+export const ISSUE_PROJECT_STATUSES = ["planned", "in_progress", "paused", "completed", "cancelled"] as const;
+export const IssueProjectStatusSchema = z.enum(ISSUE_PROJECT_STATUSES);
+export type IssueProjectStatus = z.infer<typeof IssueProjectStatusSchema>;
+
+export const ISSUE_FILTER_RULE_FIELDS = [
+  "status_key", "priority", "type_key", "project_id", "project_status", "assignee", "assignee_type",
+  "creator", "label_id", "agent_status", "read_state", "subscribed", "relation", "due", "q",
+] as const;
+export const IssueFilterRuleFieldSchema = z.enum(ISSUE_FILTER_RULE_FIELDS);
+export type IssueFilterRuleField = z.infer<typeof IssueFilterRuleFieldSchema>;
+
+export const IssueFilterRuleSchema = z.object({
+  field: IssueFilterRuleFieldSchema,
+  op: z.enum(["is", "is_not"]),
+  value: z.string(),
+});
+export type IssueFilterRule = z.infer<typeof IssueFilterRuleSchema>;
+
+export const IssueFilterRulesSchema = z.object({
+  op: z.enum(["and", "or"]),
+  conditions: z.array(IssueFilterRuleSchema),
+});
+export type IssueFilterRules = z.infer<typeof IssueFilterRulesSchema>;
+
 export type IssueListFilters = {
   projectId?: string;
+  projectIds?: readonly string[];
   statusKey?: string | readonly string[];
   assignee?: "none" | ActorKey;
+  assignees?: readonly ("none" | ActorKey)[];
+  assigneeType?: IssueAssigneeType;
   priority?: Exclude<Priority, "unknown">;
+  priorities?: readonly Exclude<Priority, "unknown">[];
   labelId?: string;
+  labelIds?: readonly string[];
   typeKey?: string;
   creator?: ActorKey<"member" | "agent">;
+  creators?: readonly ActorKey<"member" | "agent">[];
   parentId?: string;
   createdWindow?: IssueDateWindow;
   updatedWindow?: IssueDateWindow;
   createdAfter?: string;
   updatedAfter?: string;
+  agentStatus?: IssueAgentStatus;
+  readState?: IssueReadState;
+  subscribed?: boolean;
+  relation?: IssueRelation;
+  projectStatus?: IssueProjectStatus;
+  due?: IssueDueFilter;
+  includeSubtasks?: boolean;
+  filterRules?: IssueFilterRules;
   q?: string;
   limit?: number;
 } & (
@@ -165,13 +232,42 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
   };
 }
 
+function dedupeSorted(values: readonly string[] | undefined): string[] | undefined {
+  if (!values?.length) return undefined;
+  return [...new Set(values)].sort();
+}
+
 export function normalizeIssueFilters({
-  statusKey, sort, limit, projectId, assignee, priority, labelId, typeKey, creator, parentId,
-  createdWindow, updatedWindow, createdAfter, updatedAfter, q, order,
+  statusKey, sort, limit, projectId, projectIds, assignee, assignees, assigneeType,
+  priority, priorities, labelId, labelIds, typeKey, creator, creators, parentId,
+  createdWindow, updatedWindow, createdAfter, updatedAfter,
+  agentStatus, readState, subscribed, relation, projectStatus, due, includeSubtasks, filterRules,
+  q, order,
 }: IssueListFilters) {
+  const normalizedRules = filterRules && filterRules.conditions.length > 0
+    ? { op: filterRules.op, conditions: filterRules.conditions.map(c => ({ field: c.field, op: c.op, value: c.value })) }
+    : undefined;
   const filters = {
-    projectId, assignee, priority, labelId, typeKey, creator, parentId,
-    createdWindow, updatedWindow, createdAfter, updatedAfter, q, order,
+    projectId,
+    projectIds: dedupeSorted(projectIds),
+    assignee,
+    assignees: dedupeSorted(assignees),
+    assigneeType,
+    priority,
+    priorities: dedupeSorted(priorities),
+    labelId,
+    labelIds: dedupeSorted(labelIds),
+    typeKey,
+    creator,
+    creators: dedupeSorted(creators),
+    parentId,
+    createdWindow, updatedWindow, createdAfter, updatedAfter,
+    agentStatus, readState,
+    subscribed: subscribed === undefined ? undefined : subscribed,
+    relation, projectStatus, due,
+    includeSubtasks: includeSubtasks === false ? false : undefined,
+    filterRules: normalizedRules,
+    q, order,
     statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
     sort: sort === "position" ? undefined : sort,
     limit: limit === 50 ? undefined : limit,
@@ -185,18 +281,42 @@ export function normalizeIssueFilters({
 export function issueListParams({ cursor, ...input }: ListIssuesInput) {
   const filters = normalizeIssueFilters(input);
   const query = new URLSearchParams();
-  if (filters.projectId !== undefined) query.set("project_id", filters.projectId);
+  if (filters.projectId !== undefined) query.append("project_id", filters.projectId);
+  for (const id of filters.projectIds ?? []) {
+    if (id !== filters.projectId) query.append("project_id", id);
+  }
   for (const key of filters.statusKey) query.append("status_key", key);
-  if (filters.assignee !== undefined) query.set("assignee", filters.assignee);
-  if (filters.priority !== undefined) query.set("priority", filters.priority);
-  if (filters.labelId !== undefined) query.set("label_id", filters.labelId);
+  if (filters.assignee !== undefined) query.append("assignee", filters.assignee);
+  for (const ref of filters.assignees ?? []) {
+    if (ref !== filters.assignee) query.append("assignee", ref);
+  }
+  if (filters.assigneeType !== undefined) query.set("assignee_type", filters.assigneeType);
+  if (filters.priority !== undefined) query.append("priority", filters.priority);
+  for (const p of filters.priorities ?? []) {
+    if (p !== filters.priority) query.append("priority", p);
+  }
+  if (filters.labelId !== undefined) query.append("label_id", filters.labelId);
+  for (const id of filters.labelIds ?? []) {
+    if (id !== filters.labelId) query.append("label_id", id);
+  }
   if (filters.typeKey !== undefined) query.set("type_key", filters.typeKey);
-  if (filters.creator !== undefined) query.set("creator", filters.creator);
+  if (filters.creator !== undefined) query.append("creator", filters.creator);
+  for (const ref of filters.creators ?? []) {
+    if (ref !== filters.creator) query.append("creator", ref);
+  }
   if (filters.parentId !== undefined) query.set("parent_id", filters.parentId);
   if (filters.createdWindow !== undefined) query.set("created_window", filters.createdWindow);
   if (filters.updatedWindow !== undefined) query.set("updated_window", filters.updatedWindow);
   if (filters.createdAfter !== undefined) query.set("created_after", filters.createdAfter);
   if (filters.updatedAfter !== undefined) query.set("updated_after", filters.updatedAfter);
+  if (filters.agentStatus !== undefined) query.set("agent_status", filters.agentStatus);
+  if (filters.readState !== undefined) query.set("read_state", filters.readState);
+  if (filters.subscribed !== undefined) query.set("subscribed", filters.subscribed ? "true" : "false");
+  if (filters.relation !== undefined) query.set("relation", filters.relation);
+  if (filters.projectStatus !== undefined) query.set("project_status", filters.projectStatus);
+  if (filters.due !== undefined) query.set("due", filters.due);
+  if (filters.includeSubtasks === false) query.set("include_subtasks", "false");
+  if (filters.filterRules !== undefined) query.set("filter_rules", JSON.stringify(filters.filterRules));
   if (filters.q !== undefined) query.set("q", filters.q);
   if (filters.sort !== undefined) query.set("sort", filters.sort);
   if (filters.order !== undefined) query.set("order", filters.order);

@@ -54,6 +54,10 @@ type issueResponse struct {
 	IssueTypeKey          string                 `json:"issue_type_key,omitempty"`
 	CustomFields          map[string]string      `json:"custom_fields,omitempty"`
 	OwnerID               *uuid.UUID             `json:"owner_id,omitempty"`
+	ActiveRunStatus       string                 `json:"active_run_status,omitempty"`
+	ActiveAgentName       string                 `json:"active_agent_name,omitempty"`
+	PRCount               int64                  `json:"pr_count,omitempty"`
+	PRState               string                 `json:"pr_state,omitempty"`
 }
 
 type issueDetailResponse struct {
@@ -100,6 +104,10 @@ func toIssueResponse(row service.Issue) issueResponse {
 		_ = json.Unmarshal(row.CustomFields, &out.CustomFields)
 	}
 	out.OwnerID = pgconv.PtrUUID(row.OwnerID)
+	out.ActiveRunStatus = row.ActiveRunStatus
+	out.ActiveAgentName = row.ActiveAgentName
+	out.PRCount = row.PRCount
+	out.PRState = row.PRState
 	if row.AssigneeType.Valid && row.AssigneeID.Valid {
 		out.Assignee = &projectPerson{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	}
@@ -316,8 +324,93 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 	}
 	var in service.IssueListInput
 	for key, entries := range values {
-		if key == "status_key" {
+		switch key {
+		case "status_key":
 			in.StatusKeys = entries
+			continue
+		case "priority":
+			for _, value := range entries {
+				if value == "" {
+					writeValidationError(w, key, "expected non-empty priority")
+					return service.IssueListInput{}, false
+				}
+				in.Priorities = append(in.Priorities, value)
+			}
+			continue
+		case "project_status":
+			for _, value := range entries {
+				if value == "" {
+					writeValidationError(w, key, "expected non-empty project_status")
+					return service.IssueListInput{}, false
+				}
+				in.ProjectStatuses = append(in.ProjectStatuses, value)
+			}
+			continue
+		case "project_id":
+			for _, value := range entries {
+				if value == "" {
+					writeValidationError(w, key, "expected a UUID or none")
+					return service.IssueListInput{}, false
+				}
+				if value == "none" {
+					in.WithoutProject = true
+					continue
+				}
+				parsed, err := uuid.Parse(value)
+				if err != nil {
+					writeValidationError(w, key, "expected a UUID")
+					return service.IssueListInput{}, false
+				}
+				in.ProjectIDs = append(in.ProjectIDs, parsed)
+			}
+			continue
+		case "label_id":
+			for _, value := range entries {
+				parsed, err := uuid.Parse(value)
+				if err != nil {
+					writeValidationError(w, key, "expected a UUID")
+					return service.IssueListInput{}, false
+				}
+				in.LabelIDs = append(in.LabelIDs, parsed)
+			}
+			continue
+		case "assignee":
+			for _, value := range entries {
+				if value == "" {
+					writeValidationError(w, key, "expected member:<id>, agent:<id>, squad:<id>, or none")
+					return service.IssueListInput{}, false
+				}
+				if value == "none" {
+					in.WithoutAssignee = true
+					continue
+				}
+				kind, rawID, ok := strings.Cut(value, ":")
+				if !ok || !service.ValidAssigneeActorType(kind) {
+					writeValidationError(w, key, "expected member:<id>, agent:<id>, squad:<id>, or none")
+					return service.IssueListInput{}, false
+				}
+				parsed, err := uuid.Parse(rawID)
+				if err != nil {
+					writeValidationError(w, key, "expected a UUID")
+					return service.IssueListInput{}, false
+				}
+				in.AssigneeRefs = append(in.AssigneeRefs, kind+":"+parsed.String())
+			}
+			continue
+		case "creator":
+			for _, value := range entries {
+				kind, rawID, ok := strings.Cut(value, ":")
+				if !ok || !service.ValidActorType(kind) {
+					writeValidationError(w, key, "expected member:<id> or agent:<id>")
+					return service.IssueListInput{}, false
+				}
+				parsed, err := uuid.Parse(rawID)
+				if err != nil {
+					writeValidationError(w, key, "expected a UUID")
+					return service.IssueListInput{}, false
+				}
+				in.CreatorRefs = append(in.CreatorRefs, kind+":"+parsed.String())
+			}
 			continue
 		}
 		value := entries[0]
@@ -345,36 +438,39 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 				return service.IssueListInput{}, false
 			}
 			in.UpdatedAfter = after
-		case "project_id":
-			in.WithoutProject = value == "none"
-			if !in.WithoutProject {
-				id = &in.ProjectID
-			}
-		case "assignee":
-			in.WithoutAssignee = value == "none"
-			if !in.WithoutAssignee {
-				var ok bool
-				in.AssigneeType, value, ok = strings.Cut(value, ":")
-				if !ok || !service.ValidAssigneeActorType(in.AssigneeType) {
-					writeValidationError(w, key, "expected member:<id>, agent:<id>, squad:<id>, or none")
-					return service.IssueListInput{}, false
-				}
-				id = &in.AssigneeID
-			}
-		case "creator":
-			var ok bool
-			in.CreatorType, value, ok = strings.Cut(value, ":")
-			if !ok || !service.ValidActorType(in.CreatorType) {
-				writeValidationError(w, key, "expected member:<id> or agent:<id>")
+		case "assignee_type":
+			in.AssigneeTypeFilter = value
+		case "agent_status":
+			in.AgentStatus = value
+		case "read_state":
+			in.ReadState = value
+		case "subscribed":
+			in.Subscribed = value
+		case "relation":
+			in.Relation = value
+		case "due":
+			in.Due = value
+		case "include_subtasks":
+			switch value {
+			case "", "true":
+				in.ExcludeSubtasks = false
+			case "false":
+				in.ExcludeSubtasks = true
+			default:
+				writeValidationError(w, key, "include_subtasks must be true or false")
 				return service.IssueListInput{}, false
 			}
-			id = &in.CreatorID
-		case "label_id":
-			id = &in.LabelID
+		case "filter_rules":
+			if value != "" {
+				var rules service.IssueFilterRules
+				if err := json.Unmarshal([]byte(value), &rules); err != nil {
+					writeValidationError(w, key, "filter_rules must be valid JSON")
+					return service.IssueListInput{}, false
+				}
+				in.FilterRules = &rules
+			}
 		case "parent_id":
 			id = &in.ParentID
-		case "priority":
-			in.Priority = value
 		case "q":
 			in.Query = value
 		case "sort":
@@ -408,7 +504,8 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 
 func allowsEmptyIssueListParam(key string) bool {
 	switch key {
-	case "q", "type_key", "created_window", "updated_window", "created_after", "updated_after":
+	case "q", "type_key", "created_window", "updated_window", "created_after", "updated_after",
+		"assignee_type", "agent_status", "read_state", "subscribed", "relation", "due", "include_subtasks", "filter_rules":
 		return true
 	default:
 		return false

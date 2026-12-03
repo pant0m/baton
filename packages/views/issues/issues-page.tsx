@@ -1,17 +1,19 @@
 "use client";
 
 import {
-  boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, projectQueryOptions,
-  projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useMoveIssueMutation, useUpdateIssueMutation,
-  workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue, type IssueList as IssuePage,
-  type ReviewDeliveryInput, type WorkflowStep,
+  boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, paths, projectQueryOptions,
+  projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useDeleteIssueMutation, useMoveIssueMutation,
+  useUpdateIssueMutation, workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue,
+  type IssueGroupBy, type IssueList as IssuePage, type ReviewDeliveryInput, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
-import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { Button, Callout, ConfirmDialog, Icon, IconButton, Menu, SegmentedControl, useCopy } from "@baton/ui";
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
@@ -21,21 +23,32 @@ import { statusLabel } from "../shared/status-label";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
-import { BoardSwimlanes } from "./board-swimlanes";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
-import { GanttView } from "./gantt-view";
 import { HandoffConfirm } from "./handoff-confirm";
-import type { MoveTarget } from "./issue-card";
-import { memberName } from "./issue-display";
+import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
+import { actorLabel, memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
 import { IssueFilters } from "./issue-filters";
 import { IssuePeekContext } from "./issue-peek-context";
+import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
+const BoardSwimlanes = lazy(() =>
+  import("./board-swimlanes").then(({ BoardSwimlanes }) => ({ default: BoardSwimlanes })),
+);
+const GanttView = lazy(() =>
+  import("./gantt-view").then(({ GanttView }) => ({ default: GanttView })),
+);
+const IssueTableView = lazy(() =>
+  import("./issue-table-view").then(({ IssueTableView }) => ({ default: IssueTableView })),
+);
+const IssueDisplayPopover = lazy(() =>
+  import("./issue-display-popover").then(({ IssueDisplayPopover }) => ({ default: IssueDisplayPopover })),
+);
 const CreateIssueDialog = lazy(() =>
   import("./create-issue-dialog").then(({ CreateIssueDialog }) => ({ default: CreateIssueDialog })),
 );
@@ -58,10 +71,22 @@ type MenuFocus = {
 
 type PendingMove = { issue: Issue; target: MoveTarget; memberId: string; requiresReview: boolean };
 type CreateDialogPreset = {
+  initialStatusKey?: string;
+  initialPriority?: CreateIssueInput["priority"];
+  initialProjectId?: string;
+  initialParent?: string;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
   initialTitle?: string;
   initialDescription?: string;
 };
+
+type BuiltInPreset = "running" | "subscribed" | "unassigned_project";
+
+function parsePreset(search: string): BuiltInPreset | null {
+  const value = new URLSearchParams(search).get("preset");
+  if (value === "running" || value === "subscribed" || value === "unassigned_project") return value;
+  return null;
+}
 
 // Mirrors the secondary button so the column menu sits flush beside the view switch and primary action.
 const toolbarTrigger = "border border-divider bg-surface! px-2.5! text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
@@ -185,6 +210,177 @@ function OtherColumns({ keys, cardsIn, discoveryComplete, noWorkflowColumns, lis
   </div>;
 }
 
+/** Subscribes to one column query in non-status groupBy modes without rendering a column box. */
+function ColumnQuerySubscriber({ statusKey, filters }: { statusKey: string; filters: BoardColumnFilters }) {
+  const { id: wsId } = useWorkspace();
+  useInfiniteQuery(boardColumnQueryOptions(useApi(), wsId, statusKey, filters));
+  return null;
+}
+
+function CustomGroupedView({
+  groupBy,
+  list,
+  statusKeys,
+  filters,
+  cardsIn,
+  members,
+  membersTruncated,
+  agents,
+  projects,
+  cardProperties,
+  statusName,
+  destinations,
+  onMove,
+  onQuickPriority,
+  onQuickUnassign,
+  onCopyLink,
+  onQuickDelete,
+}: {
+  groupBy: Exclude<IssueGroupBy, "status">;
+  list: boolean;
+  statusKeys: readonly string[];
+  filters: BoardColumnFilters;
+  cardsIn: (statusKey: string) => readonly Issue[] | undefined;
+  members?: readonly import("@baton/core").Member[];
+  membersTruncated?: boolean;
+  agents?: readonly import("@baton/core").Agent[];
+  projects: readonly import("@baton/core").ProjectListItem[];
+  cardProperties: readonly import("@baton/core").CardPropertyKey[];
+  statusName: (key: string) => string;
+  destinations: (issue: Issue) => string[];
+  onMove: (issue: Issue, target: MoveTarget) => void;
+  onQuickPriority: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign: (issue: Issue) => void;
+  onCopyLink: (issue: Issue) => void;
+  onQuickDelete: (issue: Issue) => void;
+}) {
+  const cache = useQueryClient().getQueryCache();
+  useSyncExternalStore(
+    onChange => cache.subscribe(event => {
+      if (event.type === "updated" || event.type === "removed") onChange();
+    }),
+    () => statusKeys.map(k => (cardsIn(k) ?? []).map(i => `${i.id}:${i.revision}`).join(",")).join("|"),
+    () => "",
+  );
+
+  const allCards: Issue[] = [];
+  const seen = new Set<string>();
+  for (const key of statusKeys) {
+    for (const card of cardsIn(key) ?? []) {
+      if (!seen.has(card.id)) {
+        seen.add(card.id);
+        allCards.push(card);
+      }
+    }
+  }
+
+  const groups: { id: string; label: string; issues: Issue[] }[] = [];
+  if (groupBy === "none") {
+    groups.push({ id: "all", label: t("issuePresetAll"), issues: allCards });
+  } else if (groupBy === "priority") {
+    for (const p of priorities) {
+      const items = allCards.filter(i => i.priority === p);
+      if (items.length > 0) groups.push({ id: `priority:${p}`, label: issuePriorityLabel(p), issues: items });
+    }
+  } else if (groupBy === "project") {
+    const map = new Map<string, { label: string; issues: Issue[] }>();
+    for (const card of allCards) {
+      const key = card.projectId ?? "none";
+      const label = card.projectId ? (projects.find(p => p.id === card.projectId)?.name ?? card.projectId) : t("swimlaneNoProjectGroup");
+      const entry = map.get(key) ?? { label, issues: [] };
+      entry.issues.push(card);
+      map.set(key, entry);
+    }
+    for (const [id, entry] of map) groups.push({ id: `project:${id}`, ...entry });
+  } else {
+    const map = new Map<string, { label: string; issues: Issue[] }>();
+    for (const card of allCards) {
+      const key = card.assignee ? `${card.assignee.type}:${card.assignee.id}` : "none";
+      const label = !card.assignee ? t("swimlaneUnassignedGroup")
+        : card.assignee.type === "squad" ? t("issueSquadAssignee")
+        : card.assignee.type === "unknown" ? t("issueUnknownAssignee")
+        : actorLabel(card.assignee, members, membersTruncated, agents);
+      const entry = map.get(key) ?? { label, issues: [] };
+      entry.issues.push(card);
+      map.set(key, entry);
+    }
+    for (const [id, entry] of map) groups.push({ id: `assignee:${id}`, ...entry });
+  }
+
+  return (
+    <div data-custom-grouped={groupBy} className="grid min-w-0 gap-3">
+      {statusKeys.map(key => <ColumnQuerySubscriber key={key} statusKey={key} filters={filters} />)}
+      {groups.length === 0 ? (
+        <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">
+          {t("issueTableEmpty")}
+        </p>
+      ) : (
+        <div className={list ? "grid gap-3" : "flex items-stretch gap-3 overflow-x-auto pb-2"}>
+          {groups.map(group => (
+            <section
+              key={group.id}
+              aria-label={group.label}
+              className={list
+                ? "min-w-0 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)"
+                : "min-h-36 min-w-[16.5rem] max-w-[22rem] flex-1 rounded-panel border border-divider/70 bg-surface-subtle/60 p-2.5"}
+            >
+              <div className={list
+                ? "flex items-center gap-2 rounded-t-[calc(var(--radius-panel)-1px)] border-b border-divider bg-surface-subtle/70 px-3.5 py-2"
+                : "flex items-center gap-2 px-1 pb-2"}
+              >
+                <h3 className="min-w-0 truncate text-control font-semibold text-ink">{group.label}</h3>
+                <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
+                  {group.issues.length}
+                </span>
+              </div>
+              <ul className={list ? "divide-y divide-divider/80" : "grid gap-2"}>
+                {group.issues.map(issue => (
+                  list ? (
+                    <IssueRow
+                      key={issue.id}
+                      issue={issue}
+                      members={members}
+                      membersTruncated={membersTruncated}
+                      agents={agents}
+                      projects={projects}
+                      cardProperties={cardProperties}
+                      statusName={statusName}
+                      statuses={destinations(issue)}
+                      onMove={target => onMove(issue, target)}
+                      onQuickPriority={onQuickPriority}
+                      onQuickUnassign={onQuickUnassign}
+                      onCopyLink={onCopyLink}
+                      onQuickDelete={onQuickDelete}
+                    />
+                  ) : (
+                    <IssueCard
+                      key={issue.id}
+                      issue={issue}
+                      blocked={false}
+                      members={members}
+                      membersTruncated={membersTruncated}
+                      agents={agents}
+                      projects={projects}
+                      cardProperties={cardProperties}
+                      statusName={statusName}
+                      statuses={destinations(issue)}
+                      onMove={target => onMove(issue, target)}
+                      onQuickPriority={onQuickPriority}
+                      onQuickUnassign={onQuickUnassign}
+                      onCopyLink={onCopyLink}
+                      onQuickDelete={onQuickDelete}
+                    />
+                  )
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function IssuesPage() {
   return <IssueBoard />;
 }
@@ -196,22 +392,37 @@ export function IssueBoard({ projectId }: { projectId?: string }) {
 
 function IssueSurface({ projectId }: { projectId?: string }) {
   const api = useApi();
-  const { id: wsId } = useWorkspace();
+  const { id: wsId, slug } = useWorkspace();
+  const navigation = useNavigation();
+  const publicUrl = usePublicServerUrl();
+  const { copy } = useCopy(null);
   const client = useQueryClient();
   const {
     view, hiddenColumns, collapsedColumns, filters: scopedFilters,
-    setView, setFilters, toggleColumn, toggleCollapsedColumn,
+    groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties,
+    setView, setFilters, setGroupBy, setSwimlaneBy, setSort, setIncludeSubtasks, toggleCardProperty,
+    toggleColumn, toggleCollapsedColumn,
   } = useIssueView(wsId);
   const savedViews = useIssueViewMenu(projectId, toolbarTrigger);
+  const preset = projectId === undefined ? parsePreset(navigation.search) : null;
   const filters = projectId === undefined ? scopedFilters.workspace :
     (Object.hasOwn(scopedFilters.projects, projectId) ? scopedFilters.projects[projectId] : undefined) ?? {};
   const { statusKey: selected = [], ...columnFilters } = filters;
   const search = useSearchTerm(filters.q ?? "");
-  const effectiveProject = projectId ?? filters.projectId;
+  const effectiveProject = projectId ?? (preset === "unassigned_project" ? "none" : filters.projectId);
   const selectedProjectId = effectiveProject && effectiveProject !== "none" ? effectiveProject : null;
-  const apiFilters: BoardColumnFilters = { ...columnFilters, projectId: effectiveProject, q: search };
+  const apiFilters: BoardColumnFilters = {
+    ...columnFilters,
+    projectId: effectiveProject,
+    q: search,
+    ...(preset === "running" ? { agentStatus: "running" as const } : {}),
+    ...(preset === "subscribed" ? { subscribed: true } : {}),
+    ...(includeSubtasks === false ? { includeSubtasks: false } : {}),
+    ...(sortBy !== "position" ? { sort: sortBy, order: sortDir } : {}),
+  };
   const list = view === "list";
   const swimlane = view === "swimlane";
+  const table = view === "table";
   const gantt = view === "gantt";
   const statusesQuery = useQuery(statusesQueryOptions(api, wsId));
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
@@ -225,14 +436,18 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const squads = useWorkspaceSquads().data?.squads;
   const move = useMoveIssueMutation(api, wsId);
   const updateIssue = useUpdateIssueMutation(api, wsId);
+  const deleteIssue = useDeleteIssueMutation(api, wsId);
   const { dismissed } = useOnboardingGuide();
   const SetupGuide = useWorkspaceSetupGuideRenderer();
-  const showSetupGuide = projectId === undefined && !dismissed[wsId] && SetupGuide !== null;
+  const showSetupGuide = projectId === undefined && !preset && !dismissed[wsId] && SetupGuide !== null;
+  const [displayOpen, setDisplayOpen] = useState(false);
   const [creating, setCreating] = useState<CreateDialogPreset | null>(null);
+  const [deletingTarget, setDeletingTarget] = useState<Issue | null>(null);
   const [peekIssueId, setPeekIssueId] = useState<string | null>(null);
   const [assignError, setAssignError] = useState<string>();
   const [pendingMove, setPendingMove] = useState<PendingMove>();
   const [refusal, setRefusal] = useState<string>();
+  const [toastNotice, setToastNotice] = useState<string>();
   const reviewMove = useDeliveryMoveConfirmation(setRefusal);
   const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
   const root = useRef<HTMLElement>(null);
@@ -313,8 +528,12 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const visibleOther = otherKeys.filter(visible);
 
   const columnKey = (statusKey: string) => boardColumnQueryOptions(api, wsId, statusKey, apiFilters).queryKey;
-  const cardsIn = (statusKey: string) =>
-    client.getQueryData<InfiniteData<IssuePage>>(columnKey(statusKey))?.pages.flatMap(page => page.issues);
+  const cardsIn = (statusKey: string) => {
+    const data = client.getQueryData<InfiniteData<IssuePage> | IssuePage>(columnKey(statusKey));
+    if (!data) return undefined;
+    if ("pages" in data) return data.pages.flatMap(page => page.issues);
+    return data.issues;
+  };
 
   const cache = client.getQueryCache();
   const findIssueById = (id: string): Issue | undefined => {
@@ -338,30 +557,40 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     }),
     [peekIssueId],
   );
-  const visibleListIdsRaw = useSyncExternalStore(
+  const visibleIssueIdsRaw = useSyncExternalStore(
     onChange => cache.subscribe(event => {
       if (event.type === "updated" || event.type === "removed") onChange();
     }),
     () => {
-      if (!list) return "";
+      if (gantt) return "";
+      const seen = new Set<string>();
       const ids: string[] = [];
       for (const key of [...visibleWorkflow, ...visibleOther]) {
-        for (const item of cardsIn(key) ?? []) ids.push(item.id);
+        for (const item of cardsIn(key) ?? []) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            ids.push(item.id);
+          }
+        }
       }
       return ids.join("\t");
     },
     () => "",
   );
-  const visibleListIds = useMemo(
-    () => (visibleListIdsRaw ? visibleListIdsRaw.split("\t") : []),
-    [visibleListIdsRaw],
+  const visibleIssueIds = useMemo(
+    () => (visibleIssueIdsRaw ? visibleIssueIdsRaw.split("\t") : []),
+    [visibleIssueIdsRaw],
   );
   const filterResetKey = JSON.stringify({
     projectId: effectiveProject ?? "",
+    preset: preset ?? "",
     selected,
     columnFilters,
     search: search ?? "",
     hiddenColumns,
+    includeSubtasks,
+    sortBy,
+    sortDir,
   });
   useSyncExternalStore(
     onChange => cache.subscribe(event => {
@@ -439,7 +668,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     ) : null;
     const buttonFor = (id: string | undefined) => cardFor(id)?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
     if (request.settled) {
-      // The mutation and the column queries can render separately during rollback.
       const expected = [request.source, request.destination].find(key => visible(key) &&
         cardsIn(key)?.some(card => card.id === request.issueId));
       const card = cardFor(request.issueId);
@@ -456,7 +684,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       request.focused = node;
       node.focus();
     }
-    // Keep following the same issue through a possible rollback while focus stays here.
     if (request.settled) menuFocus.current = null;
   }
 
@@ -473,7 +700,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   async function send(issue: Issue, target: MoveTarget, confirmed: {
     memberId?: string; delivery?: ReviewDeliveryInput; backlog?: { deferStart?: true };
   } = {}) {
-    // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
     const current = cardsIn(issue.statusKey)?.find(card => card.id === issue.id);
     const unchanged = () => {
       if (!target.menuTrigger) announce(t("issueDropUnchanged", { name: issue.identifier }));
@@ -541,20 +767,79 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   }, [pendingMemberDeparted, pendingMove, send]);
 
   const onMove = (issue: Issue, target: MoveTarget) => { void send(issue, target); };
+  const onQuickPriority = (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => {
+    void updateIssue.mutateAsync({ id: issue.id, input: { priority } }).catch(cause => setRefusal(errorMessage(cause)));
+  };
+  const onQuickUnassign = (issue: Issue) => {
+    void updateIssue.mutateAsync({ id: issue.id, input: { assignee: null } }).catch(cause => setRefusal(errorMessage(cause)));
+  };
+  const onCopyLink = (issue: Issue) => {
+    const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
+    const url = `${base}${paths.issue(slug, issue.identifier)}`;
+    void copy(url).then(ok => {
+      if (ok) setToastNotice(t("issueCardLinkCopied", { identifier: issue.identifier }));
+    });
+  };
+  const onQuickDelete = (issue: Issue) => setDeletingTarget(issue);
+
   const destinations = (issue: Issue) => {
     const issueSteps = stepsFor(issue);
     const candidates = [...new Set([...workflowKeys, ...(issueSteps?.map(step => step.statusKey) ?? [])])];
     return candidates.filter(statusKey => statusKey !== issue.statusKey && acceptsIssue(issue, { statusKey }, issueSteps));
   };
+
   const showColumns = (dragged: Issue | null) => {
+    if (groupBy !== "status" && !dragged) {
+      return (
+        <CustomGroupedView
+          groupBy={groupBy}
+          list={list}
+          statusKeys={[...visibleWorkflow, ...visibleOther]}
+          filters={apiFilters}
+          cardsIn={cardsIn}
+          members={members}
+          membersTruncated={membersTruncated}
+          agents={agents}
+          projects={projects}
+          cardProperties={cardProperties}
+          statusName={statusName}
+          destinations={destinations}
+          onMove={onMove}
+          onQuickPriority={onQuickPriority}
+          onQuickUnassign={onQuickUnassign}
+          onCopyLink={onCopyLink}
+          onQuickDelete={onQuickDelete}
+        />
+      );
+    }
     const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
     const column = (statusKey: string, other = false) => (
-      <BoardColumn key={statusKey} statusKey={statusKey} filters={apiFilters} other={other}
-        list={list} blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
+      <BoardColumn
+        key={statusKey}
+        statusKey={statusKey}
+        filters={apiFilters}
+        other={other}
+        list={list}
+        blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
         collapsed={!list && collapsedColumns.includes(statusKey)}
         onToggleCollapse={!list ? () => toggleCollapsedColumn(statusKey) : undefined}
+        onQuickCreate={!list ? key => setCreating({ initialStatusKey: key }) : undefined}
+        onHideColumn={!list ? key => toggleColumn(key) : undefined}
         color={statusColor(statusKey)}
-        members={members} membersTruncated={membersTruncated} agents={agents} statusName={statusName} destinations={destinations} onMove={onMove} restoreMenuFocus={restoreMenuFocus} />
+        members={members}
+        membersTruncated={membersTruncated}
+        agents={agents}
+        projects={projects}
+        cardProperties={cardProperties}
+        statusName={statusName}
+        destinations={destinations}
+        onMove={onMove}
+        onQuickPriority={onQuickPriority}
+        onQuickUnassign={onQuickUnassign}
+        onCopyLink={onCopyLink}
+        onQuickDelete={onQuickDelete}
+        restoreMenuFocus={restoreMenuFocus}
+      />
     );
     return <>
       <div className={list ? "grid gap-2.5" : "flex items-stretch gap-3"}>
@@ -570,7 +855,15 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </OtherColumns>}
     </>;
   };
+
   const Heading = projectId ? "h2" : "h1";
+  const headingText = preset === "running"
+    ? t("issuePresetRunning")
+    : preset === "subscribed"
+      ? t("issuePresetSubscribed")
+      : preset === "unassigned_project"
+        ? t("issuePresetUnassignedProject")
+        : t("issues");
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
   return <section ref={root} className="grid min-w-0 gap-4">
@@ -594,11 +887,57 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     )}
     <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Heading className={`min-w-0 font-semibold tracking-tight text-ink ${projectId ? "text-heading" : "text-title"}`}>
-          {t("issues")}
-        </Heading>
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <Heading className={`min-w-0 font-semibold tracking-tight text-ink ${projectId ? "text-heading" : "text-title"}`}>
+            {headingText}
+          </Heading>
+          {preset && (
+            <NavigationLink
+              href={paths.issues(slug)}
+              className="rounded-full border border-divider bg-surface-subtle px-2.5 py-0.5 text-caption text-muted! no-underline! hover:border-border-strong hover:text-ink!"
+            >
+              {t("issuePresetExit")}
+            </NavigationLink>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           {savedViews.menu}
+          <div className="relative">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={displayOpen}
+              aria-haspopup="dialog"
+              className={toolbarTrigger}
+              onClick={() => setDisplayOpen(open => !open)}
+            >
+              {t("issueDisplayButton")}
+            </Button>
+            {displayOpen && (
+              <Suspense fallback={null}>
+                <IssueDisplayPopover
+                  view={view}
+                  groupBy={groupBy}
+                  swimlaneBy={swimlaneBy}
+                  sortBy={sortBy}
+                  sortDir={sortDir}
+                  includeSubtasks={includeSubtasks}
+                  statusKeys={keys}
+                  hiddenColumns={hiddenColumns}
+                  cardProperties={cardProperties}
+                  statusName={statusName}
+                  onSetView={setView}
+                  onSetGroupBy={setGroupBy}
+                  onSetSwimlaneBy={setSwimlaneBy}
+                  onSetSort={setSort}
+                  onSetIncludeSubtasks={setIncludeSubtasks}
+                  onToggleColumn={toggleColumn}
+                  onToggleCardProperty={toggleCardProperty}
+                  onClose={() => setDisplayOpen(false)}
+                />
+              </Suspense>
+            )}
+          </div>
           {keys.length > 0 && <div data-column-menu>
             <Menu label={t("issueColumns")} triggerClassName={toolbarTrigger} panelClassName="end-0 w-48"
               items={keys.map(key => ({
@@ -609,6 +948,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
             { value: "board", label: t("issueBoardView") },
             { value: "swimlane", label: t("issueSwimlaneView") },
             { value: "list", label: t("issueListView") },
+            { value: "table", label: t("issueTableView") },
             { value: "gantt", label: t("issueGanttView") },
           ]} />
           <Button onClick={() => setCreating({})}>{t("issueNew")}</Button>
@@ -621,6 +961,14 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     </header>
     <LoadFeedback queries={referenceQueries} />
     {savedViews.feedback}
+    {toastNotice && (
+      <Callout tone="info" role="status">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p>{toastNotice}</p>
+          <Button variant="ghost" size="sm" onClick={() => setToastNotice(undefined)}>{t("close")}</Button>
+        </div>
+      </Callout>
+    )}
     <div aria-live="polite">
       <span className="sr-only" key={announcement.sequence}>{announcement.text}</span>
       {refusal && <Callout tone="warning"><div className="flex flex-wrap items-center justify-between gap-2">
@@ -634,10 +982,23 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       <IssuePeekContext.Provider value={peekContextValue}>
         <IssueKeyboardFocusContext.Provider value={focusedIssueId}>
           <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
-            {list ? (
+            {gantt ? (
+              <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+                <GanttView
+                  statusKeys={[...visibleWorkflow, ...visibleOther]}
+                  filters={apiFilters}
+                  statuses={statuses}
+                  statusName={statusName}
+                  members={members}
+                  membersTruncated={membersTruncated}
+                  agents={agents}
+                />
+              </Suspense>
+            ) : (
               <IssueList
                 filterResetKey={filterResetKey}
-                visibleIssueIds={visibleListIds}
+                visibleIssueIds={visibleIssueIds}
+                showSelectAllBar={list}
                 findIssueById={findIssueById}
                 resolveWorkflow={resolveFor}
                 statuses={statuses}
@@ -646,46 +1007,62 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                 agents={agents}
                 projects={projects}
               >
-                {showColumns(null)}
+                {list ? (
+                  showColumns(null)
+                ) : table ? (
+                  <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+                    <IssueTableView
+                      statusKeys={[...visibleWorkflow, ...visibleOther]}
+                      filters={apiFilters}
+                      statuses={statuses}
+                      statusName={statusName}
+                      members={members}
+                      membersTruncated={membersTruncated}
+                      agents={agents}
+                      projects={projects}
+                    />
+                  </Suspense>
+                ) : (
+                  <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
+                    {dragged => {
+                      const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
+                      return (
+                        <BoardScrollContainer layoutKey={`${view}|${groupBy}|${swimlaneBy}|${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
+                          {swimlane ? (
+                            <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+                              <BoardSwimlanes
+                                workflowKeys={visibleWorkflow}
+                                otherKeys={visibleOther}
+                                filters={apiFilters}
+                                swimlaneBy={swimlaneBy}
+                                onSwimlaneByChange={setSwimlaneBy}
+                                blockedStatus={(statusKey, other) => !!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
+                                members={members}
+                                membersTruncated={membersTruncated}
+                                agents={agents}
+                                projects={projects}
+                                cardProperties={cardProperties}
+                                statusName={statusName}
+                                statusColor={statusColor}
+                                destinations={destinations}
+                                onMove={onMove}
+                                onQuickCreate={preset => setCreating(preset)}
+                                onQuickPriority={onQuickPriority}
+                                onQuickUnassign={onQuickUnassign}
+                                onCopyLink={onCopyLink}
+                                onQuickDelete={onQuickDelete}
+                                restoreMenuFocus={restoreMenuFocus}
+                              />
+                            </Suspense>
+                          ) : (
+                            showColumns(dragged)
+                          )}
+                        </BoardScrollContainer>
+                      );
+                    }}
+                  </Board>
+                )}
               </IssueList>
-            ) : gantt ? (
-              <GanttView
-                statusKeys={[...visibleWorkflow, ...visibleOther]}
-                filters={apiFilters}
-                statuses={statuses}
-                statusName={statusName}
-                members={members}
-                membersTruncated={membersTruncated}
-                agents={agents}
-              />
-            ) : (
-              <Board statusName={statusName} onMove={onMove} dropPosition={dropPosition}>
-                {dragged => {
-                  const draggedSteps: readonly WorkflowStep[] | null = dragged ? stepsFor(dragged) : null;
-                  return (
-                    <BoardScrollContainer layoutKey={`${view}|${visibleWorkflow.join(",")}|${visibleOther.join(",")}|${collapsedColumns.join(",")}`}>
-                      {swimlane ? (
-                        <BoardSwimlanes
-                          workflowKeys={visibleWorkflow}
-                          otherKeys={visibleOther}
-                          filters={apiFilters}
-                          blockedStatus={(statusKey, other) => !!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
-                          members={members}
-                          membersTruncated={membersTruncated}
-                          agents={agents}
-                          statusName={statusName}
-                          statusColor={statusColor}
-                          destinations={destinations}
-                          onMove={onMove}
-                          restoreMenuFocus={restoreMenuFocus}
-                        />
-                      ) : (
-                        showColumns(dragged)
-                      )}
-                    </BoardScrollContainer>
-                  );
-                }}
-              </Board>
             )}
           </IssueFamilyProvider>
         </IssueKeyboardFocusContext.Provider>
@@ -729,14 +1106,33 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     {creating && (
       <Suspense fallback={<OverlayLoading />}>
         <CreateIssueDialog
-          initialProjectId={projectId}
+          initialProjectId={creating.initialProjectId ?? projectId}
           fixedProject={projectId ? getProject(projectId) : undefined}
+          initialStatusKey={creating.initialStatusKey}
+          initialPriority={creating.initialPriority}
+          initialParent={creating.initialParent}
           initialAssignee={creating.initialAssignee}
           initialTitle={creating.initialTitle}
           initialDescription={creating.initialDescription}
           workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated}
           statusName={statusName} onClose={() => setCreating(null)} />
       </Suspense>
+    )}
+    {deletingTarget && (
+      <ConfirmDialog
+        title={t("issueConfirmDelete")}
+        cancelLabel={t("cancel")}
+        pending={deleteIssue.isPending}
+        error={deleteIssue.isError ? errorMessage(deleteIssue.error) : undefined}
+        onClose={() => { deleteIssue.reset(); setDeletingTarget(null); }}
+        onConfirm={() => {
+          deleteIssue.mutate(deletingTarget.id, {
+            onSuccess: () => setDeletingTarget(null),
+          });
+        }}
+      >
+        <p>{t("issueDeleteWarning")}</p>
+      </ConfirmDialog>
     )}
     {pendingMove && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}

@@ -146,23 +146,193 @@ WITH entries AS (
                     )
             )
         )
-        AND (sqlc.narg(project_id)::uuid IS NULL OR i.project_id = sqlc.narg(project_id))
-        AND (NOT @without_project::boolean OR i.project_id IS NULL)
+        AND (
+            (COALESCE(cardinality(@project_ids::uuid[]), 0) = 0 AND NOT @without_project::boolean)
+            OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
+            OR (@without_project::boolean AND i.project_id IS NULL)
+        )
         AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
-        AND (sqlc.narg(assignee_id)::uuid IS NULL OR (i.assignee_type = @assignee_type::text AND i.assignee_id = sqlc.narg(assignee_id)))
-        AND (NOT @without_assignee::boolean OR (i.assignee_type IS NULL AND i.assignee_id IS NULL))
-        AND (@priority::text = '' OR i.priority = @priority::text)
+        AND (
+            (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
+            OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
+                AND (i.assignee_type || ':' || i.assignee_id::text) = ANY(@assignee_refs::text[]))
+            OR (@without_assignee::boolean AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+        )
+        AND (
+            @assignee_type_filter::text = ''
+            OR (@assignee_type_filter::text = 'unassigned' AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+            OR (@assignee_type_filter::text <> 'unassigned' AND i.assignee_type = @assignee_type_filter::text)
+        )
+        AND (COALESCE(cardinality(@priorities::text[]), 0) = 0 OR i.priority = ANY(@priorities::text[]))
         AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
         AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+        AND (NOT @exclude_subtasks::boolean OR i.parent_id IS NULL)
         AND (CASE WHEN @exact_number::int > 0 THEN i.number = @exact_number
                   ELSE @pattern::text = '' OR i.title ILIKE @pattern::text END)
-        AND (sqlc.narg(creator_id)::uuid IS NULL OR (i.creator_type = @creator_type::text AND i.creator_id = sqlc.narg(creator_id)))
-        AND (sqlc.narg(label_id)::uuid IS NULL OR EXISTS (
+        AND (COALESCE(cardinality(@creator_refs::text[]), 0) = 0 OR (i.creator_type || ':' || i.creator_id::text) = ANY(@creator_refs::text[]))
+        AND (COALESCE(cardinality(@label_ids::uuid[]), 0) = 0 OR EXISTS (
             SELECT 1 FROM issue_labels il
-            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = sqlc.narg(label_id)
+            WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = ANY(@label_ids::uuid[])
         ))
         AND (sqlc.narg(created_after)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_after)::timestamptz)
         AND (sqlc.narg(updated_after)::timestamptz IS NULL OR i.updated_at >= sqlc.narg(updated_after)::timestamptz)
+        AND (
+            @agent_status::text = ''
+            OR (@agent_status::text = 'running' AND EXISTS (
+                SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running')
+            ))
+            OR (@agent_status::text = 'waiting' AND (
+                EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                OR EXISTS (
+                    SELECT 1 FROM issue_dependencies d
+                    JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+                    JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+                    WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+                )
+                OR i.dependency_start_held
+            ))
+            OR (@agent_status::text = 'failed' AND COALESCE((
+                SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+            ), '') = 'failed')
+            OR (@agent_status::text = 'idle'
+                AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+                AND COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') <> 'failed'
+                AND NOT EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_dependencies d
+                    JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+                    JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+                    WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+                )
+                AND NOT i.dependency_start_held
+            )
+        )
+        AND (
+            @read_state::text = ''
+            OR (@read_state::text = 'unread' AND sqlc.narg(current_user_id)::uuid IS NOT NULL
+                AND NOT (i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_reads ir
+                    WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid
+                        AND ir.last_read_at >= i.updated_at
+                ))
+            OR (@read_state::text = 'read' AND sqlc.narg(current_user_id)::uuid IS NOT NULL
+                AND ((i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                    OR EXISTS (
+                        SELECT 1 FROM issue_reads ir
+                        WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid
+                            AND ir.last_read_at >= i.updated_at
+                    )))
+        )
+        AND (
+            @subscribed_filter::text = ''
+            OR (@subscribed_filter::text = 'true' AND sqlc.narg(current_user_id)::uuid IS NOT NULL AND EXISTS (
+                SELECT 1 FROM issue_subscribers isub
+                WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
+            ))
+            OR (@subscribed_filter::text = 'false' AND sqlc.narg(current_user_id)::uuid IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM issue_subscribers isub
+                WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
+            ))
+        )
+        AND (
+            @relation::text = ''
+            OR (@relation::text = 'blocking' AND EXISTS (
+                SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id
+            ))
+            OR (@relation::text = 'blocked' AND EXISTS (
+                SELECT 1 FROM issue_dependencies d
+                JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+                JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+                WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+            ))
+            OR (@relation::text = 'has_subtasks' AND EXISTS (
+                SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+            ))
+            OR (@relation::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
+        )
+        AND (COALESCE(cardinality(@project_statuses::text[]), 0) = 0 OR EXISTS (
+            SELECT 1 FROM projects ps
+            WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY(@project_statuses::text[])
+        ))
+        AND (
+            @due_filter::text = ''
+            OR (@due_filter::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < @today_date::date)
+            OR (@due_filter::text = 'today' AND i.due_date = @today_date::date)
+            OR (@due_filter::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= @today_date::date AND i.due_date <= @week_end_date::date)
+            OR (@due_filter::text = 'none' AND i.due_date IS NULL)
+        )
+        AND (
+            @filter_rules_op::text = ''
+            OR COALESCE((
+                SELECT CASE WHEN @filter_rules_op::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
+                FROM (
+                    SELECT ((cond->>'op' = 'is_not') <> COALESCE(
+                        CASE cond->>'field'
+                            WHEN 'status_key' THEN i.status_key = (cond->>'value')
+                            WHEN 'priority' THEN i.priority = (cond->>'value')
+                            WHEN 'type_key' THEN i.issue_type_key = (cond->>'value')
+                            WHEN 'project_id' THEN CASE WHEN (cond->>'value') = 'none' THEN i.project_id IS NULL ELSE i.project_id::text = (cond->>'value') END
+                            WHEN 'project_status' THEN EXISTS (
+                                SELECT 1 FROM projects ps WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = (cond->>'value')
+                            )
+                            WHEN 'assignee' THEN CASE WHEN (cond->>'value') = 'none' THEN (i.assignee_type IS NULL AND i.assignee_id IS NULL)
+                                ELSE (i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL AND (i.assignee_type || ':' || i.assignee_id::text) = (cond->>'value')) END
+                            WHEN 'assignee_type' THEN CASE WHEN (cond->>'value') = 'unassigned' THEN (i.assignee_type IS NULL AND i.assignee_id IS NULL)
+                                ELSE i.assignee_type = (cond->>'value') END
+                            WHEN 'creator' THEN (i.creator_type || ':' || i.creator_id::text) = (cond->>'value')
+                            WHEN 'label_id' THEN EXISTS (
+                                SELECT 1 FROM issue_labels il WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id::text = (cond->>'value')
+                            )
+                            WHEN 'agent_status' THEN CASE (cond->>'value')
+                                WHEN 'running' THEN EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+                                WHEN 'waiting' THEN (
+                                    EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                                    OR EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                                    OR i.dependency_start_held
+                                )
+                                WHEN 'failed' THEN COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') = 'failed'
+                                WHEN 'idle' THEN (
+                                    NOT EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+                                    AND COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') <> 'failed'
+                                    AND NOT EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                                    AND NOT EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                                    AND NOT i.dependency_start_held
+                                )
+                                ELSE FALSE
+                            END
+                            WHEN 'read_state' THEN CASE (cond->>'value')
+                                WHEN 'unread' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                                    AND NOT (i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                                    AND NOT EXISTS (SELECT 1 FROM issue_reads ir WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid AND ir.last_read_at >= i.updated_at)
+                                WHEN 'read' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                                    AND ((i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                                        OR EXISTS (SELECT 1 FROM issue_reads ir WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid AND ir.last_read_at >= i.updated_at))
+                                ELSE FALSE
+                            END
+                            WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                                AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                            WHEN 'relation' THEN CASE (cond->>'value')
+                                WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
+                                WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                                WHEN 'has_subtasks' THEN EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id)
+                                WHEN 'duplicate' THEN i.duplicate_of_id IS NOT NULL
+                                ELSE FALSE
+                            END
+                            WHEN 'due' THEN CASE (cond->>'value')
+                                WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < @today_date::date
+                                WHEN 'today' THEN i.due_date = @today_date::date
+                                WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= @today_date::date AND i.due_date <= @week_end_date::date
+                                WHEN 'none' THEN i.due_date IS NULL
+                                ELSE FALSE
+                            END
+                            WHEN 'q' THEN i.title ILIKE ('%' || replace(replace(replace((cond->>'value'), '\', '\\'), '%', '\%'), '_', '\_') || '%')
+                            ELSE FALSE
+                        END, FALSE)) AS res
+                    FROM jsonb_array_elements(@filter_rules::jsonb) AS cond
+                ) evaluated
+            ), TRUE)
+        )
 ), page AS (
     SELECT * FROM entries
     WHERE NOT @has_cursor::boolean
@@ -176,6 +346,214 @@ SELECT sqlc.embed(i), page.sort_primary, page.sort_value, page.sort_position,
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
 FROM page JOIN issues i ON i.workspace_id = page.workspace_id AND i.id = page.id
 ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id;
+
+-- name: CountIssues :one
+SELECT count(*) FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND (
+        NOT @filter_viewer::boolean
+        OR i.project_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (COALESCE(cardinality(@project_ids::uuid[]), 0) = 0 AND NOT @without_project::boolean)
+        OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
+        OR (@without_project::boolean AND i.project_id IS NULL)
+    )
+    AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+    AND (
+        (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
+        OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
+            AND (i.assignee_type || ':' || i.assignee_id::text) = ANY(@assignee_refs::text[]))
+        OR (@without_assignee::boolean AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+    )
+    AND (
+        @assignee_type_filter::text = ''
+        OR (@assignee_type_filter::text = 'unassigned' AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+        OR (@assignee_type_filter::text <> 'unassigned' AND i.assignee_type = @assignee_type_filter::text)
+    )
+    AND (COALESCE(cardinality(@priorities::text[]), 0) = 0 OR i.priority = ANY(@priorities::text[]))
+    AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
+    AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+    AND (NOT @exclude_subtasks::boolean OR i.parent_id IS NULL)
+    AND (CASE WHEN @exact_number::int > 0 THEN i.number = @exact_number
+              ELSE @pattern::text = '' OR i.title ILIKE @pattern::text END)
+    AND (COALESCE(cardinality(@creator_refs::text[]), 0) = 0 OR (i.creator_type || ':' || i.creator_id::text) = ANY(@creator_refs::text[]))
+    AND (COALESCE(cardinality(@label_ids::uuid[]), 0) = 0 OR EXISTS (
+        SELECT 1 FROM issue_labels il
+        WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id = ANY(@label_ids::uuid[])
+    ))
+    AND (sqlc.narg(created_after)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_after)::timestamptz)
+    AND (sqlc.narg(updated_after)::timestamptz IS NULL OR i.updated_at >= sqlc.narg(updated_after)::timestamptz)
+    AND (
+        @agent_status::text = ''
+        OR (@agent_status::text = 'running' AND EXISTS (
+            SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running')
+        ))
+        OR (@agent_status::text = 'waiting' AND (
+            EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+            OR EXISTS (
+                SELECT 1 FROM issue_dependencies d
+                JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+                JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+                WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+            )
+            OR i.dependency_start_held
+        ))
+        OR (@agent_status::text = 'failed' AND COALESCE((
+            SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+        ), '') = 'failed')
+        OR (@agent_status::text = 'idle'
+            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+            AND COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') <> 'failed'
+            AND NOT EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+            AND NOT EXISTS (
+                SELECT 1 FROM issue_dependencies d
+                JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+                JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+                WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+            )
+            AND NOT i.dependency_start_held
+        )
+    )
+    AND (
+        @read_state::text = ''
+        OR (@read_state::text = 'unread' AND sqlc.narg(current_user_id)::uuid IS NOT NULL
+            AND NOT (i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+            AND NOT EXISTS (
+                SELECT 1 FROM issue_reads ir
+                WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid
+                    AND ir.last_read_at >= i.updated_at
+            ))
+        OR (@read_state::text = 'read' AND sqlc.narg(current_user_id)::uuid IS NOT NULL
+            AND ((i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                OR EXISTS (
+                    SELECT 1 FROM issue_reads ir
+                    WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid
+                        AND ir.last_read_at >= i.updated_at
+                )))
+    )
+    AND (
+        @subscribed_filter::text = ''
+        OR (@subscribed_filter::text = 'true' AND sqlc.narg(current_user_id)::uuid IS NOT NULL AND EXISTS (
+            SELECT 1 FROM issue_subscribers isub
+            WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
+        ))
+        OR (@subscribed_filter::text = 'false' AND sqlc.narg(current_user_id)::uuid IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM issue_subscribers isub
+            WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
+        ))
+    )
+    AND (
+        @relation::text = ''
+        OR (@relation::text = 'blocking' AND EXISTS (
+            SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id
+        ))
+        OR (@relation::text = 'blocked' AND EXISTS (
+            SELECT 1 FROM issue_dependencies d
+            JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+            JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+            WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
+        ))
+        OR (@relation::text = 'has_subtasks' AND EXISTS (
+            SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
+        ))
+        OR (@relation::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
+    )
+    AND (COALESCE(cardinality(@project_statuses::text[]), 0) = 0 OR EXISTS (
+        SELECT 1 FROM projects ps
+        WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY(@project_statuses::text[])
+    ))
+    AND (
+        @due_filter::text = ''
+        OR (@due_filter::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < @today_date::date)
+        OR (@due_filter::text = 'today' AND i.due_date = @today_date::date)
+        OR (@due_filter::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= @today_date::date AND i.due_date <= @week_end_date::date)
+        OR (@due_filter::text = 'none' AND i.due_date IS NULL)
+    )
+    AND (
+        @filter_rules_op::text = ''
+        OR COALESCE((
+            SELECT CASE WHEN @filter_rules_op::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
+            FROM (
+                SELECT ((cond->>'op' = 'is_not') <> COALESCE(
+                    CASE cond->>'field'
+                        WHEN 'status_key' THEN i.status_key = (cond->>'value')
+                        WHEN 'priority' THEN i.priority = (cond->>'value')
+                        WHEN 'type_key' THEN i.issue_type_key = (cond->>'value')
+                        WHEN 'project_id' THEN CASE WHEN (cond->>'value') = 'none' THEN i.project_id IS NULL ELSE i.project_id::text = (cond->>'value') END
+                        WHEN 'project_status' THEN EXISTS (
+                            SELECT 1 FROM projects ps WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = (cond->>'value')
+                        )
+                        WHEN 'assignee' THEN CASE WHEN (cond->>'value') = 'none' THEN (i.assignee_type IS NULL AND i.assignee_id IS NULL)
+                            ELSE (i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL AND (i.assignee_type || ':' || i.assignee_id::text) = (cond->>'value')) END
+                        WHEN 'assignee_type' THEN CASE WHEN (cond->>'value') = 'unassigned' THEN (i.assignee_type IS NULL AND i.assignee_id IS NULL)
+                            ELSE i.assignee_type = (cond->>'value') END
+                        WHEN 'creator' THEN (i.creator_type || ':' || i.creator_id::text) = (cond->>'value')
+                        WHEN 'label_id' THEN EXISTS (
+                            SELECT 1 FROM issue_labels il WHERE il.workspace_id = i.workspace_id AND il.issue_id = i.id AND il.label_id::text = (cond->>'value')
+                        )
+                        WHEN 'agent_status' THEN CASE (cond->>'value')
+                            WHEN 'running' THEN EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+                            WHEN 'waiting' THEN (
+                                EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                                OR EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                                OR i.dependency_start_held
+                            )
+                            WHEN 'failed' THEN COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') = 'failed'
+                            WHEN 'idle' THEN (
+                                NOT EXISTS (SELECT 1 FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id AND r.status IN ('queued', 'claimed', 'running'))
+                                AND COALESCE((SELECT r.status FROM runs r WHERE r.workspace_id = i.workspace_id AND r.issue_id = i.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '') <> 'failed'
+                                AND NOT EXISTS (SELECT 1 FROM wakeups w WHERE w.workspace_id = i.workspace_id AND w.issue_id = i.id AND w.status = 'pending')
+                                AND NOT EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                                AND NOT i.dependency_start_held
+                            )
+                            ELSE FALSE
+                        END
+                        WHEN 'read_state' THEN CASE (cond->>'value')
+                            WHEN 'unread' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                                AND NOT (i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                                AND NOT EXISTS (SELECT 1 FROM issue_reads ir WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid AND ir.last_read_at >= i.updated_at)
+                            WHEN 'read' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                                AND ((i.creator_type = 'member' AND i.creator_id = sqlc.narg(current_user_id)::uuid AND i.updated_at = i.created_at)
+                                    OR EXISTS (SELECT 1 FROM issue_reads ir WHERE ir.workspace_id = i.workspace_id AND ir.issue_id = i.id AND ir.user_id = sqlc.narg(current_user_id)::uuid AND ir.last_read_at >= i.updated_at))
+                            ELSE FALSE
+                        END
+                        WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
+                            AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                        WHEN 'relation' THEN CASE (cond->>'value')
+                            WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
+                            WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
+                            WHEN 'has_subtasks' THEN EXISTS (SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id)
+                            WHEN 'duplicate' THEN i.duplicate_of_id IS NOT NULL
+                            ELSE FALSE
+                        END
+                        WHEN 'due' THEN CASE (cond->>'value')
+                            WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < @today_date::date
+                            WHEN 'today' THEN i.due_date = @today_date::date
+                            WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= @today_date::date AND i.due_date <= @week_end_date::date
+                            WHEN 'none' THEN i.due_date IS NULL
+                            ELSE FALSE
+                        END
+                        WHEN 'q' THEN i.title ILIKE ('%' || replace(replace(replace((cond->>'value'), '\', '\\'), '%', '\%'), '_', '\_') || '%')
+                        ELSE FALSE
+                    END, FALSE)) AS res
+                FROM jsonb_array_elements(@filter_rules::jsonb) AS cond
+            ) evaluated
+        ), TRUE)
+    );
 
 -- name: IssueColumnPositions :many
 SELECT id, position FROM issues

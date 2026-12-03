@@ -54,6 +54,10 @@ type Issue struct {
 	SubscriberIDs         []uuid.UUID
 	AgentSubscriberIDs    []uuid.UUID
 	SubscribedByAgent     bool
+	ActiveRunStatus       string
+	ActiveAgentName       string
+	PRCount               int64
+	PRState               string
 }
 
 type IssueInput struct {
