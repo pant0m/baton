@@ -39,7 +39,7 @@ const agentView = {
   id: "agent", workspaceId: "ws", runtimeId: null, name: "Review", avatar: "", description: "", instructions: "Review",
   model: "", thinkingLevel: "xhigh", envVarKeys: ["TOKEN"], customArgs: [], fallbackRoutes: [], maxConcurrency: 1,
   maxRunTokens: null, maxRunCostUsd: null, doomLoopProtection: true, isChiefOfStaff: false, visibility: "workspace",
-  archivedAt: null, createdBy: "owner", createdAt: now, updatedAt: now,
+  conversationStarters: [], archivedAt: null, createdBy: "owner", createdAt: now, updatedAt: now,
 };
 const draft = { name: "Review", description: "", instructions: "Review", suggested_skill_ids: ["skill"] };
 const draftView = { name: "Review", description: "", instructions: "Review", suggestedSkillIds: ["skill"] };

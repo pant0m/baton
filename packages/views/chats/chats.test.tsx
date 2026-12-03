@@ -1544,9 +1544,9 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   // Chief of Staff empty state displays 3 rich clickable starter cards.
   const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
   expect(within(starters).getAllByRole("button")).toHaveLength(3);
-  fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterImportTitle"), "u") }));
+  fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterBoardTitle"), "u") }));
   const composer = screen.getByLabelText(t("chatComposerLabel"));
-  expect(composer).toHaveProperty("value", t("chatChiefStarterImportPrompt"));
+  expect(composer).toHaveProperty("value", t("chatChiefStarterBoardPrompt"));
 
   // An input method or a paste adds text with no key event, so React first learns the new caret during the
   // Enter that picks the mention. The caret still lands after the inserted name.
@@ -1618,7 +1618,7 @@ test("a chief greets an empty chat and hides the opening after the first message
   const group = screen.getByRole("group", { name: "总管推荐开场" });
   const buttons = within(group).getAllByRole("button");
   expect(buttons).toHaveLength(3);
-  ["导入项目并组好小队", "把一个需求拆开派下去", "先交给我一件小事"].forEach((title, index) => {
+  ["搭好任务看板", "先交给我一件事", "让日报自己写好"].forEach((title, index) => {
     expect(within(buttons[index]!).getByText(title)).toBeTruthy();
   });
   expect(empty.writes).toEqual([]);

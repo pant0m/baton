@@ -222,6 +222,7 @@ type ChatExecutionSnapshot struct {
 	AutoMode           bool                 `json:"auto_mode,omitempty"`
 	IssueCreation      bool                 `json:"issue_creation,omitempty"`
 	SuggestFollowUps   bool                 `json:"suggest_follow_ups,omitempty"`
+	OpeningAlreadySent bool                 `json:"opening_already_sent,omitempty"`
 	TurnSeq            int64                `json:"turn_seq"`
 	TriggerMessageID   uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody        string               `json:"trigger_body"`

@@ -32,9 +32,33 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 		t.Fatalf("unexpected chief = %+v", chief)
 	}
 
-	// Archiving Chief of Staff via HTTP returns 400 validation
+	// Chief of Staff can be archived and restored cleanly without creating a second duplicate Chief.
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/agents/"+chief.ID.String()+"/archive", "")
-	assertStatusError(t, resp, body, 400, "validation", "agent")
+	archivedChief := projectFields(t, resp, body, 200)
+	if string(archivedChief["archived_at"]) == "null" {
+		t.Fatalf("expected chief archived_at to be set, got %s", body)
+	}
+	// Restore the Chief cleanly.
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/agents/"+chief.ID.String()+"/restore", "")
+	restoredChief := projectFields(t, resp, body, 200)
+	if string(restoredChief["archived_at"]) != "null" {
+		t.Fatalf("expected chief archived_at to be null after restore, got %s", body)
+	}
+
+	// Custom conversation_starters round-trip and validation (max 6).
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(),
+		`{"conversation_starters":[{"label":"项目体检","prompt":"帮我检查当前项目阻塞项"}]}`)
+	withStarters := projectFields(t, resp, body, 200)
+	if !strings.Contains(string(withStarters["conversation_starters"]), `"label":"项目体检"`) {
+		t.Fatalf("expected conversation_starters in response, got %s", body)
+	}
+	// Reject > 6 starters with 400 validation.
+	sevenStarters := `{"conversation_starters":[{"label":"1","prompt":"p1"},{"label":"2","prompt":"p2"},{"label":"3","prompt":"p3"},{"label":"4","prompt":"p4"},{"label":"5","prompt":"p5"},{"label":"6","prompt":"p6"},{"label":"7","prompt":"p7"}]}`
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(), sevenStarters)
+	assertStatusError(t, resp, body, 400, "validation", "conversation_starters")
+	// Clear custom starters back to empty.
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(), `{"conversation_starters":[]}`)
+	projectFields(t, resp, body, 200)
 
 	// Create a normal (non-Chief-of-Staff) agent bound to the same runtime
 	ordinaryAgent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"NormalWorker","runtime_id":%q}`, rt.ID))
@@ -107,6 +131,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	adminCosBundle := claimChatRun(f.projectFixture, chief.ID.String(), "set up project and team")
 	if !adminCosBundle.Agent.IsChiefOfStaff {
 		t.Fatal("expected adminCosBundle.Agent.IsChiefOfStaff == true")
+	}
+	if adminCosBundle.Chat == nil || !adminCosBundle.Chat.OpeningAlreadySent {
+		t.Fatalf("expected OpeningAlreadySent == true on new Chief chat turn 1, got %+v", adminCosBundle.Chat)
 	}
 
 	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, ordinaryChatWakeups, wakeupInput)

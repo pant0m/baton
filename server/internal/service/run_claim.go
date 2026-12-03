@@ -1321,6 +1321,9 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		})
 	}
 	slices.Reverse(out.Chat.History)
+	if out.Agent.IsChiefOfStaff && !chat.DocID.Valid && !chat.IssueCreation && msg.TurnSeq == 1 && len(out.Chat.History) == 0 {
+		out.Chat.OpeningAlreadySent = true
+	}
 
 	if sessErr == nil && session.SessionID != "" && session.SyncedTurnSeq > 0 {
 		out.Chat.SessionSynced = true

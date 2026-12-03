@@ -38,9 +38,10 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 					"runtime_id":      map[string]any{"type": "string", "description": "Workspace runtime UUID, or 'none' to leave the agent unbound."},
 					"model":           map[string]any{"type": "string", "description": "Model ID. Omit to use the runtime's configured default."},
 					"thinking_level":  map[string]any{"type": "string"},
-					"max_concurrency": map[string]any{"type": "integer", "minimum": 1},
-					"visibility":      map[string]any{"type": "string", "enum": []string{"workspace", "private"}, "description": "Defaults to workspace. Private restricts access to the creating member."},
-					"workspace":       map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"max_concurrency":       map[string]any{"type": "integer", "minimum": 1},
+					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "private"}, "description": "Defaults to workspace. Private restricts access to the creating member."},
+					"conversation_starters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"label", "prompt"}, "properties": map[string]any{"label": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "additionalProperties": false}},
+					"workspace":             map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -99,9 +100,13 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 		RuntimeID      *string `json:"runtime_id"`
 		Model          *string `json:"model"`
 		ThinkingLevel  *string `json:"thinking_level"`
-		MaxConcurrency *int    `json:"max_concurrency"`
-		Visibility     *string `json:"visibility"`
-		Workspace      string  `json:"workspace"`
+		MaxConcurrency       *int     `json:"max_concurrency"`
+		Visibility           *string  `json:"visibility"`
+		ConversationStarters *[]struct {
+			Label  string `json:"label"`
+			Prompt string `json:"prompt"`
+		} `json:"conversation_starters"`
+		Workspace string `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -135,6 +140,9 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 			return toolErrorResult(usageError("max_concurrency must be at least 1"))
 		}
 		input["max_concurrency"] = *args.MaxConcurrency
+	}
+	if args.ConversationStarters != nil {
+		input["conversation_starters"] = *args.ConversationStarters
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, agentsPath, input)
 }

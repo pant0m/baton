@@ -18,6 +18,11 @@ export const fallbackRouteErrors = [
 
 export const FallbackRouteErrorSchema = withUnknown(fallbackRouteErrors);
 
+export const AgentConversationStarterSchema = z.object({
+  label: z.string(),
+  prompt: z.string(),
+});
+
 export const AgentFallbackRouteSchema = z.object({
   runtime_id: z.string(),
   model: z.string().nullish().transform(value => value ?? ""),
@@ -44,6 +49,7 @@ export const AgentSchema = z.object({
   env_var_keys: stringList,
   custom_args: stringList,
   fallback_routes: z.array(AgentFallbackRouteSchema).nullish().transform(routes => routes ?? []),
+  conversation_starters: z.array(AgentConversationStarterSchema).nullish().transform(items => items ?? []),
   max_concurrency: z.number().int(),
   max_run_tokens: z.number().int().nonnegative().nullish(),
   max_run_cost_usd: z.number().nonnegative().nullish(),
@@ -68,6 +74,7 @@ export const AgentSchema = z.object({
   envVarKeys: row.env_var_keys,
   customArgs: row.custom_args,
   fallbackRoutes: row.fallback_routes,
+  conversationStarters: row.conversation_starters,
   maxConcurrency: row.max_concurrency,
   maxRunTokens: row.max_run_tokens ?? null,
   maxRunCostUsd: row.max_run_cost_usd ?? null,
@@ -92,6 +99,7 @@ export const GenerateAgentDraftSchema = z.object({
 export type FallbackRouteError = z.infer<typeof FallbackRouteErrorSchema>;
 export type KnownFallbackRouteError = (typeof fallbackRouteErrors)[number];
 export type AgentFallbackRoute = z.infer<typeof AgentFallbackRouteSchema>;
+export type AgentConversationStarter = z.infer<typeof AgentConversationStarterSchema>;
 export type Agent = z.infer<typeof AgentSchema>;
 export type AgentList = z.infer<typeof AgentListSchema>;
 export type GenerateAgentDraft = z.infer<typeof GenerateAgentDraftSchema>;
@@ -119,6 +127,7 @@ export interface UpdateAgentInput {
   envVars?: Record<string, string | null>;
   customArgs?: readonly string[];
   fallbackRoutes?: readonly AgentFallbackRouteInput[];
+  conversationStarters?: readonly AgentConversationStarter[];
   maxConcurrency?: number;
   maxRunTokens?: number | null;
   maxRunCostUsd?: number | null;
@@ -155,6 +164,7 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
       thinking_level: thinkingLevel ?? "",
       on_errors: onErrors ? [...onErrors] : [],
     })),
+    conversation_starters: input.conversationStarters?.map(({ label, prompt }) => ({ label, prompt })),
     max_concurrency: input.maxConcurrency,
     max_run_tokens: input.maxRunTokens,
     max_run_cost_usd: input.maxRunCostUsd,

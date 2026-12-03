@@ -29,9 +29,11 @@ test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, an
   const chief = agents.find(agent => agent.is_chief_of_staff);
   expect(chief).toBeDefined();
 
-  // Chief of Staff cannot be archived.
+  // Chief of Staff can be archived and restored cleanly without creating duplicates.
   const archiveChief = await write(page, "POST", `/api/agents/${chief!.id}/archive`, owner.id);
-  expect(archiveChief.status()).toBe(400);
+  expect(archiveChief.status()).toBe(200);
+  const restoreChief = await write(page, "POST", `/api/agents/${chief!.id}/restore`, owner.id);
+  expect(restoreChief.status()).toBe(200);
 
   const backendAgentRes = await write(page, "POST", "/api/agents", owner.id, {
     name: "Go 后端工程师",
@@ -60,7 +62,9 @@ test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, an
   await drawer.getByRole("button", { name: t("quickChatChiefStart"), exact: true }).click();
 
   await expect(drawer.getByText(t("chatChiefOpening", { name: chief!.name }), { exact: true })).toBeVisible();
-  await expect(drawer.getByText(t("chatChiefStarterImportTitle"), { exact: true })).toBeVisible();
+  await expect(drawer.getByText(t("chatChiefStarterBoardTitle"), { exact: true })).toBeVisible();
+  await expect(drawer.getByText(t("chatChiefStarterTaskTitle"), { exact: true })).toBeVisible();
+  await expect(drawer.getByText(t("chatChiefStarterDigestTitle"), { exact: true })).toBeVisible();
   const composer = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await composer.fill("@");
   const mentionList = drawer.getByRole("listbox");

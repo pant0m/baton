@@ -22,8 +22,9 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
-		FallbackRoutes     json.RawMessage `json:"fallback_routes"`
-		Visibility         json.RawMessage `json:"visibility"`
+		FallbackRoutes          json.RawMessage `json:"fallback_routes"`
+		ConversationStartersRaw json.RawMessage `json:"conversation_starters"`
+		Visibility              json.RawMessage `json:"visibility"`
 		EnvVarsRaw         json.RawMessage `json:"env_vars"`
 		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
@@ -106,6 +107,25 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			routes = []service.FallbackRoute{}
 		}
 		in.AgentInput.FallbackRoutes = &routes
+	}
+	if in.ConversationStartersRaw != nil {
+		var starters []service.ConversationStarter
+		dec := json.NewDecoder(bytes.NewReader(in.ConversationStartersRaw))
+		if !unknownJSONFieldsAllowed(r) {
+			dec.DisallowUnknownFields()
+		}
+		if err := dec.Decode(&starters); err != nil {
+			writeValidationError(w, "conversation_starters", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+			writeValidationError(w, "conversation_starters", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if starters == nil {
+			starters = []service.ConversationStarter{}
+		}
+		in.AgentInput.ConversationStarters = &starters
 	}
 	if in.Visibility != nil {
 		var visibility *string

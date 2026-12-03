@@ -299,6 +299,26 @@ func TestBuildChatPromptSuggestFollowUps(t *testing.T) {
 	}
 }
 
+func TestBuildChatPromptOpeningAlreadySent(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "chat"},
+		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true},
+		Chat: &protocol.ChatExecutionSnapshot{
+			TurnSeq:            1,
+			TriggerBody:        "帮我搭好任务看板",
+			OpeningAlreadySent: true,
+		},
+	}
+	got := buildRunPrompt(bundle, false)
+	if !strings.Contains(got, "<opening-already-sent>") || !strings.Contains(got, "</opening-already-sent>") {
+		t.Fatalf("expected <opening-already-sent> kickoff note, got:\n%s", got)
+	}
+	bundle.Chat.OpeningAlreadySent = false
+	if got := buildRunPrompt(bundle, false); strings.Contains(got, "<opening-already-sent>") {
+		t.Fatalf("unexpected <opening-already-sent> when false:\n%s", got)
+	}
+}
+
 func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{

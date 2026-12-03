@@ -67,25 +67,22 @@ const OPENING_SUGGESTIONS = [
 
 export const CHIEF_OF_STAFF_STARTERS = [
   {
-    id: "import-team",
-    adminOnly: true,
-    title: t("chatChiefStarterImportTitle"),
-    description: t("chatChiefStarterImportDesc"),
-    prompt: t("chatChiefStarterImportPrompt"),
+    id: "setup-board",
+    title: t("chatChiefStarterBoardTitle"),
+    description: t("chatChiefStarterBoardDesc"),
+    prompt: t("chatChiefStarterBoardPrompt"),
   },
   {
-    id: "split-requirement",
-    adminOnly: false,
-    title: t("chatChiefStarterSplitTitle"),
-    description: t("chatChiefStarterSplitDesc"),
-    prompt: t("chatChiefStarterSplitPrompt"),
+    id: "delegate-task",
+    title: t("chatChiefStarterTaskTitle"),
+    description: t("chatChiefStarterTaskDesc"),
+    prompt: t("chatChiefStarterTaskPrompt"),
   },
   {
-    id: "small-task",
-    adminOnly: false,
-    title: t("chatChiefStarterSmallTitle"),
-    description: t("chatChiefStarterSmallDesc"),
-    prompt: t("chatChiefStarterSmallPrompt"),
+    id: "daily-digest",
+    title: t("chatChiefStarterDigestTitle"),
+    description: t("chatChiefStarterDigestDesc"),
+    prompt: t("chatChiefStarterDigestPrompt"),
   },
 ] as const;
 
@@ -739,10 +736,12 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   <div role="group" aria-label={agent?.isChiefOfStaff
                     ? t("chatChiefStartersLabel", { name: agent.name.trim() || t("chiefDefaultName") })
                     : t("chatSuggestionsLabel")} className="grid w-full max-w-sm gap-2">
-                    {(agent?.isChiefOfStaff
-                      ? CHIEF_OF_STAFF_STARTERS.filter(item => !item.adminOnly || workspace.role !== "member")
-                      : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map(item => (
-                      <button key={item.prompt} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
+                    {((agent?.conversationStarters?.length ?? 0) > 0
+                      ? agent!.conversationStarters.map(starter => ({ title: starter.label, prompt: starter.prompt }))
+                      : agent?.isChiefOfStaff
+                        ? CHIEF_OF_STAFF_STARTERS
+                        : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map((item, idx) => (
+                      <button key={`${idx}:${item.prompt}`} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
                         onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>
                         <span>{item.title}</span>
                         {"description" in item && <span className="mt-1 block text-caption text-muted">{item.description}</span>}

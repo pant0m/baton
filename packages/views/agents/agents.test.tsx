@@ -1861,3 +1861,51 @@ test("an ordinary agent shows instructions without a built-in role section", asy
   expect(await screen.findByRole("heading", { name: "指令" })).toBeTruthy();
   expect(screen.queryByText("内置角色说明")).toBeNull();
 });
+
+test("agent detail page edits conversation starters and allows archiving Chief of Staff", async () => {
+  let savedPayload: unknown = null;
+  let currentAgent = { ...agent, is_chief_of_staff: true, conversation_starters: [] as { label: string; prompt: string }[] };
+  mountSettings(<AgentDetailPage id={agent.id} />, (path, method, body) => {
+    if (path === agentPath && method === "GET") {
+      return Response.json(currentAgent);
+    }
+    if (path === agentPath && method === "PATCH") {
+      savedPayload = body;
+      currentAgent = { ...currentAgent, ...(body as { conversation_starters?: { label: string; prompt: string }[] }) };
+      return Response.json(currentAgent);
+    }
+    if (method !== "GET") return failure("unexpected", 500);
+    switch (path) {
+      case agentsPath: return Response.json({ agents: [currentAgent] });
+      case "/api/runtimes": return Response.json({ runtimes: [runtime] });
+      case "/api/runs": return Response.json({ runs: [], next_cursor: null });
+      case "/api/members": return Response.json({ members: [{ user_id: agent.created_by, name: "Alice Chen", email: "alice@example.test", role: "owner" }] });
+      case `${agentPath}/skills`: return Response.json({ skills: [] });
+      case "/api/mcp-servers":
+      case `${agentPath}/mcp-servers`: return Response.json({ mcp_servers: [] });
+      case `${agentPath}/private-mcp-servers`: return Response.json({ private_mcp_servers: [] });
+      case "/api/skills": return Response.json({ skills: [] });
+      case "/api/squads": return Response.json({ squads: [] });
+      default: return Response.json({ channels: [] });
+    }
+  });
+
+  // Chief of Staff now exposes archive in more actions menu.
+  await screen.findByRole("heading", { name: t("agentConversationStarters") });
+  fireEvent.click(screen.getByRole("button", { name: t("agentMoreActions") }));
+  expect(screen.getByRole("menuitem", { name: t("agentArchive") })).toBeTruthy();
+
+  // Edit conversation starters inline.
+  const section = screen.getByRole("heading", { name: t("agentConversationStarters") }).closest("section")!;
+  expect(within(section).getByText(t("agentConversationStartersEmpty"))).toBeTruthy();
+  fireEvent.click(within(section).getByRole("button", { name: t("agentConversationStartersEdit") }));
+  fireEvent.click(within(section).getByRole("button", { name: t("agentConversationStarterAdd") }));
+  fireEvent.change(within(section).getByPlaceholderText(t("agentConversationStarterLabelPlaceholder")), { target: { value: "项目体检" } });
+  fireEvent.change(within(section).getByPlaceholderText(t("agentConversationStarterPromptPlaceholder")), { target: { value: "检查当前项目阻塞项" } });
+  fireEvent.click(within(section).getByRole("button", { name: t("save") }));
+
+  expect(await within(section).findByText("项目体检")).toBeTruthy();
+  expect(savedPayload).toEqual({
+    conversation_starters: [{ label: "项目体检", prompt: "检查当前项目阻塞项" }],
+  });
+});

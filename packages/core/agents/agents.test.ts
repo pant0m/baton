@@ -69,11 +69,13 @@ test("agentBody and create/update endpoints serialize snake_case guardrail field
     maxRunTokens: 50_000,
     maxRunCostUsd: 1.5,
     doomLoopProtection: false,
+    conversationStarters: [{ label: "Quick Audit", prompt: "Inspect open blockers" }],
   })).toMatchObject({
     name: "Guardrailed Agent",
     max_run_tokens: 50_000,
     max_run_cost_usd: 1.5,
     doom_loop_protection: false,
+    conversation_starters: [{ label: "Quick Audit", prompt: "Inspect open blockers" }],
   });
 
   const fetch = vi.fn<typeof globalThis.fetch>()

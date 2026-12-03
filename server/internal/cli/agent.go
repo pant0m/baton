@@ -178,6 +178,7 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 		thinkingLevel  string
 		maxConcurrency int
 		visibility     string
+		startersRaw    []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create --name <name>",
@@ -220,6 +221,13 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 				}
 				input["max_concurrency"] = maxConcurrency
 			}
+			if cmd.Flags().Changed("starter") {
+				starters, err := parseConversationStarterFlags(startersRaw)
+				if err != nil {
+					return err
+				}
+				input["conversation_starters"] = starters
+			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
@@ -243,6 +251,7 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level (off, minimal, low, medium, high, xhigh)")
 	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace or private)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
+	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
 	return cmd
 }
 
@@ -255,6 +264,8 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 		thinkingLevel  string
 		maxConcurrency int
 		visibility     string
+		startersRaw    []string
+		clearStarters  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "update <id>",
@@ -300,6 +311,18 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 				}
 				input["max_concurrency"] = maxConcurrency
 			}
+			if clearStarters {
+				if cmd.Flags().Changed("starter") {
+					return usageError("cannot combine --clear-starters with --starter")
+				}
+				input["conversation_starters"] = []map[string]string{}
+			} else if cmd.Flags().Changed("starter") {
+				starters, err := parseConversationStarterFlags(startersRaw)
+				if err != nil {
+					return err
+				}
+				input["conversation_starters"] = starters
+			}
 			if len(input) == 0 {
 				return usageError("provide at least one field to update")
 			}
@@ -325,7 +348,23 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "Agent visibility (workspace or private)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
+	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
+	cmd.Flags().BoolVar(&clearStarters, "clear-starters", false, "Clear custom conversation starters")
 	return cmd
+}
+
+func parseConversationStarterFlags(raw []string) ([]map[string]string, error) {
+	out := make([]map[string]string, 0, len(raw))
+	for _, entry := range raw {
+		label, prompt, ok := strings.Cut(entry, "::")
+		label = strings.TrimSpace(label)
+		prompt = strings.TrimSpace(prompt)
+		if !ok || label == "" || prompt == "" {
+			return nil, usageError("--starter must be formatted as 'Label::Prompt' with non-empty label and prompt")
+		}
+		out = append(out, map[string]string{"label": label, "prompt": prompt})
+	}
+	return out, nil
 }
 
 func validateAgentVisibilityFlag(visibility string) error {

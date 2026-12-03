@@ -36,7 +36,43 @@ const (
 	ChiefOfStaffDefaultName        = "接力官"
 	ChiefOfStaffDefaultDescription = "工作区总控：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。"
 	maxFallbackRoutes              = 3
+	maxConversationStarters        = 6
 )
+
+type ConversationStarter struct {
+	Label  string `json:"label"`
+	Prompt string `json:"prompt"`
+}
+
+func decodeConversationStarters(raw []byte) []ConversationStarter {
+	if len(raw) == 0 {
+		return []ConversationStarter{}
+	}
+	var starters []ConversationStarter
+	if err := json.Unmarshal(raw, &starters); err != nil || starters == nil {
+		return []ConversationStarter{}
+	}
+	return starters
+}
+
+func validateConversationStarters(starters []ConversationStarter) ([]ConversationStarter, error) {
+	if len(starters) > maxConversationStarters {
+		return nil, ErrValidation{Field: "conversation_starters", Message: "at most 6 conversation starters are allowed"}
+	}
+	normalized := make([]ConversationStarter, 0, len(starters))
+	for _, s := range starters {
+		label := strings.TrimSpace(s.Label)
+		if label == "" || utf8.RuneCountInString(label) > 80 || strings.ContainsRune(label, 0) || strings.ContainsFunc(label, unicode.IsControl) {
+			return nil, ErrValidation{Field: "conversation_starters", Message: "each starter label must be 1 to 80 characters without control characters"}
+		}
+		prompt := strings.TrimSpace(s.Prompt)
+		if prompt == "" || utf8.RuneCountInString(prompt) > 2000 || strings.ContainsRune(prompt, 0) {
+			return nil, ErrValidation{Field: "conversation_starters", Message: "each starter prompt must be 1 to 2000 characters without null characters"}
+		}
+		normalized = append(normalized, ConversationStarter{Label: label, Prompt: prompt})
+	}
+	return normalized, nil
+}
 
 type FallbackRoute struct {
 	RuntimeID     uuid.UUID `json:"runtime_id"`
@@ -171,9 +207,10 @@ type AgentResponse struct {
 	MaxRunCostUSD       *float64        `json:"max_run_cost_usd"`
 	DoomLoopProtection  bool            `json:"doom_loop_protection"`
 	IsChiefOfStaff      bool            `json:"is_chief_of_staff"`
-	Visibility          string          `json:"visibility"`
-	FallbackRoutes      []FallbackRoute `json:"fallback_routes"`
-	ArchivedAt          *time.Time      `json:"archived_at"`
+	Visibility           string                `json:"visibility"`
+	FallbackRoutes       []FallbackRoute       `json:"fallback_routes"`
+	ConversationStarters []ConversationStarter `json:"conversation_starters"`
+	ArchivedAt           *time.Time            `json:"archived_at"`
 	CreatedBy           uuid.UUID       `json:"created_by"`
 	CreatedAt           time.Time       `json:"created_at"`
 	UpdatedAt           time.Time       `json:"updated_at"`
@@ -195,8 +232,9 @@ type AgentInput struct {
 	AutoBindDefaults   *bool              `json:"auto_bind_defaults"`
 	CustomArgs         []string           `json:"custom_args"`
 	EnvVars            map[string]*string `json:"env_vars"`
-	FallbackRoutes     *[]FallbackRoute   `json:"fallback_routes"`
-	Visibility         *string            `json:"visibility"`
+	FallbackRoutes       *[]FallbackRoute       `json:"fallback_routes"`
+	ConversationStarters *[]ConversationStarter `json:"conversation_starters"`
+	Visibility           *string                `json:"visibility"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
 	RuntimeID *pgtype.UUID `json:"-"`
 }
@@ -231,8 +269,9 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff, Visibility: row.Visibility,
-		FallbackRoutes: decodeFallbackRoutes(row.FallbackRoutes),
-		CreatedBy:      row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		FallbackRoutes:       decodeFallbackRoutes(row.FallbackRoutes),
+		ConversationStarters: decodeConversationStarters(row.ConversationStarters),
+		CreatedBy:            row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if row.IsChiefOfStaff {
 		out.BuiltinInstructions = ChiefBuiltinInstructions(row.Name)
@@ -281,7 +320,7 @@ func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentRespon
 }
 
 func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy uuid.UUID) (AgentResponse, error) {
-	row, err := s.queries.GetWorkspaceChiefOfStaff(ctx, wsID)
+	row, err := s.queries.GetWorkspaceChiefOfStaffAny(ctx, wsID)
 	if err == nil {
 		return agentResponse(row)
 	}
@@ -292,7 +331,7 @@ func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy u
 	var view AgentResponse
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		existing, err := q.GetWorkspaceChiefOfStaff(ctx, wsID)
+		existing, err := q.GetWorkspaceChiefOfStaffAny(ctx, wsID)
 		if err == nil {
 			view, err = agentResponse(existing)
 			return err
@@ -319,7 +358,7 @@ func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy u
 		})
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agents_one_chief_per_workspace_idx" {
-			existing, getErr := q.GetWorkspaceChiefOfStaff(ctx, wsID)
+			existing, getErr := q.GetWorkspaceChiefOfStaffAny(ctx, wsID)
 			if getErr != nil {
 				return fmt.Errorf("get workspace chief of staff after conflict: %w", getErr)
 			}
@@ -549,9 +588,6 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		actor, _ := ActorFromContext(ctx)
 		if !canAccessAgent(row, agentRequester(ctx, actor)) {
 			return db.Agent{}, ErrAgentNotFound
-		}
-		if archive && row.IsChiefOfStaff {
-			return db.Agent{}, ErrValidation{Field: "agent", Message: "cannot archive workspace chief of staff"}
 		}
 		if archive && row.ArchivedAt.Valid {
 			return db.Agent{}, ErrAgentAlreadyArchived
@@ -809,6 +845,13 @@ func validateAgentInput(in *AgentInput) error {
 		}
 		in.FallbackRoutes = &normalized
 	}
+	if in.ConversationStarters != nil {
+		normalized, err := validateConversationStarters(*in.ConversationStarters)
+		if err != nil {
+			return err
+		}
+		in.ConversationStarters = &normalized
+	}
 	return nil
 }
 
@@ -847,6 +890,9 @@ func applyAgentInput(row *db.Agent, in AgentInput) error {
 	}
 	if in.CustomArgs != nil {
 		row.CustomArgs, _ = json.Marshal(in.CustomArgs)
+	}
+	if in.ConversationStarters != nil {
+		row.ConversationStarters, _ = json.Marshal(*in.ConversationStarters)
 	}
 	if len(in.EnvVars) > 0 {
 		env := make(map[string]string)

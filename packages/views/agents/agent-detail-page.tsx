@@ -2,11 +2,12 @@
 
 import {
   agentQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
-  useArchiveAgentMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, type Agent, type Runtime,
+  useArchiveAgentMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, useUpdateAgentMutation,
+  type Agent, type AgentConversationStarter, type Runtime,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, ConfirmDialog, IconButton, Menu, MoreHorizontalIcon,
-  PlusIcon, SlidersIcon, SpeechIcon, SplitPaneIcon, StatusDot,
+  Avatar, Badge, Button, Callout, ConfirmDialog, Field, IconButton, Input, Menu, MoreHorizontalIcon,
+  PlusIcon, SlidersIcon, SpeechIcon, SplitPaneIcon, StatusDot, Textarea,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
@@ -126,7 +127,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
       id: "smoke-test", label: t("agentSmokeTestButton"), disabled: !canUseActions || smokeTest.isPending,
       onSelect: () => smokeTest.mutate(agent.id),
     },
-    ...(canManage && (!agent.isChiefOfStaff || agent.archivedAt) ? [{
+    ...(canManage ? [{
       id: "archive", label: t(agent.archivedAt ? "agentRestore" : "agentArchive"),
       onSelect: () => setDialog(agent.archivedAt ? "restore" : "archive"),
     }] : []),
@@ -252,6 +253,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
               {agent.instructions || <span className="text-muted">{t("agentInstructionsEmpty")}</span>}
             </p>
           </section>
+          <AgentConversationStartersSection agent={agent} canManage={canManage} />
           <div className="grid gap-8 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent [&>section]:p-0 [&>section]:shadow-none">
             <AgentSkillsPanel agentId={agent.id} canManage={canManage} runtime={runtime} />
             <AgentMCPPanel agentId={agent.id} canManage={canManage} />
@@ -368,4 +370,142 @@ function Detail({ label, children, inline = false }: { label: string; children: 
     <dt className="text-caption text-muted">{label}</dt>
     <dd className="min-w-0 wrap-anywhere">{children}</dd>
   </div>;
+}
+
+const MAX_CONVERSATION_STARTERS = 6;
+
+function AgentConversationStartersSection({ agent, canManage }: { agent: Agent; canManage: boolean }) {
+  const workspace = useWorkspace();
+  const api = useApi();
+  const updateAgent = useUpdateAgentMutation(api, workspace.id);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<AgentConversationStarter[]>([]);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const startEditing = () => {
+    setDraft(agent.conversationStarters.map(item => ({ ...item })));
+    setValidationError(null);
+    updateAgent.reset();
+    setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    setEditing(false);
+    setValidationError(null);
+    updateAgent.reset();
+  };
+
+  const handleSave = () => {
+    const normalized: AgentConversationStarter[] = [];
+    for (const item of draft) {
+      const label = item.label.trim();
+      const prompt = item.prompt.trim();
+      if (!label || !prompt) {
+        setValidationError(t("agentConversationStarterInvalid"));
+        return;
+      }
+      normalized.push({ label, prompt });
+    }
+    setValidationError(null);
+    updateAgent.mutate(
+      { id: agent.id, input: { conversationStarters: normalized } },
+      { onSuccess: () => setEditing(false) },
+    );
+  };
+
+  return (
+    <section className="grid gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-heading font-semibold">{t("agentConversationStarters")}</h2>
+        {canManage && !editing && (
+          <Button variant="ghost" size="sm" onClick={startEditing}>
+            {t("agentConversationStartersEdit")}
+          </Button>
+        )}
+      </div>
+
+      {!editing ? (
+        agent.conversationStarters.length === 0 ? (
+          <p className="max-w-prose text-control text-muted">{t("agentConversationStartersEmpty")}</p>
+        ) : (
+          <ul className="grid max-w-prose gap-2">
+            {agent.conversationStarters.map((starter, index) => (
+              <li key={`${index}:${starter.label}`} className="rounded-control border border-divider bg-surface px-3 py-2">
+                <div className="text-control font-medium text-ink">{starter.label}</div>
+                <p className="mt-0.5 text-caption text-muted whitespace-pre-wrap wrap-anywhere">{starter.prompt}</p>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <div className="grid max-w-prose gap-3 rounded-card border border-divider bg-surface p-3">
+          <p className="text-caption text-muted">{t("agentConversationStartersHint")}</p>
+          {draft.map((starter, index) => (
+            <div key={index} className="grid gap-2 rounded-control border border-divider bg-surface-subtle p-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex-1">
+                  <Field label={t("agentConversationStarterLabel")}>
+                    {control => (
+                      <Input
+                        {...control}
+                        value={starter.label}
+                        placeholder={t("agentConversationStarterLabelPlaceholder")}
+                        onChange={event => {
+                          const value = event.target.value;
+                          setDraft(prev => prev.map((item, idx) => idx === index ? { ...item, label: value } : item));
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDraft(prev => prev.filter((_, idx) => idx !== index))}
+                >
+                  {t("agentConversationStarterRemove")}
+                </Button>
+              </div>
+              <Field label={t("agentConversationStarterPrompt")}>
+                {control => (
+                  <Textarea
+                    {...control}
+                    rows={2}
+                    value={starter.prompt}
+                    placeholder={t("agentConversationStarterPromptPlaceholder")}
+                    onChange={event => {
+                      const value = event.target.value;
+                      setDraft(prev => prev.map((item, idx) => idx === index ? { ...item, prompt: value } : item));
+                    }}
+                  />
+                )}
+              </Field>
+            </div>
+          ))}
+          {validationError && <Callout tone="warning" role="alert">{validationError}</Callout>}
+          {updateAgent.isError && <Callout tone="warning" role="alert">{errorMessage(updateAgent.error)}</Callout>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={draft.length >= MAX_CONVERSATION_STARTERS}
+              onClick={() => setDraft(prev => [...prev, { label: "", prompt: "" }])}
+            >
+              {t("agentConversationStarterAdd")}
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={cancelEditing} disabled={updateAgent.isPending}>
+                {t("cancel")}
+              </Button>
+              <Button type="button" size="sm" onClick={handleSave} loading={updateAgent.isPending}>
+                {t("save")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
 }
