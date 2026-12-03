@@ -1,5 +1,5 @@
 -- name: ListDocs :many
-SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.icon, d.position, d.revision,
+SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.folder_id, d.title, d.icon, d.position, d.revision,
     d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
 FROM docs d
 WHERE d.workspace_id = @workspace_id
@@ -26,6 +26,11 @@ WHERE d.workspace_id = @workspace_id
         OR (@project_unassigned::boolean AND d.project_id IS NULL)
         OR (NOT @project_unassigned::boolean AND d.project_id = sqlc.narg(project_id)::uuid)
     )
+    AND (
+        NOT @filter_folder::boolean
+        OR (@folder_unassigned::boolean AND d.folder_id IS NULL)
+        OR (NOT @folder_unassigned::boolean AND d.folder_id = sqlc.narg(folder_id)::uuid)
+    )
 ORDER BY d.position ASC, d.created_at ASC, d.id ASC;
 
 -- name: ListWorkspaceDocParents :many
@@ -37,7 +42,8 @@ WHERE workspace_id = @workspace_id;
 SELECT COALESCE(MAX(position) + 1000, 1000)::float8
 FROM docs
 WHERE workspace_id = @workspace_id
-    AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid;
+    AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid
+    AND folder_id IS NOT DISTINCT FROM sqlc.narg(folder_id)::uuid;
 
 -- name: GetDoc :one
 SELECT * FROM docs
@@ -50,10 +56,10 @@ FOR UPDATE;
 
 -- name: CreateDoc :one
 INSERT INTO docs (
-    workspace_id, project_id, parent_id, title, content, icon, position, revision,
+    workspace_id, project_id, parent_id, folder_id, title, content, icon, position, revision,
     created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
 ) VALUES (
-    @workspace_id, sqlc.narg(project_id), sqlc.narg(parent_id), @title, @content, @icon, @position, 1,
+    @workspace_id, sqlc.narg(project_id), sqlc.narg(parent_id), sqlc.narg(folder_id), @title, @content, @icon, @position, 1,
     @actor_type, @actor_id, @actor_type, @actor_id, @now, @now
 )
 RETURNING *;
@@ -75,6 +81,7 @@ RETURNING *;
 -- name: MoveDoc :one
 UPDATE docs
 SET parent_id = sqlc.narg(parent_id),
+    folder_id = sqlc.narg(folder_id),
     position = @position,
     updated_by_type = @updated_by_type,
     updated_by_id = @updated_by_id,
@@ -85,6 +92,7 @@ RETURNING *;
 -- name: ReparentDocChildren :exec
 UPDATE docs
 SET parent_id = sqlc.narg(new_parent_id),
+    folder_id = CASE WHEN sqlc.narg(new_parent_id)::uuid IS NULL THEN sqlc.narg(new_folder_id)::uuid ELSE NULL END,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND parent_id = @doc_id::uuid;
 

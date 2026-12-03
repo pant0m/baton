@@ -58,6 +58,7 @@ const (
 	EventDocChanged              = "doc:changed"
 	EventDocDeleted              = "doc:deleted"
 	EventDocCommentChanged       = "doc_comment:changed"
+	EventDocFolderChanged        = "doc_folder:changed"
 	EventIssueDeliverableChanged = "issue_deliverable:changed"
 	EventCommentReactionChanged  = "comment_reaction:changed"
 	EventWakeupChanged           = "wakeup:changed"

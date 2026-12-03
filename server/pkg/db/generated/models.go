@@ -338,6 +338,7 @@ type Doc struct {
 	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
 	CreatedAt     time.Time          `json:"created_at"`
 	UpdatedAt     time.Time          `json:"updated_at"`
+	FolderID      pgtype.UUID        `json:"folder_id"`
 }
 
 type DocAttachmentGrant struct {
@@ -372,6 +373,19 @@ type DocComment struct {
 	CreatedAt    time.Time          `json:"created_at"`
 	UpdatedAt    time.Time          `json:"updated_at"`
 	ReplyNotice  string             `json:"reply_notice"`
+}
+
+type DocFolder struct {
+	ID            uuid.UUID          `json:"id"`
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
+	ParentID      pgtype.UUID        `json:"parent_id"`
+	Name          string             `json:"name"`
+	Position      float64            `json:"position"`
+	CreatedByType string             `json:"created_by_type"`
+	CreatedByID   uuid.UUID          `json:"created_by_id"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+	DeletedAt     pgtype.Timestamptz `json:"deleted_at"`
 }
 
 type DocReader struct {

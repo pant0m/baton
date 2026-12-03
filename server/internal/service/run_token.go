@@ -109,8 +109,8 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 			isSquadLeader = squad.LeaderAgentID == row.AgentID
 		}
 	}
-	var delegatedChat, issueCreation bool
-	var issueCreationProjectID uuid.UUID
+	var delegatedChat, issueCreation, isDocDiscussion bool
+	var issueCreationProjectID, docID, docThreadID uuid.UUID
 	if row.Scope == "chat" {
 		chat, err := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: row.WorkspaceID, ID: row.ChatID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -124,11 +124,16 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		if issueCreation {
 			issueCreationProjectID = chat.IssueCreationProjectID.Bytes
 		}
+		if chat.DocID.Valid && chat.DocThreadID.Valid {
+			isDocDiscussion = true
+			docID = chat.DocID.Bytes
+			docThreadID = chat.DocThreadID.Bytes
+		}
 	}
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
-		WorkspaceID: row.WorkspaceID, SquadID: squadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		WorkspaceID: row.WorkspaceID, SquadID: squadID, DocID: docID, DocThreadID: docThreadID, Scope: row.Scope, IsGuest: run.IsGuest,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil
 }
@@ -140,6 +145,16 @@ var (
 
 func DenyChatRunPrincipal(ctx context.Context) error {
 	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" && !run.IsChiefOfStaff {
+		return ErrRunForbidden
+	}
+	return nil
+}
+
+// DenyOrdinaryChatRunForDoc rejects ordinary non-chief chat runs from mutating
+// knowledge base documents, folders, or document comments while permitting
+// Chief of Staff runs, document-discussion runs, and issue runs.
+func DenyOrdinaryChatRunForDoc(ctx context.Context) error {
+	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" && !run.IsChiefOfStaff && !run.IsDocDiscussion {
 		return ErrRunForbidden
 	}
 	return nil
