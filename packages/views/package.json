@@ -15,6 +15,7 @@
     "./chats/chat-draft-store": "./chats/chat-draft-store.ts",
     "./chats/chats-page": "./chats/chats-page.tsx",
     "./dashboard/dashboard-page": "./dashboard/dashboard-page.tsx",
+    "./docs/doc-history-route": "./docs/doc-history-route.tsx",
     "./docs/docs-route": "./docs/docs-route.tsx",
     "./inbox/inbox-page": "./inbox/inbox-page.tsx",
     "./issues/issue-page": "./issues/issue-page.tsx",

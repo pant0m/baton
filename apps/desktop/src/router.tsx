@@ -9,6 +9,7 @@ import {
   ChatsWorkbench,
   CliAuthPage,
   DashboardPage,
+  DocHistoryPage,
   DocsPage,
   InboxPage,
   InviteAcceptPage,
@@ -68,6 +69,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <ProjectPage id={route.id} board={<IssueBoard projectId={route.id} />} />;
     case "docs":
       return <DocsPage selectedDocId={route.docId} />;
+    case "docHistory":
+      return <DocHistoryPage docId={route.docId} />;
     case "chats":
       return (
         <ChatsWorkbench>

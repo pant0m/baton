@@ -27,6 +27,7 @@ export * from "./platform/theme-provider";
 export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtime";
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
+export { DocHistoryPage } from "./docs/doc-history-route";
 export { DocsPage } from "./docs/docs-route";
 export { DashboardPage } from "./dashboard/dashboard-page";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";

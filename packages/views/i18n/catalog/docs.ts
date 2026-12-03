@@ -142,6 +142,19 @@ export const docMessages = {
   docThreadAgentStarting: "启动中",
   docThreadAgentRunning: "运行中",
   docThreadViewRunLogs: "查看运行日志",
+  docHistoryPageTitle: "历史版本",
+  docHistoryBreadcrumb: "历史",
+  docHistoryBackToDoc: "返回文档",
+  docHistoryListLabel: "版本历史列表",
+  docHistoryCurrentShortBadge: "当前",
+  docHistoryPreviewLabel: "版本预览",
+  docHistoryViewRendered: "渲染预览",
+  docHistoryViewDiff: "源码对比",
+  docHistoryRestoreVersionAction: "恢复此版本",
+  docHistoryOpenFullPage: "打开全屏历史",
+  docHistorySourceComment: "来自评论：{label}",
+  docHistorySourceChat: "来自对话：{label}",
+  docHistorySourceIssue: "来自任务：{label}",
 } as const;
 
 export const englishDocMessages = {

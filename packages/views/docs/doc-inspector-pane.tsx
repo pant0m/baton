@@ -357,6 +357,14 @@ export function DocInspectorPane({
         <div
           className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto"
         >
+          <div className="flex items-center justify-between gap-2">
+            <NavigationLink
+              href={`${paths.doc(slug, doc.id)}/history`}
+              className="text-caption font-medium text-action no-underline! hover:underline!"
+            >
+              {t("docHistoryOpenFullPage")}
+            </NavigationLink>
+          </div>
           <LoadFeedback queries={[revisionsQuery]} />
           {rollbackDoc.isError && !previewRevision && confirmRollbackRevision === undefined && (
             <Callout tone="warning" role="alert">
