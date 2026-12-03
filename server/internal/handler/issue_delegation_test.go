@@ -73,4 +73,27 @@ func TestDelegateIssueCreationBindsProjectAttributionAndSubscription(t *testing.
 	readMember("POST", issuePath+"/subscribe", `{"subscribed":false}`, 200)
 	readMember("POST", issuePath+"/subscribe", `{"subscribed":true}`, 200)
 	issueField(t, readMember("GET", issuePath, "", 200), "subscribed_by_agent", "false")
+
+	resp, body = f.runRequest(t, "GET", "/api/agents", "")
+	agents := agentListByID(t, resp, body)
+	for id, fields := range agents {
+		if string(fields["is_chief_of_staff"]) != "true" {
+			continue
+		}
+		chiefChat := readMember("POST", "/api/issues/delegate", fmt.Sprintf(`{"agent_id":%q,"prompt":"Follow up"}`, id), 201)
+		chiefRunID := fieldID(t, chiefChat["run_id"])
+		// A scheduled continuation may have an agent trigger, with no member to delegate on behalf of.
+		if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = $1
+			WHERE workspace_id = $2 AND id = $3`, id, f.ws, chiefRunID); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+		if err := json.Unmarshal([]byte(body), &f.bundle); err != nil || resp.StatusCode != 200 || f.bundle.Run.ID.String() != chiefRunID {
+			t.Fatalf("claim agent-triggered continuation = %d: %v", resp.StatusCode, err)
+		}
+		resp, body = f.runRequest(t, "POST", "/api/issues", `{"title":"Unapproved continuation"}`)
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+		return
+	}
+	t.Fatal("missing Chief of Staff")
 }

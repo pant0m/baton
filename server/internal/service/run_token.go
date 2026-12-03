@@ -109,9 +109,9 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 			isSquadLeader = squad.LeaderAgentID == row.AgentID
 		}
 	}
-	var issueCreation bool
+	var delegatedChat, issueCreation bool
 	var issueCreationProjectID uuid.UUID
-	if row.Scope == "chat" && triggerUserID != uuid.Nil {
+	if row.Scope == "chat" {
 		chat, err := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: row.WorkspaceID, ID: row.ChatID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RunPrincipal{}, ErrInvalidRunToken
@@ -119,7 +119,8 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		if err != nil {
 			return RunPrincipal{}, fmt.Errorf("verify run token chat: %w", err)
 		}
-		issueCreation = chat.IssueCreation && chat.OwnerUserID == triggerUserID
+		delegatedChat = chat.IssueCreation
+		issueCreation = delegatedChat && triggerUserID != uuid.Nil && chat.OwnerUserID == triggerUserID && chat.AgentID == row.AgentID
 		if issueCreation {
 			issueCreationProjectID = chat.IssueCreationProjectID.Bytes
 		}
@@ -127,7 +128,7 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
 		WorkspaceID: row.WorkspaceID, SquadID: squadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff && !issueCreation, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil
 }
