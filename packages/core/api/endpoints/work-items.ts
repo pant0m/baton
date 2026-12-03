@@ -1,3 +1,4 @@
+import { ProjectActivityListSchema } from "../../activities/schema";
 import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
 import { SubtaskGraphSchema } from "../../issues/dag-schema";
 import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews-schema";
@@ -156,6 +157,13 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     listProjectMembers(projectId, scope = {}) {
       return request(() => projectMembers(projectId), scope, (data) => ProjectMemberListSchema.parse(data));
+    },
+    listProjectActivities(projectId, scope = {}) {
+      return request(
+        () => `${projectPath(projectId)}/activities`,
+        scope,
+        (data, headers) => ({ ...ProjectActivityListSchema.parse(data), truncated: truncated(headers) }),
+      );
     },
     addProjectMember(projectId, input, scope = {}) {
       const normalized = typeof input === "string" ? { userId: input } : input;
@@ -391,9 +399,14 @@ export function workItemEndpoints({ request }: RequestContext) {
     reorderPins(ids) {
       return request(`${pinsPath}/order`, { method: "PUT", body: { ids } }, (data) => PinListSchema.parse(data));
     },
-    listIssueViews(projectId, scope = {}) {
-      return request(() => projectId === undefined ? "/api/issue-views" : `/api/issue-views?project_id=${encodeURIComponent(projectId)}`,
-        scope, (data) => SavedIssueViewListSchema.parse(data));
+    listIssueViews(projectId, { includeCounts, ...scope } = {}) {
+      return request(() => {
+        const params = new URLSearchParams();
+        if (projectId !== undefined) params.set("project_id", projectId);
+        if (includeCounts) params.set("include_counts", "1");
+        const query = params.toString();
+        return query ? `/api/issue-views?${query}` : "/api/issue-views";
+      }, scope, (data) => SavedIssueViewListSchema.parse(data));
     },
     getIssueView(id, scope = {}) {
       return request(() => issueViewPath(id), scope, (data) => SavedIssueViewSchema.parse(data));

@@ -43,14 +43,28 @@ export function listFilters(key: QueryKey) {
 export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilters>) {
   const statuses = filters.statusKey;
   if (statuses.length && !statuses.includes(issue.statusKey)) return false;
+  if (filters.includeSubtasks === false && issue.parentId !== null) return false;
   if (filters.projectId !== undefined && filters.projectId !== (issue.projectId ?? "none")) return false;
+  if (filters.projectIds?.length && !filters.projectIds.includes(issue.projectId ?? "none")) return false;
   if (filters.parentId !== undefined && filters.parentId !== issue.parentId) return false;
   if (filters.priority !== undefined && filters.priority !== issue.priority) return false;
+  if (filters.priorities?.length && !filters.priorities.includes(issue.priority)) return false;
   if (filters.labelId !== undefined && !issue.labels.some(label => label.id === filters.labelId)) return false;
+  if (filters.labelIds?.length && !issue.labels.some(label => filters.labelIds!.includes(label.id))) return false;
   if (filters.typeKey !== undefined && (issue.issueTypeKey ?? "task") !== filters.typeKey) return false;
   if (filters.creator !== undefined && filters.creator !== encodeActorKey(issue.creator.type, issue.creator.id)) return false;
+  if (filters.creators?.length && !filters.creators.includes(encodeActorKey(issue.creator.type, issue.creator.id))) return false;
   if (filters.assignee !== undefined &&
     filters.assignee !== (issue.assignee ? encodeActorKey(issue.assignee.type, issue.assignee.id) : "none")) return false;
+  if (filters.assignees?.length &&
+    !filters.assignees.includes(issue.assignee ? encodeActorKey(issue.assignee.type, issue.assignee.id) : "none")) return false;
+  if (filters.assigneeType !== undefined) {
+    const kind = issue.assignee ? issue.assignee.type : "unassigned";
+    if (filters.assigneeType !== kind) return false;
+  }
+  if (filters.subscribed !== undefined && issue.subscribed !== filters.subscribed) return false;
+  if (filters.readState === "unread" && !issue.unread) return false;
+  if (filters.readState === "read" && issue.unread) return false;
   if (filters.createdWindow !== undefined) {
     const createdMs = Date.parse(issue.createdAt);
     if (Number.isNaN(createdMs) || createdMs < Date.now() - issueDateWindowMs(filters.createdWindow)) return false;

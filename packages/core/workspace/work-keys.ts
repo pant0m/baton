@@ -92,6 +92,7 @@ export const workPrefixes = {
   modelPricing: (wsId: string) => work(wsId, "model-pricing"),
   securityEncryption: (wsId: string) => work(wsId, "security-encryption"),
   projectMembers: (wsId: string) => work(wsId, "project-members"),
+  projectActivities: (wsId: string) => work(wsId, "project-activities"),
 };
 
 export const workKeys = {
@@ -161,7 +162,10 @@ export const workKeys = {
   activities: (wsId: string, issueId: string) => [...workPrefixes.activities(wsId), issueId] as const,
   issueAttachments: (wsId: string, issueId: string) => [...workPrefixes.issueAttachments(wsId), issueId] as const,
   pins: (wsId: string) => work(wsId, "pins"),
-  issueViews: (wsId: string, projectId?: string) => [...workPrefixes.issueViews(wsId), "list", projectId ?? null] as const,
+  issueViews: (wsId: string, projectId?: string, includeCounts = false) =>
+    includeCounts
+      ? [...workPrefixes.issueViews(wsId), "list", projectId ?? null, "counts"] as const
+      : [...workPrefixes.issueViews(wsId), "list", projectId ?? null] as const,
   issueView: (wsId: string, id: string) => [...workPrefixes.issueViews(wsId), "detail", id] as const,
   issueDependencies: (wsId: string, issueId: string) => [...workPrefixes.issueDependencies(wsId), issueId] as const,
   issueSubtaskGraph: (wsId: string, issueId: string) => [...workPrefixes.issueSubtaskGraph(wsId), issueId] as const,
@@ -200,6 +204,7 @@ export const workKeys = {
   modelPricing: workPrefixes.modelPricing,
   securityEncryption: workPrefixes.securityEncryption,
   projectMembers: (wsId: string, projectId: string) => [...workPrefixes.projectMembers(wsId), projectId] as const,
+  projectActivities: (wsId: string, projectId: string) => [...workPrefixes.projectActivities(wsId), projectId] as const,
 };
 
 // Key inspectors. Cache predicates read key segments through these instead of positional indexes.

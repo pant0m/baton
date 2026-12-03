@@ -3,7 +3,7 @@ import type { ApiClient } from "../api/client";
 import { workKeys } from "../workspace/work-keys";
 import type { IssueListFilters } from "./schema";
 
-export type BoardColumnFilters = Omit<IssueListFilters, "statusKey" | "sort" | "order">;
+export type BoardColumnFilters = Omit<IssueListFilters, "statusKey">;
 
 export function issuesQueryOptions(api: ApiClient, wsId: string, filters: IssueListFilters = {}) {
   return infiniteQueryOptions({
@@ -15,7 +15,11 @@ export function issuesQueryOptions(api: ApiClient, wsId: string, filters: IssueL
 }
 
 export function boardColumnQueryOptions(api: ApiClient, wsId: string, statusKey: string, filters: BoardColumnFilters = {}) {
-  return issuesQueryOptions(api, wsId, { ...filters, statusKey, sort: "position" });
+  const { sort, order, ...rest } = filters;
+  const sortFilters: IssueListFilters = sort && sort !== "position"
+    ? { ...rest, statusKey, sort, order }
+    : { ...rest, statusKey, sort: "position" };
+  return issuesQueryOptions(api, wsId, sortFilters);
 }
 
 export function issueQueryOptions(api: ApiClient, wsId: string, idOrIdentifier: string) {

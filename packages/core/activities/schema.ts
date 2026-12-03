@@ -79,3 +79,24 @@ export const ActivitySchema = z.record(z.string(), z.unknown()).transform((raw, 
 export const ActivityListSchema = z.object({ activities: z.array(ActivitySchema) });
 export type Activity = z.infer<typeof ActivitySchema>;
 export type ActivityList = z.infer<typeof ActivityListSchema> & { truncated: boolean };
+
+export const ProjectActivitySchema = z.record(z.string(), z.unknown()).transform((raw, ctx) => {
+  const parsed = ActivitySchema.safeParse(raw);
+  if (!parsed.success) {
+    ctx.addIssue({ code: "custom", message: "Invalid project activity fields" });
+    return z.NEVER;
+  }
+  const extra = z.object({
+    issue_identifier: z.string().default(""),
+    issue_title: z.string().default(""),
+  }).safeParse(raw);
+  return {
+    ...parsed.data,
+    issueIdentifier: extra.success ? extra.data.issue_identifier : "",
+    issueTitle: extra.success ? extra.data.issue_title : "",
+  };
+});
+
+export const ProjectActivityListSchema = z.object({ activities: z.array(ProjectActivitySchema) });
+export type ProjectActivity = z.infer<typeof ProjectActivitySchema>;
+export type ProjectActivityList = z.infer<typeof ProjectActivityListSchema> & { truncated: boolean };

@@ -21,6 +21,13 @@ export function projectMembersQueryOptions(api: ApiClient, wsId: string, project
   });
 }
 
+export function projectActivitiesQueryOptions(api: ApiClient, wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: workKeys.projectActivities(wsId, projectId),
+    queryFn: ({ signal }) => api.listProjectActivities(projectId, { workspaceId: wsId, signal }),
+  });
+}
+
 export function useProjectMembers(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
   return useQuery({
     ...projectMembersQueryOptions(api, wsId, projectId),
