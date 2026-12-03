@@ -108,7 +108,6 @@ export const docMessages = {
   docHistoryRollbackSummary: "回滚到 v{revision}",
   docHistoryNoSummary: "无变更摘要",
   docLiveClosedHeading: "实时连接已断开，已保留本地内容",
-  docLiveClosedEpoch: "所属连接轮次：{epoch}",
   docCopyLocalDraft: "复制本地内容",
   docCopyFailed: "复制失败",
   docRecoveredDraftsHeading: "服务端保留的草稿",

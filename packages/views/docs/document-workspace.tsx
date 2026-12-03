@@ -62,9 +62,6 @@ function LiveRecoveredDrafts({
           {t("close")}
         </Button>
       </div>
-      <p className="text-caption text-muted">
-        {t("docLiveClosedEpoch", { epoch: closed.epoch })}
-      </p>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-control border border-divider bg-canvas p-2 font-mono text-caption">
         {closed.content}
       </pre>
@@ -85,11 +82,9 @@ function LiveRecoveredDrafts({
             {items.map((item) => (
               <li key={item.id} className="grid gap-1">
                 <div className="flex flex-wrap items-center gap-2 text-caption">
-                  <span>
-                    {item.updatedAt
-                      ? formatDateTimeShort(item.updatedAt)
-                      : item.epoch}
-                  </span>
+                  {item.updatedAt && (
+                    <span>{formatDateTimeShort(item.updatedAt)}</span>
+                  )}
                   <Button
                     size="sm"
                     variant="secondary"

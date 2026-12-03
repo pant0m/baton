@@ -554,9 +554,11 @@ export function RichBody(props: Props) {
               latest.current.onInfo(editorInfo(ed));
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
-            if (reason === "rejected") latest.current.onAccessCheck();
+            if (reason === "rejected" || reason === "archived")
+              latest.current.onAccessCheck();
             if (
               latest.current.readOnly ||
+              reason === "archived" ||
               (reason === "document_limit" &&
                 session.limitedBodyBytes !== undefined) ||
               (reason === "rejected" && session.rejectedLive)

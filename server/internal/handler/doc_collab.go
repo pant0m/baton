@@ -302,7 +302,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if action == "check" && head.Archived {
-			h.writeDocError(w, "check live archive", service.ErrDocNotFound)
+			h.writeDocError(w, "check live archive", service.ErrDocArchived)
 			return
 		}
 		writeJSON(w, 200, head)
@@ -442,8 +442,10 @@ func (h *Handler) checkLiveSocket(socket *liveSocket, t *liveTicket) bool {
 	viewer, err := h.docs.CollabViewer(ctx, t.Workspace, t.ID)
 	if err == nil {
 		head, e := h.docs.CollabHead(viewer, t.Workspace, t.Doc)
-		if e == nil && !head.Archived {
+		if e == nil {
 			switch {
+			case head.Archived:
+				reason = "archived"
 			case head.Epoch != t.Epoch:
 				reason = "stale_epoch"
 			case t.Exp <= h.deps.Now().Unix():

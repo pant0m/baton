@@ -645,7 +645,8 @@ describe.skipIf(!api)("live Go and Node processes", () => {
         204,
       );
     }
-    await eventually(() => reason === "rejected");
+    const expectedReason = change === "archive" ? "archived" : "rejected";
+    await eventually(() => reason === expectedReason);
     if (change !== "archive" && change !== "delete") {
       text(owner, 0).insert(0, "owner ");
       await eventually(() => owner.unsyncedChanges === 0);
@@ -1250,7 +1251,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       expected_revision: 1,
       archived: true,
     });
-    await eventually(() => closeReason === "rejected");
+    await eventually(() => closeReason === "archived");
     drop(a);
 
     expect((await ticket(id)).enabled).toBe(false);
@@ -1268,7 +1269,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     });
     clients.add(attempt);
     await eventually(() => Boolean(preRefused));
-    expect(preRefused).toBe("rejected");
+    expect(preRefused).toBe("archived");
     expect(attempt.synced).toBe(false);
     drop(attempt);
 
