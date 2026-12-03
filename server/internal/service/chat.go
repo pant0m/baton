@@ -962,9 +962,10 @@ func reconstructChatOutput(rows []db.ListRunEventsInternalRow) (string, bool) {
 }
 
 func saveAssistantMessage(ctx context.Context, q *db.Queries, run db.Run, body, status string, now time.Time) (db.ChatMessage, error) {
+	clean, followUps := splitChatFollowUps(strings.ReplaceAll(NeutralDocMentions(body), "\x00", ""))
 	return q.UpsertAssistantChatMessage(ctx, db.UpsertAssistantChatMessageParams{
 		WorkspaceID: run.WorkspaceID, ChatID: run.ChatID.Bytes, TurnSeq: run.ChatTurnSeq.Int64, AuthorID: run.AgentID,
-		Body: strings.ReplaceAll(NeutralDocMentions(body), "\x00", ""), RunID: pgconv.UUID(run.ID), Status: status, CreatedAt: now,
+		Body: clean, FollowUps: followUps, RunID: pgconv.UUID(run.ID), Status: status, CreatedAt: now,
 	})
 }
 

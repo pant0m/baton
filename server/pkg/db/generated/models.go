@@ -248,6 +248,7 @@ type ChatMessage struct {
 	CreatedAt        time.Time          `json:"created_at"`
 	UpdatedAt        time.Time          `json:"updated_at"`
 	PublishedIssueID pgtype.UUID        `json:"published_issue_id"`
+	FollowUps        []string           `json:"-"`
 }
 
 type Comment struct {
