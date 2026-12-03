@@ -89,18 +89,50 @@ export function MentionMenu({
     />
   );
 }
-const labels = [
-  "docBlockParagraph",
-  "docBlockHeading",
-  "docBlockBullet",
-  "docBlockOrdered",
-  "docBlockTasks",
-  "docBlockQuote",
-  "docBlockCode",
-  "docBlockTable",
-  "docBlockRule",
-  "docBlockImage",
-] as const;
+type BlockItem = {
+  key:
+    | "docBlockParagraph"
+    | "docBlockHeading1"
+    | "docBlockHeading"
+    | "docBlockHeading3"
+    | "docBlockBullet"
+    | "docBlockOrdered"
+    | "docBlockTasks"
+    | "docBlockQuote"
+    | "docBlockCode"
+    | "docBlockMermaid"
+    | "docBlockTable"
+    | "docBlockRule"
+    | "docBlockImage"
+    | "docBlockFile";
+  hint: string;
+  aliases: readonly string[];
+};
+
+const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
+  { key: "docBlockParagraph", hint: "p", aliases: ["p", "text", "paragraph", "body", "normal", "段落"] },
+  { key: "docBlockHeading1", hint: "h1", aliases: ["h1", "heading1", "heading 1", "title", "#"] },
+  { key: "docBlockHeading", hint: "h2", aliases: ["h2", "heading2", "heading 2", "##", "标题"] },
+  { key: "docBlockHeading3", hint: "h3", aliases: ["h3", "heading3", "heading 3", "###"] },
+  { key: "docBlockBullet", hint: "ul", aliases: ["ul", "bullet", "list", "unordered", "-"] },
+  { key: "docBlockOrdered", hint: "ol", aliases: ["ol", "ordered", "number", "numbered", "1."] },
+  { key: "docBlockTasks", hint: "todo", aliases: ["todo", "task", "checkbox", "checklist", "[]", "任务清单"] },
+  { key: "docBlockQuote", hint: "quote", aliases: ["quote", "blockquote", ">"] },
+  { key: "docBlockCode", hint: "code", aliases: ["code", "codeblock", "pre", "```"] },
+  { key: "docBlockMermaid", hint: "mermaid", aliases: ["mermaid", "diagram", "flowchart", "chart", "图表"] },
+  { key: "docBlockTable", hint: "table", aliases: ["table", "grid"] },
+  { key: "docBlockRule", hint: "hr", aliases: ["hr", "divider", "rule", "line", "---", "分隔线"] },
+  { key: "docBlockImage", hint: "image", aliases: ["image", "img", "photo", "picture"] },
+  { key: "docBlockFile", hint: "file", aliases: ["file", "attachment", "upload", "pdf"] },
+];
+
+export function matchesSlashBlockItem(item: BlockItem, term: string): boolean {
+  const query = term.trim().toLowerCase();
+  if (!query) return true;
+  if (t(item.key).toLowerCase().includes(query)) return true;
+  return item.aliases.some((alias) => alias.includes(query));
+}
+
 export function BlockMenu({
   editor,
   from,
@@ -108,6 +140,8 @@ export function BlockMenu({
   term,
   active,
   image,
+  file,
+  onDone,
 }: {
   editor: Editor;
   from: number;
@@ -115,15 +149,26 @@ export function BlockMenu({
   term: string;
   active: number;
   image: () => void;
+  file: () => void;
+  onDone?: () => void;
 }) {
-  function insert(key: (typeof labels)[number]) {
-    const chain = editor.chain().focus().deleteRange({ from, to });
+  function insert(key: BlockItem["key"]) {
+    const chain = editor
+      .chain()
+      .focus(null, { scrollIntoView: false })
+      .deleteRange({ from, to });
     switch (key) {
       case "docBlockParagraph":
         chain.setParagraph().run();
         break;
+      case "docBlockHeading1":
+        chain.setHeading({ level: 1 }).run();
+        break;
       case "docBlockHeading":
         chain.setHeading({ level: 2 }).run();
+        break;
+      case "docBlockHeading3":
+        chain.setHeading({ level: 3 }).run();
         break;
       case "docBlockBullet":
         chain.toggleBulletList().run();
@@ -140,6 +185,12 @@ export function BlockMenu({
       case "docBlockCode":
         chain.setCodeBlock().run();
         break;
+      case "docBlockMermaid":
+        chain
+          .setCodeBlock({ language: "mermaid" })
+          .insertContent("flowchart TD\n  A --> B")
+          .run();
+        break;
       case "docBlockTable":
         chain.insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run();
         break;
@@ -150,29 +201,39 @@ export function BlockMenu({
         chain.run();
         image();
         break;
+      case "docBlockFile":
+        chain.run();
+        file();
+        break;
     }
+    onDone?.();
   }
+  const filtered = SLASH_BLOCK_ITEMS.filter((item) =>
+    matchesSlashBlockItem(item, term),
+  );
   return (
     <div
       role="listbox"
       aria-label={t("docInsertBlock")}
-      className="grid max-h-60 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+      className="grid max-h-64 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
     >
-      {labels
-        .filter((key) => t(key).includes(term))
-        .map((key, index) => (
-          <button
-            type="button"
-            role="option"
-            aria-selected={index === active}
-            key={key}
-            className="cursor-pointer px-3 py-1 text-start hover:bg-surface-subtle aria-selected:bg-info-surface"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => insert(key)}
-          >
-            {t(key)}
-          </button>
-        ))}
+      {filtered.map((item, index) => (
+        <button
+          type="button"
+          role="option"
+          aria-label={t(item.key)}
+          aria-selected={index === active}
+          key={item.key}
+          className="flex cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-1 text-start text-caption hover:bg-surface-subtle aria-selected:bg-info-surface"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => insert(item.key)}
+        >
+          <span>{t(item.key)}</span>
+          <span aria-hidden="true" className="font-mono text-dense text-muted">
+            {item.hint}
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

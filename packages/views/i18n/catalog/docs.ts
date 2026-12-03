@@ -128,6 +128,8 @@ export const docMessages = {
   docFormatLinkPlaceholder: "输入链接地址（https://…）",
   docFormatLinkApply: "应用",
   docFormatLinkRemove: "移除链接",
+  docBlockMermaid: "Mermaid 图表",
+  docBlockFile: "文件",
 } as const;
 
 export const englishDocMessages = {

@@ -1,6 +1,6 @@
-import { encode } from "@baton/editor";
+import { decode, encode } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { mountIssues, project } from "../issues/issue-test-support";
@@ -31,10 +31,16 @@ function makeDoc(id: string, title: string, content: string, revision = 1) {
   };
 }
 
-function mountDoc(id: string, content: string) {
+function mountDoc(
+  id: string,
+  content: string,
+  extraRespond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined,
+) {
   let doc = makeDoc(id, "UX Doc", content);
   return mountIssues(<DocsPage selectedDocId={id} />, {
     respond: (url, method, body) => {
+      const custom = extraRespond?.(url, method, body);
+      if (custom) return custom;
       if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
       if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
       if (url.pathname === `/api/docs/${id}/comments`) return Response.json({ comments: [] });
@@ -101,4 +107,93 @@ test("selection formatting toolbar toggles inline marks, links, block types, and
   fireEvent.click(within(freshToolbar).getByRole("button", { name: t("docSelectionComment") }));
   const dialog = await screen.findByRole("dialog", { name: t("docCommentPopoverTitle") });
   expect((within(dialog).getByLabelText(t("docCommentQuoteLabel")) as HTMLInputElement).value).toBe("Hello");
+});
+
+test("slash menu exposes all 14 blocks, filters by English/Markdown aliases, inserts Mermaid blocks, and uploads downloadable files", async () => {
+  const uploadedId = "12345678-1234-4123-8123-1234567890ab";
+  const OriginalXHR = globalThis.XMLHttpRequest;
+  class MockUploadXHR {
+    status = 201;
+    responseText = JSON.stringify({
+      id: uploadedId,
+      filename: "design-spec.pdf",
+      content_type: "application/pdf",
+      size: 1024,
+      url: `/api/attachments/${uploadedId}`,
+      created_at: timestamp,
+    });
+    withCredentials = false;
+    upload: { onprogress?: (event: ProgressEvent) => void } = {};
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    open() {}
+    setRequestHeader() {}
+    send() {
+      queueMicrotask(() => this.onload?.());
+    }
+    abort() {}
+  }
+  globalThis.XMLHttpRequest = MockUploadXHR as unknown as typeof XMLHttpRequest;
+
+  try {
+    mountDoc("doc-slash", "");
+
+    const el = await screen.findByLabelText(t("docContentLabel"));
+    const ed = (el as HTMLElement & { editor: Editor }).editor;
+
+    function typeSlash(term: string) {
+      act(() => {
+        ed.commands.setContent(decode("", ed.schema));
+        ed.view.focus();
+        ed.commands.insertContent("/" + term);
+      });
+    }
+
+    // All 14 items are listed on bare "/"
+    typeSlash("");
+    const listbox = await screen.findByRole("listbox", { name: t("docInsertBlock") });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(14);
+
+    // Alias search checks
+    const aliasCases = [
+      ["h1", "docBlockHeading1"],
+      ["h2", "docBlockHeading"],
+      ["h3", "docBlockHeading3"],
+      ["mermaid", "docBlockMermaid"],
+      ["table", "docBlockTable"],
+      ["code", "docBlockCode"],
+      ["todo", "docBlockTasks"],
+      ["quote", "docBlockQuote"],
+      ["image", "docBlockImage"],
+      ["file", "docBlockFile"],
+      ["hr", "docBlockRule"],
+    ] as const;
+    for (const [alias, key] of aliasCases) {
+      typeSlash(alias);
+      expect(await screen.findByRole("option", { name: t(key) })).toBeTruthy();
+    }
+
+    // Inserting Mermaid diagram creates a mermaid codeBlock
+    typeSlash("mermaid");
+    fireEvent.click(await screen.findByRole("option", { name: t("docBlockMermaid") }));
+    expect(ed.state.doc.firstChild?.type.name).toBe("codeBlock");
+    expect(ed.state.doc.firstChild?.attrs.language).toBe("mermaid");
+
+    // Selecting File uploads a non-image attachment and inserts a downloadable file link
+    typeSlash("file");
+    fireEvent.click(await screen.findByRole("option", { name: t("docBlockFile") }));
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][data-file-upload="attachment"]');
+    expect(fileInput).toBeTruthy();
+    const pdf = new File(["%PDF-1.4"], "design-spec.pdf", { type: "application/pdf" });
+    fireEvent.change(fileInput!, { target: { files: [pdf] } });
+
+    await waitFor(() => {
+      expect(encode(ed.state.doc)).toContain(`[design-spec.pdf](/api/attachments/${uploadedId})`);
+    });
+    const link = el.querySelector<HTMLAnchorElement>('a[data-attachment-link="true"]');
+    expect(link?.getAttribute("href")).toContain(`/api/attachments/${uploadedId}?download=1`);
+  } finally {
+    globalThis.XMLHttpRequest = OriginalXHR;
+  }
 });

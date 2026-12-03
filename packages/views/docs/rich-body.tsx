@@ -72,7 +72,8 @@ export function RichBody(props: Props) {
   const latest = useRef(props);
   latest.current = props;
   const host = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null);
+    input = useRef<HTMLInputElement>(null),
+    fileAttachmentInput = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
   const bound = useRef(false);
   const rejoin = useRef<(() => void) | undefined>(undefined);
@@ -243,7 +244,7 @@ export function RichBody(props: Props) {
     }
     async function insertAt(
       pos: number,
-      work: () => Promise<Record<string, unknown>>,
+      work: () => Promise<Record<string, unknown> | Record<string, unknown>[]>,
       fallback?: string,
     ) {
       const id = Symbol();
@@ -275,7 +276,31 @@ export function RichBody(props: Props) {
           attrs: { src: "/api/attachments/" + row.id, alt: file.name },
         };
       });
+    const uploadAttachmentFile = (file: File, pos: number) =>
+      void insertAt(pos, async () => {
+        const row = await api.uploadAttachment(file);
+        if (file.type.startsWith("image/")) {
+          return {
+            type: "image",
+            attrs: { src: "/api/attachments/" + row.id, alt: file.name },
+          };
+        }
+        return [
+          {
+            type: "text",
+            text: file.name,
+            marks: [
+              {
+                type: "link",
+                attrs: { href: "/api/attachments/" + row.id },
+              },
+            ],
+          },
+          { type: "text", text: " " },
+        ];
+      });
     const fileInput = input.current!;
+    const attachmentInput = fileAttachmentInput.current!;
     const choose = () => {
       if (!latest.current.readOnly) {
         for (const file of fileInput.files ?? [])
@@ -283,7 +308,15 @@ export function RichBody(props: Props) {
       }
       fileInput.value = "";
     };
+    const chooseAttachment = () => {
+      if (!latest.current.readOnly) {
+        for (const file of attachmentInput.files ?? [])
+          uploadAttachmentFile(file, ed.state.selection.from);
+      }
+      attachmentInput.value = "";
+    };
     fileInput.addEventListener("change", choose);
+    attachmentInput.addEventListener("change", chooseAttachment);
     const ed = new Editor({
       element,
       extensions,
@@ -425,9 +458,12 @@ export function RichBody(props: Props) {
         link: (mark) => {
           const a = document.createElement("a");
           const href = String(mark.attrs.href);
-          if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href))
+          if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href)) {
             a.href = (api.baseUrl ?? "") + href.split("?")[0] + "?download=1";
-          else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
+            a.dataset.attachmentLink = "true";
+            a.className =
+              "inline-flex items-center gap-1 rounded-control border border-divider bg-surface-subtle px-1.5 py-0.5 text-caption no-underline hover:underline";
+          } else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           return { dom: a, contentDOM: a };
@@ -602,6 +638,7 @@ export function RichBody(props: Props) {
       ed.destroy();
       editor.current = undefined;
       fileInput.removeEventListener("change", choose);
+      attachmentInput.removeEventListener("change", chooseAttachment);
     };
   }, [api, ws.id, ws.slug]);
   useEffect(() => {
@@ -652,6 +689,13 @@ export function RichBody(props: Props) {
         className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />
+      <input
+        ref={fileAttachmentInput}
+        type="file"
+        data-file-upload="attachment"
+        hidden
+        multiple
+      />
       {Array.from(portals, ([el, child]) => createPortal(child, el))}
       {error && (
         <Callout tone="warning" role="alert">
@@ -722,6 +766,8 @@ export function RichBody(props: Props) {
               {...trigger}
               term={trigger.value}
               image={() => input.current?.click()}
+              file={() => fileAttachmentInput.current?.click()}
+              onDone={() => setTrigger(undefined)}
             />
           )}
         </div>
