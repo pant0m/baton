@@ -15,7 +15,6 @@ import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { StatusLibraryPanel } from "./status-library-panel";
-import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 
 const MAX_PROJECT_CHIPS = 6;
@@ -88,7 +87,7 @@ export function WorkflowsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-heading font-semibold">
                           <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>
-                            {workflowDisplayName(workflow)}
+                            {workflow.name}
                           </NavigationLink>
                         </h2>
                         {workflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}

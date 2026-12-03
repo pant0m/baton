@@ -232,8 +232,6 @@ export const commonMessages = {
   errorNotSupportedYet: "暂不支持此操作，未作任何更改。",
   errorBuiltinStatus: "内置状态的名称和颜色不可更改，也不可归档。请选择自定义状态。",
   errorStatusInUse: "任务或工作流仍在使用此状态。请先迁移任务，并从工作流中移除此状态。",
-  errorDefaultWorkflow: "默认工作流的名称和步骤由系统管理，本次修改未保存。",
-  errorDefaultWorkflowChanged: "默认工作流的步骤已发生变化，请查看最新步骤后重新保存说明。",
   errorWorkflowInUse: "仍有项目在使用此工作流。请先为这些项目更换工作流。",
   errorStepsInUse: "部分移出的状态仍有任务，请选择接收任务的步骤。",
   errorDuplicateResource: "此资源已添加，请使用已有条目或选择其他资源。",

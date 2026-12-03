@@ -16,8 +16,6 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { statusLabel } from "../shared/status-label";
 import { settingsError, sortLabels } from "./settings-controls";
 import { LoadFeedback } from "../shared/load-feedback";
-import { workflowDisplayName } from "./workflow-display-name";
-import { WorkflowOverview } from "./workflow-overview";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
 import { archivedNewHandler, HandlerText, handlerLabel, WorkflowStepFields } from "./workflow-step-fields";
@@ -52,7 +50,7 @@ function WorkflowEditorContent({ id }: { id?: string }) {
   if (fetched && !initialized) setInitialized(true);
   const workflowReady = id === undefined || initialized || fetched;
   const flow = workflowReady ? workflow.data : undefined;
-  const needsMembers = canRead && (id === undefined || flow?.isDefault === false);
+  const needsMembers = canRead && (id === undefined || flow !== undefined);
   const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: needsMembers });
   const agentQuery = useWorkspaceAgents(needsMembers);
   const agents = agentQuery.data?.agents;
@@ -71,15 +69,17 @@ function WorkflowEditorContent({ id }: { id?: string }) {
     <section className="grid gap-6">
       <header className="grid justify-items-start gap-2">
         <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.settingsWorkflows(workspace.slug)}>{t("workflowBackToList")}</NavigationLink>
-        <h1 className="text-title font-semibold tracking-tight wrap-anywhere">
-          {flow ? workflowDisplayName(flow) : t(id === undefined ? "workflowNew" : "workflows")}
-        </h1>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h1 className="text-title font-semibold tracking-tight wrap-anywhere">
+            {flow?.name ?? t(id === undefined ? "workflowNew" : "workflows")}
+          </h1>
+          {flow?.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
+        </div>
       </header>
       {canRead ? <LoadFeedback queries={queries} pending={!workflowReady} /> :
         <Callout tone="warning" role="alert">{t("errorForbidden")}</Callout>}
       {ready && (canWrite ?
-        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} squads={squads}
-          refetchWorkflow={workflow.refetch} refreshingWorkflow={workflow.isFetching} /> :
+        <WorkflowForm workflow={flow} library={library} members={members.data?.members ?? []} membersTruncated={members.data?.truncated} agents={agents} squads={squads} /> :
         flow && <>
           {memberNamesUnavailable && <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
             <p role="status">{t("workflowMemberNamesUnavailable")}</p>
@@ -105,49 +105,39 @@ function ReadonlyWorkflow({ workflow, library, members, membersTruncated, agents
   return (
     <div className="grid gap-3">
       {workflow.description && <p className="whitespace-pre-wrap wrap-anywhere">{workflow.description}</p>}
-      {workflow.isDefault ? (
-        <>
-          <p className="text-muted">{t("workflowDefaultExplanation")}</p>
-          <WorkflowOverview steps={workflow.steps} library={library} />
-        </>
-      ) : (
-        <>
-          <h2 className="text-heading font-semibold">{t("workflowSteps")}</h2>
-          {!workflow.steps.length && <p className="text-muted">{t("workflowStepsEmpty")}</p>}
-          <ol className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
-            {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
-              <li className="grid gap-2 py-3" key={step.statusKey}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-medium">{statusName(step.statusKey)}</h3>
-                  {step.requiresReview && <Badge tone="info">{t("workflowReviewGateBadge")}</Badge>}
-                </div>
-                <HandlerText
-                  label={handlerLabel(step.handler, members, membersTruncated, agents, squads)}
-                  instructions={step.instructions}
-                  requiresReview={step.requiresReview}
-                />
-                <dl className="grid gap-1 text-caption">
-                  <div className="flex flex-wrap gap-2">
-                    <dt className="text-muted">{t("workflowNext")}</dt>
-                    <dd>{step.effectiveNextStatusKey ? statusName(step.effectiveNextStatusKey) : t("workflowDefaultNoNext")}</dd>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <dt className="text-muted">{t("workflowBack")}</dt>
-                    <dd>{step.backStatusKey ? statusName(step.backStatusKey) : t("workflowNoBack")}</dd>
-                  </div>
-                </dl>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
+      <h2 className="text-heading font-semibold">{t("workflowSteps")}</h2>
+      {!workflow.steps.length && <p className="text-muted">{t("workflowStepsEmpty")}</p>}
+      <ol className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4">
+        {[...workflow.steps].sort((a, b) => a.position - b.position).map(step => (
+          <li className="grid gap-2 py-3" key={step.statusKey}>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-medium">{statusName(step.statusKey)}</h3>
+              {step.requiresReview && <Badge tone="info">{t("workflowReviewGateBadge")}</Badge>}
+            </div>
+            <HandlerText
+              label={handlerLabel(step.handler, members, membersTruncated, agents, squads)}
+              instructions={step.instructions}
+              requiresReview={step.requiresReview}
+            />
+            <dl className="grid gap-1 text-caption">
+              <div className="flex flex-wrap gap-2">
+                <dt className="text-muted">{t("workflowNext")}</dt>
+                <dd>{step.effectiveNextStatusKey ? statusName(step.effectiveNextStatusKey) : t("workflowDefaultNoNext")}</dd>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <dt className="text-muted">{t("workflowBack")}</dt>
+                <dd>{step.backStatusKey ? statusName(step.backStatusKey) : t("workflowNoBack")}</dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
 
 const localLabels: Record<WorkflowDraftError["reason"], MessageKey> = {
   name: "workflowNameInvalid",
-  reserved_name: "workflowNameReserved",
   name_control: "workflowNameControl",
   description: "workflowDescriptionInvalid",
   required: "workflowRequiredSteps",
@@ -196,22 +186,19 @@ function workflowErrors(cause: unknown, steps: readonly WorkflowStepInput[], mem
   return matching.length === 1 ? [{ ...error, statusKey: matching[0]?.statusKey }] : [listError];
 }
 
-function WorkflowForm({ workflow, library, members, membersTruncated, agents, squads, refetchWorkflow, refreshingWorkflow }: {
+function WorkflowForm({ workflow, library, members, membersTruncated, agents, squads }: {
   workflow?: Workflow;
   library: ReadonlyMap<string, Status>;
   members: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
   squads?: readonly Squad[];
-  refetchWorkflow: () => Promise<unknown>;
-  refreshingWorkflow: boolean;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const navigation = useNavigation();
   const create = useCreateWorkflowMutation(api, id);
   const update = useUpdateWorkflowMutation(api, id);
-  const isDefault = workflow?.isDefault === true;
   const [name, setName] = useState(workflow?.name ?? "");
   const [description, setDescription] = useState(workflow?.description ?? "");
   const [draft, setDraft] = useState<Step[]>(() => {
@@ -240,12 +227,12 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, sq
   }
 
   async function save(retryInput?: UpdateWorkflowInput) {
-    if (pending || (isDefault && refreshingWorkflow)) return;
+    if (pending) return;
     setErrors([]);
     setSaved(false);
-    const input = retryInput ?? { name: name.trim(), description, steps: isDefault ? workflow.steps : ordered };
+    const input = retryInput ?? { name: name.trim(), description, steps: ordered };
     if (input.steps.some(invalidHandler)) return;
-    const invalid = validateWorkflowDraft(input.name, input.description, input.steps, isDefault)
+    const invalid = validateWorkflowDraft(input.name, input.description, input.steps)
       .map(({ reason, ...error }) => ({
         ...error, message: t(reason === "name" && !input.name ? "workflowNameRequired" : localLabels[reason]),
       }));
@@ -265,12 +252,7 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, sq
     } catch (cause) {
       if (!workflow || !handleRemapError(cause, input)) {
         closeRemap();
-        if (isDefault && cause instanceof ApiError && cause.code === "default_workflow") {
-          setErrors([{ message: t("errorDefaultWorkflowChanged") }]);
-          void refetchWorkflow();
-        } else {
-          setErrors(workflowErrors(cause, input.steps, members));
-        }
+        setErrors(workflowErrors(cause, input.steps, members));
       }
     }
   }
@@ -279,72 +261,64 @@ function WorkflowForm({ workflow, library, members, membersTruncated, agents, sq
     <>
       <form className="grid gap-5" noValidate onSubmit={event => { event.preventDefault(); void save(); }}>
         <div className="grid min-w-0 gap-5">
-          {!isDefault && <Field label={t("workflowName")} error={fieldError("name")}>
+          <Field label={t("workflowName")} error={fieldError("name")}>
             {props => <Input {...props} required disabled={pending} value={name} onChange={event => editDraft(() => setName(event.target.value))} />}
-          </Field>}
+          </Field>
           <Field label={t("workflowDescription")} error={fieldError("description")}>
             {props => <Textarea {...props} disabled={pending} value={description} onChange={event => editDraft(() => setDescription(event.target.value))} />}
           </Field>
-          {isDefault ? (
-            <>
-              <p className="text-muted">{t("workflowDefaultExplanation")}</p>
-              <WorkflowOverview steps={workflow.steps} library={library} />
-            </>
-          ) : (
-            <>
-              <fieldset disabled={pending} className="grid gap-2 rounded-panel border border-divider bg-surface px-4 py-3">
-                <legend className="px-1 font-medium">{t("workflowStatuses")}</legend>
-                {!library.size && <p className="text-muted">{t("statusesEmpty")}</p>}
-                <div className="flex flex-wrap gap-x-5 gap-y-3">
-                  {[...library].map(([key, status]) => (
-                    <label key={key} className="flex items-center gap-2">
-                      <Checkbox checked={selected.has(key)} disabled={required.has(key)} onChange={event =>
-                        editDraft(() => setDraft(event.target.checked ? [...ordered, newStep(key)] :
-                          ordered.filter(step => step.statusKey !== key)))} />
-                      <span className="wrap-anywhere">{statusLabel(status)}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <div className="grid gap-2">
-                <h2 className="text-heading font-semibold">{t("workflowSteps")}</h2>
-                {fieldError("steps") && <Callout tone="warning" role="alert">{fieldError("steps")}</Callout>}
-                {ordered.length === 0 && <p className="text-muted">{t("workflowStepsEmpty")}</p>}
-                <div className="rounded-panel border border-divider bg-surface px-4 md:px-6">
-                  <SortableList items={ordered.map(step => ({
-                    id: step.statusKey,
-                    label: statusName(step.statusKey),
-                    sortable: !fixedWorkflowStep(step.statusKey),
-                    step,
-                  }))} labels={sortLabels} pending={pending}
-                    onReorder={keys => editDraft(() => {
-                      const byKey = new Map(ordered.map(step => [step.statusKey, step]));
-                      setDraft([...ordered.filter(step => fixedWorkflowStep(step.statusKey)), ...keys.map(key => byKey.get(key)!)]);
-                    })}
-                    renderItem={({ step, label }) => {
-                      const next = effectiveNext(defaultSteps, step.statusKey, categories);
-                      return (
-                        <fieldset disabled={pending} className="min-w-0">
-                          <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents} squads={squads}
-                            targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
-                            defaultNextLabel={next ? t("workflowDefaultNext", { name: statusName(next) }) :
-                              t("workflowDefaultNoNext")}
-                            error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
-                              .map(error => [error.field, error.message]))}
-                            change={patch => editDraft(() => setDraft(ordered.map(item => item.statusKey === step.statusKey ?
-                              { ...item, ...patch } : item)))} />
-                        </fieldset>
-                      );
-                    }} />
-                </div>
-              </div>
-            </>
-          )}
+          {workflow?.isDefault && <p className="text-muted">{t("workflowDefaultHandoffScope")}</p>}
+          <fieldset disabled={pending} className="grid gap-2 rounded-panel border border-divider bg-surface px-4 py-3">
+            <legend className="px-1 font-medium">{t("workflowStatuses")}</legend>
+            {!library.size && <p className="text-muted">{t("statusesEmpty")}</p>}
+            <div className="flex flex-wrap gap-x-5 gap-y-3">
+              {[...library].map(([key, status]) => (
+                <label key={key} className="flex items-center gap-2">
+                  <Checkbox checked={selected.has(key)} disabled={required.has(key)} onChange={event =>
+                    editDraft(() => setDraft(event.target.checked ? [...ordered, newStep(key)] :
+                      ordered.filter(step => step.statusKey !== key)))} />
+                  <span className="wrap-anywhere">{statusLabel(status)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="grid gap-2">
+            <h2 className="text-heading font-semibold">{t("workflowSteps")}</h2>
+            {fieldError("steps") && <Callout tone="warning" role="alert">{fieldError("steps")}</Callout>}
+            {ordered.length === 0 && <p className="text-muted">{t("workflowStepsEmpty")}</p>}
+            <div className="rounded-panel border border-divider bg-surface px-4 md:px-6">
+              <SortableList items={ordered.map(step => ({
+                id: step.statusKey,
+                label: statusName(step.statusKey),
+                sortable: !fixedWorkflowStep(step.statusKey),
+                step,
+              }))} labels={sortLabels} pending={pending}
+                onReorder={keys => editDraft(() => {
+                  const byKey = new Map(ordered.map(step => [step.statusKey, step]));
+                  setDraft([...ordered.filter(step => fixedWorkflowStep(step.statusKey)), ...keys.map(key => byKey.get(key)!)]);
+                })}
+                renderItem={({ step, label }) => {
+                  const next = effectiveNext(defaultSteps, step.statusKey, categories);
+                  return (
+                    <fieldset disabled={pending} className="min-w-0">
+                      <WorkflowStepFields step={step} persistedHandler={persistedHandlers.get(step.statusKey)} name={label} fixed={fixedWorkflowStep(step.statusKey)} members={members} membersTruncated={membersTruncated} agents={agents} squads={squads}
+                        targets={targets.filter(option => option.value !== step.statusKey)} statusName={statusName}
+                        defaultNextLabel={next ? t("workflowDefaultNext", { name: statusName(next) }) :
+                          t("workflowDefaultNoNext")}
+                        error={Object.fromEntries(errors.filter(error => error.statusKey === step.statusKey && error.field)
+                          .map(error => [error.field, error.message]))}
+                        change={patch => editDraft(() => setDraft(ordered.map(item => item.statusKey === step.statusKey ?
+                          { ...item, ...patch } : item)))} />
+                    </fieldset>
+                  );
+                }} />
+            </div>
+          </div>
         </div>
-        {errors.filter(error => !error.field || (isDefault && !["name", "description"].includes(error.field)))
+        {errors.filter(error => !error.field)
           .map(error => <Callout key={error.message} tone="warning" role="alert">{error.message}</Callout>)}
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" loading={pending} disabled={(isDefault && refreshingWorkflow) || ordered.some(invalidHandler)}>{t("save")}</Button>
+          <Button type="submit" loading={pending} disabled={ordered.some(invalidHandler)}>{t("save")}</Button>
           {saved && <p role="status" className="text-muted">{t("saved")}</p>}
         </div>
       </form>
