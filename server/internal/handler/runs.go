@@ -60,6 +60,8 @@ type runResponse struct {
 	TriggerCommentID        *uuid.UUID `json:"trigger_comment_id,omitempty"`
 	TriggerCommentExcerpt   string     `json:"trigger_comment_excerpt,omitempty"`
 	CostUSD                 *float64   `json:"cost_usd,omitempty"`
+	SilentCheckinAt         *time.Time `json:"silent_checkin_at,omitempty"`
+	SilentCheckinNote       string     `json:"silent_checkin_note,omitempty"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -89,6 +91,8 @@ func toRunResponse(row db.Run) runResponse {
 		RoutedFromRunID:         pgconv.PtrUUID(row.RoutedFromRunID),
 		RouteReason:             row.RouteReason,
 		EffectiveModel:          row.EffectiveModel,
+		SilentCheckinAt:         pgconv.PtrTimestamptz(row.SilentCheckinAt),
+		SilentCheckinNote:       row.SilentCheckinNote,
 	}
 }
 
@@ -191,8 +195,6 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Get("/api/runs/{id}/events", h.listRunEvents)
 	scoped.Get("/api/runs/{id}/usage", h.listRunUsage)
 	scoped.Get("/api/runs/{id}/export", h.exportRun)
-	scoped.Post("/api/runs/{id}/cancel", h.cancelRun)
-	scoped.Post("/api/runs/{id}/retry", h.retryRun)
 	scoped.Get("/api/runs/{id}/inputs", h.listRunInputs)
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
 	daemon := scoped.With(middleware.RequirePAT, allowUnknownJSONFields)

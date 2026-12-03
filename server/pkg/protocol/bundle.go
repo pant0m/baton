@@ -167,6 +167,7 @@ type RunDescriptor struct {
 	RunMode         string     `json:"run_mode,omitempty"` // "json" or "rpc"
 	Attempt         int        `json:"attempt"`
 	TriggerKind     string     `json:"trigger_kind"`
+	WakeupID        *uuid.UUID `json:"wakeup_id,omitempty"`
 	Generation      int64      `json:"generation"`
 	SessionID       string     `json:"session_id,omitempty"`
 	RouteIndex      int        `json:"route_index,omitempty"`
@@ -221,6 +222,7 @@ type ChatExecutionSnapshot struct {
 	AutoMode           bool                 `json:"auto_mode,omitempty"`
 	IssueCreation      bool                 `json:"issue_creation,omitempty"`
 	SuggestFollowUps   bool                 `json:"suggest_follow_ups,omitempty"`
+	OpeningAlreadySent bool                 `json:"opening_already_sent,omitempty"`
 	TurnSeq            int64                `json:"turn_seq"`
 	TriggerMessageID   uuid.UUID            `json:"trigger_message_id"`
 	TriggerBody        string               `json:"trigger_body"`

@@ -69,6 +69,46 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Get("/api/chats/{id}/suggestions", h.getChatSuggestions)
 }
 
+func (h *Handler) listChatMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrChatNotFound)
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "limit", "before_turn_seq")
+	if !ok {
+		return
+	}
+	var in service.ChatGetInput
+	if raw := values.Get("limit"); raw != "" {
+		limit, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			writeValidationError(w, "limit", "expected an integer from 1 to 200")
+			return
+		}
+		in.Limit = int32(limit)
+	}
+	if raw := values.Get("before_turn_seq"); raw != "" {
+		seq, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeValidationError(w, "before_turn_seq", "expected a positive turn sequence")
+			return
+		}
+		in.BeforeTurnSeq = &seq
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	page, err := h.chats.ListMessages(r.Context(), ws.ID, member.UserID, id, in)
+	if err != nil {
+		if errors.Is(err, service.ErrRunForbidden) {
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+		h.collaborationError(w, "list chat messages", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, page)
+}
+
 func (h *Handler) getChatSummary(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readCollaborationQuery(w, r); !ok {
 		return

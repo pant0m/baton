@@ -148,9 +148,16 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	if r.Method == http.MethodPost && run && principal.Scope == "chat" && principal.IsChiefOfStaff {
 		allowedRunFields = append(allowedRunFields, "attachment_ids")
 	}
-	// The service scopes text edits and squad reassignments to their permitted issues.
+	// The service scopes text edits, squad reassignments, and Chief of Staff updates to their permitted issues.
 	if r.Method == http.MethodPatch && run {
 		switch {
+		case principal.IsChiefOfStaff && !principal.IssueCreation:
+			allowedRunFields = []string{
+				"title", "description", "acceptance_criteria", "revision",
+				"assignee", "priority", "project_id", "label_ids", "parent_id",
+				"due_date", "start_date", "custom_fields", "issue_type_key",
+				"status_key", "owner_id", "review_summary", "review_comment_id",
+			}
 		case fields["title"] != nil || fields["description"] != nil:
 			allowedRunFields = []string{"title", "description", "revision"}
 		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:
@@ -603,6 +610,59 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.DescriptionAttachmentIDs != nil {
 		h.attachments.Kick()
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
+}
+
+func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
+	var fields map[string]json.RawMessage
+	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
+		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+	}) {
+		return
+	}
+	if fields == nil {
+		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+		return
+	}
+	dropUnknownJSONFields(r, fields, "old_text", "new_text", "revision")
+	for field := range fields {
+		if field != "old_text" && field != "new_text" && field != "revision" {
+			writeValidationError(w, field, "unknown description edit field")
+			return
+		}
+	}
+	oldRaw, hasOld := fields["old_text"]
+	if !hasOld {
+		writeValidationError(w, "old_text", "old_text is required")
+		return
+	}
+	oldText, ok := readIssueValue[string](w, "old_text", oldRaw)
+	if !ok {
+		return
+	}
+	newRaw, hasNew := fields["new_text"]
+	if !hasNew {
+		writeValidationError(w, "new_text", "new_text is required")
+		return
+	}
+	newText, ok := readIssueValue[string](w, "new_text", newRaw)
+	if !ok {
+		return
+	}
+	in := service.IssueDescriptionEditInput{OldText: *oldText, NewText: *newText}
+	if revRaw, hasRev := fields["revision"]; hasRev {
+		rev, ok := readIssueValue[int32](w, "revision", revRaw)
+		if !ok {
+			return
+		}
+		in.Revision = rev
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	issue, err := h.issues.EditDescription(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	if err != nil {
+		h.writeIssueError(w, "edit issue description", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }

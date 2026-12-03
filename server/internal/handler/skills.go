@@ -16,20 +16,24 @@ import (
 	"baton/server/internal/service"
 )
 
-func (h *Handler) skillRoutes(scoped, writes chi.Router) {
-	scoped.Get("/api/skills/{id}", h.getSkill)
-	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/skills", h.listAgentSkills)
+func (h *Handler) chiefSkillRoutes(actor chi.Router) {
+	actor.With(requireUserOrChiefOfStaff).Get("/api/skills/{id}", h.getSkill)
+	actor.With(requireUserOrChiefOfStaff, h.requireVisibleAgent).Get("/api/agents/{id}/skills", h.listAgentSkills)
 
-	writes.Post("/api/skills", h.createSkill)
-	writes.Patch("/api/skills/{id}", h.updateSkill)
+	admin := actor.With(requireAdminOrChiefOfStaffAdmin)
+	admin.Post("/api/skills", h.createSkill)
+	admin.Patch("/api/skills/{id}", h.updateSkill)
+	admin.With(h.requireVisibleAgent).Put("/api/agents/{id}/skills/{skill_id}", h.bindSkill)
+	admin.With(h.requireVisibleAgent).Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
+}
+
+func (h *Handler) skillRoutes(_, writes chi.Router) {
 	writes.Delete("/api/skills/{id}", h.deleteSkill)
 	writes.Put("/api/skills/{id}/files", h.putSkillFile)
 	writes.Delete("/api/skills/{id}/files", h.deleteSkillFile)
 	writes.Post("/api/skills/import/upload", h.importSkillUpload)
 	writes.Post("/api/skills/import/github", h.importSkillGitHub)
 	writes.Post("/api/skills/{id}/refresh", h.refreshSkill)
-	writes.With(h.requireVisibleAgent).Put("/api/agents/{id}/skills/{skill_id}", h.bindSkill)
-	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
 }
 
 func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err error) {
@@ -139,7 +143,12 @@ func (h *Handler) createSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	result, err := h.skills.ImportBundle(r.Context(), ws.ID, member.UserID, input, "")
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	result, err := h.skills.ImportBundle(r.Context(), ws.ID, userID, input, "")
 	if err != nil {
 		h.writeSkillError(w, "create skill", err)
 		return

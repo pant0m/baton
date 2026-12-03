@@ -743,3 +743,9 @@ WHERE r.workspace_id = @workspace_id
 ORDER BY r.issue_id,
   CASE r.status WHEN 'running' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END,
   r.created_at DESC, r.id DESC;
+
+-- name: RecordRunSilentCheckin :one
+UPDATE runs
+SET silent_checkin_at = @checked_in_at, silent_checkin_note = @note, updated_at = @checked_in_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;

@@ -540,6 +540,9 @@ Optional third follow-up question
 
 	var prefix strings.Builder
 	prefix.WriteString(mode)
+	if chat.OpeningAlreadySent {
+		prefix.WriteString("<opening-already-sent>The UI has already displayed your welcome greeting and starter cards to the user. Continue seamlessly with their request without re-introducing yourself.</opening-already-sent>\n\n")
+	}
 	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
 		fmt.Fprintf(&prefix, "## About the User\n%s\n\n", about)
 	}

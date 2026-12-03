@@ -314,7 +314,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 				return out, ErrWorkflowStepMoved
 			}
 		}
-		if !(principal.IsChiefOfStaff && principal.Scope == "chat") && !managesChild {
+		if !(principal.IsChiefOfStaff && !principal.IssueCreation) && !managesChild {
 			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
 				return out, ErrRunForbidden
 			}

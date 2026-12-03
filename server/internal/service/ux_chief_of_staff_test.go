@@ -43,11 +43,19 @@ func TestChiefOfStaffSeedingAutoBindAndArchiveProtection(t *testing.T) {
 		t.Fatalf("seeded chief = %+v", chief)
 	}
 
-	// Archive protection
-	_, err = agents.Archive(ctx, ws.ID, chief.ID)
-	var valErr service.ErrValidation
-	if !errors.As(err, &valErr) || valErr.Field != "agent" {
-		t.Fatalf("Archive(chief) = %v, want ErrValidation{Field: agent}", err)
+	// Safe Chief archive & restore without creating a duplicate Chief
+	archived, err := agents.Archive(ctx, ws.ID, chief.ID)
+	if err != nil || archived.ArchivedAt == nil {
+		t.Fatalf("Archive(chief) = %+v, %v", archived, err)
+	}
+	// EnsureChiefOfStaff while archived must return the existing archived Chief without duplicating.
+	ensuredWhileArchived, err := agents.EnsureChiefOfStaff(ctx, ws.ID, owner)
+	if err != nil || ensuredWhileArchived.ID != chief.ID || ensuredWhileArchived.ArchivedAt == nil {
+		t.Fatalf("EnsureChiefOfStaff while archived = %+v, %v", ensuredWhileArchived, err)
+	}
+	restored, err := agents.Restore(ctx, ws.ID, chief.ID)
+	if err != nil || restored.ArchivedAt != nil {
+		t.Fatalf("Restore(chief) = %+v, %v", restored, err)
 	}
 
 	// EnsureChiefOfStaff is idempotent

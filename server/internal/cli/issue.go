@@ -82,10 +82,147 @@ func issuePath(ref string) string {
 	return issuesPath + "/" + url.PathEscape(ref)
 }
 
+func issueEditDescriptionCommand(deps Deps) *cobra.Command {
+	var oldText, newText string
+	var revision int32
+	cmd := &cobra.Command{
+		Use:   "edit-description <id|identifier>",
+		Short: "Surgically replace an exact substring in an issue description",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("old") || oldText == "" {
+				return usageError("--old is required and must be non-empty")
+			}
+			if !cmd.Flags().Changed("new") {
+				return usageError("--new is required")
+			}
+			payload := map[string]any{"old_text": oldText, "new_text": newText}
+			if cmd.Flags().Changed("revision") {
+				if revision < 1 {
+					return usageError("--revision must be at least 1")
+				}
+				payload["revision"] = revision
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, issuePath(args[0])+"/description", payload, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, issueTablePrinter(cmd, client, true))
+		},
+	}
+	cmd.Flags().StringVar(&oldText, "old", "", "Exact text to replace (must match uniquely)")
+	cmd.Flags().StringVar(&newText, "new", "", "Replacement text")
+	cmd.Flags().Int32Var(&revision, "revision", 0, "Expected issue revision for optimistic concurrency")
+	return cmd
+}
+
+func issueDeleteCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "delete <id|identifier>",
+		Short: "Delete an issue (agent run tokens may only delete issues they created)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			if err := client.Do(cmd.Context(), http.MethodDelete, issuePath(args[0]), nil, nil); err != nil {
+				return err
+			}
+			if jsonOutput(cmd) {
+				raw, _ := json.Marshal(map[string]any{"deleted": true, "issue": args[0]})
+				return printJSON(cmd, client, raw)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s\n", terminalText(args[0]))
+			return err
+		},
+	}
+}
+
+func issueDuplicateCommand(deps Deps) *cobra.Command {
+	var clear bool
+	cmd := &cobra.Command{
+		Use:   "duplicate <id|identifier> [target-id|identifier]",
+		Short: "Mark an issue as a duplicate of another issue (or clear with --clear)",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var dupOf any
+			if clear {
+				if len(args) == 2 {
+					return usageError("cannot specify a target issue with --clear")
+				}
+				dupOf = nil
+			} else {
+				if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
+					return usageError("specify target issue or --clear")
+				}
+				dupOf = strings.TrimSpace(args[1])
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/duplicate", map[string]any{"duplicate_of": dupOf}, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, issueTablePrinter(cmd, client, false))
+		},
+	}
+	cmd.Flags().BoolVar(&clear, "clear", false, "Clear duplicate link")
+	return cmd
+}
+
+func issueRunsCommand(deps Deps) *cobra.Command {
+	var status string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "runs <id|identifier>",
+		Short: "List runs for an issue",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			q := url.Values{}
+			if strings.TrimSpace(status) != "" {
+				q.Set("status", strings.TrimSpace(status))
+			}
+			if cmd.Flags().Changed("limit") {
+				if limit < 1 || limit > 200 {
+					return usageError("--limit must be between 1 and 200")
+				}
+				q.Set("limit", fmt.Sprintf("%d", limit))
+			}
+			path := issuePath(args[0]) + "/runs"
+			if enc := q.Encode(); enc != "" {
+				path += "?" + enc
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Runs json.RawMessage `json:"runs"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, path, nil, &res); err != nil {
+				return err
+			}
+			return printCollection(cmd, client, res.Runs, func(rows []runRow) error {
+				return printTable(cmd, runColumns, rows, func(r runRow) []string { return r.cells() })
+			})
+		},
+	}
+	cmd.Flags().StringVar(&status, "status", "", "Filter by run status")
+	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum runs to return (1 to 200)")
+	return cmd
+}
+
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueRunsCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),

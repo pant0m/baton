@@ -233,3 +233,24 @@ WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND agent_id = @agent_
 
 -- name: DeleteAgentChatSession :exec
 DELETE FROM agent_chat_sessions WHERE workspace_id = @workspace_id AND chat_id = @chat_id;
+
+-- name: ListChatMessagesForRun :many
+WITH eligible AS NOT MATERIALIZED (
+    SELECT m.* FROM chat_messages m
+    WHERE m.workspace_id = @workspace_id AND m.chat_id = @chat_id
+        AND m.withdrawn_at IS NULL
+        AND (sqlc.narg(before_turn_seq)::bigint IS NULL OR m.turn_seq < sqlc.narg(before_turn_seq))
+)
+SELECT m.* FROM eligible m
+WHERE m.turn_seq >= (
+    SELECT min(page.turn_seq)
+    FROM (SELECT e.turn_seq FROM eligible e ORDER BY e.turn_seq DESC LIMIT @page_size) page
+)
+ORDER BY m.turn_seq DESC, m.created_at DESC, (m.role = 'assistant') DESC, m.id DESC;
+
+-- name: WithdrawSilentCheckinChatMessages :many
+UPDATE chat_messages
+SET withdrawn_at = @updated_at, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND run_id = @run_id
+    AND role = 'user' AND wakeup_id IS NOT NULL AND withdrawn_at IS NULL
+RETURNING *;

@@ -332,6 +332,19 @@ func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUI
 	return item, err
 }
 
+func (s *InboxService) CountUnread(ctx context.Context, wsID, userID uuid.UUID) (int64, error) {
+	nowTS := pgconv.Timestamptz(s.now())
+	unread, err := s.q.CountUnreadInboxItems(ctx, db.CountUnreadInboxItemsParams{
+		WorkspaceID: wsID,
+		UserID:      userID,
+		Now:         nowTS,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count unread inbox items: %w", err)
+	}
+	return unread, nil
+}
+
 func (s *InboxService) MarkRead(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
 	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now time.Time) (int64, error) {
 		return q.MarkInboxItemRead(ctx, db.MarkInboxItemReadParams{Now: pgconv.Timestamptz(now), WorkspaceID: wsID, UserID: userID, ID: id})

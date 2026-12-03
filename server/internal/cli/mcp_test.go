@@ -449,6 +449,9 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		"baton_doc_folder_update",
 		"baton_doc_folder_move",
 	}
+	for _, t := range chiefOpsMCPTools() {
+		wantTools = append(wantTools, t.Name)
+	}
 	if !slices.Equal(toolNames, wantTools) {
 		t.Fatalf("tools/list = %v, want %v", toolNames, wantTools)
 	}
@@ -1442,6 +1445,11 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
 		"baton_doc_list", "baton_doc_create", "baton_doc_move", "baton_doc_restore",
 		"baton_doc_folder_list", "baton_doc_folder_create", "baton_doc_folder_update", "baton_doc_folder_move",
+	}
+	for _, t := range chiefOpsMCPTools() {
+		if isChiefOpsReadOnlyMCPTool(t.Name) {
+			wantReadOnly = append(wantReadOnly, t.Name)
+		}
 	}
 	if !slices.Equal(names, wantReadOnly) {
 		t.Fatalf("chat scope tools/list = %v, want %v", names, wantReadOnly)

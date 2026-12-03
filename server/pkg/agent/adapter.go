@@ -93,6 +93,7 @@ type BatonRunEnv struct {
 	WorkspaceID    string
 	IssueID        string
 	ChatID         string
+	WakeupID       string
 	Scope          string
 	IsChiefOfStaff bool
 }

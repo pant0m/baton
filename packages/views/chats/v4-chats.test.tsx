@@ -290,14 +290,59 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
     expect(screen.queryByRole("menuitem", { name: t(key) })).toBeNull();
   }
 
-  // Role B P1: admin-only Chief starters are hidden for regular members.
+  // All 3 Chief onboarding starter cards are offered to every member.
   const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
   expect(screen.getByText("我是总管，这个工作区的总控。你不用记住该找哪个智能体，把事情告诉我，我来理清楚、派给合适的人，并告诉你去哪看进展。可以从下面选一个开始，也可以直接说。")).toBeTruthy();
+  expect(within(starters).getAllByRole("button")).toHaveLength(3);
+  expect(within(starters).getByText(t("chatChiefStarterBoardTitle"))).toBeTruthy();
+  expect(within(starters).getByText(t("chatChiefStarterTaskTitle"))).toBeTruthy();
+  expect(within(starters).getByText(t("chatChiefStarterDigestTitle"))).toBeTruthy();
+  fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterTaskTitle"), "u") }));
+  expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value", t("chatChiefStarterTaskPrompt"));
+});
+
+test("empty chat renders custom per-agent conversation_starters when configured", async () => {
+  const customAgent = {
+    ...activeAgent,
+    id: "agent-custom",
+    name: "架构顾问",
+    runtime_id: runtime.id,
+    conversation_starters: [
+      { label: "审阅接口设计", prompt: "请帮我审阅这份 API 设计方案的边界条件。" },
+      { label: "排查锁序风险", prompt: "请检查事务行锁顺序是否符合 lock-order.md。" },
+    ],
+  };
+  const chat = {
+    id: "chat-custom-1",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    agent_id: customAgent.id,
+    title: "Custom Starters Chat",
+    visibility: "private",
+    auto_mode: false,
+    next_turn_seq: 0,
+    pending_draft_recovery: null,
+    archived_at: null,
+    created_at: time,
+    updated_at: time,
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/chats/chat-custom-1") {
+      return Response.json({ chat, messages: [], active_run: null, queued_runs: [], run_summaries: [] });
+    }
+    if (url.pathname === "/api/agents") return Response.json({ agents: [customAgent] });
+    if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (url.pathname === "/api/members") return Response.json({ members });
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  setup(
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}><ChatDetailPage id="chat-custom-1" /></WorkspaceGuard></AuthGuard>,
+    { api, cachedMe: me, navigation: { pathname: paths.chat(workspace.slug, "chat-custom-1") } },
+  );
+  const starters = await screen.findByRole("group", { name: t("chatSuggestionsLabel") });
   expect(within(starters).getAllByRole("button")).toHaveLength(2);
-  expect(within(starters).getByText("把一个需求拆开派下去")).toBeTruthy();
-  expect(within(starters).queryByText(t("chatChiefStarterImportTitle"))).toBeNull();
-  expect(within(starters).queryByText("搭建并行代码评审小队")).toBeNull();
-  fireEvent.click(within(starters).getByRole("button", { name: /先交给我一件小事/u }));
-  expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value",
-    "请把下面这件小事建成任务并指派给你自己，做完后告诉我在哪看结果：");
+  fireEvent.click(within(starters).getByRole("button", { name: "审阅接口设计" }));
+  expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value", "请帮我审阅这份 API 设计方案的边界条件。");
 });

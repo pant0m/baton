@@ -163,6 +163,15 @@ func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Se
 	env["BATON_RUN_ID"] = opts.BatonEnv.RunID
 	env["BATON_AGENT_ID"] = opts.BatonEnv.AgentID
 	env["BATON_WORKSPACE_ID"] = opts.BatonEnv.WorkspaceID
+	if opts.BatonEnv.IssueID != "" {
+		env["BATON_ISSUE_ID"] = opts.BatonEnv.IssueID
+	}
+	if opts.BatonEnv.ChatID != "" {
+		env["BATON_CHAT_ID"] = opts.BatonEnv.ChatID
+	}
+	if opts.BatonEnv.WakeupID != "" {
+		env["BATON_WAKEUP_ID"] = opts.BatonEnv.WakeupID
+	}
 	if opts.BatonEnv.Scope != "" {
 		env["BATON_RUN_SCOPE"] = opts.BatonEnv.Scope
 	}

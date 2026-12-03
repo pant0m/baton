@@ -22,8 +22,11 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
 		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
-		FallbackRoutes     json.RawMessage `json:"fallback_routes"`
-		Visibility         json.RawMessage `json:"visibility"`
+		FallbackRoutes          json.RawMessage `json:"fallback_routes"`
+		ConversationStartersRaw json.RawMessage `json:"conversation_starters"`
+		Visibility              json.RawMessage `json:"visibility"`
+		EnvVarsRaw         json.RawMessage `json:"env_vars"`
+		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -105,6 +108,25 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		}
 		in.AgentInput.FallbackRoutes = &routes
 	}
+	if in.ConversationStartersRaw != nil {
+		var starters []service.ConversationStarter
+		dec := json.NewDecoder(bytes.NewReader(in.ConversationStartersRaw))
+		if !unknownJSONFieldsAllowed(r) {
+			dec.DisallowUnknownFields()
+		}
+		if err := dec.Decode(&starters); err != nil {
+			writeValidationError(w, "conversation_starters", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+			writeValidationError(w, "conversation_starters", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		if starters == nil {
+			starters = []service.ConversationStarter{}
+		}
+		in.AgentInput.ConversationStarters = &starters
+	}
 	if in.Visibility != nil {
 		var visibility *string
 		if err := json.Unmarshal(in.Visibility, &visibility); err != nil || visibility == nil {
@@ -112,6 +134,26 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.Visibility = visibility
+	}
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run && (in.EnvVarsRaw != nil || in.CustomArgsRaw != nil) {
+		writeError(w, http.StatusForbidden, "forbidden", "run tokens cannot set env_vars or custom_args")
+		return service.AgentInput{}, false
+	}
+	if in.EnvVarsRaw != nil {
+		var envVars map[string]*string
+		if err := json.Unmarshal(in.EnvVarsRaw, &envVars); err != nil {
+			writeValidationError(w, "env_vars", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.EnvVars = envVars
+	}
+	if in.CustomArgsRaw != nil {
+		var customArgs []string
+		if err := json.Unmarshal(in.CustomArgsRaw, &customArgs); err != nil {
+			writeValidationError(w, "custom_args", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.CustomArgs = customArgs
 	}
 	return in.AgentInput, true
 }
@@ -282,6 +324,7 @@ func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archi
 
 func (h *Handler) writeAgentError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
+		forbiddenError(service.ErrRunForbidden),
 		notFoundError(service.ErrAgentNotFound),
 		conflictError(service.ErrAgentNameConflict, "agent_name_conflict"),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),

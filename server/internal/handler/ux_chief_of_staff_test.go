@@ -32,9 +32,33 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 		t.Fatalf("unexpected chief = %+v", chief)
 	}
 
-	// Archiving Chief of Staff via HTTP returns 400 validation
+	// Chief of Staff can be archived and restored cleanly without creating a second duplicate Chief.
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/agents/"+chief.ID.String()+"/archive", "")
-	assertStatusError(t, resp, body, 400, "validation", "agent")
+	archivedChief := projectFields(t, resp, body, 200)
+	if string(archivedChief["archived_at"]) == "null" {
+		t.Fatalf("expected chief archived_at to be set, got %s", body)
+	}
+	// Restore the Chief cleanly.
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/agents/"+chief.ID.String()+"/restore", "")
+	restoredChief := projectFields(t, resp, body, 200)
+	if string(restoredChief["archived_at"]) != "null" {
+		t.Fatalf("expected chief archived_at to be null after restore, got %s", body)
+	}
+
+	// Custom conversation_starters round-trip and validation (max 6).
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(),
+		`{"conversation_starters":[{"label":"项目体检","prompt":"帮我检查当前项目阻塞项"}]}`)
+	withStarters := projectFields(t, resp, body, 200)
+	if !strings.Contains(string(withStarters["conversation_starters"]), `"label":"项目体检"`) {
+		t.Fatalf("expected conversation_starters in response, got %s", body)
+	}
+	// Reject > 6 starters with 400 validation.
+	sevenStarters := `{"conversation_starters":[{"label":"1","prompt":"p1"},{"label":"2","prompt":"p2"},{"label":"3","prompt":"p3"},{"label":"4","prompt":"p4"},{"label":"5","prompt":"p5"},{"label":"6","prompt":"p6"},{"label":"7","prompt":"p7"}]}`
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(), sevenStarters)
+	assertStatusError(t, resp, body, 400, "validation", "conversation_starters")
+	// Clear custom starters back to empty.
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/agents/"+chief.ID.String(), `{"conversation_starters":[]}`)
+	projectFields(t, resp, body, 200)
 
 	// Create a normal (non-Chief-of-Staff) agent bound to the same runtime
 	ordinaryAgent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"NormalWorker","runtime_id":%q}`, rt.ID))
@@ -108,6 +132,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	if !adminCosBundle.Agent.IsChiefOfStaff {
 		t.Fatal("expected adminCosBundle.Agent.IsChiefOfStaff == true")
 	}
+	if adminCosBundle.Chat == nil || !adminCosBundle.Chat.OpeningAlreadySent {
+		t.Fatalf("expected OpeningAlreadySent == true on new Chief chat turn 1, got %+v", adminCosBundle.Chat)
+	}
 
 	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, ordinaryChatWakeups, wakeupInput)
 	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(adminCosBundle.Run.ID.String()))
@@ -165,7 +192,8 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	projectFields(t, r, b, 201)
 
 	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodPatch, "/api/issues/"+cosIssueID, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, ordinaryAgent))
-	projectFields(t, r, b, 403)
+	reassigned := projectFields(t, r, b, 200)
+	issueField(t, reassigned, "assignee", fmt.Sprintf(`{"type":"agent","id":%q}`, ordinaryAgent))
 
 	finishRun(adminCosBundle.Run.ID)
 
@@ -340,4 +368,163 @@ func TestSquadBriefPreviewAndMeAboutMeHTTP(t *testing.T) {
 	if len(bundle.Chat.ContextItems) != 2 {
 		t.Fatalf("bundle.Chat.ContextItems = %+v, want 2 (project + squad)", bundle.Chat.ContextItems)
 	}
+}
+
+func TestChiefSecurityAndAssignBoundaries(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	member, _ := f.member(t, f.ws, "chief-sec-member@example.com", "member")
+	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/agents", "")
+	var agentsEnv struct {
+		Agents []service.AgentResponse `json:"agents"`
+	}
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &agentsEnv) != nil || len(agentsEnv.Agents) != 1 {
+		t.Fatalf("GET /api/agents = %d %s", resp.StatusCode, body)
+	}
+	chief := agentsEnv.Agents[0]
+
+	const secretVal = "sk-super-secret-value-never-leak"
+	workerID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"SecWorker","runtime_id":%q,"env_vars":{"SECRET_API_KEY":%q}}`, rt.ID, secretVal))
+	projPath, _ := f.projectFixture.create(t, `{"name":"SecProj"}`)
+	projID := strings.TrimPrefix(projPath, "/")
+	lblResp, lblBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/labels", `{"name":"urgent-sec","color":"#ff0000"}`)
+	labelID := fieldID(t, projectFields(t, lblResp, lblBody, 201)["id"])
+	parentPath, _ := f.create(t, `{"title":"Parent Task"}`)
+	parentID := strings.TrimPrefix(parentPath, "/")
+	memberIssuePath, _ := f.create(t, `{"title":"Human Owned Issue"}`)
+	memberIssueID := strings.TrimPrefix(memberIssuePath, "/")
+
+	// Claim an admin-triggered Chief chat run.
+	createdChat := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/chats", fmt.Sprintf(`{"agent_id":%q}`, chief.ID), 201)
+	chatID := fieldID(t, nestedFields(t, createdChat["chat"])["id"])
+	msgResp := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/chats/"+chatID+"/messages", `{"body":"manage workspace"}`, 201)
+	runID := fieldID(t, nestedFields(t, msgResp["run"])["id"])
+	var chiefBundle protocol.RunExecutionBundle
+	for range 8 {
+		r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+		if r.StatusCode != 200 || json.Unmarshal([]byte(b), &chiefBundle) != nil {
+			t.Fatalf("claim chief run = %d %s", r.StatusCode, b)
+		}
+		if chiefBundle.Run.ID.String() == runID {
+			break
+		}
+	}
+	if chiefBundle.Run.ID.String() != runID {
+		t.Fatalf("did not claim chief run %s", runID)
+	}
+
+	// 1. Block env_vars and custom_args on POST /api/agents and PATCH /api/agents/{id} via run token.
+	for _, tc := range []struct{ method, path, payload string }{
+		{http.MethodPost, "/api/agents", fmt.Sprintf(`{"name":"EnvAgent","runtime_id":%q,"env_vars":{"FOO":"bar"}}`, rt.ID)},
+		{http.MethodPost, "/api/agents", fmt.Sprintf(`{"name":"EmptyEnvAgent","runtime_id":%q,"env_vars":{}}`, rt.ID)},
+		{http.MethodPost, "/api/agents", fmt.Sprintf(`{"name":"ArgsAgent","runtime_id":%q,"custom_args":["--danger"]}`, rt.ID)},
+		{http.MethodPost, "/api/agents", fmt.Sprintf(`{"name":"EmptyArgsAgent","runtime_id":%q,"custom_args":[]}`, rt.ID)},
+		{http.MethodPatch, "/api/agents/" + workerID, `{"env_vars":{"SECRET_API_KEY":null}}`},
+		{http.MethodPatch, "/api/agents/" + workerID, `{"env_vars":{"INJECT":"1"}}`},
+		{http.MethodPatch, "/api/agents/" + workerID, `{"custom_args":["--flag"]}`},
+		{http.MethodPatch, "/api/agents/" + workerID, `{"custom_args":[]}`},
+	} {
+		r, b := f.bearer(t, chiefBundle.RunToken, tc.method, tc.path, tc.payload)
+		assertStatusError(t, r, b, 403, "forbidden", "")
+	}
+
+	// Safe PATCH on agent succeeds and never leaks secret values.
+	r, b := f.bearer(t, chiefBundle.RunToken, http.MethodPatch, "/api/agents/"+workerID, `{"description":"Safe chief update"}`)
+	projectFields(t, r, b, 200)
+	if strings.Contains(b, secretVal) {
+		t.Fatalf("agent update response leaked secret value: %s", b)
+	}
+	r, b = f.bearer(t, chiefBundle.RunToken, http.MethodGet, "/api/agents/"+workerID, "")
+	if r.StatusCode != 200 || strings.Contains(b, secretVal) {
+		t.Fatalf("agent get response status=%d leaked secret: %s", r.StatusCode, b)
+	}
+
+	// 2. Block bulk delete via run token (even for admin-triggered Chief!).
+	r, b = f.bearer(t, chiefBundle.RunToken, http.MethodPost, "/api/issues", `{"title":"Chief Owned Issue"}`)
+	chiefIssueID := fieldID(t, projectFields(t, r, b, 201)["id"])
+	r, b = f.bearer(t, chiefBundle.RunToken, http.MethodPost, "/api/issues/batch", fmt.Sprintf(`{"issue_ids":[%q,%q],"action":"delete"}`, memberIssueID, chiefIssueID))
+	assertStatusError(t, r, b, 403, "forbidden", "")
+	// Confirm neither issue was deleted.
+	r, b = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/issues/"+memberIssueID, "")
+	projectFields(t, r, b, 200)
+	r, b = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/issues/"+chiefIssueID, "")
+	projectFields(t, r, b, 200)
+
+	// 3. Chief PATCH /api/issues/{issue} can update priority, project_id, label_ids, parent_id, due_date, start_date, and assignee.
+	patchBody := fmt.Sprintf(`{
+		"priority":"high",
+		"project_id":%q,
+		"label_ids":[%q],
+		"parent_id":%q,
+		"start_date":"2026-05-01",
+		"due_date":"2026-05-10"
+	}`, projID, labelID, parentID)
+	r, b = f.bearer(t, chiefBundle.RunToken, http.MethodPatch, "/api/issues/"+memberIssueID, patchBody)
+	updated := projectFields(t, r, b, 200)
+	issueField(t, updated, "priority", `"high"`)
+	issueField(t, updated, "project_id", jsonString(projID))
+	issueField(t, updated, "parent_id", jsonString(parentID))
+	issueField(t, updated, "start_date", `"2026-05-01"`)
+	issueField(t, updated, "due_date", `"2026-05-10"`)
+
+	// Assigning the issue via Chief PATCH dispatches the worker run.
+	r, b = f.bearer(t, chiefBundle.RunToken, http.MethodPatch, "/api/issues/"+memberIssueID, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, workerID))
+	assigned := projectFields(t, r, b, 200)
+	issueField(t, assigned, "assignee", fmt.Sprintf(`{"type":"agent","id":%q}`, workerID))
+
+	// Finish chief run and verify ordinary issue run is still strictly restricted.
+	r, b = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+chiefBundle.Run.ID.String()+"/finish", protocol.FinishRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "done",
+	})
+	if r.StatusCode != 200 {
+		t.Fatalf("finish chief run = %d %s", r.StatusCode, b)
+	}
+
+	// Claim the worker's run on memberIssueID (triggered by the Chief assign above!).
+	var workerBundle protocol.RunExecutionBundle
+	for range 8 {
+		r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+		if r.StatusCode != 200 || json.Unmarshal([]byte(b), &workerBundle) != nil {
+			t.Fatalf("claim worker run = %d %s", r.StatusCode, b)
+		}
+		if workerBundle.Issue.ID.String() == memberIssueID {
+			break
+		}
+	}
+	if workerBundle.Issue.ID.String() != memberIssueID {
+		t.Fatalf("expected worker run on %s", memberIssueID)
+	}
+	// Ordinary worker cannot assign, change priority, or edit another issue.
+	for _, tc := range []struct{ path, payload string }{
+		{"/api/issues/" + memberIssueID, `{"priority":"urgent"}`},
+		{"/api/issues/" + memberIssueID, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, chief.ID)},
+		{"/api/issues/" + chiefIssueID, `{"title":"Not mine"}`},
+	} {
+		r, b := f.bearer(t, workerBundle.RunToken, http.MethodPatch, tc.path, tc.payload)
+		assertStatusError(t, r, b, 403, "forbidden", "")
+	}
+	// Ordinary worker CAN still edit its own issue's title/description.
+	r, b = f.bearer(t, workerBundle.RunToken, http.MethodPatch, "/api/issues/"+memberIssueID, `{"description":"Worker refined description"}`)
+	projectFields(t, r, b, 200)
+
+	// 4. Delegated issue-creation session with Chief MUST still be locked down on PATCH /api/issues/{issue}.
+	delegated := collaborationFields(t, member, http.MethodPost, "/api/issues/delegate", fmt.Sprintf(`{"agent_id":%q,"prompt":"Create a task"}`, chief.ID), 201)
+	delRunID := fieldID(t, delegated["run_id"])
+	var delBundle protocol.RunExecutionBundle
+	for range 8 {
+		r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+		if r.StatusCode != 200 || json.Unmarshal([]byte(b), &delBundle) != nil {
+			t.Fatalf("claim delegated run = %d %s", r.StatusCode, b)
+		}
+		if delBundle.Run.ID.String() == delRunID {
+			break
+		}
+	}
+	if delBundle.Run.ID.String() != delRunID {
+		t.Fatalf("did not claim delegated run %s", delRunID)
+	}
+	r, b = f.bearer(t, delBundle.RunToken, http.MethodPatch, "/api/issues/"+memberIssueID, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, workerID))
+	assertStatusError(t, r, b, 403, "forbidden", "")
 }

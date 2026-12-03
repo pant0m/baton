@@ -534,7 +534,7 @@ func isReadOnlyMCPTool(name string) bool {
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
 		return true
 	default:
-		return false
+		return isChiefOpsReadOnlyMCPTool(name)
 	}
 }
 
@@ -1309,7 +1309,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
-	}, append(chiefWorkflowMCPTools(), docExtraMCPTools()...)...)
+	}, append(append(chiefWorkflowMCPTools(), docExtraMCPTools()...), chiefOpsMCPTools()...)...)
 }
 
 func toolSuccessResult(value any) mcpCallToolResult {
@@ -1382,6 +1382,14 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 				ID:      req.ID,
 				Result:  toolErrorResult(authError(fmt.Sprintf("tool %q is not permitted in read-only chat scope", params.Name))),
 			}
+		default:
+			if isChiefOpsMCPTool(params.Name) {
+				return jsonRPCResponse{
+					JSONRPC: "2.0",
+					ID:      req.ID,
+					Result:  toolErrorResult(authError(fmt.Sprintf("tool %q is not permitted in read-only chat scope", params.Name))),
+				}
+			}
 		}
 	}
 
@@ -1444,7 +1452,7 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		if r, handled := s.callExtraDocTool(ctx, params.Name, params.Arguments); handled {
 			result = r
 		} else {
-			known = false
+			result, known = s.callChiefOpsTool(ctx, params.Name, params.Arguments)
 		}
 	}
 	if !known {

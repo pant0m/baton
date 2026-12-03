@@ -205,3 +205,9 @@ WHERE a.workspace_id = @workspace_id AND (
     OR (a.action = 'parent_changed' AND a.details->>'from' = CAST(@parent_id::uuid AS text))
 )
 ORDER BY a.created_at DESC, a.id DESC LIMIT 1;
+
+-- name: RecordWakeupSilentCheckin :one
+UPDATE wakeups
+SET last_checkin_at = @checked_in_at, last_checkin_note = @note, updated_at = @checked_in_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;

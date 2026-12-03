@@ -515,7 +515,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
 		Scope: runScope(claim), ChatID: pgconv.PtrUUID(claim.ChatID), SquadID: pgconv.PtrUUID(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
-		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, Generation: claim.Generation,
+		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, WakeupID: pgconv.PtrUUID(claim.WakeupID), Generation: claim.Generation,
 		RouteIndex: int(claim.RouteIndex), RoutedFromRunID: pgconv.PtrUUID(claim.RoutedFromRunID),
 		RouteReason: claim.RouteReason, EffectiveModel: claim.EffectiveModel,
 	}}
@@ -1321,6 +1321,9 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		})
 	}
 	slices.Reverse(out.Chat.History)
+	if out.Agent.IsChiefOfStaff && !chat.DocID.Valid && !chat.IssueCreation && msg.TurnSeq == 1 && len(out.Chat.History) == 0 {
+		out.Chat.OpeningAlreadySent = true
+	}
 
 	if sessErr == nil && session.SessionID != "" && session.SyncedTurnSeq > 0 {
 		out.Chat.SessionSynced = true

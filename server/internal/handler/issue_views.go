@@ -83,14 +83,19 @@ func (h *Handler) listIssueViews(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	views, truncated, err := h.issueViews.ListWithCounts(r.Context(), workspace.ID, member.UserID, projectID, includeCounts)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	views, truncated, err := h.issueViews.ListWithCounts(r.Context(), workspace.ID, userID, projectID, includeCounts)
 	if err != nil {
 		h.writeIssueViewError(w, "list issue views", err)
 		return
 	}
 	out := make([]issueViewResponse, 0, len(views))
 	for _, view := range views {
-		out = append(out, toIssueViewResponse(view, member.UserID))
+		out = append(out, toIssueViewResponse(view, userID))
 	}
 	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Views []issueViewResponse `json:"views"`
@@ -103,12 +108,17 @@ func (h *Handler) getIssueView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	view, err := h.issueViews.Get(r.Context(), workspace.ID, member.UserID, id)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	view, err := h.issueViews.Get(r.Context(), workspace.ID, userID, id)
 	if err != nil {
 		h.writeIssueViewError(w, "get issue view", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIssueViewResponse(view, member.UserID))
+	writeJSON(w, http.StatusOK, toIssueViewResponse(view, userID))
 }
 
 // readIssueViewFields accepts only the listed fields. The filters object is validated by the service.
@@ -175,12 +185,17 @@ func (h *Handler) createIssueView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	view, err := h.issueViews.Create(r.Context(), workspace.ID, member.UserID, in)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	view, err := h.issueViews.Create(r.Context(), workspace.ID, userID, in)
 	if err != nil {
 		h.writeIssueViewError(w, "create issue view", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toIssueViewResponse(view, member.UserID))
+	writeJSON(w, http.StatusCreated, toIssueViewResponse(view, userID))
 }
 
 func (h *Handler) updateIssueView(w http.ResponseWriter, r *http.Request) {
@@ -206,12 +221,17 @@ func (h *Handler) updateIssueView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	view, err := h.issueViews.Update(r.Context(), workspace.ID, member.UserID, id, in)
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	view, err := h.issueViews.Update(r.Context(), workspace.ID, userID, id, in)
 	if err != nil {
 		h.writeIssueViewError(w, "update issue view", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toIssueViewResponse(view, member.UserID))
+	writeJSON(w, http.StatusOK, toIssueViewResponse(view, userID))
 }
 
 func (h *Handler) deleteIssueView(w http.ResponseWriter, r *http.Request) {

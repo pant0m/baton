@@ -520,6 +520,104 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	return s.update(ctx, wsID, ref, in, false)
 }
 
+type IssueDescriptionEditInput struct {
+	OldText  string `json:"old_text"`
+	NewText  string `json:"new_text"`
+	Revision *int32 `json:"revision"`
+}
+
+// EditDescription performs a surgical exact-match replacement on an issue's
+// description, rejecting missing or ambiguous old_text matches and honoring
+// optimistic revision checks.
+func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref string, in IssueDescriptionEditInput) (Issue, error) {
+	if in.OldText == "" || strings.ContainsRune(in.OldText, 0) {
+		return Issue{}, ErrValidation{Field: "old_text", Message: "old_text must be a non-empty string without null characters"}
+	}
+	if strings.ContainsRune(in.NewText, 0) {
+		return Issue{}, ErrValidation{Field: "new_text", Message: "new_text must contain no null characters"}
+	}
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		return Issue{}, err
+	}
+	principal, run := RunPrincipalFrom(ctx)
+	if run && principal.IssueCreation {
+		return Issue{}, ErrRunForbidden
+	}
+	var issue Issue
+	var before, updated db.Issue
+	var fieldsChanged bool
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		loaded, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		row, err := lockIssueForUpdate(ctx, q, loaded, nil)
+		if err != nil {
+			return err
+		}
+		if run {
+			if principal.WorkspaceID != wsID || (!principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID)) {
+				return ErrRunForbidden
+			}
+			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
+		}
+		currentDesc := NeutralDocMentions(row.Description)
+		if in.Revision != nil && *in.Revision != row.Revision {
+			return ErrStaleRevision{Title: row.Title, Description: currentDesc, Revision: row.Revision}
+		}
+		count := strings.Count(currentDesc, in.OldText)
+		if count == 0 {
+			return ErrValidation{Field: "old_text", Message: "old_text not found in issue description"}
+		}
+		if count > 1 {
+			return ErrValidation{Field: "old_text", Message: "old_text matches multiple places in issue description; provide more surrounding context"}
+		}
+		nextDesc := strings.Replace(currentDesc, in.OldText, in.NewText, 1)
+		validated := IssueInput{Description: &nextDesc}
+		if err := validateIssueInput(&validated); err != nil {
+			return err
+		}
+		before = row
+		if *validated.Description == row.Description {
+			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+			return err
+		}
+		fieldsChanged = true
+		updatedAt := s.now()
+		updated, err = q.UpdateIssue(ctx, db.UpdateIssueParams{
+			WorkspaceID: wsID, ID: row.ID, Title: row.Title, Description: *validated.Description,
+			AcceptanceCriteria: row.AcceptanceCriteria,
+			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
+			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
+			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
+			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: false,
+		})
+		if err != nil {
+			return fmt.Errorf("update issue description: %w", err)
+		}
+		if err := RecordIssueActivities(ctx, q, actor, &before, updated, IssueActivityContext{}); err != nil {
+			return err
+		}
+		issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+		return err
+	})
+	if err == nil && fieldsChanged {
+		s.publish(wsID, actor, EventIssueUpdated, issue)
+		if len(ChangedIssueActivities(&before, updated, IssueActivityContext{})) > 0 {
+			s.publish(wsID, actor, EventActivityCreated, issue.ID)
+		}
+	}
+	return issue, err
+}
+
 func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
 	if in.DeferStart && in.StatusKey == nil {
 		return Issue{}, ErrValidation{Field: "defer_start", Message: "requires a status change"}
@@ -540,12 +638,13 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
 		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
 	}
-	// The Chief of Staff keeps its batch edits; any other run is limited below.
+	// Chief of Staff runs (outside delegated issue-creation sessions) may update workspace issues; other runs are limited below.
 	principal, run := RunPrincipalFrom(ctx)
 	if run && in.DeferStart {
 		return Issue{}, ErrRunForbidden
 	}
-	runWrite := run && !(batch && principal.IsChiefOfStaff)
+	chiefWrite := run && principal.IsChiefOfStaff && !principal.IssueCreation
+	runWrite := run && !chiefWrite && !(batch && principal.IsChiefOfStaff)
 	runTextEdit := runWrite && (in.Title != nil || in.Description != nil) &&
 		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision})
 	changesPlacement := func(row db.Issue) bool {
@@ -612,7 +711,11 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		if runTextEdit {
+		if chiefWrite {
+			if principal.WorkspaceID != wsID {
+				return ErrRunForbidden
+			}
+		} else if runTextEdit {
 			if principal.WorkspaceID != wsID || !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
 				return ErrRunForbidden
 			}
@@ -731,7 +834,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		var trigger issueRunTrigger
 		if !runTextEdit {
-			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite}, s.now)
+			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite || chiefWrite}, s.now)
 			if err != nil {
 				return err
 			}
@@ -860,7 +963,15 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		if err != nil {
 			return err
 		}
-		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && !CanAdministerWorkspace(role) {
+		principal, fromRun := RunPrincipalFrom(ctx)
+		if fromRun {
+			if principal.WorkspaceID != wsID || principal.IssueCreation || (principal.Scope == "issue" && principal.IssueID == row.ID) {
+				return ErrRunForbidden
+			}
+			if row.CreatorType != ActorAgent || row.CreatorID != principal.AgentID {
+				return ErrIssueDeleteForbidden
+			}
+		} else if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrIssueDeleteForbidden
 		}
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
@@ -913,6 +1024,11 @@ func (s *IssueService) executeIssueDeleteTx(
 	cancelled, err = s.Runs.onIssueDeleted(ctx, tx, wsID, row.ID, rejectActiveRun)
 	if err != nil {
 		return nil, nil, nil, nil, nil, err
+	}
+	if _, fromRun := RunPrincipalFrom(ctx); fromRun {
+		if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
 	}
 	if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
 		return nil, nil, nil, nil, nil, err

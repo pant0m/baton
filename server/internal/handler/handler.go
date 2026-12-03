@@ -404,17 +404,29 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/squads/{id}/active-graph", h.getSquadActiveGraph)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/squads", h.createSquad)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/squads/{id}", h.updateSquad)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/squads/{id}/archive", h.archiveSquad)
 	actor.Get("/api/agents", h.listAgents)
 	actor.Get("/api/agents/workload", h.listAgentWorkload)
 	actor.Get("/api/agents/{id}", h.getAgent)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/agents", h.createAgent)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/agents/{id}", h.updateAgent)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/agents/{id}/archive", h.archiveAgent)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/agents/{id}/restore", h.restoreAgent)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/runtimes", h.listRuntimes)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Get("/api/runtimes/{id}/models", h.listRuntimeModels)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/skills", h.listSkills)
+	h.chiefSkillRoutes(actor)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 	actor.Get("/api/statuses", h.listStatuses)
 	actor.Get("/api/labels", h.listLabels)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/labels", h.createLabel)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/labels/{id}", h.updateLabel)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/issue-views", h.listIssueViews)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/issue-views", h.createIssueView)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/issue-views/{id}", h.getIssueView)
+	actor.With(requireUserOrChiefOfStaff).Patch("/api/issue-views/{id}", h.updateIssueView)
+	h.inboxRoutes(actor.With(requireUserOrChiefOfStaff))
+	h.autopilotActorRoutes(actor)
 	actor.Get("/api/workflows", h.listWorkflows)
 	actor.Get("/api/workflows/{id}", h.getWorkflow)
 	actor.Get("/api/projects", h.listProjects)
@@ -431,8 +443,10 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
-	// Run writes here are text edits or a squad leader's reassignment.
+	// Run writes here are text edits, a squad leader's reassignment, or Chief of Staff updates.
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}/description", h.editIssueDescription)
+	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}", h.deleteIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
@@ -445,12 +459,15 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}/runs", h.listRuns)
 	actor.Get("/api/runs", h.listRuns)
 	actor.Get("/api/runs/{id}", h.getRun)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/runs/{id}/cancel", h.cancelRun)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/runs/{id}/retry", h.retryRun)
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
 	actor.With(denyChatRunWrites).Patch("/api/issues/{issue}/comments/{id}/resolve", h.resolveComment)
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
+	actor.Get("/api/chats/{id}/messages", h.listChatMessages)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))
@@ -505,10 +522,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.With(rejectRun).Post("/api/issues/{issue}/summon", h.summonIssue)
 			scoped.With(rejectRun).Post("/api/issues/{issue}/start", h.startDeferredIssue)
 			scoped.With(rejectRun).Post("/api/issues/delegate", h.delegateIssueCreation)
-			scoped.Get("/api/issue-views", h.listIssueViews)
-			scoped.Post("/api/issue-views", h.createIssueView)
-			scoped.Get("/api/issue-views/{id}", h.getIssueView)
-			scoped.Patch("/api/issue-views/{id}", h.updateIssueView)
 			scoped.Delete("/api/issue-views/{id}", h.deleteIssueView)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
@@ -532,7 +545,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/issues/{issue}/reviews/{reviewId}/diff", h.getIssueReviewDiff)
 			scoped.Post("/api/issues/{issue}/reviews/{reviewId}/line-comments", h.createIssueReviewLineComment)
 			scoped.Delete("/api/issues/{issue}/reviews/{reviewId}/line-comments/{commentId}", h.deleteIssueReviewLineComment)
-			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
 			scoped.Post("/api/issues/{issue}/comments/preview", h.previewCommentRouting)
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
@@ -553,12 +565,9 @@ func (h *Handler) Routes() http.Handler {
 			writes.Post("/api/issue-types", h.createIssueType)
 			writes.Patch("/api/issue-types/{id}", h.updateIssueType)
 			writes.Delete("/api/issue-types/{id}", h.deleteIssueType)
-			writes.Post("/api/labels", h.createLabel)
-			writes.Patch("/api/labels/{id}", h.updateLabel)
 			writes.Delete("/api/labels/{id}", h.deleteLabel)
 			h.skillRoutes(scoped, writes)
 			h.pluginRoutes(scoped, writes)
-			h.inboxRoutes(scoped)
 			h.quickActionRoutes(scoped, writes)
 			h.autopilotRoutes(scoped, writes)
 			h.daemonRPCRoutes(scoped, writes)
@@ -571,9 +580,6 @@ func (h *Handler) Routes() http.Handler {
 			h.issueEnvironmentRoutes(actor, scoped)
 			h.peerAskAndCheckpointRoutes(actor, scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
-			writes.Post("/api/squads/{id}/archive", h.archiveSquad)
-			writes.Post("/api/agents/{id}/archive", h.archiveAgent)
-			writes.Post("/api/agents/{id}/restore", h.restoreAgent)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)
 			writes.Post("/api/workflows/{id}/default", h.setDefaultWorkflow)
@@ -649,6 +655,21 @@ func actorUserAndRole(ctx context.Context, member db.Member) (uuid.UUID, string)
 		return run.AgentID, run.TriggerUserRole
 	}
 	return member.UserID, member.Role
+}
+
+// originatorUserID resolves the human workspace member responsible for a request.
+// For run tokens, it returns the run's TriggerUserID and fails closed if none exists.
+func originatorUserID(ctx context.Context, member db.Member) (uuid.UUID, bool) {
+	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
+		if run.TriggerUserID == uuid.Nil {
+			return uuid.Nil, false
+		}
+		return run.TriggerUserID, true
+	}
+	if member.UserID == uuid.Nil {
+		return uuid.Nil, false
+	}
+	return member.UserID, true
 }
 
 func denyChatRunWrites(next http.Handler) http.Handler {

@@ -476,6 +476,134 @@ func listChatTurnPage(ctx context.Context, q *db.Queries, ws, userID, id uuid.UU
 	return messages, nil, nil
 }
 
+type ChatHistoryMessageView struct {
+	ID         uuid.UUID  `json:"id"`
+	TurnSeq    int64      `json:"turn_seq"`
+	Role       string     `json:"role"`
+	AuthorType string     `json:"author_type"`
+	AuthorID   uuid.UUID  `json:"author_id"`
+	AuthorName string     `json:"author_name"`
+	Body       string     `json:"body"`
+	Status     string     `json:"status"`
+	WakeupID   *uuid.UUID `json:"wakeup_id"`
+	RunID      *uuid.UUID `json:"run_id"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type ChatHistoryPage struct {
+	ChatID            uuid.UUID                `json:"chat_id"`
+	Messages          []ChatHistoryMessageView `json:"messages"`
+	NextBeforeTurnSeq *int64                   `json:"next_before_turn_seq"`
+}
+
+// ListMessages returns paginated chat history. Run tokens are strictly scoped to
+// their own bound chat; members follow standard chat visibility rules.
+func (s *ChatService) ListMessages(ctx context.Context, ws, userID, chatID uuid.UUID, in ChatGetInput) (ChatHistoryPage, error) {
+	limit, err := chatPageSize(in.Limit, 50)
+	if err != nil {
+		return ChatHistoryPage{}, err
+	}
+	var before pgtype.Int8
+	if in.BeforeTurnSeq != nil {
+		if *in.BeforeTurnSeq <= 0 {
+			return ChatHistoryPage{}, ErrValidation{Field: "before_turn_seq", Message: "expected a positive turn sequence"}
+		}
+		before = pgconv.Int8(*in.BeforeTurnSeq)
+	}
+	principal, fromRun := RunPrincipalFrom(ctx)
+	if fromRun {
+		if principal.WorkspaceID != ws || principal.Scope != "chat" || principal.ChatID != chatID {
+			return ChatHistoryPage{}, ErrRunForbidden
+		}
+	}
+	out := ChatHistoryPage{ChatID: chatID, Messages: []ChatHistoryMessageView{}}
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var rows []db.ChatMessage
+		var next *int64
+		if fromRun {
+			if _, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: ws, ID: chatID}); err != nil {
+				return chatLookupError(err)
+			}
+			rows, next, err = listChatTurnPageForRun(ctx, q, ws, chatID, before, limit)
+			if err != nil {
+				return err
+			}
+		} else {
+			if _, err := chatMember(ctx, q, ws, userID); err != nil {
+				return err
+			}
+			if _, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: ws, OwnerUserID: userID, ID: chatID}); err != nil {
+				return chatLookupError(err)
+			}
+			rows, next, err = listChatTurnPage(ctx, q, ws, userID, chatID, before, limit)
+			if err != nil {
+				return err
+			}
+		}
+		out.NextBeforeTurnSeq = next
+		names := make(map[Actor]string)
+		for _, row := range rows {
+			key := Actor{Type: row.AuthorType, ID: row.AuthorID}
+			name, ok := names[key]
+			if !ok {
+				name, err = runAuthorName(ctx, q, ws, row.AuthorType, row.AuthorID)
+				if err != nil {
+					return err
+				}
+				names[key] = name
+			}
+			out.Messages = append(out.Messages, ChatHistoryMessageView{
+				ID:         row.ID,
+				TurnSeq:    row.TurnSeq,
+				Role:       row.Role,
+				AuthorType: row.AuthorType,
+				AuthorID:   row.AuthorID,
+				AuthorName: name,
+				Body:       NeutralDocMentions(row.Body),
+				Status:     row.Status,
+				WakeupID:   pgconv.PtrUUID(row.WakeupID),
+				RunID:      pgconv.PtrUUID(row.RunID),
+				CreatedAt:  row.CreatedAt,
+			})
+		}
+		return nil
+	})
+	return out, err
+}
+
+func listChatTurnPageForRun(ctx context.Context, q *db.Queries, ws, id uuid.UUID, before pgtype.Int8, limit int32) ([]db.ChatMessage, *int64, error) {
+	messages := make([]db.ChatMessage, 0, limit)
+	var turns int32
+	var last int64
+	for {
+		rows, err := q.ListChatMessagesForRun(ctx, db.ListChatMessagesForRunParams{
+			WorkspaceID: ws, ChatID: id, BeforeTurnSeq: before, PageSize: limit - turns + 1,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if row.TurnSeq != last {
+				if turns == limit {
+					slices.Reverse(messages)
+					return messages, &last, nil
+				}
+				turns++
+				last = row.TurnSeq
+			}
+			row.Body = NeutralDocMentions(row.Body)
+			messages = append(messages, db.ChatMessage(row))
+		}
+		before = pgconv.Int8(last)
+	}
+	slices.Reverse(messages)
+	return messages, nil, nil
+}
+
 func readDraftRecovery(chat db.Chat) (*ChatDraftRecovery, error) {
 	if len(chat.PendingDraftRecovery) == 0 {
 		return nil, nil
