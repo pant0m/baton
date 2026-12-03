@@ -470,11 +470,13 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(chatCreateBody), &chatEnv)
 
-	// Insert a committed Chinese assistant reply directly and verify GET /api/chats/{id}/suggestions returns CJK suggestions.
-	if _, err := db.New(s.Pool).UpsertAssistantChatMessage(t.Context(), db.UpsertAssistantChatMessageParams{
+	// A reply written with the pre-follow-up columns uses the database default.
+	if _, err := db.New(s.Pool).InsertChatMessage(t.Context(), db.InsertChatMessageParams{
 		WorkspaceID: ws,
 		ChatID:      chatEnv.Chat.ID,
 		TurnSeq:     1,
+		Role:        "assistant",
+		AuthorType:  "agent",
 		AuthorID:    sugAg.ID,
 		Body:        "## 认证模块改造方案\n1. 增加 PKCE 校验\n```go\nfunc verifyPKCE() {}\n```",
 		Status:      "committed",
@@ -489,7 +491,7 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	var sugPayload struct {
 		Suggestions []service.ChatSuggestion `json:"suggestions"`
 	}
-	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil || len(sugPayload.Suggestions) != 3 {
-		t.Fatalf("expected 3 contextual suggestions, got %s (%v)", sugBody, err)
+	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil || sugPayload.Suggestions == nil || len(sugPayload.Suggestions) != 0 {
+		t.Fatalf("expected empty suggestions array for a legacy reply, got %s (%v)", sugBody, err)
 	}
 }
