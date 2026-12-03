@@ -68,6 +68,6 @@ export const viewMessages = {
   navSubscribedIssues: "已订阅",
   navAllViews: "全部视图",
   navNoProjectIssues: "无项目",
-  navNewProject: "新建项目",
+  navNewProject: "快速新建项目",
   navToggleProjects: "展开或收起项目列表",
 } as const;

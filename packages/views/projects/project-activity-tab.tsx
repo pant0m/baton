@@ -7,14 +7,35 @@ import {
 import { Badge } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { formatRelativeTime, t } from "../i18n";
-import { actorLabel } from "../issues/issue-display";
-import { issuePriorityLabel } from "../issues/issue-priority";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
+import { findById, findMember } from "../shared/actor-directory";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
+import { projectPriorityLabel } from "./project-display";
+
+function formatActor(
+  actor: { type: string; id: string } | null,
+  members?: readonly Member[],
+  membersTruncated?: boolean,
+  agents?: readonly Agent[],
+): string {
+  if (!actor) return t("issueUnassigned");
+  if (actor.type === "agent") {
+    return findById(agents, actor.id)?.name ?? t("issueUnknownAssignee");
+  }
+  if (actor.type === "squad") {
+    return t("issueSquadAssignee");
+  }
+  if (actor.type === "member") {
+    const member = findMember(members, actor.id);
+    if (member) return member.name;
+    return membersTruncated ? t("issueMemberUnavailable") : t("issueFormerMember");
+  }
+  return t("issueUnknownAssignee");
+}
 
 function describeActivity(
   actor: string,
@@ -24,8 +45,6 @@ function describeActivity(
   membersTruncated?: boolean,
   agents?: readonly Agent[],
 ): string {
-  const personLabel = (p: { type: "member" | "agent" | "squad" | "unknown"; id: string } | null) =>
-    p ? actorLabel(p, members, membersTruncated, agents) : t("issueUnassigned");
   switch (item.action) {
     case "created":
       return t("issueActivityCreated", { actor });
@@ -39,14 +58,14 @@ function describeActivity(
     case "priority_changed":
       return t("issueActivityPriority", {
         actor,
-        from: issuePriorityLabel(item.details.from),
-        to: issuePriorityLabel(item.details.to),
+        from: projectPriorityLabel(item.details.from),
+        to: projectPriorityLabel(item.details.to),
       });
     case "assignee_changed":
       return t("issueActivityAssignee", {
         actor,
-        from: personLabel(item.details.from),
-        to: personLabel(item.details.to),
+        from: formatActor(item.details.from, members, membersTruncated, agents),
+        to: formatActor(item.details.to, members, membersTruncated, agents),
       });
     case "title_changed":
       return t("issueActivityTitle", { actor, from: item.details.from, to: item.details.to });
@@ -92,7 +111,7 @@ export function ProjectActivityTab({
       ) : items.length > 0 ? (
         <ul className="divide-y divide-divider/80 rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
           {items.map(item => {
-            const actorName = actorLabel(item.actor, members, membersTruncated, agents);
+            const actorName = formatActor(item.actor, members, membersTruncated, agents);
             return (
               <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3 text-control">
                 <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">

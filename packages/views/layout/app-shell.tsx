@@ -148,11 +148,11 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
-  const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [projectsExpanded, setProjectsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
   const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
-  const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed });
+  const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
   const viewsQuery = useQuery({ ...savedIssueViewsQueryOptions(api, workspace.id), enabled: !collapsed });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
@@ -278,21 +278,19 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                   <PlusIcon />
                 </button>
               </div>
-              {projectsExpanded && (
-                <div className="grid gap-0.5 pl-2">
-                  <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
-                    <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
+              <div className="grid gap-0.5 pl-2">
+                <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
+                  <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
+                </NavigationLink>
+                {projectsExpanded && sidebarProjects.map(proj => (
+                  <NavigationLink key={proj.id} href={paths.project(workspace.slug, proj.id)} variant="nav" match="exact">
+                    <span className="flex min-w-0 items-center gap-1.5 text-caption">
+                      {proj.icon && <span aria-hidden="true" className="shrink-0">{proj.icon}</span>}
+                      <span className="truncate">{proj.name}</span>
+                    </span>
                   </NavigationLink>
-                  {sidebarProjects.map(proj => (
-                    <NavigationLink key={proj.id} href={paths.project(workspace.slug, proj.id)} variant="nav" match="exact">
-                      <span className="flex min-w-0 items-center gap-1.5 text-caption">
-                        {proj.icon && <span aria-hidden="true" className="shrink-0">{proj.icon}</span>}
-                        <span className="truncate">{proj.name}</span>
-                      </span>
-                    </NavigationLink>
-                  ))}
-                </div>
-              )}
+                ))}
+              </div>
             </>
           )}
         </div>
