@@ -101,6 +101,14 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	r, b := f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/runtimes", "")
 	projectFields(t, r, b, 200)
 
+	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/agents", "")
+	listAgent := agentListByID(t, r, b)[ordinaryAgent]
+	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/agents/"+ordinaryAgent, "")
+	for _, row := range []map[string]json.RawMessage{listAgent, projectFields(t, r, b, 200)} {
+		issueField(t, row, "runtime_status", `"online"`)
+		issueField(t, row, "runtime_id", jsonString(rt.ID.String()))
+	}
+
 	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, "/api/projects", `{"name":"ChiefProject"}`)
 	createdProj := projectFields(t, r, b, 201)
 	cosProjID := fieldID(t, createdProj["id"])
