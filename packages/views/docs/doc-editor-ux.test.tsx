@@ -197,3 +197,86 @@ test("slash menu exposes all 14 blocks, filters by English/Markdown aliases, ins
     globalThis.XMLHttpRequest = OriginalXHR;
   }
 });
+
+test("block handle adds paragraph below, converts/duplicates/deletes blocks, and reorders blocks on drag", async () => {
+  mountDoc("doc-blocks", "First paragraph\n\nSecond paragraph\n\nThird paragraph");
+  const el = await screen.findByLabelText(t("docContentLabel"));
+  const ed = (el as HTMLElement & { editor: Editor }).editor;
+
+  // Give the three paragraphs vertical rects in jsdom so hover & drop hit-testing works deterministically.
+  const wrapper = el.parentElement!.parentElement!;
+  wrapper.getBoundingClientRect = () =>
+    ({ top: 0, left: 0, bottom: 200, right: 600, width: 600, height: 200, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+  const assignRects = () => {
+    Array.from(el.children).forEach((child, index) => {
+      child.getBoundingClientRect = () =>
+        ({
+          top: index * 40,
+          bottom: (index + 1) * 40,
+          left: 0,
+          right: 600,
+          width: 600,
+          height: 40,
+          x: 0,
+          y: index * 40,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    });
+  };
+  assignRects();
+
+  // Hover first block -> shows + and drag handle
+  fireEvent.mouseMove(wrapper, { clientY: 20 });
+  const addBtn = await screen.findByRole("button", { name: t("docBlockAddBelow") });
+  const handleBtn = screen.getByRole("button", { name: t("docBlockHandle") });
+
+  // Click + inserts an empty paragraph below block 0 and opens block slash menu
+  fireEvent.click(addBtn);
+  expect(ed.state.doc.childCount).toBe(4);
+  expect(ed.state.doc.child(1).textContent).toBe("");
+  expect(await screen.findByRole("listbox", { name: t("docInsertBlock") })).toBeTruthy();
+
+  // Delete that inserted empty paragraph via block menu on block 1
+  assignRects();
+  fireEvent.mouseMove(wrapper, { clientY: 60 });
+  fireEvent.click(handleBtn);
+  const blockMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
+  fireEvent.click(within(blockMenu).getByRole("menuitem", { name: t("docBlockDelete") }));
+  expect(ed.state.doc.childCount).toBe(3);
+
+  // Convert block 0 to Heading 2 via "转换为"
+  assignRects();
+  fireEvent.mouseMove(wrapper, { clientY: 20 });
+  fireEvent.click(screen.getByRole("button", { name: t("docBlockHandle") }));
+  const convertMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
+  fireEvent.click(within(convertMenu).getByRole("menuitem", { name: t("docBlockHeading") }));
+  expect(ed.state.doc.child(0).type.name).toBe("heading");
+  expect(ed.state.doc.child(0).attrs.level).toBe(2);
+
+  // Duplicate block 1 right below
+  assignRects();
+  fireEvent.mouseMove(wrapper, { clientY: 60 });
+  fireEvent.click(screen.getByRole("button", { name: t("docBlockHandle") }));
+  const dupMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
+  fireEvent.click(within(dupMenu).getByRole("menuitem", { name: t("docBlockDuplicate") }));
+  expect(ed.state.doc.childCount).toBe(4);
+  expect(ed.state.doc.child(1).textContent).toBe("Second paragraph");
+  expect(ed.state.doc.child(2).textContent).toBe("Second paragraph");
+
+  // Drag block 0 down past block 2 (clientY = 150 -> bottom half of last block)
+  assignRects();
+  fireEvent.mouseMove(wrapper, { clientY: 20 });
+  const dragHandle = screen.getByRole("button", { name: t("docBlockHandle") });
+  const dataTransfer = {
+    setData: () => {},
+    getData: () => "0",
+    effectAllowed: "move",
+    dropEffect: "move",
+  };
+  fireEvent.dragStart(dragHandle, { dataTransfer });
+  fireEvent.dragOver(wrapper, { clientY: 155, dataTransfer });
+  fireEvent.drop(wrapper, { clientY: 155, dataTransfer });
+  fireEvent.dragEnd(dragHandle);
+  expect(ed.state.doc.child(ed.state.doc.childCount - 1).textContent).toBe("First paragraph");
+  expect(ed.state.doc.child(0).textContent).toBe("Second paragraph");
+});

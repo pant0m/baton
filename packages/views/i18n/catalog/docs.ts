@@ -130,6 +130,12 @@ export const docMessages = {
   docFormatLinkRemove: "移除链接",
   docBlockMermaid: "Mermaid 图表",
   docBlockFile: "文件",
+  docBlockAddBelow: "在下方添加",
+  docBlockHandle: "拖动以移动，点击打开菜单",
+  docBlockMenuLabel: "块操作菜单",
+  docBlockTurnInto: "转换为",
+  docBlockDuplicate: "创建副本",
+  docBlockDelete: "删除",
 } as const;
 
 export const englishDocMessages = {

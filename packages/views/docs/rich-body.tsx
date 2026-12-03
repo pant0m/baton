@@ -32,6 +32,15 @@ import {
 } from "./body-decorations";
 import { refreshBody } from "./refresh-body";
 import type { DocumentSession } from "./document-session";
+import {
+  DocBlockHandle,
+  convertTopLevelBlock,
+  deleteTopLevelBlock,
+  duplicateTopLevelBlock,
+  insertParagraphBelowBlock,
+  moveTopLevelBlock,
+  topLevelBlockElements,
+} from "./doc-block-handle";
 import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
@@ -71,6 +80,7 @@ export function RichBody(props: Props) {
     ws = useWorkspace();
   const latest = useRef(props);
   latest.current = props;
+  const wrapper = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null),
     fileAttachmentInput = useRef<HTMLInputElement>(null);
@@ -79,6 +89,17 @@ export function RichBody(props: Props) {
   const rejoin = useRef<(() => void) | undefined>(undefined);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
+  const [hoveredBlock, setHoveredBlock] = useState<{
+    index: number;
+    top: number;
+    hasAuthorAvatars: boolean;
+  } | null>(null);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const draggingBlock = useRef<number | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    gapIndex: number;
+    top: number;
+  } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const mentionSearch = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(0);
@@ -665,7 +686,11 @@ export function RichBody(props: Props) {
   ]);
   useEffect(() => {
     editor.current?.setEditable(!props.readOnly, false);
-    if (props.readOnly) setTrigger(undefined);
+    if (props.readOnly) {
+      setTrigger(undefined);
+      setHoveredBlock(null);
+      setBlockMenuOpen(false);
+    }
   }, [props.readOnly]);
   const ready = !props.readOnly && props.session.canJoinLive;
   useEffect(() => {
@@ -675,9 +700,147 @@ export function RichBody(props: Props) {
       join();
     }
   }, [ready]);
+  function resolveBlockHover(clientY: number) {
+    if (props.readOnly || blockMenuOpen || draggingBlock.current !== null) return;
+    const container = wrapper.current;
+    const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
+    if (!container || !pmRoot) return;
+    const blocks = topLevelBlockElements(pmRoot);
+    if (!blocks.length) return;
+    const containerRect = container.getBoundingClientRect();
+    let bestIndex = -1;
+    let bestTop = 0;
+    let bestDistance = Infinity;
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i]!.getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        bestIndex = i;
+        bestTop = rect.top - containerRect.top;
+        bestDistance = 0;
+        break;
+      }
+      const dist = Math.min(Math.abs(clientY - rect.top), Math.abs(clientY - rect.bottom));
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestIndex = i;
+        bestTop = rect.top - containerRect.top;
+      }
+    }
+    if (bestIndex < 0 || bestDistance > 48) return;
+    const hasAuthorAvatars = Boolean(pmRoot.querySelector("[data-author-avatar]"));
+    setHoveredBlock((prev) =>
+      prev &&
+      prev.index === bestIndex &&
+      Math.abs(prev.top - bestTop) < 1 &&
+      prev.hasAuthorAvatars === hasAuthorAvatars
+        ? prev
+        : { index: bestIndex, top: bestTop, hasAuthorAvatars },
+    );
+  }
+
+  function resolveDropGap(clientY: number): { gapIndex: number; top: number } | null {
+    const container = wrapper.current;
+    const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
+    if (!container || !pmRoot) return null;
+    const blocks = topLevelBlockElements(pmRoot);
+    if (!blocks.length) return null;
+    const containerRect = container.getBoundingClientRect();
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i]!.getBoundingClientRect();
+      const mid = (rect.top + rect.bottom) / 2;
+      if (clientY < mid) {
+        return { gapIndex: i, top: rect.top - containerRect.top };
+      }
+    }
+    const lastRect = blocks.at(-1)!.getBoundingClientRect();
+    return { gapIndex: blocks.length, top: lastRect.bottom - containerRect.top };
+  }
+
   const ed = editor.current;
   return (
-    <div className="relative min-w-0">
+    <div
+      ref={wrapper}
+      className="relative min-w-0"
+      onMouseMove={(event) => resolveBlockHover(event.clientY)}
+      onMouseLeave={() => {
+        if (!blockMenuOpen && draggingBlock.current === null) {
+          setHoveredBlock(null);
+        }
+      }}
+      onDragOver={(event) => {
+        if (draggingBlock.current === null || props.readOnly) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const gap = resolveDropGap(event.clientY);
+        if (gap) setDropIndicator(gap);
+      }}
+      onDrop={(event) => {
+        if (draggingBlock.current === null || props.readOnly || !ed) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const fromIndex = draggingBlock.current;
+        const gap = resolveDropGap(event.clientY);
+        draggingBlock.current = null;
+        setDropIndicator(null);
+        if (gap) {
+          moveTopLevelBlock(ed, fromIndex, gap.gapIndex);
+        }
+      }}
+    >
+      {!props.readOnly && hoveredBlock && ed && (
+        <DocBlockHandle
+          blockIndex={hoveredBlock.index}
+          top={hoveredBlock.top}
+          hasAuthorAvatars={hoveredBlock.hasAuthorAvatars}
+          menuOpen={blockMenuOpen}
+          onAddBelow={() => {
+            setBlockMenuOpen(false);
+            const cursorPos = insertParagraphBelowBlock(ed, hoveredBlock.index);
+            if (cursorPos !== null) {
+              setActive(0);
+              setTrigger({
+                from: cursorPos,
+                to: cursorPos,
+                left: 0,
+                top: hoveredBlock.top + 32,
+                value: "",
+                kind: "block",
+              });
+            }
+          }}
+          onToggleMenu={() => setBlockMenuOpen((open) => !open)}
+          onCloseMenu={() => setBlockMenuOpen(false)}
+          onConvert={(target) => {
+            convertTopLevelBlock(ed, hoveredBlock.index, target);
+            setBlockMenuOpen(false);
+          }}
+          onDuplicate={() => {
+            duplicateTopLevelBlock(ed, hoveredBlock.index);
+            setBlockMenuOpen(false);
+          }}
+          onDelete={() => {
+            deleteTopLevelBlock(ed, hoveredBlock.index);
+            setBlockMenuOpen(false);
+            setHoveredBlock(null);
+          }}
+          onDragStart={(index) => {
+            draggingBlock.current = index;
+            setBlockMenuOpen(false);
+          }}
+          onDragEnd={() => {
+            draggingBlock.current = null;
+            setDropIndicator(null);
+          }}
+        />
+      )}
+      {dropIndicator && (
+        <div
+          aria-hidden="true"
+          data-block-drop-indicator={dropIndicator.gapIndex}
+          className="pointer-events-none absolute right-0 left-0 z-20 h-0.5 rounded-full bg-action"
+          style={{ top: Math.max(0, dropIndicator.top) }}
+        />
+      )}
       <div
         ref={host}
         onClick={(event) => {

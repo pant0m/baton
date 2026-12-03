@@ -434,7 +434,7 @@ export default function DocumentWorkspace({
       <div
         className={panel ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]" : ""}
       >
-        <article className="min-w-0 py-5 pl-8">
+        <article className="min-w-0 py-5 pl-14">
           {session.status === "conflict" && session.latest && (
             <Callout tone="warning" role="alert">
               <strong>
