@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  describeRunEventPayload, reconstructChatStream as reconstructRunChatStream, useChatRunEvents,
+  describeRunEventPayload, hideChatFollowUpMarker, reconstructChatStream as reconstructRunChatStream, useChatRunEvents,
   type ChatStreamTool, type Member, type ReconstructedChatStream, type Run, type RunEvent,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
@@ -132,6 +132,7 @@ export function ChatStreamTurn({
     () => reconstructChatStream(eventsQuery.data?.events ?? []),
     [eventsQuery.data?.events],
   );
+  const replyText = hideChatFollowUpMarker(stream.text);
   const statusLabel = activeRun.status === "running"
     ? t("chatStreamRunning")
     : t("chatStreamClaimed");
@@ -180,9 +181,9 @@ export function ChatStreamTurn({
         <StreamToolStepsGroup tools={stream.tools} />
       )}
 
-      {stream.text.length > 0 && (
+      {replyText.length > 0 && (
         <Markdown
-          source={stream.text}
+          source={replyText}
           slug={slug}
           members={members}
           membersReady={membersReady}

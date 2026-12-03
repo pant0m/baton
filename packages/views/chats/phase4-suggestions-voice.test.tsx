@@ -343,6 +343,21 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(screen.queryByText(fullPrompt1)).toBeNull();
   });
 
+  it("does not render follow-up chips when the suggestions response is empty", async () => {
+    const response = { suggestions: [] };
+    const listChatSuggestions = vi.fn().mockResolvedValue(response);
+    currentApi.listChatSuggestions = listChatSuggestions;
+
+    const queryClient = createTestQueryClient();
+    renderLiveConversation(queryClient);
+
+    await waitFor(() => expect(
+      queryClient.getQueryData(["workspace", "ws-1", "chat-suggestions", "chat-1", "msg-2"]),
+    ).toEqual(response));
+    expect(listChatSuggestions).toHaveBeenCalledWith("chat-1");
+    expect(screen.queryByRole("group", { name: t("chatFollowUpGroupLabel") })).toBeNull();
+  });
+
   it("hides follow-up chips while a run is streaming or when latest message is not a completed assistant turn", async () => {
     const listChatSuggestions = vi.fn().mockResolvedValue({
       suggestions: [{ id: "sug-1", label: "Next step", prompt: "Continue analysis" }],
