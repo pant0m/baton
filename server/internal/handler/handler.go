@@ -199,7 +199,7 @@ func New(deps Deps) *Handler {
 	h.imChannels = service.NewIMChannelService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
 	h.search = service.NewSearchService(deps.Pool, deps.Queries)
 	h.plugins = service.NewPluginService(deps.Pool, deps.Queries, deps.Now)
-	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
+	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
 	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
 	h.issues.Autopilots = h.autopilots

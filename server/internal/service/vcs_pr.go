@@ -81,12 +81,11 @@ type VCSPRService struct {
 	pool      *pgxpool.Pool
 	q         *db.Queries
 	issues    *IssueService
-	inbox     *InboxService
 	jwtSecret []byte
 	now       func() time.Time
 }
 
-func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, inbox *InboxService, jwtSecret []byte, now func() time.Time) *VCSPRService {
+func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, jwtSecret []byte, now func() time.Time) *VCSPRService {
 	if now == nil {
 		now = time.Now
 	}
@@ -94,7 +93,6 @@ func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, in
 		pool:      pool,
 		q:         q,
 		issues:    issues,
-		inbox:     inbox,
 		jwtSecret: append([]byte(nil), jwtSecret...),
 		now:       now,
 	}

@@ -637,7 +637,7 @@ func pendingDeliveryPR(t *testing.T, f runFixture) (service.Issue, db.IssueRevie
 	if _, err = ws.UpdateCodeSettings(ctx, f.ws, f.actor, service.UpdateWorkspaceCodeSettingsInput{VCSWebhookSecret: new("hook-key")}); err != nil {
 		t.Fatal(err)
 	}
-	vcs := service.NewVCSPRService(f.pool, f.q, f.issues, nil, key, statusClock)
+	vcs := service.NewVCSPRService(f.pool, f.q, f.issues, key, statusClock)
 	vcs.UpsertFromShipRun(ctx, f.ws, issue.ID, "https://github.com/acme/demo/pull/12", "baton/task")
 	return issue, rounds[0], vcs
 }

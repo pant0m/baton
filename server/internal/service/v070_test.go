@@ -418,7 +418,7 @@ func TestVCSPullRequestsURLParsingWebhookAndMergeTransition(t *testing.T) {
 	workspaces := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	workspaces.SetJWTSecret(jwtSecret)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
-	vcs := service.NewVCSPRService(f.pool, f.q, f.issues, inbox, jwtSecret, statusClock)
+	vcs := service.NewVCSPRService(f.pool, f.q, f.issues, jwtSecret, statusClock)
 
 	// Invalid on_pr_merged_status_key fails validation.
 	if _, err := workspaces.UpdateCodeSettings(ctx, f.ws, f.actor, service.UpdateWorkspaceCodeSettingsInput{
