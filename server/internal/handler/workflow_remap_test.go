@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	db "baton/server/pkg/db/generated"
 )
 
 func remapTarget(t *testing.T, f issueFixture, input string) string {
@@ -287,11 +289,15 @@ func TestRemovingAStepOnlyAffectsProjectsUsingTheWorkflow(t *testing.T) {
 func TestSwitchBackToDefault(t *testing.T) {
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, workflowBody)
+	defaultID, err := db.New(f.server.Pool).GetDefaultWorkflowID(t.Context(), f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := projectCard(t, f, project, "in_review")
 	issue := f.write(t, "GET", path, "", 200)
 	resp, body := f.projectFixture.request(t, "PUT", "/"+project+"/workflow", `{"workflow_id":null}`)
 	row := projectFields(t, resp, body, 200)
-	issueField(t, row, "uses_default", "true")
+	issueField(t, row, "workflow_id", fmt.Sprintf("%q", defaultID))
 	if got := f.write(t, "GET", path, "", 200); !reflect.DeepEqual(got, issue) {
 		t.Fatalf("switch to Default changed issue: %v", got)
 	}

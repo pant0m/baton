@@ -66,7 +66,7 @@ func TestCreateProjectDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]string{
-		"name": `"Releases"`, "status": `"planned"`, "priority": `"none"`, "uses_default": "true",
+		"name": `"Releases"`, "status": `"planned"`, "priority": `"none"`,
 		"workflow_id": fmt.Sprintf("%q", defaultID),
 		"creator":     fmt.Sprintf(`{"type":"member","id":"%s"}`, owner),
 	} {
@@ -637,7 +637,7 @@ func TestWorkflowUsedByProjectCannotBeDeleted(t *testing.T) {
 	}
 	resp, body := f.request(t, http.MethodGet, path, "")
 	fields := projectFields(t, resp, body, http.StatusOK)
-	if string(fields["workflow_id"]) != fmt.Sprintf("%q", workflow[1:]) || string(fields["uses_default"]) != "false" {
+	if string(fields["workflow_id"]) != fmt.Sprintf("%q", workflow[1:]) {
 		t.Errorf("explicit workflow = %s", body)
 	}
 	resp, body = workflowRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodDelete, workflow, "")
@@ -656,7 +656,7 @@ func TestProjectResponseShape(t *testing.T) {
 	f := newProjectFixture(t)
 	_, fields := f.create(t, `{"name":"A"}`)
 	assertWorkflowKeys(t, fields, "id", "name", "icon", "description", "status", "priority", "visibility", "member_count", "lead",
-		"start_date", "target_date", "workflow_id", "uses_default", "creator", "created_at", "updated_at", "progress")
+		"start_date", "target_date", "workflow_id", "creator", "created_at", "updated_at", "progress")
 	for _, key := range []string{"lead", "start_date", "target_date"} {
 		if string(fields[key]) != "null" {
 			t.Errorf("%s = %s", key, fields[key])
@@ -734,7 +734,7 @@ func TestPrivateProjectDeleteRequiresVisibilityAcknowledgement(t *testing.T) {
 			Code    string
 			Details struct{ Tasks, Docs int }
 		}
-		if err := json.Unmarshal(fields["error"], &conflict); err != nil || !strings.Contains(body,"Update the app") || conflict.Code != "project_visibility_ack_required" || conflict.Details.Tasks != 1 || conflict.Details.Docs != 1 {
+		if err := json.Unmarshal(fields["error"], &conflict); err != nil || !strings.Contains(body, "Update the app") || conflict.Code != "project_visibility_ack_required" || conflict.Details.Tasks != 1 || conflict.Details.Docs != 1 {
 			t.Fatal(body, err)
 		}
 	}

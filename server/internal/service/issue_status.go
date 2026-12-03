@@ -24,7 +24,7 @@ func ApplicableIssueSteps(ctx context.Context, q *db.Queries, wsID uuid.UUID, pr
 }
 
 func applicableIssueWorkflowID(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectID pgtype.UUID, typeKey string) (uuid.UUID, error) {
-	var projectWorkflow pgtype.UUID
+	var projectWorkflow uuid.UUID
 	if projectID.Valid {
 		row, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -39,8 +39,8 @@ func applicableIssueWorkflowID(ctx context.Context, q *db.Queries, wsID uuid.UUI
 	if err != nil || typeWorkflow != uuid.Nil {
 		return typeWorkflow, err
 	}
-	if projectWorkflow.Valid {
-		return projectWorkflow.Bytes, nil
+	if projectID.Valid {
+		return projectWorkflow, nil
 	}
 	return defaultWorkflowID(ctx, q, wsID)
 }

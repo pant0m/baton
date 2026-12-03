@@ -133,9 +133,7 @@ func TestProjectCreateOptionalWorkflowID(t *testing.T) {
 
 	// 1. Create project with explicit custom workflow_id.
 	path, fields := f.create(t, fmt.Sprintf(`{"name":"Custom Flow","workflow_id":%q}`, wf.ID))
-	if string(fields["workflow_id"]) != fmt.Sprintf("%q", wf.ID) || string(fields["uses_default"]) != "false" {
-		t.Fatalf("custom workflow project = workflow_id:%s uses_default:%s", fields["workflow_id"], fields["uses_default"])
-	}
+	issueField(t, fields, "workflow_id", fmt.Sprintf("%q", wf.ID))
 
 	// 2. Create project with explicit workflow_id: null (defaults to default workflow).
 	defaultID, err := db.New(f.server.Pool).GetDefaultWorkflowID(t.Context(), f.ws)
@@ -143,15 +141,11 @@ func TestProjectCreateOptionalWorkflowID(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, nullFields := f.create(t, `{"name":"Null Flow","workflow_id":null}`)
-	if string(nullFields["workflow_id"]) != fmt.Sprintf("%q", defaultID) || string(nullFields["uses_default"]) != "true" {
-		t.Fatalf("null workflow project = workflow_id:%s uses_default:%s", nullFields["workflow_id"], nullFields["uses_default"])
-	}
+	issueField(t, nullFields, "workflow_id", fmt.Sprintf("%q", defaultID))
 
-	// 3. Create project with explicit default workflow UUID -> uses_default=true.
+	// 3. Create project with explicit default workflow UUID.
 	_, defFields := f.create(t, fmt.Sprintf(`{"name":"Default Flow","workflow_id":%q}`, defaultID))
-	if string(defFields["workflow_id"]) != fmt.Sprintf("%q", defaultID) || string(defFields["uses_default"]) != "true" {
-		t.Fatalf("explicit default workflow project = workflow_id:%s uses_default:%s", defFields["workflow_id"], defFields["uses_default"])
-	}
+	issueField(t, defFields, "workflow_id", fmt.Sprintf("%q", defaultID))
 
 	// 4. Reject unknown workflow or workflow belonging to another workspace -> 404.
 	otherWS := f.otherWorkspace(t)

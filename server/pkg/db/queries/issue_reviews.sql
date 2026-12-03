@@ -71,7 +71,7 @@ WHERE i.workspace_id = @workspace_id
     AND (i.id = ANY(@issue_ids::uuid[]) OR (s.category NOT IN ('done', 'closed')
         AND ((t.workflow_id IS NULL AND i.project_id = ANY(@project_ids::uuid[]))
             OR COALESCE(tw.id, p.workflow_id) = w.id
-            OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))))
+            OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default))))
 ORDER BY i.number;
 
 -- name: ListWorkflowReviewRounds :many

@@ -97,7 +97,7 @@ LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_t
 LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
 JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = @workflow_id AND w.deleted_at IS NULL
 WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
-    AND (COALESCE(tw.id, p.workflow_id) = w.id OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default));
+    AND (COALESCE(tw.id, p.workflow_id) = w.id OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default));
 
 -- name: CountProjectIssueProgress :many
 SELECT i.project_id,
@@ -240,7 +240,7 @@ WHERE i.workspace_id = @workspace_id
     AND (i.id = ANY(@issue_ids::uuid[])
         OR (t.workflow_id IS NULL AND i.project_id = ANY(@project_ids::uuid[]))
         OR COALESCE(tw.id, p.workflow_id) = w.id
-        OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))
+        OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default))
     AND i.status_key = ANY(@status_keys::text[])
 ORDER BY i.position, i.created_at DESC, i.id;
 
