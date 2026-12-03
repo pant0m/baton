@@ -2557,6 +2557,97 @@ func (q *Queries) LockIssueRun(ctx context.Context, arg LockIssueRunParams) (Run
 	return i, err
 }
 
+const lockIssueRunsForChange = `-- name: LockIssueRunsForChange :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop FROM runs
+WHERE workspace_id = $1 AND (
+    id = $2::uuid OR
+    (issue_id = $3 AND status = 'queued' AND
+        ($4::uuid IS NULL OR
+            (agent_id = $4 AND trigger_kind IN ('assign', 'workflow'))))
+)
+ORDER BY id FOR UPDATE
+`
+
+type LockIssueRunsForChangeParams struct {
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	SourceRunID     pgtype.UUID `json:"source_run_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	PreviousAgentID pgtype.UUID `json:"previous_agent_id"`
+}
+
+func (q *Queries) LockIssueRunsForChange(ctx context.Context, arg LockIssueRunsForChangeParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, lockIssueRunsForChange,
+		arg.WorkspaceID,
+		arg.SourceRunID,
+		arg.IssueID,
+		arg.PreviousAgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AckedSeq,
+			&i.ChatID,
+			&i.ChatTurnSeq,
+			&i.SquadID,
+			&i.IsGuest,
+			&i.WorkflowStep,
+			&i.TriggerContext,
+			&i.RunMode,
+			&i.Steerable,
+			&i.BranchName,
+			&i.LeftoverRef,
+			&i.ContextReceipt,
+			&i.FirstDeliveryAt,
+			&i.DeliveryTrackingEnabled,
+			&i.DirectoryWaitBlockerID,
+			&i.PrUrl,
+			&i.VerificationResults,
+			&i.RouteIndex,
+			&i.RoutedFromRunID,
+			&i.RouteReason,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.ContextSeq,
+			&i.ContinuationSummary,
+			&i.ContinuationFreshSession,
+			&i.ContinuationHop,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockQueuedRun = `-- name: LockQueuedRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop FROM runs WHERE workspace_id = $1 AND id = $2 AND status = 'queued'
 FOR UPDATE SKIP LOCKED

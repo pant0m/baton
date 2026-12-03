@@ -112,6 +112,9 @@ func failureMessageForCode(code string) string {
 }
 
 func PublicRunFailureMessage(status, kind, stored string) string {
+	if status == "cancelled" && (stored == runIssueClosed || stored == runIssueReassigned) {
+		return stored
+	}
 	if status != "failed" {
 		return ""
 	}

@@ -114,6 +114,11 @@ func TestParentRunManagesSubIssuesOverHTTP(t *testing.T) {
 		resp, body = f.bearer(t, leader.RunToken, "POST", "/api/issues/"+sub+"/move", `{"status_key":"cancelled"}`)
 		issueField(t, projectFields(t, resp, body, 200), "status_key", `"cancelled"`)
 	}
+	var activeStatus string
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT status FROM runs WHERE workspace_id=$1 AND id=$2", f.ws, workerA.Run.ID).Scan(&activeStatus); err != nil || activeStatus != "claimed" {
+		t.Fatalf("claimed child run after reassignment and cancellation = %q, %v", activeStatus, err)
+	}
+
 	var wakeups int
 	if err := f.server.Pool.QueryRow(t.Context(),
 		"SELECT count(*) FROM runs WHERE workspace_id = $1 AND issue_id = $2 AND agent_id = $3 AND trigger_kind = 'children_completed'",

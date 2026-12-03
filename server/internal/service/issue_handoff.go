@@ -27,6 +27,11 @@ func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) boo
 
 var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
 
+const (
+	runIssueClosed     = "Issue was closed before the run started"
+	runIssueReassigned = "Issue was reassigned before the run started"
+)
+
 type pendingSquadHandoff struct {
 	squadID      uuid.UUID
 	fromAgentID  uuid.UUID
@@ -38,9 +43,10 @@ type pendingSquadHandoff struct {
 }
 
 type issueRunTrigger struct {
-	handoff  *Actor
-	enqueues []db.EnqueueRunParams
-	handoffs []pendingSquadHandoff
+	handoff   *Actor
+	enqueues  []db.EnqueueRunParams
+	handoffs  []pendingSquadHandoff
+	cancelled []archivedRun
 }
 
 func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.Issue) ([]db.Run, error) {
@@ -115,7 +121,8 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	creating := before == nil
 	movedProject := !creating && before.ProjectID != row.ProjectID
 	entered := creating || before.StatusKey != row.StatusKey
-	mayTrigger := !movedProject && row.StatusKey != "backlog" &&
+	closed := !creating && entered && step.Category == "closed"
+	mayTrigger := !closed && !movedProject && row.StatusKey != "backlog" &&
 		(creating || before.StatusKey != "backlog" || (step.Category != "done" && step.Category != "closed"))
 	var candidate *Actor
 	fromStep, fromType := false, false
@@ -191,11 +198,67 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	if err != nil {
 		return out, err
 	}
-	if checking {
-		source, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: ws, ID: principal.RunID})
+	var recipient uuid.UUID
+	var squadID pgtype.UUID
+	valid := false
+	if candidate != nil {
+		recipient = candidate.ID
+		switch candidate.Type {
+		case ActorMember:
+			valid, err = isIssueMember(ctx, q, ws, candidate.ID)
+			if err != nil {
+				return out, err
+			}
+			recipient = uuid.Nil
+		case ActorSquad:
+			squadID = pgconv.UUID(candidate.ID)
+			recipient = leaderFor[candidate.ID]
+			valid = agents[recipient].ID != uuid.Nil
+		case ActorAgent:
+			valid = agents[recipient].ID != uuid.Nil
+		}
+		if valid && (fromStep || fromType) {
+			setIssueAssignee(row, candidate)
+		}
+	}
+
+	var reason string
+	var previousAgent pgtype.UUID
+	switch {
+	case closed:
+		reason = runIssueClosed
+	case !creating && before.AssigneeType.String == ActorAgent &&
+		(before.AssigneeType != row.AssigneeType || before.AssigneeID != row.AssigneeID):
+		reason, previousAgent = runIssueReassigned, before.AssigneeID
+	}
+
+	var source db.Run
+	var locked []db.Run
+	if reason != "" {
+		var sourceID pgtype.UUID
+		if checking {
+			sourceID = pgconv.UUID(principal.RunID)
+		}
+		locked, err = q.LockIssueRunsForChange(ctx, db.LockIssueRunsForChangeParams{
+			WorkspaceID: ws, IssueID: pgconv.UUID(row.ID), SourceRunID: sourceID, PreviousAgentID: previousAgent,
+		})
+		if err != nil {
+			return out, fmt.Errorf("lock superseded issue runs and source run: %w", err)
+		}
+		if checking {
+			index := slices.IndexFunc(locked, func(run db.Run) bool { return run.ID == principal.RunID })
+			if index < 0 {
+				return out, ErrRunTokenRevoked
+			}
+			source = locked[index]
+		}
+	} else if checking {
+		source, err = q.LockRun(ctx, db.LockRunParams{WorkspaceID: ws, ID: principal.RunID})
 		if err != nil {
 			return out, runLookupError(err)
 		}
+	}
+	if checking {
 		if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
 			return out, err
 		}
@@ -239,34 +302,20 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			}
 		}
 	}
-	if candidate == nil {
-		return out, nil
-	}
-	recipient := candidate.ID
-	var squadID pgtype.UUID
-	valid := false
-	switch candidate.Type {
-	case ActorMember:
-		valid, err = isIssueMember(ctx, q, ws, candidate.ID)
+	if len(locked) > 0 {
+		out.cancelled, err = cancelSupersededIssueRuns(ctx, q, ws, locked, reason, now())
 		if err != nil {
 			return out, err
 		}
-		recipient = uuid.Nil
-	case ActorSquad:
-		squadID = pgconv.UUID(candidate.ID)
-		recipient = leaderFor[candidate.ID]
-		valid = agents[recipient].ID != uuid.Nil
-	case ActorAgent:
-		valid = agents[recipient].ID != uuid.Nil
+	}
+	if candidate == nil {
+		return out, nil
 	}
 	if !valid {
 		if explicit {
 			return out, ErrValidation{Field: "assignee", Message: "assignee must be active in this workspace"}
 		}
 		return out, nil
-	}
-	if fromStep || fromType {
-		setIssueAssignee(row, candidate)
 	}
 	if fromStep {
 		out.handoff = candidate
@@ -345,6 +394,50 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	}
 	out.enqueues = append(out.enqueues, p)
 	return out, nil
+}
+
+func cancelSupersededIssueRuns(ctx context.Context, q *db.Queries, ws uuid.UUID, locked []db.Run, reason string, now time.Time) ([]archivedRun, error) {
+	var ids []uuid.UUID
+	var cancelled []archivedRun
+	byRun := make(map[uuid.UUID]int)
+	for _, run := range locked {
+		if run.Status != "queued" {
+			continue
+		}
+		saved, err := terminateRunTx(ctx, q, run, "cancelled", "cancelled", reason, run.SessionID, "", "", "", now)
+		if err != nil {
+			return nil, err
+		}
+		byRun[saved.ID] = len(cancelled)
+		ids = append(ids, saved.ID)
+		cancelled = append(cancelled, archivedRun{run: saved})
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	inputs, err := q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{
+		WorkspaceID: ws, RunIds: ids, Status: "failed", FailureReason: reason, UpdatedAt: now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("fail superseded issue run inputs: %w", err)
+	}
+	for _, input := range inputs {
+		change := &cancelled[byRun[input.RunID]]
+		change.inputs = append(change.inputs, input)
+	}
+	return cancelled, nil
+}
+
+func (s *IssueService) publishSupersededIssueRuns(actor Actor, cancelled []archivedRun) {
+	if s.Runs == nil {
+		return
+	}
+	for _, change := range cancelled {
+		s.Runs.publishCancelled(actor, change.run)
+		for _, input := range change.inputs {
+			s.Runs.publishRunInput(actor, change.run, input, nil)
+		}
+	}
 }
 
 func activeSquadNonLeaderAgents(squad db.Squad, members []db.SquadMember, active map[uuid.UUID]db.Agent) []uuid.UUID {

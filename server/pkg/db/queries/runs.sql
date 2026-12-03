@@ -343,6 +343,16 @@ ORDER BY r.id;
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
 ORDER BY id FOR UPDATE;
 
+-- name: LockIssueRunsForChange :many
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND (
+    id = sqlc.narg(source_run_id)::uuid OR
+    (issue_id = @issue_id AND status = 'queued' AND
+        (sqlc.narg(previous_agent_id)::uuid IS NULL OR
+            (agent_id = sqlc.narg(previous_agent_id) AND trigger_kind IN ('assign', 'workflow'))))
+)
+ORDER BY id FOR UPDATE;
+
 -- name: LockQueuedSquadRuns :many
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND squad_id = @squad_id AND status = 'queued'
 ORDER BY id FOR UPDATE;

@@ -494,6 +494,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	var issue Issue
 	var queued []db.Run
+	var cancelled []archivedRun
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
 	var oldParent pgtype.UUID
 	var beforeStatus string
@@ -675,6 +676,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		cancelled = trigger.cancelled
 		handoffActor = trigger.handoff
 		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
@@ -702,6 +704,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	if err == nil && fieldsChanged {
 		s.publish(wsID, actor, EventIssueUpdated, issue)
+		s.publishSupersededIssueRuns(actor, cancelled)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}

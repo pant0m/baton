@@ -43,6 +43,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var prClaim *reviewPRClaim
 	var result IssueMoveResult
 	var queued []db.Run
+	var cancelled []archivedRun
 	var moved, statusChanged, automaticApproval bool
 	var beforeStatus string
 	var handoffActor *Actor
@@ -262,6 +263,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return err
 			}
+			cancelled = trigger.cancelled
 			handoffActor = trigger.handoff
 			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: trigger.handoff}); err != nil {
 				return err
@@ -282,6 +284,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	}
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+		s.publishSupersededIssueRuns(actor, cancelled)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}
