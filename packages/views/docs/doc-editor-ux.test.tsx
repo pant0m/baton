@@ -280,3 +280,188 @@ test("block handle adds paragraph below, converts/duplicates/deletes blocks, and
   expect(ed.state.doc.child(ed.state.doc.childCount - 1).textContent).toBe("First paragraph");
   expect(ed.state.doc.child(0).textContent).toBe("Second paragraph");
 });
+
+test("comment panel provides open/resolved tabs with counts and renders live in-thread @agent run status until settled", async () => {
+  const id = "doc-threads";
+  let comments = [
+    {
+      id: "c-open",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "Intro line",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Please refine @Dispatch Bot",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: null,
+      resolved_by: null,
+      chat_id: "chat-live",
+      run_id: "run-live",
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    {
+      id: "c-closed",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Already addressed note",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: timestamp,
+      resolved_by: "alice",
+      chat_id: null,
+      run_id: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+  let runStatus: "queued" | "running" | "completed" = "running";
+  const startedAt = new Date(Date.now() - 12_000).toISOString();
+
+  const { client } = mountDoc(id, "Intro line\n\nBody", (url, method) => {
+    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") {
+      return Response.json({ comments });
+    }
+    if (url.pathname === `/api/docs/${id}/comments/c-open` && method === "PATCH") {
+      comments = comments.map((c) =>
+        c.id === "c-open" ? { ...c, resolved_at: timestamp, resolved_by: "alice" } : c,
+      );
+      return Response.json(comments[0]);
+    }
+    if (url.pathname === `/api/docs/${id}/comments/c-closed` && method === "PATCH") {
+      comments = comments.map((c) =>
+        c.id === "c-closed" ? { ...c, resolved_at: null, resolved_by: null } : c,
+      );
+      return Response.json(comments[1]);
+    }
+    if (url.pathname === "/api/chats/chat-live" && method === "GET") {
+      return Response.json({
+        chat: {
+          id: "chat-live",
+          workspace_id: workspace.id,
+          owner_user_id: "alice",
+          agent_id: activeAgent.id,
+          title: "Doc thread",
+          visibility: "workspace",
+          doc_thread_id: "c-open",
+          auto_mode: false,
+          pending_wakeups: 0,
+          next_turn_seq: 1,
+          created_at: timestamp,
+          updated_at: timestamp,
+        },
+        messages: [],
+        active_run:
+          runStatus === "completed"
+            ? null
+            : {
+                id: "run-live",
+                workspace_id: workspace.id,
+                scope: "chat",
+                issue_id: null,
+                chat_id: "chat-live",
+                squad_id: null,
+                agent_id: activeAgent.id,
+                runtime_id: null,
+                trigger_kind: "mention",
+                triggered_by_type: "member",
+                triggered_by_id: "alice",
+                status: runStatus,
+                attempt: 1,
+                retry_of_run_id: null,
+                failure_kind: "",
+                failure_message: "",
+                claimed_at: startedAt,
+                started_at: startedAt,
+                finished_at: null,
+                last_heartbeat_at: startedAt,
+                created_at: startedAt,
+                updated_at: startedAt,
+              },
+      });
+    }
+    return undefined;
+  });
+
+  await screen.findByLabelText(t("docContentLabel"));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(t("docTabComments")) }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const tablist = await within(inspector).findByRole("tablist", { name: t("docCommentsFilterLabel") });
+  const openTab = within(tablist).getByRole("tab", { name: new RegExp(t("docThreadOpen")) });
+  const resolvedTab = within(tablist).getByRole("tab", { name: new RegExp(t("docCommentResolved")) });
+
+  expect(openTab.getAttribute("aria-selected")).toBe("true");
+  expect(openTab.textContent).toContain("1");
+  expect(resolvedTab.textContent).toContain("1");
+  expect(within(inspector).getByText("Please refine @Dispatch Bot")).toBeTruthy();
+  expect(within(inspector).queryByText("Already addressed note")).toBeNull();
+
+  // Live in-thread agent status card appears while the run is running
+  const liveStatus = await within(inspector).findByRole("status");
+  expect(liveStatus.textContent).toContain(activeAgent.name);
+  expect(liveStatus.textContent).toContain(t("docThreadAgentRunning"));
+  expect(liveStatus.textContent).toMatch(/\d+s/u);
+  const logsLink = within(liveStatus).getByRole("link", { name: t("docThreadViewRunLogs") });
+  expect(logsLink.getAttribute("href")).toBe(`/${workspace.slug}/chats/chat-live?run=run-live`);
+
+  // Switch to Resolved tab -> shows only resolved thread and can reopen it
+  fireEvent.click(resolvedTab);
+  expect(resolvedTab.getAttribute("aria-selected")).toBe("true");
+  expect(within(inspector).getByText("Already addressed note")).toBeTruthy();
+  expect(within(inspector).queryByText("Please refine @Dispatch Bot")).toBeNull();
+
+  // Reopen the resolved comment -> moves to open tab count 2 / resolved count 0
+  fireEvent.click(within(inspector).getByRole("button", { name: t("docCommentReopenAction") }));
+  await waitFor(() => {
+    expect(openTab.textContent).toContain("2");
+    expect(resolvedTab.textContent).toContain("0");
+  });
+
+  // Switch back to Open tab and resolve c-open -> moves to resolved tab
+  fireEvent.click(openTab);
+  const openThread = document.getElementById("thread-c-open")!;
+  fireEvent.click(within(openThread).getByRole("button", { name: t("docCommentResolveAction") }));
+  await waitFor(() => {
+    expect(openTab.textContent).toContain("1");
+    expect(resolvedTab.textContent).toContain("1");
+  });
+
+  // Once the agent posts its reply for run-live, the live status card settles and hides
+  runStatus = "completed";
+  comments = [
+    ...comments,
+    {
+      id: "c-agent-reply",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: "c-open",
+      anchor_quote: "",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Updated the intro section.",
+      author_type: "agent",
+      author_id: activeAgent.id,
+      resolved_at: null,
+      resolved_by: null,
+      chat_id: "chat-live",
+      run_id: "run-live",
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+  fireEvent.click(resolvedTab);
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await waitFor(() => {
+    expect(within(inspector).getByText("Updated the intro section.")).toBeTruthy();
+    expect(within(inspector).queryByText(t("docThreadAgentRunning"))).toBeNull();
+  });
+});

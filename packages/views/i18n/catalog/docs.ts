@@ -136,6 +136,12 @@ export const docMessages = {
   docBlockTurnInto: "转换为",
   docBlockDuplicate: "创建副本",
   docBlockDelete: "删除",
+  docCommentsFilterLabel: "按状态筛选讨论",
+  docCommentsOpenEmpty: "暂无未解决的讨论。",
+  docCommentsResolvedEmpty: "暂无已解决的讨论。",
+  docThreadAgentStarting: "启动中",
+  docThreadAgentRunning: "运行中",
+  docThreadViewRunLogs: "查看运行日志",
 } as const;
 
 export const englishDocMessages = {
