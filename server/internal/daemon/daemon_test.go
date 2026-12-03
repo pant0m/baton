@@ -727,6 +727,7 @@ func TestRunUsesLocalWorktreeWithDirtyCheckout(t *testing.T) {
 	d := newRunTestDaemonWithStarts(t, `
 /bin/cat >/dev/null
 /bin/cat tracked.txt > pi-saw.txt
+printf scratch > "$BATON_ATTACHMENT_DIR/tracked.txt"
 printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}' '{"type":"agent_settled"}'
 `, runID, func(action string, w http.ResponseWriter, r *http.Request) {
 		switch action {
@@ -794,6 +795,10 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 	}
 	if _, err := os.Stat(filepath.Join(source, "pi-saw.txt")); !os.IsNotExist(err) {
 		t.Fatal("Pi wrote into the original checkout")
+	}
+	dirs, err := filepath.Glob(filepath.Join(d.cfg.DataDir, "sessions", bundle.Run.AgentID.String(), ".attachments-*"))
+	if err != nil || len(dirs) != 0 {
+		t.Fatalf("attachment scratch directories after run: %v (%v)", dirs, err)
 	}
 	delivered, err := workspaceGit(WorkspaceConfig{}).Output(t.Context(), "", "-C", source, "show", in.BranchName+":pi-saw.txt")
 	if err != nil || delivered != "dirty original" {

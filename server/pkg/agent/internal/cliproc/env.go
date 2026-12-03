@@ -43,6 +43,7 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		}
 		env["BATON_API_URL"] = baton.APIURL
 		env["BATON_RUN_TOKEN"] = baton.RunToken
+		env["BATON_ATTACHMENT_DIR"] = baton.AttachmentDir
 		env["BATON_RUN_ID"] = baton.RunID
 		env["BATON_AGENT_ID"] = baton.AgentID
 		env["BATON_WORKSPACE_ID"] = baton.WorkspaceID

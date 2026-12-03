@@ -164,6 +164,8 @@ type Attachment struct {
 	CreatedAt      time.Time          `json:"created_at"`
 	BoundAt        pgtype.Timestamptz `json:"bound_at"`
 	UsedInDocument bool               `json:"used_in_document"`
+	ChatID         pgtype.UUID        `json:"chat_id"`
+	ChatMessageID  pgtype.UUID        `json:"chat_message_id"`
 }
 
 type AttachmentFileDeletion struct {

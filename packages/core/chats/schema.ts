@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AttachmentSchema } from "../attachments/schema";
 import { timestamp, withUnknown, type ActorInput, type Priority } from "../api/work-fields";
 import { IssueDetailSchema } from "../issues/schema";
 import { RunInputSchema, RunSchema, RunStatusSchema } from "../runs/schema";
@@ -63,6 +64,7 @@ export const ChatMessageSchema = z.object({
   author_type: ChatMessageAuthorTypeSchema,
   author_id: z.string(),
   body: z.string(),
+  attachments: z.array(AttachmentSchema).default([]),
   run_id: z.string().nullish(),
   wakeup_id: z.string().nullable().default(null),
   steered_run_id: z.string().nullish(),
@@ -79,6 +81,7 @@ export const ChatMessageSchema = z.object({
   authorType: row.author_type,
   authorId: row.author_id,
   body: row.body,
+  attachments: row.attachments,
   runId: row.run_id ?? null,
   wakeupId: row.wakeup_id,
   steeredRunId: row.steered_run_id ?? null,
@@ -126,6 +129,7 @@ export const ChatDetailSchema = z.object({
   active_run: RunSchema.nullish(),
   queued_runs: z.array(RunSchema).nullish().transform(items => items ?? []),
   run_summaries: z.array(ChatRunSummarySchema).nullish().transform(items => items ?? []),
+  draft_attachments: z.array(AttachmentSchema).default([]),
   pending_draft_recovery: PendingDraftRecoverySchema.nullish(),
   next_before_turn_seq: z.number().int().positive().nullish(),
 }).transform(row => ({
@@ -134,6 +138,7 @@ export const ChatDetailSchema = z.object({
   activeRun: row.active_run ?? null,
   queuedRuns: row.queued_runs,
   runSummaries: row.run_summaries,
+  draftAttachments: row.draft_attachments,
   pendingDraftRecovery: row.pending_draft_recovery ?? null,
   ...(row.next_before_turn_seq === undefined ? {} : { nextBeforeTurnSeq: row.next_before_turn_seq }),
 }));
@@ -151,9 +156,11 @@ export const SendChatMessageResponseSchema = z.object({
 export const StopChatRunResponseSchema = z.object({
   run: RunSchema,
   restored_draft: z.string().nullish(),
+  restored_attachments: z.array(AttachmentSchema).default([]),
 }).transform(row => ({
   run: row.run,
   restoredDraft: row.restored_draft ?? null,
+  restoredAttachments: row.restored_attachments,
 }));
 
 export const SynthesizedSubtaskSchema = z.object({
@@ -319,6 +326,7 @@ export type ChatQueuedAction = "edit" | "delete";
 
 export interface SendChatMessageInput {
   body: string;
+  attachment_ids?: string[];
   client_op_id?: string;
   busy_action?: ChatBusyAction;
   target_run_id?: string;

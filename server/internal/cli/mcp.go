@@ -518,7 +518,7 @@ func isReadOnlyChatScope() bool {
 func isReadOnlyMCPTool(name string) bool {
 	switch name {
 	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
-		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel":
+		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
 		return true
 	default:
 		return false
@@ -828,6 +828,19 @@ func batonMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
+			Name:        "baton_download_attachment",
+			Description: "Download an attachment you can read to a new local file. Returns its path. Agent runs use a run-owned scratch directory.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"attachment_id"},
+				"properties": map[string]any{
+					"attachment_id": map[string]any{"type": "string", "description": "Attachment UUID."},
+					"output":        map[string]any{"type": "string", "description": "Optional output path. Defaults to the attachment UUID."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "baton_create_issue",
 			Description: "Create an issue in a Baton workspace. An agent or squad assignment triggers execution when the issue is ready." + issueDependencyRunDescription,
 			InputSchema: map[string]any{
@@ -866,6 +879,11 @@ func batonMCPTools() []mcpToolDefinition {
 					"parent_id": map[string]any{
 						"type":        "string",
 						"description": "Optional parent issue identifier or UUID.",
+					},
+					"attachment_ids": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Chat attachment UUIDs to carry to the new issue.",
 					},
 					"depends_on": map[string]any{
 						"type":        "array",
@@ -1348,6 +1366,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callGetIssue(ctx, params.Arguments)
 	case "baton_create_issue":
 		result = s.callCreateIssue(ctx, params.Arguments)
+	case "baton_download_attachment":
+		result = s.callDownloadAttachment(ctx, params.Arguments)
 	case "baton_issue_dependencies":
 		result = s.callIssueDependency(ctx, http.MethodGet, params.Arguments)
 	case "baton_add_issue_dependency":
@@ -1769,16 +1789,17 @@ func (s *mcpStdioServer) callGetIssue(ctx context.Context, raw json.RawMessage) 
 
 func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Title        string   `json:"title"`
-		Description  *string  `json:"description"`
-		StatusKey    string   `json:"status_key"`
-		Priority     string   `json:"priority"`
-		ProjectID    string   `json:"project_id"`
-		AssigneeType string   `json:"assignee_type"`
-		AssigneeID   string   `json:"assignee_id"`
-		ParentID     string   `json:"parent_id"`
-		DependsOn    []string `json:"depends_on"`
-		Workspace    string   `json:"workspace"`
+		Title         string   `json:"title"`
+		Description   *string  `json:"description"`
+		StatusKey     string   `json:"status_key"`
+		Priority      string   `json:"priority"`
+		ProjectID     string   `json:"project_id"`
+		AssigneeType  string   `json:"assignee_type"`
+		AssigneeID    string   `json:"assignee_id"`
+		ParentID      string   `json:"parent_id"`
+		DependsOn     []string `json:"depends_on"`
+		AttachmentIDs []string `json:"attachment_ids"`
+		Workspace     string   `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1795,6 +1816,9 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 	input := map[string]any{"title": args.Title}
 	if args.DependsOn != nil {
 		input["depends_on"] = args.DependsOn
+	}
+	if args.AttachmentIDs != nil {
+		input["attachment_ids"] = args.AttachmentIDs
 	}
 	if args.Description != nil {
 		input["description"] = *args.Description

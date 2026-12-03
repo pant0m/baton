@@ -1276,6 +1276,11 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	if err != nil {
 		return err
 	}
+	files, err := chatTurnAttachments(ctx, q, ws, id, rows)
+	if err != nil {
+		return err
+	}
+	out.Chat.TriggerAttachments = attachmentSnapshots(files[msg.ID])
 	remaining := 64 * 1024
 	for _, row := range slices.Backward(rows) {
 		if row.ID == msg.ID {
@@ -1292,12 +1297,13 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 			return err
 		}
 		out.Chat.History = append(out.Chat.History, protocol.ChatHistoryMessage{
-			TurnSeq:    row.TurnSeq,
-			Role:       row.Role,
-			AuthorName: name,
-			Body:       body,
-			Steered:    row.SteeredRunID.Valid,
-			CreatedAt:  row.CreatedAt,
+			TurnSeq:     row.TurnSeq,
+			Role:        row.Role,
+			AuthorName:  name,
+			Body:        body,
+			Steered:     row.SteeredRunID.Valid,
+			CreatedAt:   row.CreatedAt,
+			Attachments: attachmentSnapshots(files[row.ID]),
 		})
 	}
 	slices.Reverse(out.Chat.History)
@@ -1316,6 +1322,10 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 		if dErr != nil {
 			return dErr
 		}
+		deltaFiles, err := chatTurnAttachments(ctx, q, ws, id, deltaRows)
+		if err != nil {
+			return err
+		}
 		deltaRemaining := 64 * 1024
 		for _, row := range slices.Backward(deltaRows) {
 			if deltaRemaining == 0 {
@@ -1329,12 +1339,13 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 				return nErr
 			}
 			out.Chat.Delta = append(out.Chat.Delta, protocol.ChatHistoryMessage{
-				TurnSeq:    row.TurnSeq,
-				Role:       row.Role,
-				AuthorName: name,
-				Body:       body,
-				Steered:    row.SteeredRunID.Valid,
-				CreatedAt:  row.CreatedAt,
+				TurnSeq:     row.TurnSeq,
+				Role:        row.Role,
+				AuthorName:  name,
+				Body:        body,
+				Steered:     row.SteeredRunID.Valid,
+				CreatedAt:   row.CreatedAt,
+				Attachments: attachmentSnapshots(deltaFiles[row.ID]),
 			})
 		}
 		slices.Reverse(out.Chat.Delta)

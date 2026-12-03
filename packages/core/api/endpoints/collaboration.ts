@@ -89,11 +89,12 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         data => ChatEnvelopeSchema.parse(data),
       );
     },
-    sendChatMessage(id, { body, client_op_id, busy_action, target_run_id, skill_slug, context_project_id }) {
+    sendChatMessage(id, { body, attachment_ids, client_op_id, busy_action, target_run_id, skill_slug, context_project_id }) {
       return request(() => `${chatPath(id)}/messages`, {
         method: "POST",
         body: {
           body,
+          attachment_ids,
           client_op_id,
           busy_action,
           target_run_id,

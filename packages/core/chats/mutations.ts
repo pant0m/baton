@@ -47,11 +47,31 @@ export function useUpdateChat(api: ApiClient, wsId: string) {
   return useChatWrite(wsId, ({ id, input }: { id: string; input: UpdateChatInput }) => api.updateChat(id, input));
 }
 
+function removeChatDraftAttachments(client: QueryClient, wsId: string, chatId: string, ids: readonly string[]) {
+  if (!ids.length) return;
+  client.setQueriesData<ChatDetail>({ queryKey: workKeys.chat(wsId, chatId) }, detail => detail && ({
+    ...detail,
+    draftAttachments: detail.draftAttachments.filter(file => !ids.includes(file.id)),
+  }));
+}
+
+export function useDeleteChatDraftAttachment(api: ApiClient, wsId: string, chatId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteAttachment(id),
+    onSuccess: (_, id) => {
+      removeChatDraftAttachments(client, wsId, chatId, [id]);
+      return invalidateWithFreshRead(client, { queryKey: workKeys.chat(wsId, chatId) });
+    },
+  });
+}
+
 export function useSendChatMessage(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: SendChatMessageInput }) => api.sendChatMessage(id, input),
-    onSuccess: async ({ runInput }, { id }) => {
+    onSuccess: async ({ runInput }, { id, input }) => {
+      removeChatDraftAttachments(client, wsId, id, input.attachment_ids ?? []);
       await Promise.all([
         refreshChat(client, wsId, id),
         runInput && invalidateWithFreshRead(client, { queryKey: workKeys.runInputs(wsId, runInput.runId), exact: true }),
@@ -70,7 +90,13 @@ export function useStopChatRun(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ chatId, runId, queuedAction }: { chatId: string; runId: string; queuedAction?: ChatQueuedAction }) =>
       api.stopChatRun(chatId, runId, queuedAction),
-    onSuccess: async (_, { chatId, runId }) => {
+    onSuccess: async ({ restoredAttachments }, { chatId, runId }) => {
+      if (restoredAttachments?.length) {
+        client.setQueriesData<ChatDetail>({ queryKey: workKeys.chat(wsId, chatId) }, detail => detail && ({
+          ...detail,
+          draftAttachments: restoredAttachments,
+        }));
+      }
       await Promise.all([
         refreshChat(client, wsId, chatId),
         invalidateWithFreshRead(client, { queryKey: workKeys.runInputs(wsId, runId), exact: true }),

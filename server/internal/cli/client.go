@@ -84,6 +84,20 @@ func (c *Client) runAuthenticated() bool {
 }
 
 func (c *Client) send(ctx context.Context, method, path string, body io.Reader, contentType string, out any, headers *http.Header) error {
+	return c.request(ctx, method, path, body, contentType, func(resp *http.Response) error {
+		if out != nil {
+			if err := decodeResponse(resp.Body, out); err != nil {
+				return err
+			}
+		}
+		if headers != nil {
+			*headers = resp.Header
+		}
+		return nil
+	})
+}
+
+func (c *Client) request(ctx context.Context, method, path string, body io.Reader, contentType string, onSuccess func(*http.Response) error) error {
 	base, err := parseBaseURL(c.cfg.ServerURL)
 	if err != nil {
 		return usageErrorf("invalid server_url: %w", err)
@@ -138,15 +152,7 @@ func (c *Client) send(ctx context.Context, method, path string, body io.Reader, 
 		}
 		return apiErr
 	}
-	if out != nil {
-		if err := decodeResponse(resp.Body, out); err != nil {
-			return err
-		}
-	}
-	if headers != nil {
-		*headers = resp.Header
-	}
-	return nil
+	return onSuccess(resp)
 }
 
 func decodeResponse(body io.Reader, out any) error {

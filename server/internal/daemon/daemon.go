@@ -1539,6 +1539,12 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		discardWorktree()
 		return failed(err, agent.FailureTransient, ""), release
 	}
+	attachmentDir, err := os.MkdirTemp(dir, ".attachments-")
+	if err != nil {
+		discardWorktree()
+		return failed(err, agent.FailureTransient, ""), release
+	}
+	defer func() { d.log(os.RemoveAll(attachmentDir)) }()
 	sessionID := bundle.Run.SessionID
 	// Engines with a private session store keep sessions in Baton's directory;
 	// the others keep their own stores and resume by ID.
@@ -1654,8 +1660,8 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		WarmHold:         hold,
 		EphemeralWorkDir: work.localWorktree != nil,
 		BatonEnv: agent.BatonRunEnv{
-			CLIPath: batonCLIPath(),
-			APIURL:  d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
+			CLIPath: batonCLIPath(), AttachmentDir: attachmentDir,
+			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID,
 			IssueID: issueIDStr, ChatID: chatIDStr, Scope: scope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,

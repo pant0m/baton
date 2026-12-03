@@ -1697,3 +1697,59 @@ test("the chat list shows waiting for idle chats and omits it during a reply", a
   const busyRow = screen.getByRole("link", { name: busy.title }).closest("li");
   expect(busyRow?.textContent).not.toContain(t("chatWakeupWaitingPreview"));
 });
+
+test("chat composer accepts pasted, dropped, and picked files and waits for uploads before sending", async () => {
+  const respond = chatRouteResponder(emptyDetail);
+  const { api, writes } = mountChatRoute(<ChatDetailPage id="chat-1" />, "/ws/acme/chats/chat-1",
+    (path, method) => {
+      if (path.endsWith("/messages") && method === "POST") {
+        return Response.json({ message: wireMessage(), run: null, run_input: null }, { status: 201 });
+      }
+      if (path === "/api/attachments/drop.txt" && method === "DELETE") return new Response(null, { status: 204 });
+      return respond(path, method);
+    });
+  const uploaded = (file: File) => ({
+    id: file.name, filename: file.name, size: file.size, contentType: file.type,
+    url: "/api/attachments/" + file.name, createdAt: time,
+  });
+  const uploads = vi.spyOn(api, "uploadAttachment");
+  uploads.mockImplementationOnce((file, options) => {
+    options?.onProgress?.({ loaded: 1, total: 4 });
+    return new Promise(resolve => { finish = () => resolve(uploaded(file)); });
+  }).mockImplementation(async file => uploaded(file));
+  let finish: (() => void) | undefined;
+  const input = await screen.findByRole("textbox", { name: t("chatComposerLabel") });
+  fireEvent.paste(input, { clipboardData: { files: [new File(["abcd"], "paste.png", { type: "image/png" })] } });
+  expect((await screen.findByRole("progressbar", { name: "paste.png" })).getAttribute("value")).toBe("1");
+  expect(screen.getByRole("button", { name: t("chatSend") })).toHaveProperty("disabled", true);
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  expect(writes).toHaveLength(0);
+  await act(async () => finish?.());
+
+  fireEvent.drop(input, { dataTransfer: { files: [new File(["a"], "drop.txt", { type: "text/plain" })] } });
+  fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), {
+    target: { files: [new File(["b"], "pick.txt", { type: "text/plain" })] },
+  });
+  await waitFor(() => expect(uploads).toHaveBeenCalledTimes(3));
+  click(t("issueRemoveNamedAttachment", { name: "drop.txt" }));
+  await waitFor(() => expect(screen.queryByText("drop.txt")).toBeNull());
+  click(t("chatSend"));
+  await waitFor(() => expect(writes.find(entry => entry.path.endsWith("/messages"))?.body).toMatchObject({
+    body: "", attachment_ids: ["paste.png", "pick.txt"],
+  }));
+});
+
+test("chat transcript shows an attachment-only message with an image and a download link", async () => {
+  const attachment = { created_at: time, size: 12 };
+  mountChatRoute(<ChatDetailPage id="chat-1" />, "/ws/acme/chats/chat-1", chatRouteResponder({
+    ...emptyDetail,
+    messages: [wireMessage({ body: "", attachments: [
+      { ...attachment, id: "picture", filename: "capture.png", content_type: "image/png", url: "/api/attachments/picture" },
+      { ...attachment, id: "log", filename: "build.txt", content_type: "text/plain", url: "/api/attachments/log" },
+    ] })],
+  }));
+  expect((await screen.findByRole("img", { name: "capture.png" })).getAttribute("src")).toBe("https://baton.test/api/attachments/picture");
+  expect(screen.getByRole("link", { name: /build.txt/ }).getAttribute("href")).toBe("https://baton.test/api/attachments/log?download=1");
+  click(t("chatIssueCreate"));
+  expect(within(await screen.findByRole("dialog")).getByText(/capture\.png.*build\.txt/u)).toBeTruthy();
+});

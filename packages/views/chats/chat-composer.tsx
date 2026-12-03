@@ -10,6 +10,7 @@ import {
   useSquads,
   docsQueryOptions, workflowsQueryOptions,
   type Agent,
+  type Attachment,
   type ChatBusyAction,
   type ChatDraftScope,
   type ChatVisibility,
@@ -27,6 +28,8 @@ import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { chatComposerPreferences, useChatComposerPreferences } from "../platform/chat-composer-preferences";
 import { useCurrentWorkPage, useRecentWorkPages } from "../platform/current-work-page";
+import { DraftUploadList, DraftUploadPicker } from "../shared/draft-uploads";
+import { useChatDraftUploads } from "./chat-attachments";
 import { ChatPageContextChip, pageMentionOption } from "./chat-page-context";
 import { useChatDraftStore } from "./chat-draft-store";
 import { findById, findMember } from "../shared/actor-directory";
@@ -243,6 +246,7 @@ export interface ChatComposerHandle {
 
 export function ChatComposer({
   draftScope,
+  restoredAttachments = [],
   composerRef,
   knownVoiceTerms: externalVoiceTerms,
   compact = false,
@@ -266,6 +270,7 @@ export function ChatComposer({
   onRestoreChat,
 }: {
   draftScope: ChatDraftScope;
+  restoredAttachments?: readonly Attachment[];
   composerRef?: Ref<ChatComposerHandle>;
   knownVoiceTerms?: readonly string[];
   /** Tighter spacing for narrow surfaces such as the quick-chat drawer. */
@@ -292,6 +297,8 @@ export function ChatComposer({
 }) {
   const api = useApi();
   const workspace = useWorkspace();
+  const uploads = useChatDraftUploads(workspace.id, draftScope.chatId, restoredAttachments);
+  const attachmentKey = uploads.ids.join(",");
   // The store keeps markdown; the input shows mention links by name.
   const storedDraft = useChatDraftStore(draftScope, state => state.draft);
   const recoveryNotice = useChatDraftStore(draftScope, state => state.recoveryNotice);
@@ -375,7 +382,7 @@ export function ChatComposer({
 
   useEffect(() => {
     pendingOpIdRef.current = null;
-  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, storedDraft, selectedSkill?.name, selectedProjectId, pageMention]);
+  }, [draftScope.userId, draftScope.workspaceId, draftScope.chatId, storedDraft, selectedSkill?.name, selectedProjectId, pageMention, attachmentKey]);
 
   useEffect(() => {
     setAttachedPageKey(undefined);
@@ -617,8 +624,8 @@ export function ChatComposer({
   }
 
   async function submit() {
-    if (!canSend || sending) return;
-    if (!draft.trim()) {
+    if (!canSend || sending || uploads.blocked) return;
+    if (!draft.trim() && !uploads.ids.length) {
       setValidationError(t("chatBodyRequired"));
       return;
     }
@@ -629,7 +636,8 @@ export function ChatComposer({
     const opId = pendingOpIdRef.current ?? generateClientOpId();
     pendingOpIdRef.current = opId;
 
-    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id"> = {
+    const extras: Pick<SendChatMessageInput, "skill_slug" | "context_project_id" | "attachment_ids"> = {
+      ...(uploads.ids.length ? { attachment_ids: uploads.ids } : {}),
       ...(selectedSkill ? { skill_slug: selectedSkill.name } : {}),
       ...(selectedProjectId ? { context_project_id: selectedProjectId } : {}),
     };
@@ -645,6 +653,7 @@ export function ChatComposer({
       pendingOpIdRef.current = null;
       setSelectedSkill(undefined);
       setAttachedPageKey(undefined);
+      uploads.clear();
       clearDraft();
     }
   }
@@ -697,6 +706,19 @@ export function ChatComposer({
 
       <form
         className="grid min-w-0 gap-2.5"
+        onPaste={event => {
+          if (!canSend || sending || !event.clipboardData.files.length) return;
+          event.preventDefault();
+          uploads.add(Array.from(event.clipboardData.files));
+        }}
+        onDragOver={event => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={event => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          if (canSend && !sending) uploads.add(Array.from(event.dataTransfer.files));
+        }}
         onSubmit={event => {
           event.preventDefault();
           void submit();
@@ -851,7 +873,10 @@ export function ChatComposer({
               }}
             />
           </MentionHighlight>
-          <div className="flex items-center justify-between gap-2">
+          <DraftUploadList files={uploads.files} compact disabled={!canSend || sending || uploads.removing}
+            apiBase={api.baseUrl ?? ""} remove={uploads.remove} retry={uploads.retry} />
+          {uploads.removeError && <p role="alert" className="text-caption text-error">{uploads.removeError}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div ref={addRef} className="relative">
               <Button type="button" variant="ghost" disabled={!canSend || sending} aria-haspopup="menu" aria-expanded={addOpen}
                 aria-label={t("chatComposerAdd")} className="size-7 min-h-0! rounded-full p-0!" onClick={() => { setAddOpen(!addOpen); setProjectMenuOpen(false); }}>
@@ -918,6 +943,7 @@ export function ChatComposer({
                 </div>
               )}
             </div>
+            {!readOnly && <DraftUploadPicker compact disabled={!canSend || sending} addFiles={uploads.add} />}
             <div className="ml-auto flex items-center gap-2">
               {!readOnly && isBusy ? (
                 isSteerable ? (
@@ -956,7 +982,8 @@ export function ChatComposer({
                 )
               ) : null}
               {activeRun && onStop && <Button variant="ghost" loading={stopping} aria-label={t("chatStop")} className="size-7 min-h-0! rounded-full p-0!" onClick={onStop}>■</Button>}
-              {(!activeRun || draft.trim() || !onStop) && <Button type="submit" loading={sending} disabled={!canSend || !draft.trim()} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
+              {(!activeRun || draft.trim() || uploads.files.length > 0 || !onStop) && <Button type="submit" loading={sending}
+                disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
                     className="size-7 min-h-0! rounded-full p-0!">↑</Button>}
             </div>
           </div>

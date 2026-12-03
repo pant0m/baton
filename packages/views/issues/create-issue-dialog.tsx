@@ -44,6 +44,7 @@ export function CreateIssueDialog({
   const workspace = useWorkspace();
   const create = useCreateIssueMutation(api, workspace.id, chatDraft);
   const fields = chatDraft?.fields;
+  const attachmentNames = chatDraft?.attachmentNames?.join("、");
   const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
   const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
   const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
@@ -236,6 +237,9 @@ export function CreateIssueDialog({
     <DialogForm noValidate onSubmit={submit}>
       <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
         {chatDraft && <p className="text-caption text-muted">{t("chatIssuePublishNotice")}</p>}
+        {attachmentNames && <p className="wrap-anywhere text-caption text-muted">
+          {t("chatIssuePublishAttachments", { names: attachmentNames })}
+        </p>}
         <Field label={t("issueTitle")} error={errors.title}>{props => <Input {...props} autoFocus required
           value={title} onChange={event => {
             setTitle(event.currentTarget.value);
@@ -451,5 +455,6 @@ export interface ChatIssueDraft {
   messageId: string;
   title: string;
   description: string;
+  attachmentNames?: readonly string[];
   onReceipt: (issueId: string) => void;
 }

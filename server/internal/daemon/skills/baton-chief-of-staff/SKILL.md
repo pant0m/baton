@@ -67,6 +67,8 @@ When issues must run in order, record that order as prerequisites. A description
 
 An assigned issue starts automatically once all its prerequisites are done. A cancelled prerequisite keeps it waiting.
 
+Carry relevant chat files when creating the issue. Add one `--attachment <id>` flag per file to `"$BATON_CLI" issue create`, or supply `attachment_ids` to the `baton_create_issue` MCP tool. The new issue gives its readers access to the carried files.
+
 ### Follow up on delegated work in the same conversation
 
 When the user wants the result of delegated work, schedule a condition wakeup before promising to report back. Choose the status keys that match the requested result or wait for all sub-issues of a parent to finish.

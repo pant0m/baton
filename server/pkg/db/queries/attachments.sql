@@ -4,7 +4,7 @@ VALUES (@id, @workspace_id, @uploader_type, @uploader_id, @filename, @storage_ke
 
 -- name: FinishAttachmentUpload :one
 UPDATE attachments SET size = @size, content_type = @content_type
-WHERE workspace_id = @workspace_id AND id = @id AND size = 0 AND issue_id IS NULL
+WHERE workspace_id = @workspace_id AND id = @id AND size = 0 AND issue_id IS NULL AND chat_id IS NULL
 RETURNING *;
 
 -- name: QueueLateAttachmentFile :exec
@@ -36,11 +36,11 @@ WITH document_refs AS (
 )
 SELECT a.* FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
-WHERE a.id = @id AND a.size > 0
+WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
   AND (sqlc.narg(run_workspace_id)::uuid IS NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (
-    (sqlc.narg(run_workspace_id)::uuid IS NULL OR (m.user_id IS NOT NULL AND a.issue_id IS NULL)) AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    (m.user_id IS NOT NULL AND a.issue_id IS NULL) AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,@user_id::uuid)
     )
@@ -87,19 +87,19 @@ WHERE workspace_id = @workspace_id AND id=ANY(@ids::uuid[]) AND issue_id IS NOT 
 -- name: DeleteAttachmentsAndQueueFiles :exec
 WITH removed AS (
     DELETE FROM attachments a WHERE a.workspace_id = @workspace_id AND a.id=ANY(@ids::uuid[])
-      AND a.issue_id IS NULL AND a.comment_id IS NULL AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
+      AND a.issue_id IS NULL AND a.comment_id IS NULL AND a.chat_id IS NULL AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
     RETURNING a.id,a.workspace_id,a.storage_key
 )
 INSERT INTO attachment_file_deletions (id,workspace_id,storage_key,created_at)
 SELECT id,workspace_id,storage_key,@created_at FROM removed;
 
 -- name: LockOrphanAttachments :many
-SELECT a.id FROM attachments a WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.created_at < @cutoff
+SELECT a.id FROM attachments a WHERE a.workspace_id = @workspace_id AND a.issue_id IS NULL AND a.chat_id IS NULL AND a.created_at < @cutoff
 AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
 ORDER BY a.id LIMIT @batch_size FOR UPDATE SKIP LOCKED;
 
 -- name: ListOrphanAttachmentWorkspaces :many
-SELECT DISTINCT a.workspace_id FROM attachments a WHERE a.issue_id IS NULL AND a.created_at < @cutoff
+SELECT DISTINCT a.workspace_id FROM attachments a WHERE a.issue_id IS NULL AND a.chat_id IS NULL AND a.created_at < @cutoff
 AND NOT attachment_has_saved_reference(a.workspace_id,a.id)
 ORDER BY a.workspace_id;
 
@@ -107,9 +107,11 @@ ORDER BY a.workspace_id;
 SELECT DISTINCT workspace_id FROM attachment_file_deletions ORDER BY workspace_id;
 
 -- name: ListAttachmentFileDeletions :many
-SELECT * FROM attachment_file_deletions
-WHERE workspace_id = @workspace_id AND (sqlc.narg(after_id)::uuid IS NULL OR id > sqlc.narg(after_id))
-ORDER BY id LIMIT @batch_size;
+SELECT d.*, EXISTS (SELECT 1 FROM attachments a
+    WHERE a.workspace_id = d.workspace_id AND a.storage_key = d.storage_key)::boolean AS file_in_use
+FROM attachment_file_deletions d
+WHERE d.workspace_id = @workspace_id AND (sqlc.narg(after_id)::uuid IS NULL OR d.id > sqlc.narg(after_id))
+ORDER BY d.id LIMIT @batch_size;
 
 -- name: CompleteAttachmentFileDeletion :exec
 DELETE FROM attachment_file_deletions WHERE workspace_id = @workspace_id AND id = @id;

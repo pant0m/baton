@@ -55,6 +55,7 @@ type Issue struct {
 
 type IssueInput struct {
 	ChatSource                              *ChatIssueSource
+	ChatAttachmentIDs                       []uuid.UUID
 	AcceptanceCriteria                      *string
 	ReviewDelivery                          ReviewDelivery
 	Title, Description, StatusKey, Priority *string
@@ -193,6 +194,14 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	}
 	if _, fromRun := RunPrincipalFrom(ctx); in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
 		return Issue{}, ErrRunForbidden
+	}
+	if in.ChatAttachmentIDs != nil {
+		if in.ChatSource != nil {
+			return Issue{}, AttachmentIDsError("attachment_ids")
+		}
+		if run, ok := RunPrincipalFrom(ctx); ok && (run.Scope != "chat" || !run.IsChiefOfStaff) {
+			return Issue{}, ErrRunForbidden
+		}
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff {
 		isOwnChild := in.ParentID != nil && in.ParentID.Valid && in.ParentID.Bytes == run.IssueID
@@ -346,6 +355,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
+		attachmentIDs, err := lockIssueChatAttachments(ctx, q, wsID, actor, in)
+		if err != nil {
+			return err
+		}
 		trigger, err := resolveIssueRunTrigger(ctx, q, actor, nil, &row, step, in.SetAssignee, false, s.now)
 		if err != nil {
 			return err
@@ -365,6 +378,16 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		})
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
+		}
+		var attachments []db.Attachment
+		if len(attachmentIDs) > 0 {
+			attachments, err = q.CopyChatAttachmentsToIssue(ctx, db.CopyChatAttachmentsToIssueParams{
+				WorkspaceID: wsID, IssueID: pgconv.UUID(created.ID), Ids: attachmentIDs,
+				UploaderType: actor.Type, UploaderID: actor.ID, BoundAt: pgconv.Timestamptz(created.CreatedAt),
+			})
+			if err != nil {
+				return fmt.Errorf("copy chat attachments to issue: %w", err)
+			}
 		}
 		if in.SetLabels {
 			if _, err := replaceIssueLabels(ctx, q, wsID, created.ID, in.LabelIDs, created.CreatedAt); err != nil {
@@ -398,6 +421,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
+		issue.Attachments = attachments
 		issues := []Issue{issue}
 		if err := attachIssueLabels(ctx, q, wsID, issues); err != nil {
 			return err
@@ -461,6 +485,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 }
 
 func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
+	if in.ChatAttachmentIDs != nil {
+		return Issue{}, ErrValidation{Field: "attachment_ids", Message: "chat attachments can only be copied when creating an issue"}
+	}
 	if in.DependsOn != nil {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "use the issue dependencies endpoint"}
 	}

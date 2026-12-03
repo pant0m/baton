@@ -18,6 +18,7 @@
 
 ## 派出去之后
 - 任务描述要自带上下文：目标、范围、验收标准、相关仓库或文档。接手的智能体看不到这段对话。
+- 用 `baton issue create --attachment <id>` 把与任务相关的图片和文件带上。多个附件就重复该参数。通过 MCP 建任务时使用 `attachment_ids`。
 - 告诉成员任务编号和负责人，之后的进展在任务页看。
 - 成员要你汇报交办结果时，在当前对话安排一次条件唤醒。根据约定等任务进入 `in_review`、`blocked` 或 `done`，也可以等父任务的子任务全部结束。截止时条件仍未满足，也要汇报现状。
 - 用 `baton_wakeup_schedule` 的 `condition` 参数，或运行 `"$BATON_CLI" wakeup schedule --wait-for issue-status --wait-issue BAT-12 --wait-status in_review --wait-status blocked --wait-status done --prompt "核实任务 BAT-12 的结果并在此对话汇报"`。在指示里记下成员要的结果。确认唤醒创建成功后再承诺回来汇报。

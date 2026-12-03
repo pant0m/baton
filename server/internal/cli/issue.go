@@ -160,7 +160,7 @@ func issueListCommand(deps Deps) *cobra.Command {
 }
 
 func issueCreateCommand(deps Deps) *cobra.Command {
-	var dependsOn []string
+	var dependsOn, attachments []string
 	cmd := &cobra.Command{
 		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-]",
 		Short: "Create an issue",
@@ -191,6 +191,9 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
 			if len(dependsOn) > 0 {
 				input["depends_on"] = dependsOn
+			}
+			if len(attachments) > 0 {
+				input["attachment_ids"] = attachments
 			}
 			if description != nil {
 				input["description"] = *description
@@ -239,6 +242,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
+	cmd.Flags().StringArrayVar(&attachments, "attachment", nil, "Carry a chat attachment UUID to the issue (repeatable)")
 	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable)")
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")

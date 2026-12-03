@@ -304,6 +304,8 @@ type ChatDetail struct {
 	Chat                 db.Chat
 	PendingWakeups       int64
 	Messages             []db.ChatMessage
+	MessageAttachments   map[uuid.UUID][]db.Attachment
+	DraftAttachments     []db.Attachment
 	ActiveRun            *db.Run
 	QueuedRuns           []db.Run
 	RunSummaries         []ChatRunSummary
@@ -339,6 +341,14 @@ func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in Chat
 			before = pgconv.Int8(*in.BeforeTurnSeq)
 		}
 		out.Messages, out.NextBeforeTurnSeq, err = listChatTurnPage(ctx, q, ws, userID, id, before, limit)
+		if err != nil {
+			return err
+		}
+		out.MessageAttachments, err = chatTurnAttachments(ctx, q, ws, id, out.Messages)
+		if err != nil {
+			return err
+		}
+		out.DraftAttachments, err = chatDraftAttachments(ctx, q, ws, id, userID)
 		if err != nil {
 			return err
 		}
@@ -527,13 +537,15 @@ type SendChatMessageInput struct {
 	TargetRunID                  *uuid.UUID
 	SkillSlug                    string
 	ContextProjectID             *uuid.UUID
+	AttachmentIDs                []uuid.UUID
 }
 
 type SendChatMessageResult struct {
-	Message  db.ChatMessage
-	Run      *db.Run
-	RunInput *db.RunInput
-	Replayed bool
+	Message     db.ChatMessage
+	Attachments []db.Attachment
+	Run         *db.Run
+	RunInput    *db.RunInput
+	Replayed    bool
 }
 
 func clientOperationID(raw string) (pgtype.Text, error) {
@@ -558,9 +570,12 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		if err != nil {
 			return err
 		}
-		body, err := validateCommentBody(in.Body)
-		if err != nil {
-			return err
+		var body string
+		if len(in.AttachmentIDs) == 0 || strings.TrimSpace(strings.ReplaceAll(in.Body, "\x00", "")) != "" {
+			body, err = validateCommentBody(in.Body)
+			if err != nil {
+				return err
+			}
 		}
 
 		op, err := clientOperationID(in.ClientOpID)
@@ -572,6 +587,13 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			if err == nil {
 				prior.Body = NeutralDocMentions(prior.Body)
 				if prior.Body != body {
+					return ErrClientOpConflict
+				}
+				out.Attachments, err = chatMessageAttachments(ctx, q, ws, id, []uuid.UUID{prior.ID})
+				if err != nil {
+					return err
+				}
+				if !prior.WithdrawnAt.Valid && !sameChatAttachments(out.Attachments, in.AttachmentIDs) {
 					return ErrClientOpConflict
 				}
 				out.Message, out.Replayed = prior, true
@@ -626,6 +648,10 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 				}
 				return fmt.Errorf("validate context project: %w", err)
 			}
+		}
+		out.Attachments, err = lockChatUploads(ctx, q, chat, userID, in.AttachmentIDs)
+		if err != nil {
+			return err
 		}
 		now := s.now()
 		targetAgent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: ws, ID: chat.AgentID})
@@ -682,6 +708,13 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		out.Message, err = insertChatTurn(ctx, q, &chat, userID, body, params)
 		if err != nil {
 			return err
+		}
+		if len(out.Attachments) > 0 {
+			if err := q.BindChatAttachments(ctx, db.BindChatAttachmentsParams{
+				WorkspaceID: ws, ChatID: pgconv.UUID(id), ChatMessageID: pgconv.UUID(out.Message.ID), Ids: in.AttachmentIDs,
+			}); err != nil {
+				return fmt.Errorf("bind chat attachments: %w", err)
+			}
 		}
 		if steer {
 			input, err := q.InsertRunInput(ctx, db.InsertRunInputParams{WorkspaceID: ws, RunID: active.ID, Kind: "steer_chat", SourceChatMessageID: pgconv.UUID(out.Message.ID), AuthorType: ActorMember, AuthorID: userID, Body: body, Status: "pending", CreatedAt: now})
@@ -766,7 +799,9 @@ func (s *ChatService) publishSentMessage(chat db.Chat, userID uuid.UUID, out Sen
 	s.publishScoped(ws, actor, audience, EventChatMessageChanged, out.Message)
 	if out.RunInput != nil {
 		s.Runs.publishRunInput(actor, *out.Run, *out.RunInput, audience)
-		s.Runs.notifySteer(*out.Run, *out.RunInput)
+		delivery := *out.RunInput
+		delivery.Body = protocol.AppendAttachmentInstructions(delivery.Body, attachmentSnapshots(out.Attachments))
+		s.Runs.notifySteer(*out.Run, delivery)
 	} else {
 		s.Runs.publishQueued(actor, *out.Run, audience)
 	}
@@ -841,8 +876,9 @@ func (s *ChatService) ListRunEvents(ctx context.Context, ws, userID, id, runID u
 }
 
 type StopChatRunResult struct {
-	Run           db.Run
-	RestoredDraft *string
+	Run                 db.Run
+	RestoredDraft       *string
+	RestoredAttachments []db.Attachment
 }
 
 type StopChatRunOptions struct {
@@ -870,6 +906,12 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		if err != nil {
 			return err
 		}
+		attachments, err := q.LockChatAttachmentCandidates(ctx, db.LockChatAttachmentCandidatesParams{
+			WorkspaceID: ws, ChatID: pgconv.UUID(id), RunID: pgconv.UUID(runID),
+		})
+		if err != nil {
+			return fmt.Errorf("lock chat attachments for withdrawal: %w", err)
+		}
 		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID})
 		if err != nil {
 			return chatLookupError(err)
@@ -880,9 +922,11 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 				return nil
 			}
 			draft, err := readDraftRecovery(chat)
-			if draft != nil && draft.RunID == runID {
-				out.RestoredDraft = &draft.Body
+			if err != nil || draft == nil || draft.RunID != runID {
+				return err
 			}
+			out.RestoredDraft = &draft.Body
+			out.RestoredAttachments, err = chatDraftAttachments(ctx, q, ws, id, userID)
 			return err
 		}
 		if terminalRun(run.Status) {
@@ -933,7 +977,27 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		}
 		// The visible turn can move to a retry or fallback, but its withdrawn receipt belongs to the original send.
 		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: pgconv.Timestamptz(now)})
-		if err != nil || len(messages) == 0 || discard {
+		if err != nil || len(messages) == 0 {
+			return err
+		}
+		withdrawn := make(map[uuid.UUID]bool, len(messages))
+		for _, msg := range messages {
+			withdrawn[msg.ID] = true
+		}
+		var ids []uuid.UUID
+		for _, row := range attachments {
+			if withdrawn[row.ChatMessageID.Bytes] {
+				ids = append(ids, row.ID)
+			}
+		}
+		if err := detachChatAttachments(ctx, q, ws, ids, !discard, now); err != nil {
+			return err
+		}
+		if discard {
+			return nil
+		}
+		out.RestoredAttachments, err = chatDraftAttachments(ctx, q, ws, id, userID)
+		if err != nil {
 			return err
 		}
 		parts := make([]string, 0, len(messages)+1)
@@ -941,11 +1005,13 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		if err != nil {
 			return err
 		}
-		if draft != nil {
+		if draft != nil && draft.Body != "" {
 			parts = append(parts, draft.Body)
 		}
 		for _, msg := range messages {
-			parts = append(parts, NeutralDocMentions(msg.Body))
+			if msg.Body != "" {
+				parts = append(parts, NeutralDocMentions(msg.Body))
+			}
 		}
 		restored := strings.Join(parts, "\n\n")
 		out.RestoredDraft = &restored
@@ -1089,6 +1155,13 @@ func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) erro
 		}
 		if !canManageChat(chat, member) {
 			return ErrChatForbidden
+		}
+		attachments, err := q.LockChatAttachmentCandidates(ctx, db.LockChatAttachmentCandidatesParams{WorkspaceID: ws, ChatID: chatID})
+		if err != nil {
+			return fmt.Errorf("lock chat attachments for deletion: %w", err)
+		}
+		if err := detachChatAttachments(ctx, q, ws, attachmentIDs(attachments), false, s.now()); err != nil {
+			return err
 		}
 		runs, err = q.LockChatRuns(ctx, db.LockChatRunsParams{WorkspaceID: ws, ChatID: chatID})
 		if err != nil {

@@ -102,10 +102,14 @@ func (s *AttachmentService) Drain(ctx context.Context) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				err := s.store.Delete(ctx, row.StorageKey)
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
-					s.logger.Warn("delete attachment file", "id", row.ID, "workspace_id", wsID, "error", err)
-					continue
+				// Each removed attachment queues its own deletion. A remaining reference
+				// preserves the bytes and will enqueue another deletion when removed.
+				if !row.FileInUse {
+					err := s.store.Delete(ctx, row.StorageKey)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						s.logger.Warn("delete attachment file", "id", row.ID, "workspace_id", wsID, "error", err)
+						continue
+					}
 				}
 				if err := s.queries.CompleteAttachmentFileDeletion(ctx, db.CompleteAttachmentFileDeletionParams{
 					WorkspaceID: wsID, ID: row.ID,

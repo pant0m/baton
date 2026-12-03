@@ -1001,3 +1001,20 @@ func TestFreshPromptIncludesTaskComments(t *testing.T) {
 		t.Fatalf("FreshPrompt missing full Issue.Comments:\n%s", freshWithFull)
 	}
 }
+
+func TestChatPromptIncludesAttachmentDownloadForFreshAndResumedRuns(t *testing.T) {
+	id := uuid.NewString()
+	var chat protocol.ChatExecutionSnapshot
+	raw := `{"session_synced":true,"trigger_attachments":[{"id":"` + id + `","filename":"mock.png","content_type":"image/png","size":42}]}`
+	if err := json.Unmarshal([]byte(raw), &chat); err != nil {
+		t.Fatal(err)
+	}
+	for _, resumed := range []bool{false, true} {
+		got := buildChatPrompt(&protocol.RunExecutionBundle{Chat: &chat}, resumed)
+		for _, want := range []string{"mock.png", "image/png", "42 bytes", "baton attachment download " + id + " --output " + id} {
+			if !strings.Contains(got, want) {
+				t.Errorf("resumed=%t: prompt is missing %q: %q", resumed, want, got)
+			}
+		}
+	}
+}
