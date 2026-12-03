@@ -12,7 +12,7 @@ import { useApi } from "../platform/api-context";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
-import { collapseMentions, parseMentionText, editMentionText, serializeMentionText, mentionInsertion } from "../shared/mention-text";
+import { editMentionText, remapMentionOffset, serializeMentionText, useMentionText } from "../shared/mention-text";
 import {
   groupMentionOptions, UnifiedComposerPopover,
   type MentionEntityType, type UnifiedMentionOption,
@@ -56,11 +56,8 @@ export function CommentEditor({
   const api = useApi();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  // The input shows mention links by name; `markdown` below is what gets previewed and submitted.
-  const [shown, setShown] = useState(() => parseMentionText(initial));
-  const value = shown.text;
-  const text = useRef(shown.text);
-  const selection = useRef({ start: shown.text.length, end: shown.text.length });
+  // The input shows mention links by name; `markdown` is what gets previewed and submitted.
+  const [markdown, setMarkdown] = useState(initial);
   const restore = useRef(false);
   const composing = useRef(false);
   const pendingDictation = useRef<string[]>([]);
@@ -75,8 +72,17 @@ export function CommentEditor({
   const squads = useSquads(api, id, { enabled: loadActors });
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
   const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
-  const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention });
+  const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention || markdown.includes("](mention://doc/") });
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
+  const docTitles = useMemo(() => new Map((docs.data?.docs ?? []).map(doc => [doc.id, doc.title])), [docs.data]);
+  const shown = useMentionText(markdown, setMarkdown, docTitles);
+  const value = shown.text;
+  const text = useRef(value);
+  text.current = value;
+  const latestParsed = useRef({ text: shown.text, ranges: shown.ranges });
+  latestParsed.current = { text: shown.text, ranges: shown.ranges };
+  const selection = useRef({ start: value.length, end: value.length });
+  const previous = useRef({ markdown, parsed: { text: shown.text, ranges: shown.ranges } });
   const knownVoiceTerms = useMemo(() => {
     const names: string[] = [];
     for (const member of members) names.push(member.name);
@@ -142,6 +148,21 @@ export function CommentEditor({
   const open = suggestions.length > 0 && !pending && !preview;
 
   useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = { markdown, parsed: { text: shown.text, ranges: shown.ranges } };
+    if (prior.markdown === markdown && prior.parsed.text !== shown.text) {
+      const start = remapMentionOffset(prior.parsed, shown, selection.current.start);
+      const end = remapMentionOffset(prior.parsed, shown, selection.current.end);
+      selection.current = { start, end };
+      restore.current = false;
+      textarea.current?.setSelectionRange(start, end);
+      setMention(current => current ? {
+        ...current,
+        start: remapMentionOffset(prior.parsed, shown, current.start),
+        end: remapMentionOffset(prior.parsed, shown, current.end),
+      } : undefined);
+      return;
+    }
     if (!restore.current) return;
     restore.current = false;
     textarea.current?.setSelectionRange(selection.current.start, selection.current.end);
@@ -149,7 +170,9 @@ export function CommentEditor({
 
   function change(next: string, caret?: number, picked?: { start: number; end: number; option: UnifiedMentionOption }) {
     text.current = next;
-    setShown(previous => editMentionText(previous, next, caret, picked));
+    const edited = editMentionText(latestParsed.current, next, caret, picked);
+    latestParsed.current = edited;
+    setMarkdown(serializeMentionText(edited));
     setInvalid(undefined);
     onDraftChange?.();
   }
@@ -179,7 +202,7 @@ export function CommentEditor({
 
   function selectMention(option: UnifiedMentionOption) {
     if (!mention) return;
-    insert(mentionInsertion(option, collapseMentions(serializeMentionText(shown)).mentions), mention, option);
+    insert(shown.insertionFor(option), mention, option);
     textarea.current?.focus();
   }
 
@@ -225,7 +248,6 @@ export function CommentEditor({
       setInvalid(t("issueCommentRequired"));
       return;
     }
-    const markdown = serializeMentionText(shown);
     if ([...markdown].length > limit) {
       setInvalid(t("issueMarkdownTooLong"));
       return;
@@ -260,7 +282,7 @@ export function CommentEditor({
     event.preventDefault();
     submitForm();
   }}>
-    {preview ? (value ? <Markdown source={serializeMentionText(shown)} slug={slug} members={members} agents={agents.data?.agents}
+    {preview ? (value ? <Markdown source={markdown} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
       membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
       <p className="text-muted">{t("issueDescriptionEmpty")}</p>) : <Field label={label} hideLabel={compact} error={invalid ?? error} hint={!compact && comment === "create" ? t("commentNoteHint") : undefined}>
@@ -283,7 +305,11 @@ export function CommentEditor({
               change(event.target.value, event.target.selectionStart);
               capture(event.target, true);
             }}
-            onSelect={event => capture(event.currentTarget, false)}
+            onSelect={event => {
+              // React can report the caret from before an insertion in the same event that made it.
+              // The caret waiting to be restored is the newer one.
+              if (!restore.current) capture(event.currentTarget, false);
+            }}
             onBlur={() => setMention(undefined)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;

@@ -43,6 +43,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var prClaim *reviewPRClaim
 	var result IssueMoveResult
 	var queued []db.Run
+	var cancelled []archivedRun
 	var moved, statusChanged, automaticApproval bool
 	var beforeStatus string
 	var handoffActor *Actor
@@ -62,7 +63,14 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			return err
 		}
 		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
-			return ErrRunForbidden
+			// On a sub-issue of its own issue a run may only cancel; finishing it stays with its assignee.
+			if !runManagesChild(principal, row) || in.Delivery.CommentID != nil {
+				return ErrRunForbidden
+			}
+			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
+			if err != nil || category != "closed" {
+				return ErrRunForbidden
+			}
 		}
 		if in.mergedReviewID != uuid.Nil {
 			history, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: wsID, IssueID: row.ID})
@@ -200,7 +208,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return issueLookupError("read locked issue for move", err)
 		}
-		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey {
+		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
 			return ErrWorkflowStepMoved
 		}
 		if current != slot || target != row.StatusKey {
@@ -255,6 +263,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return err
 			}
+			cancelled = trigger.cancelled
 			handoffActor = trigger.handoff
 			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: trigger.handoff}); err != nil {
 				return err
@@ -275,6 +284,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	}
 	if err == nil && moved {
 		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+		s.publishSupersededIssueRuns(actor, cancelled)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}
@@ -309,7 +319,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		if statusChanged {
-			s.notifySubscribersOnStatusChange(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
+			s.notifyBlockedInbox(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
 			if s.Autopilots != nil {
 				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, result.Issue, handoffActor, queued)
 			}

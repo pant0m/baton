@@ -427,6 +427,7 @@ func TestStructuredProviderFailureSurvivesAdapter(t *testing.T) {
 		{`{"status":403,"code":"invalid_api_key","message":"too many requests"}`, agent.FailurePermanent},
 		{`{"status":503,"message":"unknown model"}`, agent.FailureTransient},
 		{`{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}},"message":"insufficient quota"}`, agent.FailureTransient},
+		{`{"codexErrorInfo":"usageLimitExceeded","message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 1:41 PM."}`, agent.FailurePermanent},
 	} {
 		a := fakeCodex(t, "cat >/dev/null\nprintf '%s\\n' '{\"type\":\"turn.failed\",\"error\":"+tc.raw+"}'")
 		s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Prompt: "fixture"})

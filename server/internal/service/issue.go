@@ -459,6 +459,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 }
 
 func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
+	return s.update(ctx, wsID, ref, in, false)
+}
+
+func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
 	if in.DependsOn != nil {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "use the issue dependencies endpoint"}
 	}
@@ -472,6 +476,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
 		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
 	}
+	// The Chief of Staff keeps its batch edits; any other run is limited below.
+	principal, run := RunPrincipalFrom(ctx)
+	runWrite := run && !(batch && principal.IsChiefOfStaff)
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
@@ -487,6 +494,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	var issue Issue
 	var queued []db.Run
+	var cancelled []archivedRun
 	var fieldsChanged, statusChanged, activities, attachmentsChanged, labelsChanged bool
 	var oldParent pgtype.UUID
 	var beforeStatus string
@@ -534,6 +542,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		row, err := lockIssueForUpdate(ctx, q, before, in.ParentID)
 		if err != nil {
 			return err
+		}
+		// A run may only reassign the direct sub-issues of its own issue.
+		if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
+			return ErrRunForbidden
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
@@ -637,7 +649,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, false, s.now)
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, runWrite, s.now)
 		if err != nil {
 			return err
 		}
@@ -664,6 +676,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		cancelled = trigger.cancelled
 		handoffActor = trigger.handoff
 		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged}
 		if changed && movesProject && in.StatusKey == nil {
@@ -682,7 +695,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return update(tx, in.ParentID != nil)
+		return update(tx, in.ParentID != nil || runWrite && principal.WorkflowStep != "")
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -691,6 +704,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	if err == nil && fieldsChanged {
 		s.publish(wsID, actor, EventIssueUpdated, issue)
+		s.publishSupersededIssueRuns(actor, cancelled)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}
@@ -734,7 +748,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			}
 		}
 		if statusChanged {
-			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
+			s.notifyBlockedInbox(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
 			if s.Autopilots != nil {
 				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, issue, handoffActor, queued)
 			}

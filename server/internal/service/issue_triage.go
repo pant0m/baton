@@ -220,46 +220,69 @@ func autoSubscribeIssueUpdate(ctx context.Context, q *db.Queries, before, after 
 	return nil
 }
 
-func (s *IssueService) notifySubscribersOnStatusChange(ctx context.Context, wsID uuid.UUID, issue Issue, beforeStatus string, actor Actor, excluded ...uuid.UUID) {
-	if s.Inbox == nil || beforeStatus == issue.StatusKey {
+// An agent that moves an issue to blocked cannot go on without a person, so the people responsible
+// for the issue hear about it. Every other status change stays on the issue.
+func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, issue Issue, beforeStatus string, actor Actor, excluded ...uuid.UUID) {
+	if s.Inbox == nil || actor.Type != ActorAgent || issue.StatusKey != blockedStatusKey || beforeStatus == blockedStatusKey {
 		return
 	}
-	subs, err := s.queries.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
-		WorkspaceID: wsID,
-		IssueIds:    []uuid.UUID{issue.ID},
-	})
-	if err != nil || len(subs) == 0 {
-		return
+	recipients := make(map[uuid.UUID]bool)
+	addMember := func(id uuid.UUID) bool {
+		member, err := isIssueMember(ctx, s.queries, wsID, id)
+		if err != nil || !member {
+			return false
+		}
+		recipients[id] = true
+		return true
 	}
-	skip := make(map[uuid.UUID]bool, len(excluded)+1)
-	if actor.Type == ActorMember && actor.ID != uuid.Nil {
-		skip[actor.ID] = true
+	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
+		addMember(issue.AssigneeID.Bytes)
+	}
+	// The person who started the work: the creator of this issue or of the nearest ancestor a person created.
+	for row, depth := issue.Issue, 0; depth < 32; depth++ {
+		if row.CreatorType == ActorMember && row.CreatorID != uuid.Nil && addMember(row.CreatorID) {
+			break
+		}
+		if !row.ParentID.Valid {
+			break
+		}
+		parent, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ParentID.Bytes})
+		if err != nil {
+			break
+		}
+		row = parent
+	}
+	if len(recipients) == 0 && issue.OwnerID.Valid {
+		addMember(issue.OwnerID.Bytes)
 	}
 	for _, id := range excluded {
-		if id != uuid.Nil {
-			skip[id] = true
-		}
+		delete(recipients, id)
 	}
+	if len(recipients) == 0 {
+		return
+	}
+	body, _ := s.queries.GetLatestIssueAgentCommentBody(ctx, db.GetLatestIssueAgentCommentBodyParams{
+		WorkspaceID: wsID, IssueID: issue.ID, AuthorID: actor.ID,
+	})
 	issueID := issue.ID
 	actorID := actor.ID
-	for _, sub := range subs {
-		if sub.UserID == uuid.Nil || skip[sub.UserID] {
-			continue
-		}
-		skip[sub.UserID] = true
+	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 			WorkspaceID: wsID,
-			UserID:      sub.UserID,
+			UserID:      userID,
 			IssueID:     &issueID,
-			Kind:        "issue_status_changed",
-			Title:       fmt.Sprintf("Status changed on %s: %s", issue.Identifier, issue.Title),
-			Body:        fmt.Sprintf("%s -> %s", beforeStatus, issue.StatusKey),
+			Kind:        "issue_blocked",
+			Title:       fmt.Sprintf("Needs you on %s: %s", issue.Identifier, issue.Title),
+			Body:        body,
 			ActorType:   actor.Type,
 			ActorID:     &actorID,
-			Details:     map[string]any{"from": beforeStatus, "to": issue.StatusKey, "status_key": issue.StatusKey},
+			Details:     map[string]any{"from": beforeStatus, "status_key": issue.StatusKey},
 		})
 	}
 }
+
+// Workflows keep the built-in blocked status; there is no separate category for it.
+const blockedStatusKey = "blocked"
 
 func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref string, userID uuid.UUID, subscribed bool) (IssueSubscribeResult, error) {
 	if userID == uuid.Nil {
@@ -618,7 +641,7 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 		if statusChanged {
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{issue.ID})
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, issue)
-			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor)
+			s.notifyBlockedInbox(ctx, wsID, issue, beforeStatus, actor)
 		}
 	}
 	return issue, nil

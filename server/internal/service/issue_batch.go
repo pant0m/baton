@@ -119,7 +119,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	for _, id := range dedupIDs {
 		spec := updateSpec
 		spec.AddLabelIDs = addLabelIDs
-		_, updateErr := s.Update(ctx, wsID, id.String(), spec)
+		_, updateErr := s.update(ctx, wsID, id.String(), spec, true)
 		if updateErr != nil {
 			out.Skipped = append(out.Skipped, BatchSkippedIssue{
 				ID:         id,

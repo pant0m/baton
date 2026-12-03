@@ -261,9 +261,11 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     const commentBox = page.getByLabel(t("issueCommentBody"));
     await commentBox.fill("@安全");
     const mentionList = page.getByRole("listbox", { name: t("mentionActors") });
-    await mentionList.getByRole("option", { name: /安全审计智能体/u }).click();
-    await commentBox.press("End");
+    await expect(mentionList.getByRole("option", { name: /安全审计智能体/u })).toBeVisible();
+    // `fill` adds the text with no key event, as an input method does. The caret still lands after the name.
+    await commentBox.press("Enter");
     await commentBox.type(" 请在任务流内留存一份正式的验签结论。");
+    await expect(commentBox).toHaveValue("@安全审计智能体  请在任务流内留存一份正式的验签结论。");
     await page.getByRole("button", { name: t("issueSend"), exact: true }).click();
 
     await expect(page.getByText(`${t("commentReceiptTriggered")} · 安全审计智能体`)).toBeVisible();

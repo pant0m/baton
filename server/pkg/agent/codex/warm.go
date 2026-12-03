@@ -1159,7 +1159,9 @@ func (p *codexWarmParser) handleNotification(e *cliproc.Emitter, method string, 
 			if msg == "" {
 				msg = "Codex reported an error"
 			}
-			p.failure = msg
+			if p.failure == "" || agent.ClassifyFailureCode(p.failure) == "" || agent.ClassifyFailureCode(msg) != "" {
+				p.failure = msg
+			}
 		}
 	}
 }
@@ -1375,10 +1377,11 @@ func (p *codexWarmParser) handleTurnCompletedLocked(e *cliproc.Emitter, rawParam
 
 	if status == "failed" {
 		msg := errorText(payload.Turn.Error, "")
-		if msg == "" {
-			msg = "Codex turn failed"
+		if msg != "" && (p.failure == "" || agent.ClassifyFailureCode(p.failure) == "" || agent.ClassifyFailureCode(msg) != "") {
+			p.failure = msg
+		} else if p.failure == "" {
+			p.failure = "Codex turn failed"
 		}
-		p.failure = msg
 		e.Event(protocol.EventKindStatus, protocol.StatusPayload{Phase: protocol.StatusTurnEnd, Subtype: "failed", IsError: true})
 		if p.sess != nil {
 			p.sess.signalTurnDone(false)

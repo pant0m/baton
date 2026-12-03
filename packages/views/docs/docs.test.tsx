@@ -8,6 +8,7 @@ import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
+import { docRevisionSummary } from "./doc-dialogs";
 import { Markdown } from "../shared/markdown";
 
 const timestamp = "2026-12-01T10:00:00Z";
@@ -356,6 +357,12 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   fireEvent.click(
     within(previewDialog).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) }),
   );
+  const confirmPreviewRollback = await screen.findByRole("dialog", {
+    name: t("docRollbackConfirmTitle", { revision: 1 }),
+  });
+  fireEvent.click(
+    within(confirmPreviewRollback).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 1 }) }),
+  );
 
   await waitFor(() =>
     expect(writes.at(-1)).toEqual({
@@ -503,4 +510,302 @@ test("the last editor and relative time open document history", async () => {
   const name = t("docUpdatedMeta", {actor: "Alice", time: t("inboxRelativeMinutes", {count: 6})});
   fireEvent.click(await screen.findByRole("button", {name}));
   expect(await screen.findByRole("complementary", {name: t("docInspectorLabel")})).toBeTruthy();
+});
+
+test("document history localizes the initial revision summary without rewriting later user summaries", async () => {
+  const doc = { ...makeDocSummary("doc-init", "Spec", { revision: 3 }), content: "v3", block_authors: [] };
+  const revisions = [
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Spec", content: "v3",
+      summary: "", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Spec", content: "v2",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Spec", content: "v1",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: url => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}`) return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+    },
+  });
+
+  await screen.findByLabelText(t("docContentLabel"));
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const items = await within(inspector).findAllByRole("listitem");
+  expect(within(items[0]!).getByText(t("docHistoryNoSummary"))).toBeTruthy();
+  expect(within(items[1]!).getByText("Initial version")).toBeTruthy();
+  expect(within(items[2]!).getByText(t("docHistoryInitialSummary"))).toBeTruthy();
+  expect(within(items[2]!).queryByText("Initial version")).toBeNull();
+
+  fireEvent.click(within(items[2]!).getByRole("button", { name: t("docHistoryPreviewAction") }));
+  const previewDialog = await screen.findByRole("dialog", { name: t("docHistoryPreviewDialogTitle", { revision: 1 }) });
+  expect(within(previewDialog).getByText(t("docHistoryInitialSummary"))).toBeTruthy();
+  expect(within(previewDialog).queryByText("Initial version")).toBeNull();
+});
+
+test("docRevisionSummary localizes server rollback summaries without rewriting user-authored text", () => {
+  const history = [
+    { revision: 5, title: "Spec", content: "hand-edited", summary: "Rollback to v2" },
+    { revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v2" },
+    { revision: 2, title: "Spec", content: "v2 text", summary: "" },
+    { revision: 1, title: "Spec", content: "v1 text", summary: "Initial version" },
+  ];
+
+  expect(docRevisionSummary(history[1]!, history)).toBe(t("docHistoryRollbackSummary", { revision: 2 }));
+  // Target revision pruned from grouped history still localizes when revision > target.
+  expect(docRevisionSummary({ revision: 6, title: "Spec", content: "v3 text", summary: "Rollback to v3" }, history))
+    .toBe(t("docHistoryRollbackSummary", { revision: 3 }));
+
+  // User-authored summaries that happen to mention rollback stay untouched.
+  expect(docRevisionSummary(history[0]!, history)).toBe("Rollback to v2");
+  expect(docRevisionSummary({ revision: 2, title: "Spec", content: "v2 text", summary: "Rollback to v2" }, history))
+    .toBe("Rollback to v2");
+  expect(docRevisionSummary({ revision: 2, title: "Spec", content: "v2 text", summary: "Rollback to v5" }, history))
+    .toBe("Rollback to v5");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v02" }, history))
+    .toBe("Rollback to v02");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "Rollback to v2 with notes" }, history))
+    .toBe("Rollback to v2 with notes");
+  expect(docRevisionSummary({ revision: 4, title: "Spec", content: "v2 text", summary: "rollback to v2" }, history))
+    .toBe("rollback to v2");
+});
+
+test("document history localizes stored and newly created rollback summaries while keeping manual summaries", async () => {
+  let doc = { ...makeDocSummary("doc-rb", "Spec", { revision: 4 }), content: "manual v4", block_authors: [] };
+  let revisions = [
+    {
+      id: "rev-4", workspace_id: workspace.id, doc_id: doc.id, revision: 4, title: "Spec", content: "manual v4",
+      summary: "Rollback to v2", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Spec", content: "v1",
+      summary: "Rollback to v1", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Spec", content: "v2",
+      summary: "", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Spec", content: "v1",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      if (url.pathname === `/api/docs/${doc.id}/rollback` && method === "POST") {
+        doc = { ...doc, revision: 5, content: "v2" };
+        revisions = [
+          {
+            id: "rev-5", workspace_id: workspace.id, doc_id: doc.id, revision: 5, title: "Spec", content: "v2",
+            summary: "Rollback to v2", author_type: "member", author_id: "alice", created_at: timestamp,
+          },
+          ...revisions,
+        ];
+        return Response.json(doc);
+      }
+    },
+  });
+
+  await screen.findByLabelText(t("docContentLabel"));
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const initialItems = await within(inspector).findAllByRole("listitem");
+  // v4 is a manual edit whose author typed "Rollback to v2": keep verbatim.
+  expect(within(initialItems[0]!).getByText("Rollback to v2")).toBeTruthy();
+  // v3 is a stored rollback to v1: localize in both list and preview dialog.
+  expect(within(initialItems[1]!).getByText(t("docHistoryRollbackSummary", { revision: 1 }))).toBeTruthy();
+  expect(within(initialItems[1]!).queryByText("Rollback to v1")).toBeNull();
+
+  fireEvent.click(within(initialItems[1]!).getByRole("button", { name: t("docHistoryPreviewAction") }));
+  const previewDialog = await screen.findByRole("dialog", { name: t("docHistoryPreviewDialogTitle", { revision: 3 }) });
+  expect(within(previewDialog).getByText(t("docHistoryRollbackSummary", { revision: 1 }))).toBeTruthy();
+  expect(within(previewDialog).queryByText("Rollback to v1")).toBeNull();
+  fireEvent.click(within(previewDialog).getByRole("button", { name: t("close") }));
+
+  // Rolling back to v2 creates v5 ("Rollback to v2") and renders localized summary.
+  fireEvent.click(within(initialItems[2]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmRollback = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  fireEvent.click(within(confirmRollback).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }) }));
+  await waitFor(async () => {
+    const updatedItems = await within(inspector).findAllByRole("listitem");
+    expect(updatedItems).toHaveLength(5);
+    expect(within(updatedItems[0]!).getByText(t("docHistoryRollbackSummary", { revision: 2 }))).toBeTruthy();
+    expect(within(updatedItems[0]!).queryByText("Rollback to v2")).toBeNull();
+    expect(within(updatedItems[1]!).getByText("Rollback to v2")).toBeTruthy();
+  });
+});
+
+test("document rollback asks for confirmation naming the version and cancels cleanly", async () => {
+  let doc = { ...makeDocSummary("doc-confirm-rb", "Release Notes", { revision: 3 }), content: "Current v3 body", block_authors: [] };
+  const revisions = [
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Release Notes", content: "Current v3 body",
+      summary: "Updated v3", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Release Notes", content: "Previous v2 body",
+      summary: "Draft v2", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  const { writes } = mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      if (url.pathname === `/api/docs/${doc.id}/rollback` && method === "POST") {
+        doc = { ...doc, revision: 4, content: "Previous v2 body" };
+        return Response.json(doc);
+      }
+      return undefined;
+    },
+  });
+
+  const contentEl = await screen.findByLabelText(t("docContentLabel"));
+  expect(contentEl.textContent).toContain("Current v3 body");
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const items = await within(inspector).findAllByRole("listitem");
+
+  // Single click in history list opens confirmation dialog naming v2 instead of rolling back immediately.
+  fireEvent.click(within(items[1]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmDialog = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  expect(within(confirmDialog).getByText(t("docRollbackConfirmBody", { revision: 2 }))).toBeTruthy();
+  expect(writes.filter((w) => w.path.endsWith("/rollback"))).toHaveLength(0);
+
+  // Cancel leaves document untouched.
+  fireEvent.click(within(confirmDialog).getByRole("button", { name: t("cancel") }));
+  expect(screen.queryByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) })).toBeNull();
+  expect(writes.filter((w) => w.path.endsWith("/rollback"))).toHaveLength(0);
+  expect(contentEl.textContent).toContain("Current v3 body");
+
+  // Confirming executes the rollback.
+  fireEvent.click(within(items[1]!).getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }) }));
+  const confirmAgain = await screen.findByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+  fireEvent.click(within(confirmAgain).getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }) }));
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}/rollback`,
+      method: "POST",
+      body: { target_revision: 2, expected_revision: 3 },
+    }),
+  );
+});
+
+test("archived document page is read-only, shows archived badge and restore action, and becomes editable again after restore", async () => {
+  let doc = {
+    ...makeDocSummary("doc-archive-state", "Runbook", { revision: 2 }),
+    content: "# Runbook\n\nActive steps.",
+    block_authors: [],
+  };
+  const revisions = [
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Runbook", content: doc.content,
+      summary: "Second version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Runbook", content: "# Runbook\n\nInitial.",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+
+  const { writes } = mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/docs" && method === "GET") {
+        const includeArchived = url.searchParams.get("include_archived") === "true";
+        return Response.json({ docs: includeArchived || !doc.archived_at ? [doc] : [] });
+      }
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}` && method === "PATCH") {
+        const patch = body as { title?: string; content?: string; archived?: boolean };
+        doc = {
+          ...doc,
+          revision: doc.revision + 1,
+          title: patch.title ?? doc.title,
+          content: patch.content ?? doc.content,
+          archived_at: patch.archived === undefined ? doc.archived_at : patch.archived ? timestamp : null,
+        };
+        return Response.json(doc);
+      }
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      return undefined;
+    },
+  });
+
+  const contentEl = await screen.findByLabelText(t("docContentLabel"));
+  const titleInput = screen.getByLabelText(t("docTitleLabel")) as HTMLInputElement;
+  expect(contentEl.getAttribute("contenteditable")).toBe("true");
+  expect(titleInput.readOnly).toBe(false);
+  expect(screen.queryByText(t("docArchivedBadge"))).toBeNull();
+
+  // Archive from the document menu.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docArchiveAction") }));
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}`,
+      method: "PATCH",
+      body: { expected_revision: 2, archived: true },
+    }),
+  );
+
+  // Page becomes read-only, shows archived badge next to title, and offers Restore.
+  const article = contentEl.closest("article")!;
+  expect(await within(article).findByText(t("docArchivedBadge"))).toBeTruthy();
+  const restoreButton = within(article).getByRole("button", { name: t("docRestoreAction") });
+  expect(titleInput.readOnly).toBe(true);
+  expect(contentEl.getAttribute("contenteditable")).toBe("false");
+
+  // History preview remains available while rollback action is hidden when archived.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  expect(screen.queryByRole("button", { name: t("docMoveAction") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  await within(inspector).findByText("Second version");
+  expect(within(inspector).queryByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) })).toBeNull();
+
+  // Restore makes the document editable again without reload.
+  fireEvent.click(restoreButton);
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}`,
+      method: "PATCH",
+      body: { expected_revision: 3, archived: false },
+    }),
+  );
+  await waitFor(() => expect(within(article).queryByText(t("docArchivedBadge"))).toBeNull());
+  expect(within(article).queryByRole("button", { name: t("docRestoreAction") })).toBeNull();
+  expect(titleInput.readOnly).toBe(false);
+  expect(contentEl.getAttribute("contenteditable")).toBe("true");
+
+  fill(t("docTitleLabel"), "Runbook Restored");
+  await waitFor(
+    () =>
+      expect(writes.at(-1)).toEqual({
+        path: `/api/docs/${doc.id}`,
+        method: "PATCH",
+        body: { expected_revision: 4, title: "Runbook Restored" },
+      }),
+    { timeout: 3500 },
+  );
 });

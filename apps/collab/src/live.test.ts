@@ -560,3 +560,42 @@ test("reconcile preserves live block writers across separator shifts and drops o
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("internal load and check map archived documents to the archived reason", async () => {
+  try {
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.stubEnv("BATON_COLLAB_SECRET", "0123456789abcdef0123456789abcdef");
+    vi.resetModules();
+    const { internal } = await import("./live");
+    const ticket: Ticket = {
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      type: "member",
+      id: crypto.randomUUID(),
+      name: "A",
+      token: "test-ticket",
+      avatar: "",
+      exp: Date.now() / 1000 + 300,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { error: { code: "doc_archived", message: "document is archived" } },
+          { status: 409 },
+        ),
+      ),
+    );
+    for (const action of ["load", "check"] as const) {
+      await expect(internal(ticket, action)).rejects.toMatchObject({
+        message: "archived",
+        reason: "archived",
+        code: 4409,
+      });
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});

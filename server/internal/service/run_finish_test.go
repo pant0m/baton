@@ -499,3 +499,49 @@ func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
 		t.Fatalf("public run result: %s", got)
 	}
 }
+
+func TestCodexUsageLimitExceededFinishesAsPermanentQuotaExceeded(t *testing.T) {
+	msg := `{"code":"usageLimitExceeded","message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 1:41 PM."}: ` +
+		"\x1b[2m2026-12-02T17:41:00Z\x1b[0m \x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(mcp))"
+
+	for _, tc := range []struct {
+		name string
+		kind string
+		code string
+	}{
+		{name: "classified_by_daemon", kind: agent.ClassifyFailure(msg), code: agent.ClassifyFailureCode(msg)},
+		{name: "unclassified_caller_fallback", kind: agent.FailureTransient, code: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunFixture(t)
+			issue := f.createRunIssue(t, "todo")
+			id := f.seedRun(t, issue.ID)
+			f.mustClaim(t, id)
+
+			req := f.finishRequest("failed", tc.kind)
+			req.FailureCode = tc.code
+			req.FailureMessage = msg
+			res, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, id, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.RetryRunID != nil {
+				t.Fatalf("expected no retry for quota exhaustion, got RetryRunID=%v", *res.RetryRunID)
+			}
+			r, err := f.q.GetRunInternal(t.Context(), db.GetRunInternalParams{WorkspaceID: f.ws, ID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.FailureKind != agent.FailurePermanent {
+				t.Fatalf("FailureKind = %q, want %q", r.FailureKind, agent.FailurePermanent)
+			}
+			wantPublic := "run failed (upstream model quota or billing limit reached)"
+			if r.FailureMessage != wantPublic {
+				t.Fatalf("stored FailureMessage = %q, want %q", r.FailureMessage, wantPublic)
+			}
+			if got := service.PublicRunFailureMessage(r.Status, r.FailureKind, r.FailureMessage); got != wantPublic {
+				t.Fatalf("PublicRunFailureMessage = %q, want %q", got, wantPublic)
+			}
+		})
+	}
+}

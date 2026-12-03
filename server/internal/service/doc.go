@@ -34,6 +34,7 @@ const (
 
 var (
 	ErrDocNotFound         = errors.New("document not found")
+	ErrDocArchived         = errors.New("document is archived")
 	ErrDocInUse            = errors.New("document is referenced by an issue deliverable")
 	ErrDocCommentNotFound  = errors.New("document comment not found")
 	ErrDocCommentForbidden = errors.New("only the comment author or a workspace admin can modify this comment")
@@ -773,6 +774,15 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("load doc for update: %w", err)
 		}
+		if current.ArchivedAt.Valid && in.live == nil {
+			// Sidecar flushes (in.live != nil) persist edits accepted before archiving;
+			// all direct edits are refused until the document is restored alone.
+			restoringOnly := in.Archived != nil && !*in.Archived &&
+				in.edit == nil && newTitle == nil && newContent == nil && newIcon == nil && !in.SetProject && in.Summary == nil
+			if !restoringOnly {
+				return ErrDocArchived
+			}
+		}
 		if in.live != nil {
 			if current.Revision != in.ExpectedRevision {
 				return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
@@ -947,11 +957,15 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			}
 			return fmt.Errorf("lock workspace for doc move: %w", err)
 		}
-		if _, err := visibleDoc(ctx, q, wsID, id, true); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrDocNotFound
-			}
+		doc, err := visibleDoc(ctx, q, wsID, id, true)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		if err != nil {
 			return fmt.Errorf("lock doc for move: %w", err)
+		}
+		if doc.ArchivedAt.Valid {
+			return ErrDocArchived
 		}
 		parents, err := q.ListWorkspaceDocParents(ctx, wsID)
 		if err != nil {
@@ -1120,6 +1134,9 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 		}
 		if err != nil {
 			return fmt.Errorf("load doc for rollback: %w", err)
+		}
+		if current.ArchivedAt.Valid {
+			return ErrDocArchived
 		}
 		if current.Revision != in.ExpectedRevision {
 			return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}

@@ -118,10 +118,23 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 			}
 		}
 	}
+	// A block is compared by its text alone. The blank lines after it only separate it from the next
+	// block, so appending or removing a neighbour leaves its author as it was.
+	text := func(chunks []string) []string {
+		out := make([]string, len(chunks))
+		for i, chunk := range chunks {
+			out[i] = strings.TrimRight(chunk, " \t\r\n")
+		}
+		return out
+	}
+	oldText, freshText := text(old), text(fresh)
+	same := func(i, j int) { keep(o[i], o[i]+min(len(old[i]), len(fresh[j])), n[j]-o[i]) }
 	i, j := 0, 0
-	for _, anchor := range append(docmerge.Anchors(old, fresh, fresh), docmerge.Anchor{Base: len(old), Current: len(fresh)}) {
-		if slices.Equal(old[i:anchor.Base], fresh[j:anchor.Current]) {
-			keep(o[i], o[anchor.Base], n[j]-o[i])
+	for _, anchor := range append(docmerge.Anchors(oldText, freshText, freshText), docmerge.Anchor{Base: len(old), Current: len(fresh)}) {
+		if slices.Equal(oldText[i:anchor.Base], freshText[j:anchor.Current]) {
+			for ; i < anchor.Base; i, j = i+1, j+1 {
+				same(i, j)
+			}
 		} else {
 			for k := j; k < anchor.Current; k++ {
 				a := writer
@@ -131,7 +144,7 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 		}
 		i, j = anchor.Base, anchor.Current
 		if i < len(old) {
-			keep(o[i], o[i+1], n[j]-o[i])
+			same(i, j)
 			i++
 			j++
 		}

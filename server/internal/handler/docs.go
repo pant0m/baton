@@ -105,6 +105,7 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		notFoundError(service.ErrDocCommentNotFound),
 		forbiddenError(service.ErrDocCommentForbidden),
 		forbiddenError(service.ErrRunForbidden),
+		conflictError(service.ErrDocArchived, "doc_archived"),
 		conflictError(service.ErrDocInUse, "doc_in_use"),
 	)
 }

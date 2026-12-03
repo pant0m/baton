@@ -360,7 +360,7 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 		s.reconcileParent(ctx, saved.WorkspaceID, parentID, actor)
 		s.publishQueued(actor, escalation)
 		if s.Inbox != nil && saved.IssueID.Valid {
-			s.notifyRunFinishedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
+			s.notifyRunFailedInbox(ctx, saved.WorkspaceID, saved.IssueID.Bytes, actor, saved, rootCreator)
 		}
 		s.publishRun(actor, saved, audience)
 		for _, input := range inputs {

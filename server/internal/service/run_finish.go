@@ -112,6 +112,9 @@ func failureMessageForCode(code string) string {
 }
 
 func PublicRunFailureMessage(status, kind, stored string) string {
+	if status == "cancelled" && (stored == runIssueClosed || stored == runIssueReassigned) {
+		return stored
+	}
 	if status != "failed" {
 		return ""
 	}
@@ -192,8 +195,13 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
 			req.FailureCode = agent.FailureCodeRateLimited
 		}
+		if req.FailureCode == "" && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeQuotaExceeded {
+			req.FailureCode = agent.FailureCodeQuotaExceeded
+		}
 		if req.FailureCode == agent.FailureCodeRateLimited {
 			req.FailureKind = agent.FailureTransient
+		} else if req.FailureCode == agent.FailureCodeQuotaExceeded {
+			req.FailureKind = agent.FailurePermanent
 		}
 	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
@@ -305,7 +313,6 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var finished, retry, escalated, failoverRun, continuationRun db.Run
 	var parentEscalation db.Run
 	var rootCreator uuid.UUID
-	var failoverReason string
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
 	var discussionReply db.DocComment
@@ -686,7 +693,6 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 						return err
 					}
 					failoverRun = retry
-					failoverReason = reason
 					out.RetryRunID = &retry.ID
 					return nil
 				}
@@ -855,12 +861,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if s.OnShipPR != nil && finished.PrUrl != "" {
 			s.OnShipPR(ctx, wsID, id, finished.PrUrl, finished.BranchName)
 		}
-		if s.Inbox != nil {
-			if failoverRun.ID != uuid.Nil {
-				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
-			} else if (finished.Status == "completed" && continuationRun.ID == uuid.Nil) || (finished.Status == "failed" && retry.ID == uuid.Nil) {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
-			}
+		if s.Inbox != nil && finished.Status == "failed" && failoverRun.ID == uuid.Nil && retry.ID == uuid.Nil {
+			s.notifyRunFailedInbox(ctx, wsID, id, actor, finished, rootCreator)
 		}
 	}
 	return out, nil
@@ -902,7 +904,6 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	var parentID uuid.UUID
 	var parentEscalation db.Run
 	var rootCreator uuid.UUID
-	var failoverReason string
 	var audience *uuid.UUID
 	var inputChanges, retryInputs []db.RunInput
 	var changedPeerAsks []db.PeerAsk
@@ -1047,7 +1048,6 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 						return err
 					}
 					failoverRun = retry
-					failoverReason = reason
 					out.RetryRunID = &retry.ID
 					return nil
 				}
@@ -1171,12 +1171,8 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 		} else {
 			s.checkHeldIssues(ctx, wsID, actor, []uuid.UUID{id})
 		}
-		if s.Inbox != nil {
-			if failoverRun.ID != uuid.Nil {
-				s.notifyRunFailoverInbox(ctx, wsID, id, actor, finished, failoverRun, failoverReason)
-			} else if finished.Status == "failed" && retry.ID == uuid.Nil {
-				s.notifyRunFinishedInbox(ctx, wsID, id, actor, finished, rootCreator)
-			}
+		if s.Inbox != nil && finished.Status == "failed" && failoverRun.ID == uuid.Nil && retry.ID == uuid.Nil {
+			s.notifyRunFailedInbox(ctx, wsID, id, actor, finished, rootCreator)
 		}
 	}
 	return out, nil
@@ -1235,58 +1231,9 @@ func matchFallbackRoute(routes []FallbackRoute, currentRouteIndex int32, failure
 	return 0, FallbackRoute{}, "", false
 }
 
-func (s *RunService) notifyRunFailoverInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, failedRun, failoverRun db.Run, reason string) {
-	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
-	if err != nil {
-		return
-	}
-	issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
-	if err != nil {
-		return
-	}
-	recipients := make(map[uuid.UUID]bool)
-	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
-		recipients[issue.AssigneeID.Bytes] = true
-	}
-	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
-		recipients[issue.CreatorID] = true
-	}
-	if failedRun.TriggeredByType == ActorMember && failedRun.TriggeredByID != uuid.Nil {
-		recipients[failedRun.TriggeredByID] = true
-	}
-	if len(recipients) == 0 {
-		return
-	}
-	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
-	title := fmt.Sprintf("Run failed over on %s (hop %d): %s", identifier, failoverRun.RouteIndex, issue.Title)
-	body := fmt.Sprintf("Routed to fallback hop %d after %s", failoverRun.RouteIndex, reason)
-	if failoverRun.EffectiveModel != "" {
-		body += " (" + failoverRun.EffectiveModel + ")"
-	}
-	iid := issueID
-	aid := actor.ID
-	for userID := range recipients {
-		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &iid,
-			Kind:        "run_failover",
-			Title:       title,
-			Body:        body,
-			ActorType:   actor.Type,
-			ActorID:     &aid,
-			Details: map[string]any{
-				"from_run_id":     failedRun.ID,
-				"to_run_id":       failoverRun.ID,
-				"route_index":     failoverRun.RouteIndex,
-				"route_reason":    reason,
-				"effective_model": failoverRun.EffectiveModel,
-			},
-		})
-	}
-}
-
-func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
+// A failed run reaches the inbox only when Baton will not try the work again (no retry or failover).
+// A squad leader may also be told, but a stopped run usually needs a person: a credential, quota or decision.
+func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
 	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
 	if err != nil {
 		return
@@ -1308,35 +1255,23 @@ func (s *RunService) notifyRunFinishedInbox(ctx context.Context, wsID, issueID u
 	if run.TriggeredByType == ActorMember && run.TriggeredByID != uuid.Nil {
 		recipients[run.TriggeredByID] = true
 	}
-	var deliveryRunID *uuid.UUID
-	if run.Status == "completed" {
-		deliveryRunID = &run.ID
-	}
 	if len(recipients) == 0 {
 		return
 	}
 	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
-	kind := "run_completed"
-	title := fmt.Sprintf("Run completed on %s: %s", identifier, issue.Title)
-	body := ""
-	if run.Status == "failed" {
-		kind = "run_failed"
-		title = fmt.Sprintf("Run failed on %s: %s", identifier, issue.Title)
-		body = PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage)
-	}
+	body := PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage)
 	iid := issueID
 	aid := actor.ID
 	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID:   wsID,
-			UserID:        userID,
-			IssueID:       &iid,
-			Kind:          kind,
-			DeliveryRunID: deliveryRunID,
-			Title:         title,
-			Body:          body,
-			ActorType:     actor.Type,
-			ActorID:       &aid,
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     &iid,
+			Kind:        "run_failed",
+			Title:       fmt.Sprintf("Run failed on %s: %s", identifier, issue.Title),
+			Body:        body,
+			ActorType:   actor.Type,
+			ActorID:     &aid,
 			Details: map[string]any{
 				"run_id":          run.ID,
 				"status":          run.Status,

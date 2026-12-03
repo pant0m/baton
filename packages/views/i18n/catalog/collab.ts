@@ -53,6 +53,8 @@ export const collabMessages = {
   runFailureTransient: "临时故障",
   runFailurePermanent: "永久错误",
   runTriggerMemberRemoved: "发起运行的成员已离开工作区",
+  runCancelledIssueClosed: "运行开始前，任务已关闭",
+  runCancelledIssueReassigned: "运行开始前，任务已重新指派",
   runFailedTransient: "运行因临时故障失败",
   runFailedPermanent: "运行因永久错误失败",
   runFailedHeartbeat: "运行失败：执行端心跳超时",

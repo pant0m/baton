@@ -81,12 +81,11 @@ type VCSPRService struct {
 	pool      *pgxpool.Pool
 	q         *db.Queries
 	issues    *IssueService
-	inbox     *InboxService
 	jwtSecret []byte
 	now       func() time.Time
 }
 
-func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, inbox *InboxService, jwtSecret []byte, now func() time.Time) *VCSPRService {
+func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, jwtSecret []byte, now func() time.Time) *VCSPRService {
 	if now == nil {
 		now = time.Now
 	}
@@ -94,7 +93,6 @@ func NewVCSPRService(pool *pgxpool.Pool, q *db.Queries, issues *IssueService, in
 		pool:      pool,
 		q:         q,
 		issues:    issues,
-		inbox:     inbox,
 		jwtSecret: append([]byte(nil), jwtSecret...),
 		now:       now,
 	}
@@ -285,12 +283,6 @@ func (s *VCSPRService) LinkManual(ctx context.Context, wsID uuid.UUID, issueRef 
 	if err != nil {
 		return PullRequestView{}, err
 	}
-	var existed bool
-	var prevState string
-	if prior, err := s.q.GetIssuePullRequestByURL(ctx, db.GetIssuePullRequestByURLParams{WorkspaceID: wsID, IssueID: issue.ID, Url: parsed.URL}); err == nil {
-		existed = true
-		prevState = prior.State
-	}
 	now := s.now()
 	var mergedAt pgtype.Timestamptz
 	if state == "merged" {
@@ -318,11 +310,6 @@ func (s *VCSPRService) LinkManual(ctx context.Context, wsID uuid.UUID, issueRef 
 		return PullRequestView{}, fmt.Errorf("upsert issue pull request: %w", err)
 	}
 	s.publish(wsID, actor, EventIssuePRChanged, issue.ID)
-	if state == "merged" && prevState != "merged" {
-		s.notifyPRInbox(ctx, ws, issue, saved, "pr_merged", actor)
-	} else if !existed {
-		s.notifyPRInbox(ctx, ws, issue, saved, "pr_linked", actor)
-	}
 	return toPullRequestView(saved), nil
 }
 
@@ -347,7 +334,7 @@ func (s *VCSPRService) UpsertFromShipRun(ctx context.Context, wsID, issueID uuid
 	if prior, err := s.q.GetIssuePullRequestByURL(ctx, db.GetIssuePullRequestByURLParams{WorkspaceID: wsID, IssueID: issueID, Url: parsed.URL}); err == nil && prior.ID != uuid.Nil {
 		return
 	}
-	saved, err := s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
+	_, err = s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
 		WorkspaceID:  wsID,
 		IssueID:      issueID,
 		Provider:     provider,
@@ -365,11 +352,6 @@ func (s *VCSPRService) UpsertFromShipRun(ctx context.Context, wsID, issueID uuid
 		return
 	}
 	s.publish(wsID, Actor{}, EventIssuePRChanged, issueID)
-	if ws, err := s.q.GetWorkspaceByID(ctx, wsID); err == nil {
-		if issue, err := s.q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID}); err == nil {
-			s.notifyPRInbox(ctx, ws, issue, saved, "pr_linked", Actor{Type: "system"})
-		}
-	}
 }
 
 func (s *VCSPRService) Delete(ctx context.Context, wsID uuid.UUID, issueRef string, prID uuid.UUID, actor Actor) error {
@@ -707,13 +689,11 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 		if err != nil {
 			return VCSWebhookResult{}, fmt.Errorf("lookup issue for vcs webhook: %w", err)
 		}
-		var existed bool
 		var prevState string
 		if prior, err := s.q.GetIssuePullRequestByURL(ctx, db.GetIssuePullRequestByURLParams{WorkspaceID: ws.ID, IssueID: issue.ID, Url: pr.URL}); err == nil {
-			existed = true
 			prevState = prior.State
 		}
-		saved, err := s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
+		_, err = s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
 			WorkspaceID:  ws.ID,
 			IssueID:      issue.ID,
 			Provider:     pr.Provider,
@@ -740,9 +720,6 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 
 		transitioned := false
 		if pr.State == "merged" {
-			if prevState != "merged" {
-				s.notifyPRInbox(ctx, ws, issue, saved, "pr_merged", systemActor)
-			}
 			target := stored.OnPRMergedStatusKey
 			var roundID uuid.UUID
 			if s.issues != nil && issue.StatusKey == "in_review" {
@@ -778,8 +755,6 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 					}
 				}
 			}
-		} else if !existed {
-			s.notifyPRInbox(ctx, ws, issue, saved, "pr_linked", systemActor)
 		}
 		if !transitioned && s.issues != nil {
 			if detail, getErr := s.issues.Get(ctx, ws.ID, issue.ID.String()); getErr == nil {
@@ -806,57 +781,4 @@ func (s *VCSPRService) findWorkspaceTransitionActor(ctx context.Context, wsID uu
 		return issue.CreatorID
 	}
 	return uuid.Nil
-}
-
-func (s *VCSPRService) notifyPRInbox(ctx context.Context, ws db.Workspace, issue db.Issue, pr db.IssuePullRequest, kind string, actor Actor) {
-	if s.inbox == nil {
-		return
-	}
-	recipients := make(map[uuid.UUID]bool)
-	if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
-		recipients[issue.AssigneeID.Bytes] = true
-	}
-	if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
-		recipients[issue.CreatorID] = true
-	}
-	if actor.Type == ActorMember {
-		delete(recipients, actor.ID)
-	}
-	if len(recipients) == 0 {
-		return
-	}
-	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
-	verb := "PR linked"
-	if kind == "pr_merged" {
-		verb = "PR merged"
-	}
-	title := fmt.Sprintf("%s on %s: %s", verb, identifier, pr.Title)
-	if pr.Title == "" {
-		title = fmt.Sprintf("%s on %s", verb, identifier)
-	}
-	iid := issue.ID
-	var aid *uuid.UUID
-	if actor.ID != uuid.Nil {
-		id := actor.ID
-		aid = &id
-	}
-	for userID := range recipients {
-		s.inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: ws.ID,
-			UserID:      userID,
-			IssueID:     &iid,
-			Kind:        kind,
-			Title:       title,
-			Body:        pr.Url,
-			ActorType:   actor.Type,
-			ActorID:     aid,
-			Details: map[string]any{
-				"pr_id":    pr.ID,
-				"provider": pr.Provider,
-				"number":   pr.Number,
-				"state":    pr.State,
-				"url":      pr.Url,
-			},
-		})
-	}
 }

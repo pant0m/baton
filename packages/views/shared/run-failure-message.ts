@@ -3,6 +3,8 @@ import { t } from "../i18n";
 export function runFailureMessage(message: string) {
   switch (message) {
     case "trigger_member_removed": return t("runTriggerMemberRemoved");
+    case "Issue was closed before the run started": return t("runCancelledIssueClosed");
+    case "Issue was reassigned before the run started": return t("runCancelledIssueReassigned");
     case "run failed (transient error)": return t("runFailedTransient");
     case "run failed (permanent error)": return t("runFailedPermanent");
     case "run failed (runtime heartbeat expired)": return t("runFailedHeartbeat");

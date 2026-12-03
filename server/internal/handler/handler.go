@@ -199,7 +199,7 @@ func New(deps Deps) *Handler {
 	h.imChannels = service.NewIMChannelService(deps.Pool, deps.Queries, h.chats, deps.Config, deps.Now, deps.Logger)
 	h.search = service.NewSearchService(deps.Pool, deps.Queries)
 	h.plugins = service.NewPluginService(deps.Pool, deps.Queries, deps.Now)
-	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, h.inbox, deps.Config.JWTSecret, deps.Now)
+	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
 	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
 	h.issues.Autopilots = h.autopilots
@@ -428,6 +428,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
+	// Runs reach this route only to reassign; see readIssueInput.
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
@@ -511,7 +513,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/projects/{id}/members/{user_id}", h.removeProjectMember)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
-			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.Post("/api/issues/{issue}/subscribe", h.subscribeIssue)
 			scoped.Post("/api/issues/{issue}/read", h.markIssueRead)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)

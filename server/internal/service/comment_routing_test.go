@@ -595,3 +595,139 @@ func TestCommentReplyUsesAuthoringGuestSquadWithNoRecipients(t *testing.T) {
 		seen[run.ID] = true
 	}
 }
+
+func TestLeaderMentionSkipsSquadMemberWithOpenSubIssue(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	backend := createSquadAgent(t, f.agents, f.ws, f.owner, "Backend")
+	frontend := createSquadAgent(t, f.agents, f.ws, f.owner, "Frontend")
+	reviewer := createSquadAgent(t, f.agents, f.ws, f.owner, "Reviewer")
+
+	customStarted, err := f.statuses.Create(ctx, f.ws, service.CreateStatusInput{Name: "Implementing", Category: "started"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	squads := service.NewSquadService(f.pool, f.q, statusClock)
+	mode := "leader_dispatch"
+	squad, err := squads.Create(ctx, f.ws, f.owner, service.SquadInput{
+		Name:          new("Delivery Squad"),
+		Mode:          &mode,
+		LeaderAgentID: &f.agent,
+		Members: &[]service.SquadMemberInput{
+			{MemberType: "agent", MemberID: f.agent},
+			{MemberType: "agent", MemberID: backend.ID},
+			{MemberType: "agent", MemberID: frontend.ID},
+			{MemberType: "agent", MemberID: reviewer.ID},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Parent feature"),
+		StatusKey:   new("in_progress"),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: "squad", ID: squad.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderBundle := f.claimCollaborationRun(t)
+	if leaderBundle.Run.IssueID != parent.ID || leaderBundle.Run.AgentID != f.agent {
+		t.Fatalf("unexpected leader bundle: %+v", leaderBundle.Run)
+	}
+	leaderPrincipal, err := f.runs.AuthenticateRunToken(ctx, leaderBundle.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaderCtx := service.WithRunPrincipal(ctx, leaderPrincipal, leaderBundle.RunToken)
+	leaderActor := service.Actor{Type: "agent", ID: f.agent}
+
+	// Backend has an open sub-issue in todo (unstarted); Frontend has an open sub-issue in a custom started status.
+	backendChild, err := f.issues.Create(leaderCtx, f.ws, leaderActor, service.IssueInput{
+		Title:       new("Backend child"),
+		ParentID:    new(pgconv.UUID(parent.ID)),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: "agent", ID: backend.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontendChild, err := f.issues.Create(leaderCtx, f.ws, leaderActor, service.IssueInput{
+		Title:       new("Frontend child"),
+		StatusKey:   &customStarted.Key,
+		ParentID:    new(pgconv.UUID(parent.ID)),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: "agent", ID: frontend.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reviewer has a finished sub-issue (done) and an open grandchild under backendChild, neither of which suppresses parent dispatch.
+	reviewerDoneChild, err := f.issues.Create(leaderCtx, f.ws, leaderActor, service.IssueInput{
+		Title:       new("Reviewer finished child"),
+		ParentID:    new(pgconv.UUID(parent.ID)),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: "agent", ID: reviewer.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(ctx, f.ws, reviewerDoneChild.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title:       new("Open grandchild"),
+		ParentID:    new(pgconv.UUID(backendChild.ID)),
+		SetAssignee: true,
+		Assignee:    &service.Actor{Type: "agent", ID: reviewer.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = frontendChild
+
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	comments.Runs = f.runs
+
+	body := "Breakdown: " + mentionRunTarget("agent", backend.ID) + " " +
+		mentionRunTarget("agent", frontend.ID) + " " +
+		mentionRunTarget("agent", reviewer.ID)
+	out, err := comments.CreateWithRouting(leaderCtx, f.ws, parent.Identifier, leaderActor, service.CreateCommentInput{Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.TriggeredRuns) != 1 || out.TriggeredRuns[0].AgentID != reviewer.ID || out.TriggeredRuns[0].IssueID.Bytes != parent.ID {
+		t.Fatalf("triggered runs = %+v, want only reviewer on parent", out.TriggeredRuns)
+	}
+	if len(out.Comment.Mentions) != 3 {
+		t.Fatalf("stored mentions = %+v, want all 3 mentions preserved", out.Comment.Mentions)
+	}
+	listed, _, err := comments.List(ctx, f.ws, parent.Identifier)
+	if err != nil || len(listed) != 1 || len(listed[0].Mentions) != 3 {
+		t.Fatalf("listed comments = %+v, %v", listed, err)
+	}
+
+	// Once Backend's sub-issue is cancelled (category closed), a leader mention on the parent dispatches again.
+	if _, err := f.issues.Move(ctx, f.ws, backendChild.Identifier, service.IssueMoveInput{StatusKey: "cancelled"}); err != nil {
+		t.Fatal(err)
+	}
+	afterCancel, err := comments.CreateWithRouting(leaderCtx, f.ws, parent.Identifier, leaderActor, service.CreateCommentInput{
+		Body: "Follow-up: " + mentionRunTarget("agent", backend.ID) + " " + mentionRunTarget("agent", frontend.ID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterCancel.TriggeredRuns) != 1 || afterCancel.TriggeredRuns[0].AgentID != backend.ID {
+		t.Fatalf("after cancelling backend child, triggered runs = %+v, want backend", afterCancel.TriggeredRuns)
+	}
+
+	// A human mention still starts a run even when Frontend's sub-issue is open.
+	humanOut, err := comments.CreateWithRouting(ctx, f.ws, parent.Identifier, f.actor, service.CreateCommentInput{
+		Body: "Human ping: " + mentionRunTarget("agent", frontend.ID),
+	})
+	if err != nil || len(humanOut.TriggeredRuns) != 1 || humanOut.TriggeredRuns[0].AgentID != frontend.ID {
+		t.Fatalf("human mention = %+v, %v", humanOut, err)
+	}
+}

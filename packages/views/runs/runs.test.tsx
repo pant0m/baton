@@ -703,6 +703,13 @@ test("run details identify the issue holding the directory lock", async () => {
   expect(await screen.findByText(t("runWaitDirectoryIssue", { issue: "BAT-42" }))).toBeTruthy();
 });
 
+test.each([
+  ["Issue was closed before the run started", "运行开始前，任务已关闭"],
+  ["Issue was reassigned before the run started", "运行开始前，任务已重新指派"],
+])("localizes queued run cancellation reason %s", (message, localized) => {
+  expect(runFailureMessage(message)).toBe(localized);
+});
+
 test("localizes guardrail and secret failure messages, validates PR link schemes, and renders Draft PR links and advanced squad modes", async () => {
   expect(runFailureMessage("run failed (single-run budget exceeded)")).toBe(t("runFailedSingleRunBudget"));
   expect(runFailureMessage("run failed (doom-loop detected: repeated tool calls)")).toBe(t("runFailedDoomLoop"));

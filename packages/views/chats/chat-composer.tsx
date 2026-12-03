@@ -289,7 +289,10 @@ export function ChatComposer({
   const storedDraft = useChatDraftStore(draftScope, state => state.draft);
   const recoveryNotice = useChatDraftStore(draftScope, state => state.recoveryNotice);
   const setStoredDraft = useChatDraftStore(draftScope, state => state.setDraft);
-  const mentionText = useMentionText(storedDraft, setStoredDraft);
+  // A document link stores no title, so the titles come from the document list while the draft holds one.
+  const draftDocs = useQuery({ ...docsQueryOptions(api, workspace.id), enabled: storedDraft.includes("](mention://doc/") });
+  const docTitles = useMemo(() => new Map((draftDocs.data?.docs ?? []).map(doc => [doc.id, doc.title])), [draftDocs.data]);
+  const mentionText = useMentionText(storedDraft, setStoredDraft, docTitles);
   const draft = mentionText.text;
   const setDraft = mentionText.setText;
   const clearDraft = useChatDraftStore(draftScope, state => state.clearDraft);
@@ -772,7 +775,11 @@ export function ChatComposer({
                 if (validationError) setValidationError(undefined);
                 captureTrigger(event.target, true);
               }}
-              onSelect={event => captureTrigger(event.currentTarget, false)}
+              onSelect={event => {
+                // React can report the caret from before an insertion in the same event that made it.
+                // The caret waiting to be restored is the newer one.
+                if (!restoreCaretRef.current) captureTrigger(event.currentTarget, false);
+              }}
               onBlur={() => setTrigger(undefined)}
               onKeyDown={event => {
                 if (event.nativeEvent.isComposing) return;

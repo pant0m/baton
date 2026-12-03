@@ -1252,3 +1252,46 @@ func TestPeerToolDescriptionsNameTheRoutingSyntax(t *testing.T) {
 		t.Fatalf("missing tool instructions: %v", required)
 	}
 }
+
+// A run may reassign the sub-issues of its own issue; the server decides, so the tool must not refuse it locally.
+func TestMCPAssignIssueFromRun(t *testing.T) {
+	testHome(t)
+	runToken := "bat_run_" + strings.Repeat("a", 40)
+	var got recordedAPIRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+runToken || r.Method != http.MethodPatch || r.URL.Path != "/api/issues/ALP-12" {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"error":{"code":"not_found","message":"unexpected %s %s"}}`, r.Method, r.URL.Path)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = recordedAPIRequest{Method: r.Method, Path: r.URL.Path, Body: body}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": mcpTestIssueID, "identifier": "ALP-12", "assignee": body["assignee"]})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("BATON_RUN_TOKEN", runToken)
+	t.Setenv("BATON_API_URL", server.URL)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	h := startMCPServeHarness(t, Deps{Version: "1.5.0"})
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "baton_assign_issue",
+			"arguments": map[string]any{"issue": "ALP-12", "assignee_type": "agent", "assignee_id": mcpTestAgentOnlineID},
+		},
+	})
+	_, assigned := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if actor, _ := assigned["assignee"].(map[string]any); actor["id"] != mcpTestAgentOnlineID {
+		t.Fatalf("assign from run = %v", assigned)
+	}
+	if actor, _ := got.Body["assignee"].(map[string]any); got.Method != http.MethodPatch || actor["type"] != "agent" {
+		t.Fatalf("unexpected assign request: %+v", got)
+	}
+	if err := h.closeAndWait(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -17,7 +17,7 @@ import {
   type Member,
   type Agent,
 } from "@baton/core";
-import { Avatar, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
 import { useEffect, useReducer, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -62,9 +62,6 @@ function LiveRecoveredDrafts({
           {t("close")}
         </Button>
       </div>
-      <p className="text-caption text-muted">
-        {t("docLiveClosedEpoch", { epoch: closed.epoch })}
-      </p>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-control border border-divider bg-canvas p-2 font-mono text-caption">
         {closed.content}
       </pre>
@@ -85,11 +82,9 @@ function LiveRecoveredDrafts({
             {items.map((item) => (
               <li key={item.id} className="grid gap-1">
                 <div className="flex flex-wrap items-center gap-2 text-caption">
-                  <span>
-                    {item.updatedAt
-                      ? formatDateTimeShort(item.updatedAt)
-                      : item.epoch}
-                  </span>
+                  {item.updatedAt && (
+                    <span>{formatDateTimeShort(item.updatedAt)}</span>
+                  )}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -249,6 +244,11 @@ export default function DocumentWorkspace({
     };
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
+  const isArchived = Boolean(doc.archivedAt);
+  useEffect(() => {
+    if (isArchived) session.suspend();
+    else session.resume();
+  }, [isArchived, session]);
   const [presence, setPresence] = useState<Presence>({
     mode: "solo",
     visitors: [],
@@ -378,13 +378,15 @@ export default function DocumentWorkspace({
               >
                 {t("docTabHistory")}
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => action(() => setMove(true))}
-              >
-                {t("docMoveAction")}
-              </Button>
+              {!isArchived && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => action(() => setMove(true))}
+                >
+                  {t("docMoveAction")}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
@@ -393,15 +395,15 @@ export default function DocumentWorkspace({
                     update.mutate({
                       id: doc.id,
                       input: {
-                        expectedRevision: updated.revision,
-                        archived: !updated.archivedAt,
+                        expectedRevision: doc.revision,
+                        archived: !isArchived,
                       },
                     }),
                   )
                 }
               >
                 {t(
-                  updated.archivedAt ? "docRestoreAction" : "docArchiveAction",
+                  isArchived ? "docRestoreAction" : "docArchiveAction",
                 )}
               </Button>
               <Button
@@ -477,14 +479,44 @@ export default function DocumentWorkspace({
               {errorMessage(update.error)}
             </Callout>
           )}
-          <input
-            aria-label={t("docTitleLabel")}
-            className="w-full bg-transparent text-title font-semibold tracking-tight outline-none"
-            value={session.draft.title}
-            onCompositionStart={() => session.compose(true)}
-            onCompositionEnd={() => session.compose(false)}
-            onChange={(e) => session.edit({ title: e.target.value })}
-          />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              aria-label={t("docTitleLabel")}
+              readOnly={isArchived}
+              className="min-w-0 flex-1 bg-transparent text-title font-semibold tracking-tight outline-none"
+              value={session.draft.title}
+              onCompositionStart={() => {
+                if (!isArchived) session.compose(true);
+              }}
+              onCompositionEnd={() => {
+                if (!isArchived) session.compose(false);
+              }}
+              onChange={(e) => {
+                if (!isArchived) session.edit({ title: e.target.value });
+              }}
+            />
+            {isArchived && (
+              <>
+                <Badge tone="neutral">{t("docArchivedBadge")}</Badge>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={update.isPending}
+                  onClick={() =>
+                    update.mutate({
+                      id: doc.id,
+                      input: {
+                        expectedRevision: doc.revision,
+                        archived: false,
+                      },
+                    })
+                  }
+                >
+                  {t("docRestoreAction")}
+                </Button>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className="mt-1 mb-6 cursor-pointer text-caption text-muted"
@@ -496,6 +528,7 @@ export default function DocumentWorkspace({
             })}
           </button>
           <RichBody
+            readOnly={isArchived}
             onPresence={setPresence}
             onAccessCheck={onAccessCheck}
             session={session}
@@ -545,7 +578,7 @@ export default function DocumentWorkspace({
               </div>
             )}
             <DocInspectorPane
-              doc={updated}
+              doc={{ ...updated, archivedAt: doc.archivedAt, revision: Math.max(updated.revision, doc.revision) }}
               attached={info.attached}
               outline={info.outline}
               slug={slug}

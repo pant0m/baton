@@ -119,3 +119,19 @@ func TestProviderFailurePrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexUsageLimitExceededWithTrailingTransportStderr(t *testing.T) {
+	for _, msg := range []string{
+		`{"code":"usageLimitExceeded","message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 1:41 PM."}: ` +
+			"\x1b[2m2026-12-02T17:41:00.000000Z\x1b[0m \x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(http://127.0.0.1:8080/api/mcp))",
+		`{"code":"usageLimitExceeded","message":"try again at Dec 9th, 2026 1:41 PM."}: ` +
+			"\x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(http://127.0.0.1:8080/api/mcp))",
+	} {
+		if got := ClassifyFailure(msg); got != FailurePermanent {
+			t.Fatalf("ClassifyFailure(%q) = %q, want %q", msg, got, FailurePermanent)
+		}
+		if got := ClassifyFailureCode(msg); got != FailureCodeQuotaExceeded {
+			t.Fatalf("ClassifyFailureCode(%q) = %q, want %q", msg, got, FailureCodeQuotaExceeded)
+		}
+	}
+}

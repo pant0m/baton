@@ -304,3 +304,24 @@ func TestDiscussionWakesOnlyRenderedUnquotedMentions(t *testing.T) {
 		}
 	}
 }
+
+// Owning a document does not make every discussion on it the owner's to answer.
+func TestDocOwnerOutsideAThreadGetsNoNotice(t *testing.T) {
+	f := newRunFixture(t)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Owned"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := createWorkspaceUser(t, f.q, "thread-starter@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, member, service.RoleMember)
+	if _, err := docs.CreateComment(service.WithMemberActor(t.Context(), member), f.ws, d.ID, service.Actor{Type: "member", ID: member}, service.CreateDocCommentInput{Body: "A note for myself"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := inbox.List(ctx, f.ws, f.owner, "inbox", 20)
+	if err != nil || len(list.Items) != 0 {
+		t.Fatalf("document owner inbox = %+v, %v", list.Items, err)
+	}
+}

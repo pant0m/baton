@@ -99,12 +99,15 @@ export const docMessages = {
   docHistoryCurrentBadge: "当前版本",
   docHistoryPreviewAction: "预览与对比",
   docHistoryRollbackAction: "回滚到 v{revision}",
+  docRollbackConfirmTitle: "确认回滚到 v{revision}",
+  docRollbackConfirmBody: "当前文档标题与正文将被替换为历史版本 v{revision} 的内容，并生成一条新的版本记录。",
   docHistoryPreviewDialogTitle: "历史版本 v{revision} 预览与对比",
   docHistoryDiffHeading: "与当前版本（v{current}）的行级差异",
   docHistorySnapshotHeading: "v{revision} 完整正文快照",
+  docHistoryInitialSummary: "初始版本",
+  docHistoryRollbackSummary: "回滚到 v{revision}",
   docHistoryNoSummary: "无变更摘要",
   docLiveClosedHeading: "实时连接已断开，已保留本地内容",
-  docLiveClosedEpoch: "所属连接轮次：{epoch}",
   docCopyLocalDraft: "复制本地内容",
   docCopyFailed: "复制失败",
   docRecoveredDraftsHeading: "服务端保留的草稿",
@@ -114,6 +117,10 @@ export const docMessages = {
 } as const;
 
 export const englishDocMessages = {
+  docHistoryInitialSummary: "Initial version",
+  docHistoryRollbackSummary: "Rollback to v{revision}",
+  docRollbackConfirmTitle: "Confirm rollback to v{revision}",
+  docRollbackConfirmBody: "The document title and content will be replaced with v{revision} as a new revision.",
   docMentionSearch: "Search mentions",
   docTooLarge: "Document too large",
   docJumpToPassage: "Jump to passage",

@@ -19,11 +19,13 @@ import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 export function CreateIssueDialog({
-  initialProjectId, fixedProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
+  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
 }: {
   chatDraft?: ChatIssueDraft;
   initialProjectId?: string;
+  defaultProjectId?: string;
   fixedProject?: ProjectListItem;
+  defaultProject?: ProjectListItem;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
   initialTitle?: string;
   initialDescription?: string;
@@ -40,7 +42,7 @@ export function CreateIssueDialog({
   const create = useCreateIssueMutation(api, workspace.id, chatDraft);
   const fields = chatDraft?.fields;
   const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
-  const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? "");
+  const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
   const [statusKey, setStatusKey] = useState(fields?.statusKey ?? "");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority);
   const issueTypesQuery = useWorkspaceIssueTypes();
@@ -70,7 +72,8 @@ export function CreateIssueDialog({
   const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; dueDate?: string; submit?: string }>({});
 
   const selectedType = issueTypes?.find(item => item.key === selectedTypeKey);
-  const project = fixedProject ?? projects.find(item => item.id === projectId);
+  const project = fixedProject ?? projects.find(item => item.id === projectId) ??
+    (projectId && defaultProject?.id === projectId ? defaultProject : undefined);
   const chosenProject = projectId === "none" ? null : projectId || undefined;
   const assignee = assigneeValue ? decodeActorKey(assigneeValue) : undefined;
   const unavailableAssignee = (assignee?.type === "agent" &&
@@ -209,6 +212,9 @@ export function CreateIssueDialog({
               : <>
                 <option value="">{t("issueProjectUnset")}</option>
                 <option value="none">{t("issueCreateNoProject")}</option>
+                {defaultProjectId && !projects.some(item => item.id === defaultProjectId) && (
+                  <option value={defaultProjectId}>{defaultProject?.name ?? t("loading")}</option>
+                )}
                 {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </>}
           </Select>}</Field>

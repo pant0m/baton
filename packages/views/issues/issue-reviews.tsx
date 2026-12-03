@@ -523,6 +523,7 @@ export function IssueReviewPanel({
           {pending.automatic && <p>{t(usesPR || roundPrUrl(pending) ? "deliveryPREffect" : "deliveryAdvanceEffect")}</p>}
           <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} apiBase={effectiveApiBase} />
           <ReviewDiffPanel
+            key={pending.id}
             issueId={issue.id}
             reviewId={pending.id}
             showLocalMerge={history.isSuccess && issue.statusKey === pending.statusKey && !usesPR && !roundPrUrl(pending)}

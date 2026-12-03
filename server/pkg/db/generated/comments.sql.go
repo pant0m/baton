@@ -280,6 +280,27 @@ func (q *Queries) GetCommentByClientOpID(ctx context.Context, arg GetCommentByCl
 	return i, err
 }
 
+const getLatestIssueAgentCommentBody = `-- name: GetLatestIssueAgentCommentBody :one
+SELECT body FROM comments
+WHERE workspace_id = $1 AND issue_id = $2
+    AND author_type = 'agent' AND author_id = $3 AND deleted_at IS NULL
+ORDER BY created_at DESC, issue_seq DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestIssueAgentCommentBodyParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	AuthorID    uuid.UUID `json:"author_id"`
+}
+
+func (q *Queries) GetLatestIssueAgentCommentBody(ctx context.Context, arg GetLatestIssueAgentCommentBodyParams) (string, error) {
+	row := q.db.QueryRow(ctx, getLatestIssueAgentCommentBody, arg.WorkspaceID, arg.IssueID, arg.AuthorID)
+	var body string
+	err := row.Scan(&body)
+	return body, err
+}
+
 const listIssueComments = `-- name: ListIssueComments :many
 SELECT id, workspace_id, issue_id, root_id, reply_to_id, author_type, author_id, body, is_note, mentions, revision, deleted_at, created_at, updated_at, client_op_id, author_squad_id, author_is_guest, source_run_id, resolved_at, resolved_by, issue_seq FROM comments WHERE workspace_id = $1 AND issue_id = $2
 ORDER BY created_at DESC, id DESC

@@ -229,6 +229,67 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 	issueField(t, afterChild, "parent_id", "null")
 }
 
+func TestArchivedDocRefusesEditsUntilRestored(t *testing.T) {
+	f := newIssueFixture(t)
+
+	created := collaborationFields(t, f.projectFixture, "POST", "/api/docs", `{
+		"title": "Archivable Spec",
+		"content": "# Initial\nBody v1"
+	}`, 201)
+	docID := fieldID(t, created["id"])
+
+	updated := collaborationFields(t, f.projectFixture, "PATCH", "/api/docs/"+docID, `{
+		"expected_revision": 1,
+		"content": "# Initial\nBody v2"
+	}`, 200)
+	issueField(t, updated, "revision", "2")
+
+	archived := collaborationFields(t, f.projectFixture, "PATCH", "/api/docs/"+docID, `{
+		"expected_revision": 2,
+		"archived": true
+	}`, 200)
+	issueField(t, archived, "revision", "3")
+	if string(archived["archived_at"]) == "null" {
+		t.Fatalf("expected non-null archived_at: %v", archived)
+	}
+
+	// Content, title, edit, rollback, move, and combined restore+edit must all be refused while archived.
+	for name, req := range map[string]struct {
+		method string
+		path   string
+		body   string
+	}{
+		"patch content":      {"PATCH", "/api/docs/" + docID, `{"expected_revision":3,"content":"Overwritten"}`},
+		"patch title":        {"PATCH", "/api/docs/" + docID, `{"expected_revision":3,"title":"Renamed"}`},
+		"restore with edit":  {"PATCH", "/api/docs/" + docID, `{"expected_revision":3,"archived":false,"content":"Sneaky"}`},
+		"quote edit":         {"POST", "/api/docs/" + docID, `{"old":"Body v2","new":"Body v3"}`},
+		"rollback":           {"POST", "/api/docs/" + docID + "/rollback", `{"target_revision":1,"expected_revision":3}`},
+		"move":               {"POST", "/api/docs/" + docID + "/move", `{"parent_id":null,"position":10}`},
+	} {
+		path := req.path
+		if name == "quote edit" {
+			path = "/api/docs/" + docID + "/edit"
+		}
+		resp, body := collaborationRequest(t, f.projectFixture, req.method, path, req.body)
+		assertStatusError(t, resp, body, http.StatusConflict, "doc_archived", "")
+	}
+
+	// Restoring succeeds and makes the document editable again.
+	restored := collaborationFields(t, f.projectFixture, "PATCH", "/api/docs/"+docID, `{
+		"expected_revision": 3,
+		"archived": false
+	}`, 200)
+	issueField(t, restored, "revision", "4")
+	issueField(t, restored, "archived_at", "null")
+
+	afterRestore := collaborationFields(t, f.projectFixture, "PATCH", "/api/docs/"+docID, `{
+		"expected_revision": 4,
+		"content": "# Restored\nEditable again"
+	}`, 200)
+	issueField(t, afterRestore, "revision", "5")
+	issueField(t, afterRestore, "content", `"# Restored\nEditable again"`)
+}
+
 func TestV100Phase2DeliverablesHTTPDownloadVersionsAndReviewFreeze(t *testing.T) {
 	f := newIssueFixture(t)
 	reviewer, reviewerID := f.member(t, f.ws, "phase2-http-reviewer@example.test", "member")
