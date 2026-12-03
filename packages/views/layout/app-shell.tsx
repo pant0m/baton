@@ -1,6 +1,9 @@
 "use client";
 
-import { chatSummaryQueryOptions, inboxQueryOptions, matchesSection, myReviewsQuery, paths } from "@baton/core";
+import {
+  chatSummaryQueryOptions, inboxQueryOptions, matchesSection, myReviewsQuery, paths,
+  projectsQueryOptions, savedIssueViewsQueryOptions,
+} from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
@@ -62,12 +65,18 @@ function DocsBookIcon() {
   );
 }
 
-const primaryNavItems: readonly NavItem[] = [
+const workNavItems: readonly NavItem[] = [
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
   { key: "inbox", href: paths.inbox, label: t("inboxTitle"), icon: InboxIcon },
   { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: UserIcon },
   { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
-  { key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon },
+];
+
+const projectsNavItem: NavItem = {
+  key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon,
+};
+
+const secondaryNavItems: readonly NavItem[] = [
   { key: "docs", href: paths.docs, label: t("navDocs"), icon: DocsBookIcon },
   { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
   {
@@ -139,11 +148,16 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
   const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
+  const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed });
+  const viewsQuery = useQuery({ ...savedIssueViewsQueryOptions(api, workspace.id), enabled: !collapsed });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
+  const sidebarProjects = (projectsQuery.data?.projects ?? []).filter(p => p.status !== "cancelled").slice(0, 8);
+  const pinnedViews = (viewsQuery.data?.views ?? []).filter(v => v.pinned);
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
     const badgeCount = key === "inbox" ? inboxUnreadCount : key === "myReviews" ? reviewsPendingCount : key === "chats" ? unreadChatCount : 0;
@@ -184,9 +198,106 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
 
   return (
     <>
-      <nav id={id} className="flex min-w-0 flex-1 flex-col" aria-label={t("workspaceNav")} onClick={onClick}>
+      <nav id={id} className="flex min-w-0 flex-1 flex-col overflow-y-auto" aria-label={t("workspaceNav")} onClick={onClick}>
         <QuickActions collapsed={collapsed} onOpenSearch={onOpenSearch} onOpenCreate={onOpenCreate} />
-        <div className="mb-5 grid gap-0.5">{primaryNavItems.map(item => renderLink(item))}</div>
+        <div className="mb-3 grid gap-0.5">
+          {!collapsed && (
+            <span className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-muted/80">
+              {t("navWorkSection")}
+            </span>
+          )}
+          {workNavItems.map(item => renderLink(item))}
+        </div>
+
+        {!collapsed && (
+          <div className="mb-3 grid gap-0.5">
+            <span className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-muted/80">
+              {t("navViewsSection")}
+            </span>
+            <NavigationLink href={paths.issuesPreset(workspace.slug, "running")} variant="nav" match="exact">
+              <span className="flex items-center gap-2 text-control">
+                <StatusDot tone="busy" />
+                <span className="truncate">{t("navRunningIssues")}</span>
+              </span>
+            </NavigationLink>
+            <NavigationLink href={paths.issuesPreset(workspace.slug, "subscribed")} variant="nav" match="exact">
+              <span className="flex items-center gap-2 text-control">
+                <span aria-hidden="true" className="text-muted">★</span>
+                <span className="truncate">{t("navSubscribedIssues")}</span>
+              </span>
+            </NavigationLink>
+            {pinnedViews.map(view => (
+              <NavigationLink
+                key={view.id}
+                href={`${paths.issues(workspace.slug)}?view=${encodeURIComponent(view.id)}`}
+                variant="nav"
+                match="exact"
+              >
+                <span className="flex items-center gap-2 text-control">
+                  <span aria-hidden="true" className="text-warning-ink">★</span>
+                  <span className="truncate">{view.name}</span>
+                </span>
+              </NavigationLink>
+            ))}
+            <NavigationLink href={paths.views(workspace.slug)} variant="nav" match="section">
+              <span className="flex items-center gap-2 text-control text-muted">
+                <span className="truncate">{t("navAllViews")}</span>
+              </span>
+            </NavigationLink>
+          </div>
+        )}
+
+        <div className="mb-3 grid gap-0.5">
+          {collapsed ? (
+            renderLink(projectsNavItem)
+          ) : (
+            <>
+              <div className="flex items-center gap-0.5">
+                <div className="min-w-0 flex-1">{renderLink(projectsNavItem)}</div>
+                <button
+                  type="button"
+                  aria-expanded={projectsExpanded}
+                  aria-label={t("navToggleProjects")}
+                  onClick={() => setProjectsExpanded(v => !v)}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
+                >
+                  <Icon className={`size-3 transition-transform ${projectsExpanded ? "" : "-rotate-90"}`}>
+                    <path d="m6 9 6 6 6-6" />
+                  </Icon>
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("navNewProject")}
+                  title={t("navNewProject")}
+                  onClick={() => {
+                    push(`${paths.projects(workspace.slug)}?new=1`);
+                    onCloseDrawer?.();
+                  }}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
+                >
+                  <PlusIcon />
+                </button>
+              </div>
+              {projectsExpanded && (
+                <div className="grid gap-0.5 pl-2">
+                  <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
+                    <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
+                  </NavigationLink>
+                  {sidebarProjects.map(proj => (
+                    <NavigationLink key={proj.id} href={paths.project(workspace.slug, proj.id)} variant="nav" match="exact">
+                      <span className="flex min-w-0 items-center gap-1.5 text-caption">
+                        {proj.icon && <span aria-hidden="true" className="shrink-0">{proj.icon}</span>}
+                        <span className="truncate">{proj.name}</span>
+                      </span>
+                    </NavigationLink>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="mb-5 grid gap-0.5">{secondaryNavItems.map(item => renderLink(item))}</div>
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
         <div className="mt-auto grid gap-0.5 border-t border-divider pt-2">
           {Boolean(dismissed[workspace.id]) && (
