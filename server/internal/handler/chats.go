@@ -29,6 +29,11 @@ func toChatResponse(row db.Chat) chatResponse {
 	return chatResponse{row, draft}
 }
 
+type chatWithPendingWakeups struct {
+	chatResponse
+	PendingWakeups int64 `json:"pending_wakeups"`
+}
+
 type chatEnvelope struct {
 	Chat chatResponse `json:"chat"`
 }
@@ -224,13 +229,13 @@ func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
 		h.collaborationError(w, "list chats", err)
 		return
 	}
-	chats := make([]chatResponse, 0, len(rows))
+	chats := make([]chatWithPendingWakeups, 0, len(rows))
 	for _, row := range rows {
-		chats = append(chats, toChatResponse(row))
+		chats = append(chats, chatWithPendingWakeups{toChatResponse(row.Chat), row.PendingWakeups})
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Chats      []chatResponse `json:"chats"`
-		NextCursor *string        `json:"next_cursor"`
+		Chats      []chatWithPendingWakeups `json:"chats"`
+		NextCursor *string                  `json:"next_cursor"`
 	}{chats, next})
 }
 
@@ -301,13 +306,13 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		runSummaries = []service.ChatRunSummary{}
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Chat                 chatResponse               `json:"chat"`
+		Chat                 chatWithPendingWakeups     `json:"chat"`
 		Messages             []chatMessageResponse      `json:"messages"`
 		ActiveRun            *runResponse               `json:"active_run"`
 		QueuedRuns           []runResponse              `json:"queued_runs"`
 		RunSummaries         []service.ChatRunSummary   `json:"run_summaries"`
 		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
-	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery})
+	}{chatWithPendingWakeups{toChatResponse(out.Chat), out.PendingWakeups}, messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery})
 }
 
 func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {

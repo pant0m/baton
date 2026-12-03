@@ -4,8 +4,12 @@ VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @visibility, @auto_mod
 RETURNING *;
 
 -- name: ListChats :many
-SELECT * FROM chats
-WHERE workspace_id = @workspace_id
+SELECT sqlc.embed(chats), (
+    SELECT count(*) FROM wakeups w
+    WHERE w.workspace_id = chats.workspace_id AND w.chat_id = chats.id AND w.status = 'pending'
+)::bigint AS pending_wakeups
+FROM chats
+WHERE chats.workspace_id = @workspace_id
     AND doc_id IS NULL
     AND (
         (@visibility_filter::text = '' AND (visibility = 'workspace' OR owner_user_id = @owner_user_id))
@@ -75,11 +79,11 @@ WHERE workspace_id = @workspace_id AND id = @id
 -- name: InsertChatMessage :one
 INSERT INTO chat_messages (
     workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, steered_run_id,
-    client_op_id, status, created_at, updated_at
+    client_op_id, status, created_at, updated_at, wakeup_id
 )
 VALUES (
     @workspace_id, @chat_id, @turn_seq, @role, @author_type, @author_id, @body, @run_id, @steered_run_id,
-    @client_op_id, @status, @created_at, @created_at
+    @client_op_id, @status, @created_at, @created_at, sqlc.narg(wakeup_id)
 )
 RETURNING *;
 

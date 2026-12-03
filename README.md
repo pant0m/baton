@@ -61,6 +61,7 @@ Each new workspace includes a Chief of Staff named 接力官. Tell it what you n
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.
   - Follow-up suggestion markup stays hidden from the live reply in both the full chat and the Quick-Chat Drawer.
+  - Schedule one-time follow-ups on a chat or issue with `baton wakeup schedule` or `baton_wakeup_schedule` in MCP. An agent can wait for an issue status, completion of all sub-issues, a linked PR to merge or close, a run to finish, or a member to comment. The wakeup fires on the condition or reports the current state at the deadline, which defaults to 24 hours and can be at most 7 days away. Time wakeups can be set up to 30 days ahead. Failed wakeups can be retried, and archiving a chat cancels its pending wakeups.
   - Summon the non-modal **Quick-Chat Drawer** (`⌘J` on macOS / `Ctrl+J` on Windows & Linux) from any page — sharing live streams and unsent drafts with the full chat view, and optionally attaching the current issue as context.
   - New workspaces open with an interactive **3-Step Quickstart Card** (1. Connect machine → 2. Create or 1-sentence-generate an agent → 3. Dispatch first issue) alongside a global `⌘K` / `Ctrl+K` command palette.
 - **Single-Run Hard Guardrails, Cost Governance & Single-File Run Replay Export**

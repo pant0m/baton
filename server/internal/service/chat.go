@@ -151,7 +151,7 @@ type chatCursor struct {
 	UpdatedAt                    time.Time
 }
 
-func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatListInput) ([]db.Chat, *string, error) {
+func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatListInput) ([]db.ListChatsRow, *string, error) {
 	limit, err := chatPageSize(in.Limit, 50)
 	if err != nil {
 		return nil, nil, err
@@ -182,7 +182,7 @@ func (s *ChatService) List(ctx context.Context, ws, userID uuid.UUID, in ChatLis
 		return rows, nil, err
 	}
 	rows = rows[:limit]
-	last := rows[len(rows)-1]
+	last := rows[len(rows)-1].Chat
 	raw, err := json.Marshal(chatCursor{WorkspaceID: ws, OwnerUserID: userID, ID: last.ID, UpdatedAt: last.UpdatedAt})
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode chat cursor: %w", err)
@@ -302,6 +302,7 @@ type ChatRunSummary struct {
 
 type ChatDetail struct {
 	Chat                 db.Chat
+	PendingWakeups       int64
 	Messages             []db.ChatMessage
 	ActiveRun            *db.Run
 	QueuedRuns           []db.Run
@@ -322,6 +323,10 @@ func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in Chat
 			return chatLookupError(err)
 		}
 		out.Chat = chat
+		out.PendingWakeups, err = q.CountPendingChatWakeups(ctx, db.CountPendingChatWakeupsParams{WorkspaceID: ws, ChatID: id})
+		if err != nil {
+			return fmt.Errorf("count pending chat wakeups: %w", err)
+		}
 		limit, err := chatPageSize(in.Limit, 100)
 		if err != nil {
 			return err
@@ -685,7 +690,7 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 			}
 			out.Run, out.RunInput = &active, &input
 		} else {
-			queued, err := enqueueChatMessage(ctx, q, chat, targetAgent, out.Message, "chat", now, skillSlug, in.ContextProjectID)
+			queued, err := enqueueChatMessage(ctx, q, chat, targetAgent, out.Message, "chat", now, skillSlug, in.ContextProjectID, Actor{Type: ActorMember, ID: userID})
 			if err != nil {
 				return err
 			}
@@ -747,7 +752,7 @@ func (s *ChatService) startChat(ctx context.Context, q *db.Queries, ws, userID u
 	if err != nil {
 		return db.Chat{}, SendChatMessageResult{}, err
 	}
-	run, err := enqueueChatMessage(ctx, q, chat, agent, message, "chat", now, "", nil)
+	run, err := enqueueChatMessage(ctx, q, chat, agent, message, "chat", now, "", nil, Actor{Type: ActorMember, ID: userID})
 	if err != nil {
 		return db.Chat{}, SendChatMessageResult{}, err
 	}
@@ -774,7 +779,7 @@ type chatTriggerContext struct {
 	ContextProjectID *uuid.UUID `json:"context_project_id,omitempty"`
 }
 
-func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time, skillSlug string, contextProjectID *uuid.UUID) (db.Run, error) {
+func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time, skillSlug string, contextProjectID *uuid.UUID, triggeredBy Actor) (db.Run, error) {
 	payload, err := json.Marshal(chatTriggerContext{
 		UserMessageID:    msg.ID,
 		TurnSeq:          msg.TurnSeq,
@@ -787,7 +792,7 @@ func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent 
 	run, err := enqueueRun(ctx, q, db.EnqueueRunParams{
 		WorkspaceID: chat.WorkspaceID, ChatID: pgconv.UUID(chat.ID), ChatTurnSeq: pgconv.Int8(msg.TurnSeq),
 		AgentID: agent.ID, RuntimeID: agent.RuntimeID, TriggerKind: kind, TriggerContext: payload,
-		TriggeredByType: msg.AuthorType, TriggeredByID: msg.AuthorID, RunMode: "rpc", Attempt: 1, CreatedAt: now,
+		TriggeredByType: triggeredBy.Type, TriggeredByID: triggeredBy.ID, RunMode: "rpc", Attempt: 1, CreatedAt: now,
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -998,6 +1003,7 @@ func (s *ChatService) Restore(ctx context.Context, ws, userID, id uuid.UUID) (db
 }
 func (s *ChatService) setArchived(ctx context.Context, ws, userID, id uuid.UUID, archive bool) (db.Chat, error) {
 	var chat db.Chat
+	var cancelledWakeups []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var member db.Member
@@ -1017,10 +1023,24 @@ func (s *ChatService) setArchived(ctx context.Context, ws, userID, id uuid.UUID,
 		}
 		now := s.now()
 		chat, err = q.SetChatArchivedAt(ctx, db.SetChatArchivedAtParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now})
-		return err
+		if err != nil {
+			return fmt.Errorf("set chat archive state: %w", err)
+		}
+		if archive {
+			cancelledWakeups, err = q.CancelPendingWakeupsByChat(ctx, db.CancelPendingWakeupsByChatParams{
+				WorkspaceID: ws, ChatID: chat.ID, UpdatedAt: now,
+			})
+			if err != nil {
+				return fmt.Errorf("cancel pending wakeups for archived chat: %w", err)
+			}
+		}
+		return nil
 	})
 	if err == nil {
 		s.publishChat(chat, userID)
+		for _, wakeupID := range cancelledWakeups {
+			s.publishScoped(ws, Actor{Type: ActorMember, ID: userID}, chatAudience(chat), EventWakeupChanged, WakeupChanged{ID: wakeupID, ChatID: &chat.ID})
+		}
 	}
 	return chat, err
 }

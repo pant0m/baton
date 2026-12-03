@@ -11,11 +11,26 @@ import (
 
 func (h *Handler) wakeupRoutes(actor chi.Router) {
 	actor.Get("/api/issues/{issue}/wakeups", h.listIssueWakeups)
-	actor.With(allowUnknownJSONFields).Post("/api/issues/{issue}/wakeups", h.createIssueWakeup)
+	actor.With(allowUnknownWakeupCLIFields).Post("/api/issues/{issue}/wakeups", h.createIssueWakeup)
 	actor.Get("/api/chats/{id}/wakeups", h.listChatWakeups)
-	actor.With(allowUnknownJSONFields).Post("/api/chats/{id}/wakeups", h.createChatWakeup)
-	actor.With(allowUnknownJSONFields).Patch("/api/wakeups/{id}", h.updateWakeup)
+	actor.With(allowUnknownWakeupCLIFields).Post("/api/chats/{id}/wakeups", h.createChatWakeup)
+	actor.With(allowUnknownWakeupCLIFields).Patch("/api/wakeups/{id}", h.updateWakeup)
 	actor.Delete("/api/wakeups/{id}", h.deleteWakeup)
+}
+
+// The CLI and server upgrade independently. Browser requests decode strictly so
+// a misspelled condition cannot silently create a time wakeup.
+func allowUnknownWakeupCLIFields(next http.Handler) http.Handler {
+	cli := allowUnknownJSONFields(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, fromPAT := middleware.AccessTokenFrom(r.Context())
+		_, fromRun := middleware.RunPrincipalFrom(r.Context())
+		if fromPAT || fromRun {
+			cli.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) writeWakeupError(w http.ResponseWriter, action string, err error) {

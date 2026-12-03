@@ -67,6 +67,18 @@ When issues must run in order, record that order as prerequisites. A description
 
 An assigned issue starts automatically once all its prerequisites are done. A cancelled prerequisite keeps it waiting.
 
+### Follow up on delegated work in the same conversation
+
+When the user wants the result of delegated work, schedule a condition wakeup before promising to report back. Choose the status keys that match the requested result or wait for all sub-issues of a parent to finish.
+
+```sh
+"$BATON_CLI" wakeup schedule --wait-for issue-status --wait-issue BAT-12 \
+  --wait-status in_review --wait-status blocked --wait-status done \
+  --prompt "Verify BAT-12 and report the result or blocker the user asked about."
+```
+
+For a parent issue, use `--wait-for children-done --wait-issue BAT-12`. With MCP, pass the same watch in the `condition` object of `baton_wakeup_schedule`. The current chat is the default destination for a chat run. Record the requested outcome in your instruction and confirm scheduling succeeded before promising a follow-up. The deadline defaults to 24 hours. If it arrives first, the wakeup still asks you to report the current state. Recheck the state yourself and open by reminding the user what they asked for.
+
 ## 5. Self-Verify with a Read-Only Smoke Issue
 Validate the newly created project and squad using a lightweight, read-only smoke issue:
 ```sh

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -11,16 +12,51 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var wakeupColumns = []string{"ID", "STATUS", "FIRE_AT", "TARGET", "AGENT_ID", "PROMPT"}
+var wakeupColumns = []string{"ID", "STATUS", "KIND", "FIRE_AT", "TARGET", "AGENT_ID", "CONDITION", "FIRED_REASON", "OBSERVED", "PROMPT"}
+
+type wakeupConditionPayload struct {
+	Type     string   `json:"type"`
+	Issue    string   `json:"issue,omitempty"`
+	Statuses []string `json:"statuses,omitempty"`
+	PRStates []string `json:"pr_states,omitempty"`
+	RunID    string   `json:"run_id,omitempty"`
+	MemberID string   `json:"member_id,omitempty"`
+}
+
+type wakeupConditionRow struct {
+	wakeupConditionPayload
+	IssueID         string `json:"issue_id"`
+	IssueIdentifier string `json:"issue_identifier"`
+}
+
+func (row *wakeupConditionRow) label() string {
+	if row == nil {
+		return "-"
+	}
+	parts := []string{row.Type}
+	if issue := cmp.Or(row.IssueIdentifier, row.IssueID); issue != "" {
+		parts = append(parts, issue)
+	}
+	for _, value := range []string{strings.Join(row.Statuses, ","), strings.Join(row.PRStates, ","), row.RunID, row.MemberID} {
+		if value != "" {
+			parts = append(parts, value)
+		}
+	}
+	return strings.Join(parts, " ")
+}
 
 type wakeupRow struct {
-	ID      string    `json:"id"`
-	Status  string    `json:"status"`
-	FireAt  time.Time `json:"fire_at"`
-	IssueID *string   `json:"issue_id"`
-	ChatID  *string   `json:"chat_id"`
-	AgentID string    `json:"agent_id"`
-	Prompt  string    `json:"prompt"`
+	ID          string              `json:"id"`
+	Status      string              `json:"status"`
+	FireAt      time.Time           `json:"fire_at"`
+	IssueID     *string             `json:"issue_id"`
+	ChatID      *string             `json:"chat_id"`
+	AgentID     string              `json:"agent_id"`
+	Prompt      string              `json:"prompt"`
+	Kind        string              `json:"kind"`
+	Condition   *wakeupConditionRow `json:"condition"`
+	FiredReason string              `json:"fired_reason"`
+	Observed    string              `json:"observed"`
 }
 
 func (row wakeupRow) cells() []string {
@@ -34,7 +70,7 @@ func (row wakeupRow) cells() []string {
 	if len([]rune(prompt)) > 60 {
 		prompt = string([]rune(prompt)[:57]) + "..."
 	}
-	return []string{row.ID, row.Status, row.FireAt.UTC().Format(time.RFC3339), target, row.AgentID, prompt}
+	return []string{row.ID, row.Status, row.Kind, row.FireAt.UTC().Format(time.RFC3339), target, row.AgentID, row.Condition.label(), row.FiredReason, row.Observed, prompt}
 }
 
 func wakeupTargetPaths(cmd *cobra.Command, issueFlag, chatFlag string) (string, error) {
@@ -92,9 +128,10 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 		issueRef     string
 		chatRef      string
 		agentIDRaw   string
+		condition    wakeupConditionPayload
 	)
 	cmd := &cobra.Command{
-		Use:   "schedule --delay-minutes <minutes> --prompt <text> [--issue <ref> | --chat <id>]",
+		Use:   "schedule --prompt <text> [--delay-minutes <n> | --fire-at <rfc3339>] [--wait-for <type>] [--issue <ref> | --chat <id>]",
 		Short: "Schedule a deferred wakeup for an issue or chat",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -107,8 +144,14 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			}
 			hasDelay := cmd.Flags().Changed("delay-minutes")
 			hasFireAt := cmd.Flags().Changed("fire-at")
-			if !hasDelay && !hasFireAt {
-				return usageError("provide --delay-minutes <n> or --fire-at <rfc3339>")
+			condition.Type = strings.ReplaceAll(strings.TrimSpace(condition.Type), "-", "_")
+			if condition.Type == "" {
+				if cmd.Flags().Changed("wait-for") || condition.Issue != "" || len(condition.Statuses)+len(condition.PRStates) > 0 || condition.RunID != "" || condition.MemberID != "" {
+					return usageError("--wait-for is required for condition wakeups")
+				}
+				if !hasDelay && !hasFireAt {
+					return usageError("provide --delay-minutes <n>, --fire-at <rfc3339>, or --wait-for <type>")
+				}
 			}
 			if hasDelay && delayMinutes <= 0 {
 				return usageError("--delay-minutes must be a positive integer")
@@ -116,6 +159,9 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 
 			payload := map[string]any{
 				"prompt": prompt,
+			}
+			if condition.Type != "" {
+				payload["condition"] = condition
 			}
 			if hasDelay {
 				payload["delay_minutes"] = delayMinutes
@@ -146,8 +192,14 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			return printResource(cmd, client, raw, tablePrinter[wakeupRow](cmd, wakeupColumns))
 		},
 	}
-	cmd.Flags().IntVar(&delayMinutes, "delay-minutes", 0, "Minutes from now to fire the wakeup")
-	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "Explicit RFC3339 timestamp to fire the wakeup")
+	cmd.Flags().IntVar(&delayMinutes, "delay-minutes", 0, "Minutes until the scheduled time or condition deadline")
+	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "RFC3339 scheduled time or condition deadline")
+	cmd.Flags().StringVar(&condition.Type, "wait-for", "", "Condition: issue-status, children-done, pull-request, run-finished, or member-comment")
+	cmd.Flags().StringVar(&condition.Issue, "wait-issue", "", "Watched issue identifier or UUID (defaults to the issue target)")
+	cmd.Flags().StringArrayVar(&condition.Statuses, "wait-status", nil, "Issue status key to wait for (repeatable)")
+	cmd.Flags().StringArrayVar(&condition.PRStates, "wait-pr-state", nil, "Pull request state to wait for: merged or closed (repeatable)")
+	cmd.Flags().StringVar(&condition.RunID, "wait-run", "", "Watched run UUID")
+	cmd.Flags().StringVar(&condition.MemberID, "wait-member", "", "Optional workspace member user UUID to watch for comments")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Wakeup prompt delivered when fired")
 	cmd.Flags().StringVar(&issueRef, "issue", "", "Target issue identifier or UUID (defaults to BATON_ISSUE_ID)")
 	cmd.Flags().StringVar(&chatRef, "chat", "", "Target chat UUID (defaults to BATON_CHAT_ID)")

@@ -249,6 +249,7 @@ type ChatMessage struct {
 	UpdatedAt        time.Time          `json:"updated_at"`
 	PublishedIssueID pgtype.UUID        `json:"published_issue_id"`
 	FollowUps        []string           `json:"-"`
+	WakeupID         pgtype.UUID        `json:"wakeup_id"`
 }
 
 type Comment struct {
@@ -1189,20 +1190,33 @@ type VisibleInboxItem struct {
 }
 
 type Wakeup struct {
-	ID            uuid.UUID   `json:"id"`
-	WorkspaceID   uuid.UUID   `json:"workspace_id"`
-	IssueID       pgtype.UUID `json:"issue_id"`
-	ChatID        pgtype.UUID `json:"chat_id"`
-	AgentID       uuid.UUID   `json:"agent_id"`
-	CreatedByType string      `json:"created_by_type"`
-	CreatedByID   uuid.UUID   `json:"created_by_id"`
-	Prompt        string      `json:"prompt"`
-	FireAt        time.Time   `json:"fire_at"`
-	Status        string      `json:"status"`
-	FiredRunID    pgtype.UUID `json:"fired_run_id"`
-	FailureReason string      `json:"failure_reason"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
+	ID                     uuid.UUID   `json:"id"`
+	WorkspaceID            uuid.UUID   `json:"workspace_id"`
+	IssueID                pgtype.UUID `json:"issue_id"`
+	ChatID                 pgtype.UUID `json:"chat_id"`
+	AgentID                uuid.UUID   `json:"agent_id"`
+	CreatedByType          string      `json:"created_by_type"`
+	CreatedByID            uuid.UUID   `json:"created_by_id"`
+	Prompt                 string      `json:"prompt"`
+	FireAt                 time.Time   `json:"fire_at"`
+	Status                 string      `json:"status"`
+	FiredRunID             pgtype.UUID `json:"fired_run_id"`
+	FailureReason          string      `json:"failure_reason"`
+	CreatedAt              time.Time   `json:"created_at"`
+	UpdatedAt              time.Time   `json:"updated_at"`
+	Kind                   string      `json:"kind"`
+	ConditionType          string      `json:"condition_type"`
+	WatchedIssueID         pgtype.UUID `json:"watched_issue_id"`
+	WatchedIssueIdentifier string      `json:"watched_issue_identifier"`
+	WatchedIssueTitle      string      `json:"watched_issue_title"`
+	WatchedStatuses        []string    `json:"watched_statuses"`
+	WatchedPrStates        []string    `json:"watched_pr_states"`
+	WatchedRunID           pgtype.UUID `json:"watched_run_id"`
+	WatchedMemberID        pgtype.UUID `json:"watched_member_id"`
+	CreatedRunID           pgtype.UUID `json:"created_run_id"`
+	CreatorUserID          pgtype.UUID `json:"creator_user_id"`
+	FiredReason            string      `json:"fired_reason"`
+	Observed               string      `json:"observed"`
 }
 
 type Workflow struct {
