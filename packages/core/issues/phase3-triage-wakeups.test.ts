@@ -296,6 +296,8 @@ test("applyRealtimeEvents invalidates caches for comment_reaction, wakeup, issue
   client.setQueryData(workKeys.comments(wsId, "issue-1"), { comments: [], truncated: false });
   client.setQueryData(workKeys.issueWakeups(wsId, "issue-1"), { wakeups: [] });
   client.setQueryData(workKeys.chatWakeups(wsId, "chat-1"), { wakeups: [] });
+  client.setQueryData(workKeys.chat(wsId, "chat-1", { limit: 1 }), {});
+  client.setQueryData(workKeys.chatsInfinite(wsId), { pages: [], pageParams: [] });
   client.setQueryData(workKeys.issues(wsId, {}), { pages: [{ issues: [parsedIssue], nextCursor: null }], pageParams: [null] });
 
   applyRealtimeEvents(client, wsId, [
@@ -308,6 +310,8 @@ test("applyRealtimeEvents invalidates caches for comment_reaction, wakeup, issue
   expect(client.getQueryState(workKeys.comments(wsId, "issue-1"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issueWakeups(wsId, "issue-1"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.chatWakeups(wsId, "chat-1"))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workKeys.chat(wsId, "chat-1", { limit: 1 }))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workKeys.chatsInfinite(wsId))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issue(wsId, "issue-1"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issues(wsId, {}))?.isInvalidated).toBe(true);
 });

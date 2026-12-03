@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  matchesSection, paths, useCreateChat, useInfiniteChats,
+  matchesSection, paths, useChat, useCreateChat, useInfiniteChats,
   type Agent, type Chat, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
 import {
@@ -19,6 +19,18 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
+
+function ChatWaitingPreview({ chatId, agentName }: { chatId: string; agentName: string }) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  // The list returns only the wakeup count. A one-turn detail page supplies the reply state.
+  const { data } = useChat(api, workspace.id, chatId, { limit: 1 });
+  return (
+    <span className="truncate">
+      {data && !data.activeRun && data.queuedRuns.length === 0 ? t("chatWakeupWaitingPreview") : agentName}
+    </span>
+  );
+}
 
 function QuickNewChatPopover({
   anchorRef,
@@ -348,7 +360,9 @@ function ChatList({ selected }: { selected: boolean }) {
                       <span className="shrink-0 text-caption text-muted"><IssueTime value={chat.updatedAt} /></span>
                     </div>
                     <div className="flex min-w-0 items-center gap-2 text-caption text-muted">
-                      <span className="truncate">{displayAgentName}</span>
+                      {chat.pendingWakeups > 0
+                        ? <ChatWaitingPreview chatId={chat.id} agentName={displayAgentName} />
+                        : <span className="truncate">{displayAgentName}</span>}
                       {chat.visibility === "workspace" && (
                         <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
                       )}

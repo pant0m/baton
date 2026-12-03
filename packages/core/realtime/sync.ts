@@ -574,10 +574,14 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           }
           if (parsed.data.chat_id) {
             include(workKeys.chatWakeups(wsId, parsed.data.chat_id));
+            include(workKeys.chat(wsId, parsed.data.chat_id), false);
+            include(workPrefixes.chats(wsId), false);
           }
         } else {
           include(workPrefixes.issueWakeups(wsId), false);
           include(workPrefixes.chatWakeups(wsId), false);
+          include(workPrefixes.chat(wsId), false);
+          include(workPrefixes.chats(wsId), false);
         }
         break;
       }

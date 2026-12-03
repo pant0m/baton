@@ -10,49 +10,16 @@ import {
   useUpdateWakeupMutation,
   type Agent,
   type IssueDetail,
-  type Wakeup,
-  type WakeupStatus,
 } from "@baton/core";
-import { Badge, Button, Callout, Field, Input, PlusIcon, Select, Textarea, type BadgeTone } from "@baton/ui";
+import { Badge, Button, Callout, Field, Input, PlusIcon, Select, Textarea } from "@baton/ui";
 import { useId, useState } from "react";
-import { t, type MessageKey } from "../i18n";
+import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { IssueHoverCard } from "../shared/issue-hover-card";
-import { IssueTime } from "./issue-display";
-
-export type WakeupPreset = "15m" | "30m" | "1h" | "4h" | "custom";
-
-export const WAKEUP_PRESETS: readonly { value: WakeupPreset; minutes?: number; label: MessageKey }[] = [
-  { value: "15m", minutes: 15, label: "wakeupDelay15m" },
-  { value: "30m", minutes: 30, label: "wakeupDelay30m" },
-  { value: "1h", minutes: 60, label: "wakeupDelay1h" },
-  { value: "4h", minutes: 240, label: "wakeupDelay4h" },
-  { value: "custom", label: "wakeupCustomTime" },
-];
-
-export const WAKEUP_STATUS_META: Record<WakeupStatus, { label: MessageKey; tone: BadgeTone }> = {
-  pending: { label: "wakeupStatusPending", tone: "info" },
-  fired: { label: "wakeupStatusFired", tone: "success" },
-  cancelled: { label: "wakeupStatusCancelled", tone: "neutral" },
-  failed: { label: "wakeupStatusFailed", tone: "danger" },
-  unknown: { label: "wakeupStatusPending", tone: "neutral" },
-};
-
-export function toDatetimeLocalValue(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
-}
-
-export function plusThirtyMinutesIso(fireAtIso: string): string {
-  const currentMs = Date.parse(fireAtIso);
-  const baseMs = Number.isFinite(currentMs) ? Math.max(Date.now(), currentMs) : Date.now();
-  return new Date(baseMs + 30 * 60 * 1000).toISOString();
-}
+import { plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset } from "../shared/wakeup-item-card";
 
 export function IssueSubscriptionSection({ issue }: { issue: IssueDetail }) {
   const api = useApi();
@@ -215,125 +182,6 @@ export function IssueDuplicateSection({ issue }: { issue: IssueDetail }) {
 
       {!editing && error && <Callout tone="warning" role="alert">{error}</Callout>}
     </section>
-  );
-}
-
-export function WakeupItemCard({
-  wakeup,
-  slug,
-  onReschedule30m,
-  onRescheduleCustom,
-  onCancel,
-  onDelete,
-  busy,
-}: {
-  wakeup: Wakeup;
-  slug: string;
-  onReschedule30m: () => void;
-  onRescheduleCustom: (fireAtIso: string) => void;
-  onCancel: () => void;
-  onDelete: () => void;
-  busy: boolean;
-}) {
-  const meta = WAKEUP_STATUS_META[wakeup.status] ?? WAKEUP_STATUS_META.unknown;
-  const [editingTime, setEditingTime] = useState(false);
-  const [customLocal, setCustomLocal] = useState(() => toDatetimeLocalValue(wakeup.fireAt));
-
-  function saveCustom(event: React.FormEvent) {
-    event.preventDefault();
-    const parsedMs = Date.parse(customLocal);
-    if (!Number.isFinite(parsedMs)) return;
-    onRescheduleCustom(new Date(parsedMs).toISOString());
-    setEditingTime(false);
-  }
-
-  return (
-    <li
-      data-wakeup-id={wakeup.id}
-      className="grid gap-1.5 rounded-control border border-divider/80 bg-surface-subtle/40 p-2.5 text-caption"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <Badge tone={meta.tone}>{t(meta.label)}</Badge>
-        <span className="text-muted">
-          <IssueTime value={wakeup.fireAt} />
-        </span>
-      </div>
-
-      <p className="text-ink line-clamp-2 wrap-anywhere">{wakeup.prompt}</p>
-
-      {wakeup.failureReason && (
-        <p className="text-danger-ink wrap-anywhere">{wakeup.failureReason}</p>
-      )}
-
-      {wakeup.firedRunId && (
-        <div>
-          <NavigationLink href={paths.run(slug, wakeup.firedRunId)}>
-            {t("wakeupOpenFiredRun")}
-          </NavigationLink>
-        </div>
-      )}
-
-      {editingTime && wakeup.status === "pending" ? (
-        <form onSubmit={saveCustom} className="grid gap-1.5 pt-1">
-          <Input
-            type="datetime-local"
-            aria-label={t("wakeupCustomTimeLabel")}
-            value={customLocal}
-            disabled={busy}
-            onChange={event => setCustomLocal(event.currentTarget.value)}
-          />
-          <div className="flex flex-wrap gap-1">
-            <Button type="submit" size="sm" loading={busy} disabled={!customLocal}>
-              {t("wakeupRescheduleSave")}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditingTime(false)}>
-              {t("cancel")}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-          {wakeup.status === "pending" ? (
-            <>
-              <Button variant="secondary" size="sm" disabled={busy} className="min-h-6 px-2 text-dense" onClick={onReschedule30m}>
-                {t("wakeupReschedule30m")}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                className="min-h-6 px-2 text-dense"
-                onClick={() => {
-                  setCustomLocal(toDatetimeLocalValue(wakeup.fireAt));
-                  setEditingTime(true);
-                }}
-              >
-                {t("wakeupRescheduleCustom")}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                className="min-h-6 px-2 text-dense text-danger-ink! hover:bg-danger-surface!"
-                onClick={onCancel}
-              >
-                {t("wakeupCancel")}
-              </Button>
-            </>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              className="min-h-6 px-2 text-dense"
-              onClick={onDelete}
-            >
-              {t("wakeupDelete")}
-            </Button>
-          )}
-        </div>
-      )}
-    </li>
   );
 }
 
@@ -546,12 +394,8 @@ export function IssueWakeupsSection({
                   input: { fireAt: plusThirtyMinutesIso(wakeup.fireAt) },
                 });
               }}
-              onRescheduleCustom={fireAt => {
-                updateWakeup.mutate({
-                  id: wakeup.id,
-                  issueId,
-                  input: { fireAt },
-                });
+              onReschedule={async input => {
+                await updateWakeup.mutateAsync({ id: wakeup.id, issueId, input });
               }}
               onCancel={() => {
                 updateWakeup.mutate({

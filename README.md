@@ -60,6 +60,8 @@ Each new workspace includes a Chief of Staff named 接力官. Tell it what you n
   - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.
+  - Scheduled and condition-based follow-ups appear below the assistant reply that created them. The waiting bar above the composer shows the next wakeup and opens the history, where you can schedule, reschedule, cancel, retry, or remove records. Manual scheduling is also available from the chat menu.
+  - Idle chats with pending wakeups show a waiting preview. When a wakeup fires, an expandable divider shows the trigger reason and the stored message text.
   - Follow-up suggestion markup stays hidden from the live reply in both the full chat and the Quick-Chat Drawer.
   - Summon the non-modal **Quick-Chat Drawer** (`⌘J` on macOS / `Ctrl+J` on Windows & Linux) from any page — sharing live streams and unsent drafts with the full chat view, and optionally attaching the current issue as context.
   - New workspaces open with an interactive **3-Step Quickstart Card** (1. Connect machine → 2. Create or 1-sentence-generate an agent → 3. Dispatch first issue) alongside a global `⌘K` / `Ctrl+K` command palette.

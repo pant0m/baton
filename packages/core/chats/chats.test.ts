@@ -85,6 +85,7 @@ const parsedChat = {
   title: "Debug build",
   visibility: "private",
   autoMode: false,
+  pendingWakeups: 0,
   nextTurnSeq: 2,
   pendingDraftRecovery: null,
   archivedAt: null,
@@ -116,6 +117,7 @@ const parsedMessage = {
   authorId: "user-1",
   body: "Hello",
   runId,
+  wakeupId: null,
   steeredRunId: null,
   status: "committed",
   createdAt: now,
@@ -189,7 +191,7 @@ test("chat schemas apply defaults and unknown enum fallbacks", () => {
     created_at: now,
     updated_at: now,
   });
-  expect(minimalChat).toMatchObject({ nextTurnSeq: 0, pendingDraftRecovery: null, archivedAt: null });
+  expect(minimalChat).toMatchObject({ nextTurnSeq: 0, pendingWakeups: 0, pendingDraftRecovery: null, archivedAt: null });
 
   const futureMessage = ChatMessageSchema.parse({
     id: "msg-future",
@@ -208,16 +210,19 @@ test("chat schemas apply defaults and unknown enum fallbacks", () => {
     status: "unknown",
     runId: null,
     steeredRunId: null,
+    wakeupId: null,
     updatedAt: now,
   });
 
   const detail = ChatDetailSchema.parse({
-    chat: wireChat,
-    messages: [wireMessage],
+    chat: { ...wireChat, pending_wakeups: 2 },
+    messages: [{ ...wireMessage, wakeup_id: "wk-1" }],
     active_run: wireRun,
     queued_runs: [],
     pending_draft_recovery: { run_id: runId, body: "Draft text" },
   });
+  expect(detail.chat.pendingWakeups).toBe(2);
+  expect(detail.messages[0]?.wakeupId).toBe("wk-1");
   expect(detail.activeRun).toMatchObject({ id: runId, scope: "chat", issueId: null, chatId, steerable: true, runMode: "rpc" });
   expect(detail.pendingDraftRecovery).toEqual({ runId, body: "Draft text" });
 

@@ -9,14 +9,11 @@ import {
   useAckChatDraftRecovery,
   useChat,
   useChatWakeups,
-  useCreateChatWakeupMutation,
-  useDeleteWakeupMutation,
   useRestoreChat,
   useSendChatMessage,
   useSquads,
   useStopChatRun,
   useUpdateChat,
-  useUpdateWakeupMutation,
   workflowsQueryOptions,
   type Agent,
   type ChatMessage,
@@ -29,13 +26,12 @@ import {
   type Squad,
   type Workflow,
 } from "@baton/core";
-import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, Field, Input, PlusIcon, StatusDot, Textarea } from "@baton/ui";
+import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
-import { plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset } from "../issues/issue-wakeups-section";
 import { Markdown } from "../shared/markdown";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -44,6 +40,8 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
+import { ChatWaitingBar } from "./chat-waiting-bar";
+import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatIssueAction, ChatIssueAttachment } from "./chat-issue-action";
@@ -507,235 +505,6 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
 export type ChatConversation = ReturnType<typeof useChatConversation>;
 
 /** Draft persistence and recovery acknowledgement problems, with a manual retry for the latter. */
-export function ChatWakeupsBanner({ chatId, archived = false, scheduling, setScheduling }: {
-  chatId: string; archived?: boolean; scheduling: boolean; setScheduling: (open: boolean) => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const wakeupsQuery = useChatWakeups(api, workspace.id, chatId);
-  const createWakeup = useCreateChatWakeupMutation(api, workspace.id);
-  const updateWakeup = useUpdateWakeupMutation(api, workspace.id);
-  const deleteWakeup = useDeleteWakeupMutation(api, workspace.id);
-
-  const [open, setOpen] = useState(false);
-  const [preset, setPreset] = useState<WakeupPreset>("30m");
-  const [customTime, setCustomTime] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [formError, setFormError] = useState<string>();
-
-  const supported = typeof (api as { createChatWakeup?: unknown }).createChatWakeup === "function";
-  const wakeups = wakeupsQuery.data?.wakeups ?? [];
-  const pendingWakeups = wakeups.filter(w => w.status === "pending");
-  const nextPending = pendingWakeups[0];
-  const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
-
-  if (!wakeups.length && !wakeupsQuery.isError && (!scheduling || archived || !supported)) return null;
-
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = prompt.trim();
-    if (!trimmed) {
-      setFormError(t("wakeupPromptRequired"));
-      return;
-    }
-    const chosen = WAKEUP_PRESETS.find(item => item.value === preset);
-    let fireAt: string | undefined;
-    let delayMinutes: number | undefined = chosen?.minutes;
-    if (preset === "custom") {
-      const parsedMs = Date.parse(customTime);
-      if (!Number.isFinite(parsedMs)) {
-        setFormError(t("wakeupTimeRequired"));
-        return;
-      }
-      fireAt = new Date(parsedMs).toISOString();
-      delayMinutes = undefined;
-    }
-    setFormError(undefined);
-    try {
-      await createWakeup.mutateAsync({
-        chatId,
-        input: {
-          prompt: trimmed,
-          ...(fireAt !== undefined ? { fireAt } : {}),
-          ...(delayMinutes !== undefined ? { delayMinutes } : {}),
-        },
-      });
-      setPrompt("");
-      setCustomTime("");
-      setScheduling(false);
-      setOpen(true);
-    } catch (cause) {
-      setFormError(chatErrorMessage(cause));
-    }
-  }
-
-  return (
-    <div
-      role="region"
-      aria-label={t("chatWakeupsBannerLabel")}
-      data-chat-wakeups={chatId}
-      className="shrink-0 border-b border-divider/80 bg-surface-subtle/40 px-4 py-1.5 text-caption"
-    >
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {pendingWakeups.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setOpen(v => !v)}
-              className="inline-flex cursor-pointer items-center gap-1.5"
-            >
-              <Badge tone="info">{t("wakeupPendingSummary", { count: pendingWakeups.length })}</Badge>
-              {nextPending && (
-                <span className="text-muted">
-                  <IssueTime value={nextPending.fireAt} />
-                </span>
-              )}
-            </button>
-          ) : (
-            <span className="text-muted">{t("chatWakeupsBannerLabel")}</span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {wakeups.length > 0 && (
-            <Button variant="ghost" size="sm" className="min-h-6 px-2 text-dense" onClick={() => setOpen(v => !v)}>
-              {open ? "▴" : "▾"}
-            </Button>
-          )}
-          {!archived && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-h-6 gap-1 px-2 text-dense"
-              onClick={() => {
-                setFormError(undefined);
-                setOpen(true);
-                setScheduling(!scheduling);
-              }}
-            >
-              <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>
-              <span>{t("wakeupScheduleButton")}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {wakeupsQuery.isError && <Callout tone="warning" role="alert">{chatErrorMessage(wakeupsQuery.error)}</Callout>}
-      {(open || scheduling) && (
-        <div className="mx-auto mt-2 grid max-w-3xl gap-2.5 pb-1.5">
-          {scheduling && !archived && (
-            <form onSubmit={event => void handleSubmit(event)} className="grid gap-2 rounded-control border border-divider bg-surface p-2.5">
-              <div className="flex flex-wrap gap-1">
-                {WAKEUP_PRESETS.map(option => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={preset === option.value}
-                    onClick={() => {
-                      setPreset(option.value);
-                      setFormError(undefined);
-                    }}
-                    className={`cursor-pointer rounded-full border px-2 py-0.5 text-dense transition-colors ${
-                      preset === option.value
-                        ? "border-action/50 bg-info-surface font-medium text-info-ink"
-                        : "border-divider bg-surface-subtle text-muted hover:text-ink"
-                    }`}
-                  >
-                    {t(option.label)}
-                  </button>
-                ))}
-              </div>
-              {preset === "custom" && (
-                <Field label={t("wakeupCustomTimeLabel")}>
-                  {props => (
-                    <Input
-                      {...props}
-                      type="datetime-local"
-                      value={customTime}
-                      disabled={createWakeup.isPending}
-                      onChange={event => {
-                        setCustomTime(event.currentTarget.value);
-                        setFormError(undefined);
-                      }}
-                    />
-                  )}
-                </Field>
-              )}
-              <Field label={t("wakeupPromptLabel")} error={formError}>
-                {props => (
-                  <Textarea
-                    {...props}
-                    rows={2}
-                    placeholder={t("wakeupPromptPlaceholder")}
-                    disabled={createWakeup.isPending}
-                    value={prompt}
-                    onChange={event => {
-                      setPrompt(event.currentTarget.value);
-                      setFormError(undefined);
-                    }}
-                  />
-                )}
-              </Field>
-              <div className="flex flex-wrap gap-1.5">
-                <Button type="submit" size="sm" loading={createWakeup.isPending}>
-                  {t("wakeupSubmit")}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={createWakeup.isPending} onClick={() => setScheduling(false)}>
-                  {t("cancel")}
-                </Button>
-              </div>
-            </form>
-          )}
-
-          {wakeups.length > 0 ? (
-            <ul className="grid gap-2">
-              {wakeups.map(wakeup => (
-                <WakeupItemCard
-                  key={wakeup.id}
-                  wakeup={wakeup}
-                  slug={workspace.slug}
-                  busy={mutationBusy}
-                  onReschedule30m={() => {
-                    updateWakeup.mutate({
-                      id: wakeup.id,
-                      chatId,
-                      input: { fireAt: plusThirtyMinutesIso(wakeup.fireAt) },
-                    });
-                  }}
-                  onRescheduleCustom={fireAt => {
-                    updateWakeup.mutate({
-                      id: wakeup.id,
-                      chatId,
-                      input: { fireAt },
-                    });
-                  }}
-                  onCancel={() => {
-                    updateWakeup.mutate({
-                      id: wakeup.id,
-                      chatId,
-                      input: { status: "cancelled" },
-                    });
-                  }}
-                  onDelete={() => {
-                    deleteWakeup.mutate({ id: wakeup.id, chatId });
-                  }}
-                />
-              ))}
-            </ul>
-          ) : (
-            !scheduling && <p className="text-caption text-muted">{t("wakeupEmpty")}</p>
-          )}
-
-          {(updateWakeup.isError || deleteWakeup.isError) && (
-            <Callout tone="warning" role="alert">
-              {chatErrorMessage(updateWakeup.error ?? deleteWakeup.error)}
-            </Callout>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function ChatConversationAlerts({ conversation }: { conversation: ChatConversation }) {
   const { persistenceError, ackError, ackRecovery, triggerAck, id } = conversation;
   return (
@@ -778,6 +547,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const [scrolledUp, setScrolledUp] = useState(false);
   const [inspectedRun, setInspectedRun] = useState<{ runId: string; runSummary?: ChatRunSummary; initialRun?: Run; agentId?: string } | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
+  const wakeupsQuery = useChatWakeups(api, workspace.id, id, { enabled: Boolean(chat && !chat.docThreadId) });
+  const wakeups = wakeupsQuery.data?.wakeups;
   const linkedRunId = compact ? null : (new URLSearchParams(navigation.search).get("run")?.trim() || null);
   const openedLinkedRunRef = useRef<string | null>(null);
 
@@ -888,8 +659,6 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
   return (
     <>
-      <ChatWakeupsBanner key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
-        scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
@@ -954,13 +723,17 @@ export function ChatConversationPane({ conversation, compact = false }: {
             )}
 
             {orderedMessages.map((message, index) => {
+              if (message.wakeupId) {
+                return <ChatWakeupDivider key={message.id} body={message.body}
+                  wakeup={wakeups?.find(wakeup => wakeup.id === message.wakeupId)} />;
+              }
               const summary = message.runId ? runSummaryById.get(message.runId) : undefined;
               const runId = message.role === "assistant" ? message.runId : null;
               return (
                 <div key={message.id} className="contents">
                   <ChatMessageCard
                     message={message}
-                    previous={orderedMessages[index - 1]}
+                    previous={orderedMessages[index - 1]?.wakeupId ? undefined : orderedMessages[index - 1]}
                     agentId={chat.agentId}
                     canManageAgent={workspace.role !== "member"}
                     slug={workspace.slug}
@@ -980,6 +753,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                       agentId: message.authorId || chat.agentId,
                     }) : undefined}
                   />
+                  {runId && wakeups?.filter(wakeup => wakeup.createdRunId === runId).map(wakeup => (
+                    <ChatWakeupPromise key={wakeup.id} wakeup={wakeup} />
+                  ))}
                 </div>
               );
             })}
@@ -1089,6 +865,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
         {!chat.docThreadId && !chat.archivedAt && <ChatIssueAttachment scope={draftScope} />}
+        <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
+          scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
+          wakeups={wakeups} queryError={wakeupsQuery.error} />
         <ChatComposer
           draftScope={draftScope}
           composerRef={composerRef}
