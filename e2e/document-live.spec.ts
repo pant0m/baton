@@ -9,9 +9,26 @@ test.afterAll(() => controlStack("disable-live"));
 
 const body = (page: Page) =>
   page.getByRole("textbox", { name: t("docContentLabel") });
+// ProseMirror reads a second mouse press on the same spot within 500 ms as a
+// double click and selects the paragraph's last word, and End does not move
+// the caret on macOS. Place the caret through the editor so that typing
+// appends to the paragraph instead of replacing that word.
 async function append(page: Page, paragraph: number, text: string) {
-  await body(page).locator(":scope > p").nth(paragraph).click();
-  await page.keyboard.press("End");
+  const target = body(page).locator(":scope > p").nth(paragraph);
+  await target.click();
+  await target.evaluate((p) => {
+    type Bound = {
+      view: { posAtDOM(node: Node, offset: number): number; focus(): void };
+      commands: { setTextSelection(position: number): boolean };
+    };
+    const { editor } = p.parentElement as HTMLElement & { editor: Bound };
+    editor.commands.setTextSelection(
+      editor.view.posAtDOM(p, p.childNodes.length),
+    );
+    // A first click leaves the browser's caret at the start of the document
+    // until the editor's focus timer runs. Write the selection out now.
+    editor.view.focus();
+  });
   await page.keyboard.insertText(text);
 }
 
