@@ -3,14 +3,19 @@
 import {
   boardColumnQueryOptions,
   buildParentSwimlanes,
+  encodeActorKey,
   paths,
   type Agent,
   type BoardColumnFilters,
+  type CardPropertyKey,
+  type CreateIssueInput,
   type Issue,
+  type IssueSwimlaneBy,
   type Member,
   type ParentSwimlaneGroup,
+  type ProjectListItem,
 } from "@baton/core";
-import { Avatar, Badge, Button, Icon } from "@baton/ui";
+import { Avatar, Badge, Button, Icon, PlusIcon, type BadgeTone } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -21,9 +26,27 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById, findMember } from "../shared/actor-directory";
 import { LoadFeedback } from "../shared/load-feedback";
-import { IssueCard, type MoveTarget } from "./issue-card";
+import { IssueCard, priorityTones, type MoveTarget } from "./issue-card";
 import { actorLabel } from "./issue-display";
 import { getFamilyTone, serializeCardSnapshot, useIssueFamilyContext } from "./issue-family-context";
+import { issuePriorityLabel, priorities } from "./issue-priority";
+
+export type MatrixQuickCreatePreset = {
+  initialStatusKey: string;
+  initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
+  initialPriority?: CreateIssueInput["priority"];
+  initialProjectId?: string;
+  initialParent?: string;
+};
+
+type MatrixLane = {
+  id: string;
+  title: string;
+  badgeTone?: BadgeTone;
+  cardsByStatus: Readonly<Record<string, readonly Issue[]>>;
+  totalCards: number;
+  quickCreatePreset: Omit<MatrixQuickCreatePreset, "initialStatusKey">;
+};
 
 type IssuePageSlice = { issues: readonly Issue[] };
 
@@ -104,9 +127,16 @@ function SwimlaneCell({
   members,
   membersTruncated,
   agents,
+  projects,
+  cardProperties,
   statusName,
   destinations,
   onMove,
+  onQuickCreate,
+  onQuickPriority,
+  onQuickUnassign,
+  onCopyLink,
+  onQuickDelete,
 }: {
   laneId: string;
   statusKey: string;
@@ -117,9 +147,16 @@ function SwimlaneCell({
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  projects?: readonly ProjectListItem[];
+  cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
+  onQuickCreate?: () => void;
+  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign?: (issue: Issue) => void;
+  onCopyLink?: (issue: Issue) => void;
+  onQuickDelete?: (issue: Issue) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `swimlane:${laneId}:status:${statusKey}`,
@@ -138,7 +175,7 @@ function SwimlaneCell({
       ref={setNodeRef}
       data-issue-column={statusKey}
       data-swimlane-cell={`${laneId}:${statusKey}`}
-      className={`min-h-28 min-w-[16rem] rounded-control border p-2 transition-colors ${
+      className={`group/cell flex min-h-28 min-w-[16rem] flex-col gap-2 rounded-control border p-2 transition-colors ${
         blocked
           ? "border-warning-ink/25 bg-warning-surface/60"
           : isOver
@@ -147,31 +184,61 @@ function SwimlaneCell({
       }`}
     >
       {cards.length === 0 ? (
-        <div className="flex h-full min-h-24 items-center justify-center rounded-control border border-dashed border-divider/60 px-2 py-4 text-center text-dense text-muted/65">
-          {blocked ? t("issueCannotDrop") : t("swimlaneCellEmpty")}
+        <div className="flex flex-1 min-h-20 flex-col items-center justify-center gap-1.5 rounded-control border border-dashed border-divider/60 px-2 py-3 text-center text-dense text-muted/65">
+          <span>{blocked ? t("issueCannotDrop") : t("swimlaneCellEmpty")}</span>
+          {onQuickCreate && !blocked && (
+            <button
+              type="button"
+              aria-label={t("issueQuickCreateInCell")}
+              title={t("issueQuickCreateInCell")}
+              onClick={onQuickCreate}
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-control border border-divider bg-surface text-muted opacity-70 transition-opacity hover:border-border-strong hover:text-ink group-hover/cell:opacity-100 focus-visible:opacity-100"
+            >
+              <PlusIcon />
+            </button>
+          )}
         </div>
       ) : (
-        <SortableContext id={`swimlane:${laneId}:${statusKey}`} items={cards.map(c => c.id)} strategy={verticalListSortingStrategy}>
-          <ul className="grid gap-2">
-            {cards.map((issue, idx) => (
-              <IssueCard
-                key={issue.id}
-                issue={issue}
-                inSwimlane
-                members={members}
-                membersTruncated={membersTruncated}
-                agents={agents}
-                statusName={statusName}
-                statuses={destinations(issue)}
-                blocked={blocked}
-                other={other}
-                previous={other ? undefined : cards[idx - 1]?.id}
-                next={other ? undefined : cards[idx + 1]?.id}
-                onMove={target => onMove(issue, target)}
-              />
-            ))}
-          </ul>
-        </SortableContext>
+        <>
+          <SortableContext id={`swimlane:${laneId}:${statusKey}`} items={cards.map(c => c.id)} strategy={verticalListSortingStrategy}>
+            <ul className="grid gap-2">
+              {cards.map((issue, idx) => (
+                <IssueCard
+                  key={issue.id}
+                  issue={issue}
+                  inSwimlane
+                  members={members}
+                  membersTruncated={membersTruncated}
+                  agents={agents}
+                  projects={projects}
+                  cardProperties={cardProperties}
+                  statusName={statusName}
+                  statuses={destinations(issue)}
+                  blocked={blocked}
+                  other={other}
+                  previous={other ? undefined : cards[idx - 1]?.id}
+                  next={other ? undefined : cards[idx + 1]?.id}
+                  onMove={target => onMove(issue, target)}
+                  onQuickPriority={onQuickPriority}
+                  onQuickUnassign={onQuickUnassign}
+                  onCopyLink={onCopyLink}
+                  onQuickDelete={onQuickDelete}
+                />
+              ))}
+            </ul>
+          </SortableContext>
+          {onQuickCreate && !blocked && (
+            <button
+              type="button"
+              aria-label={t("issueQuickCreateInCell")}
+              title={t("issueQuickCreateInCell")}
+              onClick={onQuickCreate}
+              className="mt-auto inline-flex h-6 w-full cursor-pointer items-center justify-center gap-1 rounded-control border border-dashed border-divider/80 text-dense text-muted opacity-0 transition-opacity hover:border-border-strong hover:bg-surface hover:text-ink group-hover/cell:opacity-100 focus-visible:opacity-100"
+            >
+              <PlusIcon />
+            </button>
+          )}
+        </>
       )}
     </div>
   );
@@ -188,10 +255,17 @@ function SwimlaneRowSection({
   members,
   membersTruncated,
   agents,
+  projects,
+  cardProperties,
   statusName,
   statusColor,
   destinations,
   onMove,
+  onQuickCreate,
+  onQuickPriority,
+  onQuickUnassign,
+  onCopyLink,
+  onQuickDelete,
 }: {
   lane: ParentSwimlaneGroup;
   statusKeys: readonly string[];
@@ -203,10 +277,17 @@ function SwimlaneRowSection({
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  projects?: readonly ProjectListItem[];
+  cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
+  onQuickCreate?: (preset: MatrixQuickCreatePreset) => void;
+  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign?: (issue: Issue) => void;
+  onCopyLink?: (issue: Issue) => void;
+  onQuickDelete?: (issue: Issue) => void;
 }) {
   const { slug } = useWorkspace();
   const familyCtx = useIssueFamilyContext();
@@ -340,9 +421,21 @@ function SwimlaneRowSection({
                 members={members}
                 membersTruncated={membersTruncated}
                 agents={agents}
+                projects={projects}
+                cardProperties={cardProperties}
                 statusName={statusName}
                 destinations={destinations}
                 onMove={onMove}
+                onQuickCreate={onQuickCreate
+                  ? () => onQuickCreate({
+                    initialStatusKey: statusKey,
+                    ...(parent ? { initialParent: parent.identifier } : {}),
+                  })
+                  : undefined}
+                onQuickPriority={onQuickPriority}
+                onQuickUnassign={onQuickUnassign}
+                onCopyLink={onCopyLink}
+                onQuickDelete={onQuickDelete}
               />
             );
           })}
@@ -352,31 +445,143 @@ function SwimlaneRowSection({
   );
 }
 
+function buildMatrixLanes({
+  swimlaneBy,
+  statusKeys,
+  cardsByStatus,
+  members,
+  membersTruncated,
+  agents,
+  projects,
+}: {
+  swimlaneBy: Exclude<IssueSwimlaneBy, "parent">;
+  statusKeys: readonly string[];
+  cardsByStatus: Readonly<Record<string, readonly Issue[]>>;
+  members?: readonly Member[];
+  membersTruncated?: boolean;
+  agents?: readonly Agent[];
+  projects?: readonly ProjectListItem[];
+}): MatrixLane[] {
+  const buckets = new Map<string, {
+    title: string;
+    badgeTone?: MatrixLane["badgeTone"];
+    quickCreatePreset: Omit<MatrixQuickCreatePreset, "initialStatusKey">;
+    byStatus: Record<string, Issue[]>;
+    total: number;
+  }>();
+  const projectMap = new Map((projects ?? []).map(p => [p.id, p]));
+
+  const ensureBucket = (
+    id: string,
+    title: string,
+    quickCreatePreset: Omit<MatrixQuickCreatePreset, "initialStatusKey">,
+    badgeTone?: MatrixLane["badgeTone"],
+  ) => {
+    let bucket = buckets.get(id);
+    if (!bucket) {
+      bucket = { title, badgeTone, quickCreatePreset, byStatus: {}, total: 0 };
+      buckets.set(id, bucket);
+    }
+    return bucket;
+  };
+
+  if (swimlaneBy === "priority") {
+    for (const p of priorities) {
+      ensureBucket(`priority:${p}`, issuePriorityLabel(p), { initialPriority: p }, priorityTones[p]);
+    }
+  }
+
+  for (const statusKey of statusKeys) {
+    for (const card of cardsByStatus[statusKey] ?? []) {
+      let bucket;
+      if (swimlaneBy === "priority") {
+        const key = card.priority === "unknown" ? "none" : card.priority;
+        bucket = ensureBucket(`priority:${key}`, issuePriorityLabel(key), { initialPriority: key }, priorityTones[key]);
+      } else if (swimlaneBy === "project") {
+        if (card.projectId) {
+          const proj = projectMap.get(card.projectId);
+          bucket = ensureBucket(`project:${card.projectId}`, proj?.name ?? card.projectId, { initialProjectId: card.projectId });
+        } else {
+          bucket = ensureBucket("project:none", t("swimlaneNoProjectGroup"), {});
+        }
+      } else {
+        if (card.assignee && card.assignee.type !== "unknown") {
+          const key = encodeActorKey(card.assignee.type, card.assignee.id);
+          const label = card.assignee.type === "squad"
+            ? t("issueSquadAssignee")
+            : actorLabel(card.assignee, members, membersTruncated, agents);
+          bucket = ensureBucket(`assignee:${key}`, label, {
+            initialAssignee: { type: card.assignee.type, id: card.assignee.id },
+          });
+        } else {
+          bucket = ensureBucket("assignee:none", t("swimlaneUnassignedGroup"), {});
+        }
+      }
+      const list = bucket.byStatus[statusKey] ?? [];
+      list.push(card);
+      bucket.byStatus[statusKey] = list;
+      bucket.total += 1;
+    }
+  }
+
+  const out: MatrixLane[] = [];
+  for (const [id, b] of buckets) {
+    if (swimlaneBy === "priority" && b.total === 0) continue;
+    out.push({
+      id,
+      title: b.title,
+      badgeTone: b.badgeTone,
+      cardsByStatus: b.byStatus,
+      totalCards: b.total,
+      quickCreatePreset: b.quickCreatePreset,
+    });
+  }
+  return out;
+}
+
 export function BoardSwimlanes({
   workflowKeys,
   otherKeys,
   filters,
+  swimlaneBy = "parent",
+  onSwimlaneByChange,
   blockedStatus,
   members,
   membersTruncated,
   agents,
+  projects,
+  cardProperties,
   statusName,
   statusColor,
   destinations,
   onMove,
+  onQuickCreate,
+  onQuickPriority,
+  onQuickUnassign,
+  onCopyLink,
+  onQuickDelete,
   restoreMenuFocus,
 }: {
   workflowKeys: readonly string[];
   otherKeys: readonly string[];
   filters: BoardColumnFilters;
+  swimlaneBy?: IssueSwimlaneBy;
+  onSwimlaneByChange?: (by: IssueSwimlaneBy) => void;
   blockedStatus: (statusKey: string, other: boolean) => boolean;
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  projects?: readonly ProjectListItem[];
+  cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
   destinations: (issue: Issue) => string[];
   onMove: (issue: Issue, target: MoveTarget) => void;
+  onQuickCreate?: (preset: MatrixQuickCreatePreset) => void;
+  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
+  onQuickUnassign?: (issue: Issue) => void;
+  onCopyLink?: (issue: Issue) => void;
+  onQuickDelete?: (issue: Issue) => void;
   restoreMenuFocus: () => void;
 }) {
   const api = useApi();
@@ -439,12 +644,30 @@ export function BoardSwimlanes({
 
   const lanes = useMemo(
     () =>
-      buildParentSwimlanes({
-        statusKeys: displayedKeys,
-        cardsByStatus,
-        knownById: familyCtx?.knownById ?? new Map(),
-      }),
-    [cardsByStatus, displayedKeys, familyCtx?.knownById],
+      swimlaneBy === "parent"
+        ? buildParentSwimlanes({
+          statusKeys: displayedKeys,
+          cardsByStatus,
+          knownById: familyCtx?.knownById ?? new Map(),
+        })
+        : [],
+    [cardsByStatus, displayedKeys, familyCtx?.knownById, swimlaneBy],
+  );
+
+  const matrixLanes = useMemo(
+    () =>
+      swimlaneBy === "parent"
+        ? []
+        : buildMatrixLanes({
+          swimlaneBy,
+          statusKeys: displayedKeys,
+          cardsByStatus,
+          members,
+          membersTruncated,
+          agents,
+          projects,
+        }),
+    [agents, cardsByStatus, displayedKeys, members, membersTruncated, projects, swimlaneBy],
   );
 
   const toggleLane = (laneId: string) => {
@@ -488,6 +711,33 @@ export function BoardSwimlanes({
           ? <p className="text-control text-muted">{t("issueNoColumns")}</p>
           : <p role="status" className="text-control text-muted">{t("loading")}</p>
       )}
+      {onSwimlaneByChange && (
+        <div className="flex items-center gap-2 px-1 text-caption text-muted">
+          <span>{t("issueDisplaySwimlaneBy")}:</span>
+          <div className="flex flex-wrap items-center gap-1">
+            {([
+              ["parent", "issueGroupByParent"],
+              ["assignee", "issueGroupByAssignee"],
+              ["priority", "issueGroupByPriority"],
+              ["project", "issueGroupByProject"],
+            ] as const).map(([value, labelKey]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={swimlaneBy === value}
+                onClick={() => onSwimlaneByChange(value)}
+                className={`cursor-pointer rounded-full border px-2.5 py-0.5 text-dense font-medium transition-colors ${
+                  swimlaneBy === value
+                    ? "border-action bg-info-surface text-info-ink"
+                    : "border-divider bg-surface text-muted hover:border-border-strong hover:text-ink"
+                }`}
+              >
+                {t(labelKey)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {displayedKeys.length > 0 && (
         <div className="grid items-start gap-3 px-3" style={headerGridStyle}>
           {displayedKeys.map(statusKey => (
@@ -502,7 +752,7 @@ export function BoardSwimlanes({
           ))}
         </div>
       )}
-      {displayedKeys.length > 0 && (
+      {displayedKeys.length > 0 && swimlaneBy === "parent" && (
         <div className="grid gap-3">
           {lanes.map(lane => (
             <SwimlaneRowSection
@@ -517,12 +767,89 @@ export function BoardSwimlanes({
               members={members}
               membersTruncated={membersTruncated}
               agents={agents}
+              projects={projects}
+              cardProperties={cardProperties}
               statusName={statusName}
               statusColor={statusColor}
               destinations={destinations}
               onMove={onMove}
+              onQuickCreate={onQuickCreate}
+              onQuickPriority={onQuickPriority}
+              onQuickUnassign={onQuickUnassign}
+              onCopyLink={onCopyLink}
+              onQuickDelete={onQuickDelete}
             />
           ))}
+        </div>
+      )}
+      {displayedKeys.length > 0 && swimlaneBy !== "parent" && (
+        <div className="grid gap-3">
+          {matrixLanes.map(lane => {
+            const collapsed = collapsedLanes.has(lane.id);
+            return (
+              <section
+                key={lane.id}
+                data-swimlane-id={lane.id}
+                aria-label={lane.title}
+                className="grid gap-2.5 rounded-panel border border-divider/85 bg-surface p-3 shadow-(--shadow-card)"
+              >
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-divider/70 pb-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-expanded={!collapsed}
+                      aria-label={t(collapsed ? "swimlaneExpandLane" : "swimlaneCollapseLane", { name: lane.title })}
+                      onClick={() => toggleLane(lane.id)}
+                      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
+                    >
+                      <Icon className={`size-3.5 transition-transform ${collapsed ? "-rotate-90" : ""}`}>
+                        <path d="m6 9 6 6 6-6" />
+                      </Icon>
+                    </button>
+                    {lane.badgeTone ? (
+                      <Badge tone={lane.badgeTone}>{lane.title}</Badge>
+                    ) : (
+                      <span className="text-[14px] font-semibold text-ink">{lane.title}</span>
+                    )}
+                  </div>
+                  <Badge tone="neutral">{t("swimlaneVisibleCardsCount", { count: lane.totalCards })}</Badge>
+                </header>
+                {!collapsed && (
+                  <div className="grid items-stretch gap-3" style={headerGridStyle}>
+                    {displayedKeys.map(statusKey => {
+                      const other = otherSet.has(statusKey);
+                      return (
+                        <SwimlaneCell
+                          key={statusKey}
+                          laneId={lane.id}
+                          statusKey={statusKey}
+                          cards={lane.cardsByStatus[statusKey] ?? []}
+                          columnTotalCards={columnCounts[statusKey] ?? 0}
+                          other={other}
+                          blocked={blockedStatus(statusKey, other)}
+                          members={members}
+                          membersTruncated={membersTruncated}
+                          agents={agents}
+                          projects={projects}
+                          cardProperties={cardProperties}
+                          statusName={statusName}
+                          destinations={destinations}
+                          onMove={onMove}
+                          onQuickCreate={onQuickCreate
+                            ? () => onQuickCreate({ ...lane.quickCreatePreset, initialStatusKey: statusKey })
+                            : undefined}
+                          onQuickPriority={onQuickPriority}
+                          onQuickUnassign={onQuickUnassign}
+                          onCopyLink={onCopyLink}
+                          onQuickDelete={onQuickDelete}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

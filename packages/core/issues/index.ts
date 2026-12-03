@@ -1,11 +1,21 @@
 export {
-  ISSUE_DATE_WINDOWS, IssueDateWindowSchema, IssueSchema, IssueDetailSchema, IssueListSchema, IssueChildrenSchema,
+  ISSUE_DATE_WINDOWS, IssueDateWindowSchema,
+  ISSUE_ASSIGNEE_TYPES, IssueAssigneeTypeSchema,
+  ISSUE_AGENT_STATUSES, IssueAgentStatusSchema,
+  ISSUE_READ_STATES, IssueReadStateSchema,
+  ISSUE_RELATIONS, IssueRelationSchema,
+  ISSUE_DUE_FILTERS, IssueDueFilterSchema,
+  ISSUE_PROJECT_STATUSES, IssueProjectStatusSchema,
+  ISSUE_FILTER_RULE_FIELDS, IssueFilterRuleFieldSchema, IssueFilterRuleSchema, IssueFilterRulesSchema,
+  IssueSchema, IssueDetailSchema, IssueListSchema, IssueChildrenSchema,
   MovedIssueSchema, BatchSkippedIssueSchema, BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
   batchIssuesBody, issueDateWindowMs, normalizeIssueFilters, issueListParams, issueListPath,
 } from "./schema";
 export type {
   Issue, IssueDetail, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
   ReviewDeliveryInput, IssueDateWindow, IssueListFilters, ListIssuesInput,
+  IssueAssigneeType, IssueAgentStatus, IssueReadState, IssueRelation, IssueDueFilter, IssueProjectStatus,
+  IssueFilterRuleField, IssueFilterRule, IssueFilterRules,
   BatchSkippedIssue, BatchIssuesResult, BatchIssuesInput, IssueSubscriptionResult, IssueReadResult,
 } from "./schema";
 export { cachedIssue, matchesIssue } from "./cache";

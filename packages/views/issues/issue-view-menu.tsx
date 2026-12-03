@@ -62,7 +62,18 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
 
   function apply(view: SavedIssueView) {
     prevActiveRef.current = { id: view.id, view };
-    applyView(projectId, { id: view.id, layout: view.layout, hiddenColumns: view.hiddenColumns, filters: view.filters });
+    applyView(projectId, {
+      id: view.id,
+      layout: view.layout,
+      hiddenColumns: view.hiddenColumns,
+      filters: view.filters,
+      groupBy: view.groupBy,
+      swimlaneBy: view.swimlaneBy,
+      sortBy: view.sortBy,
+      sortDir: view.sortDir,
+      includeSubtasks: view.includeSubtasks,
+      cardProperties: view.cardProperties,
+    });
   }
 
   function open(view: SavedIssueView) {
@@ -86,7 +97,18 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       const wasClean = sameIssueViewSnapshot(snapshot, prev.view);
       prevActiveRef.current = { id: active.id, view: active };
       if (wasClean) {
-        applyView(projectId, { id: active.id, layout: active.layout, hiddenColumns: active.hiddenColumns, filters: active.filters });
+        applyView(projectId, {
+          id: active.id,
+          layout: active.layout,
+          hiddenColumns: active.hiddenColumns,
+          filters: active.filters,
+          groupBy: active.groupBy,
+          swimlaneBy: active.swimlaneBy,
+          sortBy: active.sortBy,
+          sortDir: active.sortDir,
+          includeSubtasks: active.includeSubtasks,
+          cardProperties: active.cardProperties,
+        });
       }
       return;
     }

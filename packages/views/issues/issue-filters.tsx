@@ -1,13 +1,24 @@
+"use client";
+
 import {
   ISSUE_DATE_WINDOWS, decodeActorKey, encodeActorKey, isActorKeyOfKind,
   type Agent, type IssueDateWindow, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
 } from "@baton/core";
 import { Button, Field, Input, Menu, Select } from "@baton/ui";
+import { lazy, Suspense, useState } from "react";
 import { useWorkspaceSquads } from "../shared/actor-options";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
+import { actorLabel } from "./issue-display";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
+
+const IssueFilterMenu = lazy(() =>
+  import("./issue-filter-menu").then(({ IssueFilterMenu }) => ({ default: IssueFilterMenu })),
+);
+const IssueAdvancedFilter = lazy(() =>
+  import("./issue-advanced-filter").then(({ IssueAdvancedFilter }) => ({ default: IssueAdvancedFilter })),
+);
 
 const dateWindowLabels = {
   "24h": "dateWindow24h",
@@ -36,6 +47,8 @@ export function IssueFilters({
   statusName: (key: string) => string;
   onChange: (filters: IssueViewFilters) => void;
 }) {
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
   const squads = squadsProp ?? squadQuery.data?.squads;
   const labelQuery = useWorkspaceLabels(labelsProp === undefined);
@@ -47,13 +60,145 @@ export function IssueFilters({
   const selected = filters.statusKey ?? [];
   const hasFilters = Boolean(
     selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || filters.typeKey ||
-    filters.createdWindow || filters.updatedWindow || (!projectId && filters.projectId),
+    filters.createdWindow || filters.updatedWindow || (!projectId && filters.projectId) ||
+    filters.assigneeType || filters.agentStatus || filters.readState || filters.subscribed !== undefined ||
+    filters.relation || filters.projectStatus || filters.due || filters.creator ||
+    (filters.filterRules && filters.filterRules.conditions.length > 0),
   );
   const missingSquadFilter = isActorKeyOfKind(filters.assignee, "squad") &&
     !squads?.some(squad => encodeActorKey("squad", squad.id) === filters.assignee);
-  // Items join the surrounding filter strip so it wraps as one line on narrow screens.
+
+  const extraPills: { key: string; label: string; onRemove: () => void }[] = [];
+  if (filters.assigneeType) {
+    const map = {
+      member: t("issueAssigneeTypeMember"),
+      agent: t("issueAssigneeTypeAgent"),
+      squad: t("issueAssigneeTypeSquad"),
+      unassigned: t("issueAssigneeTypeUnassigned"),
+    };
+    extraPills.push({
+      key: "assigneeType",
+      label: `${t("issueFilterFacetAssigneeType")}: ${map[filters.assigneeType]}`,
+      onRemove: () => onChange({ ...filters, assigneeType: undefined }),
+    });
+  }
+  if (filters.agentStatus) {
+    const map = {
+      running: t("issueAgentStatusRunning"),
+      waiting: t("issueAgentStatusWaiting"),
+      failed: t("issueAgentStatusFailed"),
+      idle: t("issueAgentStatusIdle"),
+    };
+    extraPills.push({
+      key: "agentStatus",
+      label: `${t("issueFilterFacetAgentStatus")}: ${map[filters.agentStatus]}`,
+      onRemove: () => onChange({ ...filters, agentStatus: undefined }),
+    });
+  }
+  if (filters.readState) {
+    extraPills.push({
+      key: "readState",
+      label: `${t("issueFilterFacetReadState")}: ${t(filters.readState === "unread" ? "issueReadStateUnread" : "issueReadStateRead")}`,
+      onRemove: () => onChange({ ...filters, readState: undefined }),
+    });
+  }
+  if (filters.subscribed) {
+    extraPills.push({
+      key: "subscribed",
+      label: t("issueSubscribedOnly"),
+      onRemove: () => onChange({ ...filters, subscribed: undefined }),
+    });
+  }
+  if (filters.relation) {
+    const map = {
+      blocking: t("issueRelationBlocking"),
+      blocked: t("issueRelationBlocked"),
+      has_subtasks: t("issueRelationHasSubtasks"),
+      duplicate: t("issueFilterRelationDuplicate"),
+    };
+    extraPills.push({
+      key: "relation",
+      label: `${t("issueFilterFacetRelation")}: ${map[filters.relation]}`,
+      onRemove: () => onChange({ ...filters, relation: undefined }),
+    });
+  }
+  if (filters.projectStatus) {
+    const map = {
+      planned: t("projectPlanned"),
+      in_progress: t("projectInProgress"),
+      paused: t("projectPaused"),
+      completed: t("projectCompleted"),
+      cancelled: t("projectCancelled"),
+    };
+    extraPills.push({
+      key: "projectStatus",
+      label: `${t("issueFilterFacetProjectStatus")}: ${map[filters.projectStatus]}`,
+      onRemove: () => onChange({ ...filters, projectStatus: undefined }),
+    });
+  }
+  if (filters.due) {
+    const map = {
+      overdue: t("issueDueOverdue"),
+      today: t("issueDueToday"),
+      week: t("issueDueWeek"),
+      none: t("issueDueNone"),
+    };
+    extraPills.push({
+      key: "due",
+      label: `${t("issueFilterFacetDue")}: ${map[filters.due]}`,
+      onRemove: () => onChange({ ...filters, due: undefined }),
+    });
+  }
+  if (filters.creator) {
+    const actor = decodeActorKey(filters.creator);
+    const label = actor ? actorLabel(actor, members, false, agents) : filters.creator;
+    extraPills.push({
+      key: "creator",
+      label: `${t("issueFilterFacetCreator")}: ${label}`,
+      onRemove: () => onChange({ ...filters, creator: undefined }),
+    });
+  }
+  if (filters.filterRules && filters.filterRules.conditions.length > 0) {
+    extraPills.push({
+      key: "filterRules",
+      label: t("issueAdvancedFilterPill", { count: filters.filterRules.conditions.length }),
+      onRemove: () => onChange({ ...filters, filterRules: undefined }),
+    });
+  }
+
   return (
     <>
+      <div className="relative shrink-0">
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-expanded={filterMenuOpen}
+          aria-haspopup="dialog"
+          className={`h-7! min-h-7! px-2.5! ${extraPills.length > 0 ? "border-action bg-info-surface/60 text-info-ink" : ""}`}
+          onClick={() => setFilterMenuOpen(open => !open)}
+        >
+          {t("issueFilterButton")}
+          {extraPills.length > 0 ? ` (${extraPills.length})` : ""}
+        </Button>
+        {filterMenuOpen && (
+          <Suspense fallback={null}>
+            <IssueFilterMenu
+              filters={filters}
+              projectId={projectId}
+              projects={projects}
+              members={members}
+              agents={agents}
+              squads={squads}
+              labels={labels}
+              statusKeys={statusKeys}
+              statusName={statusName}
+              onChange={onChange}
+              onOpenAdvanced={() => setAdvancedOpen(true)}
+              onClose={() => setFilterMenuOpen(false)}
+            />
+          </Suspense>
+        )}
+      </div>
       <div className="min-w-40 flex-1 sm:w-52 sm:flex-none"><Field label={t("issueSearch")} hideLabel>{props => <Input {...props} type="search"
         className="h-7!" placeholder={t("issueSearch")} value={filters.q ?? ""}
         onChange={event => onChange({ ...filters, q: event.currentTarget.value })} />}</Field></div>
@@ -126,6 +271,46 @@ export function IssueFilters({
       <Button variant="ghost" size="sm" className="sm:ms-auto" disabled={!hasFilters} onClick={() => onChange({})}>
         {t("issueClearFilters")}
       </Button>
+
+      {extraPills.length > 0 && (
+        <div data-active-filter-pills="" className="flex w-full flex-wrap items-center gap-1.5 border-t border-divider/60 pt-2">
+          {extraPills.map(pill => (
+            <span
+              key={pill.key}
+              className="inline-flex items-center gap-1 rounded-full border border-action/30 bg-info-surface/70 px-2.5 py-0.5 text-dense font-medium text-info-ink"
+            >
+              <span>{pill.label}</span>
+              <button
+                type="button"
+                aria-label={t("issueFilterPillRemove", { label: pill.label })}
+                onClick={pill.onRemove}
+                className="ml-0.5 cursor-pointer rounded-full px-1 text-info-ink/80 hover:bg-info-surface hover:text-info-ink"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {advancedOpen && (
+        <div className="w-full pt-1">
+          <Suspense fallback={null}>
+            <IssueAdvancedFilter
+              rules={filters.filterRules}
+              projects={projects}
+              members={members}
+              agents={agents}
+              squads={squads}
+              labels={labels}
+              statusKeys={statusKeys}
+              statusName={statusName}
+              onApply={nextRules => onChange({ ...filters, filterRules: nextRules })}
+              onClose={() => setAdvancedOpen(false)}
+            />
+          </Suspense>
+        </div>
+      )}
     </>
   );
 }
