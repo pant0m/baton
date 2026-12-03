@@ -71,6 +71,9 @@ func TestChatAutoModePrompts(t *testing.T) {
 						if strings.Count(prompt, "Execution mode: "+tc.wantMode) != 1 {
 							t.Fatal("execution mode is missing or duplicated")
 						}
+						if !strings.Contains(prompt, "Wait for explicit confirmation of the preview before creating or substantially changing an agent or squad.") {
+							t.Fatal("chief prompt lost the agent and squad preview confirmation")
+						}
 						if tc.auto {
 							for _, want := range []string{"Act directly via $BATON_CLI", "without pausing for an extra confirmation round", "never git push or open external PRs without explicit user approval"} {
 								if !strings.Contains(prompt, want) {

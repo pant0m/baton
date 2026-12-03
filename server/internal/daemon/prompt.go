@@ -445,10 +445,11 @@ func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {
 	var instructions string
 	if bundle.Agent.IsChiefOfStaff {
 		if chat.AutoMode {
-			instructions += "\nExecution mode: AUTOPILOT (AUTO). Act directly via $BATON_CLI (create/configure projects, agents, squads, or issues and dispatch work) without pausing for an extra confirmation round, while still honoring safety guardrails (never git push or open external PRs without explicit user approval)."
+			instructions = "\nExecution mode: AUTOPILOT (AUTO). Act directly via $BATON_CLI to create or update projects and issues and dispatch work without pausing for an extra confirmation round, while still honoring safety guardrails (never git push or open external PRs without explicit user approval)."
 		} else {
-			instructions += "\nExecution mode: CONFIRM FIRST. Before creating or mutating workspace resources (projects, agents, squads, issues) or dispatching work, present a concise plan and wait for the user's confirmation unless the user explicitly instructed you to execute immediately."
+			instructions = "\nExecution mode: CONFIRM FIRST. Before creating or mutating workspace resources or dispatching work, present a concise plan and wait for the user's confirmation unless the user explicitly instructed you to execute immediately. Carry out the approved steps, including scheduled follow-ups, and apply explicit late requirements to work already underway."
 		}
+		instructions += "\nWait for explicit confirmation of the preview before creating or substantially changing an agent or squad."
 	}
 	if chat.Visibility == "workspace" {
 		instructions += "\nThis is a shared workspace topic visible to all team members; address speakers clearly and avoid echoing private secrets."

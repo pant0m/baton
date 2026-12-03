@@ -13,7 +13,7 @@ func TestChiefBuiltinInstructionsUseCurrentName(t *testing.T) {
 	if !strings.HasPrefix(ChiefBuiltinInstructions(""), "你是「"+ChiefOfStaffDefaultName+"」") {
 		t.Fatal("empty name must fall back to the default name")
 	}
-	for _, heading := range []string{"## 怎么接活", "## 交给谁", "## 派出去之后", "## 什么要先确认"} {
+	for _, heading := range []string{"## 怎么接活", "## 交给谁", "## 派出去之后", "## 验收与补充需求", "## 什么要先确认"} {
 		if strings.Count(got, heading) != 1 {
 			t.Fatalf("missing section %s", heading)
 		}
