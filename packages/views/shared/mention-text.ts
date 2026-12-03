@@ -90,8 +90,8 @@ export function mentionInsertion(
   return `@${label} `;
 }
 
-interface TrackedMention { start: number; end: number; link: string }
-interface EditingText { text: string; ranges: TrackedMention[] }
+export interface TrackedMention { start: number; end: number; link: string }
+export interface EditingText { text: string; ranges: TrackedMention[] }
 
 export function parseMentionText(markdown: string, docTitles?: DocTitles): EditingText {
   const ranges: TrackedMention[] = [];
@@ -159,6 +159,35 @@ export function serializeMentionText({ text, ranges }: EditingText): string {
     from = range.end;
   }
   return markdown + text.slice(from);
+}
+
+/** Maps a text offset between two parses of the same markdown (e.g. after document titles load). */
+export function remapMentionOffset(from: EditingText, to: EditingText, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, from.text.length));
+  let markdownOffset = clamped;
+  let added = 0;
+  for (const range of from.ranges) {
+    if (clamped <= range.start) {
+      markdownOffset = clamped + added;
+      break;
+    }
+    if (clamped < range.end) {
+      markdownOffset = range.start + added + range.link.length;
+      break;
+    }
+    added += range.link.length - (range.end - range.start);
+    markdownOffset = clamped + added;
+  }
+
+  let removed = 0;
+  for (const range of to.ranges) {
+    const mdStart = range.start + removed;
+    const mdEnd = mdStart + range.link.length;
+    if (markdownOffset <= mdStart) return markdownOffset - removed;
+    if (markdownOffset < mdEnd) return range.end;
+    removed += range.link.length - (range.end - range.start);
+  }
+  return markdownOffset - removed;
 }
 
 export function useMentionText(markdown: string, setMarkdown: (next: string) => void, docTitles?: DocTitles) {

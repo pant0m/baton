@@ -6,6 +6,7 @@ import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
+import { CommentEditor } from "./comment-editor";
 import { NewComment } from "./comment-thread";
 
 const member = { userId: "12345678-aaaa-4aaa-aaaa-123456789abc", name: "Alice [QA]", email: "a@example.test", avatar: "", role: "owner" } as const;
@@ -277,4 +278,96 @@ test("Cmd+Enter and Ctrl+Enter submit comments directly from the editor", async 
   fireEvent.keyDown(nextTextarea, { key: "Enter", ctrlKey: true });
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]?.body).toMatchObject({ body: "Sent via Ctrl+Enter" });
+});
+
+test("editing a saved comment resolves document mention titles without losing edits or shifting the caret when titles arrive late", async () => {
+  const docId = "12345678-6666-4666-8666-123456789006";
+  const docTitle = "Release Architecture";
+  const docRecord = {
+    id: docId,
+    workspace_id: workspace.id,
+    project_id: null,
+    parent_id: null,
+    title: docTitle,
+    icon: "",
+    position: 0,
+    revision: 1,
+    created_by_type: "member",
+    created_by_id: member.userId,
+    updated_by_type: "member",
+    updated_by_id: member.userId,
+    archived_at: null,
+    created_at: agent.created_at,
+    updated_at: agent.updated_at,
+  };
+  const savedMarkdown = `Check [doc](mention://doc/${docId}) please`;
+
+  // 1. Unchanged edit saves byte-for-byte identical markdown while displaying @<title>.
+  const submittedUnchanged = vi.fn(async () => {});
+  const firstMount = mountSettings(
+    <CommentEditor
+      initial={savedMarkdown}
+      autoFocus
+      issueId="issue"
+      members={[member]}
+      membersReady
+      allowUploads={false}
+      label={t("issueEditCommentBody")}
+      comment="edit"
+      submitLabel={t("save")}
+      pending={false}
+      onSubmit={submittedUnchanged}
+    />,
+    path => (path === "/api/docs" ? Response.json({ docs: [docRecord] }) : failure("unexpected", 500)),
+  );
+  const firstBox = await screen.findByRole("textbox", { name: t("issueEditCommentBody") }) as HTMLTextAreaElement;
+  await waitFor(() => expect(firstBox.value).toBe(`Check @${docTitle} please`));
+  expect(firstBox.parentElement?.querySelector("mark")?.textContent).toBe(`@${docTitle}`);
+  click(t("save"));
+  await waitFor(() => expect(submittedUnchanged).toHaveBeenCalledWith(savedMarkdown, []));
+  firstMount.unmount();
+
+  // 2. Titles arrive after the user has already started typing: keep text and shift the caret accurately.
+  let resolveDocs!: (response: Response) => void;
+  const pendingDocs = new Promise<Response>(resolve => {
+    resolveDocs = resolve;
+  });
+  const submittedEdited = vi.fn(async () => {});
+  mountSettings(
+    <CommentEditor
+      initial={savedMarkdown}
+      autoFocus
+      issueId="issue"
+      members={[member]}
+      membersReady
+      allowUploads={false}
+      label={t("issueEditCommentBody")}
+      comment="edit"
+      submitLabel={t("save")}
+      pending={false}
+      onSubmit={submittedEdited}
+    />,
+    path => (path === "/api/docs" ? pendingDocs : failure("unexpected", 500)),
+  );
+  const box = await screen.findByRole("textbox", { name: t("issueEditCommentBody") }) as HTMLTextAreaElement;
+  expect(box.value).toBe("Check @doc please");
+
+  // User types "! " at the front and places caret inside "ple|ase" (after @doc) before titles load.
+  const typedBeforeLoad = "! Check @doc please";
+  const caretBeforeLoad = "! Check @doc ple".length;
+  fireEvent.change(box, {
+    target: { value: typedBeforeLoad, selectionStart: caretBeforeLoad, selectionEnd: caretBeforeLoad },
+  });
+  expect(box.value).toBe(typedBeforeLoad);
+
+  resolveDocs(Response.json({ docs: [docRecord] }));
+  const expectedAfterLoad = `! Check @${docTitle} please`;
+  const expectedCaretAfterLoad = `! Check @${docTitle} ple`.length;
+  await waitFor(() => expect(box.value).toBe(expectedAfterLoad));
+  expect(box.parentElement?.querySelector("mark")?.textContent).toBe(`@${docTitle}`);
+  expect(box.selectionStart).toBe(expectedCaretAfterLoad);
+  expect(box.selectionEnd).toBe(expectedCaretAfterLoad);
+
+  click(t("save"));
+  await waitFor(() => expect(submittedEdited).toHaveBeenCalledWith(`! ${savedMarkdown}`, []));
 });

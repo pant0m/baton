@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { collapseMentions, expandMentions, mentionRanges, parseMentionText, editMentionText, serializeMentionText, mentionInsertion, type MentionRef } from "./mention-text";
+import { collapseMentions, expandMentions, mentionRanges, parseMentionText, editMentionText, remapMentionOffset, serializeMentionText, mentionInsertion, type MentionRef } from "./mention-text";
 
 const agent = "55660960-12af-4646-b124-f6cc0ec45ec4";
 const member = "11111111-2222-4333-8444-555555555555";
@@ -106,4 +106,21 @@ test("a document link is shown by the title it is given and is written back unch
   // A title that cannot stand for a link in the input is not used.
   expect(parseMentionText(markdown, new Map([[project, "Launch plan"], [member, " padded"]])).text)
     .toBe("see @Launch plan and @doc now");
+});
+
+test("remapMentionOffset keeps offsets before, between and after resolved document titles aligned", () => {
+  const first = `[doc](mention://doc/${project})`;
+  const second = `[doc](mention://doc/${member})`;
+  const markdown = `prefix ${first} mid ${second} tail`;
+  const before = parseMentionText(markdown);
+  const after = parseMentionText(markdown, new Map([[project, "Architecture Spec"], [member, "Runbook"]]));
+
+  expect(before.text).toBe(`prefix @doc mid ${second} tail`);
+  expect(after.text).toBe("prefix @Architecture Spec mid @Runbook tail");
+
+  expect(remapMentionOffset(before, after, "pref".length)).toBe("pref".length);
+  expect(remapMentionOffset(before, after, "prefix ".length)).toBe("prefix ".length);
+  expect(remapMentionOffset(before, after, "prefix @doc mi".length)).toBe("prefix @Architecture Spec mi".length);
+  expect(remapMentionOffset(before, after, before.text.length - "ail".length)).toBe(after.text.length - "ail".length);
+  expect(remapMentionOffset(before, after, before.text.length)).toBe(after.text.length);
 });
