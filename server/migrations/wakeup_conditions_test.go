@@ -10,11 +10,11 @@ import (
 	"baton/server/internal/testutil"
 )
 
-func TestMigration066WakeupConditionsRoundTrip(t *testing.T) {
+func TestMigration067WakeupConditionsRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
-	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 65)); err != nil {
-		t.Fatalf("migrate through 065: %v", err)
+	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 66)); err != nil {
+		t.Fatalf("migrate through 066: %v", err)
 	}
 
 	workspace, chat, agent, actor := uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -37,10 +37,10 @@ func TestMigration066WakeupConditionsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	through := migrationsThrough(t, 66)
+	through := migrationsThrough(t, 67)
 	checkUpgrade := func() {
 		t.Helper()
-		want := []string{"066_wakeup_conditions"}
+		want := []string{"067_wakeup_conditions"}
 		if applied, err := migrations.Up(ctx, pool, through); err != nil || !slices.Equal(applied, want) {
 			t.Fatalf("upgrade = %v, %v, want %v", applied, err, want)
 		}
@@ -65,7 +65,7 @@ func TestMigration066WakeupConditionsRoundTrip(t *testing.T) {
 		}
 	}
 	checkUpgrade()
-	if reverted, err := migrations.Down(ctx, pool, through, 1); err != nil || !slices.Equal(reverted, []string{"066_wakeup_conditions"}) {
+	if reverted, err := migrations.Down(ctx, pool, through, 1); err != nil || !slices.Equal(reverted, []string{"067_wakeup_conditions"}) {
 		t.Fatalf("downgrade = %v, %v", reverted, err)
 	}
 	checkUpgrade()
