@@ -33,7 +33,7 @@ export function IssueDuplicateRelation({ issue, editing, onEdit, onClose }: {
       <h4 id={heading} className="font-medium">{t("issueDuplicateHeading")}</h4>
       {!canonical && !editing && <Button variant="ghost" size="sm" onClick={onEdit}>{t("issueMarkDuplicateButton")}</Button>}
     </div>
-    {canonical && <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-warning-surface p-2 text-caption">
+    {canonical && <div data-duplicate-banner={canonical} className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-warning-surface p-2 text-caption">
       <IssueHoverCard identifier={canonical} slug={slug}>
         <NavigationLink variant="title" href={paths.issue(slug, canonical)} className="font-medium text-warning-ink!">
           {t("issueDuplicateBanner", { identifier: canonical })}

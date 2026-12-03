@@ -123,11 +123,14 @@ export function ChatFollowUpChips({
 
   return (
     <div
-      role="group"
-      aria-label={t("chatFollowUpGroupLabel")}
       aria-busy={suggestionsQuery.isFetching || undefined}
       className="flex flex-wrap items-center gap-2 pt-0.5"
     >
+      <div
+        role="group"
+        aria-label={t("chatFollowUpGroupLabel")}
+        className="flex flex-wrap items-center gap-2"
+      >
       {visibleSuggestions.map(item => {
         const tooltipId = `${basePreviewId}-${item.id}`;
         const showPreview = previewId === item.id;
@@ -195,6 +198,7 @@ export function ChatFollowUpChips({
           </div>
         );
       })}
+      </div>
       <Button type="button" size="sm" variant="ghost" loading={suggestionsQuery.isFetching}
         disabled={isSending || localSending} className="min-h-7! text-caption"
         onClick={() => {
