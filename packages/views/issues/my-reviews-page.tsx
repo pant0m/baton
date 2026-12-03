@@ -31,13 +31,6 @@ import { actorLabel, IssueTime, memberName } from "./issue-display";
 type PendingReview = PendingReviews["reviews"][number];
 type ReviewRound = IssueReviews["reviews"][number];
 
-export function useMyReviews() {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const { me } = useAuth();
-  return useQuery(myReviewsQuery(api, workspace.id, me.user.id));
-}
-
 function resolveStatusName(statuses: readonly Status[], key: string): string {
   const found = statuses.find((status) => status.key === key);
   return found ? statusLabel(found) : statusKeyLabel(key);
@@ -57,8 +50,9 @@ function submitterLabel(
 
 export function MyReviewsPage() {
   const api = useApi();
-  const query = useMyReviews();
   const workspace = useWorkspace();
+  const { me } = useAuth();
+  const query = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
   const reviews = query.data?.reviews ?? [];
   const hasReviews = reviews.length > 0;
 

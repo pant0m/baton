@@ -1,43 +1,17 @@
 "use client";
 
-import { membersQueryOptions, paths, useCreateChat, type ChatVisibility } from "@baton/core";
+import { paths, useCreateChat, type ChatVisibility } from "@baton/core";
 import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { AgentWorkloadBadges, useAgentWorkload } from "../shared/agent-workload";
-import { useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
-import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
-import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../shared/runtime-display";
-import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
+import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
+import { chatErrorMessage, describeChatExecutor } from "./chat-composer";
+import { useChatExecutorData } from "./chat-executor-data";
 import { findById } from "../shared/actor-directory";
-
-/** Loads what the executor disclosure needs: agents, runtimes and members, plus their loading state. */
-export function useChatExecutorData() {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const { me } = useAuth();
-  const agentsQuery = useWorkspaceAgents();
-  const runtimesQuery = useRuntimes();
-  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
-  const executorContext: ChatExecutorContext = {
-    agentsPending: agentsQuery.isPending,
-    agentsError: agentsQuery.isError,
-    runtimesPending: runtimesQuery.isPending,
-    runtimesError: runtimesQuery.isError,
-    membersPending: membersQuery.isPending,
-    membersError: membersQuery.isError,
-    membersTruncated: membersQuery.data?.truncated ?? false,
-    currentUser: me.user,
-  };
-  return {
-    agentsQuery, runtimesQuery, membersQuery, executorContext,
-    agents: agentsQuery.data?.agents, runtimes: runtimesQuery.data?.runtimes, members: membersQuery.data?.members,
-  };
-}
 
 /** Starts a private chat; `initialAgentId` preselects an agent (e.g. from its detail page). */
 export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: string; onClose: () => void }) {

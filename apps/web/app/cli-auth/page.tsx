@@ -1,4 +1,5 @@
-import { AuthGuard, CliAuthPage } from "@baton/views";
+import { AuthGuard } from "@baton/views/shared/auth-guard";
+import { CliAuthPage } from "@baton/views/auth/cli-auth-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

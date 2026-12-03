@@ -37,3 +37,11 @@ export function LoadFeedback({ queries, pending = false }: { queries: readonly L
   if (pending || queries.some(query => query.isPending)) return <p role="status" className="text-muted">{t("loading")}</p>;
   return null;
 }
+
+export function OverlayLoading() {
+  return (
+    <p role="status" className="pointer-events-none fixed right-5 bottom-5 z-40 rounded-control border border-divider bg-surface px-3 py-2 text-control text-muted shadow-(--shadow-popover)">
+      {t("loading")}
+    </p>
+  );
+}

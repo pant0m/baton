@@ -4,15 +4,22 @@ import {
   createApiClient, createLastWorkspaceStore, createOnboardingGuideStore, createSidebarStore, createThemeStore,
   getCurrentWorkspaceId, shouldRetryRequest,
 } from "@baton/core";
-import {
-  ApiProvider, ChatDraftProvider, IssueViewProvider, LastWorkspaceProvider, OnboardingGuideProvider, SidebarProvider,
-  ThemeProvider, WorkspaceSetupGuide,
-} from "@baton/views";
+import { ApiProvider } from "@baton/views/platform/api-context";
+import { ChatDraftProvider } from "@baton/views/chats/chat-draft-store";
+import { IssueViewProvider } from "@baton/views/issues/issue-view-provider";
+import { LastWorkspaceProvider } from "@baton/views/platform/last-workspace";
+import { OnboardingGuideProvider } from "@baton/views/platform/onboarding-guide";
+import { SidebarProvider } from "@baton/views/layout/sidebar-provider";
+import { ThemeProvider } from "@baton/views/platform/theme-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { lazy, useState, type ReactNode } from "react";
 import { getCsrfToken } from "../platform/cookies";
 import { WebNavigation } from "../platform/navigation";
 import { createBrowserStorage, createDurableBrowserStorage } from "../platform/storage";
+
+const WorkspaceSetupGuide = lazy(() =>
+  import("@baton/views/onboarding/workspace-setup-guide").then(({ WorkspaceSetupGuide }) => ({ default: WorkspaceSetupGuide })),
+);
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient({

@@ -1,4 +1,4 @@
-import { DashboardPage } from "@baton/views";
+import { DashboardPage } from "@baton/views/dashboard/dashboard-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

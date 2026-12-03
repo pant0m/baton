@@ -1,4 +1,5 @@
-import { IssueBoard, ProjectPage } from "@baton/views";
+import { IssueBoard } from "@baton/views/issues/issues-page";
+import { ProjectPage } from "@baton/views/projects/project-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

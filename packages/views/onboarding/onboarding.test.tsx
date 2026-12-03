@@ -376,7 +376,7 @@ test("workspace switcher menu and command palette actions navigate to workspaces
 
   // Command palette action reopens the dismissed setup guide.
   fireEvent.keyDown(window, { key: "k", metaKey: true });
-  const palette = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  const palette = await screen.findByRole("dialog", { name: t("commandPaletteLabel") });
   fireEvent.change(within(palette).getByRole("combobox", { name: t("quickSearch") }), { target: { value: "快速上手" } });
   fireEvent.click(within(palette).getByRole("option", { name: t("commandOpenGuide") }));
   expect(await screen.findByRole("group", { name: t("guideTitle") })).toBeTruthy();

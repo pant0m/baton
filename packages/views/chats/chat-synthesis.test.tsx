@@ -307,7 +307,7 @@ test("QuickChatDrawer exposes synthesis action when active chat has messages and
 
   await screen.findByText("content");
   fireEvent.click(screen.getByRole("button", { name: t("quickChatLauncher") }));
-  const drawer = within(screen.getByRole("region", { name: t("quickChatTitle") }));
+  const drawer = within(await screen.findByRole("region", { name: t("quickChatTitle") }));
 
   const switchSelect = await drawer.findByLabelText(t("quickChatSwitchLabel"));
   fireEvent.change(switchSelect, { target: { value: "chat-qc" } });

@@ -1,6 +1,6 @@
 "use client";
 
-import { inboxQueryOptions, matchesSection, paths } from "@baton/core";
+import { inboxQueryOptions, matchesSection, myReviewsQuery, paths } from "@baton/core";
 import {
   Avatar, BadgeRibbonIcon, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
@@ -8,11 +8,11 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
-  useEffect, useId, useLayoutEffect, useRef, useState,
+  lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
 } from "react";
-import { QuickChatDrawer } from "../chats/quick-chat-drawer";
 import { errorMessage } from "../shared/error-message";
+import { OverlayLoading } from "../shared/load-feedback";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
@@ -23,10 +23,6 @@ import { useRecordWorkPageVisit } from "../platform/current-work-page";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
-import { useMyReviews } from "../issues/my-reviews-page";
-import { CommandPalette } from "./command-palette";
-import { KeyboardShortcutsDialog } from "./keyboard-shortcuts-dialog";
-import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { monogramOf } from "../shared/monogram";
 import {
   GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, shouldIgnorePageShortcut,
@@ -34,6 +30,19 @@ import {
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
 import { useWorkspace } from "../platform/workspace-guard";
+
+const QuickChatDrawer = lazy(() =>
+  import("../chats/quick-chat-drawer").then(({ QuickChatDrawer }) => ({ default: QuickChatDrawer })),
+);
+const CommandPalette = lazy(() =>
+  import("./command-palette").then(({ CommandPalette }) => ({ default: CommandPalette })),
+);
+const GlobalCreateIssue = lazy(() =>
+  import("../issues/global-create-issue").then(({ GlobalCreateIssue }) => ({ default: GlobalCreateIssue })),
+);
+const KeyboardShortcutsDialog = lazy(() =>
+  import("./keyboard-shortcuts-dialog").then(({ KeyboardShortcutsDialog }) => ({ default: KeyboardShortcutsDialog })),
+);
 
 type NavItem = {
   key: string;
@@ -130,7 +139,7 @@ function ShellNav({ id, collapsed, onClick, onCloseDrawer, onOpenSearch, onOpenC
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
   const settingsLink = useRef<HTMLAnchorElement>(null);
-  const reviews = useMyReviews();
+  const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
   const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
@@ -702,14 +711,20 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         />
       )}
       {quickChat && !onChatsRoute && (quickChat.open
-        ? <QuickChatDrawer quickChat={quickChat} />
+        ? <Suspense fallback={<OverlayLoading />}><QuickChatDrawer quickChat={quickChat} /></Suspense>
         : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} />)}
       {paletteOpen && (
-        <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}
-          onOpenQuickChat={quickChat ? openQuickChat : undefined} />
+        <Suspense fallback={<OverlayLoading />}>
+          <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}
+            onOpenQuickChat={quickChat ? openQuickChat : undefined} />
+        </Suspense>
       )}
-      {createOpen && <GlobalCreateIssue onClose={() => setCreateOpen(false)} />}
-      {shortcutsOpen && <KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {createOpen && (
+        <Suspense fallback={<OverlayLoading />}><GlobalCreateIssue onClose={() => setCreateOpen(false)} /></Suspense>
+      )}
+      {shortcutsOpen && (
+        <Suspense fallback={<OverlayLoading />}><KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} /></Suspense>
+      )}
     </div>
   );
 }

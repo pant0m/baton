@@ -1,4 +1,4 @@
-import { TeamMembersPage } from "@baton/views";
+import { TeamMembersPage } from "@baton/views/team/team-members-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

@@ -13,7 +13,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
 import { ChatSynthesisDialog } from "./chat-synthesis-dialog";
-import { useChatExecutorData } from "./new-chat-dialog";
+import { useChatExecutorData } from "./chat-executor-data";
 import type { QuickChatPrefill, QuickChatValue } from "../platform/quick-chat";
 
 /**

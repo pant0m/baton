@@ -12,7 +12,7 @@ import { actorLabel } from "./issue-display";
 import { getFamilyTone, useIssueFamilyContext } from "./issue-family-context";
 import { findById, findMember } from "../shared/actor-directory";
 import { useIssueBatchSelection } from "./issue-list";
-import { useOptionalIssuePeek } from "./issue-peek-drawer";
+import { useOptionalIssuePeek } from "./issue-peek-context";
 import { issuePriorityLabel } from "./issue-priority";
 import { IssueTypeBadge, useWorkspaceIssueTypes } from "./use-issue-types";
 import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";

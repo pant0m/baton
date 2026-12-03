@@ -1,4 +1,4 @@
-import { RunComparePage } from "@baton/views";
+import { RunComparePage } from "@baton/views/runs/run-compare-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

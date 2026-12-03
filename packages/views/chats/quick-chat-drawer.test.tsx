@@ -92,6 +92,7 @@ function mountShell(pathname: string, options: {
 
 const launcher = () => screen.queryByRole("button", { name: t("quickChatLauncher") });
 const drawer = () => screen.queryByRole("region", { name: t("quickChatTitle") });
+const findDrawer = () => screen.findByRole("region", { name: t("quickChatTitle") });
 
 test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it, and /chats keeps them out of the way", async () => {
   const { fetch, unmount } = mountShell(paths.issues(workspace.slug));
@@ -102,7 +103,7 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   expect(fetch.mock.calls.some(([url]) => String(url).includes("/api/chats"))).toBe(false);
 
   fireEvent.click(button);
-  const panel = drawer()!;
+  const panel = await findDrawer();
   expect(document.activeElement).toBe(panel);
   expect(launcher()).toBeNull();
   expect(await within(panel).findByText(t("quickChatPickerHeading"))).toBeTruthy();
@@ -114,11 +115,11 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   fireEvent.keyDown(window, { key: "j" });
   expect(drawer()).toBeNull();
   fireEvent.keyDown(window, { key: "j", metaKey: true });
-  expect(drawer()).toBeTruthy();
+  expect(await findDrawer()).toBeTruthy();
   fireEvent.keyDown(window, { key: "J", ctrlKey: true });
   expect(drawer()).toBeNull();
   fireEvent.keyDown(window, { key: "j", ctrlKey: true });
-  fireEvent.click(within(drawer()!).getByRole("button", { name: t("quickChatClose") }));
+  fireEvent.click(within(await findDrawer()).getByRole("button", { name: t("quickChatClose") }));
   expect(drawer()).toBeNull();
   unmount();
 
@@ -154,7 +155,7 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   });
   await screen.findByText("content");
   fireEvent.keyDown(window, { key: "j", metaKey: true });
-  const panel = drawer()!;
+  const panel = await findDrawer();
   const start = await within(panel).findByRole("button", { name: t("chatLaunchpadStartWith", { name: "Coder Bot" }) });
   const card = start.closest("li")!;
   expect(within(card).getByText("claude")).toBeTruthy();
@@ -199,7 +200,7 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   });
   await screen.findByText("content");
   fireEvent.click(launcher()!);
-  const panel = drawer()!;
+  const panel = await findDrawer();
   const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
   await within(switcher).findByRole("option", { name: "Weekly sync" });
   fireEvent.change(switcher, { target: { value: "chat-1" } });
@@ -228,11 +229,11 @@ test("the command palette opens the quick-chat drawer", async () => {
   });
   await screen.findByText("content");
   fireEvent.keyDown(window, { key: "k", metaKey: true });
-  const palette = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  const palette = await screen.findByRole("dialog", { name: t("commandPaletteLabel") });
   fireEvent.change(within(palette).getByRole("combobox", { name: t("quickSearch") }), { target: { value: "快捷" } });
   fireEvent.click(within(palette).getByRole("option", { name: t("commandOpenQuickChat") }));
   expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
-  expect(drawer()).toBeTruthy();
+  expect(await findDrawer()).toBeTruthy();
 });
 
 test("QuickChatDrawer omits redundant agent subline when chat title is empty", async () => {
@@ -245,7 +246,7 @@ test("QuickChatDrawer omits redundant agent subline when chat title is empty", a
   });
   await screen.findByText("content");
   fireEvent.click(launcher()!);
-  const panel = drawer()!;
+  const panel = await findDrawer();
   const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
   fireEvent.change(switcher, { target: { value: "chat-untitled" } });
   const heading = await within(panel).findByRole("heading", { name: coder.name });
@@ -261,7 +262,7 @@ test("QuickChatDrawer shows a direct /agents CTA when no active agents exist", a
   });
   await screen.findByText("content");
   fireEvent.click(launcher()!);
-  const panel = drawer()!;
+  const panel = await findDrawer();
   const cta = await within(panel).findByRole("link", { name: t("quickChatEmptyGoAgents") });
   expect(cta.getAttribute("href")).toBe(paths.agents(workspace.slug));
   fireEvent.click(cta);
@@ -282,7 +283,7 @@ test("QuickChatDrawer highlights the Chief of Staff quick-start card at the top"
   });
   await screen.findByText("content");
   fireEvent.click(launcher()!);
-  const panel = drawer()!;
+  const panel = await findDrawer();
   expect(await within(panel).findByText("与总管快速对话")).toBeTruthy();
   expect(within(panel).getByText("总控")).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button", { name: t("quickChatChiefStart") }));

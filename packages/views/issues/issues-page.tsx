@@ -8,7 +8,7 @@ import {
 } from "@baton/core";
 import { Button, Callout, Icon, IconButton, Menu, SegmentedControl } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -16,13 +16,12 @@ import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/
 import { useWorkspace } from "../platform/workspace-guard";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { useApi } from "../platform/api-context";
-import { LoadFeedback } from "../shared/load-feedback";
+import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
 import { BoardSwimlanes } from "./board-swimlanes";
-import { CreateIssueDialog } from "./create-issue-dialog";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
 import { GanttView } from "./gantt-view";
 import { HandoffConfirm } from "./handoff-confirm";
@@ -30,13 +29,22 @@ import type { MoveTarget } from "./issue-card";
 import { memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
 import { IssueFilters } from "./issue-filters";
-import { IssuePeekContext, IssuePeekDrawer } from "./issue-peek-drawer";
-import { IssueQuickTriageDialog } from "./issue-quick-triage-dialog";
+import { IssuePeekContext } from "./issue-peek-context";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView } from "./issue-view-provider";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
+
+const CreateIssueDialog = lazy(() =>
+  import("./create-issue-dialog").then(({ CreateIssueDialog }) => ({ default: CreateIssueDialog })),
+);
+const IssuePeekDrawer = lazy(() =>
+  import("./issue-peek-drawer").then(({ IssuePeekDrawer }) => ({ default: IssuePeekDrawer })),
+);
+const IssueQuickTriageDialog = lazy(() =>
+  import("./issue-quick-triage-dialog").then(({ IssueQuickTriageDialog }) => ({ default: IssueQuickTriageDialog })),
+);
 
 type MenuFocus = {
   issueId: string;
@@ -568,19 +576,21 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   return <section ref={root} className="grid min-w-0 gap-4">
     {reviewMove.dialog}
     {showSetupGuide && SetupGuide && (
-      <SetupGuide
-        hasAgentTask={hasAgentTask}
-        autoCollapsed={true}
-        starterTodoIssue={starterTodoIssue}
-        assigningIssue={updateIssue.isPending}
-        assignError={assignError}
-        onAssignIssue={assignStarterIssue}
-        onOpenSampleTask={(agentId) => setCreating({
-          initialAssignee: { type: "agent", id: agentId },
-          initialTitle: t("guideSampleTaskTitle"),
-          initialDescription: t("guideSampleTaskBody"),
-        })}
-      />
+      <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+        <SetupGuide
+          hasAgentTask={hasAgentTask}
+          autoCollapsed={true}
+          starterTodoIssue={starterTodoIssue}
+          assigningIssue={updateIssue.isPending}
+          assignError={assignError}
+          onAssignIssue={assignStarterIssue}
+          onOpenSampleTask={(agentId) => setCreating({
+            initialAssignee: { type: "agent", id: agentId },
+            initialTitle: t("guideSampleTaskTitle"),
+            initialDescription: t("guideSampleTaskBody"),
+          })}
+        />
+      </Suspense>
     )}
     <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -682,44 +692,52 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </IssuePeekContext.Provider>
     )}
     {peekIssueId && (
-      <IssuePeekDrawer
-        issueRef={peekIssueId}
-        statuses={statuses}
-        statusName={statusName}
-        workflows={workflows}
-        issueTypes={issueTypes}
-        projects={projects}
-        members={members}
-        membersTruncated={membersTruncated}
-        agents={agents}
-        onClose={() => setPeekIssueId(null)}
-      />
+      <Suspense fallback={<OverlayLoading />}>
+        <IssuePeekDrawer
+          issueRef={peekIssueId}
+          statuses={statuses}
+          statusName={statusName}
+          workflows={workflows}
+          issueTypes={issueTypes}
+          projects={projects}
+          members={members}
+          membersTruncated={membersTruncated}
+          agents={agents}
+          onClose={() => setPeekIssueId(null)}
+        />
+      </Suspense>
     )}
     {issueStart.dialog}
     {triageMode && focusedIssue && (
-      <IssueQuickTriageDialog
-        key={`${triageMode}:${focusedIssue.id}`}
-        mode={triageMode}
-        issue={focusedIssue}
-        destinations={destinations(focusedIssue)}
-        statuses={statuses}
-        statusName={statusName}
-        statusColor={statusColor}
-        members={members}
-        membersTruncated={membersTruncated}
-        agents={agents}
-        onMove={onMove}
-        onClose={closeTriage}
-      />
+      <Suspense fallback={<OverlayLoading />}>
+        <IssueQuickTriageDialog
+          key={`${triageMode}:${focusedIssue.id}`}
+          mode={triageMode}
+          issue={focusedIssue}
+          destinations={destinations(focusedIssue)}
+          statuses={statuses}
+          statusName={statusName}
+          statusColor={statusColor}
+          members={members}
+          membersTruncated={membersTruncated}
+          agents={agents}
+          onMove={onMove}
+          onClose={closeTriage}
+        />
+      </Suspense>
     )}
-    {creating && <CreateIssueDialog
-      initialProjectId={projectId}
-      fixedProject={projectId ? getProject(projectId) : undefined}
-      initialAssignee={creating.initialAssignee}
-      initialTitle={creating.initialTitle}
-      initialDescription={creating.initialDescription}
-      workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated}
-      statusName={statusName} onClose={() => setCreating(null)} />}
+    {creating && (
+      <Suspense fallback={<OverlayLoading />}>
+        <CreateIssueDialog
+          initialProjectId={projectId}
+          fixedProject={projectId ? getProject(projectId) : undefined}
+          initialAssignee={creating.initialAssignee}
+          initialTitle={creating.initialTitle}
+          initialDescription={creating.initialDescription}
+          workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated}
+          statusName={statusName} onClose={() => setCreating(null)} />
+      </Suspense>
+    )}
     {pendingMove && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
       reviewIssueId={pendingMove.requiresReview ? pendingMove.issue.id : undefined}

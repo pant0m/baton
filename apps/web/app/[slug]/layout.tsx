@@ -1,4 +1,6 @@
-import { AppShell, AuthGuard, WorkspaceGuard } from "@baton/views";
+import { AppShell } from "@baton/views/layout/app-shell";
+import { AuthGuard } from "@baton/views/shared/auth-guard";
+import { WorkspaceGuard } from "@baton/views/platform/workspace-guard";
 import type { ReactNode } from "react";
 import { WebRealtime } from "../../platform/realtime";
 

@@ -19,7 +19,7 @@ import {
 } from "@baton/core";
 import { Badge, Callout, CloseIcon, Field, IconButton, Input, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useApi } from "../platform/api-context";
@@ -35,18 +35,6 @@ import { HandoffConfirm } from "./handoff-confirm";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
-
-export interface IssuePeekContextValue {
-  peekIssueId: string | null;
-  openPeek: (issueId: string) => void;
-  closePeek: () => void;
-}
-
-export const IssuePeekContext = createContext<IssuePeekContextValue | null>(null);
-
-export function useOptionalIssuePeek() {
-  return useContext(IssuePeekContext);
-}
 
 export function IssuePeekDrawer({
   issueRef,

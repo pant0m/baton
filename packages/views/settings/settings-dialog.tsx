@@ -2,12 +2,13 @@
 
 import { matchesSection, paths } from "@baton/core";
 import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useQuickChat } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
+import { LoadFeedback } from "../shared/load-feedback";
 import {
   getSettingsSections, settingsSection, type SettingsGroup, type SettingsSection, type SettingsSectionKey, type SettingsView,
 } from "./settings-sections";
@@ -116,7 +117,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             key, label: t(labelKey), href: href(slug), active: key === current.key, icon: <Glyph />,
           }))} />
         <div ref={body} role="region" aria-label={t(current.labelKey)} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-5 outline-none md:px-7 md:py-6">
-          {current.render(view)}
+          <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+            {current.render(view)}
+          </Suspense>
         </div>
       </div>
     </PanelDialog>

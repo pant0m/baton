@@ -1,4 +1,4 @@
-import { ChatDetailPage } from "@baton/views";
+import { ChatDetailPage } from "@baton/views/chats/chat-detail-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

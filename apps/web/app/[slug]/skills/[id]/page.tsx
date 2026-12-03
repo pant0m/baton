@@ -1,4 +1,4 @@
-import { SkillDetailPage } from "@baton/views";
+import { SkillDetailPage } from "@baton/views/skills/skill-detail-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

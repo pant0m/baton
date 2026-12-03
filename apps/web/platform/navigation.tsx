@@ -1,6 +1,6 @@
 "use client";
 
-import { NavigationProvider, type NavigationAdapter } from "@baton/views";
+import { NavigationProvider, type NavigationAdapter } from "@baton/views/platform/navigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
 

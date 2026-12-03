@@ -73,11 +73,11 @@ test("the navigation groups sections by what they configure, with headings only 
 test("sections switch inside the dialog, and the close button and Escape dismiss it", async () => {
   const { navigation } = mount(board);
   fireEvent.click(await screen.findByRole("button", { name: "open tokens" }));
-  expect(within(dialog()).getByRole("heading", { level: 1, name: t("tokens") })).toBeTruthy();
+  expect(await within(dialog()).findByRole("heading", { level: 1, name: t("tokens") })).toBeTruthy();
   expect(document.activeElement).toBe(sectionLink(t("tokens")));
 
   fireEvent.click(sectionLink(t("appearance")));
-  expect(within(dialog()).getByRole("heading", { level: 1, name: t("appearance") })).toBeTruthy();
+  expect(await within(dialog()).findByRole("heading", { level: 1, name: t("appearance") })).toBeTruthy();
   expect(sectionLink(t("appearance")).getAttribute("aria-current")).toBe("page");
   expect(sectionLink(t("tokens")).hasAttribute("aria-current")).toBe(false);
   expect(navigation.push).not.toHaveBeenCalled();

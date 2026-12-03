@@ -395,7 +395,7 @@ test("roster agents open the quick-chat drawer with that agent suggested, while 
   expect(screen.queryByRole("button", { name: t("quickChatWithNamedAgent", { name: "Bob" }) })).toBeNull();
 
   fireEvent.click(chat);
-  const drawer = screen.getByRole("region", { name: t("quickChatTitle") });
+  const drawer = await screen.findByRole("region", { name: t("quickChatTitle") });
   const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
   expect(starts[0]?.getAttribute("aria-label")).toBe(t("chatLaunchpadStartWith", { name: secondActiveAgent.name }));
   expect(within(starts[0]!.closest("li")!).getByText(t("quickChatSuggested"))).toBeTruthy();

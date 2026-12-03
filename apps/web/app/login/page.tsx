@@ -1,4 +1,4 @@
-import { LoginPage } from "@baton/views";
+import { LoginPage } from "@baton/views/auth/login-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

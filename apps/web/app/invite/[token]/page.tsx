@@ -1,4 +1,4 @@
-import { InviteAcceptPage } from "@baton/views";
+import { InviteAcceptPage } from "@baton/views/auth/invite-accept-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 

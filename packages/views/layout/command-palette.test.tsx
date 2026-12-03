@@ -31,7 +31,7 @@ function mountShell(options: Parameters<typeof mountIssues>[1] = {}) {
 async function openWithShortcut(init: KeyboardEventInit = { metaKey: true }) {
   await screen.findByText("content");
   fireEvent.keyDown(window, { key: "k", ...init });
-  return screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  return screen.findByRole("dialog", { name: t("commandPaletteLabel") });
 }
 
 function search(value: string) {
@@ -70,7 +70,7 @@ test("⌘K and Ctrl+K toggle the palette, Escape closes it, and lookups wait unt
   expect(screen.queryByRole("dialog")).toBeNull();
 
   click(t("quickSearch"));
-  const reopened = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  const reopened = await screen.findByRole("dialog", { name: t("commandPaletteLabel") });
   fireEvent.click(reopened);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -199,14 +199,14 @@ test("the palette action and the sidebar quick-create button both open the creat
   expect(optionNames(palette)).toEqual([t("issueNew"), t("commandCreateWorkspace")]);
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
-  const create = screen.getByRole("dialog", { name: t("issueNew") });
+  const create = await screen.findByRole("dialog", { name: t("issueNew") });
   fill(t("issueTitle"), "From palette");
   fireEvent.click(within(create).getByRole("button", { name: t("issueCreate") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: { title: "From palette" } }]);
 
   click(t("quickNewIssue"));
-  const quickDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  const quickDialog = await screen.findByRole("dialog", { name: t("issueNew") });
   expect((within(quickDialog).getByLabelText(t("projects")) as HTMLSelectElement).value).toBe("");
   expect(screen.queryByRole("button", { name: t("issueNew") })).toBeNull();
   click(t("cancel"));
@@ -225,7 +225,7 @@ test("opening the create issue dialog on a project page preselects that project 
   await screen.findByText("content");
 
   click(t("quickNewIssue"));
-  const quickDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  const quickDialog = await screen.findByRole("dialog", { name: t("issueNew") });
   const quickSelect = within(quickDialog).getByLabelText(t("projects")) as HTMLSelectElement;
   expect(quickSelect.disabled).toBe(false);
   expect(quickSelect.value).toBe(project.id);
@@ -235,7 +235,7 @@ test("opening the create issue dialog on a project page preselects that project 
   await openWithShortcut();
   const input = search(t("issueNew"));
   fireEvent.keyDown(input, { key: "Enter" });
-  const paletteDialog = screen.getByRole("dialog", { name: t("issueNew") });
+  const paletteDialog = await screen.findByRole("dialog", { name: t("issueNew") });
   const paletteSelect = within(paletteDialog).getByLabelText(t("projects")) as HTMLSelectElement;
   expect(paletteSelect.value).toBe(project.id);
   fill(t("issueTitle"), "In Atlas");
@@ -251,5 +251,5 @@ test("the quick-chat action only appears inside the app shell and matches chat k
   expect(optionNames(dialog)).toEqual([t("commandOpenQuickChat")]);
   fireEvent.click(within(dialog).getByRole("option", { name: t("commandOpenQuickChat") }));
   expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
-  expect(screen.getByRole("region", { name: t("quickChatTitle") })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: t("quickChatTitle") })).toBeTruthy();
 });

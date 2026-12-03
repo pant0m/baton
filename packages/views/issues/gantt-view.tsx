@@ -20,7 +20,7 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById, findMember } from "../shared/actor-directory";
 import { actorLabel } from "./issue-display";
-import { useOptionalIssuePeek } from "./issue-peek-drawer";
+import { useOptionalIssuePeek } from "./issue-peek-context";
 import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";
 
 export type GanttScale = "day" | "week";

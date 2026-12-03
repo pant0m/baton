@@ -7,7 +7,7 @@ import {
 import {
   Avatar, Badge, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
 } from "@baton/ui";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -15,10 +15,14 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
-import { LoadFeedback } from "../shared/load-feedback";
+import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
 import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
-import { NewChatDialog, useChatExecutorData } from "./new-chat-dialog";
+import { useChatExecutorData } from "./chat-executor-data";
+
+const NewChatDialog = lazy(() =>
+  import("./new-chat-dialog").then(({ NewChatDialog }) => ({ default: NewChatDialog })),
+);
 
 function ChatWaitingPreview({ chatId, agentName }: { chatId: string; agentName: string }) {
   const api = useApi();
@@ -389,7 +393,9 @@ function ChatList({ selected }: { selected: boolean }) {
         )}
       </div>
 
-      {advancedOpen && <NewChatDialog onClose={() => setAdvancedOpen(false)} />}
+      {advancedOpen && (
+        <Suspense fallback={<OverlayLoading />}><NewChatDialog onClose={() => setAdvancedOpen(false)} /></Suspense>
+      )}
     </section>
   );
 }

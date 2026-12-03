@@ -428,7 +428,7 @@ test("the quick-chat menu action opens the drawer with the detail agent suggeste
   await screen.findByRole("heading", { name: agent.name });
   expect(screen.getByRole("button", { name: t("agentStartChat") })).toBeTruthy();
   selectAgentAction(t("quickChatWithAgent"));
-  const drawer = screen.getByRole("region", { name: t("quickChatTitle") });
+  const drawer = await screen.findByRole("region", { name: t("quickChatTitle") });
   const starts = await within(drawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
   expect(starts.map(button => button.getAttribute("aria-label"))).toEqual([
     t("chatLaunchpadStartWith", { name: agent.name }),

@@ -1,6 +1,6 @@
 "use client";
 
-import { RealtimeProvider } from "@baton/views";
+import { RealtimeProvider } from "@baton/views/platform/realtime";
 import type { ReactNode } from "react";
 import { realtimeUrl } from "./realtime-url";
 

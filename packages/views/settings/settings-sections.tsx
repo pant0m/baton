@@ -5,28 +5,69 @@ import {
   BarChartIcon, ConnectorIcon, FlowchartIcon, Icon, KeyIcon, PaletteIcon, SlidersIcon, SpeechIcon,
   StatusListIcon, TagIcon, TeamIcon, TerminalIcon, UserIcon,
 } from "@baton/ui";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
-import { LabelsSettingsPage } from "../labels/labels-settings-page";
-import { MCPSettingsPage } from "../mcp/mcp-settings-page";
-import { AppearancePage } from "./appearance-page";
-import { AutopilotsPage } from "./autopilots-page";
-import { CodeSettingsPage } from "./code-settings-page";
-import { DesktopSettingsPage } from "./desktop-settings-page";
-import { GeneralSettingsPage } from "./general-settings-page";
-import { IssueTypesPage } from "./issue-types-page";
-import { MembersSettingsPage } from "./members-settings-page";
-import { NotificationsSettingsPage } from "./notifications-settings-page";
-import { PluginsSettingsPage } from "./plugins-settings-page";
-import { ProfileSettingsPage } from "./profile-settings-page";
-import { QuickActionsSettingsPage } from "./quick-actions-settings-page";
-import { SecuritySettingsPage } from "./security-settings-page";
-import { StatusesPage } from "./statuses-page";
-import { TokensPage } from "./tokens-page";
-import { UsagePage } from "./usage-page";
-import { WebhooksPage } from "./webhooks-page";
-import { WorkflowEditor } from "./workflow-editor";
-import { WorkflowsPage } from "./workflows-page";
+
+const LabelsSettingsPage = lazy(() =>
+  import("../labels/labels-settings-page").then(({ LabelsSettingsPage }) => ({ default: LabelsSettingsPage })),
+);
+const MCPSettingsPage = lazy(() =>
+  import("../mcp/mcp-settings-page").then(({ MCPSettingsPage }) => ({ default: MCPSettingsPage })),
+);
+const AppearancePage = lazy(() =>
+  import("./appearance-page").then(({ AppearancePage }) => ({ default: AppearancePage })),
+);
+const AutopilotsPage = lazy(() =>
+  import("./autopilots-page").then(({ AutopilotsPage }) => ({ default: AutopilotsPage })),
+);
+const CodeSettingsPage = lazy(() =>
+  import("./code-settings-page").then(({ CodeSettingsPage }) => ({ default: CodeSettingsPage })),
+);
+const DesktopSettingsPage = lazy(() =>
+  import("./desktop-settings-page").then(({ DesktopSettingsPage }) => ({ default: DesktopSettingsPage })),
+);
+const GeneralSettingsPage = lazy(() =>
+  import("./general-settings-page").then(({ GeneralSettingsPage }) => ({ default: GeneralSettingsPage })),
+);
+const IssueTypesPage = lazy(() =>
+  import("./issue-types-page").then(({ IssueTypesPage }) => ({ default: IssueTypesPage })),
+);
+const MembersSettingsPage = lazy(() =>
+  import("./members-settings-page").then(({ MembersSettingsPage }) => ({ default: MembersSettingsPage })),
+);
+const NotificationsSettingsPage = lazy(() =>
+  import("./notifications-settings-page").then(({ NotificationsSettingsPage }) => ({ default: NotificationsSettingsPage })),
+);
+const PluginsSettingsPage = lazy(() =>
+  import("./plugins-settings-page").then(({ PluginsSettingsPage }) => ({ default: PluginsSettingsPage })),
+);
+const ProfileSettingsPage = lazy(() =>
+  import("./profile-settings-page").then(({ ProfileSettingsPage }) => ({ default: ProfileSettingsPage })),
+);
+const QuickActionsSettingsPage = lazy(() =>
+  import("./quick-actions-settings-page").then(({ QuickActionsSettingsPage }) => ({ default: QuickActionsSettingsPage })),
+);
+const SecuritySettingsPage = lazy(() =>
+  import("./security-settings-page").then(({ SecuritySettingsPage }) => ({ default: SecuritySettingsPage })),
+);
+const StatusesPage = lazy(() =>
+  import("./statuses-page").then(({ StatusesPage }) => ({ default: StatusesPage })),
+);
+const TokensPage = lazy(() =>
+  import("./tokens-page").then(({ TokensPage }) => ({ default: TokensPage })),
+);
+const UsagePage = lazy(() =>
+  import("./usage-page").then(({ UsagePage }) => ({ default: UsagePage })),
+);
+const WebhooksPage = lazy(() =>
+  import("./webhooks-page").then(({ WebhooksPage }) => ({ default: WebhooksPage })),
+);
+const WorkflowEditor = lazy(() =>
+  import("./workflow-editor").then(({ WorkflowEditor }) => ({ default: WorkflowEditor })),
+);
+const WorkflowsPage = lazy(() =>
+  import("./workflows-page").then(({ WorkflowsPage }) => ({ default: WorkflowsPage })),
+);
 
 function CodeBranchIcon() {
   return (

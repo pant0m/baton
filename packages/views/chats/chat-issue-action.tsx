@@ -3,14 +3,18 @@ import {
 } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { t } from "../i18n";
-import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { OverlayLoading } from "../shared/load-feedback";
 import { useChatDraftScopeStore } from "./chat-draft-store";
+
+const GlobalCreateIssue = lazy(() =>
+  import("../issues/global-create-issue").then(({ GlobalCreateIssue }) => ({ default: GlobalCreateIssue })),
+);
 
 export function ChatIssueAction({ message, previous }: { message: ChatMessage; previous?: ChatMessage }) {
   const workspace = useWorkspace();
@@ -59,24 +63,26 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
         {t(deleted ? "chatIssueRecreate" : requested ? "chatIssueSuggested" : "chatIssueCreate")}
       </Button>
       {open && (
-        <GlobalCreateIssue
-          onClose={() => setOpen(false)}
-          chatDraft={{
-            chatId: message.chatId,
-            messageId: message.id,
-            replaceDeletedIssueId: deleted ? id ?? undefined : undefined,
-            title,
-            description: content,
-            attachmentNames: message.attachments.map(file => file.filename),
-            fields: store.getState().getIssueDraft(message.id),
-            onEdit: (patch) => store.getState().setIssueDraft(message.id, patch),
-            onDeleted: (id) => setUpdatedReceipt({ id, previous: published ?? undefined }),
-            onReceipt: (id) => {
-              store.getState().setIssueDraft(message.id, null);
-              setUpdatedReceipt({ id, previous: published ?? undefined });
-            },
-          }}
-        />
+        <Suspense fallback={<OverlayLoading />}>
+          <GlobalCreateIssue
+            onClose={() => setOpen(false)}
+            chatDraft={{
+              chatId: message.chatId,
+              messageId: message.id,
+              replaceDeletedIssueId: deleted ? id ?? undefined : undefined,
+              title,
+              description: content,
+              attachmentNames: message.attachments.map(file => file.filename),
+              fields: store.getState().getIssueDraft(message.id),
+              onEdit: (patch) => store.getState().setIssueDraft(message.id, patch),
+              onDeleted: (id) => setUpdatedReceipt({ id, previous: published ?? undefined }),
+              onReceipt: (id) => {
+                store.getState().setIssueDraft(message.id, null);
+                setUpdatedReceipt({ id, previous: published ?? undefined });
+              },
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

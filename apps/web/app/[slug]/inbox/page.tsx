@@ -1,4 +1,4 @@
-import { InboxPage } from "@baton/views";
+import { InboxPage } from "@baton/views/inbox/inbox-page";
 import { t } from "@baton/views/i18n";
 import type { Metadata } from "next";
 
