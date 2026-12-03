@@ -199,11 +199,6 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		principal, fromRun := RunPrincipalFrom(ctx)
-		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
-			(!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID && !runManagesChild(principal, issue))) {
-			return ErrRunForbidden
-		}
 		// Entering a squad assignment acquires the workspace lock first to serialize with Squad.Archive.
 		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
 			lockWorkspace = true
@@ -225,6 +220,11 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
 		if err != nil {
 			return issueLookupError("lock issue to add comment", err)
+		}
+		principal, fromRun := RunPrincipalFrom(ctx)
+		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
+			(!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID && !runManagesChild(principal, issue))) {
+			return ErrRunForbidden
 		}
 		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
 			return errIssuePlacementChanged
