@@ -207,7 +207,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return issueLookupError("read locked issue for move", err)
 		}
-		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey {
+		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
 			return ErrWorkflowStepMoved
 		}
 		if current != slot || target != row.StatusKey {

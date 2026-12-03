@@ -693,7 +693,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return update(tx, in.ParentID != nil)
+		return update(tx, in.ParentID != nil || runWrite && principal.WorkflowStep != "")
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

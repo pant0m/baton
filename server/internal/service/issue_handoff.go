@@ -201,6 +201,16 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		// The run of the parent issue may cancel or reassign a sub-issue; Move and Update limit it to that.
 		managesChild := runManagesChild(principal, *before) && before.ParentID == source.IssueID && !source.IsGuest
+		if managesChild && source.WorkflowStep != "" {
+			// The workspace lock keeps the parent at the step checked here.
+			parent, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: ws, ID: source.IssueID.Bytes})
+			if err != nil {
+				return out, issueLookupError("read parent for workflow step", err)
+			}
+			if parent.StatusKey != source.WorkflowStep {
+				return out, ErrWorkflowStepMoved
+			}
+		}
 		if !(principal.IsChiefOfStaff && principal.Scope == "chat") && !managesChild {
 			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
 				return out, ErrRunForbidden
