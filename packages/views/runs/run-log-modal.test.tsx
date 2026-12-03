@@ -402,10 +402,7 @@ test("chat assistant messages display run_summaries duration/steps badge and ope
     paths.chat(workspace.slug, chatId),
   );
 
-  const expectedBadge = t("chatRunMetaDurationTools", {
-    duration: formatCompactDuration(84_000),
-    count: 2,
-  });
+  const expectedBadge = t("chatReplyElapsed", { duration: formatCompactDuration(84_000) });
   expect(await screen.findByText(expectedBadge)).toBeTruthy();
 
   // Both the completed assistant message and live stream turn render a "完整日志" button.

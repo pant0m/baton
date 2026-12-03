@@ -1,4 +1,4 @@
-import { ApiError, createMemoryStorage, getCurrentWorkspaceId, paths } from "@baton/core";
+import { ApiError, applyRealtimeEvents, createMemoryStorage, getCurrentWorkspaceId, paths } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -228,6 +228,24 @@ test("collapsed sidebar keeps visible indicator dots for both inbox unread items
   expect(reviewsDot).toBeTruthy();
   expect(inboxDot?.className).not.toContain("sr-only");
   expect(reviewsDot?.className).not.toContain("sr-only");
+});
+
+test("chat unread and launcher running counts follow workspace chat events", async () => {
+  const getChatSummary = vi.fn().mockResolvedValue({ unreadCount: 4, runningCount: 2 });
+  const { client } = mountShell(undefined, {
+    api: { getChatSummary, listPins: vi.fn().mockResolvedValue({ pins: [] }) },
+  });
+  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+  expect(await within(nav).findByRole("link", { name: new RegExp(`${t("navChats")}.*4`, "u") })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /快捷对话.*2.*运行/u })).toBeTruthy();
+
+  getChatSummary.mockResolvedValue({ unreadCount: 0, runningCount: 0 });
+  act(() => applyRealtimeEvents(client, workspace.id, [{
+    type: "run:changed", workspace_id: workspace.id, actor: null,
+    payload: { id: "chat-run", chat_id: "chat-id", scope: "chat", status: "completed" },
+  }]));
+  await screen.findByRole("link", { name: t("navChats") });
+  expect(screen.getByRole("button", { name: t("quickChatLauncher") })).toBeTruthy();
 });
 
 test("workforce link highlights across all Team Hub routes and settings highlights on /settings/*", async () => {

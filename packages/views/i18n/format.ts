@@ -3,6 +3,7 @@ const locale = "zh-CN";
 
 const dateTimeMedium = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
 const dateTimeShort = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+const timeShort = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 // Usage rows are keyed by UTC calendar day, so their labels must not shift with the viewer's time zone.
 const utcMonthDay = new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" });
 const utcShortDate = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", timeZone: "UTC" });
@@ -24,6 +25,10 @@ export function formatDateTime(value: DateInput): string {
 /** Medium date with hours and minutes, e.g. `2026年11月29日 08:05`. */
 export function formatDateTimeShort(value: DateInput): string {
   return dateTimeShort.format(toDate(value));
+}
+
+export function formatTimeShort(value: DateInput): string {
+  return timeShort.format(toDate(value));
 }
 
 /** UTC calendar day with a spelled-out month, e.g. `11月29日`. */

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -18,19 +18,22 @@ import (
 
 type ChatSuggestion struct {
 	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Prompt string `json:"prompt"`
+	Label  string `json:"label,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	Action string `json:"action,omitempty"`
+	Topic  string `json:"topic,omitempty"`
 }
 
-func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) ([]ChatSuggestion, error) {
-	var followUps []string
+func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID, refresh uint64) ([]ChatSuggestion, error) {
+	var reply db.ChatMessage
+	var topic string
 
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := chatMember(ctx, q, wsID, userID); err != nil {
 			return err
 		}
-		_, err := q.GetChat(ctx, db.GetChatParams{
+		chat, err := q.GetChat(ctx, db.GetChatParams{
 			WorkspaceID: wsID,
 			OwnerUserID: userID,
 			ID:          chatID,
@@ -38,53 +41,59 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 		if err != nil {
 			return chatLookupError(err)
 		}
+		if chat.DocID.Valid || chat.ArchivedAt.Valid {
+			return nil
+		}
 		unfinished, err := q.ListUnfinishedChatRuns(ctx, db.ListUnfinishedChatRunsParams{
 			WorkspaceID: wsID,
 			ChatID:      pgconv.UUID(chatID),
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("list unfinished runs for suggestions: %w", err)
 		}
 		if len(unfinished) > 0 {
 			return nil
 		}
 
-		msgs, err := q.ListChatMessages(ctx, db.ListChatMessagesParams{
-			WorkspaceID:   wsID,
-			OwnerUserID:   userID,
-			ID:            chatID,
-			BeforeTurnSeq: pgtype.Int8{},
-			PageSize:      10,
+		msgs, err := q.ListLatestChatTurnMessages(ctx, db.ListLatestChatTurnMessagesParams{
+			WorkspaceID: wsID,
+			ChatID:      chatID,
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("list messages for suggestions: %w", err)
 		}
-		if len(msgs) == 0 {
+		if len(msgs) == 0 || msgs[0].Role != "assistant" {
 			return nil
 		}
-		// ListChatMessages orders DESC by turn_seq, created_at, id.
-		// Within the same turn_seq, user and assistant messages may share the same timestamp;
-		// locate the committed assistant reply on the latest turn_seq.
-		latestTurnSeq := msgs[0].TurnSeq
-		for _, m := range msgs {
-			if m.TurnSeq != latestTurnSeq {
-				break
-			}
-			if m.Role == "assistant" {
-				if m.Status == "committed" {
-					followUps = m.FollowUps
-				}
-				break
-			}
+		reply = msgs[0]
+		if len(msgs) == 2 && msgs[1].TurnSeq == reply.TurnSeq && msgs[1].Role == "user" {
+			topic = summarizeContextText(NeutralDocMentions(msgs[1].Body), 120)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	suggestions := make([]ChatSuggestion, 0, len(followUps))
-	for i, question := range followUps {
-		suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: question, Prompt: question})
+	suggestions := make([]ChatSuggestion, 0, 3)
+	if reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
+		return suggestions, nil
+	}
+	alternate := refresh%2 != 0
+	if !alternate && len(reply.FollowUps) > 0 {
+		for i, question := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
+			suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: question, Prompt: question})
+		}
+		return suggestions, nil
+	}
+	if topic == "" {
+		topic = summarizeContextText(NeutralDocMentions(reply.Body), 120)
+	}
+	actions := [3]string{"next_steps", "verify", "risks"}
+	if alternate {
+		actions = [3]string{"summarize", "alternatives", "example"}
+	}
+	for _, action := range actions {
+		suggestions = append(suggestions, ChatSuggestion{ID: action, Action: action, Topic: topic})
 	}
 	return suggestions, nil
 }

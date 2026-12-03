@@ -12,6 +12,14 @@ export function chatsQueryOptions(api: ApiClient, wsId: string, options: ListCha
   });
 }
 
+export function chatSummaryQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.chatSummary(wsId),
+    queryFn: ({ signal }) => api.getChatSummary({ workspaceId: wsId, signal }),
+    enabled: typeof api.getChatSummary === "function",
+  });
+}
+
 export function chatsInfiniteQueryOptions(
   api: ApiClient,
   wsId: string,
@@ -151,10 +159,13 @@ export function useChatRunEvents(
   return useQuery({ ...chatRunEventsQueryOptions(api, wsId, chatId, runId), enabled: options?.enabled });
 }
 
-export function chatSuggestionsQueryOptions(api: ApiClient, wsId: string, chatId: string) {
+export function chatSuggestionsQueryOptions(api: ApiClient, wsId: string, chatId: string, { messageId, refresh }: {
+  messageId?: string;
+  refresh?: number;
+} = {}) {
   return queryOptions({
-    queryKey: workKeys.chatSuggestions(wsId, chatId),
-    queryFn: ({ signal }) => api.listChatSuggestions(chatId, { workspaceId: wsId, signal }),
+    queryKey: workKeys.chatSuggestions(wsId, chatId, messageId, refresh),
+    queryFn: ({ signal }) => api.listChatSuggestions(chatId, { workspaceId: wsId, signal, ...(refresh ? { refresh } : {}) }),
   });
 }
 

@@ -14,7 +14,8 @@ type Mention struct {
 	ID   uuid.UUID `json:"id"`
 }
 
-// ParseMentions recognizes the exact inline link form [text](mention://kind/uuid).
+// ParseMentions recognizes exact inline entity links and the workspace audience
+// link [text](mention://all/all).
 // It skips fenced code blocks, including quoted fences that end when quote
 // depth drops. A closer permits only trailing spaces and tabs. A backtick
 // opener requires an info string without backticks. Matching backtick runs
@@ -356,8 +357,8 @@ func scanMentionParagraph(body string, offset int, docLabel func(int, int), visi
 				break
 			}
 			if label {
-				if mention, ok := inlineMention(body[i+1:]); ok {
-					end := i + 1 + len("(mention://") + len(mention.Type) + 1 + 36 + 1
+				if mention, consumed := inlineMention(body[i+1:]); consumed > 0 {
+					end := i + 1 + consumed
 					if mention.Type == "doc" && docLabel != nil {
 						docLabel(offset+labelStart+1, offset+i)
 					}
@@ -371,28 +372,35 @@ func scanMentionParagraph(body string, offset int, docLabel func(int, int), visi
 	}
 }
 
-func inlineMention(suffix string) (Mention, bool) {
-	target, ok := strings.CutPrefix(suffix, "(mention://")
+func inlineMention(suffix string) (Mention, int) {
+	const prefix = "(mention://"
+	target, ok := strings.CutPrefix(suffix, prefix)
 	if !ok {
-		return Mention{}, false
+		return Mention{}, 0
+	}
+	if strings.HasPrefix(target, "all/all)") {
+		return Mention{Type: "all"}, len(prefix) + len("all/all)")
 	}
 	kind, _, ok := strings.Cut(target[:min(len(target), len("workflow/"))], "/")
 	if !ok {
-		return Mention{}, false
+		return Mention{}, 0
 	}
 	switch kind {
 	case ActorMember, ActorAgent, ActorSquad, "issue", "project", "workflow", "doc":
 	default:
-		return Mention{}, false
+		return Mention{}, 0
 	}
 	const uuidLength = 36
 	start := len(kind) + 1
 	end := start + uuidLength
 	if len(target) <= end || target[end] != ')' {
-		return Mention{}, false
+		return Mention{}, 0
 	}
 	id, err := uuid.Parse(target[start:end])
-	return Mention{Type: kind, ID: id}, err == nil
+	if err != nil {
+		return Mention{}, 0
+	}
+	return Mention{Type: kind, ID: id}, len(prefix) + end + 1
 }
 
 func IsNote(body string) bool {

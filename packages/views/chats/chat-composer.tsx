@@ -327,6 +327,7 @@ export function ChatComposer({
   const [selectedProjectName, setSelectedProjectName] = useState<string>();
   const [addOpen, setAddOpen] = useState(false);
   const addRef = useRef<HTMLDivElement>(null);
+  const attachRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!addOpen) return;
     addRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
@@ -414,6 +415,10 @@ export function ChatComposer({
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
   const isSteerable = activeRun?.status === "running" && activeRun.steerable;
   const selectedMode: ChatBusyAction = isSteerable ? busyPreference : "queue";
+  const placeholder = isBusy
+    ? t(selectedMode === "steer" ? "chatSteerPlaceholder" : "chatQueuePlaceholder")
+    : agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder");
+  const busyDescriptionId = isBusy ? `${composerId}-busy` : undefined;
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
@@ -478,6 +483,10 @@ export function ChatComposer({
       if (!squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
         rawMentionOptions.push({ type: "squad", id: squad.id, name: squad.name });
       }
+    }
+    const allMembers = t("chatMentionAll");
+    if ("all".startsWith(term) || allMembers.toLowerCase().includes(term)) {
+      rawMentionOptions.push({ type: "all", group: "member", id: "all", name: allMembers });
     }
     for (const member of membersQuery.data?.members ?? []) {
       if (member.name.toLowerCase().includes(term)) {
@@ -792,6 +801,7 @@ export function ChatComposer({
           )}
 
           <label htmlFor={composerId} className="sr-only">{t("chatComposerLabel")}</label>
+          {busyDescriptionId && <span id={busyDescriptionId} className="sr-only">{placeholder}</span>}
           <MentionHighlight text={draft} ranges={mentionText.ranges} input={textareaRef}>
             <textarea
               id={composerId}
@@ -800,12 +810,12 @@ export function ChatComposer({
               value={draft}
               disabled={readOnly || sending}
               aria-invalid={displayError ? true : undefined}
-              aria-describedby={displayError ? errorId : undefined}
+              aria-describedby={[displayError ? errorId : undefined, busyDescriptionId].filter(Boolean).join(" ") || undefined}
               aria-autocomplete="list"
               aria-haspopup="listbox"
               aria-controls={popoverOpen ? listId : undefined}
               aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
-              placeholder={agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder")}
+              placeholder={placeholder}
               className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -885,6 +895,9 @@ export function ChatComposer({
               {canSend && (
                 <div role="menu" aria-label={t("chatComposerAdd")} hidden={!addOpen}
                   className="absolute bottom-full left-0 z-30 mb-2 grid w-48 gap-1 rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) [&[hidden]]:hidden">
+                  <Button role="menuitem" variant="ghost" onClick={() => { setAddOpen(false); attachRef.current?.click(); }}>
+                    {t("chatComposerAttach")}
+                  </Button>
                   <Button role="menuitem" aria-expanded={projectMenuOpen} aria-haspopup="listbox" title={selectedProjectName ?? t("composerProjectContextNone")} variant="ghost" onClick={() => setProjectMenuOpen(open => !open)}>{t("composerProjectContextLabel")}</Button>
                   <Button role="menuitem" title={t("composerTriggerSkill")} variant="ghost" onClick={() => { setAddOpen(false); insertTriggerChar("/"); }}>{t("chatSkillMenu")}</Button>
                   <Button role="menuitem" title={t("composerTriggerMention")} variant="ghost" onClick={() => { setAddOpen(false); insertTriggerChar("@"); }}>{t("chatMentionMenu")}</Button>
@@ -943,7 +956,7 @@ export function ChatComposer({
                 </div>
               )}
             </div>
-            {!readOnly && <DraftUploadPicker compact disabled={!canSend || sending} addFiles={uploads.add} />}
+            {!readOnly && <DraftUploadPicker compact disabled={!canSend || sending} addFiles={uploads.add} inputRef={attachRef} />}
             <div className="ml-auto flex items-center gap-2">
               {!readOnly && isBusy ? (
                 isSteerable ? (

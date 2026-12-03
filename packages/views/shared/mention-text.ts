@@ -8,7 +8,7 @@ import { formatMentionMarkdown, type MentionEntityType, type UnifiedMentionOptio
 export interface MentionRef { type: MentionEntityType; id: string }
 export type MentionRegistry = ReadonlyMap<string, MentionRef>;
 
-const mentionLink = /\[@?((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow|doc)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\)/gu;
+const mentionLink = /\[@?((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow|doc|all)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|all)\)/gu;
 const asciiWord = /[A-Za-z0-9_]/u;
 
 /** A document link stores no title; composers pass the titles they know so the link can be shown by one. */
@@ -61,6 +61,7 @@ export function collapseMentions(markdown: string): { text: string; mentions: Ma
   const mentions = new Map<string, MentionRef>();
   if (!markdown.includes("](mention://")) return { text: markdown, mentions };
   const text = markdown.replace(mentionLink, (whole, escaped: string, type: MentionEntityType, id: string) => {
+    if ((type === "all") !== (id === "all")) return whole;
     const label = escaped.replace(/\\(.)/gu, "$1");
     const ref = { type, id };
     const known = mentions.get(label);

@@ -1,6 +1,6 @@
 import { ApiError, type Attachment, type UploadProgress } from "@baton/core";
 import { Button } from "@baton/ui";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
 import { errorMessage } from "./error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -73,10 +73,11 @@ export function useDraftUploads(
   return { addFiles, remove, start };
 }
 
-export function DraftUploadPicker({ compact, disabled, addFiles }: {
+export function DraftUploadPicker({ compact, disabled, addFiles, inputRef }: {
   compact: boolean;
   disabled: boolean;
   addFiles: (files: File[]) => void;
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   return (
     <label className={compact
@@ -84,7 +85,7 @@ export function DraftUploadPicker({ compact, disabled, addFiles }: {
       : "w-fit cursor-pointer rounded-control px-2 py-2 font-medium text-action focus-within:outline-2 focus-within:outline-action has-disabled:opacity-60"
     }>
       {t("issueAttachFiles")}
-      <input type="file" className="sr-only" multiple disabled={disabled} onChange={event => {
+      <input ref={inputRef} type="file" className="sr-only" multiple disabled={disabled} onChange={event => {
         addFiles(Array.from(event.target.files ?? []));
         event.target.value = "";
       }} />

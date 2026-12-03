@@ -254,6 +254,15 @@ type ChatMessage struct {
 	WakeupID         pgtype.UUID        `json:"wakeup_id"`
 }
 
+type ChatUserState struct {
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	ChatID          uuid.UUID          `json:"chat_id"`
+	UserID          uuid.UUID          `json:"user_id"`
+	LastReadAt      pgtype.Timestamptz `json:"last_read_at"`
+	LastReadTurnSeq pgtype.Int8        `json:"last_read_turn_seq"`
+	PinnedAt        pgtype.Timestamptz `json:"pinned_at"`
+}
+
 type Comment struct {
 	ID            uuid.UUID          `json:"id"`
 	WorkspaceID   uuid.UUID          `json:"workspace_id"`

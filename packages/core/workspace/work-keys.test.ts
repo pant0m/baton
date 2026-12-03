@@ -33,6 +33,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   squadBriefPreview: ["squad-1"],
   squadActiveGraph: ["squad-1"],
   chats: [{ includeArchived: true }],
+  chatSummary: [],
   chatsInfinite: [{}],
   chat: ["chat-1", { limit: 20 }],
   chatRunEvents: ["chat-1", "run-1"],

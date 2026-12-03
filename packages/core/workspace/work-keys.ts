@@ -39,6 +39,7 @@ export const workPrefixes = {
   squad: (wsId: string) => work(wsId, "squad"),
   squadActiveGraph: (wsId: string) => work(wsId, "squad-active-graph"),
   chats: (wsId: string) => work(wsId, "chats"),
+  chatSummary: (wsId: string) => work(wsId, "chat-summary"),
   chat: (wsId: string) => work(wsId, "chat"),
   chatRunEvents: (wsId: string, chatId?: string) =>
     chatId === undefined ? work(wsId, "chat-run-events") : [...work(wsId, "chat-run-events"), chatId] as const,
@@ -123,6 +124,7 @@ export const workKeys = {
   squadBriefPreview: (wsId: string, id: string) => [...workPrefixes.squad(wsId), id, "brief-preview"] as const,
   squadActiveGraph: (wsId: string, id: string) => [...workPrefixes.squadActiveGraph(wsId), id] as const,
   chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
+  chatSummary: workPrefixes.chatSummary,
   chatsInfinite: (wsId: string, filters: Omit<ListChatsInput, "cursor"> = {}) =>
     [...workKeys.chats(wsId, filters), "infinite"] as const,
   chat: (wsId: string, id: string, options?: GetChatInput) =>
@@ -189,7 +191,8 @@ export const workKeys = {
   autopilotRuns: (wsId: string, autopilotId: string) => [...workPrefixes.autopilotRuns(wsId), autopilotId] as const,
   workspaceSearch: (wsId: string, q: string, category: SearchCategory = "all", limit = 24) =>
     [...workPrefixes.workspaceSearch(wsId), q, category, limit] as const,
-  chatSuggestions: (wsId: string, chatId: string) => [...workPrefixes.chatSuggestions(wsId), chatId] as const,
+  chatSuggestions: (wsId: string, chatId: string, messageId?: string, refresh = 0) =>
+    [...workPrefixes.chatSuggestions(wsId), chatId, ...(messageId ? [messageId, refresh] : [])] as const,
   dashboardSummary: (wsId: string, range: DashboardRange = "30d", projectId: string | null = null) =>
     [...workPrefixes.dashboard(wsId), "summary", range, projectId] as const,
   runtimeMetrics: (wsId: string, runtimeId: string, days = 180, scope: RuntimeMetricsScope = "runtime") =>

@@ -1,23 +1,28 @@
 "use client";
 
-import type { ChatMessage, Run } from "@baton/core";
-import { useQuery } from "@tanstack/react-query";
+import { chatSuggestionsQueryOptions, type ChatMessage, type ChatSuggestion, type Run } from "@baton/core";
+import { Button } from "@baton/ui";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
-import { useOptionalApi } from "../platform/api-context";
+import { useApi } from "../platform/api-context";
 
-export interface ChatFollowUpSuggestion {
-  id: string;
-  label: string;
-  prompt: string;
+const fallbackCopy = {
+  next_steps: ["chatFollowUpNextSteps", "chatFollowUpNextStepsPrompt"],
+  verify: ["chatFollowUpVerify", "chatFollowUpVerifyPrompt"],
+  risks: ["chatFollowUpRisks", "chatFollowUpRisksPrompt"],
+  summarize: ["chatFollowUpSummarize", "chatFollowUpSummarizePrompt"],
+  alternatives: ["chatFollowUpAlternatives", "chatFollowUpAlternativesPrompt"],
+  example: ["chatFollowUpExample", "chatFollowUpExamplePrompt"],
+} as const;
+
+function localizeSuggestion(item: ChatSuggestion) {
+  if ("prompt" in item) return [item];
+  if (item.action === "unknown") return [];
+  const [label, prompt] = fallbackCopy[item.action];
+  const instruction = t(prompt);
+  return [{ id: item.id, label: t(label), prompt: item.topic ? t("chatFollowUpWithTopic", { topic: item.topic, instruction }) : instruction }];
 }
-
-type OptionalSuggestionsApi = {
-  listChatSuggestions?: (
-    id: string,
-    options?: { workspaceId?: string },
-  ) => Promise<{ suggestions?: ReadonlyArray<ChatFollowUpSuggestion> } | null | undefined>;
-};
 
 function isCompletedAssistantTurn(message: ChatMessage | undefined): message is ChatMessage {
   if (!message || message.role !== "assistant") return false;
@@ -65,8 +70,9 @@ export function ChatFollowUpChips({
   onSendPrompt,
   onInsertPrompt,
 }: ChatFollowUpChipsProps) {
-  const api = useOptionalApi();
+  const api = useApi();
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [localSending, setLocalSending] = useState(false);
   const sendingLockRef = useRef(false);
   const mountedRef = useRef(true);
@@ -86,45 +92,19 @@ export function ChatFollowUpChips({
     && isCompletedAssistantTurn(latestMessage);
   const latestMessageId = latestMessage?.id ?? "";
 
-  useEffect(() => {
-    setPreviewId(null);
-  }, [chatId, latestMessageId]);
-
   const suggestionsQuery = useQuery({
-    queryKey: ["workspace", workspaceId, "chat-suggestions", chatId, latestMessageId],
-    enabled: eligible && Boolean(workspaceId && chatId && latestMessageId),
+    ...chatSuggestionsQueryOptions(api, workspaceId, chatId, { messageId: latestMessageId, refresh }),
+    enabled: eligible && Boolean(workspaceId && chatId && latestMessageId) && typeof api.listChatSuggestions === "function",
     staleTime: 60_000,
-    queryFn: async (): Promise<{ suggestions: ChatFollowUpSuggestion[] }> => {
-      const candidate = api as OptionalSuggestionsApi | undefined;
-      if (typeof candidate?.listChatSuggestions !== "function") {
-        return { suggestions: [] };
-      }
-      const response = candidate.listChatSuggestions.length >= 2
-        ? await candidate.listChatSuggestions(chatId, { workspaceId })
-        : await candidate.listChatSuggestions(chatId);
-      const rawList = Array.isArray(response?.suggestions) ? response.suggestions : [];
-      return {
-        suggestions: rawList.filter(
-          (item): item is ChatFollowUpSuggestion =>
-            Boolean(
-              item
-              && typeof item.id === "string"
-              && typeof item.label === "string"
-              && typeof item.prompt === "string"
-              && item.label.trim()
-              && item.prompt.trim(),
-            ),
-        ),
-      };
-    },
+    placeholderData: keepPreviousData,
   });
 
   if (!eligible) return null;
 
-  const visibleSuggestions = (suggestionsQuery.data?.suggestions ?? []).slice(0, 3);
-  if (visibleSuggestions.length === 0) return null;
+  const visibleSuggestions = (suggestionsQuery.data?.suggestions ?? []).flatMap(localizeSuggestion).slice(0, 3);
+  if (visibleSuggestions.length === 0 && !suggestionsQuery.isError) return null;
 
-  const chipsDisabled = Boolean(isSending) || localSending;
+  const chipsDisabled = isSending || localSending || suggestionsQuery.isPlaceholderData;
 
   async function handleOneClickSend(prompt: string) {
     if (chipsDisabled || sendingLockRef.current) return;
@@ -145,6 +125,7 @@ export function ChatFollowUpChips({
     <div
       role="group"
       aria-label={t("chatFollowUpGroupLabel")}
+      aria-busy={suggestionsQuery.isFetching || undefined}
       className="flex flex-wrap items-center gap-2 pt-0.5"
     >
       {visibleSuggestions.map(item => {
@@ -214,6 +195,16 @@ export function ChatFollowUpChips({
           </div>
         );
       })}
+      <Button type="button" size="sm" variant="ghost" loading={suggestionsQuery.isFetching}
+        disabled={isSending || localSending} className="min-h-7! text-caption"
+        onClick={() => {
+          setPreviewId(null);
+          if (suggestionsQuery.isError) void suggestionsQuery.refetch();
+          else setRefresh(value => value + 1);
+        }}>
+        {t("chatFollowUpRefresh")}
+      </Button>
+      {suggestionsQuery.isError && <p role="alert" className="text-caption text-danger-ink">{t("chatFollowUpRefreshFailed")}</p>}
     </div>
   );
 }

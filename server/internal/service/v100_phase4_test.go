@@ -882,12 +882,12 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 	}
 
 	// Non-owner cannot read private chat suggestions.
-	if _, err := chats.Suggestions(t.Context(), f.ws, peer, privChat.ID); !errors.Is(err, service.ErrChatNotFound) {
+	if _, err := chats.Suggestions(t.Context(), f.ws, peer, privChat.ID, 0); !errors.Is(err, service.ErrChatNotFound) {
 		t.Fatalf("expected ErrChatNotFound for peer on private chat, got %v", err)
 	}
 
 	// Empty chat -> empty suggestions.
-	emptySugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
+	emptySugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID, 0)
 	if err != nil || len(emptySugs) != 0 {
 		t.Fatalf("expected 0 suggestions on empty chat, got %+v, %v", emptySugs, err)
 	}
@@ -899,14 +899,14 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 	if err != nil || sent.Run == nil {
 		t.Fatalf("send message: %+v, %v", sent, err)
 	}
-	activeSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
+	activeSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID, 0)
 	if err != nil || len(activeSugs) != 0 {
 		t.Fatalf("expected 0 suggestions while run is unfinished, got %+v, %v", activeSugs, err)
 	}
 
 	reply := "## 索引迁移方案\n1. 添加 GIN 索引"
 	completeTestChatRun(t, f, privChat.ID, sent.Run.ID, reply+"\n\n<baton-followups>\n怎样验证 GIN 索引生效？\n如何回滚索引迁移？\n</baton-followups>")
-	cjkSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
+	cjkSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID, 0)
 	wantCJK := []service.ChatSuggestion{
 		{ID: "followup-1", Label: "怎样验证 GIN 索引生效？", Prompt: "怎样验证 GIN 索引生效？"},
 		{ID: "followup-2", Label: "如何回滚索引迁移？", Prompt: "如何回滚索引迁移？"},
@@ -939,7 +939,7 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	completeTestChatRun(t, f, enChat.ID, enSent.Run.ID, "## Token Bucket Implementation\n1. Track tokens per tenant.\n\n<baton-followups>\nHow can I test burst traffic?\n</baton-followups>")
-	enSugs, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
+	enSugs, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID, 0)
 	wantEN := []service.ChatSuggestion{{ID: "followup-1", Label: "How can I test burst traffic?", Prompt: "How can I test burst traffic?"}}
 	if err != nil || !slices.Equal(enSugs, wantEN) {
 		t.Fatalf("shared chat suggestions = %+v, %v, want %+v", enSugs, err, wantEN)
@@ -950,9 +950,9 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 		t.Fatalf("send second message: %+v, %v", next, err)
 	}
 	completeTestChatRun(t, f, enChat.ID, next.Run.ID, "Use a load generator to send requests above the burst capacity.")
-	noFollowUps, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
-	if err != nil || noFollowUps == nil || len(noFollowUps) != 0 {
-		t.Fatalf("suggestions for reply without follow-ups = %#v, %v, want empty slice", noFollowUps, err)
+	noFollowUps, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID, 0)
+	if err != nil || len(noFollowUps) != 3 {
+		t.Fatalf("suggestions for reply without follow-ups = %#v, %v, want three suggestions", noFollowUps, err)
 	}
 }
 

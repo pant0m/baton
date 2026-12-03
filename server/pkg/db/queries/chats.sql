@@ -7,8 +7,20 @@ RETURNING *;
 SELECT sqlc.embed(chats), (
     SELECT count(*) FROM wakeups w
     WHERE w.workspace_id = chats.workspace_id AND w.chat_id = chats.id AND w.status = 'pending'
-)::bigint AS pending_wakeups
+)::bigint AS pending_wakeups,
+    states.pinned_at,
+    EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r.workspace_id = chats.workspace_id AND r.chat_id = chats.id AND r.status IN ('claimed', 'running')
+    ) AS running,
+    EXISTS (
+        SELECT 1 FROM chat_messages m WHERE m.workspace_id = chats.workspace_id AND m.chat_id = chats.id
+            AND m.role = 'assistant' AND m.status = 'committed' AND m.withdrawn_at IS NULL
+            AND (states.last_read_at IS NULL OR (m.created_at, m.turn_seq) > (states.last_read_at, states.last_read_turn_seq))
+    ) AS unread
 FROM chats
+LEFT JOIN chat_user_states states ON states.workspace_id = chats.workspace_id AND states.chat_id = chats.id
+    AND states.user_id = @owner_user_id
 WHERE chats.workspace_id = @workspace_id
     AND doc_id IS NULL
     AND (
@@ -17,8 +29,10 @@ WHERE chats.workspace_id = @workspace_id
         OR (@visibility_filter::text = 'workspace' AND visibility = 'workspace')
     )
     AND (@include_archived::boolean OR archived_at IS NULL)
-    AND (NOT @has_cursor::boolean OR (updated_at, id) < (@after_updated_at::timestamptz, @after_id::uuid))
-ORDER BY updated_at DESC, id DESC LIMIT @page_size;
+    AND (NOT @has_cursor::boolean
+        OR (COALESCE(states.pinned_at, '-infinity'), chats.updated_at, chats.id) <
+            (COALESCE(sqlc.narg(after_pinned_at)::timestamptz, '-infinity'), @after_updated_at::timestamptz, @after_id::uuid))
+ORDER BY COALESCE(states.pinned_at, '-infinity') DESC, chats.updated_at DESC, chats.id DESC LIMIT @page_size;
 
 -- name: GetChat :one
 SELECT * FROM chats

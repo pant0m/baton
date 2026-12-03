@@ -2,7 +2,7 @@ import type { Status, WorkflowStep } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { t } from "../i18n";
 import { statusLabel } from "../shared/status-label";
-import { StatusIcon } from "./status-icon";
+import { StatusIcon } from "../shared/status-icon";
 
 export function WorkflowOverview({ steps, library }: { steps: readonly WorkflowStep[]; library: ReadonlyMap<string, Status> }) {
   if (!steps.length) return <p className="text-muted">{t("workflowStepsEmpty")}</p>;

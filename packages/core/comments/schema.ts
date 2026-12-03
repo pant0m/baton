@@ -3,7 +3,7 @@ import { actorSchema, timestamp, withUnknown } from "../api/work-fields";
 import { AttachmentSchema } from "../attachments/schema";
 import { RunInputSchema, RunSummarySchema, type RunInput, type RunSummary } from "../runs/schema";
 
-const mentionSchema = z.object({ type: withUnknown(["member", "agent", "squad", "issue"]), id: z.string() });
+const mentionSchema = z.object({ type: withUnknown(["member", "agent", "squad", "issue", "all"]), id: z.string() });
 
 export const CommentReactionSummarySchema = z.object({
   emoji: z.string(),

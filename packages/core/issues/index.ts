@@ -8,7 +8,7 @@ export type {
   ReviewDeliveryInput, IssueDateWindow, IssueListFilters, ListIssuesInput,
   BatchSkippedIssue, BatchIssuesResult, BatchIssuesInput, IssueSubscriptionResult, IssueReadResult,
 } from "./schema";
-export { matchesIssue } from "./cache";
+export { cachedIssue, matchesIssue } from "./cache";
 export * from "./queries";
 export * from "./mutations";
 export * from "./workflow-rules";

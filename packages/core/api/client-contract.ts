@@ -21,7 +21,7 @@ import type {
 } from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
-  Chat, ChatDetail, ChatListPage, ChatSuggestionList, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
+  Chat, ChatDetail, ChatListPage, ChatSuggestionList, ChatSummary, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
   StopChatRunResponse, ChatQueuedAction, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
@@ -258,6 +258,7 @@ export interface ApiClient {
   updateSquad(id: string, input: UpdateSquadInput): Promise<Squad>;
   archiveSquad(id: string): Promise<SquadArchiveResult>;
   listChats(input?: ListChatsInput, scope?: RequestScope): Promise<ChatListPage>;
+  getChatSummary(scope?: RequestScope): Promise<ChatSummary>;
   createChat(input: CreateChatInput): Promise<Chat>;
   getChat(id: string, input?: GetChatInput, scope?: RequestScope): Promise<ChatDetail>;
   updateChat(id: string, input: UpdateChatInput): Promise<Chat>;
@@ -265,7 +266,9 @@ export interface ApiClient {
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   stopChatRun(chatId: string, runId: string, queuedAction?: ChatQueuedAction): Promise<StopChatRunResponse>;
   ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
-  listChatSuggestions(chatId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
+  listChatSuggestions(chatId: string, scope?: RequestScope & { refresh?: number }): Promise<ChatSuggestionList>;
+  markChatRead(chatId: string, messageId: string, scope?: RequestScope): Promise<void>;
+  setChatPinned(chatId: string, pinned: boolean, scope?: RequestScope): Promise<void>;
   archiveChat(id: string): Promise<Chat>;
   restoreChat(id: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;

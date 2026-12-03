@@ -14,7 +14,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { statusLabel } from "../shared/status-label";
 import { settingsError, sortLabels, type SettingsError } from "./settings-controls";
-import { StatusIcon } from "./status-icon";
+import { StatusIcon } from "../shared/status-icon";
 
 const categories = ["unstarted", "started", "done", "closed", "unknown"] as const;
 

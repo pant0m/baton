@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type chatResponse struct {
@@ -48,6 +50,7 @@ type chatMessageResponse struct {
 func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Get("/api/chats", h.listChats)
 	scoped.Post("/api/chats", h.createChat)
+	scoped.Get("/api/chats/summary", h.getChatSummary)
 	scoped.Get("/api/chats/{id}", h.getChat)
 	scoped.Patch("/api/chats/{id}", h.updateChat)
 	scoped.Delete("/api/chats/{id}", h.deleteChat)
@@ -61,7 +64,69 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Post("/api/chats/{id}/draft-recovery/ack", h.ackChatDraftRecovery)
 	scoped.Post("/api/chats/{id}/archive", h.setChatArchived(h.chats.Archive))
 	scoped.Post("/api/chats/{id}/restore", h.setChatArchived(h.chats.Restore))
+	scoped.Post("/api/chats/{id}/read", h.markChatRead)
+	scoped.Put("/api/chats/{id}/pin", h.setChatPinned)
 	scoped.Get("/api/chats/{id}/suggestions", h.getChatSuggestions)
+}
+
+func (h *Handler) getChatSummary(w http.ResponseWriter, r *http.Request) {
+	if _, ok := readCollaborationQuery(w, r); !ok {
+		return
+	}
+	ws, userID := chatScope(r)
+	summary, err := h.chats.Summary(r.Context(), ws, userID)
+	if err != nil {
+		h.collaborationError(w, "get chat summary", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (h *Handler) markChatRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var data struct {
+		MessageID string `json:"message_id"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 1024) {
+		return
+	}
+	messageID, err := uuid.Parse(data.MessageID)
+	if err != nil || messageID == uuid.Nil {
+		writeValidationError(w, "message_id", "expected a reply UUID")
+		return
+	}
+	ws, userID := chatScope(r)
+	if err := h.chats.MarkRead(r.Context(), ws, userID, id, messageID); err != nil {
+		h.collaborationError(w, "mark chat read", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) setChatPinned(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var data struct {
+		Pinned *bool `json:"pinned"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 1024) {
+		return
+	}
+	if data.Pinned == nil {
+		writeValidationError(w, "pinned", "expected a boolean")
+		return
+	}
+	ws, userID := chatScope(r)
+	if err := h.chats.SetPinned(r.Context(), ws, userID, id, *data.Pinned); err != nil {
+		h.collaborationError(w, "set chat pin", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) getChatSuggestions(w http.ResponseWriter, r *http.Request) {
@@ -69,8 +134,21 @@ func (h *Handler) getChatSuggestions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	values, ok := readCollaborationQuery(w, r, "refresh")
+	if !ok {
+		return
+	}
+	var refresh uint64
+	if raw := values.Get("refresh"); raw != "" {
+		var err error
+		refresh, err = strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			writeValidationError(w, "refresh", "expected a nonnegative refresh number")
+			return
+		}
+	}
 	ws, userID := chatScope(r)
-	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID)
+	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID, refresh)
 	if err != nil {
 		h.collaborationError(w, "get chat suggestions", err)
 		return
@@ -230,13 +308,22 @@ func (h *Handler) listChats(w http.ResponseWriter, r *http.Request) {
 		h.collaborationError(w, "list chats", err)
 		return
 	}
-	chats := make([]chatWithPendingWakeups, 0, len(rows))
+	type listItem struct {
+		chatWithPendingWakeups
+		PinnedAt *time.Time `json:"pinned_at"`
+		Running  bool       `json:"running"`
+		Unread   bool       `json:"unread"`
+	}
+	chats := make([]listItem, 0, len(rows))
 	for _, row := range rows {
-		chats = append(chats, chatWithPendingWakeups{toChatResponse(row.Chat), row.PendingWakeups})
+		chats = append(chats, listItem{
+			chatWithPendingWakeups: chatWithPendingWakeups{toChatResponse(row.Chat), row.PendingWakeups},
+			PinnedAt:               pgconv.PtrTimestamptz(row.PinnedAt), Running: row.Running, Unread: row.Unread,
+		})
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Chats      []chatWithPendingWakeups `json:"chats"`
-		NextCursor *string                  `json:"next_cursor"`
+		Chats      []listItem `json:"chats"`
+		NextCursor *string    `json:"next_cursor"`
 	}{chats, next})
 }
 
@@ -314,7 +401,8 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		RunSummaries         []service.ChatRunSummary   `json:"run_summaries"`
 		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
 		DraftAttachments     []attachmentResponse       `json:"draft_attachments,omitempty"`
-	}{chatWithPendingWakeups{toChatResponse(out.Chat), out.PendingWakeups}, messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery, toAttachmentResponses(out.DraftAttachments)})
+		UnreadMessageID      *uuid.UUID                 `json:"unread_message_id,omitempty"`
+	}{chatWithPendingWakeups{toChatResponse(out.Chat), out.PendingWakeups}, messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery, toAttachmentResponses(out.DraftAttachments), out.UnreadMessageID})
 }
 
 func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {

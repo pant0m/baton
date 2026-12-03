@@ -24,8 +24,30 @@ function applyUpdatedChatToDetail(client: QueryClient, wsId: string, updated: Ch
 function refreshChat(client: QueryClient, wsId: string, chatId: string) {
   return Promise.all([
     invalidateWithFreshRead(client, { queryKey: workKeys.chat(wsId, chatId) }),
+    invalidateWithFreshRead(client, { queryKey: workKeys.chatSummary(wsId) }),
     invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
   ]);
+}
+
+export function useMarkChatRead(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, messageId }: { chatId: string; messageId: string }) =>
+      api.markChatRead(chatId, messageId, { workspaceId: wsId }),
+    retry: (failures, error) => failures === 0 && error instanceof ApiError && (error.status === 0 || error.status >= 500),
+    onSuccess: () => Promise.all([
+      invalidateWithFreshRead(client, { queryKey: workKeys.chatSummary(wsId) }),
+      invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+    ]),
+  });
+}
+
+export function useSetChatPinned(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ chatId, pinned }: { chatId: string; pinned: boolean }) => api.setChatPinned(chatId, pinned, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+  });
 }
 
 function useChatWrite<TInput>(wsId: string, mutationFn: (input: TInput) => Promise<Chat>) {
@@ -135,7 +157,10 @@ export function useDeleteChat(api: ApiClient, wsId: string) {
     onSuccess: async (_, id) => {
       client.removeQueries({ queryKey: workKeys.chat(wsId, id) });
       client.removeQueries({ queryKey: workPrefixes.chatRunEvents(wsId, id) });
-      await invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) });
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.chatSummary(wsId) }),
+      ]);
     },
   });
 }

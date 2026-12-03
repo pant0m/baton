@@ -1396,6 +1396,8 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 		}
 		seen[m] = struct{}{}
 		switch m.Type {
+		case "all":
+			items = append(items, protocol.ChatContextItem{Kind: "all", ID: "all", Label: "All workspace members"})
 		case "doc":
 			item, err := docContextItem(ctx, q, ws, m.ID)
 			if errors.Is(err, ErrDocNotFound) {
