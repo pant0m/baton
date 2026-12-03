@@ -526,6 +526,9 @@ func isReadOnlyMCPTool(name string) bool {
 		re := loadRunEnv()
 		return re.err == nil && re.RunToken() != "" && re.get("BATON_RUN_SCOPE") == protocol.ChatIssueCreationToolScope
 	}
+	if isDocExtraMCPTool(name) {
+		return true
+	}
 	switch name {
 	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
@@ -1306,7 +1309,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
-	}, chiefWorkflowMCPTools()...)
+	}, append(chiefWorkflowMCPTools(), docExtraMCPTools()...)...)
 }
 
 func toolSuccessResult(value any) mcpCallToolResult {
@@ -1438,7 +1441,11 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	case "baton_issue_checkpoint":
 		result = s.callIssueCheckpoint(ctx, params.Arguments)
 	default:
-		known = false
+		if r, handled := s.callExtraDocTool(ctx, params.Name, params.Arguments); handled {
+			result = r
+		} else {
+			known = false
+		}
 	}
 	if !known {
 		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, fmt.Sprintf("Unknown tool: %s", params.Name))
