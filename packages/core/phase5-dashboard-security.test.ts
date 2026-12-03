@@ -366,7 +366,6 @@ test("security encryption status, DEK rotation, private project members, and inv
     start_date: null,
     target_date: null,
     workflow_id: "wf-1",
-    uses_default: true,
     visibility: "private",
     member_count: 3,
     creator: { type: "member", id: "user-1" },

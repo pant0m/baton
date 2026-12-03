@@ -1,4 +1,4 @@
-import { ApiError, type ApiClient, type Me, type Member, type Project, type PublicInvite, type WorkspaceInvite } from "@baton/core";
+import { ApiError, WorkflowSchema, type ApiClient, type Me, type Member, type Project, type PublicInvite, type WorkspaceInvite } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
@@ -11,7 +11,7 @@ import { MembersSettingsPage } from "./settings/members-settings-page";
 import { SecuritySettingsPage } from "./settings/security-settings-page";
 import { settingsViewOf } from "./settings/settings-dialog";
 import { SETTINGS_SECTIONS } from "./settings/settings-sections";
-import "./settings/settings-test-support";
+import { step, workflow } from "./settings/settings-test-support";
 import { AuthGuard } from "./shared/auth-guard";
 import { me, setup, workspace } from "./test-support";
 
@@ -134,7 +134,6 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
     startDate: null,
     targetDate: null,
     workflowId: "wf-default",
-    usesDefault: true,
     createdAt: now,
     updatedAt: now,
     progress: { done: 1, total: 4, cancelled: 0, percent: 25 },
@@ -156,11 +155,14 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
     name: input.name,
     visibility: input.visibility ?? "workspace",
   }));
+  const defaultWorkflow = WorkflowSchema.parse({
+    ...workflow([step("todo", 0), step("done", 1)], true), id: baseProject.workflowId,
+  });
 
   const listMount = mountWithRole(<ProjectsPage />, "owner", {
     listProjects: vi.fn().mockResolvedValue({ projects: [baseProject, publicProject], truncated: false }),
     listMembers: vi.fn().mockResolvedValue({ members: workspaceMembers, truncated: false }),
-    listWorkflows: vi.fn().mockResolvedValue({ workflows: [] }),
+    listWorkflows: vi.fn().mockResolvedValue({ workflows: [defaultWorkflow] }),
     createProject,
   });
 

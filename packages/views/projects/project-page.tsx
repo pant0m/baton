@@ -83,11 +83,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const close = () => setDialog(undefined);
   const leadMember = project.lead?.type === "member" && members.data
     ? findMember(members.data.members, project.lead?.id) : undefined;
-  const activeWorkflow = workflows.data?.workflows
-    ? project.usesDefault
-      ? workflows.data.workflows.find(workflow => workflow.isDefault)
-      : workflows.data.workflows.find(workflow => workflow.id === project.workflowId)
-    : undefined;
+  const activeWorkflow = workflows.data?.workflows.find(workflow => workflow.id === project.workflowId);
 
   const details = remove.variables?.id === project.id && remove.error instanceof ApiError ? remove.error.details : undefined;
   const retained = details && "tasks" in details ? details : undefined;

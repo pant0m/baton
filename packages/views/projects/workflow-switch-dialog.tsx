@@ -11,10 +11,6 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { StatusRemapDialog } from "../workflows/status-remap-dialog";
 import { useStatusRemap } from "../workflows/use-status-remap";
 
-function workflowValue(workflow: Workflow) {
-  return workflow.isDefault ? "" : workflow.id;
-}
-
 export function ProjectWorkflowSwitch({ project }: { project: Project }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
@@ -27,7 +23,7 @@ export function ProjectWorkflowSwitch({ project }: { project: Project }) {
   const [error, setError] = useState<string>();
   const workflows = workflowsQuery.data?.workflows;
   const pending = previewing || update.isPending;
-  const current = project.usesDefault ? "" : project.workflowId;
+  const current = project.workflowId;
 
   function reset() {
     remapping.close();
@@ -46,7 +42,7 @@ export function ProjectWorkflowSwitch({ project }: { project: Project }) {
   }
 
   async function preview(workflow: Workflow) {
-    const input = { workflowId: workflow.isDefault ? null : workflow.id, remap: {} };
+    const input = { workflowId: workflow.id, remap: {} };
     setSelected(workflow);
     setPreviewing(true);
     setError(undefined);
@@ -70,15 +66,15 @@ export function ProjectWorkflowSwitch({ project }: { project: Project }) {
       {ordered && statuses.data && (
         <Field label={t("workflows")} error={error}>
           {control => (
-            <Select {...control} value={selected ? workflowValue(selected) : current} disabled={pending || !!remap || !ordered.length}
+            <Select {...control} value={selected?.id ?? current} disabled={pending || !!remap || !ordered.length}
               aria-busy={pending || undefined} onChange={event => {
-                const target = ordered.find(workflow => workflowValue(workflow) === event.target.value);
-                if (target && workflowValue(target) !== current && !pending && !remap) void preview(target);
+                const target = ordered.find(workflow => workflow.id === event.target.value);
+                if (target && target.id !== current && !pending && !remap) void preview(target);
               }}>
-              {ordered.map(workflow => <option key={workflow.id} value={workflowValue(workflow)}>
-                {workflow.isDefault ? t("workflowDefault") : workflow.name}
+              {ordered.map(workflow => <option key={workflow.id} value={workflow.id}>
+                {workflow.isDefault ? t("projectWorkflowDefaultLabel", { name: workflow.name }) : workflow.name}
               </option>)}
-              {!ordered.some(workflow => workflowValue(workflow) === current) &&
+              {!ordered.some(workflow => workflow.id === current) &&
                 <option value={current} disabled>{t("projectWorkflowMissing")}</option>}
             </Select>
           )}

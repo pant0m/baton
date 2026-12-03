@@ -14,23 +14,23 @@ const openSwitch = async (value = branchWorkflow.id) => {
   await screen.findByRole("combobox", { name: t("workflows") });
   fill(t("workflows"), value);
 };
-const put = (workflow_id: string | null, remap = {}) => ({ path: switchPath, method: "PUT", body: { workflow_id, remap } });
+const put = (workflow_id: string, remap = {}) => ({ path: switchPath, method: "PUT", body: { workflow_id, remap } });
 const switched = (workflowId = branchWorkflow.id) => Response.json({
-  ...project, workflow_id: workflowId, uses_default: workflowId === "default",
+  ...project, workflow_id: workflowId,
 });
 
-test("workflow switch with nothing missing submits directly", async () => {
+test("switching to the current default workflow previews and submits its ID", async () => {
   const { writes, fetch } = mountProject(<ProjectPage id={project.id} />, (path, method) => {
     if (path === previewPath) return Response.json({ missing: [] });
     if (path === switchPath && method === "PUT") return switched("default");
   }, "member");
   await screen.findByRole("combobox", { name: t("workflows") });
-  expect(select().options[0]?.textContent).toBe(t("workflowDefault"));
-  await openSwitch("");
+  expect(select().options[0]?.value).toBe("default");
+  await openSwitch("default");
   await waitFor(() => expect(select().disabled).toBe(false));
-  expect(writes).toEqual([put(null)]);
-  expect(fetch.mock.calls.map(([url]) => String(url))).toContain(`https://baton.test${previewPath}?workflow_id=`);
-  expect(select().value).toBe("");
+  expect(writes).toEqual([put("default")]);
+  expect(fetch.mock.calls.map(([url]) => String(url))).toContain(`https://baton.test${previewPath}?workflow_id=default`);
+  expect(select().value).toBe("default");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 

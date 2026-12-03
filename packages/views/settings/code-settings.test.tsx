@@ -22,7 +22,7 @@ function makeCodeSettings(overrides: Record<string, unknown> = {}) {
 function makeProject(id: string, name: string, icon = "") {
   return {
     id, name, icon, description: "", status: "in_progress", priority: "none", lead: null,
-    start_date: null, target_date: null, workflow_id: "default", uses_default: true,
+    start_date: null, target_date: null, workflow_id: "default",
     creator: { type: "member", id: "alice" }, created_at: timestamp, updated_at: timestamp,
     progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
   };

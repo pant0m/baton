@@ -104,7 +104,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
     ? workflows.data?.workflows.find(workflow => workflow.id === resolved.workflowId)
     : undefined;
   const typeWorkflow = activeWorkflow && activeIssueType?.workflowId === activeWorkflow.id ? activeWorkflow : undefined;
-  const inheritedFromProject = Boolean(!typeWorkflow && issue.projectId && project.data && !project.data.usesDefault);
+  const inheritedFromProject = issue.projectId && project.data && project.data.workflowId === activeWorkflow?.id;
   const visibleSteps = activeWorkflow
     ? [...activeWorkflow.steps]
       .sort((a, b) => a.position - b.position)
@@ -164,7 +164,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
           </div>
           <span className="text-[11px] text-muted">
             {typeWorkflow && activeIssueType ? t("workflowSourceIssueType", { name: activeIssueType.name })
-              : inheritedFromProject && project.data ? t("workflowSourceProject", { project: project.data.name })
+              : inheritedFromProject ? t("workflowSourceProject", { project: project.data.name })
                 : t("workflowSourceDefault")}
           </span>
         </div>

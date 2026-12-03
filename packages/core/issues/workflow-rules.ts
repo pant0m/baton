@@ -6,7 +6,7 @@ import type { Issue } from "./schema";
 
 type StepKey = Pick<WorkflowStepInput, "statusKey">;
 type NextStep = Pick<WorkflowStepInput, "statusKey" | "nextStatusKey">;
-type ProjectWorkflow = Pick<Project, "workflowId" | "usesDefault">;
+type ProjectWorkflow = Pick<Project, "workflowId">;
 
 export type StatusCategories = Readonly<Record<string, StatusCategory | undefined>>;
 export type WorkflowSubject =
@@ -77,7 +77,7 @@ export function resolveIssueWorkflow(
     }
   }
   const project = "projectId" in subject ? subject.project : subject;
-  if (("projectId" in subject && subject.projectId === null) || project?.usesDefault) {
+  if ("projectId" in subject && subject.projectId === null) {
     const fallback = workflows.find(workflow => workflow.isDefault);
     return {
       workflowId: fallback?.id ?? null,

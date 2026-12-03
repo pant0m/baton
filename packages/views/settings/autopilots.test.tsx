@@ -49,7 +49,6 @@ const project = {
   start_date: null,
   target_date: null,
   workflow_id: "default",
-  uses_default: true,
   creator: { type: "member", id: "alice" },
   created_at: now,
   updated_at: now,

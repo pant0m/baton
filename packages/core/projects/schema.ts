@@ -14,7 +14,6 @@ const projectFields = z.object({
   start_date: date,
   target_date: date,
   workflow_id: z.string(),
-  uses_default: z.boolean(),
   visibility: ProjectVisibilitySchema.nullish().transform(value => value ?? "workspace"),
   member_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   creator: actorSchema,
@@ -24,10 +23,10 @@ const projectFields = z.object({
 });
 
 function mapProject<T extends z.infer<typeof projectFields>>({
-  start_date, target_date, workflow_id, uses_default, member_count, created_at, updated_at, ...project
+  start_date, target_date, workflow_id, member_count, created_at, updated_at, ...project
 }: T) {
   return {
-    ...project, startDate: start_date, targetDate: target_date, workflowId: workflow_id, usesDefault: uses_default,
+    ...project, startDate: start_date, targetDate: target_date, workflowId: workflow_id,
     memberCount: member_count, createdAt: created_at, updatedAt: updated_at,
   };
 }

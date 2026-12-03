@@ -16,7 +16,7 @@ const workflow = {
 };
 const project = {
   id: "project", name: "Baton", icon: "", description: "", status: "in_progress", priority: "none",
-  lead: user, start_date: "2026-11-27", target_date: null, workflow_id: "workflow", uses_default: true,
+  lead: user, start_date: "2026-11-27", target_date: null, workflow_id: "workflow",
   creator: user, created_at: time, updated_at: time, progress: { done: 1, total: 2, cancelled: 0, percent: 50 },
 };
 const resource = {
@@ -53,10 +53,12 @@ test("workflow schema preserves library order and maps handler and step fields",
 });
 
 test("project schema maps fields and handles unfamiliar status, priority and lead", () => {
-  expect(ProjectSchema.parse({ ...project, status: "future", priority: "future", lead: { type: "future", id: "lead" } })).toEqual({
+  expect(ProjectSchema.parse({
+    ...project, status: "future", priority: "future", lead: { type: "future", id: "lead" }, future_field: true,
+  })).toEqual({
     id: "project", name: "Baton", icon: "", description: "", status: "unknown", priority: "unknown",
     lead: { type: "unknown", id: "lead" }, startDate: "2026-11-27", targetDate: null, workflowId: "workflow",
-    usesDefault: true, visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
+    visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
     progress: project.progress,
   });
 });

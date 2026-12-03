@@ -324,10 +324,10 @@ test("keyboard sorting moves a middle step and saves the new order", async () =>
     body: { name: wd.name, description: "", steps: wireSteps([full[0]!, full[1]!, full[3]!, full[2]!, ...full.slice(4)]) } }]));
 });
 
-test("the list counts explicit and default project assignments and marks handoffs", async () => {
+test("the list counts project bindings by workflow ID and marks handoffs", async () => {
   const project = {
     id: "p1", name: "Website", icon: "", description: "", status: "planned", priority: "none", lead: null,
-    start_date: null, target_date: null, workflow_id: "flow", uses_default: false,
+    start_date: null, target_date: null, workflow_id: "flow",
     creator: { type: "member", id: "alice" }, created_at: wd.created_at, updated_at: wd.updated_at,
     progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
   };
@@ -336,7 +336,7 @@ test("the list counts explicit and default project assignments and marks handoff
   mountSettings(<WorkflowsPage />, path => Response.json(
     path === "/api/statuses" ? { statuses: library } :
       path === "/api/projects" ? { projects: [project, { ...project, id: "p2" },
-        { ...project, id: "p3", workflow_id: "", uses_default: true }] } : { workflows: [defaultFlow, customFlow] },
+        { ...project, id: "p3", workflow_id: defaultFlow.id }] } : { workflows: [defaultFlow, customFlow] },
   ));
   const customRow = within((await screen.findByRole("link", { name: customFlow.name })).closest("li")!);
   const defaultRow = within(screen.getByRole("link", { name: defaultFlow.name }).closest("li")!);

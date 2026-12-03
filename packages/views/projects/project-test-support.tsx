@@ -11,7 +11,7 @@ const timestamp = "2026-11-27T00:00:00Z";
 export const project = {
   id: "project-1", name: "Atlas", icon: "A", description: "", status: "in_progress", priority: "medium",
   lead: { type: "member", id: "alice" }, creator: { type: "member", id: "alice" },
-  start_date: null, target_date: "2026-12-01", uses_default: false, workflow_id: "flow",
+  start_date: null, target_date: "2026-12-01", workflow_id: "flow",
   created_at: timestamp, updated_at: timestamp, progress: { done: 3, total: 8, cancelled: 2, percent: 38 },
 };
 export const repository = {
@@ -20,7 +20,7 @@ export const repository = {
   ref: { url: "https://example.test/atlas", git_ref: "main" },
 };
 export const branchWorkflow = { ...workflow([step("todo", 0), step("done", 1)], false), id: "branch", name: "Branch" };
-const defaultWorkflow = { ...workflow([step("todo", 0), step("done", 1)], true), id: "default" };
+export const defaultWorkflow = { ...workflow([step("todo", 0), step("done", 1)], true), id: "default" };
 
 export function mountProject(children: ReactNode, respond?: (path: string, method: string, body: unknown) => Response | Promise<Response> | undefined,
   role: Workspace["role"] = "owner") {
