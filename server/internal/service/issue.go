@@ -459,6 +459,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 }
 
 func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput) (Issue, error) {
+	return s.update(ctx, wsID, ref, in, false)
+}
+
+func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
 	if in.DependsOn != nil {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "use the issue dependencies endpoint"}
 	}
@@ -474,7 +478,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	// The Chief of Staff keeps its batch edits; any other run is limited below.
 	principal, run := RunPrincipalFrom(ctx)
-	runWrite := run && !principal.IsChiefOfStaff
+	runWrite := run && !(batch && principal.IsChiefOfStaff)
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||

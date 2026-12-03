@@ -129,6 +129,10 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	}
 	// A run may only reassign through PATCH; the service limits it to the sub-issues of its own issue.
 	if r.Method == http.MethodPatch && run {
+		if principal.Scope != "issue" || !principal.IsSquadLeader || principal.IsGuest {
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return service.IssueInput{}, false
+		}
 		allowedRunFields = []string{"assignee"}
 		for field := range fields {
 			if field != "assignee" {

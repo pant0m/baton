@@ -200,7 +200,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			return out, err
 		}
 		// The run of the parent issue may cancel or reassign a sub-issue; Move and Update limit it to that.
-		managesChild := !source.ChatID.Valid && !source.IsGuest && source.IssueID.Valid && before.ParentID == source.IssueID
+		managesChild := runManagesChild(principal, *before) && before.ParentID == source.IssueID && !source.IsGuest
 		if !(principal.IsChiefOfStaff && principal.Scope == "chat") && !managesChild {
 			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
 				return out, ErrRunForbidden
@@ -262,8 +262,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		out.handoff = candidate
 	}
 	canAgentAssignTrigger := isRun && (principal.IsChiefOfStaff ||
-		(explicit && (principal.IsSquadLeader || !creating) && !principal.IsGuest &&
-			row.ParentID.Valid && row.ParentID.Bytes == principal.IssueID))
+		(explicit && runManagesChild(principal, *row)))
 	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && !fromStep && !canAgentAssignTrigger) {
 		return out, nil
 	}

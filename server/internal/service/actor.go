@@ -78,6 +78,6 @@ func ActorFromContext(ctx context.Context) (Actor, error) {
 // A run that splits its work must be able to comment on, cancel or reassign the parts it created;
 // otherwise one stuck sub-issue stops the parent until a person steps in.
 func runManagesChild(principal RunPrincipal, issue db.Issue) bool {
-	return !principal.IsGuest && principal.Scope != "chat" && principal.IssueID != uuid.Nil &&
+	return principal.IsSquadLeader && !principal.IsGuest && principal.Scope == "issue" && principal.IssueID != uuid.Nil &&
 		issue.ParentID.Valid && issue.ParentID.Bytes == principal.IssueID
 }

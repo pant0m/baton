@@ -135,6 +135,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, "/api/issues/"+cosIssueID+"/comments", `{"body":"Dispatched by Chief"}`)
 	projectFields(t, r, b, 201)
 
+	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodPatch, "/api/issues/"+cosIssueID, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, ordinaryAgent))
+	projectFields(t, r, b, 403)
+
 	finishRun(adminCosBundle.Run.ID)
 
 	// 3. Chief of Staff chat run triggered by non-admin MEMBER -> projects/runtimes/issues allowed, agents/squads MUST return 403!

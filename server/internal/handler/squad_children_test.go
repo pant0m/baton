@@ -62,6 +62,18 @@ func TestParentRunManagesSubIssuesOverHTTP(t *testing.T) {
 		t.Fatalf("no run claimed for Sub A")
 	}
 
+	grandchild, _ := f.create(t, fmt.Sprintf(`{"title":"Human-created grandchild","parent_id":%q,"assignee":{"type":"agent","id":%q}}`, subA, workerAID))
+	for _, op := range []struct{ method, suffix, body string }{
+		{"POST", "/comments", `{"body":"Please review"}`},
+		{"PATCH", "", fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, workerBID)},
+		{"POST", "/move", `{"status_key":"cancelled"}`},
+	} {
+		resp, body := f.bearer(t, workerA.RunToken, op.method, "/api/issues"+grandchild+op.suffix, op.body)
+		if resp.StatusCode != 403 {
+			t.Errorf("non-leader %s %s = %d %s, want 403", op.method, op.suffix, resp.StatusCode, body)
+		}
+	}
+
 	// The parent's run may comment on, reassign and cancel its sub-issues.
 	resp, body = f.bearer(t, leader.RunToken, "POST", "/api/issues/"+subA+"/comments", `{"body":"Your run failed twice; please try again."}`)
 	if resp.StatusCode != 201 {
