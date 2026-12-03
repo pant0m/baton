@@ -199,23 +199,21 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if in.ParentID != nil && !isOwnChild {
 			return Issue{}, ErrRunForbidden
 		}
+		canManageChild := isOwnChild && run.IsSquadLeader && !run.IsGuest
 		if in.SetAssignee {
-			if !run.IsSquadLeader || run.IsGuest || !isOwnChild || in.Assignee == nil {
+			if !canManageChild || in.Assignee == nil {
 				return Issue{}, ErrRunForbidden
 			}
 			if in.Assignee.Type == ActorSquad && in.Assignee.ID == run.SquadID {
 				return Issue{}, ErrRunForbidden
 			}
 		}
-		if in.ProjectID != nil && (!run.IsSquadLeader || run.IsGuest || !isOwnChild) {
+		if (in.ProjectID != nil || in.DependsOn != nil) && !canManageChild {
 			return Issue{}, ErrRunForbidden
 		}
 	}
 	if len(in.DependsOn) > maxIssueDependencies {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
-	}
-	if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff && len(in.DependsOn) > 0 {
-		return Issue{}, ErrRunForbidden
 	}
 	if in.DescriptionAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}

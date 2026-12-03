@@ -125,7 +125,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
 	principal, run := middleware.RunPrincipalFrom(r.Context())
 	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
-		allowedRunFields = append(allowedRunFields, "assignee", "project_id")
+		allowedRunFields = append(allowedRunFields, "assignee", "project_id", "depends_on")
 	}
 	// A run may only reassign through PATCH; the service limits it to the sub-issues of its own issue.
 	if r.Method == http.MethodPatch && run {
