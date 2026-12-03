@@ -77,6 +77,90 @@ func (f runAuthFixture) runRequest(t *testing.T, method, path, input string) (*h
 	return f.bearer(t, f.bundle.RunToken, method, path, input)
 }
 
+func agentListByID(t *testing.T, resp *http.Response, body string) map[string]map[string]json.RawMessage {
+	t.Helper()
+	var rows []map[string]json.RawMessage
+	fields := projectFields(t, resp, body, http.StatusOK)
+	if err := json.Unmarshal(fields["agents"], &rows); err != nil {
+		t.Fatalf("decode agent list: %v", err)
+	}
+	byID := make(map[string]map[string]json.RawMessage, len(rows))
+	for _, row := range rows {
+		byID[fieldID(t, row["id"])] = row
+	}
+	return byID
+}
+
+func TestRunTokenAgentRuntimeStatus(t *testing.T) {
+	f := newRunAuthFixture(t)
+	onlineAgent := f.bundle.Run.AgentID.String()
+	offline := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+	if err := db.New(f.server.Pool).TouchRuntimeHeartbeat(t.Context(), db.TouchRuntimeHeartbeatParams{
+		WorkspaceID: f.ws, ID: offline.ID, OwnerUserID: offline.OwnerUserID, Generation: offline.Generation,
+		LastHeartbeatAt: f.server.Clock.Now().Add(-2 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offlineAgent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Offline","runtime_id":%q}`, offline.ID))
+	unboundAgent := createAgent(t, f.projectFixture, `{"name":"Unbound"}`)
+	other := f.projectFixture
+	other.ws = f.otherWorkspace(t)
+	foreign := registerTestDaemon(t, other, f.pat, testDaemonRegistration())
+	if !foreign.Online {
+		t.Fatal("foreign runtime must be online")
+	}
+	foreignBinding := createAgent(t, f.projectFixture, `{"name":"Foreign Binding"}`)
+	// Agent writes reject foreign bindings, so seed the inconsistent row directly.
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE agents SET runtime_id = $3 WHERE workspace_id = $1 AND id = $2", f.ws, uuid.MustParse(foreignBinding), foreign.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(t *testing.T, row map[string]json.RawMessage, id, status string) {
+		t.Helper()
+		issueField(t, row, "id", jsonString(id))
+		issueField(t, row, "runtime_status", jsonString(status))
+		for _, key := range []string{
+			"runtime_id", "machine_name", "machine_id", "cli_kind", "cli_version",
+			"owner_user_id", "last_heartbeat_at", "capabilities", "max_concurrency", "boot_id", "generation",
+		} {
+			if _, ok := row[key]; ok {
+				t.Errorf("ordinary run response contains %q", key)
+			}
+		}
+	}
+	resp, body := f.runRequest(t, http.MethodGet, "/api/agents", "")
+	rows := agentListByID(t, resp, body)
+	for _, tc := range []struct{ name, id, status string }{
+		{"online", onlineAgent, "online"},
+		{"offline", offlineAgent, "offline"},
+		{"unbound", unboundAgent, "unbound"},
+		{"foreign", foreignBinding, "offline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, rows[tc.id], tc.id, tc.status)
+			resp, body := f.runRequest(t, http.MethodGet, "/api/agents/"+tc.id, "")
+			check(t, projectFields(t, resp, body, http.StatusOK), tc.id, tc.status)
+		})
+	}
+
+	checkUserAgent := func(row map[string]json.RawMessage) {
+		t.Helper()
+		issueField(t, row, "id", jsonString(onlineAgent))
+		issueField(t, row, "runtime_id", jsonString(f.bundle.Run.RuntimeID.String()))
+		if _, ok := row["runtime_status"]; ok {
+			t.Error("user response contains runtime_status")
+		}
+	}
+	resp, body = agentRequest(t, f.projectFixture, http.MethodGet, "", "")
+	checkUserAgent(agentListByID(t, resp, body)[onlineAgent])
+	resp, body = agentRequest(t, f.projectFixture, http.MethodGet, "/"+onlineAgent, "")
+	checkUserAgent(projectFields(t, resp, body, http.StatusOK))
+	resp, body = f.bearer(t, f.pat, http.MethodGet, "/api/agents", "", f.ws.String())
+	checkUserAgent(agentListByID(t, resp, body)[onlineAgent])
+	resp, body = f.bearer(t, f.pat, http.MethodGet, "/api/agents/"+onlineAgent, "", f.ws.String())
+	checkUserAgent(projectFields(t, resp, body, http.StatusOK))
+}
+
 func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	f := newRunAuthFixture(t)
 	agentPath := "/api/agents/" + f.bundle.Run.AgentID.String()
@@ -116,7 +200,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 	var runnerRow map[string]json.RawMessage
 	chiefFound := false
 	for _, row := range agents {
-		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
+		if len(row) != 7 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		if string(row["id"]) == jsonString(f.bundle.Run.AgentID.String()) {
@@ -129,7 +213,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 		t.Fatalf("expected Runner and chief of staff in agents = %s", body)
 	}
 	for _, row := range []map[string]json.RawMessage{runnerRow, detail} {
-		if len(row) != 6 || row["archived_at"] == nil || row["avatar"] == nil {
+		if len(row) != 7 || row["archived_at"] == nil || row["avatar"] == nil {
 			t.Errorf("unexpected agent fields: %v", row)
 		}
 		issueField(t, row, "id", jsonString(f.bundle.Run.AgentID.String()))
