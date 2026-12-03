@@ -40,11 +40,6 @@ DELETE FROM workflow_steps WHERE workspace_id = @workspace_id AND workflow_id = 
 -- name: GetDefaultWorkflowID :one
 SELECT id FROM workflows WHERE workspace_id = $1 AND is_default AND deleted_at IS NULL;
 
--- name: TouchDefaultWorkflow :one
-UPDATE workflows SET updated_at = @updated_at
-WHERE workspace_id = @workspace_id AND name = 'Default' AND deleted_at IS NULL
-RETURNING id;
-
 -- name: ClearDefaultWorkflow :exec
 UPDATE workflows SET is_default = false, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND is_default AND deleted_at IS NULL;
@@ -54,26 +49,20 @@ UPDATE workflows SET is_default = true, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id AND deleted_at IS NULL
 RETURNING *;
 
--- name: RemoveDefaultWorkflowStep :exec
-DELETE FROM workflow_steps
-WHERE workspace_id = @workspace_id AND workflow_id = @workflow_id AND status_key = @status_key;
-
--- name: RefreshDefaultWorkflowSteps :exec
+-- name: SeedDefaultWorkflowSteps :exec
 INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type)
 SELECT s.workspace_id, @workflow_id, s.key, row_number() OVER (
     ORDER BY CASE s.category WHEN 'unstarted' THEN 1 WHEN 'started' THEN 2 WHEN 'done' THEN 3 WHEN 'closed' THEN 4 END,
         s.position, s.key
 ) - 1, 'none'
 FROM issue_statuses s
-WHERE s.workspace_id = @workspace_id AND s.archived_at IS NULL
-ON CONFLICT (workflow_id, status_key) DO UPDATE SET position = EXCLUDED.position
-WHERE workflow_steps.workspace_id = EXCLUDED.workspace_id AND workflow_steps.position <> EXCLUDED.position;
+WHERE s.workspace_id = @workspace_id AND s.archived_at IS NULL;
 
 -- name: IsStatusUsedByWorkflow :one
 SELECT EXISTS (
     SELECT 1 FROM workflow_steps ws
     JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND w.name <> 'Default' AND w.deleted_at IS NULL
+    WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND w.deleted_at IS NULL
 );
 
 -- name: ListWorkflowsUsingSquad :many

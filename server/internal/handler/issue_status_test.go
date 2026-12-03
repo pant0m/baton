@@ -120,7 +120,11 @@ func TestExplicitStatusOnProjectChangeUsesTargetWorkflow(t *testing.T) {
 func TestStatusUsedByAnIssueCannotBeArchived(t *testing.T) {
 	f := newIssueFixture(t)
 	key := f.createIssueStatus(t, "Used", "started")
-	f.create(t, fmt.Sprintf(`{"title":"Issue","status_key":"%s"}`, key))
+	path, _ := f.create(t, `{"title":"Issue"}`)
+	// Simulate a stored issue whose status is no longer in its workflow.
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET status_key=$3 WHERE workspace_id=$1 AND id=$2", f.ws, path[1:], key); err != nil {
+		t.Fatal(err)
+	}
 	resp, body := statusRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/"+key, "")
 	assertStatusError(t, resp, body, 409, "status_in_use", "")
 }
@@ -130,6 +134,12 @@ func TestCreateVersusStatusArchiveLockOrder(t *testing.T) {
 		t.Run(fmt.Sprintf("archiveFirst=%t", archiveFirst), func(t *testing.T) {
 			f := newIssueFixture(t)
 			key := f.createIssueStatus(t, "Contended", "started")
+			input := fmt.Sprintf(`{"title":"Issue","status_key":%q}`, key)
+			if !archiveFirst {
+				workflow := strings.Replace(workflowBody, `{"status_key":"in_review","handler":{"type":"none"}}`, fmt.Sprintf(`{"status_key":%q}`, key), 1)
+				project, _ := f.projectWithWorkflow(t, workflow)
+				input = fmt.Sprintf(`{"title":"Issue","status_key":%q,"project_id":%q}`, key, project)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			tx, err := f.server.Pool.Begin(ctx)
@@ -148,7 +158,7 @@ func TestCreateVersusStatusArchiveLockOrder(t *testing.T) {
 			create, archive := make(chan result, 1), make(chan result, 1)
 			startCreate := func() {
 				go func() {
-					r, b := f.request(t, "POST", "", fmt.Sprintf(`{"title":"Issue","status_key":"%s"}`, key))
+					r, b := f.request(t, "POST", "", input)
 					create <- result{r.StatusCode, b}
 				}()
 			}

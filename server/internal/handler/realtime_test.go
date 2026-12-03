@@ -567,12 +567,12 @@ func TestStatusAndWorkflowEventsCarryNoRows(t *testing.T) {
 		status             int
 		events             []string
 	}{
-		{"POST", "/api/statuses", `{"name":"QA","category":"started"}`, 201, []string{"issue_status:changed", "issue_workflow:changed"}},
+		{"POST", "/api/statuses", `{"name":"QA","category":"started"}`, 201, []string{"issue_status:changed"}},
 		{"PATCH", "/api/statuses/qa", `{"name":"Verify"}`, 200, []string{"issue_status:changed"}},
 		{"PATCH", "/api/statuses/qa", `{"color":"#ff0000"}`, 200, []string{"issue_status:changed"}},
 		{"PATCH", "/api/statuses/qa", `{"color":"#FF0000"}`, 200, nil},
 		{"PUT", "/api/statuses/order", `{"category":"started","keys":["qa","in_progress","in_review","blocked"]}`, 204, []string{"issue_status:changed"}},
-		{"DELETE", "/api/statuses/qa", "", 204, []string{"issue_status:changed", "issue_workflow:changed"}},
+		{"DELETE", "/api/statuses/qa", "", 204, []string{"issue_status:changed"}},
 	} {
 		realtimeRequest(t, f.projectFixture, step.method, step.path, step.body, step.status)
 		for _, event := range step.events {
