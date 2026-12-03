@@ -260,13 +260,16 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await expect(inspector.getByRole("link", { name: t("docCommentRunReceipt") })).toHaveCount(0);
     await shot(page, "03_phase2_docs_tree_editor_outline_comments.png");
 
-    // Switch to History tab & rollback to v2!
+    // Open full-page split-pane History view & restore v2!
     await page.getByRole("button", {name:t("docMore")}).click();
     await page.getByRole("button", {name:t("docTabHistory")}).click({timeout: 5000});
-    await inspector.getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }), exact: true }).click();
+    const historyList = page.getByRole("complementary", { name: t("docHistoryListLabel") });
+    await expect(historyList).toBeVisible();
+    await historyList.getByRole("button", { name: /v2/u }).click();
+    await page.getByRole("button", { name: t("docHistoryRestoreVersionAction"), exact: true }).click();
     const rollbackDialog = page.getByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
     await rollbackDialog.getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }), exact: true }).click();
-    await expect(page.getByText(t("docRevisionBadge", { revision: 4 })).first()).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/${owner.slug}/docs/${docId}$`));
     await expect(page.getByText(/Bob 并发补充了高可用章节/u)).toBeVisible();
 
     // Module 7: Issue Deliverables & Multi-Version Review Sign-off Freeze!

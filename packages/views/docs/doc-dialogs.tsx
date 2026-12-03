@@ -233,9 +233,9 @@ export function MoveDocDialog({
   );
 }
 
-type DiffLine = { kind: "same" | "added" | "removed"; text: string };
+export type DiffLine = { kind: "same" | "added" | "removed"; text: string };
 
-function buildSimpleLineDiff(olderText: string, currentText: string): DiffLine[] {
+export function buildSimpleLineDiff(olderText: string, currentText: string): DiffLine[] {
   const older = olderText.split(/\r?\n/u);
   const current = currentText.split(/\r?\n/u);
   const lines: DiffLine[] = [];

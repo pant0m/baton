@@ -23,7 +23,7 @@ import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { NavigationLink } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
@@ -158,6 +158,7 @@ export default function DocumentWorkspace({
 }) {
   const api = useApi();
   const ws = useWorkspace();
+  const { push } = useNavigation();
   const cache = useQueryClient();
   const desktop = useDesktopState(useDesktopBridge());
   const shareOrigin = desktop?.serverUrl || globalThis.location?.origin || "";
@@ -374,7 +375,7 @@ export default function DocumentWorkspace({
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => action(() => setTab("history"))}
+                onClick={() => action(() => push(`${paths.doc(slug, doc.id)}/history`))}
               >
                 {t("docTabHistory")}
               </Button>
@@ -434,7 +435,7 @@ export default function DocumentWorkspace({
       <div
         className={panel ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]" : ""}
       >
-        <article className="min-w-0 py-5 pl-8">
+        <article className="min-w-0 py-5 pl-14">
           {session.status === "conflict" && session.latest && (
             <Callout tone="warning" role="alert">
               <strong>

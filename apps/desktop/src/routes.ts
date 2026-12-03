@@ -9,7 +9,8 @@ export type WorkspaceRoute =
   | { page: "issue"; issue: string }
   | { page: "project" | "agent" | "squad" | "skill" | "run"; id: string }
   | { page: "chats"; id?: string }
-  | { page: "docs"; docId?: string };
+  | { page: "docs"; docId?: string }
+  | { page: "docHistory"; docId: string };
 
 export function decodeSegment(segment: string): string {
   try {
@@ -47,6 +48,9 @@ export function workspaceRouteOf(rest: readonly string[]): WorkspaceRoute {
 
   if (section === undefined) return { page: "home" };
   if (section === "settings") return { page: "settings" };
+  if (section === "docs" && param !== undefined && extra === "history" && rest.length === 3) {
+    return { page: "docHistory", docId: decodeSegment(param) };
+  }
   if (extra !== undefined) return unknown;
 
   if (own(listPages, section)) return param === undefined ? { page: listPages[section] } : unknown;

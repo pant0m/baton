@@ -32,6 +32,16 @@ import {
 } from "./body-decorations";
 import { refreshBody } from "./refresh-body";
 import type { DocumentSession } from "./document-session";
+import {
+  DocBlockHandle,
+  convertTopLevelBlock,
+  deleteTopLevelBlock,
+  duplicateTopLevelBlock,
+  insertParagraphBelowBlock,
+  moveTopLevelBlock,
+  topLevelBlockElements,
+} from "./doc-block-handle";
+import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
 
@@ -70,13 +80,26 @@ export function RichBody(props: Props) {
     ws = useWorkspace();
   const latest = useRef(props);
   latest.current = props;
+  const wrapper = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null);
+    input = useRef<HTMLInputElement>(null),
+    fileAttachmentInput = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
   const bound = useRef(false);
   const rejoin = useRef<(() => void) | undefined>(undefined);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();
+  const [hoveredBlock, setHoveredBlock] = useState<{
+    index: number;
+    top: number;
+    hasAuthorAvatars: boolean;
+  } | null>(null);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const draggingBlock = useRef<number | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    gapIndex: number;
+    top: number;
+  } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const mentionSearch = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(0);
@@ -193,6 +216,7 @@ export function RichBody(props: Props) {
         return;
       }
       if (mentionSearch.current && document.activeElement === mentionSearch.current) return;
+      if (menu.current && document.activeElement && menu.current.contains(document.activeElement)) return;
       const { selection } = ed.state;
       if (ed.view.composing || !ed.isFocused) {
         setTrigger(undefined);
@@ -210,14 +234,24 @@ export function RichBody(props: Props) {
         from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
       let left = 0,
         top = 0;
+      const isSelection = from !== to;
       if (typeof Range.prototype.getClientRects === "function") {
-        const coords = ed.view.coordsAtPos(to),
-          bounds = element.getBoundingClientRect();
-        left = Math.max(
-          0,
-          Math.min(bounds.width - 160, coords.left - bounds.left),
-        );
-        top = coords.bottom - bounds.top;
+        const bounds = element.getBoundingClientRect();
+        if (isSelection) {
+          const startCoords = ed.view.coordsAtPos(from);
+          const endCoords = ed.view.coordsAtPos(to);
+          const midpoint = (startCoords.left + endCoords.left) / 2 - bounds.left;
+          left = Math.max(0, Math.min(Math.max(0, bounds.width - 340), midpoint - 140));
+          const above = startCoords.top - bounds.top - 46;
+          top = above >= 0 ? above : endCoords.bottom - bounds.top + 6;
+        } else {
+          const coords = ed.view.coordsAtPos(to);
+          left = Math.max(
+            0,
+            Math.min(bounds.width - 160, coords.left - bounds.left),
+          );
+          top = coords.bottom - bounds.top;
+        }
       }
       setActive(0);
       setTrigger({
@@ -231,7 +265,7 @@ export function RichBody(props: Props) {
     }
     async function insertAt(
       pos: number,
-      work: () => Promise<Record<string, unknown>>,
+      work: () => Promise<Record<string, unknown> | Record<string, unknown>[]>,
       fallback?: string,
     ) {
       const id = Symbol();
@@ -263,7 +297,31 @@ export function RichBody(props: Props) {
           attrs: { src: "/api/attachments/" + row.id, alt: file.name },
         };
       });
+    const uploadAttachmentFile = (file: File, pos: number) =>
+      void insertAt(pos, async () => {
+        const row = await api.uploadAttachment(file);
+        if (file.type.startsWith("image/")) {
+          return {
+            type: "image",
+            attrs: { src: "/api/attachments/" + row.id, alt: file.name },
+          };
+        }
+        return [
+          {
+            type: "text",
+            text: file.name,
+            marks: [
+              {
+                type: "link",
+                attrs: { href: "/api/attachments/" + row.id },
+              },
+            ],
+          },
+          { type: "text", text: " " },
+        ];
+      });
     const fileInput = input.current!;
+    const attachmentInput = fileAttachmentInput.current!;
     const choose = () => {
       if (!latest.current.readOnly) {
         for (const file of fileInput.files ?? [])
@@ -271,7 +329,15 @@ export function RichBody(props: Props) {
       }
       fileInput.value = "";
     };
+    const chooseAttachment = () => {
+      if (!latest.current.readOnly) {
+        for (const file of attachmentInput.files ?? [])
+          uploadAttachmentFile(file, ed.state.selection.from);
+      }
+      attachmentInput.value = "";
+    };
     fileInput.addEventListener("change", choose);
+    attachmentInput.addEventListener("change", chooseAttachment);
     const ed = new Editor({
       element,
       extensions,
@@ -367,6 +433,8 @@ export function RichBody(props: Props) {
           if (view.composing || event.isComposing) return false;
           return menuKey(event.key);
         },
+        handleScrollToSelection: () =>
+          typeof Range.prototype.getClientRects !== "function",
         handleDOMEvents: {
           compositionstart: () => {
             session.compose(true);
@@ -411,9 +479,12 @@ export function RichBody(props: Props) {
         link: (mark) => {
           const a = document.createElement("a");
           const href = String(mark.attrs.href);
-          if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href))
+          if (/^\/api\/attachments\/[0-9a-f-]+(?:\?download=1)?$/i.test(href)) {
             a.href = (api.baseUrl ?? "") + href.split("?")[0] + "?download=1";
-          else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
+            a.dataset.attachmentLink = "true";
+            a.className =
+              "inline-flex items-center gap-1 rounded-control border border-divider bg-surface-subtle px-1.5 py-0.5 text-caption no-underline hover:underline";
+          } else if (/^(https?:|mailto:|\/[^/]|#)/i.test(href)) a.href = href;
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           return { dom: a, contentDOM: a };
@@ -588,6 +659,7 @@ export function RichBody(props: Props) {
       ed.destroy();
       editor.current = undefined;
       fileInput.removeEventListener("change", choose);
+      attachmentInput.removeEventListener("change", chooseAttachment);
     };
   }, [api, ws.id, ws.slug]);
   useEffect(() => {
@@ -614,7 +686,11 @@ export function RichBody(props: Props) {
   ]);
   useEffect(() => {
     editor.current?.setEditable(!props.readOnly, false);
-    if (props.readOnly) setTrigger(undefined);
+    if (props.readOnly) {
+      setTrigger(undefined);
+      setHoveredBlock(null);
+      setBlockMenuOpen(false);
+    }
   }, [props.readOnly]);
   const ready = !props.readOnly && props.session.canJoinLive;
   useEffect(() => {
@@ -624,9 +700,147 @@ export function RichBody(props: Props) {
       join();
     }
   }, [ready]);
+  function resolveBlockHover(clientY: number) {
+    if (props.readOnly || blockMenuOpen || draggingBlock.current !== null) return;
+    const container = wrapper.current;
+    const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
+    if (!container || !pmRoot) return;
+    const blocks = topLevelBlockElements(pmRoot);
+    if (!blocks.length) return;
+    const containerRect = container.getBoundingClientRect();
+    let bestIndex = -1;
+    let bestTop = 0;
+    let bestDistance = Infinity;
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i]!.getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        bestIndex = i;
+        bestTop = rect.top - containerRect.top;
+        bestDistance = 0;
+        break;
+      }
+      const dist = Math.min(Math.abs(clientY - rect.top), Math.abs(clientY - rect.bottom));
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestIndex = i;
+        bestTop = rect.top - containerRect.top;
+      }
+    }
+    if (bestIndex < 0 || bestDistance > 48) return;
+    const hasAuthorAvatars = Boolean(pmRoot.querySelector("[data-author-avatar]"));
+    setHoveredBlock((prev) =>
+      prev &&
+      prev.index === bestIndex &&
+      Math.abs(prev.top - bestTop) < 1 &&
+      prev.hasAuthorAvatars === hasAuthorAvatars
+        ? prev
+        : { index: bestIndex, top: bestTop, hasAuthorAvatars },
+    );
+  }
+
+  function resolveDropGap(clientY: number): { gapIndex: number; top: number } | null {
+    const container = wrapper.current;
+    const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
+    if (!container || !pmRoot) return null;
+    const blocks = topLevelBlockElements(pmRoot);
+    if (!blocks.length) return null;
+    const containerRect = container.getBoundingClientRect();
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i]!.getBoundingClientRect();
+      const mid = (rect.top + rect.bottom) / 2;
+      if (clientY < mid) {
+        return { gapIndex: i, top: rect.top - containerRect.top };
+      }
+    }
+    const lastRect = blocks.at(-1)!.getBoundingClientRect();
+    return { gapIndex: blocks.length, top: lastRect.bottom - containerRect.top };
+  }
+
   const ed = editor.current;
   return (
-    <div className="relative min-w-0">
+    <div
+      ref={wrapper}
+      className="relative min-w-0"
+      onMouseMove={(event) => resolveBlockHover(event.clientY)}
+      onMouseLeave={() => {
+        if (!blockMenuOpen && draggingBlock.current === null) {
+          setHoveredBlock(null);
+        }
+      }}
+      onDragOver={(event) => {
+        if (draggingBlock.current === null || props.readOnly) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const gap = resolveDropGap(event.clientY);
+        if (gap) setDropIndicator(gap);
+      }}
+      onDrop={(event) => {
+        if (draggingBlock.current === null || props.readOnly || !ed) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const fromIndex = draggingBlock.current;
+        const gap = resolveDropGap(event.clientY);
+        draggingBlock.current = null;
+        setDropIndicator(null);
+        if (gap) {
+          moveTopLevelBlock(ed, fromIndex, gap.gapIndex);
+        }
+      }}
+    >
+      {!props.readOnly && hoveredBlock && ed && (
+        <DocBlockHandle
+          blockIndex={hoveredBlock.index}
+          top={hoveredBlock.top}
+          hasAuthorAvatars={hoveredBlock.hasAuthorAvatars}
+          menuOpen={blockMenuOpen}
+          onAddBelow={() => {
+            setBlockMenuOpen(false);
+            const cursorPos = insertParagraphBelowBlock(ed, hoveredBlock.index);
+            if (cursorPos !== null) {
+              setActive(0);
+              setTrigger({
+                from: cursorPos,
+                to: cursorPos,
+                left: 0,
+                top: hoveredBlock.top + 32,
+                value: "",
+                kind: "block",
+              });
+            }
+          }}
+          onToggleMenu={() => setBlockMenuOpen((open) => !open)}
+          onCloseMenu={() => setBlockMenuOpen(false)}
+          onConvert={(target) => {
+            convertTopLevelBlock(ed, hoveredBlock.index, target);
+            setBlockMenuOpen(false);
+          }}
+          onDuplicate={() => {
+            duplicateTopLevelBlock(ed, hoveredBlock.index);
+            setBlockMenuOpen(false);
+          }}
+          onDelete={() => {
+            deleteTopLevelBlock(ed, hoveredBlock.index);
+            setBlockMenuOpen(false);
+            setHoveredBlock(null);
+          }}
+          onDragStart={(index) => {
+            draggingBlock.current = index;
+            setBlockMenuOpen(false);
+          }}
+          onDragEnd={() => {
+            draggingBlock.current = null;
+            setDropIndicator(null);
+          }}
+        />
+      )}
+      {dropIndicator && (
+        <div
+          aria-hidden="true"
+          data-block-drop-indicator={dropIndicator.gapIndex}
+          className="pointer-events-none absolute right-0 left-0 z-20 h-0.5 rounded-full bg-action"
+          style={{ top: Math.max(0, dropIndicator.top) }}
+        />
+      )}
       <div
         ref={host}
         onClick={(event) => {
@@ -635,9 +849,16 @@ export function RichBody(props: Props) {
             ?.getAttribute("data-thread");
           if (thread) props.onThread(thread);
         }}
-        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
+        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />
+      <input
+        ref={fileAttachmentInput}
+        type="file"
+        data-file-upload="attachment"
+        hidden
+        multiple
+      />
       {Array.from(portals, ([el, child]) => createPortal(child, el))}
       {error && (
         <Callout tone="warning" role="alert">
@@ -647,23 +868,26 @@ export function RichBody(props: Props) {
       {trigger && ed && (
         <div
           ref={menu}
-          className="absolute z-10 w-40 max-w-full"
+          className={
+            trigger.kind === "comment"
+              ? "absolute z-20 w-max max-w-full"
+              : "absolute z-20 w-52 max-w-full"
+          }
           style={{ left: trigger.left, top: trigger.top }}
         >
           {trigger.kind === "comment" ? (
-            <button
-              type="button"
-              className="rounded-control border bg-surface px-2 py-1 text-caption"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
+            <DocSelectionToolbar
+              editor={ed}
+              from={trigger.from}
+              to={trigger.to}
+              onClose={() => setTrigger(undefined)}
+              onComment={() => {
                 props.onComment(
                   selectionAnchor(ed.state.doc, trigger.from, trigger.to),
                 );
                 setTrigger(undefined);
               }}
-            >
-              {t("docSelectionComment")}
-            </button>
+            />
           ) : trigger.kind === "mention" ? (
             <>
             <Input ref={mentionSearch} autoFocus aria-label={t("docMentionSearch")}
@@ -705,6 +929,8 @@ export function RichBody(props: Props) {
               {...trigger}
               term={trigger.value}
               image={() => input.current?.click()}
+              file={() => fileAttachmentInput.current?.click()}
+              onDone={() => setTrigger(undefined)}
             />
           )}
         </div>

@@ -36,6 +36,7 @@ describe("workspaceRouteOf", () => {
   it("opens the documents library, a single document and the dashboard", () => {
     assert.deepEqual(workspaceRouteOf(["docs"]), { page: "docs" });
     assert.deepEqual(workspaceRouteOf(["docs", "doc%2F1"]), { page: "docs", docId: "doc/1" });
+    assert.deepEqual(workspaceRouteOf(["docs", "doc%2F1", "history"]), { page: "docHistory", docId: "doc/1" });
     assert.deepEqual(workspaceRouteOf(["dashboard"]), { page: "dashboard" });
   });
 

@@ -345,8 +345,7 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   expect(await screen.findByText("My unsaved title")).toBeTruthy();
   fill(t("docTitleLabel"), "Recovered title");
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({expected_revision:3,title:"Recovered title"}), {timeout:3500});
-  fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
-  fireEvent.click(screen.getByRole("button", {name:t("docTabHistory")}));
+  fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
   expect(await within(inspector).findByText("Initial commit")).toBeTruthy();
   fireEvent.click(within(inspector).getAllByRole("button", { name: t("docHistoryPreviewAction") })[1]!);
   const previewDialog = await screen.findByRole("dialog", {
@@ -538,8 +537,7 @@ test("document history localizes the initial revision summary without rewriting 
   });
 
   await screen.findByLabelText(t("docContentLabel"));
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
-  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
 
   const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
   const items = await within(inspector).findAllByRole("listitem");
@@ -622,8 +620,7 @@ test("document history localizes stored and newly created rollback summaries whi
   });
 
   await screen.findByLabelText(t("docContentLabel"));
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
-  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
 
   const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
   const initialItems = await within(inspector).findAllByRole("listitem");
@@ -680,8 +677,7 @@ test("document rollback asks for confirmation naming the version and cancels cle
 
   const contentEl = await screen.findByLabelText(t("docContentLabel"));
   expect(contentEl.textContent).toContain("Current v3 body");
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
-  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
 
   const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
   const items = await within(inspector).findAllByRole("listitem");
@@ -779,7 +775,7 @@ test("archived document page is read-only, shows archived badge and restore acti
   // History preview remains available while rollback action is hidden when archived.
   fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
   expect(screen.queryByRole("button", { name: t("docMoveAction") })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
   const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
   await within(inspector).findByText("Second version");
   expect(within(inspector).queryByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) })).toBeNull();

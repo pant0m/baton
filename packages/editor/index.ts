@@ -1,4 +1,10 @@
-import { Extension, Node as ExtensionNode, getSchema } from "@tiptap/core";
+import {
+  Extension,
+  Mark as ExtensionMark,
+  Node as ExtensionNode,
+  getSchema,
+  mergeAttributes,
+} from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import {
@@ -85,7 +91,49 @@ const sourceAttribute = Extension.create({
     },
   ],
 });
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    highlight: {
+      setHighlight: () => ReturnType;
+      toggleHighlight: () => ReturnType;
+      unsetHighlight: () => ReturnType;
+    };
+  }
+}
+
+export const Highlight = ExtensionMark.create({
+  name: "highlight",
+  parseHTML() {
+    return [{ tag: "mark" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["mark", mergeAttributes(HTMLAttributes), 0];
+  },
+  addCommands() {
+    return {
+      setHighlight:
+        () =>
+        ({ commands }) =>
+          commands.setMark(this.name),
+      toggleHighlight:
+        () =>
+        ({ commands }) =>
+          commands.toggleMark(this.name),
+      unsetHighlight:
+        () =>
+        ({ commands }) =>
+          commands.unsetMark(this.name),
+    };
+  },
+  addKeyboardShortcuts() {
+    return {
+      "Mod-Shift-h": () => this.editor.commands.toggleHighlight(),
+    };
+  },
+});
+
 export const extensions = [
+  Highlight,
   StarterKit.configure({
     bulletList: false,
     orderedList: false,
@@ -126,6 +174,53 @@ export const schema = getSchema(extensions);
 const originals = new WeakMap<object, PMNode>();
 const serialized = new WeakMap<PMNode, string>();
 
+function fromInlineChildren(
+  schema: Schema,
+  items: readonly RootContent[],
+  source: string,
+  definitions: Map<string, Definition>,
+  marks: readonly Mark[],
+): PMNode[] {
+  const result: PMNode[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (item.type === "html" && /^<mark>$/i.test(item.value)) {
+      let depth = 1;
+      let close = -1;
+      for (let j = i + 1; j < items.length; j++) {
+        const candidate = items[j]!;
+        if (candidate.type === "html" && /^<mark>$/i.test(candidate.value)) {
+          depth++;
+        } else if (
+          candidate.type === "html" &&
+          /^<\/mark>$/i.test(candidate.value)
+        ) {
+          depth--;
+          if (depth === 0) {
+            close = j;
+            break;
+          }
+        }
+      }
+      if (close > i + 1 && schema.marks.highlight) {
+        const inner = items.slice(i + 1, close);
+        const nextMarks = marks.some((m) => m.type.name === "highlight")
+          ? marks
+          : [...marks, schema.mark("highlight")];
+        result.push(
+          ...fromInlineChildren(schema, inner, source, definitions, nextMarks),
+        );
+        i = close;
+        continue;
+      }
+    }
+    result.push(
+      ...fromMarkdown(schema, item, source, definitions, true, marks),
+    );
+  }
+  return result;
+}
+
 function fromMarkdown(
   schema: Schema,
   n: RootContent,
@@ -136,9 +231,17 @@ function fromMarkdown(
 ): PMNode[] {
   const children = (asInline = false, inherited = marks) =>
     "children" in n
-      ? n.children.flatMap((c) =>
-          fromMarkdown(schema, c, source, definitions, asInline, inherited),
-        )
+      ? asInline
+        ? fromInlineChildren(
+            schema,
+            n.children as readonly RootContent[],
+            source,
+            definitions,
+            inherited,
+          )
+        : n.children.flatMap((c) =>
+            fromMarkdown(schema, c, source, definitions, asInline, inherited),
+          )
       : [];
   const node = (
     type: string,
@@ -279,8 +382,12 @@ function fromMarkdown(
                 schema.node(
                   "paragraph",
                   null,
-                  cell.children.flatMap((c) =>
-                    fromMarkdown(schema, c, source, definitions, true),
+                  fromInlineChildren(
+                    schema,
+                    cell.children as readonly RootContent[],
+                    source,
+                    definitions,
+                    [],
                   ),
                 ),
               ]),
@@ -388,7 +495,7 @@ function appendInline(result: Ast[], item: Ast) {
   const previous = result.at(-1);
   if (
     previous?.type === item.type &&
-    ["strong", "emphasis", "delete", "link"].includes(item.type) &&
+    ["strong", "emphasis", "delete", "link", "highlight"].includes(item.type) &&
     previous.url === item.url &&
     previous.title === item.title &&
     previous.children &&
@@ -396,6 +503,23 @@ function appendInline(result: Ast[], item: Ast) {
   ) {
     for (const child of item.children) appendInline(previous.children, child);
   } else result.push(item);
+}
+function expandHighlights(node: Ast): Ast {
+  if (!node.children) return node;
+  const expanded: Ast[] = [];
+  for (const child of node.children) {
+    if (child.type === "highlight") {
+      const inner = expandHighlights(child);
+      expanded.push(
+        { type: "html", value: "<mark>" },
+        ...(inner.children ?? []),
+        { type: "html", value: "</mark>" },
+      );
+    } else {
+      expanded.push(expandHighlights(child));
+    }
+  }
+  return { ...node, children: expanded };
 }
 function astNode(n: PMNode): Ast {
   const children = () => {
@@ -512,10 +636,12 @@ function astNode(n: PMNode): Ast {
         children: [ast],
       };
     const type = (
-      { bold: "strong", italic: "emphasis", strike: "delete" } as Record<
-        string,
-        string
-      >
+      {
+        bold: "strong",
+        italic: "emphasis",
+        strike: "delete",
+        highlight: "highlight",
+      } as Record<string, string>
     )[mark.type.name];
     if (type) ast = { type, children: [ast] };
   }
@@ -545,7 +671,10 @@ function unchanged(node: PMNode) {
 function serialize(node: PMNode) {
   return (
     markdown
-      .stringify({ type: "root", children: [astNode(node) as RootContent] })
+      .stringify({
+        type: "root",
+        children: [expandHighlights(astNode(node)) as RootContent],
+      })
       .replace(/\n$/, "") + (node.attrs.source?.match(/[\r\n]*$/)?.[0] ?? "")
   );
 }
