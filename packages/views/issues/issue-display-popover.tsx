@@ -152,10 +152,10 @@ export function IssueDisplayPopover({
       <div className="grid gap-2 border-t border-divider/80 pt-3">
         {view === "swimlane" ? (
           <label className="flex items-center justify-between gap-2 text-control">
-            <span className="text-muted">{t("issueDisplaySwimlaneBy")}</span>
+            <span className="shrink-0 whitespace-nowrap text-muted">{t("issueDisplaySwimlaneBy")}</span>
             <Select
               aria-label={t("issueDisplaySwimlaneBy")}
-              className="h-7! w-36 py-0! text-control"
+              className="h-7! w-36! py-0! text-control"
               value={swimlaneBy}
               onChange={event => onSetSwimlaneBy(event.currentTarget.value as IssueSwimlaneBy)}
             >
@@ -166,10 +166,10 @@ export function IssueDisplayPopover({
           </label>
         ) : (
           <label className="flex items-center justify-between gap-2 text-control">
-            <span className="text-muted">{t("issueDisplayGroupBy")}</span>
+            <span className="shrink-0 whitespace-nowrap text-muted">{t("issueDisplayGroupBy")}</span>
             <Select
               aria-label={t("issueDisplayGroupBy")}
-              className="h-7! w-36 py-0! text-control"
+              className="h-7! w-36! py-0! text-control"
               value={groupBy}
               onChange={event => onSetGroupBy(event.currentTarget.value as IssueGroupBy)}
             >
@@ -181,11 +181,11 @@ export function IssueDisplayPopover({
         )}
 
         <div className="flex items-center justify-between gap-2 text-control">
-          <span className="text-muted">{t("issueDisplaySortBy")}</span>
+          <span className="shrink-0 whitespace-nowrap text-muted">{t("issueDisplaySortBy")}</span>
           <div className="flex items-center gap-1.5">
             <Select
               aria-label={t("issueDisplaySortBy")}
-              className="h-7! w-28 py-0! text-control"
+              className="h-7! w-28! py-0! text-control"
               value={sortBy}
               onChange={event => onSetSort(event.currentTarget.value as IssueSortBy)}
             >
