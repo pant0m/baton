@@ -2,19 +2,34 @@ import { issueStartOutcome, type Actor, type Agent, type Issue, type ResolvedIss
 import { lazy, Suspense, useState } from "react";
 import { t } from "../i18n";
 import { isSquadSelectable } from "../shared/actor-options";
-import { statusLabel } from "../shared/status-label";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import type { IssueStartPrompt } from "./issue-start-dialog";
 import { actorLabel } from "./issue-display";
 
 type StartIssue = Pick<Issue, "assignee" | "statusKey" | "projectId" | "waitingCount" | "startDeferred">;
 type ApplyAssignment = (statusKey?: "backlog") => void;
+type PendingStart =
+  | { kind: "assignment"; assignee: Actor | null; apply: ApplyAssignment }
+  | {
+    kind: "backlog";
+    statusKey: string;
+    assignee: Actor | null;
+    count: number;
+    batch: boolean;
+    apply: (deferStart?: true) => void;
+    allowDefer: boolean;
+  };
 
 const IssueStartDialog = lazy(() => import("./issue-start-dialog"));
 
 export function useIssueStartConfirmation(statuses: readonly Status[], agents?: readonly Agent[], squads?: readonly Squad[]) {
-  const [pending, setPending] = useState<IssueStartPrompt>();
+  const [pending, setPending] = useState<PendingStart>();
   const statusCategory = (key: string) => statuses.find(status => status.key === key)?.category;
   const nameOf = (assignee: Actor | null) => actorLabel(assignee, undefined, false, agents, squads);
+  const statusOf = (key: string) => {
+    const matched = statuses.find(item => item.key === key);
+    return matched ? statusLabel(matched) : statusKeyLabel(key);
+  };
 
   function confirmAssignment(issues: readonly StartIssue[], assignee: Actor | null, apply: ApplyAssignment) {
     if (issues.some(issue => issueStartOutcome({
@@ -23,7 +38,7 @@ export function useIssueStartConfirmation(statuses: readonly Status[], agents?: 
       assignee,
       statusCategory: statusCategory(issue.statusKey),
     }) === "start")) {
-      setPending({ kind: "assignment", name: nameOf(assignee), apply });
+      setPending({ kind: "assignment", assignee, apply });
     } else {
       apply();
     }
@@ -51,16 +66,31 @@ export function useIssueStartConfirmation(statuses: readonly Status[], agents?: 
     });
     const first = starting[0];
     if (!first) return false;
-    const status = statusLabel(statuses.find(item => item.key === statusKey) ?? statusKey);
-    const description = batch
-      ? t("issueBacklogStartsBatch", { count: starting.length, status })
-      : t("issueBacklogStartsAssignee", { name: nameOf(first.issue.assignee), status });
-    setPending({ kind: "backlog", description, apply, allowDefer });
+    setPending({
+      kind: "backlog",
+      statusKey,
+      assignee: first.issue.assignee,
+      count: starting.length,
+      batch,
+      apply,
+      allowDefer,
+    });
     return true;
   }
 
-  const dialog = pending && <Suspense fallback={null}>
-    <IssueStartDialog prompt={pending} onClose={() => setPending(undefined)} />
+  const prompt: IssueStartPrompt | undefined = pending && (pending.kind === "assignment"
+    ? { kind: "assignment", name: nameOf(pending.assignee), apply: pending.apply }
+    : {
+      kind: "backlog",
+      description: pending.batch
+        ? t("issueBacklogStartsBatch", { count: pending.count, status: statusOf(pending.statusKey) })
+        : t("issueBacklogStartsAssignee", { name: nameOf(pending.assignee), status: statusOf(pending.statusKey) }),
+      apply: pending.apply,
+      allowDefer: pending.allowDefer,
+    });
+
+  const dialog = prompt && <Suspense fallback={null}>
+    <IssueStartDialog prompt={prompt} onClose={() => setPending(undefined)} />
   </Suspense>;
   return { confirmAssignment, confirmBacklogExit, dialog };
 }
