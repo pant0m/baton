@@ -1,0 +1,7 @@
+{
+  "models": [
+    { "slug": "gpt-6.2-astra", "display_name": "GPT-6.2 Astra", "visibility": "list", "priority": 20 },
+    { "slug": "gpt-reserve", "display_name": "GPT Reserve", "visibility": "hide", "priority": 0 },
+    { "slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "priority": 10 }
+  ]
+}

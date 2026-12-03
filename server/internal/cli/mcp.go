@@ -970,8 +970,9 @@ func batonMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
-			Name:        "baton_list_roster",
-			Description: "List active agents and squads in a workspace along with runtime online status.",
+			Name: "baton_list_roster",
+			Description: "List active agents and squads in a workspace. Agent runtime_status and squad leader_runtime_status can be online, offline, unbound, or unknown. " +
+				"Unknown means the status could not be determined. The corresponding runtime_online or leader_runtime_online field is omitted in that case.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1967,7 +1968,8 @@ type mcpRosterAgent struct {
 	RuntimeID      *string `json:"runtime_id"`
 	RuntimeMachine string  `json:"runtime_machine,omitempty"`
 	RuntimeCLIKind string  `json:"runtime_cli_kind,omitempty"`
-	RuntimeOnline  bool    `json:"runtime_online"`
+	RuntimeStatus  string  `json:"runtime_status"`
+	RuntimeOnline  *bool   `json:"runtime_online,omitempty"`
 }
 
 type mcpRosterSquad struct {
@@ -1976,7 +1978,8 @@ type mcpRosterSquad struct {
 	Description         string           `json:"description,omitempty"`
 	Mode                string           `json:"mode"`
 	LeaderAgentID       string           `json:"leader_agent_id"`
-	LeaderRuntimeOnline bool             `json:"leader_runtime_online"`
+	LeaderRuntimeStatus string           `json:"leader_runtime_status"`
+	LeaderRuntimeOnline *bool            `json:"leader_runtime_online,omitempty"`
 	Members             []squadMemberRow `json:"members"`
 }
 
@@ -2348,11 +2351,12 @@ func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map
 
 	var agentsResp struct {
 		Agents []struct {
-			ID          string  `json:"id"`
-			Name        string  `json:"name"`
-			Description string  `json:"description"`
-			Model       string  `json:"model"`
-			RuntimeID   *string `json:"runtime_id"`
+			ID            string  `json:"id"`
+			Name          string  `json:"name"`
+			Description   string  `json:"description"`
+			Model         string  `json:"model"`
+			RuntimeID     *string `json:"runtime_id"`
+			RuntimeStatus string  `json:"runtime_status"`
 		} `json:"agents"`
 	}
 	if err := client.Do(ctx, http.MethodGet, agentsPath, nil, &agentsResp); err != nil {
@@ -2366,46 +2370,60 @@ func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map
 		return nil, err
 	}
 
-	runtimesByID := make(map[string]runtimeRow)
+	runAuthenticated := client.runAuthenticated()
+	var runtimesByID map[string]runtimeRow
 	var runtimesList []runtimeRow
-	if !client.runAuthenticated() {
+	if !runAuthenticated {
 		var runtimesResp struct {
 			Runtimes []runtimeRow `json:"runtimes"`
 		}
-		if err := client.Do(ctx, http.MethodGet, runtimesPath, nil, &runtimesResp); err != nil {
+		// Keep the HTTP status for the optional runtime list instead of replacing a 401 with login advice.
+		runtimeClient := *client
+		runtimeClient.unauthorized = nil
+		if err := runtimeClient.Do(ctx, http.MethodGet, runtimesPath, nil, &runtimesResp); err != nil {
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) || (apiErr.Status != http.StatusForbidden && apiErr.Status != http.StatusUnauthorized && apiErr.Status != http.StatusNotFound) {
 				return nil, err
 			}
 		} else {
 			runtimesList = runtimesResp.Runtimes
-			for _, rt := range runtimesResp.Runtimes {
+			runtimesByID = make(map[string]runtimeRow, len(runtimesList))
+			for _, rt := range runtimesList {
 				runtimesByID[rt.ID] = rt
 			}
 		}
 	}
-	if runtimesList == nil {
-		runtimesList = []runtimeRow{}
-	}
 
-	agentOnline := make(map[string]bool, len(agentsResp.Agents))
+	agentsByID := make(map[string]mcpRosterAgent, len(agentsResp.Agents))
 	rosterAgents := make([]mcpRosterAgent, 0, len(agentsResp.Agents))
 	for _, a := range agentsResp.Agents {
 		entry := mcpRosterAgent{
-			ID:          a.ID,
-			Name:        a.Name,
-			Description: a.Description,
-			Model:       a.Model,
-			RuntimeID:   a.RuntimeID,
+			ID:            a.ID,
+			Name:          a.Name,
+			Description:   a.Description,
+			Model:         a.Model,
+			RuntimeID:     a.RuntimeID,
+			RuntimeStatus: "unknown",
 		}
-		if a.RuntimeID != nil && *a.RuntimeID != "" {
-			if rt, ok := runtimesByID[*a.RuntimeID]; ok {
-				entry.RuntimeMachine = rt.MachineName
-				entry.RuntimeCLIKind = rt.CLIKind
-				entry.RuntimeOnline = rt.Online
+		switch {
+		case runAuthenticated:
+			switch a.RuntimeStatus {
+			case "online", "offline", "unbound":
+				entry.RuntimeStatus = a.RuntimeStatus
 			}
+		case a.RuntimeID == nil || *a.RuntimeID == "":
+			entry.RuntimeStatus = "unbound"
+		case runtimesList != nil:
+			rt := runtimesByID[*a.RuntimeID]
+			entry.RuntimeStatus = rt.status()
+			entry.RuntimeMachine = rt.MachineName
+			entry.RuntimeCLIKind = rt.CLIKind
 		}
-		agentOnline[a.ID] = entry.RuntimeOnline
+		if entry.RuntimeStatus != "unknown" {
+			online := entry.RuntimeStatus == "online"
+			entry.RuntimeOnline = &online
+		}
+		agentsByID[a.ID] = entry
 		rosterAgents = append(rosterAgents, entry)
 	}
 
@@ -2415,23 +2433,31 @@ func (s *mcpStdioServer) fetchRoster(ctx context.Context, workspace string) (map
 		if members == nil {
 			members = []squadMemberRow{}
 		}
+		leader, ok := agentsByID[sq.LeaderAgentID]
+		if !ok {
+			leader.RuntimeStatus = "unknown"
+		}
 		rosterSquads = append(rosterSquads, mcpRosterSquad{
 			ID:                  sq.ID,
 			Name:                sq.Name,
 			Description:         sq.Description,
 			Mode:                sq.Mode,
 			LeaderAgentID:       sq.LeaderAgentID,
-			LeaderRuntimeOnline: agentOnline[sq.LeaderAgentID],
+			LeaderRuntimeStatus: leader.RuntimeStatus,
+			LeaderRuntimeOnline: leader.RuntimeOnline,
 			Members:             members,
 		})
 	}
 
-	return map[string]any{
+	roster := map[string]any{
 		"workspace_id": wsID,
 		"agents":       rosterAgents,
 		"squads":       rosterSquads,
-		"runtimes":     runtimesList,
-	}, nil
+	}
+	if runtimesList != nil {
+		roster["runtimes"] = runtimesList
+	}
+	return roster, nil
 }
 
 func mcpConnectCommand(deps Deps, workspaceFlag, serverFlag *string) *cobra.Command {

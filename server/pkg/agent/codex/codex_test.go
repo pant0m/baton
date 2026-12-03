@@ -3,7 +3,9 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -330,40 +332,112 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_
 	}
 }
 
+var wantCodexModels = []protocol.RuntimeModel{
+	{ID: "gpt-6.2-sol", ModelID: "gpt-6.2-sol", Name: "GPT-6.2 Sol", Provider: "openai", Reasoning: true},
+	{ID: "gpt-6.2-astra", ModelID: "gpt-6.2-astra", Name: "GPT-6.2 Astra", Provider: "openai", Reasoning: true},
+}
+
 func TestListModels(t *testing.T) {
-	out, err := Adapter{}.ListModels(t.Context(), agent.ListModelsOptions{})
+	a := fakeCodex(t, `test "$#" = 2 && test "$1 $2" = 'debug models' || exit 2
+exec /bin/cat testdata/models.json`)
+	out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
 	if err != nil || out.DefaultModel != "" {
 		t.Fatalf("models = %+v, %v", out, err)
 	}
-	var ids []string
-	for _, m := range out.Models {
-		if m.Provider != "openai" || !m.Reasoning {
-			t.Fatalf("model = %+v", m)
-		}
-		ids = append(ids, m.ID)
+	if !slices.Equal(out.Models, wantCodexModels) {
+		t.Fatalf("models do not match the fixture: %+v", out.Models)
 	}
-	if !slices.Equal(ids, []string{"gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "o4-mini", "o3"}) {
-		t.Fatalf("ids = %v", ids)
+}
+
+func TestListModelsValidatesAndRedactsFields(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "codex-model-secret")
+	a := fakeCodex(t, `printf '%s\n' '{"models":[
+{"slug":"", "visibility":"list"},
+{"slug":"bad model", "visibility":"list"},
+{"slug":"model-'"$OPENAI_API_KEY"'", "visibility":"list"},
+{"slug":"gpt-visible", "display_name":"Visible '"$OPENAI_API_KEY"'", "visibility":"list"},
+{"slug":"gpt-no-name", "visibility":"list", "priority":1},
+{"slug":"gpt-no-visibility"}
+]}'`)
+	out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
+	want := []protocol.RuntimeModel{
+		{ID: "gpt-visible", ModelID: "gpt-visible", Name: "Visible [REDACTED]", Provider: "openai", Reasoning: true},
+		{ID: "gpt-no-name", ModelID: "gpt-no-name", Name: "gpt-no-name", Provider: "openai", Reasoning: true},
+	}
+	if err != nil || !slices.Equal(out.Models, want) {
+		t.Fatalf("models = %+v, %v", out, err)
+	}
+}
+
+func TestListModelsLargeOutput(t *testing.T) {
+	fixture := filepath.Join(t.TempDir(), "models.json")
+	data := `{"models":[{"slug":"gpt-large", "visibility":"list", "base_instructions":"` + strings.Repeat("a", 1<<20) + `"}]}`
+	if err := os.WriteFile(fixture, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_MODELS_FIXTURE", fixture)
+	a := fakeCodex(t, `exec /bin/cat "$CODEX_MODELS_FIXTURE"`)
+	out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
+	if err != nil || len(out.Models) != 1 || out.Models[0].ID != "gpt-large" {
+		t.Fatalf("models = %+v, %v", out, err)
+	}
+}
+
+func TestListModelsErrors(t *testing.T) {
+	for name, script := range map[string]string{
+		"unsupported command": `printf 'private-cli-output\n' >&2; exit 2`,
+		"invalid JSON":        `printf 'private-cli-output\n'`,
+		"no visible models":   `printf '%s\n' '{"models":[{"slug":"private-cli-output","visibility":"hide"}]}'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := fakeCodex(t, script)
+			out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
+			if err == nil || len(out.Models) != 0 {
+				t.Fatalf("models = %+v, %v", out, err)
+			}
+			if strings.Contains(err.Error(), "private-cli-output") {
+				t.Fatalf("model error leaked output: %v", err)
+			}
+		})
+	}
+}
+
+func TestListModelsTimeout(t *testing.T) {
+	a := fakeCodex(t, `exec /bin/sleep 30`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, err := a.ListModels(ctx, agent.ListModelsOptions{Timeout: 50 * time.Millisecond})
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatalf("models error = %v, parent context = %v", err, ctx.Err())
 	}
 }
 
 func TestProviderStatus(t *testing.T) {
-	for name, test := range map[string]struct{ script, status, authType, reason string }{
-		"chatgpt":       {`printf 'Logged in using ChatGPT\n' >&2`, "ready", "oauth", ""},
-		"api key":       {`printf 'Logged in using an API key - sk-proj-***ABCD\n'`, "ready", "api_key", ""},
-		"not logged in": {`printf 'Not logged in\n' >&2; exit 1`, "not_ready", "", "credentials_not_configured"},
-		"not logged 0":  {`printf 'Not logged in\n'`, "not_ready", "", "credentials_not_configured"},
-		"crash":         {`exit 3`, "not_ready", "", "credentials_not_configured"},
+	for name, test := range map[string]struct {
+		script, status, authType, reason string
+		modelsFail                       bool
+	}{
+		"chatgpt":       {`printf 'Logged in using ChatGPT\n' >&2`, "ready", "oauth", "", false},
+		"api key":       {`printf 'Logged in using an API key - sk-proj-***ABCD\n'`, "ready", "api_key", "", false},
+		"not logged in": {`printf 'Not logged in\n' >&2; exit 1`, "not_ready", "", "credentials_not_configured", false},
+		"not logged 0":  {`printf 'Not logged in\n'`, "not_ready", "", "credentials_not_configured", false},
+		"crash":         {`exit 3`, "not_ready", "", "credentials_not_configured", false},
+		"models fail":   {`printf 'Logged in using ChatGPT\n' >&2`, "ready", "oauth", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := fakeCodex(t, `test "$1 $2" = "login status"
-`+test.script)
+			modelsScript := `exec /bin/cat testdata/models.json`
+			wantModelCount := len(wantCodexModels)
+			if test.modelsFail {
+				modelsScript = `exit 2`
+				wantModelCount = 0
+			}
+			a := fakeCodex(t, "case \"$1 $2\" in\n'login status') "+test.script+" ;;\n'debug models') "+modelsScript+" ;;\n*) exit 2 ;;\nesac")
 			out, err := a.ProviderStatus(t.Context(), agent.ProviderStatusOptions{})
 			if err != nil || len(out.Providers) != 1 || out.CheckedAt.IsZero() {
 				t.Fatalf("status = %+v, %v", out, err)
 			}
 			p := out.Providers[0]
-			if p.Provider != "openai" || p.Status != test.status || p.AuthType != test.authType || p.Reason != test.reason || p.ModelCount != 5 {
+			if p.Provider != "openai" || p.Status != test.status || p.AuthType != test.authType || p.Reason != test.reason || p.ModelCount != wantModelCount {
 				t.Fatalf("provider = %+v", p)
 			}
 			if raw, _ := json.Marshal(out); strings.Contains(string(raw), "sk-proj") || strings.Contains(string(raw), "ABCD") {

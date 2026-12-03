@@ -11,6 +11,7 @@ import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	schema "baton/server/migrations"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -22,7 +23,7 @@ func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testi
 	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")
 	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, "member")
 	signer := service.WithMemberActor(t.Context(), reviewer)
-	flow := workflowInput("Delivery workflow", "in_progress", "in_review")
+	flow := workflowInput("Delivery workflow", "in_progress", "in_review", "blocked")
 	for i := range flow.Steps {
 		if flow.Steps[i].StatusKey == "in_review" {
 			s := &flow.Steps[i]
@@ -64,6 +65,9 @@ func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testi
 	}
 	if err := move("in_review", "Rate 1.0%. Hold."); err != nil {
 		t.Fatal(err)
+	}
+	if err := move("blocked", ""); !errors.Is(err, service.ErrReviewRequired) {
+		t.Fatalf("move a pending review to blocked: %v, want ErrReviewRequired", err)
 	}
 	history, err := f.issues.Reviews(ctx, f.ws, ref)
 	if err != nil || len(history) != 1 || history[0].IssueCriteria != "0.8%" || history[0].Delivery != "Rate 1.0%. Hold." {
@@ -131,6 +135,100 @@ func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testi
 	if err != nil || len(history) != 2 || history[0].State == "pending" || lenMust(f.issues.MyReviews(ctx, f.ws, reviewer)) != 0 {
 		t.Fatalf("final state: %+v %v", history, err)
 	}
+}
+
+func TestReviewGateWithBlockedIssues(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	flow := workflowInput("Release review", "in_progress", "in_review", "blocked")
+	for i := range flow.Steps {
+		if step := &flow.Steps[i]; step.StatusKey == "in_review" {
+			step.RequiresReview = true
+			step.Handler = service.StepHandler{Type: service.ActorMember, ID: &f.owner}
+			step.BackStatusKey = new("in_progress")
+		}
+	}
+	wf := f.create(t, flow)
+	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Releases")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &wf.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	projectID := pgconv.UUID(project.ID)
+	newBlockedIssue := func(t *testing.T) service.Issue {
+		t.Helper()
+		issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+			Title: new("Paused before review"), ProjectID: &projectID, StatusKey: new("in_progress"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Seed a paused issue so these cases can run independently of the run-token move.
+		if _, err := f.q.MoveIssue(ctx, db.MoveIssueParams{
+			WorkspaceID: f.ws, ID: issue.ID, StatusKey: "blocked", Position: issue.Position, UpdatedAt: statusClock(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return issue
+	}
+
+	t.Run("run_token_notifies_owner", func(t *testing.T) {
+		inbox := service.NewInboxService(f.pool, f.q, statusClock)
+		f.issues.Inbox = inbox
+		agent := service.Actor{Type: service.ActorAgent, ID: f.agent}
+		issue, err := f.issues.Create(ctx, f.ws, agent, service.IssueInput{
+			Title: new("Needs an owner decision"), ProjectID: &projectID, StatusKey: new("in_progress"), OwnerID: new(pgconv.UUID(f.owner)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{SetAssignee: true, Assignee: &agent}); err != nil {
+			t.Fatal(err)
+		}
+		bundle := f.claimCollaborationRun(t)
+		f.startSteerable(t, bundle.Run.ID)
+		principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
+		moved, err := f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "blocked"})
+		if err != nil || moved.Issue.StatusKey != "blocked" {
+			t.Fatalf("move from in_progress to blocked: status = %q, err = %v", moved.Issue.StatusKey, err)
+		}
+		list, err := inbox.List(ctx, f.ws, f.owner, "inbox", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool {
+			return item.Kind == "issue_blocked" && item.IssueID != nil && *item.IssueID == issue.ID
+		}) {
+			t.Fatalf("owner inbox = %+v, want issue_blocked for %s", list.Items, issue.Identifier)
+		}
+	})
+
+	t.Run("completion_still_requires_review", func(t *testing.T) {
+		issue := newBlockedIssue(t)
+		if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"}); !errors.Is(err, service.ErrReviewRequired) {
+			t.Fatalf("move from blocked to done: %v, want ErrReviewRequired", err)
+		}
+	})
+
+	t.Run("transfer_to_project_without_gate", func(t *testing.T) {
+		issue := newBlockedIssue(t)
+		destination, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Preparation")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		destID := pgconv.UUID(destination.ID)
+		moved, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{ProjectID: &destID})
+		if err != nil || moved.ProjectID != destID || moved.StatusKey != "blocked" {
+			t.Fatalf("transfer blocked issue: project = %v, status = %q, err = %v", moved.ProjectID, moved.StatusKey, err)
+		}
+	})
 }
 
 func TestRunReviewRequiresThisRunsSignedDeliveryAndLateFailurePreservesGate(t *testing.T) {

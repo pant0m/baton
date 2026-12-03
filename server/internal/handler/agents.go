@@ -113,14 +113,23 @@ type agentDisplay struct {
 	Description    string     `json:"description"`
 	Avatar         string     `json:"avatar"`
 	RuntimeID      *uuid.UUID `json:"runtime_id,omitempty"`
+	RuntimeStatus  string     `json:"runtime_status"`
 	IsChiefOfStaff bool       `json:"is_chief_of_staff"`
 	ArchivedAt     *time.Time `json:"archived_at"`
 }
 
-func displayAgent(agent service.AgentResponse, includeRuntime bool) agentDisplay {
+func displayAgent(agent service.AgentResponse, includeRuntime, runtimeOnline bool) agentDisplay {
 	d := agentDisplay{
 		ID: agent.ID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
 		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt,
+	}
+	switch {
+	case agent.RuntimeID == nil:
+		d.RuntimeStatus = "unbound"
+	case runtimeOnline:
+		d.RuntimeStatus = "online"
+	default:
+		d.RuntimeStatus = "offline"
 	}
 	if includeRuntime {
 		d.RuntimeID = agent.RuntimeID
@@ -141,9 +150,15 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
+		online, err := h.runtimes.OnlineByID(r.Context(), ws.ID)
+		if err != nil {
+			h.internalError(w, "list agent runtime statuses", err)
+			return
+		}
 		display := make([]agentDisplay, 0, len(rows))
 		for _, agent := range rows {
-			display = append(display, displayAgent(agent, runPrincipal.IsChiefOfStaff))
+			runtimeOnline := agent.RuntimeID != nil && online[*agent.RuntimeID]
+			display = append(display, displayAgent(agent, runPrincipal.IsChiefOfStaff, runtimeOnline))
 		}
 		writeJSON(w, http.StatusOK, struct {
 			Agents []agentDisplay `json:"agents"`
@@ -167,7 +182,12 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
-		writeJSON(w, http.StatusOK, displayAgent(agent, runPrincipal.IsChiefOfStaff))
+		online, err := h.runtimes.IsOnline(r.Context(), ws.ID, agent.RuntimeID)
+		if err != nil {
+			h.internalError(w, "get agent runtime status", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, displayAgent(agent, runPrincipal.IsChiefOfStaff, online))
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)

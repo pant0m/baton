@@ -544,12 +544,13 @@ export const settingsMessages = {
   statusDescCancelled: "任务已取消，不会再执行或计入进度。",
   settingsCode: "代码",
   settingsCodeKeywords: "代码 仓库 托管 关联 署名 合并",
-  codeSettingsIntro: "管理工作区代码托管连接、已关联仓库，以及 Pull Request 与任务的联动规则。",
+  codeSettingsIntro: "管理已关联的仓库，以及 Pull Request 和任务的联动规则。",
   codeSettingsReadOnly: "只有工作区所有者和管理员可以修改代码设置或添加仓库。",
   codeHostingTitle: "代码托管",
-  codeHostingOauthConfigured: "已配置 OAuth",
-  codeHostingNotConnected: "未连接",
-  codeHostingHint: "自托管 Git 仓库或本机工作目录可直接使用执行端已配置的 SSH / Git 凭据访问，无需连接 GitHub OAuth。",
+  codeGithubLoginLabel: "GitHub 账号登录",
+  codeGithubLoginEnabled: "已启用",
+  codeGithubLoginDisabled: "服务器未启用",
+  codeHostingHint: "这里只表示能不能用 GitHub 账号登录 Baton，由服务器管理员配置。读写代码用执行端本机的 Git 凭据，自动提 PR 用执行端环境里的 GITHUB_TOKEN 或 GH_TOKEN，这两件事都和这一项无关。",
   codeReposTitle: "代码仓库",
   codeReposIntro: "汇总当前工作区各项目已关联的 Git 仓库与本地目录。",
   codeReposAdd: "添加仓库",
@@ -1085,3 +1086,12 @@ export const settingsMessages = {
   modelPricingValidationError: "请填写供应商与模型名称，且各项单价需为不小于 0 的数字。",
   modelPricingSave: "保存单价",
 } as const;
+
+export const englishSettingsMessages = {
+  codeSettingsIntro: "Manage linked repositories and how pull requests update issues.",
+  codeHostingTitle: "Code hosting",
+  codeGithubLoginLabel: "GitHub sign-in",
+  codeGithubLoginEnabled: "Enabled",
+  codeGithubLoginDisabled: "Not enabled on this server",
+  codeHostingHint: "This only shows whether people can sign in to Baton with a GitHub account. A server admin sets it up. Reading and writing code uses the Git credentials on the runtime's machine, and opening pull requests automatically uses GITHUB_TOKEN or GH_TOKEN from the runtime's environment. Neither depends on this setting.",
+} satisfies Partial<Record<keyof typeof settingsMessages, string>>;

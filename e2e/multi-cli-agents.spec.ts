@@ -79,8 +79,8 @@ test("one daemon registers Pi, Claude Code and Codex runtimes with live provider
 
   await test.step("Claude Code and Codex report ready providers without any credential", async () => {
     const expected = {
-      claude: { provider: "anthropic", status: "ready", auth_type: "oauth", model_count: 6 },
-      codex: { provider: "openai", status: "ready", auth_type: "oauth", model_count: 5 },
+      claude: { provider: "anthropic", status: "ready", auth_type: "oauth", model_count: 7 },
+      codex: { provider: "openai", status: "ready", auth_type: "oauth", model_count: 2 },
     } as const;
     for (const kind of ["claude", "codex"] as const) {
       const body = await get(page, owner.id, `/api/runtimes/${daemon.runtimes[kind]}/providers`);

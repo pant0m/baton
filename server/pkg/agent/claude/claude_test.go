@@ -399,7 +399,7 @@ printf '%s\n' '`+output+`'
 
 func TestListModels(t *testing.T) {
 	out, err := Adapter{}.ListModels(t.Context(), agent.ListModelsOptions{})
-	if err != nil || out.DefaultModel != "" || len(out.Models) != 6 {
+	if err != nil || out.DefaultModel != "" || len(out.Models) != len(curatedModels) {
 		t.Fatalf("models = %+v, %v", out, err)
 	}
 	var ids []string
@@ -409,8 +409,12 @@ func TestListModels(t *testing.T) {
 		}
 		ids = append(ids, m.ID)
 	}
-	if !slices.Equal(ids, []string{"opus", "sonnet", "haiku", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"}) {
-		t.Fatalf("ids = %v", ids)
+	wantIDs := []string{
+		"opus", "sonnet", "haiku",
+		"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2",
+	}
+	if !slices.Equal(ids, wantIDs) {
+		t.Fatalf("model IDs = %v, want %v", ids, wantIDs)
 	}
 }
 
@@ -435,7 +439,7 @@ func TestProviderStatus(t *testing.T) {
 				t.Fatalf("status = %+v, %v", out, err)
 			}
 			p := out.Providers[0]
-			if p.Provider != "anthropic" || p.Status != test.status || p.AuthType != test.authType || p.Reason != test.reason || p.ModelCount != 6 {
+			if p.Provider != "anthropic" || p.Status != test.status || p.AuthType != test.authType || p.Reason != test.reason || p.ModelCount != len(curatedModels) {
 				t.Fatalf("provider = %+v", p)
 			}
 			if (test.expires == nil) != (p.ExpiresAt == nil) || test.expires != nil && !p.ExpiresAt.Equal(*test.expires) {
