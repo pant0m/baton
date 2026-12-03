@@ -58,13 +58,15 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	return cliproc.ParseDraft(runName, result.FinalText)
 }
 
+// Claude CLI has no command to list models, so this catalog is maintained manually.
 var curatedModels = []protocol.RuntimeModel{
 	{ID: "opus", ModelID: "opus", Name: "Opus (latest)"},
 	{ID: "sonnet", ModelID: "sonnet", Name: "Sonnet (latest)"},
 	{ID: "haiku", ModelID: "haiku", Name: "Haiku (latest)"},
-	{ID: "claude-opus-4-6", ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6"},
-	{ID: "claude-sonnet-4-6", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6"},
-	{ID: "claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5"},
+	{ID: "claude-opus-5-5", ModelID: "claude-opus-5-5", Name: "Claude Opus 5.5"},
+	{ID: "claude-sonnet-5-5", ModelID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5"},
+	{ID: "claude-haiku-5-5", ModelID: "claude-haiku-5-5", Name: "Claude Haiku 5.5"},
+	{ID: "claude-fable-5-2", ModelID: "claude-fable-5-2", Name: "Claude Fable 5.2"},
 }
 
 // ListModels returns a curated catalog; an empty default keeps Claude's own choice.
