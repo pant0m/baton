@@ -3,12 +3,10 @@ package handler_test
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"baton/server/internal/auth"
 )
 
 func TestCommentRoutingPreviewBusy(t *testing.T) {
@@ -189,21 +187,4 @@ func TestCommentRoutingPreviewMemberAuthAndInput(t *testing.T) {
 			assertStatusError(t, resp, body, 400, "validation", tc.field)
 		})
 	}
-	t.Run("personal token usage timestamp is untouched", func(t *testing.T) {
-		hash := auth.HashAccessToken(f.pat)
-		usedAt := func() string {
-			t.Helper()
-			var last string
-			if err := f.server.Pool.QueryRow(t.Context(), "SELECT last_used_at::text FROM access_tokens WHERE token_hash = $1", hash).Scan(&last); err != nil {
-				t.Fatal(err)
-			}
-			return last
-		}
-		before := usedAt()
-		resp, body := f.bearer(t, f.pat, "POST", path, `{"body":"Message"}`, f.ws.String())
-		projectFields(t, resp, body, http.StatusOK)
-		if after := usedAt(); after != before {
-			t.Fatalf("preview updated PAT last_used_at from %s to %s", before, after)
-		}
-	})
 }

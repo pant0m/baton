@@ -448,8 +448,6 @@ func (h *Handler) Routes() http.Handler {
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
-	router.With(middleware.RequireUserReadOnly(authDeps), middleware.RequireCSRF, workspace).
-		Post("/api/issues/{issue}/comments/preview", h.previewCommentRouting)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))
@@ -530,6 +528,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Post("/api/issues/{issue}/reviews/{reviewId}/line-comments", h.createIssueReviewLineComment)
 			scoped.Delete("/api/issues/{issue}/reviews/{reviewId}/line-comments/{commentId}", h.deleteIssueReviewLineComment)
 			scoped.Delete("/api/issues/{issue}", h.deleteIssue)
+			scoped.Post("/api/issues/{issue}/comments/preview", h.previewCommentRouting)
 			scoped.Patch("/api/comments/{id}", h.editComment)
 			scoped.Delete("/api/comments/{id}", h.deleteComment)
 			scoped.Post("/api/issues/{issue}/comments/{id}/reactions", h.toggleCommentReaction)
