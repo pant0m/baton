@@ -8,11 +8,10 @@ import { WorkflowsPage } from "./workflows-page";
 
 const timestamp = "2026-11-27T00:00:00Z";
 
-function makeProject(id: string, name: string, options: { icon?: string; workflow_id?: string; uses_default?: boolean } = {}) {
+function makeProject(id: string, name: string, workflowId: string, icon = "") {
   return {
-    id, name, icon: options.icon ?? "", description: "", status: "in_progress", priority: "none", lead: null,
-    start_date: null, target_date: null,
-    workflow_id: options.workflow_id ?? "", uses_default: options.uses_default ?? true,
+    id, name, icon, description: "", status: "in_progress", priority: "none", lead: null,
+    start_date: null, target_date: null, workflow_id: workflowId,
     creator: { type: "member", id: "alice" }, created_at: timestamp, updated_at: timestamp,
     progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
   };
@@ -24,15 +23,11 @@ test("WorkflowsPage shows default badge, clickable bound project chips with +N o
   const unusedFlow = { ...workflow([step("todo", 0), step("done", 1)], false), id: "wf-unused", name: "待启用流程" };
 
   const defaultProjects = [
-    makeProject("p-def-1", "Alpha", { icon: "🚀", uses_default: true }),
-    makeProject("p-def-2", "Beta", { uses_default: true }),
+    makeProject("p-def-1", "Alpha", defaultFlow.id, "🚀"),
+    makeProject("p-def-2", "Beta", defaultFlow.id),
   ];
   const busyProjects = Array.from({ length: 8 }, (_, index) =>
-    makeProject(`p-busy-${index + 1}`, `Service ${index + 1}`, {
-      icon: index === 0 ? "⚡" : "",
-      workflow_id: busyFlow.id,
-      uses_default: false,
-    }),
+    makeProject(`p-busy-${index + 1}`, `Service ${index + 1}`, busyFlow.id, index === 0 ? "⚡" : ""),
   );
 
   mountSettings(<WorkflowsPage />, path => Response.json(
@@ -41,7 +36,7 @@ test("WorkflowsPage shows default badge, clickable bound project chips with +N o
         { workflows: [defaultFlow, busyFlow, unusedFlow] },
   ));
 
-  const defaultRow = within((await screen.findByRole("link", { name: t("workflowDefaultName") })).closest("li")!);
+  const defaultRow = within((await screen.findByRole("link", { name: defaultFlow.name })).closest("li")!);
   expect(defaultRow.getByText(t("workflowDefault"))).toBeTruthy();
   expect(defaultRow.getByText(t("workflowProjectCount", { count: 2 }))).toBeTruthy();
   const alphaLink = defaultRow.getByRole("link", { name: "Alpha" });
@@ -85,7 +80,7 @@ test("WorkflowsPage embeds the Status Library with keys, builtin descriptions, a
     return Response.json({ workflows: [defaultFlow] });
   });
 
-  const defaultRow = within((await screen.findByRole("link", { name: t("workflowDefaultName") })).closest("li")!);
+  const defaultRow = within((await screen.findByRole("link", { name: defaultFlow.name })).closest("li")!);
   expect(defaultRow.getByText(t("workflowDefaultUnassignedSuffix"))).toBeTruthy();
 
   expect(await screen.findByRole("heading", { level: 2, name: t("statuses") })).toBeTruthy();
@@ -113,7 +108,7 @@ test("WorkflowsPage lets admins promote a custom workflow to default", async () 
   });
 
   const customRow = within((await screen.findByRole("link", { name: "精简发布" })).closest("li")!);
-  const defaultRow = within(screen.getByRole("link", { name: t("workflowDefaultName") }).closest("li")!);
+  const defaultRow = within(screen.getByRole("link", { name: "Default" }).closest("li")!);
   expect(defaultRow.queryByRole("button", { name: t("workflowSetDefaultNamed", { name: "Default" }) })).toBeNull();
 
   const promoteButton = customRow.getByRole("button", { name: t("workflowSetDefaultNamed", { name: "精简发布" }) });
@@ -124,4 +119,6 @@ test("WorkflowsPage lets admins promote a custom workflow to default", async () 
     method: "POST",
     body: undefined,
   }));
+  expect(await customRow.findByText(t("workflowDefault"))).toBeTruthy();
+  expect(defaultRow.queryByText(t("workflowDefault"))).toBeNull();
 });

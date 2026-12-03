@@ -37,15 +37,13 @@ var (
 
 type Project struct {
 	db.Project
-	EffectiveWorkflowID uuid.UUID
-	Progress            ProjectProgress
-	MemberCount         int64
+	Progress    ProjectProgress
+	MemberCount int64
 }
 
 type ProjectListItem struct {
 	db.ListProjectsRow
-	EffectiveWorkflowID uuid.UUID
-	Progress            ProjectProgress
+	Progress ProjectProgress
 }
 
 type ProjectProgress struct {
@@ -258,19 +256,8 @@ func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]ProjectLis
 	if err != nil {
 		return nil, false, err
 	}
-	var defaultID uuid.UUID
 	for _, row := range rows {
-		id := uuid.UUID(row.WorkflowID.Bytes)
-		if !row.WorkflowID.Valid {
-			if defaultID == uuid.Nil {
-				defaultID, err = defaultWorkflowID(ctx, s.queries, wsID)
-				if err != nil {
-					return nil, false, err
-				}
-			}
-			id = defaultID
-		}
-		out = append(out, ProjectListItem{ListProjectsRow: row, EffectiveWorkflowID: id, Progress: progress[row.ID]})
+		out = append(out, ProjectListItem{ListProjectsRow: row, Progress: progress[row.ID]})
 	}
 	return out, truncated, nil
 }
@@ -291,7 +278,7 @@ func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, 
 	if err != nil {
 		return Project{}, err
 	}
-	return resolveProjectWorkflow(ctx, s.queries, row)
+	return loadProjectDetails(ctx, s.queries, row)
 }
 
 func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in ProjectInput) (Project, error) {
@@ -306,27 +293,24 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 	var project Project
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for project creation: %w", err)
+		}
 		if err := validateProjectLead(ctx, q, wsID, in); err != nil {
 			return err
 		}
-		var workflowID pgtype.UUID
-		if in.WorkflowID != nil {
-			target, err := projectWorkflowTarget(ctx, q, wsID, in.WorkflowID)
-			if err != nil {
-				return err
-			}
-			if _, err := lockWorkflow(ctx, q, wsID, target.ID); err != nil {
-				return err
-			}
-			if !target.IsDefault {
-				workflowID = pgconv.UUID(target.ID)
-			}
+		target, err := projectWorkflowTarget(ctx, q, wsID, in.WorkflowID)
+		if err != nil {
+			return err
+		}
+		if _, err := lockWorkflow(ctx, q, wsID, target.ID); err != nil {
+			return err
 		}
 		now := s.now()
 		created, err := q.CreateProject(ctx, db.CreateProjectParams{
 			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: workflowID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: target.ID,
 			CreatorType: ActorMember, CreatorID: actor, CreatedAt: now,
 		})
 		if err != nil {
@@ -337,7 +321,7 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 				return err
 			}
 		}
-		project, err = resolveProjectWorkflow(ctx, q, created)
+		project, err = loadProjectDetails(ctx, q, created)
 		return err
 	})
 	if err != nil {
@@ -385,7 +369,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		accessChanged = row.Visibility != before.Visibility || row.Visibility == ProjectVisibilityPrivate && (row.LeadID != before.LeadID || row.LeadType != before.LeadType)
 		changed = row != before
 		if !changed {
-			project, err = resolveProjectWorkflow(ctx, q, row)
+			project, err = loadProjectDetails(ctx, q, row)
 			return err
 		}
 		now := s.now()
@@ -416,7 +400,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 				}
 			}
 		}
-		project, err = resolveProjectWorkflow(ctx, q, updated)
+		project, err = loadProjectDetails(ctx, q, updated)
 		return err
 	})
 	if err != nil {
@@ -466,12 +450,16 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 				return contents
 			}
 		}
-		if row.WorkflowID.Valid {
+		defaultID, err := defaultWorkflowID(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		if row.WorkflowID != defaultID {
 			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id), "")
 			if err != nil {
 				return err
 			}
-			if err := applyReviewMigration(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{id}}, steps, nil, row.WorkflowID.Bytes, uuid.Nil, nil, s.now()); err != nil {
+			if err := applyReviewMigration(ctx, q, wsID, workflowIssueScope{projectIDs: []uuid.UUID{id}}, steps, nil, row.WorkflowID, uuid.Nil, nil, s.now()); err != nil {
 				return err
 			}
 		}
@@ -517,15 +505,7 @@ func projectLookupError(action string, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
-func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) (Project, error) {
-	id := uuid.UUID(row.WorkflowID.Bytes)
-	if !row.WorkflowID.Valid {
-		var err error
-		id, err = defaultWorkflowID(ctx, q, row.WorkspaceID)
-		if err != nil {
-			return Project{}, err
-		}
-	}
+func loadProjectDetails(ctx context.Context, q *db.Queries, row db.Project) (Project, error) {
 	progress, err := loadProjectProgress(ctx, q, row.WorkspaceID, []uuid.UUID{row.ID})
 	if err != nil {
 		return Project{}, err
@@ -537,7 +517,7 @@ func resolveProjectWorkflow(ctx context.Context, q *db.Queries, row db.Project) 
 	if err != nil {
 		return Project{}, fmt.Errorf("count project members: %w", err)
 	}
-	return Project{Project: row, EffectiveWorkflowID: id, Progress: progress[row.ID], MemberCount: memberCount}, nil
+	return Project{Project: row, Progress: progress[row.ID], MemberCount: memberCount}, nil
 }
 
 func (s *ProjectService) ListMembers(ctx context.Context, wsID, projectID uuid.UUID) ([]ProjectMemberView, error) {
@@ -637,7 +617,7 @@ func (s *ProjectService) AddMember(ctx context.Context, wsID, projectID, actor u
 			AddedBy:   saved.AddedBy,
 			CreatedAt: saved.CreatedAt,
 		}
-		project, err = resolveProjectWorkflow(ctx, q, row)
+		project, err = loadProjectDetails(ctx, q, row)
 		return err
 	})
 	if err != nil {
@@ -673,7 +653,7 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 		if deleted == 0 {
 			return ErrProjectMemberNotFound
 		}
-		project, err = resolveProjectWorkflow(ctx, q, row)
+		project, err = loadProjectDetails(ctx, q, row)
 		return err
 	})
 	if err != nil {

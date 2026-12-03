@@ -32,7 +32,7 @@ INSERT INTO projects (
     start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
     @workspace_id, @name, @icon, @description, @status, @priority, @visibility, @lead_type, @lead_id,
-    @start_date, @target_date, sqlc.narg(workflow_id), @creator_type, @creator_id, @created_at, @created_at
+    @start_date, @target_date, @workflow_id, @creator_type, @creator_id, @created_at, @created_at
 )
 RETURNING *;
 
@@ -82,7 +82,7 @@ DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2 AND id
 DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2;
 
 -- name: SetProjectWorkflow :one
-UPDATE projects SET workflow_id = sqlc.narg(workflow_id), updated_at = @updated_at
+UPDATE projects SET workflow_id = @workflow_id, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

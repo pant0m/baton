@@ -114,7 +114,7 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 	}
 
 	var status Status
-	err = s.withStatusWrite(ctx, wsID, func(tx pgx.Tx, q *db.Queries) error {
+	err = s.withStatusWrite(ctx, wsID, func(_ pgx.Tx, q *db.Queries) error {
 		keys, err := q.ListIssueStatusKeys(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("list reserved issue status keys: %w", err)
@@ -139,19 +139,12 @@ func (s *StatusService) Create(ctx context.Context, wsID uuid.UUID, in CreateSta
 			WorkspaceID: wsID, Key: key, Name: name, Category: in.Category,
 			Color: strings.ToUpper(color), Position: position, CreatedAt: now,
 		})
-		if err != nil {
-			return statusWriteError("insert issue status", err)
-		}
-		if _, err := s.LockForUse(ctx, tx, wsID, key); err != nil {
-			return err
-		}
-		return syncDefaultWorkflow(ctx, q, wsID, "", now)
+		return statusWriteError("insert issue status", err)
 	})
 	if err != nil {
 		return Status{}, err
 	}
 	s.publishByContext(ctx, wsID, EventStatusChanged, nil)
-	s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
 	return status, nil
 }
 
@@ -251,7 +244,7 @@ func (s *StatusService) Reorder(ctx context.Context, wsID uuid.UUID, category st
 			return fmt.Errorf("reorder issue statuses: %w", err)
 		}
 		changed = n > 0
-		return syncDefaultWorkflow(ctx, q, wsID, "", now)
+		return nil
 	})
 	if err == nil && changed {
 		s.publishByContext(ctx, wsID, EventStatusChanged, nil)
@@ -286,11 +279,10 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 		}); err != nil {
 			return fmt.Errorf("archive issue status: %w", err)
 		}
-		return syncDefaultWorkflow(ctx, q, wsID, key, now)
+		return nil
 	})
 	if err == nil {
 		s.publishByContext(ctx, wsID, EventStatusChanged, nil)
-		s.publishByContext(ctx, wsID, EventWorkflowChanged, nil)
 	}
 	return err
 }

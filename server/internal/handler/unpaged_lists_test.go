@@ -32,8 +32,8 @@ func TestUnpagedListsAtAndAboveCaps(t *testing.T) {
 		args              []any
 		cap, existing     int
 	}{
-		{"projects", "", `INSERT INTO projects (workspace_id, name, creator_type, creator_id, created_at, updated_at)
-			SELECT p.workspace_id, 'Fixture project', p.creator_type, p.creator_id, p.created_at, p.updated_at
+		{"projects", "", `INSERT INTO projects (workspace_id, name, workflow_id, creator_type, creator_id, created_at, updated_at)
+			SELECT p.workspace_id, 'Fixture project', p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at
 			FROM projects p CROSS JOIN generate_series(1, $3) WHERE p.workspace_id = $1 AND p.id = $2`,
 			f.projectFixture.request, []any{f.ws, project[1:]}, 500, 1},
 		{"resources", project + "/resources", `INSERT INTO project_resources (workspace_id, project_id, kind, ref, position, created_by, created_at, updated_at)

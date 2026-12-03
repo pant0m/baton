@@ -53,7 +53,6 @@ import {
 } from "../shared/actor-options";
 import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
-import { workflowDisplayName } from "./workflow-display-name";
 
 const hexPattern = /^#[0-9a-f]{6}$/iu;
 const fieldKeyPattern = /^[a-z0-9_]{1,48}$/u;
@@ -163,7 +162,7 @@ export function IssueTypesPage() {
             const boundWorkflow = item.workflowId ? workflowById.get(item.workflowId) : undefined;
             const workflowBadgeText = item.workflowId
               ? t("issueTypeCfgWorkflowBadge", {
-                  name: boundWorkflow ? workflowDisplayName(boundWorkflow) : t("issueTypeCfgWorkflowMissing"),
+                  name: boundWorkflow?.name ?? t("issueTypeCfgWorkflowMissing"),
                 })
               : null;
 
@@ -612,7 +611,7 @@ function IssueTypeFormDialog({
                     <option value="">{t("issueTypeCfgWorkflowNone")}</option>
                     {(workflows ?? []).map(workflow => (
                       <option key={workflow.id} value={workflow.id}>
-                        {workflowDisplayName(workflow)}
+                        {workflow.name}
                       </option>
                     ))}
                     {!hasMatchingWorkflow && (

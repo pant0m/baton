@@ -23,7 +23,7 @@ const time = "2026-11-27T09:23:45.123456+08:00";
 const creator = { type: "member", id: "user" };
 const project = {
   id: "project", name: "Delivery", icon: "", description: "", status: "in_progress", priority: "none",
-  lead: null, start_date: null, target_date: null, workflow_id: "custom", uses_default: false,
+  lead: null, start_date: null, target_date: null, workflow_id: "custom",
   creator, created_at: time, updated_at: time, progress: { done: 0, total: 2, cancelled: 0, percent: 0 },
 };
 const resource = {
@@ -66,7 +66,7 @@ beforeEach(() => {
   const defaultWorkflow = WorkflowSchema.parse({ ...workflow, id: "default", is_default: true, created_by: null });
   const parsedWorkflow = WorkflowSchema.parse(workflow);
   const parsedProject = ProjectSchema.parse(project);
-  const otherProject = ProjectSchema.parse({ ...project, id: "other", workflow_id: "default", uses_default: true });
+  const otherProject = ProjectSchema.parse({ ...project, id: "other", workflow_id: "default" });
   const issues = { pages: [{ issues: [issue], nextCursor: null }], pageParams: [null] };
   client.setQueryData(keys.statuses, { statuses: [] });
   client.setQueryData(keys.workflows, { workflows: [parsedWorkflow, defaultWorkflow] });
@@ -191,32 +191,32 @@ test.each<HookCase>([
   expectCache({ invalidated: [keys.resources] });
 });
 
-test.each<HookCase & { changesDefault: boolean }>([
+test.each<HookCase>([
   {
-    name: "creates", changesDefault: true, method: "POST", path: "/statuses",
+    name: "creates", method: "POST", path: "/statuses",
     body: { name: "Review", category: "started" }, response: status,
     run: api => useCreateStatusMutation(api, ws).mutateAsync({ name: "Review", category: "started" }),
   },
   {
-    name: "renames", changesDefault: false, method: "PATCH", path: "/statuses/review",
+    name: "renames", method: "PATCH", path: "/statuses/review",
     body: { name: "Updated" }, response: { ...status, name: "Updated" },
     run: api => useUpdateStatusMutation(api, ws).mutateAsync({ key: "review", input: { name: "Updated" } }),
   },
   {
-    name: "reorders", changesDefault: true, method: "PUT", path: "/statuses/order",
+    name: "reorders", method: "PUT", path: "/statuses/order",
     body: { category: "started", keys: ["review"] },
     run: api => useReorderStatusesMutation(api, ws).mutateAsync({ category: "started", keys: ["review"] }),
   },
   {
-    name: "archives", changesDefault: true, method: "DELETE", path: "/statuses/review",
+    name: "archives", method: "DELETE", path: "/statuses/review",
     run: api => useArchiveStatusMutation(api, ws).mutateAsync("review"),
   },
-])("$name statuses and invalidates the affected status and workflow keys", async ({ run, changesDefault, ...exchange }) => {
+])("$name statuses and invalidates only the status library", async ({ run, ...exchange }) => {
   const { api, check } = hookRequest(exchange);
   const expectCache = cacheChanges();
   await run(api);
   check();
-  expectCache({ invalidated: [keys.statuses, ...(changesDefault ? [keys.workflows, keys.defaultWorkflow] : [])] });
+  expectCache({ invalidated: [keys.statuses] });
 });
 
 test("creates a workflow, writes its detail and invalidates its list", async () => {
@@ -267,7 +267,7 @@ test("deletes a workflow, removes its detail and invalidates its list", async ()
 });
 
 test("switches a project's workflow and refreshes affected issues", async () => {
-  const response = { ...project, workflow_id: "default", uses_default: true };
+  const response = { ...project, workflow_id: "default" };
   const { api, check } = hookRequest({
     method: "PUT", path: "/projects/project/workflow", body: { workflow_id: null, remap }, response,
   });

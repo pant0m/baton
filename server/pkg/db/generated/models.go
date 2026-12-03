@@ -816,7 +816,7 @@ type Project struct {
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
-	WorkflowID  pgtype.UUID `json:"workflow_id"`
+	WorkflowID  uuid.UUID   `json:"workflow_id"`
 	CreatorType string      `json:"creator_type"`
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`

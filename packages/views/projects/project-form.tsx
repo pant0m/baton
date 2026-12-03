@@ -21,13 +21,13 @@ type Errors = Partial<Record<FieldName | "resource" | "general", string>>;
 type FormProps = {
   members: readonly Member[];
   membersTruncated?: boolean;
-  workflows?: readonly Workflow[];
   pending: boolean;
   onClose: () => void;
 } & (
-  { project: Project; canChangeLead: boolean; onSave: (input: UpdateProjectInput) => Promise<unknown> } |
+  { project: Project; workflows?: undefined; canChangeLead: boolean; onSave: (input: UpdateProjectInput) => Promise<unknown> } |
   {
     project?: undefined;
+    workflows: readonly Workflow[];
     canChangeLead?: undefined;
     onSave: (input: CreateProjectInput, initialResource?: AddProjectResourceInput) => Promise<unknown>;
   }
@@ -71,7 +71,8 @@ export function ProjectForm(props: FormProps) {
     target_date: project?.targetDate ?? "",
   }));
   const [draft, setDraft] = useState(initial);
-  const [workflowId, setWorkflowId] = useState("");
+  const defaultWorkflowId = workflows?.find(workflow => workflow.isDefault)?.id ?? workflows?.[0]?.id;
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState(defaultWorkflowId);
   const [resourceKind, setResourceKind] = useState<ResourceKindOption>("none");
   const [resourceTarget, setResourceTarget] = useState("");
   const [machineIdDraft, setMachineIdDraft] = useState("");
@@ -98,10 +99,7 @@ export function ProjectForm(props: FormProps) {
     return [...byMachine.values()].sort((a, b) => Number(b.online) - Number(a.online));
   }, [runtimesQuery.data?.runtimes]);
 
-  const customWorkflows = useMemo(
-    () => (workflows ?? []).filter(wf => !wf.isDefault),
-    [workflows],
-  );
+  const workflowId = workflows?.find(workflow => workflow.id === selectedWorkflowId)?.id ?? defaultWorkflowId;
   const resolvedMachineId = machineIdDraft || machines[0]?.machineId || "local";
 
   const change = (field: FieldName, value: string) => {
@@ -112,7 +110,7 @@ export function ProjectForm(props: FormProps) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || (!project && !workflowId)) return;
     const name = draft.name.trim();
     const invalid: Errors = {};
     if (!name) invalid.name = t("projectNameRequired");
@@ -178,7 +176,7 @@ export function ProjectForm(props: FormProps) {
         const createInput: CreateProjectInput = {
           ...input,
           name,
-          ...(workflowId ? { workflowId } : {}),
+          workflowId,
         };
         await props.onSave(createInput, initialResource);
       } else if (Object.keys(input).length) {
@@ -259,13 +257,14 @@ export function ProjectForm(props: FormProps) {
               {control => (
                 <Select
                   {...control}
-                  disabled={pending}
-                  value={workflowId}
-                  onChange={event => setWorkflowId(event.currentTarget.value)}
+                  disabled={pending || !workflowId}
+                  value={workflowId ?? ""}
+                  onChange={event => setSelectedWorkflowId(event.currentTarget.value)}
                 >
-                  <option value="">{t("projectWorkflowDefaultOption")}</option>
-                  {customWorkflows.map(workflow => (
-                    <option key={workflow.id} value={workflow.id}>{workflow.name}</option>
+                  {workflows?.map(workflow => (
+                    <option key={workflow.id} value={workflow.id}>
+                      {workflow.isDefault ? t("projectWorkflowDefaultLabel", { name: workflow.name }) : workflow.name}
+                    </option>
                   ))}
                 </Select>
               )}
@@ -338,7 +337,9 @@ export function ProjectForm(props: FormProps) {
 
         {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>{t(project ? "save" : "projectCreateSubmit")}</Button>
+          <Button type="submit" loading={pending} disabled={!project && !workflowId}>
+            {t(project ? "save" : "projectCreateSubmit")}
+          </Button>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
         </div>
       </form>

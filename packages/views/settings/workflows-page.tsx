@@ -15,7 +15,6 @@ import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { StatusLibraryPanel } from "./status-library-panel";
-import { workflowDisplayName } from "./workflow-display-name";
 import { WorkflowOverview } from "./workflow-overview";
 
 const MAX_PROJECT_CHIPS = 6;
@@ -78,8 +77,7 @@ export function WorkflowsPage() {
         {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
           <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
             {workflows.data.workflows.map(workflow => {
-              const usedByProjects = projectList?.filter(project =>
-                project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id);
+              const usedByProjects = projectList?.filter(project => project.workflowId === workflow.id);
               const count = usedByProjects?.length;
               return (
                 <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
@@ -88,7 +86,7 @@ export function WorkflowsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-heading font-semibold">
                           <NavigationLink variant="title" href={paths.settingsWorkflow(slug, workflow.id)}>
-                            {workflowDisplayName(workflow)}
+                            {workflow.name}
                           </NavigationLink>
                         </h2>
                         {workflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}

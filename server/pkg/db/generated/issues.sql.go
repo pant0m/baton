@@ -207,7 +207,7 @@ LEFT JOIN issue_types t ON t.workspace_id = i.workspace_id AND t.key = i.issue_t
 LEFT JOIN workflows tw ON tw.workspace_id = t.workspace_id AND tw.id = t.workflow_id AND tw.deleted_at IS NULL
 JOIN workflows w ON w.workspace_id = i.workspace_id AND w.id = $1 AND w.deleted_at IS NULL
 WHERE i.workspace_id = $2 AND i.status_key = $3
-    AND (COALESCE(tw.id, p.workflow_id) = w.id OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))
+    AND (COALESCE(tw.id, p.workflow_id) = w.id OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default))
 `
 
 type CountIssuesOnWorkflowStepParams struct {
@@ -1076,7 +1076,7 @@ WHERE i.workspace_id = $2
     AND (i.id = ANY($3::uuid[])
         OR (t.workflow_id IS NULL AND i.project_id = ANY($4::uuid[]))
         OR COALESCE(tw.id, p.workflow_id) = w.id
-        OR (tw.id IS NULL AND p.workflow_id IS NULL AND w.is_default))
+        OR (tw.id IS NULL AND i.project_id IS NULL AND w.is_default))
     AND i.status_key = ANY($5::text[])
 ORDER BY i.position, i.created_at DESC, i.id
 `

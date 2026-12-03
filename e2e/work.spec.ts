@@ -20,7 +20,14 @@ async function createProject(page: Page, name: string) {
   await page.getByRole("button", { name: t("projectCreate"), exact: true }).click();
   const form = page.getByRole("dialog");
   await form.getByLabel(t("projectName"), { exact: true }).fill(name);
+  const workflow = form.getByLabel(t("projectWorkflowLabel"), { exact: true });
+  const workflowId = await workflow.inputValue();
+  expect(workflowId).not.toBe("");
+  await expect(workflow.locator('option[value=""]')).toHaveCount(0);
+  const created = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/projects" && response.request().method() === "POST");
   await form.getByRole("button", { name: t("projectCreateSubmit"), exact: true }).click();
+  expect((await created).request().postDataJSON()).toMatchObject({ workflow_id: workflowId });
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
 }
 
@@ -76,6 +83,19 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(labels).toHaveText(order);
   await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
   await expect(down).toBeFocused();
+
+  await settingsDialog(page).getByRole("link", { name: t("workflows"), exact: true }).click();
+  const workflows = settingsContent(page, "workflows");
+  await workflows.getByRole("link", { name: "Default", exact: true }).click();
+  await workflows.getByLabel(t("workflowName"), { exact: true }).fill("Atlas delivery");
+  for (const name of ["Ready to ship", "Waiting for release"]) {
+    const status = workflows.getByRole("checkbox", { name, exact: true });
+    await expect(status).not.toBeChecked();
+    await status.check();
+  }
+  await workflows.getByRole("button", { name: t("save"), exact: true }).click();
+  await expect(workflows.getByText(t("saved"), { exact: true })).toBeVisible();
+  await expect(workflows.getByRole("heading", { name: "Atlas delivery", exact: true })).toBeVisible();
 
   await closeSettings(page);
   await openBoard(page);
@@ -273,6 +293,7 @@ test("a plain member cannot assign themselves as project lead or switch its work
   await createWorkflow(page, "Restricted workflow");
   await createProject(page, "Owner project");
   const workflow = page.getByLabel(t("workflows"), { exact: true });
+  const originalWorkflowId = await workflow.inputValue();
   await workflow.selectOption({ label: "Restricted workflow" });
   await expect(workflow).toBeEnabled();
   await expect(workflow.locator("option:checked")).toHaveText("Restricted workflow");
@@ -290,7 +311,7 @@ test("a plain member cannot assign themselves as project lead or switch its work
     await expect(reader.getByLabel(t("workflows"), { exact: true })).toHaveCount(0);
 
     async function expectSwitchForbidden() {
-      const response = await write(reader, "PUT", `${projectApi}/workflow`, owner.id, { workflow_id: null });
+      const response = await write(reader, "PUT", `${projectApi}/workflow`, owner.id, { workflow_id: originalWorkflowId });
       expect(response.status()).toBe(403);
       expect(await response.json()).toMatchObject({ error: { code: "forbidden" } });
     }

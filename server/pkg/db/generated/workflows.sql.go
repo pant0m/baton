@@ -165,7 +165,7 @@ const isStatusUsedByWorkflow = `-- name: IsStatusUsedByWorkflow :one
 SELECT EXISTS (
     SELECT 1 FROM workflow_steps ws
     JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = $1 AND ws.status_key = $2 AND w.name <> 'Default' AND w.deleted_at IS NULL
+    WHERE ws.workspace_id = $1 AND ws.status_key = $2 AND w.deleted_at IS NULL
 )
 `
 
@@ -347,7 +347,7 @@ func (q *Queries) LockWorkflowForWrite(ctx context.Context, arg LockWorkflowForW
 	return i, err
 }
 
-const refreshDefaultWorkflowSteps = `-- name: RefreshDefaultWorkflowSteps :exec
+const seedDefaultWorkflowSteps = `-- name: SeedDefaultWorkflowSteps :exec
 INSERT INTO workflow_steps (workspace_id, workflow_id, status_key, position, handler_type)
 SELECT s.workspace_id, $1, s.key, row_number() OVER (
     ORDER BY CASE s.category WHEN 'unstarted' THEN 1 WHEN 'started' THEN 2 WHEN 'done' THEN 3 WHEN 'closed' THEN 4 END,
@@ -355,33 +355,15 @@ SELECT s.workspace_id, $1, s.key, row_number() OVER (
 ) - 1, 'none'
 FROM issue_statuses s
 WHERE s.workspace_id = $2 AND s.archived_at IS NULL
-ON CONFLICT (workflow_id, status_key) DO UPDATE SET position = EXCLUDED.position
-WHERE workflow_steps.workspace_id = EXCLUDED.workspace_id AND workflow_steps.position <> EXCLUDED.position
 `
 
-type RefreshDefaultWorkflowStepsParams struct {
+type SeedDefaultWorkflowStepsParams struct {
 	WorkflowID  uuid.UUID `json:"workflow_id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 }
 
-func (q *Queries) RefreshDefaultWorkflowSteps(ctx context.Context, arg RefreshDefaultWorkflowStepsParams) error {
-	_, err := q.db.Exec(ctx, refreshDefaultWorkflowSteps, arg.WorkflowID, arg.WorkspaceID)
-	return err
-}
-
-const removeDefaultWorkflowStep = `-- name: RemoveDefaultWorkflowStep :exec
-DELETE FROM workflow_steps
-WHERE workspace_id = $1 AND workflow_id = $2 AND status_key = $3
-`
-
-type RemoveDefaultWorkflowStepParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	WorkflowID  uuid.UUID `json:"workflow_id"`
-	StatusKey   string    `json:"status_key"`
-}
-
-func (q *Queries) RemoveDefaultWorkflowStep(ctx context.Context, arg RemoveDefaultWorkflowStepParams) error {
-	_, err := q.db.Exec(ctx, removeDefaultWorkflowStep, arg.WorkspaceID, arg.WorkflowID, arg.StatusKey)
+func (q *Queries) SeedDefaultWorkflowSteps(ctx context.Context, arg SeedDefaultWorkflowStepsParams) error {
+	_, err := q.db.Exec(ctx, seedDefaultWorkflowSteps, arg.WorkflowID, arg.WorkspaceID)
 	return err
 }
 
@@ -412,24 +394,6 @@ func (q *Queries) SetWorkflowDefault(ctx context.Context, arg SetWorkflowDefault
 		&i.DeletedAt,
 	)
 	return i, err
-}
-
-const touchDefaultWorkflow = `-- name: TouchDefaultWorkflow :one
-UPDATE workflows SET updated_at = $1
-WHERE workspace_id = $2 AND name = 'Default' AND deleted_at IS NULL
-RETURNING id
-`
-
-type TouchDefaultWorkflowParams struct {
-	UpdatedAt   time.Time `json:"updated_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-}
-
-func (q *Queries) TouchDefaultWorkflow(ctx context.Context, arg TouchDefaultWorkflowParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, touchDefaultWorkflow, arg.UpdatedAt, arg.WorkspaceID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }
 
 const transferWorkflowStepSquadToAgent = `-- name: TransferWorkflowStepSquadToAgent :execrows

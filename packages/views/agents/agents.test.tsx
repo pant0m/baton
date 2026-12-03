@@ -217,8 +217,10 @@ test.each(["chat", "assign"] as const)("the done step continues into the %s dial
       return Response.json(created);
     }
     if (path === agentsPath) return Response.json({ agents: saved ? [agent, created] : [agent] });
-    if (path === "/api/projects") return Response.json({ projects: [{ ...project, uses_default: true }] });
-    if (path === "/api/workflows") return Response.json({ workflows: [workflow([step("todo", 0), step("done", 1)], true)] });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workflows") return Response.json({
+      workflows: [{ ...workflow([step("todo", 0), step("done", 1)], true), id: project.workflow_id }],
+    });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/squads") return Response.json({ squads: [] });
   });
@@ -591,8 +593,10 @@ test("an empty issue peer-asks response leaves the sidebar section unmounted", a
 
 test("opens issue creation with the detail agent and loads project, workflow and status choices", async () => {
   mountAgents(<AgentDetailPage id={agent.id} />, path => {
-    if (path === "/api/projects") return Response.json({ projects: [{ ...project, uses_default: true }] });
-    if (path === "/api/workflows") return Response.json({ workflows: [workflow([step("todo", 0), step("done", 1)], true)] });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/workflows") return Response.json({
+      workflows: [{ ...workflow([step("todo", 0), step("done", 1)], true), id: project.workflow_id }],
+    });
     if (path === "/api/statuses") return Response.json({ statuses: library });
     if (path === "/api/squads") return Response.json({ squads: [] });
   });

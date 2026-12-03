@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -68,6 +69,17 @@ func (f workflowFixture) defaultWorkflow(t *testing.T) service.Workflow {
 	return got
 }
 
+func (f workflowFixture) addDefaultStep(t *testing.T, key string) {
+	t.Helper()
+	workflow := f.defaultWorkflow(t)
+	if _, err := f.Update(t.Context(), f.ws, workflow.ID, service.WorkflowInput{
+		Name: workflow.Name, Description: workflow.Description,
+		Steps: append(workflow.Steps, service.Step{StatusKey: key, Handler: service.StepHandler{Type: "none"}}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func assertDefaultSteps(t *testing.T, workflow service.Workflow, statuses []service.Status) {
 	t.Helper()
 	if workflow.Name != "Default" || !workflow.IsDefault || len(workflow.Steps) != len(statuses) {
@@ -93,45 +105,150 @@ func TestNewWorkspaceHasDefaultWithAllStatuses(t *testing.T) {
 	}
 }
 
-func TestDefaultTracksStatusLibrary(t *testing.T) {
-	f := newWorkflowFixture(t)
-	status := createStatus(t, f.statuses, f.ws, "QA")
-	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
-	if err := f.statuses.Reorder(t.Context(), f.ws, "started", []string{status.Key, "blocked", "in_progress", "in_review"}); err != nil {
-		t.Fatal(err)
-	}
-	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
-	if err := f.statuses.Archive(t.Context(), f.ws, status.Key); err != nil {
-		t.Fatal(err)
-	}
-	assertDefaultSteps(t, f.defaultWorkflow(t), listStatuses(t, f.statuses, f.ws))
-}
-
-func TestDefaultCannotBeRenamedDeletedOrGivenHandoffs(t *testing.T) {
+func TestStatusLibraryChangesLeaveDefaultWorkflowIntact(t *testing.T) {
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
-	got := f.defaultWorkflow(t)
-	if err := f.Delete(ctx, f.ws, got.ID); !errors.Is(err, service.ErrDefaultWorkflow) {
-		t.Errorf("delete default = %v", err)
+	workflow := f.defaultWorkflow(t)
+	agent, err := service.NewAgentService(f.pool, db.New(f.pool), statusClock).Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer")})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, in := range []service.WorkflowInput{
-		{Name: "Renamed", Steps: got.Steps},
-		{Name: "default", Steps: got.Steps},
-		{Name: "Default", Steps: got.Steps[:len(got.Steps)-1]},
-	} {
-		if _, err := f.Update(ctx, f.ws, got.ID, in); !errors.Is(err, service.ErrDefaultWorkflow) {
-			t.Errorf("update default = %v", err)
+	// Seed an edited workflow so this test exercises status writes independently of Workflow.Update.
+	if _, err := f.pool.Exec(ctx, `
+		UPDATE workflow_steps
+		SET position = 5 - position, handler_type = 'agent', handler_id = $3, instructions = 'Verify the change'
+		WHERE workspace_id = $1 AND workflow_id = $2 AND status_key IN ('in_progress', 'in_review')`, f.ws, workflow.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := f.defaultWorkflow(t)
+	assertUnchanged := func(operation string) {
+		t.Helper()
+		if got := f.defaultWorkflow(t); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s changed the default workflow: step order = %v, want %v", operation, stepKeys(got.Steps), stepKeys(before.Steps))
 		}
 	}
-	updated, err := f.Update(ctx, f.ws, got.ID, service.WorkflowInput{Name: "Default", Description: "For general use", Steps: got.Steps})
-	if err != nil || updated.Description != "For general use" {
-		t.Fatalf("update default description = %+v, %v", updated, err)
+
+	status := createStatus(t, f.statuses, f.ws, "QA")
+	assertUnchanged("create status")
+	if err := f.statuses.Reorder(ctx, f.ws, "started", []string{status.Key, "blocked", "in_progress", "in_review"}); err != nil {
+		t.Fatal(err)
 	}
-	got.Steps[1].Handler = service.StepHandler{Type: "member", ID: &f.owner}
-	if _, err := f.Update(ctx, f.ws, got.ID, service.WorkflowInput{Name: "Default", Steps: got.Steps}); !errors.Is(err, service.ErrDefaultWorkflow) {
-		t.Errorf("handoff on default = %v", err)
+	assertUnchanged("reorder statuses")
+	if err := f.statuses.Archive(ctx, f.ws, status.Key); err != nil {
+		t.Fatal(err)
 	}
-	_, err = f.Create(ctx, f.ws, f.owner, workflowInput("dEfAuLt"))
+	assertUnchanged("archive status")
+}
+
+func TestUpdateDefaultWorkflowWithHandoffAndRemap(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	workflow := f.defaultWorkflow(t)
+	q := db.New(f.pool)
+	agent, err := service.NewAgentService(f.pool, q, statusClock).Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := service.NewIssueService(f.pool, q, statusClock, f.statuses, nil)
+	issue, err := issues.Create(ctx, f.ws, service.Actor{Type: service.ActorMember, ID: f.owner}, service.IssueInput{
+		Title: new("Review needed"), StatusKey: new("in_review"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	in := service.WorkflowInput{Name: "Delivery", Steps: workflowSteps("backlog", "todo", "in_progress", "blocked", "done", "cancelled")}
+	in.Steps[2].Handler = service.StepHandler{Type: "agent", ID: &agent.ID}
+	in.Steps[2].Instructions = "Verify the change"
+	_, err = f.Update(ctx, f.ws, workflow.ID, in)
+	var inUse service.ErrStepsInUse
+	if !errors.As(err, &inUse) || !slices.Equal(inUse.Statuses, []service.StepUsage{{StatusKey: "in_review", IssueCount: 1}}) {
+		t.Errorf("update without remap = %v, want one issue on in_review", err)
+	}
+	in.Remap = map[string]string{"in_review": "in_progress"}
+	updated, err := f.Update(ctx, f.ws, workflow.ID, in)
+	if err != nil {
+		t.Fatalf("update with remap: %v", err)
+	}
+	stored := f.defaultWorkflow(t)
+	if !reflect.DeepEqual(stored, updated) || stored.ID != workflow.ID || !stored.IsDefault || stored.Name != in.Name ||
+		!slices.Equal(stepKeys(stored.Steps), stepKeys(in.Steps)) ||
+		!reflect.DeepEqual(stored.Steps[2].Handler, in.Steps[2].Handler) || stored.Steps[2].Instructions != in.Steps[2].Instructions {
+		t.Fatalf("stored default = %+v, want %+v with the updated name and steps", stored, updated)
+	}
+	if got, err := issues.Get(ctx, f.ws, issue.Identifier); err != nil || got.StatusKey != "in_progress" {
+		t.Fatalf("remapped issue status = %q, err = %v, want in_progress", got.StatusKey, err)
+	}
+}
+
+func TestDefaultWorkflowStatusCannotBeArchived(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	workflow := f.defaultWorkflow(t)
+	q := db.New(f.pool)
+	status := createStatus(t, f.statuses, f.ws, "QA")
+	// Store the same reference whether status creation seeded a step or left the workflow alone.
+	if err := q.DeleteWorkflowSteps(ctx, db.DeleteWorkflowStepsParams{WorkspaceID: f.ws, WorkflowID: workflow.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range []string{"todo", status.Key, "done", "cancelled"} {
+		if err := q.CreateWorkflowStep(ctx, db.CreateWorkflowStepParams{
+			WorkspaceID: f.ws, WorkflowID: workflow.ID, StatusKey: key, Position: int32(i), HandlerType: "none",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.statuses.Archive(ctx, f.ws, status.Key); !errors.Is(err, service.ErrStatusInUse) {
+		t.Fatalf("archive status used by Default = %v, want ErrStatusInUse", err)
+	}
+}
+
+func TestWorkflowDeletionFollowsDefaultFlag(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	original := f.defaultWorkflow(t)
+	custom := f.create(t, workflowInput("Delivery"))
+	if err := f.Delete(ctx, f.ws, original.ID); !errors.Is(err, service.ErrDefaultWorkflow) {
+		t.Fatalf("delete seeded default = %v, want ErrDefaultWorkflow", err)
+	}
+	if _, err := f.SetDefault(ctx, f.ws, custom.ID); err != nil {
+		t.Fatal(err)
+	}
+	workflows, err := f.List(ctx, f.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var defaults []uuid.UUID
+	for _, workflow := range workflows {
+		if workflow.IsDefault {
+			defaults = append(defaults, workflow.ID)
+		}
+	}
+	if !slices.Equal(defaults, []uuid.UUID{custom.ID}) {
+		t.Fatalf("default workflows after switch = %v, want only %s", defaults, custom.ID)
+	}
+	if err := f.Delete(ctx, f.ws, custom.ID); !errors.Is(err, service.ErrDefaultWorkflow) {
+		t.Fatalf("delete promoted default = %v, want ErrDefaultWorkflow", err)
+	}
+	if err := f.Delete(ctx, f.ws, original.ID); err != nil {
+		t.Fatalf("delete workflow named Default after demotion: %v", err)
+	}
+}
+
+func TestWorkflowNameDefaultIsNotReserved(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	original := f.defaultWorkflow(t)
+	if _, err := db.New(f.pool).UpdateWorkflow(ctx, db.UpdateWorkflowParams{
+		WorkspaceID: f.ws, ID: original.ID, Name: "Delivery", UpdatedAt: statusClock(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workflow := f.create(t, workflowInput("dEfAuLt"))
+	if workflow.IsDefault || workflow.Name != "dEfAuLt" {
+		t.Fatalf("created workflow = %+v, want a non-default named dEfAuLt", workflow)
+	}
+	_, err := f.Create(ctx, f.ws, f.owner, workflowInput("Default"))
 	requireStatusValidation(t, err, "name")
 }
 
