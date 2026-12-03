@@ -23,7 +23,7 @@ import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { Markdown } from "../shared/markdown";
 import { DocCommentComposer } from "./doc-comment-composer";
-import { DocRevisionPreviewDialog } from "./doc-dialogs";
+import { DocRevisionPreviewDialog, docRevisionSummary } from "./doc-dialogs";
 
 function RevisionSource({ revision, slug }: { revision: DocRevision; slug: string }) {
   const source = revision.source;
@@ -286,7 +286,7 @@ export function DocInspectorPane({
                     </div>
 
                     <p className="text-dense text-muted">{author}</p>
-                    <p className="text-ink wrap-anywhere">{rev.summary || t("docHistoryNoSummary")}</p>
+                    <p className="text-ink wrap-anywhere">{docRevisionSummary(rev)}</p>
 
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <Button

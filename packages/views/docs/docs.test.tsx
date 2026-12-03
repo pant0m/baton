@@ -504,3 +504,45 @@ test("the last editor and relative time open document history", async () => {
   fireEvent.click(await screen.findByRole("button", {name}));
   expect(await screen.findByRole("complementary", {name: t("docInspectorLabel")})).toBeTruthy();
 });
+
+test("document history localizes the initial revision summary without rewriting later user summaries", async () => {
+  const doc = { ...makeDocSummary("doc-init", "Spec", { revision: 3 }), content: "v3", block_authors: [] };
+  const revisions = [
+    {
+      id: "rev-3", workspace_id: workspace.id, doc_id: doc.id, revision: 3, title: "Spec", content: "v3",
+      summary: "", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Spec", content: "v2",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Spec", content: "v1",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+  mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: url => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === `/api/docs/${doc.id}`) return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+    },
+  });
+
+  await screen.findByLabelText(t("docContentLabel"));
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const items = await within(inspector).findAllByRole("listitem");
+  expect(within(items[0]!).getByText(t("docHistoryNoSummary"))).toBeTruthy();
+  expect(within(items[1]!).getByText("Initial version")).toBeTruthy();
+  expect(within(items[2]!).getByText(t("docHistoryInitialSummary"))).toBeTruthy();
+  expect(within(items[2]!).queryByText("Initial version")).toBeNull();
+
+  fireEvent.click(within(items[2]!).getByRole("button", { name: t("docHistoryPreviewAction") }));
+  const previewDialog = await screen.findByRole("dialog", { name: t("docHistoryPreviewDialogTitle", { revision: 1 }) });
+  expect(within(previewDialog).getByText(t("docHistoryInitialSummary"))).toBeTruthy();
+  expect(within(previewDialog).queryByText("Initial version")).toBeNull();
+});

@@ -263,6 +263,13 @@ function buildSimpleLineDiff(olderText: string, currentText: string): DiffLine[]
   return lines;
 }
 
+export function docRevisionSummary(revision: Pick<DocRevision, "revision" | "summary">): string {
+  if (revision.revision === 1 && revision.summary === "Initial version") {
+    return t("docHistoryInitialSummary");
+  }
+  return revision.summary || t("docHistoryNoSummary");
+}
+
 export function DocRevisionPreviewDialog({
   revision,
   currentDoc,
@@ -299,7 +306,7 @@ export function DocRevisionPreviewDialog({
                 {t("docRevisionBadge", { revision: revision.revision })}
               </Badge>
               <span className="font-medium text-ink">{revision.title}</span>
-              <span className="text-muted">{revision.summary || t("docHistoryNoSummary")}</span>
+              <span className="text-muted">{docRevisionSummary(revision)}</span>
             </div>
             <span className="text-muted">{formatDateTimeShort(revision.createdAt)}</span>
           </div>

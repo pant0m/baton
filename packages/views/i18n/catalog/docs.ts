@@ -102,6 +102,7 @@ export const docMessages = {
   docHistoryPreviewDialogTitle: "历史版本 v{revision} 预览与对比",
   docHistoryDiffHeading: "与当前版本（v{current}）的行级差异",
   docHistorySnapshotHeading: "v{revision} 完整正文快照",
+  docHistoryInitialSummary: "初始版本",
   docHistoryNoSummary: "无变更摘要",
   docLiveClosedHeading: "实时连接已断开，已保留本地内容",
   docLiveClosedEpoch: "所属连接轮次：{epoch}",
@@ -114,6 +115,7 @@ export const docMessages = {
 } as const;
 
 export const englishDocMessages = {
+  docHistoryInitialSummary: "Initial version",
   docMentionSearch: "Search mentions",
   docTooLarge: "Document too large",
   docJumpToPassage: "Jump to passage",
