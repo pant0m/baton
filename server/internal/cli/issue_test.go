@@ -17,16 +17,22 @@ import (
 )
 
 const (
-	testIssueID = "12345678-1234-1234-1234-123456789123"
-	testUserID  = "12345678-1234-1234-1234-123456789456"
-	testReplyID = "12345678-1234-1234-1234-123456789789"
-	testAgentID = "12345678-1234-1234-1234-123456789aaa"
-	testSquadID = "12345678-1234-1234-1234-123456789bbb"
-	testIssue   = `{"id":"` + testIssueID + `","identifier":"ALP-12","status_key":"todo","priority":"high","assignee":null,"title":"Write tests", "extra":1.0}`
-	testMember  = `{"type":"member","id":"` + testUserID + `"}`
-	testAgent   = `{"type":"agent","id":"` + testAgentID + `"}`
-	testSquad   = `{"type":"squad","id":"` + testSquadID + `"}`
-	testProfile = `{"user":{"id":"` + testUserID + `","name":"Ada"}}`
+	testIssueID      = "12345678-1234-1234-1234-123456789123"
+	testUserID       = "12345678-1234-1234-1234-123456789456"
+	testReplyID      = "12345678-1234-1234-1234-123456789789"
+	testAgentID      = "12345678-1234-1234-1234-123456789aaa"
+	testSquadID      = "12345678-1234-1234-1234-123456789bbb"
+	testIssue        = `{"id":"` + testIssueID + `","identifier":"ALP-12","status_key":"todo","priority":"high","assignee":null,"title":"Write tests", "extra":1.0}`
+	testMember       = `{"type":"member","id":"` + testUserID + `"}`
+	testAgent        = `{"type":"agent","id":"` + testAgentID + `"}`
+	testSquad        = `{"type":"squad","id":"` + testSquadID + `"}`
+	testProfile      = `{"user":{"id":"` + testUserID + `","name":"Ada"}}`
+	testBlockerID    = "12345678-1234-1234-1234-123456789def"
+	testDependencies = `{"waiting_on":[` +
+		`{"id":"` + testBlockerID + `","identifier":"ALP-9","status_key":"todo","state":"waiting","title":"Write API"},` +
+		`{"identifier":"ALP-8","status_key":"cancelled","state":"cancelled","title":"Write docs"},` +
+		`{"identifier":"ALP-7","status_key":"done","state":"satisfied","title":"Write plan"}],` +
+		`"blocking":[{"identifier":"ALP-13","status_key":"in_progress","state":"waiting","title":"Review changes"}]}`
 )
 
 type expectedRequest struct {
@@ -150,6 +156,91 @@ func TestIssueGetAcceptsIdentifier(t *testing.T) {
 	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
 	if err != nil || stderr != "" || stdout != testIssue+"\n" {
 		t.Fatalf("get = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueDependencyList(t *testing.T) {
+	request := expectedRequest{method: "GET", path: "/api/issues/ALP-12/dependencies", response: testDependencies}
+	issueTestServer(t, request, request)
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "dependency", "list", "ALP-12")
+	if err != nil || stderr != "" {
+		t.Fatalf("dependency list = %q, %q, %v", stdout, stderr, err)
+	}
+	waitingOn, blocking, ok := strings.Cut(stdout, "被它挡住的任务")
+	if !ok || !strings.HasPrefix(waitingOn, "前置任务\n") {
+		t.Fatalf("dependency list sections = %q", stdout)
+	}
+	for _, row := range []string{"ALP-9 todo waiting Write API", "ALP-8 cancelled cancelled Write docs", "ALP-7 done satisfied Write plan"} {
+		if !strings.Contains(strings.Join(strings.Fields(waitingOn), " "), row) {
+			t.Errorf("prerequisites = %q, missing %q", waitingOn, row)
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Fields(blocking), " "), "ALP-13 in_progress waiting Review changes") {
+		t.Errorf("dependents = %q", blocking)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "dependency", "list", "ALP-12", "--output", "json")
+	if err != nil || stderr != "" || stdout != testDependencies+"\n" {
+		t.Fatalf("dependency list JSON = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueDependencyAdd(t *testing.T) {
+	issueTestServer(t,
+		expectedRequest{method: "POST", path: "/api/issues/" + testIssueID + "/dependencies", body: `{"blocker":"ALP-9"}`, status: 204},
+		expectedRequest{method: "POST", path: "/api/issues/ALP-12/dependencies", body: `{"blocker":"` + testBlockerID + `"}`, status: 409,
+			response: `{"error":{"code":"dependency_cycle","message":"issue dependency would form a cycle"}}`},
+	)
+	if stdout, stderr, err := runIssueCLI(t, "", "issue", "dependency", "add", testIssueID, "ALP-9"); err != nil || stderr != "" {
+		t.Errorf("dependency add = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "dependency", "add", "ALP-12", testBlockerID)
+	const want = "API returned HTTP 409 [dependency_cycle]: issue dependency would form a cycle"
+	if err == nil || err.Error() != want || ExitCode(err) != ExitGeneral || stdout != "" || stderr != want+"\n" {
+		t.Fatalf("dependency cycle = %q, %q, %v (exit %d)", stdout, stderr, err, ExitCode(err))
+	}
+}
+
+func TestIssueDependencyRemove(t *testing.T) {
+	issueTestServer(t,
+		expectedRequest{method: "GET", path: "/api/issues/ALP-9", response: `{"id":"` + testBlockerID + `"}`},
+		expectedRequest{method: "DELETE", path: "/api/issues/ALP-12/dependencies/" + testBlockerID, status: 204},
+		expectedRequest{method: "DELETE", path: "/api/issues/ALP-12/dependencies/" + testBlockerID, status: 204},
+	)
+	for _, blocker := range []string{"ALP-9", testBlockerID} {
+		if stdout, stderr, err := runIssueCLI(t, "", "issue", "dependency", "remove", "ALP-12", blocker); err != nil || stderr != "" {
+			t.Errorf("dependency remove %s = %q, %q, %v", blocker, stdout, stderr, err)
+		}
+	}
+}
+
+func TestIssueCreateDependsOn(t *testing.T) {
+	issueTestServer(t, expectedRequest{
+		method: "POST", path: "/api/issues", status: 201, response: testIssue,
+		body: `{"depends_on":["ALP-9","` + testBlockerID + `"],"title":"Write tests"}`,
+	})
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "create", "--title", "Write tests", "--depends-on", "ALP-9", "--depends-on", testBlockerID)
+	if err != nil || stderr != "" {
+		t.Fatalf("issue create with dependencies = %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+func TestIssueGetShowsUnfinishedDependencies(t *testing.T) {
+	get := expectedRequest{method: "GET", path: "/api/issues/ALP-12", response: strings.TrimSuffix(testIssue, "}") + `,"waiting_count":2}`}
+	deps := expectedRequest{method: "GET", path: get.path + "/dependencies", response: testDependencies}
+	issueTestServer(t, get, deps, get, deps)
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "get", "ALP-12")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "等待 2 个前置任务") ||
+		!strings.Contains(stdout, "ALP-9") || !strings.Contains(stdout, "ALP-8") || strings.Contains(stdout, "ALP-7") {
+		t.Errorf("blocked issue table = %q, %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = runIssueCLI(t, "", "issue", "get", "ALP-12", "--output", "json")
+	var issue struct {
+		WaitingCount int                           `json:"waiting_count"`
+		WaitingOn    []struct{ Identifier string } `json:"waiting_on"`
+	}
+	if err != nil || stderr != "" || json.Unmarshal([]byte(stdout), &issue) != nil || issue.WaitingCount != 2 ||
+		len(issue.WaitingOn) != 2 || issue.WaitingOn[0].Identifier != "ALP-9" || issue.WaitingOn[1].Identifier != "ALP-8" {
+		t.Fatalf("blocked issue JSON = %q, %q, %v", stdout, stderr, err)
 	}
 }
 

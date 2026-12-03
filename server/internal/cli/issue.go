@@ -27,6 +27,7 @@ type issueRow struct {
 	Assignee    *apiPerson
 	Title       string
 	Description string
+	WaitingOn   []issueDependencyRow `json:"waiting_on"`
 }
 
 type apiPerson struct {
@@ -53,7 +54,20 @@ func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool)
 			return err
 		}
 		if showDescription && rows[0].Description != "" {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "\nDescription: %s\n", tableText(rows[0].Description))
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nDescription: %s\n", tableText(rows[0].Description)); err != nil {
+				return err
+			}
+		}
+		if showDescription && len(rows[0].WaitingOn) > 0 {
+			var identifiers []string
+			for _, dep := range rows[0].WaitingOn {
+				label := tableText(dep.Identifier)
+				if dep.State == "cancelled" {
+					label += "（已取消）"
+				}
+				identifiers = append(identifiers, label)
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "\n等待 %d 个前置任务（%s）\n", len(identifiers), strings.Join(identifiers, "、"))
 			return err
 		}
 		return nil
@@ -67,7 +81,7 @@ func issuePath(ref string) string {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),
@@ -76,7 +90,11 @@ func issueCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return requestIssue(cmd, client, http.MethodGet, issuePath(args[0]), nil, true)
+			issue, err := getIssueWithDependencies(cmd.Context(), client, args[0])
+			if err != nil {
+				return err
+			}
+			return printResource(cmd, client, issue, issueTablePrinter(cmd, client, true))
 		},
 	})
 	return cmd
@@ -138,6 +156,7 @@ func issueListCommand(deps Deps) *cobra.Command {
 }
 
 func issueCreateCommand(deps Deps) *cobra.Command {
+	var dependsOn []string
 	cmd := &cobra.Command{
 		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-]",
 		Short: "Create an issue",
@@ -166,6 +185,9 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			}
 
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
+			if len(dependsOn) > 0 {
+				input["depends_on"] = dependsOn
+			}
 			if description != nil {
 				input["description"] = *description
 			}
@@ -201,7 +223,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 					return err
 				}
 			}
-			return requestIssue(cmd, client, http.MethodPost, issuesPath, input, false)
+			return requestIssue(cmd, client, http.MethodPost, issuesPath, input)
 		},
 	}
 	cmd.Flags().String("title", "", "Issue title")
@@ -213,6 +235,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
+	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "添加前置任务编号或 UUID（可重复）")
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
 	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
@@ -249,10 +272,10 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 				input["review_comment_id"] = comment
 			}
 			if client.runAuthenticated() {
-				return requestIssue(cmd, client, http.MethodPost, path+"/move", input, false)
+				return requestIssue(cmd, client, http.MethodPost, path+"/move", input)
 			}
 			if jsonOutput(cmd) {
-				return requestIssue(cmd, client, http.MethodPatch, path, input, false)
+				return requestIssue(cmd, client, http.MethodPatch, path, input)
 			}
 			var before, after issueRow
 			if err := client.Do(cmd.Context(), http.MethodGet, path, nil, &before); err != nil {
@@ -291,7 +314,7 @@ func issueAssignCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), map[string]*apiPerson{"assignee": person}, false)
+			return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), map[string]*apiPerson{"assignee": person})
 		},
 	}
 }
@@ -456,12 +479,12 @@ func issueCheckpointCommand(deps Deps) *cobra.Command {
 	return cmd
 }
 
-func requestIssue(cmd *cobra.Command, client *Client, method, path string, input any, showDescription bool) error {
+func requestIssue(cmd *cobra.Command, client *Client, method, path string, input any) error {
 	var issue json.RawMessage
 	if err := client.Do(cmd.Context(), method, path, input, &issue); err != nil {
 		return err
 	}
-	return printResource(cmd, client, issue, issueTablePrinter(cmd, client, showDescription))
+	return printResource(cmd, client, issue, issueTablePrinter(cmd, client, false))
 }
 
 func resolveAssignee(cmd *cobra.Command, client *Client, value string) (*apiPerson, error) {
