@@ -140,9 +140,16 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	if r.Method == http.MethodPost && run && principal.Scope == "chat" && principal.IsChiefOfStaff {
 		allowedRunFields = append(allowedRunFields, "attachment_ids")
 	}
-	// The service scopes text edits and squad reassignments to their permitted issues.
+	// The service scopes text edits, squad reassignments, and Chief of Staff updates to their permitted issues.
 	if r.Method == http.MethodPatch && run {
 		switch {
+		case principal.IsChiefOfStaff && !principal.IssueCreation:
+			allowedRunFields = []string{
+				"title", "description", "acceptance_criteria", "revision",
+				"assignee", "priority", "project_id", "label_ids", "parent_id",
+				"due_date", "start_date", "custom_fields", "issue_type_key",
+				"status_key", "owner_id", "review_summary", "review_comment_id",
+			}
 		case fields["title"] != nil || fields["description"] != nil:
 			allowedRunFields = []string{"title", "description", "revision"}
 		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:

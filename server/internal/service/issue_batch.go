@@ -77,7 +77,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	if in.DeferStart && (action != "update" || in.StatusKey == nil) {
 		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "requires a status update"}
 	}
-	if _, run := RunPrincipalFrom(ctx); run && in.DeferStart {
+	if _, run := RunPrincipalFrom(ctx); run && (in.DeferStart || action == "delete") {
 		return BatchIssuesResult{}, ErrRunForbidden
 	}
 
@@ -333,7 +333,8 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 			return fmt.Errorf("load batch delete issue: %w", err)
 		}
 		ident = FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
-		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && !CanAdministerWorkspace(role) {
+		_, fromRun := RunPrincipalFrom(ctx)
+		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && (fromRun || !CanAdministerWorkspace(role)) {
 			skipped = &BatchSkippedIssue{ID: row.ID, Identifier: ident, Reason: ErrIssueDeleteForbidden.Error()}
 			return nil
 		}

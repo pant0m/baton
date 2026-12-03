@@ -536,12 +536,13 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
 		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
 	}
-	// The Chief of Staff keeps its batch edits; any other run is limited below.
+	// Chief of Staff runs (outside delegated issue-creation sessions) may update workspace issues; other runs are limited below.
 	principal, run := RunPrincipalFrom(ctx)
 	if run && in.DeferStart {
 		return Issue{}, ErrRunForbidden
 	}
-	runWrite := run && !(batch && principal.IsChiefOfStaff)
+	chiefWrite := run && principal.IsChiefOfStaff && !principal.IssueCreation
+	runWrite := run && !chiefWrite && !(batch && principal.IsChiefOfStaff)
 	runTextEdit := runWrite && (in.Title != nil || in.Description != nil) &&
 		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision})
 	changesPlacement := func(row db.Issue) bool {
@@ -608,7 +609,11 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		if runTextEdit {
+		if chiefWrite {
+			if principal.WorkspaceID != wsID {
+				return ErrRunForbidden
+			}
+		} else if runTextEdit {
 			if principal.WorkspaceID != wsID || !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
 				return ErrRunForbidden
 			}
@@ -727,7 +732,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		var trigger issueRunTrigger
 		if !runTextEdit {
-			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite}, s.now)
+			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite || chiefWrite}, s.now)
 			if err != nil {
 				return err
 			}

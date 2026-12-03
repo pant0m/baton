@@ -24,6 +24,8 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
 		FallbackRoutes     json.RawMessage `json:"fallback_routes"`
 		Visibility         json.RawMessage `json:"visibility"`
+		EnvVarsRaw         json.RawMessage `json:"env_vars"`
+		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
 		var typed *json.UnmarshalTypeError
@@ -112,6 +114,26 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.Visibility = visibility
+	}
+	if _, run := middleware.RunPrincipalFrom(r.Context()); run && (in.EnvVarsRaw != nil || in.CustomArgsRaw != nil) {
+		writeError(w, http.StatusForbidden, "forbidden", "run tokens cannot set env_vars or custom_args")
+		return service.AgentInput{}, false
+	}
+	if in.EnvVarsRaw != nil {
+		var envVars map[string]*string
+		if err := json.Unmarshal(in.EnvVarsRaw, &envVars); err != nil {
+			writeValidationError(w, "env_vars", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.EnvVars = envVars
+	}
+	if in.CustomArgsRaw != nil {
+		var customArgs []string
+		if err := json.Unmarshal(in.CustomArgsRaw, &customArgs); err != nil {
+			writeValidationError(w, "custom_args", "invalid agent field")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.CustomArgs = customArgs
 	}
 	return in.AgentInput, true
 }
@@ -282,6 +304,7 @@ func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archi
 
 func (h *Handler) writeAgentError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
+		forbiddenError(service.ErrRunForbidden),
 		notFoundError(service.ErrAgentNotFound),
 		conflictError(service.ErrAgentNameConflict, "agent_name_conflict"),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),

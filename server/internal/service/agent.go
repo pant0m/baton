@@ -343,6 +343,9 @@ func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy u
 }
 
 func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in AgentInput) (AgentResponse, error) {
+	if _, run := RunPrincipalFrom(ctx); run && (in.EnvVars != nil || in.CustomArgs != nil) {
+		return AgentResponse{}, ErrRunForbidden
+	}
 	if in.Name == nil {
 		return AgentResponse{}, ErrValidation{Field: "name", Message: "name is required"}
 	}
@@ -430,6 +433,9 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 }
 
 func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentInput) (AgentResponse, error) {
+	if _, run := RunPrincipalFrom(ctx); run && (in.EnvVars != nil || in.CustomArgs != nil) {
+		return AgentResponse{}, ErrRunForbidden
+	}
 	if err := validateAgentInput(&in); err != nil {
 		return AgentResponse{}, err
 	}
