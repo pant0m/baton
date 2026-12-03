@@ -90,3 +90,20 @@ test("a hand-typed copy of a selected name remains plain across draft restoratio
   expect(parseMentionText(serializeMentionText(edited))).toEqual(edited);
   expect(editMentionText(edited, "@Mika", 0).ranges).toEqual([]);
 });
+
+test("a document link is shown by the title it is given and is written back unchanged", () => {
+  const first = `[doc](mention://doc/${project})`;
+  const second = `[doc](mention://doc/${member})`;
+  const markdown = `see ${first} and ${second} now`;
+  // A document link carries no title, so without one it can only be shown by its fixed label.
+  expect(parseMentionText(markdown).text).toBe("see @doc and " + second + " now");
+  const titles = new Map([[project, "Launch plan"], [member, "Launch plan"]]);
+  const shown = parseMentionText(markdown, titles);
+  // Two documents with one title cannot both be shown by it; the second stays as written.
+  expect(shown.text).toBe("see @Launch plan and " + second + " now");
+  expect(shown.ranges).toEqual([{ start: 4, end: 16, link: first }]);
+  expect(serializeMentionText(shown)).toBe(markdown);
+  // A title that cannot stand for a link in the input is not used.
+  expect(parseMentionText(markdown, new Map([[project, "Launch plan"], [member, " padded"]])).text)
+    .toBe("see @Launch plan and @doc now");
+});

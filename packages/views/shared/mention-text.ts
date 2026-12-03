@@ -11,7 +11,12 @@ export type MentionRegistry = ReadonlyMap<string, MentionRef>;
 const mentionLink = /\[@?((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow|doc)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\)/gu;
 const asciiWord = /[A-Za-z0-9_]/u;
 
+/** A document link stores no title; composers pass the titles they know so the link can be shown by one. */
+export type DocTitles = ReadonlyMap<string, string>;
+
 const sameRef = (a: MentionRef | undefined, b: MentionRef) => a?.type === b.type && a.id === b.id;
+/** A name that can stand for a link in the input: one line with no space at either end. */
+const standsAlone = (label: string) => label.trim() === label && label !== "" && !/[\r\n]/u.test(label);
 const linkFor = (label: string, ref: MentionRef) => formatMentionMarkdown({ ...ref, name: label }).trimEnd();
 
 /** Find complete registered names, preferring the longest match. */
@@ -79,7 +84,7 @@ export function mentionInsertion(
   const label = option.insertLabel ?? option.name;
   const ref = { type: option.type, id: option.id };
   const known = mentions.get(label);
-  const plain = label.trim() === label && label !== "" && !/[\r\n]/u.test(label) && (!known || sameRef(known, ref));
+  const plain = standsAlone(label) && (!known || sameRef(known, ref));
   if (!plain) return formatMentionMarkdown(option);
   mentions.set(label, ref);
   return `@${label} `;
@@ -88,12 +93,13 @@ export function mentionInsertion(
 interface TrackedMention { start: number; end: number; link: string }
 interface EditingText { text: string; ranges: TrackedMention[] }
 
-export function parseMentionText(markdown: string): EditingText {
+export function parseMentionText(markdown: string, docTitles?: DocTitles): EditingText {
   const ranges: TrackedMention[] = [];
   const registry = new Map<string, MentionRef>();
   let removed = 0;
   const text = markdown.replace(mentionLink, (whole, escaped: string, type: MentionEntityType, id: string, offset: number) => {
-    const label = escaped.replace(/\\(.)/gu, "$1");
+    const title = type === "doc" ? docTitles?.get(id) : undefined;
+    const label = title !== undefined && standsAlone(title) ? title : escaped.replace(/\\(.)/gu, "$1");
     const ref = { type, id };
     const known = registry.get(label);
     if ((known && !sameRef(known, ref)) || linkFor(label, ref) !== whole) return whole;
@@ -155,12 +161,20 @@ export function serializeMentionText({ text, ranges }: EditingText): string {
   return markdown + text.slice(from);
 }
 
-export function useMentionText(markdown: string, setMarkdown: (next: string) => void) {
-  const parsed = useMemo(() => parseMentionText(markdown), [markdown]);
+export function useMentionText(markdown: string, setMarkdown: (next: string) => void, docTitles?: DocTitles) {
+  const parsed = useMemo(() => parseMentionText(markdown, docTitles), [markdown, docTitles]);
   return {
     ...parsed,
     setText: (text: string, caret?: number, picked?: { start: number; end: number; option: Suggestion }) =>
       setMarkdown(serializeMentionText(editMentionText(parsed, text, caret, picked))),
-    insertionFor: (option: Suggestion) => mentionInsertion(option, collapseMentions(markdown).mentions),
+    insertionFor: (option: Suggestion) => {
+      const mentions = collapseMentions(markdown).mentions;
+      // Titles already standing for a document are taken, so a second document with the same title is written out.
+      for (const range of parsed.ranges) {
+        const id = /\(mention:\/\/doc\/([^)]+)\)$/u.exec(range.link)?.[1];
+        if (id) mentions.set(parsed.text.slice(range.start + 1, range.end), { type: "doc", id });
+      }
+      return mentionInsertion(option, mentions);
+    },
   };
 }

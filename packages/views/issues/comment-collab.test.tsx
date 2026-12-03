@@ -58,6 +58,25 @@ test.each([
   await waitFor(() => expect(writes.at(-1)?.body).toMatchObject({ body: `Ask [@${name}](mention://${type}/${id}) about this ${copy}` }));
 });
 
+test("the caret lands after a mention picked with Enter when the last character came without a key event", async () => {
+  mountSettings(editor, path => {
+    if (path === "/api/agents") return Response.json({ agents: [agent] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    return failure("unexpected", 500);
+  });
+  const textarea = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  textarea.focus();
+  fireEvent.focusIn(textarea);
+  fireEvent.change(textarea, { target: { value: "@Dis tail", selectionStart: 4, selectionEnd: 4 } });
+  await screen.findByRole("listbox", { name: t("mentionActors") });
+  // An input method or a paste adds text with no key event, so React first learns the new caret during
+  // the Enter that picks the mention and reports it after the insertion has been worked out.
+  fireEvent.change(textarea, { target: { value: "@Disp tail", selectionStart: 5, selectionEnd: 5 } });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  expect(textarea).toHaveProperty("value", `@${agent.name}  tail`);
+  expect(textarea).toHaveProperty("selectionStart", agent.name.length + 2);
+});
+
 test("the picker filters archived actors and squads without an active leader", async () => {
   mountSettings(editor, path => {
     if (path === "/api/agents") return Response.json({ agents: [agent, archivedAgent] });

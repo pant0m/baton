@@ -1282,6 +1282,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   const squadId = "12345678-3333-4333-8333-123456789003";
   const workflowId = "12345678-4444-4444-8444-123456789004";
   const issueId = "12345678-5555-4555-8555-123456789005";
+  const docId = "12345678-6666-4666-8666-123456789006";
   const chiefChat = wireChat({ id: "chat-chief", agent_id: chiefAgent.id, title: "" });
   const sentMessages: unknown[] = [];
 
@@ -1346,6 +1347,15 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
           }],
         });
       }
+      if (path === "/api/docs") {
+        return Response.json({
+          docs: [{
+            id: docId, workspace_id: workspace.id, project_id: null, parent_id: null, title: "Launch plan", icon: "doc",
+            position: 1, revision: 1, created_by_type: "member", created_by_id: "alice", updated_by_type: "member",
+            updated_by_id: "alice", archived_at: null, created_at: time, updated_at: time,
+          }],
+        });
+      }
       if (path === "/api/skills") {
         return Response.json({
           skills: [{
@@ -1365,6 +1375,24 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterImportTitle"), "u") }));
   const composer = screen.getByLabelText(t("chatComposerLabel"));
   expect(composer).toHaveProperty("value", t("chatChiefStarterImportPrompt"));
+
+  // An input method or a paste adds text with no key event, so React first learns the new caret during the
+  // Enter that picks the mention. The caret still lands after the inserted name.
+  composer.focus();
+  fireEvent.focusIn(composer);
+  fireEvent.change(composer, { target: { value: "@Bato tail", selectionStart: 5, selectionEnd: 5 } });
+  await within(await screen.findByRole("listbox", { name: t("mentionActors") })).findByText("Baton Web");
+  fireEvent.change(composer, { target: { value: "@Baton tail", selectionStart: 6, selectionEnd: 6 } });
+  fireEvent.keyDown(composer, { key: "Enter" });
+  const picked = (composer as HTMLTextAreaElement).value;
+  expect(picked).toMatch(/^@Baton.* {2}tail$/u);
+  expect(composer).toHaveProperty("selectionStart", picked.length - " tail".length);
+
+  // A document link stores no title. The input still shows the title that was picked.
+  fireEvent.change(composer, { target: { value: "@Launch", selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.click(await within(await screen.findByRole("listbox", { name: t("mentionActors") })).findByText("Launch plan"));
+  expect(composer).toHaveProperty("value", "@Launch plan ");
+  expect(composer.parentElement?.querySelector("mark")?.textContent).toBe("@Launch plan");
 
   // Typing @ opens the grouped 6-kind mention popover; the input shows the name, the message carries the link.
   fireEvent.change(composer, { target: { value: "Review @", selectionStart: 8, selectionEnd: 8 } });

@@ -283,7 +283,11 @@ export function CommentEditor({
               change(event.target.value, event.target.selectionStart);
               capture(event.target, true);
             }}
-            onSelect={event => capture(event.currentTarget, false)}
+            onSelect={event => {
+              // React can report the caret from before an insertion in the same event that made it.
+              // The caret waiting to be restored is the newer one.
+              if (!restore.current) capture(event.currentTarget, false);
+            }}
             onBlur={() => setMention(undefined)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
