@@ -35,6 +35,7 @@ type chatEnvelope struct {
 
 type chatMessageResponse struct {
 	db.ChatMessage
+	Attachments []attachmentResponse `json:"attachments"`
 	// Hide the client's idempotency key from the response.
 	ClientOpID struct{} `json:"client_op_id,omitzero"`
 }
@@ -294,7 +295,7 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 	}
 	messages := make([]chatMessageResponse, 0, len(out.Messages))
 	for _, row := range out.Messages {
-		messages = append(messages, chatMessageResponse{ChatMessage: row})
+		messages = append(messages, chatMessageResponse{ChatMessage: row, Attachments: toAttachmentResponses(out.MessageAttachments[row.ID])})
 	}
 	runSummaries := out.RunSummaries
 	if runSummaries == nil {
@@ -307,7 +308,8 @@ func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
 		QueuedRuns           []runResponse              `json:"queued_runs"`
 		RunSummaries         []service.ChatRunSummary   `json:"run_summaries"`
 		PendingDraftRecovery *service.ChatDraftRecovery `json:"pending_draft_recovery"`
-	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery})
+		DraftAttachments     []attachmentResponse       `json:"draft_attachments,omitempty"`
+	}{toChatResponse(out.Chat), messages, activeRun, queuedRuns, runSummaries, out.PendingDraftRecovery, toAttachmentResponses(out.DraftAttachments)})
 }
 
 func (h *Handler) updateChat(w http.ResponseWriter, r *http.Request) {
@@ -338,6 +340,7 @@ func (h *Handler) deleteChat(w http.ResponseWriter, r *http.Request) {
 		h.writeChatManagementError(w, "delete chat", err)
 		return
 	}
+	h.attachments.Kick()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -347,17 +350,24 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data struct {
-		Body             string     `json:"body"`
-		ClientOpID       *string    `json:"client_op_id"`
-		BusyAction       *string    `json:"busy_action"`
-		TargetRunID      *uuid.UUID `json:"target_run_id"`
-		SkillSlug        *string    `json:"skill_slug"`
-		ContextProjectID *uuid.UUID `json:"context_project_id"`
+		Body             string          `json:"body"`
+		ClientOpID       *string         `json:"client_op_id"`
+		BusyAction       *string         `json:"busy_action"`
+		TargetRunID      *uuid.UUID      `json:"target_run_id"`
+		SkillSlug        *string         `json:"skill_slug"`
+		ContextProjectID *uuid.UUID      `json:"context_project_id"`
+		AttachmentIDs    json.RawMessage `json:"attachment_ids"`
 	}
 	if !h.readCollaborationJSON(w, r, &data, 2<<20) {
 		return
 	}
 	in := service.SendChatMessageInput{Body: data.Body, TargetRunID: data.TargetRunID, ContextProjectID: data.ContextProjectID}
+	if data.AttachmentIDs != nil {
+		in.AttachmentIDs, ok = readAttachmentIDs(w, "attachment_ids", data.AttachmentIDs)
+		if !ok {
+			return
+		}
+	}
 	if data.SkillSlug != nil {
 		in.SkillSlug = *data.SkillSlug
 	}
@@ -393,7 +403,7 @@ func (h *Handler) sendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Message  chatMessageResponse `json:"message"`
 		Run      *runResponse        `json:"run"`
 		RunInput *runInputResponse   `json:"run_input"`
-	}{chatMessageResponse{ChatMessage: out.Message}, optionalRunResponse(out.Run), input})
+	}{chatMessageResponse{ChatMessage: out.Message, Attachments: toAttachmentResponses(out.Attachments)}, optionalRunResponse(out.Run), input})
 }
 
 func (h *Handler) listChatRunEvents(w http.ResponseWriter, r *http.Request) {
@@ -439,10 +449,14 @@ func (h *Handler) stopChatRun(w http.ResponseWriter, r *http.Request) {
 		h.collaborationError(w, "stop chat run", err)
 		return
 	}
+	if data.QueuedAction == "delete" {
+		h.attachments.Kick()
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Run           runResponse `json:"run"`
-		RestoredDraft *string     `json:"restored_draft"`
-	}{toRunResponse(out.Run), out.RestoredDraft})
+		Run                 runResponse          `json:"run"`
+		RestoredDraft       *string              `json:"restored_draft"`
+		RestoredAttachments []attachmentResponse `json:"restored_attachments,omitempty"`
+	}{toRunResponse(out.Run), out.RestoredDraft, toAttachmentResponses(out.RestoredAttachments)})
 }
 
 func (h *Handler) ackChatDraftRecovery(w http.ResponseWriter, r *http.Request) {

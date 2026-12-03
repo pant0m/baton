@@ -162,6 +162,9 @@ func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID
 func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UUID) (db.Attachment, io.ReadSeekCloser, error) {
 	row, err := readableAttachment(ctx, s.queries, userID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
+		row, err = readableChatAttachment(ctx, s.queries, userID, id)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
 		return db.Attachment{}, nil, ErrAttachmentNotFound
 	}
 	if err != nil {
@@ -211,6 +214,12 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			return ErrAttachmentNotFound
 		}
 		row := rows[0]
+		if row.ChatID.Valid {
+			if row.ChatMessageID.Valid || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
+				return ErrAttachmentNotFound
+			}
+			return detachChatAttachments(ctx, q, wsID, []uuid.UUID{id}, false, s.now())
+		}
 		isDescription := row.IssueID.Valid && !row.CommentID.Valid
 		if description != isDescription || isDescription && row.IssueID != initial.IssueID {
 			// A retained file may have been detached or rebound while we waited.
@@ -352,7 +361,7 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 		case retained:
 			delete(requested, row.ID)
 		case wanted:
-			if row.IssueID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
+			if row.IssueID.Valid || row.ChatID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
 				return false, AttachmentIDsError(field)
 			}
 			bind = append(bind, row.ID)

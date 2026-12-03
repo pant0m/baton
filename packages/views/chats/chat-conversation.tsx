@@ -47,6 +47,7 @@ import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposer
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
+import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { ChatQueuedMessages } from "./chat-queued-messages";
 import { findById, findMember } from "../shared/actor-directory";
@@ -138,6 +139,7 @@ export function ChatMessageCard({
 }) {
   const isUser = message.role === "user";
   const hasBody = message.body.trim().length > 0;
+  const hasAttachments = message.attachments.length > 0;
   const isSharedWorkspaceChat = chatVisibility === "workspace";
   const speakerMember = isUser && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
   const turnAgentId = message.authorId || agentId;
@@ -182,6 +184,7 @@ export function ChatMessageCard({
           membersTruncated={membersTruncated}
         />
       )}
+      {hasAttachments && <div className={hasBody ? "mt-2" : undefined}><ChatMessageAttachments files={message.attachments} /></div>}
       </div>
       {message.status === "cancelled" && !hasBody && (
         <p className="text-caption text-muted">{t("chatMessageStoppedBeforeReply")}</p>
@@ -210,7 +213,7 @@ export function ChatMessageCard({
         {hasBody && <CopyButton iconOnly className={isUser ? actionClass : undefined} value={message.body}
           copyLabel={t("chatCopyMessage")} copiedLabel={t("chatCopied")} failedLabel={t("chatCopyFailed")} />}
         {onOpenRunLog && <Button variant="ghost" size="sm" className={actionClass} onClick={onOpenRunLog}>{t("runFullLog")}</Button>}
-        {(hasBody || message.publishedIssueId) && <div className={message.publishedIssueId ? undefined : actionClass}>
+        {(hasBody || hasAttachments || message.publishedIssueId) && <div className={message.publishedIssueId ? undefined : actionClass}>
           <ChatIssueAction message={message} previous={previous} />
         </div>}
       </div>
@@ -813,7 +816,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
   const stoppingRunId = stopRun.isPending ? stopRun.variables?.runId : undefined;
   const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
-  const hasDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
+  const hasTextDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
+  const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
 
@@ -1054,7 +1058,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
           onEdit={() => composerRef.current?.focusInput()}
         />
         <ChatComposer
+          key={`composer:${chat.id}`}
           draftScope={draftScope}
+          restoredAttachments={detail?.draftAttachments}
           composerRef={composerRef}
           knownVoiceTerms={conversationVoiceTerms}
           compact={compact}

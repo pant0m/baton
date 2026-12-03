@@ -14,6 +14,7 @@ import (
 // `baton mcp serve` when executing inside an agent child process.
 var runEnvOverlayKeys = []string{
 	"BATON_RUN_TOKEN",
+	"BATON_ATTACHMENT_DIR",
 	"BATON_RUN_ID",
 	"BATON_API_URL",
 	"BATON_SERVER_URL",

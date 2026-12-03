@@ -213,19 +213,20 @@ type RunInputSnapshot struct {
 }
 
 type ChatExecutionSnapshot struct {
-	ID               uuid.UUID            `json:"id"`
-	Title            string               `json:"title"`
-	Visibility       string               `json:"visibility,omitempty"` // "private" or "workspace"
-	AutoMode         bool                 `json:"auto_mode,omitempty"`
-	SuggestFollowUps bool                 `json:"suggest_follow_ups,omitempty"`
-	TurnSeq          int64                `json:"turn_seq"`
-	TriggerMessageID uuid.UUID            `json:"trigger_message_id"`
-	TriggerBody      string               `json:"trigger_body"`
-	History          []ChatHistoryMessage `json:"history,omitempty"`
-	Delta            []ChatHistoryMessage `json:"delta,omitempty"`
-	SessionSynced    bool                 `json:"session_synced,omitempty"`
-	ContextItems     []ChatContextItem    `json:"context_items,omitempty"`
-	RequestedSkill   *SkillBundle         `json:"requested_skill,omitempty"`
+	ID                 uuid.UUID            `json:"id"`
+	Title              string               `json:"title"`
+	Visibility         string               `json:"visibility,omitempty"` // "private" or "workspace"
+	AutoMode           bool                 `json:"auto_mode,omitempty"`
+	SuggestFollowUps   bool                 `json:"suggest_follow_ups,omitempty"`
+	TurnSeq            int64                `json:"turn_seq"`
+	TriggerMessageID   uuid.UUID            `json:"trigger_message_id"`
+	TriggerBody        string               `json:"trigger_body"`
+	TriggerAttachments []AttachmentSnapshot `json:"trigger_attachments,omitempty"`
+	History            []ChatHistoryMessage `json:"history,omitempty"`
+	Delta              []ChatHistoryMessage `json:"delta,omitempty"`
+	SessionSynced      bool                 `json:"session_synced,omitempty"`
+	ContextItems       []ChatContextItem    `json:"context_items,omitempty"`
+	RequestedSkill     *SkillBundle         `json:"requested_skill,omitempty"`
 }
 
 // SetupContextResponse describes the workspace onboarding state returned to a
@@ -269,12 +270,13 @@ type ChatContextItem struct {
 }
 
 type ChatHistoryMessage struct {
-	TurnSeq    int64     `json:"turn_seq"`
-	Role       string    `json:"role"` // "user" or "assistant"
-	AuthorName string    `json:"author_name"`
-	Body       string    `json:"body"`
-	Steered    bool      `json:"steered,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	TurnSeq     int64                `json:"turn_seq"`
+	Role        string               `json:"role"` // "user" or "assistant"
+	AuthorName  string               `json:"author_name"`
+	Body        string               `json:"body"`
+	Steered     bool                 `json:"steered,omitempty"`
+	CreatedAt   time.Time            `json:"created_at"`
+	Attachments []AttachmentSnapshot `json:"attachments,omitempty"`
 }
 
 type IssueDeltaComment struct {

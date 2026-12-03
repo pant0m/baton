@@ -84,6 +84,7 @@ type RunOptions struct {
 }
 
 type BatonRunEnv struct {
+	AttachmentDir  string
 	CLIPath        string
 	APIURL         string
 	RunToken       string

@@ -494,7 +494,7 @@ func formatChatMessageEntry(msg protocol.ChatHistoryMessage) string {
 			label = "steered"
 		}
 	}
-	return label + ":\n" + msg.Body
+	return label + ":\n" + protocol.AppendAttachmentInstructions(msg.Body, msg.Attachments)
 }
 
 func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
@@ -562,6 +562,7 @@ Optional third follow-up question
 }
 
 func appendChatTurnSuffix(base string, chat *protocol.ChatExecutionSnapshot) string {
+	base = protocol.AppendAttachmentInstructions(base, chat.TriggerAttachments)
 	if len(chat.ContextItems) == 0 && chat.RequestedSkill == nil {
 		return base
 	}

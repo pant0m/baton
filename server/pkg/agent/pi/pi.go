@@ -159,6 +159,7 @@ func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Se
 	}
 	env["BATON_API_URL"] = opts.BatonEnv.APIURL
 	env["BATON_RUN_TOKEN"] = opts.BatonEnv.RunToken
+	env["BATON_ATTACHMENT_DIR"] = opts.BatonEnv.AttachmentDir
 	env["BATON_RUN_ID"] = opts.BatonEnv.RunID
 	env["BATON_AGENT_ID"] = opts.BatonEnv.AgentID
 	env["BATON_WORKSPACE_ID"] = opts.BatonEnv.WorkspaceID

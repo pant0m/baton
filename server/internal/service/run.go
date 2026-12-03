@@ -271,8 +271,20 @@ func (s *RunService) HeartbeatRun(ctx context.Context, wsID, ownerUserID, runID 
 		if err != nil {
 			return fmt.Errorf("read pending steering inputs: %w", err)
 		}
+		var messageIDs []uuid.UUID
 		for _, input := range pending {
-			out.PendingInputs = append(out.PendingInputs, protocol.PendingRunInput{ID: input.ID, Text: NeutralDocMentions(input.Body)})
+			if input.SourceChatMessageID.Valid {
+				messageIDs = append(messageIDs, input.SourceChatMessageID.Bytes)
+			}
+		}
+		rows, err := chatMessageAttachments(ctx, q, wsID, row.ChatID.Bytes, messageIDs)
+		if err != nil {
+			return err
+		}
+		files := chatAttachmentsByMessage(rows)
+		for _, input := range pending {
+			body := protocol.AppendAttachmentInstructions(NeutralDocMentions(input.Body), attachmentSnapshots(files[input.SourceChatMessageID.Bytes]))
+			out.PendingInputs = append(out.PendingInputs, protocol.PendingRunInput{ID: input.ID, Text: body})
 		}
 		return nil
 	})

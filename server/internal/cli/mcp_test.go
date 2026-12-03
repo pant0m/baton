@@ -418,6 +418,7 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		"baton_list_workspaces",
 		"baton_list_issues",
 		"baton_get_issue",
+		"baton_download_attachment",
 		"baton_create_issue",
 		"baton_issue_dependencies",
 		"baton_add_issue_dependency",
@@ -1423,7 +1424,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		names = append(names, item.(map[string]any)["name"].(string))
 	}
 	wantReadOnly := []string{
-		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster",
+		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_download_attachment", "baton_issue_dependencies", "baton_list_roster",
 		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get", "baton_doc_update",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
@@ -1483,8 +1484,8 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	chief := startMCPServeHarness(t, Deps{Version: "1.5.0"})
 	chief.sendLineJSON(t, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	chiefTools := chief.readLineJSON(t)["result"].(map[string]any)["tools"].([]any)
-	if len(chiefTools) != 24 {
-		t.Fatalf("chief chat scope tools/list count = %d, want 24", len(chiefTools))
+	if len(chiefTools) != 25 {
+		t.Fatalf("chief chat scope tools/list count = %d, want 25", len(chiefTools))
 	}
 	chief.sendLineJSON(t, map[string]any{
 		"jsonrpc": "2.0",

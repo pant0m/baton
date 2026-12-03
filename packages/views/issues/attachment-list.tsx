@@ -5,15 +5,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 
-const inlineImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-
-export function attachmentPath(id: string) {
-  return `/api/attachments/${encodeURIComponent(id)}`;
-}
-
-export function isAttachmentImage(file: Attachment) {
-  return inlineImages.has(file.contentType);
-}
+import { attachmentUrl, isAttachmentImage } from "../shared/attachment-link";
 
 export function AttachmentList({ issueId, apiBase }: { issueId: string; apiBase: string }) {
   const api = useApi();
@@ -36,7 +28,7 @@ export function AttachmentLinks({ files, apiBase, compact = false }: {
   return <ul className={compact ? "grid gap-1 text-caption" : "grid gap-2"} aria-label={t("issueAttachments")}>
     {files.map(file => <li key={file.id} className="flex min-w-0 items-baseline justify-between gap-3">
       <a className="wrap-anywhere text-action underline" target="_blank" rel="noopener noreferrer"
-        href={apiBase.replace(/\/+$/, "") + attachmentPath(file.id) + (isAttachmentImage(file) ? "" : "?download=1")}>
+        href={attachmentUrl(file.id, apiBase) + (isAttachmentImage(file) ? "" : "?download=1")}>
         {file.filename}
       </a>
       <span className="shrink-0 text-caption tabular-nums text-muted">{formatByteSize(file.size)}</span>

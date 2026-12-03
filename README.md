@@ -59,7 +59,8 @@ Each new workspace includes a Chief of Staff named 接力官. Tell it what you n
     - **`maker_checker`**: Pairs a non-leader Maker (`squad_dispatch`) with the Squad Lead Checker (`squad_review`) in an internal verification loop prior to human delivery.
   - `@`-mention a busy agent in issue comments to **steer mid-run** (`Pi` via live RPC confirmation; `Claude Code` via streaming input with 2-minute echo verification and automatic fallback withdrawal) or queue cleanly for the next run (`Codex` and `Grok` single-turn engines).
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
-  - Start 1:1 creator-private streaming sessions with any agent, and promote any chat message directly into a tracked workspace issue with one click.
+  - Start 1:1 creator-private streaming sessions with any agent. Publish a chat message as a tracked issue and carry its files onto the issue.
+  - Paste, drop, or pick files in the full chat or the Quick-Chat Drawer. Send files on their own after upload finishes. Open image previews and download files from the transcript. Stopping a reply before output or editing a queued message restores its attachments to the sender's draft.
   - While an agent is replying, Baton remembers your last choice to steer the reply or queue the message. The queue sits above the composer. Edit a queued message to restore it to your draft, or delete it. With a reply in progress, you can confirm **Send now** on the first message to end that reply and let the queue advance.
   - A new run receives a bounded excerpt of the description and recent comments for referenced issues the sender can view.
   - Follow-up suggestion markup stays hidden from the live reply in both the full chat and the Quick-Chat Drawer.

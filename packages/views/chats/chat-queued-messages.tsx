@@ -51,11 +51,12 @@ export function ChatQueuedMessages({
           <ol role="list" className="max-h-32 divide-y divide-divider overflow-y-auto rounded-control border border-divider bg-surface-subtle">
             {runs.map(run => {
               const message = userMessages.get(run.id);
-              const preview = message ? parseMentionText(message.body).text.replace(/\s+/gu, " ").trim() : undefined;
+              const preview = message && (parseMentionText(message.body).text.replace(/\s+/gu, " ").trim()
+                || message.attachments.map(file => file.filename).join("、"));
               return (
                 <li key={run.id} className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 py-0.5">
                   <span className="min-w-0 flex-1 truncate text-caption text-ink" title={preview}>
-                    {preview ?? t("chatQueuedMessage")}
+                    {preview || t("chatQueuedMessage")}
                   </span>
                   <div className="ml-auto flex flex-wrap items-center">
                     <Button

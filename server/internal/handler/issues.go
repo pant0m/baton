@@ -106,7 +106,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 // step with the switch below: CLI-facing routes drop fields outside this list.
 var issueInputFields = []string{
 	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
-	"description_attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
+	"description_attachment_ids", "attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
 	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id",
 }
 
@@ -126,6 +126,9 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	principal, run := middleware.RunPrincipalFrom(r.Context())
 	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
 		allowedRunFields = append(allowedRunFields, "assignee", "project_id", "depends_on")
+	}
+	if r.Method == http.MethodPost && run && principal.Scope == "chat" && principal.IsChiefOfStaff {
+		allowedRunFields = append(allowedRunFields, "attachment_ids")
 	}
 	// A run may only reassign through PATCH; the service limits it to the sub-issues of its own issue.
 	if r.Method == http.MethodPatch && run {
@@ -174,6 +177,8 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			}
 		case "description_attachment_ids":
 			in.DescriptionAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
+		case "attachment_ids":
+			in.ChatAttachmentIDs, ok = readAttachmentIDs(w, field, raw)
 		case "label_ids":
 			in.LabelIDs, ok = readLabelIDs(w, field, raw)
 			in.SetLabels = ok

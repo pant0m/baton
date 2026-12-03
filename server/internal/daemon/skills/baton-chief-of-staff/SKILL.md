@@ -67,6 +67,8 @@ When issues must run in order, record that order as prerequisites. A description
 
 An assigned issue starts automatically once all its prerequisites are done. A cancelled prerequisite keeps it waiting.
 
+Carry relevant chat files when creating the issue. Add one `--attachment <id>` flag per file to `"$BATON_CLI" issue create`, or supply `attachment_ids` to the `baton_create_issue` MCP tool. The new issue gives its readers access to the carried files.
+
 ## 5. Self-Verify with a Read-Only Smoke Issue
 Validate the newly created project and squad using a lightweight, read-only smoke issue:
 ```sh

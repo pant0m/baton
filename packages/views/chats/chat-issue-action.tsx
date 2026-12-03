@@ -67,6 +67,7 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
             replaceDeletedIssueId: deleted ? id ?? undefined : undefined,
             title,
             description: content,
+            attachmentNames: message.attachments.map(file => file.filename),
             fields: store.getState().getIssueDraft(message.id),
             onEdit: (patch) => store.getState().setIssueDraft(message.id, patch),
             onDeleted: (id) => setUpdatedReceipt({ id, previous: published ?? undefined }),
