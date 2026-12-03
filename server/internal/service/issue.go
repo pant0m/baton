@@ -472,6 +472,9 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
 		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
 	}
+	// The Chief of Staff keeps its batch edits; any other run is limited below.
+	principal, run := RunPrincipalFrom(ctx)
+	runWrite := run && !principal.IsChiefOfStaff
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
@@ -534,6 +537,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 		row, err := lockIssueForUpdate(ctx, q, before, in.ParentID)
 		if err != nil {
 			return err
+		}
+		// A run may only reassign the direct sub-issues of its own issue.
+		if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
+			return ErrRunForbidden
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
@@ -637,7 +644,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, false, s.now)
+		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, runWrite, s.now)
 		if err != nil {
 			return err
 		}

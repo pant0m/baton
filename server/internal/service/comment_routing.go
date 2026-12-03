@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
@@ -375,6 +377,17 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 	if r.comment.IsNote || r.issue.StatusKey == "backlog" {
 		return nil, nil
 	}
+	// The work on a finished issue is over. Agents replying to each other there would keep it going
+	// after the result was handed on; a person can still restart it with a comment.
+	if r.actor.Type == ActorAgent {
+		category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: r.issue.WorkspaceID, Key: r.issue.StatusKey})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if category == "done" || category == "closed" {
+			return nil, nil
+		}
+	}
 	acting := r.squads[r.source.SquadID.Bytes]
 	if acting.ID == uuid.Nil && r.actor.Type == ActorAgent && r.issue.AssigneeType.String == ActorSquad {
 		squad := r.squads[r.issue.AssigneeID.Bytes]
@@ -383,6 +396,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		}
 	}
 	var targets = map[uuid.UUID]commentTarget{}
+	var openChildAssignees map[uuid.UUID]bool
 	var human []uuid.UUID
 	explicit := false
 	for _, m := range r.comment.Mentions {
@@ -402,6 +416,23 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			case acting.ID != uuid.Nil && r.agents[acting.LeaderAgentID].ID != uuid.Nil &&
 				r.agents[r.actor.ID].ID != uuid.Nil && squadHasAgent(acting, r.members, r.actor.ID) && squadHasAgent(acting, r.members, m.ID):
 				if acting.LeaderAgentID == r.actor.ID {
+					if openChildAssignees == nil {
+						ids, err := q.ListOpenChildAgentAssignees(ctx, db.ListOpenChildAgentAssigneesParams{
+							WorkspaceID: r.issue.WorkspaceID,
+							ParentID:    pgconv.UUID(r.issue.ID),
+						})
+						if err != nil {
+							return nil, fmt.Errorf("list open sub-issue assignees: %w", err)
+						}
+						openChildAssignees = make(map[uuid.UUID]bool, len(ids))
+						for _, id := range ids {
+							openChildAssignees[id] = true
+						}
+					}
+					// Skip parent dispatch when the member already owns an unfinished direct sub-issue.
+					if openChildAssignees[m.ID] {
+						continue
+					}
 					t = r.squadTarget(acting, m.ID, r.source.IsGuest, "squad_dispatch")
 					if acting.Mode == "maker_checker" && m.ID != acting.LeaderAgentID {
 						t.outcomes = append(t.outcomes, commentHandoff{acting.ID, "maker_checker_return"})
@@ -432,7 +463,9 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 	if !explicit {
 		t := commentTarget{}
 		switch {
-		case r.actor.Type == ActorAgent && acting.ID != uuid.Nil:
+		// A leader commenting on a sub-issue of its own issue is talking to that sub-issue's assignee.
+		case r.actor.Type == ActorAgent && acting.ID != uuid.Nil &&
+			!(r.actor.ID == acting.LeaderAgentID && r.source.IssueID.Valid && r.issue.ParentID == r.source.IssueID):
 			if r.actor.ID == acting.LeaderAgentID {
 				break
 			}

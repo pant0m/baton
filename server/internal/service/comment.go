@@ -200,7 +200,8 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			return err
 		}
 		principal, fromRun := RunPrincipalFrom(ctx)
-		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID || (!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID)) {
+		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
+			(!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID && !runManagesChild(principal, issue))) {
 			return ErrRunForbidden
 		}
 		// Entering a squad assignment acquires the workspace lock first to serialize with Squad.Archive.
