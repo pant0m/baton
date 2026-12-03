@@ -1,0 +1,169 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+func chiefWorkflowMCPTools() []mcpToolDefinition {
+	return []mcpToolDefinition{
+		{
+			Name:        "baton_update_issue",
+			Description: "Update an issue's title or description. Chief of Staff runs may edit any issue in the workspace. Other runs may edit their own issue.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue"},
+				"properties": map[string]any{
+					"issue":       map[string]any{"type": "string", "description": "Issue identifier or UUID."},
+					"title":       map[string]any{"type": "string"},
+					"description": map[string]any{"type": "string", "description": "Full replacement description. An empty string clears it."},
+					"revision":    map[string]any{"type": "integer", "minimum": 1, "description": "Only edit at this issue revision."},
+					"workspace":   map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_create_agent",
+			Description: "Create a workspace agent. Requires a workspace administrator or a Chief of Staff run started by one.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"name"},
+				"properties": map[string]any{
+					"name":            map[string]any{"type": "string"},
+					"description":     map[string]any{"type": "string"},
+					"instructions":    map[string]any{"type": "string"},
+					"runtime_id":      map[string]any{"type": "string", "description": "Workspace runtime UUID, or 'none' to leave the agent unbound."},
+					"model":           map[string]any{"type": "string", "description": "Model ID. Omit to use the runtime's configured default."},
+					"thinking_level":  map[string]any{"type": "string"},
+					"max_concurrency": map[string]any{"type": "integer", "minimum": 1},
+					"workspace":       map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_runtimes",
+			Description: "List workspace runtimes with machine name, CLI kind, and online status. Use baton_list_runtime_models for a selected runtime's default model.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_runtime_models",
+			Description: "List models on an online runtime, including default_model when the runtime reports one. Requires a workspace administrator or a Chief of Staff run started by one.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"runtime_id"},
+				"properties": map[string]any{
+					"runtime_id": map[string]any{"type": "string", "description": "Workspace runtime UUID."},
+					"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+func (s *mcpStdioServer) callUpdateIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Workspace string `json:"workspace"`
+		issueTextUpdate
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	if err := args.issueTextUpdate.validate(); err != nil {
+		return toolErrorResult(err)
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPatch, issuePath(ref), args.issueTextUpdate)
+}
+
+func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Name           string  `json:"name"`
+		Description    *string `json:"description"`
+		Instructions   *string `json:"instructions"`
+		RuntimeID      *string `json:"runtime_id"`
+		Model          *string `json:"model"`
+		ThinkingLevel  *string `json:"thinking_level"`
+		MaxConcurrency *int    `json:"max_concurrency"`
+		Workspace      string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Name) == "" {
+		return toolErrorResult(usageError("name is required"))
+	}
+	input := map[string]any{"name": args.Name}
+	for field, value := range map[string]*string{
+		"description": args.Description, "instructions": args.Instructions, "model": args.Model, "thinking_level": args.ThinkingLevel,
+	} {
+		if value != nil {
+			input[field] = *value
+		}
+	}
+	if args.RuntimeID != nil {
+		id, err := parseRuntimeIDFlag(*args.RuntimeID)
+		if err != nil {
+			return toolErrorResult(usageError("runtime_id must be a runtime UUID or none"))
+		}
+		input["runtime_id"] = id
+	}
+	if args.MaxConcurrency != nil {
+		if *args.MaxConcurrency < 1 {
+			return toolErrorResult(usageError("max_concurrency must be at least 1"))
+		}
+		input["max_concurrency"] = *args.MaxConcurrency
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, agentsPath, input)
+}
+
+func (s *mcpStdioServer) callListRuntimes(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, runtimesPath, nil)
+}
+
+func (s *mcpStdioServer) callListRuntimeModels(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		RuntimeID string `json:"runtime_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	path, err := runtimeModelsPath(args.RuntimeID)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+}
+
+func (s *mcpStdioServer) callWorkspaceJSON(ctx context.Context, workspace, method, path string, input any) mcpCallToolResult {
+	client, _, err := s.resolveWorkspaceClient(ctx, workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var raw json.RawMessage
+	if err := client.Do(ctx, method, path, input, &raw); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(raw)
+}

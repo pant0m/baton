@@ -94,6 +94,7 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 		{http.MethodPatch, "/api/agents/" + ordinaryAgent, `{"description":"Denied"}`},
 		{http.MethodPost, "/api/squads", squadRequestBody("DeniedSquad", ordinaryAgent)},
 		{http.MethodPost, "/api/issues", `{"title":"DeniedIssue"}`},
+		{http.MethodPatch, baseIssuePath, `{"description":"Denied edit"}`},
 		{http.MethodPost, baseIssuePath + "/move", `{"status_key":"in_progress"}`},
 		{http.MethodPost, baseIssuePath + "/comments", `{"body":"DeniedComment"}`},
 	} {
@@ -115,6 +116,11 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 
 	r, b := f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/runtimes", "")
 	projectFields(t, r, b, 200)
+
+	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/skills", "")
+	issueField(t, projectFields(t, r, b, 200), "skills", "[]")
+	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/runtimes/"+uuid.NewString()+"/models", "")
+	assertStatusError(t, r, b, 404, "not_found", "")
 
 	r, b = f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/agents", "")
 	listAgent := agentListByID(t, r, b)[ordinaryAgent]
@@ -169,6 +175,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodGet, "/api/runtimes", "")
 	projectFields(t, r, b, 200)
 
+	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPatch, baseIssuePath, `{"description":"Also include 开业"}`)
+	issueField(t, projectFields(t, r, b, 200), "description", `"Also include 开业"`)
+
 	r, b = f.bearer(t, memberCosBundle.RunToken, http.MethodPost, "/api/projects", `{"name":"MemberCosProject"}`)
 	memberProj := projectFields(t, r, b, 201)
 	memberProjID := fieldID(t, memberProj["id"])
@@ -194,6 +203,7 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 
 	// Admin-only routes MUST return 403 when Chief of Staff is triggered by a non-admin member!
 	for _, tc := range []struct{ method, path, payload string }{
+		{http.MethodGet, "/api/runtimes/" + rt.ID.String() + "/models", ""},
 		{http.MethodPost, "/api/agents", `{"name":"ForbiddenAgent"}`},
 		{http.MethodPatch, "/api/agents/" + cosAgentID, `{"description":"Forbidden"}`},
 		{http.MethodPost, "/api/squads", squadRequestBody("ForbiddenSquad", cosAgentID)},

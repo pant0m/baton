@@ -29,6 +29,7 @@ type commentResponse struct {
 	ResolvedAt  *time.Time                       `json:"resolved_at"`
 	ResolvedBy  *uuid.UUID                       `json:"resolved_by"`
 	Reactions   []service.CommentReactionSummary `json:"reactions"`
+	Steering    []service.CommentSteerReceipt    `json:"steering,omitempty"`
 	CreatedAt   time.Time                        `json:"created_at"`
 	UpdatedAt   time.Time                        `json:"updated_at"`
 	Attachments []attachmentResponse             `json:"attachments"`
@@ -48,7 +49,7 @@ func toCommentResponse(row service.Comment) commentResponse {
 		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: service.NeutralDocMentions(row.Body), IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid,
 		ResolvedAt: pgconv.PtrTimestamptz(row.ResolvedAt), ResolvedBy: pgconv.PtrUUID(row.ResolvedBy),
-		Reactions: reactions, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Reactions: reactions, Steering: row.Steering, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Attachments: toAttachmentResponses(row.Attachments),
 	}
 }
@@ -74,8 +75,8 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	if !h.readCollaborationJSON(w, r, &fields, 2<<20) {
 		return
 	}
-	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions")
-	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions") {
+	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions", "steer_agent_id")
+	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions", "steer_agent_id") {
 		return
 	}
 	var in service.CreateCommentInput
@@ -99,6 +100,13 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	if _, supplied := fields["busy_actions"]; supplied && in.BusyActions == nil {
 		writeValidationError(w, "busy_actions", "expected an object")
 		return
+	}
+	if raw, supplied := fields["steer_agent_id"]; supplied {
+		id, ok := readIssueValue[uuid.UUID](w, "steer_agent_id", raw)
+		if !ok {
+			return
+		}
+		in.SteerAgentID = id
 	}
 	actor, err := service.ActorFromContext(r.Context())
 	if err != nil {
@@ -125,7 +133,8 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		Comment       commentResponse      `json:"comment"`
 		TriggeredRuns []runSummaryResponse `json:"triggered_runs"`
 		RunInputs     []runInputResponse   `json:"run_inputs"`
-	}{toCommentResponse(out.Comment), runs, toRunInputResponses(out.RunInputs)})
+		Delivery      string               `json:"delivery,omitempty"`
+	}{toCommentResponse(out.Comment), runs, toRunInputResponses(out.RunInputs), out.Delivery})
 }
 
 func (h *Handler) editComment(w http.ResponseWriter, r *http.Request) {

@@ -18,6 +18,8 @@
 - `Status.Create` 先锁 `workspaces`，再插入 `issue_statuses`。`Status.Reorder` 和 `Status.Archive` 按 `workspaces → issue_statuses` 加锁。归档在锁内查询任务和工作流的状态引用。
 - 关闭任务或重派原负责人为智能体的任务时，在小队和智能体之后按 ID 升序一并锁定来源运行和受影响的排队运行。取消这些排队运行后，按 ID 升序处理其待交付的运行输入。
 - `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
+- 指定 `steer_agent_id` 时，`Comment.Create` 在已有的运行锁下决定引导或排队。评论列表在只读事务中查询接收者与确认时间。
+- 运行令牌编辑任务标题或描述时，`Issue.Update` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。此路径无需工作区锁。
 - `Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。

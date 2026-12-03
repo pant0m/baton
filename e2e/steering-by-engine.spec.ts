@@ -80,7 +80,9 @@ test("a comment joins a running Claude Code run once the CLI takes it up", async
   await group.getByRole("radio", { name: t("busyRunSteer"), exact: true }).check();
   await dialog.getByRole("button", { name: t("busyRunConfirm"), exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("article").filter({ hasText: "Use the new summary" })).toBeVisible();
+  const comment = page.getByRole("article").filter({ hasText: "Use the new summary" });
+  await expect(comment.getByText(t("commentSteeredTo", { name: agent.name }), { exact: true })).toBeVisible();
+  await expect(comment.getByText(t("commentSteerRead", { name: agent.name }), { exact: true })).toBeVisible();
 
   await test.step("The input shows as delivered only because the CLI replayed it", async () => {
     await page.goto(`/${owner.slug}/runs/${first!.id}`);
@@ -115,6 +117,9 @@ test("a single-shot engine explains why a comment cannot join its run and takes 
   await group.getByRole("radio", { name: "下一轮处理", exact: true }).check();
   await dialog.getByRole("button", { name: t("busyRunConfirm"), exact: true }).click();
   await expect(dialog).toBeHidden();
+  const comment = page.getByRole("article").filter({ hasText: "Check the changelog next" });
+  await expect(comment).toBeVisible();
+  await expect(comment.getByText(t("commentSteeredTo", { name: agent.name }), { exact: true })).toHaveCount(0);
 
   await expect.poll(() => issueRuns(page, owner.id, issue.id), { timeout: 15_000 }).toMatchObject([
     { status: "queued", trigger_kind: "followup" },

@@ -82,6 +82,8 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().String("server", "", "Baton API server URL override")
 	root.PersistentFlags().String("workspace", "", "Workspace UUID or slug override")
+	comments := commentCommand(deps)
+	addOutputFlag(comments)
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
 		Short: "Print the CLI version",
@@ -90,7 +92,7 @@ func NewRootCmd(deps Deps) *cobra.Command {
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "baton", deps.version())
 			return err
 		},
-	}, configCommand(), loginCommand(deps), setupCommand(deps), updateCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps),
+	}, configCommand(), loginCommand(deps), setupCommand(deps), updateCommand(deps), whoamiCommand(deps), workspaceCommand(deps), issueCommand(deps), comments,
 		agentCommand(deps), runtimeCommand(deps), squadCommand(deps), projectCommand(deps), docCommand(deps), attachmentCommand(deps), wakeupCommand(deps), newPeerCmd(deps), daemonCommand(deps), skillCommand(deps), newMCPCmd(deps), hookRelayCommand(),
 		collectionCommand[statusRow]("status", "statuses", []string{"KEY", "NAME", "CATEGORY"}, deps),
 	)

@@ -504,6 +504,8 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	// The Chief of Staff keeps its batch edits; any other run is limited below.
 	principal, run := RunPrincipalFrom(ctx)
 	runWrite := run && !(batch && principal.IsChiefOfStaff)
+	runTextEdit := runWrite && (in.Title != nil || in.Description != nil) &&
+		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision})
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
@@ -568,8 +570,14 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
-		// A run may only reassign the direct sub-issues of its own issue.
-		if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
+		if runTextEdit {
+			if principal.WorkspaceID != wsID || !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
+				return ErrRunForbidden
+			}
+			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
+		} else if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
 			return ErrRunForbidden
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
@@ -674,9 +682,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		trigger, err := resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, runWrite, s.now)
-		if err != nil {
-			return err
+		var trigger issueRunTrigger
+		if !runTextEdit {
+			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, in.SetAssignee, runWrite, s.now)
+			if err != nil {
+				return err
+			}
 		}
 		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged
 		if !fieldsChanged {
@@ -720,7 +731,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return update(tx, in.ParentID != nil || runWrite && principal.WorkflowStep != "")
+		return update(tx, in.ParentID != nil || runWrite && !runTextEdit && principal.WorkflowStep != "")
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

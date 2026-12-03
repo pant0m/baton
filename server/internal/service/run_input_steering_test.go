@@ -75,6 +75,19 @@ func TestAcknowledgedInputIsNotOfferedAgainAfterReconnect(t *testing.T) {
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
 	issue, runID, inputID := f.steeredComment(t, comments, "acknowledged-input")
 
+	checkReceipt := func(delivered bool) {
+		t.Helper()
+		rows, _, err := comments.List(ctx, f.ws, issue.Identifier)
+		if err != nil || len(rows) != 1 || len(rows[0].Steering) != 1 {
+			t.Fatalf("comment steering = %+v, %v", rows, err)
+		}
+		receipt := rows[0].Steering[0]
+		if receipt.AgentID != f.agent || (receipt.DeliveredAt != nil) != delivered {
+			t.Fatalf("receipt = %+v, want agent %s with delivered = %t", receipt, f.agent, delivered)
+		}
+	}
+	checkReceipt(false)
+
 	// Until the runtime acknowledges, every heartbeat offers the input, so a daemon that lost
 	// its socket still learns about it.
 	for range 2 {
@@ -91,6 +104,7 @@ func TestAcknowledgedInputIsNotOfferedAgainAfterReconnect(t *testing.T) {
 	if pending := f.pendingInputs(t, runID); len(pending) != 0 {
 		t.Fatalf("pending after acknowledgement = %+v", pending)
 	}
+	checkReceipt(true)
 
 	// The same acknowledgement delivered again changes nothing and announces nothing.
 	again, err := f.runs.AckRunInput(ctx, f.ws, f.owner, runID, inputID, f.ack("delivered"))

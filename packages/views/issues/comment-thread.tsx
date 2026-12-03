@@ -24,6 +24,7 @@ import {
   useOptionalAnnotationTray,
 } from "./comment-annotations";
 import { CommentEditor } from "./comment-editor";
+import { CommentSteering } from "./comment-steering";
 import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
 import { Markdown } from "../shared/markdown";
@@ -273,6 +274,7 @@ function LiveComment({
       <IssueTime value={comment.createdAt} />
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
       {isRoot && comment.resolvedAt && <Badge tone="success">{t("commentResolvedBadge")}</Badge>}
+      <CommentSteering steering={comment.steering} />
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
       <div

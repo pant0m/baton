@@ -26,6 +26,7 @@ const runEventSchema = z.object({
 });
 const runInputChangeSchema = z.object({
   id: z.string().optional(),
+  kind: z.string().optional(),
   run_id: z.string(),
   issue_id: z.string().nullish(),
   chat_id: z.string().nullish(),
@@ -437,6 +438,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workKeys.run(wsId, change.run_id));
           if (change.issue_id) {
             include(workKeys.issueRuns(wsId, change.issue_id));
+            if (change.kind === "steer_comment") include(workKeys.comments(wsId, change.issue_id));
           }
         }
         break;

@@ -55,14 +55,20 @@ test("run_input:changed invalidates issue and chat run input caches appropriatel
   const otherInputs = workKeys.runInputs(ws, "other-run");
   const runDetail = workKeys.run(ws, runId);
   const issueRuns = workKeys.issueRuns(ws, issueId);
+  const comments = workKeys.comments(ws, issueId);
+  const otherComments = workKeys.comments(otherWs, issueId);
   const chatDetail = workKeys.chat(ws, chatId);
   const chatPaged = workKeys.chat(ws, chatId, { beforeTurnSeq: 4 });
   const otherChat = workKeys.chat(ws, "other-chat");
-  const keys: QueryKey[] = [inputs, otherInputs, runDetail, issueRuns, chatDetail, chatPaged, otherChat];
+  const keys: QueryKey[] = [inputs, otherInputs, runDetail, issueRuns, comments, otherComments, chatDetail, chatPaged, otherChat];
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("run_input:changed", { id: "inp-1", run_id: runId, issue_id: issueId })]);
   expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([inputs, runDetail, issueRuns]);
+
+  for (const key of keys) client.setQueryData(key, "initial");
+  applyRealtimeEvents(client, ws, [event("run_input:changed", { run_id: runId, issue_id: issueId, kind: "steer_comment" })]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([inputs, runDetail, issueRuns, comments]);
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("run_input:changed", { id: "inp-2", run_id: runId, chat_id: chatId })]);

@@ -85,7 +85,7 @@ func issuePath(ref string) string {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),
@@ -258,6 +258,58 @@ func readIssueDescriptionSource(cmd *cobra.Command, args []string) (*string, err
 		return nil, usageError("choose one source for description: --description, --description-file, --body-file, or - for stdin")
 	}
 	return readTextFile(cmd.Flag("body-file").Value.String(), "description file")
+}
+
+type issueTextUpdate struct {
+	Description *string `json:"description,omitempty"`
+	Revision    *int32  `json:"revision,omitempty"`
+	Title       *string `json:"title,omitempty"`
+}
+
+func (in issueTextUpdate) validate() error {
+	if in.Title == nil && in.Description == nil {
+		return usageError("provide a title or description to update")
+	}
+	if in.Revision != nil && *in.Revision < 1 {
+		return usageError("revision must be positive")
+	}
+	return nil
+}
+
+func issueUpdateCommand(deps Deps) *cobra.Command {
+	var title string
+	var revision int32
+	cmd := &cobra.Command{
+		Use:   "update <id|identifier> [--title <title>] [--description <text>|--description-file <path>|-]",
+		Short: "Update the title or description of an issue",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			description, err := readTextSource(cmd, "description", args[1:], false)
+			if err != nil {
+				return err
+			}
+			input := issueTextUpdate{Description: description}
+			if cmd.Flags().Changed("title") {
+				input.Title = &title
+			}
+			if cmd.Flags().Changed("revision") {
+				input.Revision = &revision
+			}
+			if err := input.validate(); err != nil {
+				return err
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), input)
+		},
+	}
+	cmd.Flags().StringVar(&title, "title", "", "New issue title")
+	cmd.Flags().String("description", "", "New issue description (pass an empty string to clear)")
+	cmd.Flags().String("description-file", "", "Read the description from a file")
+	cmd.Flags().Int32Var(&revision, "revision", 0, "Only change issue text at this revision")
+	return cmd
 }
 
 func issueStatusCommand(deps Deps) *cobra.Command {

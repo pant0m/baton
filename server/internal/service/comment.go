@@ -38,6 +38,13 @@ type Comment struct {
 	Mentions    []Mention
 	Attachments []db.Attachment
 	Reactions   []CommentReactionSummary
+	Steering    []CommentSteerReceipt
+}
+
+type CommentSteerReceipt struct {
+	AgentID     uuid.UUID  `json:"agent_id"`
+	AgentName   string     `json:"agent_name"`
+	DeliveredAt *time.Time `json:"delivered_at"`
 }
 
 type CreateCommentInput struct {
@@ -46,6 +53,7 @@ type CreateCommentInput struct {
 	AttachmentIDs []uuid.UUID
 	ClientOpID    string
 	BusyActions   map[uuid.UUID]BusyRunAction
+	SteerAgentID  *uuid.UUID
 }
 
 type EditCommentInput struct {
@@ -119,6 +127,19 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 		if err != nil {
 			return err
 		}
+		steering, err := q.ListCommentSteering(ctx, db.ListCommentSteeringParams{
+			WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID), CommentIds: ids,
+		})
+		if err != nil {
+			return fmt.Errorf("list comment steering receipts: %w", err)
+		}
+		steeringByComment := make(map[uuid.UUID][]CommentSteerReceipt)
+		for _, row := range steering {
+			id := row.SourceCommentID.Bytes
+			steeringByComment[id] = append(steeringByComment[id], CommentSteerReceipt{
+				AgentID: row.AgentID, AgentName: row.AgentName, DeliveredAt: pgconv.PtrTimestamptz(row.DeliveredAt),
+			})
+		}
 		byComment := make(map[uuid.UUID][]db.Attachment)
 		for _, attachment := range attachments {
 			id := attachment.CommentID.Bytes
@@ -132,6 +153,7 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 			}
 			comment.Attachments = byComment[comment.ID]
 			comment.Reactions = reactionsByComment[comment.ID]
+			comment.Steering = steeringByComment[comment.ID]
 			if comment.Reactions == nil {
 				comment.Reactions = []CommentReactionSummary{}
 			}
@@ -147,6 +169,7 @@ type CreateCommentResult struct {
 	Replayed      bool
 	TriggeredRuns []db.Run
 	RunInputs     []db.RunInput
+	Delivery      string
 }
 
 func (s *CommentService) Create(ctx context.Context, ws uuid.UUID, ref string, actor Actor, in CreateCommentInput) (Comment, error) {
@@ -160,6 +183,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	}
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return CreateCommentResult{}, errMissingActor
+	}
+	if in.SteerAgentID != nil && (*in.SteerAgentID == uuid.Nil || len(in.BusyActions) > 0) {
+		return CreateCommentResult{}, ErrValidation{Field: "steer_agent_id", Message: "expected an agent UUID without busy actions"}
 	}
 	body, err := validateCommentBody(in.Body)
 	if err != nil {
@@ -372,6 +398,16 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	}
 	if err != nil {
 		return CreateCommentResult{}, err
+	}
+	if in.SteerAgentID != nil {
+		index := slices.IndexFunc(out.TriggeredRuns, func(run db.Run) bool { return run.AgentID == *in.SteerAgentID })
+		if index < 0 {
+			return CreateCommentResult{}, ErrClientOpConflict
+		}
+		out.Delivery = "queued"
+		if out.RunInputs[index].Kind == "steer_comment" {
+			out.Delivery = "steered"
+		}
 	}
 	if !out.Replayed {
 		s.publish(wsID, actor, EventCommentCreated, out.Comment)

@@ -1,0 +1,1 @@
+DROP INDEX run_inputs_comment_steering_idx;

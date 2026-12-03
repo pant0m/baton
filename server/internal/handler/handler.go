@@ -410,6 +410,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/agents", h.createAgent)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/agents/{id}", h.updateAgent)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/runtimes", h.listRuntimes)
+	actor.With(requireAdminOrChiefOfStaffAdmin).Get("/api/runtimes/{id}/models", h.listRuntimeModels)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/skills", h.listSkills)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 	actor.Get("/api/statuses", h.listStatuses)
 	actor.Get("/api/labels", h.listLabels)
@@ -428,7 +430,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
-	// Runs reach this route only to reassign; see readIssueInput.
+	// Run writes here are text edits or a squad leader's reassignment.
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)

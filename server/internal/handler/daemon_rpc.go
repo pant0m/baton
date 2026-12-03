@@ -17,7 +17,6 @@ func (h *Handler) daemonRPCRoutes(scoped, writes chi.Router) {
 	scoped.Post("/api/runtimes/{id}/browse-dirs", h.browseRuntimeDirs)
 	scoped.Get("/api/runtimes/{id}/providers", h.listRuntimeProviders)
 	writes.Get("/api/runtimes/{id}/local-skills", h.listRuntimeSkills)
-	writes.Get("/api/runtimes/{id}/models", h.listRuntimeModels)
 	writes.Post("/api/skills/import/runtime", h.importRuntimeSkill)
 	writes.Post("/api/agents/generate", h.generateAgent)
 }
