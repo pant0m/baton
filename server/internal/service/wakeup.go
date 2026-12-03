@@ -54,10 +54,20 @@ type Wakeup struct {
 	Prompt         string           `json:"prompt"`
 	FireAt         time.Time        `json:"fire_at"`
 	Status         string           `json:"status"`
-	FiredRunID     *uuid.UUID       `json:"fired_run_id"`
-	FailureReason  string           `json:"failure_reason"`
-	CreatedAt      time.Time        `json:"created_at"`
-	UpdatedAt      time.Time        `json:"updated_at"`
+	FiredRunID      *uuid.UUID `json:"fired_run_id"`
+	FailureReason   string     `json:"failure_reason"`
+	LastCheckinAt   *time.Time `json:"last_checkin_at,omitempty"`
+	LastCheckinNote string     `json:"last_checkin_note,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type WakeupCheckinResult struct {
+	WakeupID    uuid.UUID `json:"wakeup_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	CheckedInAt time.Time `json:"checked_in_at"`
+	Note        string    `json:"note,omitempty"`
+	Silent      bool      `json:"silent"`
 }
 
 type CreateIssueWakeupInput struct {
@@ -135,11 +145,108 @@ func toWakeup(row db.Wakeup) Wakeup {
 		Prompt:         row.Prompt,
 		FireAt:         row.FireAt,
 		Status:         row.Status,
-		FiredRunID:     pgconv.PtrUUID(row.FiredRunID),
-		FailureReason:  row.FailureReason,
-		CreatedAt:      row.CreatedAt,
-		UpdatedAt:      row.UpdatedAt,
+		FiredRunID:      pgconv.PtrUUID(row.FiredRunID),
+		FailureReason:   row.FailureReason,
+		LastCheckinAt:   pgconv.PtrTimestamptz(row.LastCheckinAt),
+		LastCheckinNote: row.LastCheckinNote,
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
 	}
+}
+
+// Checkin records a silent check-in for the active run fired by wakeupID.
+// When the run completes, a silent check-in suppresses visible chat wakeup clutter.
+func (s *WakeupService) Checkin(ctx context.Context, wsID, wakeupID uuid.UUID, note string) (WakeupCheckinResult, error) {
+	principal, fromRun := RunPrincipalFrom(ctx)
+	if !fromRun || principal.WorkspaceID != wsID {
+		return WakeupCheckinResult{}, ErrRunForbidden
+	}
+	if wakeupID == uuid.Nil {
+		wakeupID = principal.WakeupID
+	}
+	if wakeupID == uuid.Nil || principal.WakeupID != wakeupID {
+		return WakeupCheckinResult{}, ErrRunForbidden
+	}
+	cleanedNote := strings.TrimSpace(strings.ReplaceAll(note, "\x00", ""))
+	if !utf8.ValidString(cleanedNote) || utf8.RuneCountInString(cleanedNote) > 1000 {
+		return WakeupCheckinResult{}, ErrValidation{Field: "note", Message: "note must be at most 1000 characters"}
+	}
+	auth, ok := ctx.Value(runPrincipalContextKey{}).(runAuthentication)
+	if !ok {
+		return WakeupCheckinResult{}, ErrRunForbidden
+	}
+	var out WakeupCheckinResult
+	var wakeupRow db.Wakeup
+	var audience *uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		// Lock order: runs (13) -> wakeups.
+		runRow, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: principal.RunID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRunTokenRevoked
+		}
+		if err != nil {
+			return fmt.Errorf("lock wakeup checkin run: %w", err)
+		}
+		if !activeRun(runRow.Status) {
+			return ErrRunTokenRevoked
+		}
+		if !runRow.WakeupID.Valid || runRow.WakeupID.Bytes != wakeupID {
+			return ErrRunForbidden
+		}
+		if err := checkRunWriteToken(ctx, q, principal, auth.tokenHash, s.now); err != nil {
+			return err
+		}
+		now := s.now()
+		if _, err := q.RecordRunSilentCheckin(ctx, db.RecordRunSilentCheckinParams{
+			WorkspaceID: wsID,
+			ID:          runRow.ID,
+			CheckedInAt: pgconv.Timestamptz(now),
+			Note:        cleanedNote,
+		}); err != nil {
+			return fmt.Errorf("record run silent checkin: %w", err)
+		}
+		w, err := q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: wsID, ID: wakeupID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock wakeup for checkin: %w", err)
+		}
+		if err == nil {
+			w, err = q.RecordWakeupSilentCheckin(ctx, db.RecordWakeupSilentCheckinParams{
+				WorkspaceID: wsID,
+				ID:          wakeupID,
+				CheckedInAt: pgconv.Timestamptz(now),
+				Note:        cleanedNote,
+			})
+			if err != nil {
+				return fmt.Errorf("record wakeup silent checkin: %w", err)
+			}
+			wakeupRow = w
+			if w.ChatID.Valid {
+				if chat, cErr := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: w.ChatID.Bytes}); cErr == nil {
+					audience = chatAudience(chat)
+				}
+			}
+		}
+		out = WakeupCheckinResult{
+			WakeupID:    wakeupID,
+			RunID:       runRow.ID,
+			CheckedInAt: now,
+			Note:        cleanedNote,
+			Silent:      true,
+		}
+		return nil
+	})
+	if err != nil {
+		return WakeupCheckinResult{}, err
+	}
+	if wakeupRow.ID != uuid.Nil {
+		s.publishScoped(wsID, Actor{Type: ActorAgent, ID: principal.AgentID}, audience, EventWakeupChanged, WakeupChanged{
+			ID:      wakeupRow.ID,
+			IssueID: pgconv.PtrUUID(wakeupRow.IssueID),
+			ChatID:  pgconv.PtrUUID(wakeupRow.ChatID),
+		})
+	}
+	return out, nil
 }
 
 func validateWakeupPrompt(raw string) (string, error) {

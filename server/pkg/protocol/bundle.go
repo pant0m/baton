@@ -167,6 +167,7 @@ type RunDescriptor struct {
 	RunMode         string     `json:"run_mode,omitempty"` // "json" or "rpc"
 	Attempt         int        `json:"attempt"`
 	TriggerKind     string     `json:"trigger_kind"`
+	WakeupID        *uuid.UUID `json:"wakeup_id,omitempty"`
 	Generation      int64      `json:"generation"`
 	SessionID       string     `json:"session_id,omitempty"`
 	RouteIndex      int        `json:"route_index,omitempty"`

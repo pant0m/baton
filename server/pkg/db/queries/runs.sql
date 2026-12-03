@@ -732,3 +732,9 @@ FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id = ANY(@issue_ids
 AND r.trigger_kind<>'squad_parallel'
 AND (r.branch_name<>'' OR r.context_receipt->'daemon_ack'->>'worktree_branch'<>'' OR r.context_receipt->'daemon_ack'->>'workspace_strategy' IS NULL)
 ORDER BY r.issue_id,r.finished_at DESC,r.id DESC;
+
+-- name: RecordRunSilentCheckin :one
+UPDATE runs
+SET silent_checkin_at = @checked_in_at, silent_checkin_note = @note, updated_at = @checked_in_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;

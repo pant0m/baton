@@ -450,6 +450,7 @@ func (h *Handler) Routes() http.Handler {
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
+	actor.Get("/api/chats/{id}/messages", h.listChatMessages)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))

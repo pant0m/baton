@@ -248,6 +248,7 @@ func buildWarmRunEnvVars(b agent.BatonRunEnv) map[string]string {
 		"BATON_AGENT_ID":       b.AgentID,
 		"BATON_ISSUE_ID":       b.IssueID,
 		"BATON_CHAT_ID":        b.ChatID,
+		"BATON_WAKEUP_ID":      b.WakeupID,
 		"BATON_RUN_SCOPE":      b.Scope,
 		"BATON_IS_CHIEF":       chief,
 	}

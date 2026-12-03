@@ -315,6 +315,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var rootCreator uuid.UUID
 	var audience *uuid.UUID
 	var assistant db.ChatMessage
+	var finishedChat db.Chat
+	var silentCheckinSuppressed bool
 	var discussionReply db.DocComment
 	var discussionInbox []db.InboxItem
 	var inputChanges []db.RunInput
@@ -520,9 +522,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 		if chat.ID != uuid.Nil {
 			willRetry := req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid
-			assistant, err = finishChatTurn(ctx, q, chat, row, req, sessionID, willRetry, now)
+			assistant, silentCheckinSuppressed, err = finishChatTurn(ctx, q, chat, row, req, sessionID, willRetry, now)
 			if err != nil {
 				return err
+			}
+			if silentCheckinSuppressed {
+				finishedChat = chat
 			}
 			if !willRetry && chat.DocThreadID.Valid {
 				discussionReply, discussionInbox, err = finishDocDiscussion(ctx, q, chat, row, assistant.Body, req.Outcome, now)
@@ -841,6 +846,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	if assistant.ID != uuid.Nil && audience != nil {
 		s.publishScoped(wsID, actor, audience, EventChatMessageChanged, assistant)
+	}
+	if silentCheckinSuppressed && finishedChat.ID != uuid.Nil && audience != nil {
+		s.publishScoped(wsID, actor, audience, EventChatChanged, finishedChat)
 	}
 	if moved != nil {
 		s.publish(wsID, actor, EventIssueUpdated, *moved)
@@ -1591,14 +1599,14 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 	return contRun, nil
 }
 
-func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, error) {
+func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run, req protocol.FinishRunRequest, sessionID string, willRetry bool, now time.Time) (db.ChatMessage, bool, error) {
 	if req.Outcome == "failed" {
 		if err := q.DeleteAgentChatSessionForRuntime(ctx, db.DeleteAgentChatSessionForRuntimeParams{
 			WorkspaceID: chat.WorkspaceID, RuntimeID: row.RuntimeID.Bytes,
 			ChatID:  chat.ID,
 			AgentID: row.AgentID,
 		}); err != nil {
-			return db.ChatMessage{}, err
+			return db.ChatMessage{}, false, err
 		}
 	} else if req.Outcome == "completed" && sessionID != "" {
 		if err := q.UpsertAgentChatSession(ctx, db.UpsertAgentChatSessionParams{
@@ -1611,25 +1619,37 @@ func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run
 			SyncedTurnSeq: row.ChatTurnSeq.Int64,
 			UpdatedAt:     now,
 		}); err != nil {
-			return db.ChatMessage{}, err
+			return db.ChatMessage{}, false, err
 		}
+	}
+	if row.SilentCheckinAt.Valid && req.Outcome == "completed" {
+		if _, err := q.WithdrawSilentCheckinChatMessages(ctx, db.WithdrawSilentCheckinChatMessagesParams{
+			WorkspaceID: chat.WorkspaceID,
+			ChatID:      chat.ID,
+			RunID:       pgconv.UUID(row.ID),
+			UpdatedAt:   pgconv.Timestamptz(now),
+		}); err != nil {
+			return db.ChatMessage{}, false, fmt.Errorf("withdraw silent checkin chat messages: %w", err)
+		}
+		return db.ChatMessage{}, true, nil
 	}
 	body := req.FinalText
 	if body == "" && req.Outcome != "completed" {
 		events, err := q.ListRunEventsInternal(ctx, db.ListRunEventsInternalParams{WorkspaceID: row.WorkspaceID, RunID: row.ID})
 		if err != nil {
-			return db.ChatMessage{}, err
+			return db.ChatMessage{}, false, err
 		}
 		body, _ = reconstructChatOutput(events)
 	}
 	if willRetry && body == "" {
-		return db.ChatMessage{}, nil
+		return db.ChatMessage{}, false, nil
 	}
 	status := req.Outcome
 	if status == "completed" {
 		status = "committed"
 	}
-	return saveAssistantMessage(ctx, q, row, body, status, now)
+	msg, err := saveAssistantMessage(ctx, q, row, body, status, now)
+	return msg, false, err
 }
 
 func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries, wsID uuid.UUID, row db.Run, agent db.Agent) bool {

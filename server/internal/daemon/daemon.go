@@ -1649,6 +1649,10 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	if bundle.Chat != nil && bundle.Chat.IssueCreation {
 		toolScope = protocol.ChatIssueCreationToolScope
 	}
+	var wakeupIDStr string
+	if bundle.Run.WakeupID != nil {
+		wakeupIDStr = bundle.Run.WakeupID.String()
+	}
 	options := agent.RunOptions{
 		RuntimeKind: d.adapter.Kind(),
 		WorkDir:     work.Name(), SessionDir: dir, SessionID: sessionID,
@@ -1669,7 +1673,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			CLIPath: batonCLIPath(), AttachmentDir: attachmentDir,
 			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID,
-			IssueID: issueIDStr, ChatID: chatIDStr, Scope: toolScope,
+			IssueID: issueIDStr, ChatID: chatIDStr, WakeupID: wakeupIDStr, Scope: toolScope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
 		},
 	}

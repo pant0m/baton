@@ -361,7 +361,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
-		row := db.Agent{Visibility: AgentVisibilityWorkspace, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]")}
+		row := db.Agent{Visibility: AgentVisibilityWorkspace, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]"), ConversationStarters: []byte("[]")}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
@@ -377,6 +377,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: now, Visibility: row.Visibility,
+			ConversationStarters: row.ConversationStarters,
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
@@ -493,6 +494,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: now, Visibility: row.Visibility,
+			ConversationStarters: row.ConversationStarters,
 		})
 		if err != nil {
 			return row, agentWriteError("update agent", err)

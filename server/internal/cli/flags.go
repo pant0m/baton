@@ -21,6 +21,7 @@ var runEnvOverlayKeys = []string{
 	"BATON_WORKSPACE_ID",
 	"BATON_ISSUE_ID",
 	"BATON_CHAT_ID",
+	"BATON_WAKEUP_ID",
 	"BATON_AGENT_ID",
 	"BATON_RUN_SCOPE",
 	"BATON_IS_CHIEF",
@@ -131,6 +132,14 @@ func (r runEnvOverlay) ChatID(cmd *cobra.Command) string {
 		return val
 	}
 	return strings.TrimSpace(r.get("BATON_CHAT_ID"))
+}
+
+// WakeupID returns the effective wakeup ID, preferring an explicit CLI flag.
+func (r runEnvOverlay) WakeupID(cmd *cobra.Command) string {
+	if val, ok := changedStringFlag(cmd, "wakeup", "wakeup-id"); ok {
+		return val
+	}
+	return strings.TrimSpace(r.get("BATON_WAKEUP_ID"))
 }
 
 func changedStringFlag(cmd *cobra.Command, names ...string) (string, bool) {

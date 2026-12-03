@@ -515,7 +515,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
 		Scope: runScope(claim), ChatID: pgconv.PtrUUID(claim.ChatID), SquadID: pgconv.PtrUUID(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
-		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, Generation: claim.Generation,
+		Attempt: int(claim.Attempt), TriggerKind: claim.TriggerKind, WakeupID: pgconv.PtrUUID(claim.WakeupID), Generation: claim.Generation,
 		RouteIndex: int(claim.RouteIndex), RoutedFromRunID: pgconv.PtrUUID(claim.RoutedFromRunID),
 		RouteReason: claim.RouteReason, EffectiveModel: claim.EffectiveModel,
 	}}

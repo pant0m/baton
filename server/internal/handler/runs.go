@@ -60,6 +60,8 @@ type runResponse struct {
 	TriggerCommentID        *uuid.UUID `json:"trigger_comment_id,omitempty"`
 	TriggerCommentExcerpt   string     `json:"trigger_comment_excerpt,omitempty"`
 	CostUSD                 *float64   `json:"cost_usd,omitempty"`
+	SilentCheckinAt         *time.Time `json:"silent_checkin_at,omitempty"`
+	SilentCheckinNote       string     `json:"silent_checkin_note,omitempty"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -89,6 +91,8 @@ func toRunResponse(row db.Run) runResponse {
 		RoutedFromRunID:         pgconv.PtrUUID(row.RoutedFromRunID),
 		RouteReason:             row.RouteReason,
 		EffectiveModel:          row.EffectiveModel,
+		SilentCheckinAt:         pgconv.PtrTimestamptz(row.SilentCheckinAt),
+		SilentCheckinNote:       row.SilentCheckinNote,
 	}
 }
 

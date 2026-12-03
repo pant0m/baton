@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -15,6 +16,7 @@ func (h *Handler) wakeupRoutes(actor chi.Router) {
 	actor.Get("/api/chats/{id}/wakeups", h.listChatWakeups)
 	actor.With(allowUnknownWakeupCLIFields).Post("/api/chats/{id}/wakeups", h.createChatWakeup)
 	actor.With(allowUnknownWakeupCLIFields).Patch("/api/wakeups/{id}", h.updateWakeup)
+	actor.With(allowUnknownWakeupCLIFields).Post("/api/wakeups/{id}/checkin", h.checkinWakeup)
 	actor.Delete("/api/wakeups/{id}", h.deleteWakeup)
 }
 
@@ -141,6 +143,33 @@ func (h *Handler) updateWakeup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, row)
+}
+
+func (h *Handler) checkinWakeup(w http.ResponseWriter, r *http.Request) {
+	rawID := chi.URLParam(r, "id")
+	var wakeupID uuid.UUID
+	if rawID != "current" {
+		var ok bool
+		wakeupID, ok = readResourceIDWith(w, r, "id", service.ErrWakeupNotFound)
+		if !ok {
+			return
+		}
+	}
+	var in struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 {
+		if !h.readCollaborationJSON(w, r, &in, 16<<10) {
+			return
+		}
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	res, err := h.wakeups.Checkin(r.Context(), ws.ID, wakeupID, in.Note)
+	if err != nil {
+		h.writeWakeupError(w, "checkin wakeup", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *Handler) deleteWakeup(w http.ResponseWriter, r *http.Request) {

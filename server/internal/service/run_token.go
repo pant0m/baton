@@ -127,7 +127,7 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	}
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
-		WorkspaceID: row.WorkspaceID, SquadID: squadID, Scope: row.Scope, IsGuest: run.IsGuest,
+		WorkspaceID: row.WorkspaceID, SquadID: squadID, WakeupID: run.WakeupID.Bytes, Scope: row.Scope, IsGuest: run.IsGuest,
 		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil

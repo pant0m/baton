@@ -142,6 +142,7 @@ func wakeupCommand(deps Deps) *cobra.Command {
 		wakeupScheduleCommand(deps),
 		wakeupListCommand(deps),
 		wakeupCancelCommand(deps),
+		wakeupCheckinCommand(deps),
 	)
 	return cmd
 }
@@ -306,4 +307,63 @@ func wakeupCancelCommand(deps Deps) *cobra.Command {
 			return printResource(cmd, client, raw, tablePrinter[wakeupRow](cmd, wakeupColumns))
 		},
 	}
+}
+
+func wakeupCheckinPath(wakeupRef string) (string, error) {
+	wakeupRef = strings.TrimSpace(wakeupRef)
+	if wakeupRef == "" {
+		re := loadRunEnv()
+		if re.err != nil {
+			return "", re.err
+		}
+		wakeupRef = strings.TrimSpace(re.get("BATON_WAKEUP_ID"))
+		if wakeupRef == "" {
+			if re.RunToken() != "" {
+				return "/api/wakeups/current/checkin", nil
+			}
+			return "", usageError("wakeup id is required outside a wakeup run")
+		}
+	}
+	if wakeupRef == "current" {
+		return "/api/wakeups/current/checkin", nil
+	}
+	id, err := uuid.Parse(wakeupRef)
+	if err != nil || id == uuid.Nil {
+		return "", usageError("wakeup id must be a valid UUID or 'current'")
+	}
+	return "/api/wakeups/" + url.PathEscape(id.String()) + "/checkin", nil
+}
+
+func wakeupCheckinCommand(deps Deps) *cobra.Command {
+	var note string
+	cmd := &cobra.Command{
+		Use:   "checkin [wakeup-id]",
+		Short: "Record a silent check-in for the active wakeup run so quiet checks leave no chat clutter",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var ref string
+			if len(args) == 1 {
+				ref = args[0]
+			}
+			path, err := wakeupCheckinPath(ref)
+			if err != nil {
+				return err
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{}
+			if strings.TrimSpace(note) != "" {
+				payload["note"] = note
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, path, payload, &raw); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, raw)
+		},
+	}
+	cmd.Flags().StringVar(&note, "note", "", "Optional audit note recorded on the wakeup run")
+	return cmd
 }
