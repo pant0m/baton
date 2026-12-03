@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,6 +47,7 @@ type ReviewDiffResponse struct {
 	ReviewID     uuid.UUID               `json:"review_id"`
 	RunID        *uuid.UUID              `json:"run_id"`
 	Diff         *RunDiffView            `json:"diff"`
+	ChangedFiles *[]string               `json:"changed_files,omitempty"`
 	LineComments []ReviewLineCommentView `json:"line_comments"`
 }
 
@@ -123,8 +125,11 @@ func (s *IssueService) ReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef 
 			if diffRow != nil {
 				view := decodeRunDiffView(*diffRow)
 				out.Diff = &view
+				out.ChangedFiles, err = changedReviewFiles(ctx, q, round, view)
+				if err != nil {
+					return err
+				}
 			}
-
 		}
 		rows, err := q.ListReviewLineComments(ctx, db.ListReviewLineCommentsParams{WorkspaceID: wsID, ReviewID: round.ID})
 		if err != nil {
@@ -147,6 +152,107 @@ func (s *IssueService) ReviewDiff(ctx context.Context, wsID uuid.UUID, issueRef 
 		return nil
 	})
 	return out, err
+}
+
+func changedReviewFiles(ctx context.Context, q *db.Queries, round db.IssueReview, current RunDiffView) (*[]string, error) {
+	if round.State != "pending" || round.RoundNo < 2 || !current.Cumulative {
+		return nil, nil
+	}
+	currentPatches, ok := reviewFilePatches(current)
+	if !ok {
+		return nil, nil
+	}
+	previous, err := q.GetPreviousReviewCumulativeDiff(ctx, db.GetPreviousReviewCumulativeDiffParams{
+		WorkspaceID: round.WorkspaceID,
+		IssueID:     round.IssueID,
+		RoundNo:     round.RoundNo - 1,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read previous review cumulative diff: %w", err)
+	}
+	previousPatches, ok := reviewFilePatches(decodeRunDiffView(previous))
+	if !ok {
+		return nil, nil
+	}
+	changed := []string{}
+	for path, patch := range currentPatches {
+		if before, exists := previousPatches[path]; !exists || before != patch {
+			changed = append(changed, path)
+		}
+	}
+	for path := range previousPatches {
+		if _, exists := currentPatches[path]; !exists {
+			changed = append(changed, path)
+		}
+	}
+	slices.Sort(changed)
+	return &changed, nil
+}
+
+func reviewFilePatches(diff RunDiffView) (map[string]string, bool) {
+	if diff.Truncated || diff.SecretRedacted {
+		return nil, false
+	}
+	const header = "diff --git "
+	patches := make(map[string]string, len(diff.Files))
+	for remaining := diff.PatchText; remaining != ""; {
+		if !strings.HasPrefix(remaining, header) {
+			return nil, false
+		}
+		section := remaining
+		if next := strings.Index(remaining, "\n"+header); next >= 0 {
+			section, remaining = remaining[:next+1], remaining[next+1:]
+		} else {
+			remaining = ""
+		}
+		path := reviewGitPatchPath(section[len(header):])
+		if _, exists := patches[path]; path == "" || exists {
+			return nil, false
+		}
+		patches[path] = section
+	}
+	for _, file := range diff.Files {
+		if _, exists := patches[file.Path]; !exists {
+			return nil, false
+		}
+	}
+	return patches, true
+}
+
+func reviewGitPatchPath(section string) string {
+	header, body, _ := strings.Cut(section, "\n")
+	header = strings.TrimSuffix(header, "\r")
+	// Ordinary Git headers repeat the same path, even when it contains spaces.
+	middle := len(header) / 2
+	if len(header)%2 == 1 && header[middle] == ' ' {
+		oldPath, newPath := unquoteReviewGitPath(header[:middle]), unquoteReviewGitPath(header[middle+1:])
+		oldPath, oldOK := strings.CutPrefix(oldPath, "a/")
+		if newPath, ok := strings.CutPrefix(newPath, "b/"); oldOK && ok && oldPath == newPath {
+			return newPath
+		}
+	}
+
+	// Rename metadata provides the destination without an ambiguous space separator.
+	for line := range strings.SplitSeq(body, "\n") {
+		if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@ ") {
+			break
+		}
+		if path, ok := strings.CutPrefix(line, "rename to "); ok {
+			return unquoteReviewGitPath(strings.TrimSuffix(path, "\r"))
+		}
+	}
+	return ""
+}
+
+func unquoteReviewGitPath(path string) string {
+	if !strings.HasPrefix(path, "\"") {
+		return path
+	}
+	decoded, _ := strconv.Unquote(path)
+	return decoded
 }
 
 func toReviewLineCommentView(row db.ReviewLineComment, authorName string) ReviewLineCommentView {

@@ -319,6 +319,13 @@ export async function internal(
     ![408, 409, 425, 429].includes(response.status)
   )
     throw Object.assign(new Error("rejected"), { permanent: true });
+  if (response.status === 409 && (action === "load" || action === "check")) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: { code?: string };
+    } | null;
+    if (payload?.error?.code === "doc_archived") reject("archived", 4409);
+    reject("rejected");
+  }
   if (response.status === 403 || response.status === 404) reject("rejected");
   if (!response.ok && response.status !== 409)
     throw new Error("internal " + action + " failed: " + response.status);

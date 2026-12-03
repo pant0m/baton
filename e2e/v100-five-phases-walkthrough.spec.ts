@@ -263,6 +263,8 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.getByRole("button", {name:t("docMore")}).click();
     await page.getByRole("button", {name:t("docTabHistory")}).click({timeout: 5000});
     await inspector.getByRole("button", { name: t("docHistoryRollbackAction", { revision: 2 }), exact: true }).click();
+    const rollbackDialog = page.getByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
+    await rollbackDialog.getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }), exact: true }).click();
     await expect(page.getByText(t("docRevisionBadge", { revision: 4 })).first()).toBeVisible();
     await expect(page.getByText(/Bob 并发补充了高可用章节/u)).toBeVisible();
 

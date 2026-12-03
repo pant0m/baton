@@ -36,7 +36,7 @@ func (s *DocService) collabSnapshot(ctx context.Context, ws, id uuid.UUID, allow
 			return err
 		}
 		if d.ArchivedAt.Valid && !allowArchived {
-			return ErrDocNotFound
+			return ErrDocArchived
 		}
 		if err = q.InitDocCollab(ctx, db.InitDocCollabParams{WorkspaceID: ws, DocID: id}); err != nil {
 			return err

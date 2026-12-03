@@ -96,7 +96,7 @@ test.each(["rejected", "stale_epoch"] as const)(
     });
 
     expect(await screen.findByText(t("docLiveClosedHeading"))).toBeTruthy();
-    expect(screen.getByText(t("docLiveClosedEpoch", { epoch }))).toBeTruthy();
+    expect(screen.queryByText(new RegExp(epoch))).toBeNull();
     expect(screen.getAllByText("local unsent markdown").length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: t("docCopyLocalDraft") }));

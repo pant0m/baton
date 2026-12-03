@@ -101,8 +101,17 @@ export function connectEditor(options: {
       active && !editor.isDestroyed
         ? encode(editor.state.doc)
         : session.draft.content;
-    if (reason === "rejected" || reason === "stale_epoch") {
+    const baseContent = (disconnectBase ?? session.base).content;
+    const hasUnsavedLocal =
+      (active ? locallyEdited : content !== baseContent) &&
+      (content !== baseContent || (active && provider.unsyncedChanges > 0));
+    if (
+      (reason === "rejected" || reason === "stale_epoch") &&
+      hasUnsavedLocal
+    ) {
       session.recordLiveClose(reason, grant.epoch, content);
+    } else if (reason === "rejected") {
+      session.rejectedLive = true;
     }
     if (active && !editor.isDestroyed) {
       options.bound(false);
@@ -202,7 +211,11 @@ export function connectEditor(options: {
     token: async () => {
       const ticket = first ? grant : await options.renew();
       first = false;
-      if (!ticket.enabled || ticket.epoch !== grant.epoch) {
+      if (!ticket.enabled) {
+        queueMicrotask(() => stop("archived"));
+        throw new Error("archived");
+      }
+      if (ticket.epoch !== grant.epoch) {
         queueMicrotask(() => stop("stale_epoch"));
         throw new Error("stale_epoch");
       }
@@ -248,6 +261,7 @@ export function connectEditor(options: {
       }
       if (
         [
+          "archived",
           "rejected",
           "ticket_expired",
           "stale_epoch",

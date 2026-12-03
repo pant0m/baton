@@ -124,6 +124,7 @@ test("review diff and line comment schemas map fields, apply defaults, and fall 
     reviewId: "rev/1",
     runId: null,
     diff: null,
+    changedFiles: null,
     lineComments: [],
   });
 });

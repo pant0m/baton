@@ -322,6 +322,11 @@ export const issueMessages = {
   reviewReturnWithComments: "退回修改（附 {count} 条行级批注）",
   reviewDiffTitle: "代码变更 Diff",
   reviewDiffFileCount: "{count} 个文件",
+  reviewDiffOnlyChangedFiles: "只看本轮改动的文件",
+  reviewDiffHiddenFiles: "隐藏 {count} 个文件",
+  reviewDiffChangedThisRound: "本轮有改动",
+  reviewDiffRemovedThisRound: "已从累计 Diff 移除",
+  reviewDiffNoRoundChanges: "本轮没有改动的文件",
   reviewDiffCommentCount: "{count} 条批注",
   reviewDiffExpand: "展开代码变更",
   reviewDiffCollapse: "收起代码变更",
@@ -593,3 +598,11 @@ export const issueMessages = {
   peerAskReplySubmit: "发送回复",
   peerAskCancelButton: "取消等待",
 } as const;
+
+export const englishIssueMessages = {
+  reviewDiffOnlyChangedFiles: "Only files changed this round",
+  reviewDiffHiddenFiles: "{count} hidden",
+  reviewDiffChangedThisRound: "Changed this round",
+  reviewDiffRemovedThisRound: "Removed from the cumulative diff",
+  reviewDiffNoRoundChanges: "No files changed this round",
+} satisfies Partial<Record<keyof typeof issueMessages, string>>;
