@@ -205,11 +205,11 @@ export const PublishedIssueBundleSchema = z.object({
   dependenciesCreated: dependencies_created,
 }));
 
-export const ChatSuggestionSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  prompt: z.string(),
-});
+const ChatSuggestionActionSchema = withUnknown(["next_steps", "verify", "risks", "summarize", "alternatives", "example"]);
+export const ChatSuggestionSchema = z.union([
+  z.object({ id: z.string(), label: z.string().trim().min(1), prompt: z.string().min(1) }),
+  z.object({ id: z.string(), action: ChatSuggestionActionSchema, topic: z.string().default("") }),
+]);
 
 export const ChatSuggestionListSchema = z.object({
   suggestions: z.array(ChatSuggestionSchema).nullish().transform(items => items ?? []),

@@ -22,6 +22,7 @@ const lowerCaseUserId = (member: Member) => member.userId.toLowerCase();
 
 const uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const mention = new RegExp(`^mention://(member|issue|agent|squad|project|workflow|doc)/(${uuid})$`);
+const allMention = "mention://all/all";
 const issueShorthand = /^issue-ref:\/\/([A-Z][A-Z0-9]{1,9}-\d+)$/;
 const inlineIssueToken = /(^|[\s([>])#([A-Z][A-Z0-9]{1,9}-\d+)\b/g;
 const attachment = new RegExp(`^(/api/attachments/${uuid})(?:\\?download=1)?$`);
@@ -62,13 +63,13 @@ function restrictMentionLinks(parent: { children: MarkdownElement["children"] },
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const raw = start === undefined || end === undefined ? "" : source.slice(start, end);
-      const kind = href.match(mention)?.[1];
+      const validMention = href === allMention || mention.test(href);
       const suffix = `](${href})`;
       const label = raw.slice(1, -suffix.length);
       // A delimiter is unescaped after an even number of backslashes, including zero.
       const invalidLabel = /(?<!\\)(?:\\\\)*(?:\]|!\[)/.test(label) || child.children.some(containsImage);
       // The parsed URL alone loses the distinction between inline links and other Markdown forms.
-      if (!kind || !raw.startsWith("[") ||
+      if (!validMention || !raw.startsWith("[") ||
           !raw.endsWith(suffix) || /[\r\n]/.test(raw) || invalidLabel) {
         return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: plainText(child) }] };
       }
@@ -221,7 +222,7 @@ function pastedDocId(href: string | undefined, slug: string, apiBase: string) {
 
 export function Markdown({
   source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
-  headingIdPrefix,
+  headingIdPrefix, issueLinks,
 }: {
   source: string;
   slug: string;
@@ -234,6 +235,10 @@ export function Markdown({
   membersTruncated?: boolean;
   apiBase?: string;
   headingIdPrefix?: string;
+  issueLinks?: {
+    resolveHref: (href: string) => string | undefined;
+    render: (identifier: string, label: ReactNode, href?: string) => ReactNode;
+  };
 }) {
   const normalized = source.replace(/^\uFEFF/, "");
   const nextHeadingSlug = createDocHeadingSlugger();
@@ -247,8 +252,12 @@ export function Markdown({
     h5: SmallHeading,
     h6: SmallHeading,
     a: ({ href, children, node }) => {
+      if (href === allMention) {
+        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="all">@{t("chatMentionAll")}</span>;
+      }
       const shorthandIdent = href?.match(issueShorthand)?.[1];
       if (shorthandIdent) {
+        if (issueLinks) return issueLinks.render(shorthandIdent, children);
         return (
           <IssueHoverCard identifier={shorthandIdent} slug={slug} members={members} agents={agents}>
             <NavigationLink href={paths.issue(slug, shorthandIdent)} className="rounded-control bg-info-surface px-1.5 font-mono text-dense no-underline!"
@@ -263,6 +272,8 @@ export function Markdown({
       const docId = kind === "doc" ? identifier : pastedDocId(href, slug, apiBase);
       if (docId) return <DocumentChip id={docId.toLowerCase()} slug={slug} />;
       if (!kind || !identifier) {
+        const issueId = href && issueLinks?.resolveHref(href);
+        if (issueId && issueLinks) return issueLinks.render(issueId, children, href);
         const path = href?.match(attachment)?.[1];
         return <ExternalLink href={path ? apiBase.replace(/\/+$/, "") + path + "?download=1" : href}
           download={!!path}>{children}</ExternalLink>;
@@ -271,6 +282,7 @@ export function Markdown({
       const label = node ? plainText(node) : "";
       const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
       if (kind === "issue") {
+        if (issueLinks) return issueLinks.render(id, children);
         return (
           <ReferenceAccess kind="issue" id={id}><IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
             <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
@@ -359,6 +371,8 @@ export function Markdown({
       [rehypeSanitize, schema],
     ]}
       urlTransform={(url, key) =>
-        external.test(url) || attachment.test(url) || (key === "href" && (mention.test(url) || issueShorthand.test(url))) ? url : undefined} components={components}>{normalized}</ReactMarkdown>
+        external.test(url) || attachment.test(url)
+          || (key === "href" && (url === allMention || mention.test(url) || issueShorthand.test(url) || issueLinks?.resolveHref(url)))
+          ? url : undefined} components={components}>{normalized}</ReactMarkdown>
   </div>;
 }

@@ -4,7 +4,7 @@ import { Fragment } from "react";
 import { t, type MessageKey } from "../i18n";
 import { AgentWorkloadBadges, workloadOptionLabel } from "./agent-workload";
 
-export type MentionEntityType = "agent" | "squad" | "member" | "issue" | "project" | "workflow" | "doc";
+export type MentionEntityType = "agent" | "squad" | "member" | "issue" | "project" | "workflow" | "doc" | "all";
 
 type MentionGroup = MentionEntityType | "current-page" | "recent-pages";
 
@@ -22,6 +22,7 @@ export const mentionTypeLabels: Record<MentionEntityType, MessageKey> = {
   agent: "mentionAgent",
   squad: "mentionSquad",
   member: "mentionMember",
+  all: "mentionMember",
   issue: "mentionIssue",
   project: "mentionProject",
   doc: "mentionDoc",

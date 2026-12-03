@@ -341,6 +341,7 @@ export interface ChatStreamTool extends ToolState {
 }
 
 export interface ReconstructedChatStream {
+  phase: "thinking" | "tool" | "typing";
   /** Every finished text segment followed by the text still streaming, joined by {@link joinReplySegments}. */
   text: string;
   completedTexts: string[];
@@ -388,6 +389,8 @@ export function reconstructChatStream(
   let trailingThinking = "";
   const toolMap = new Map<string, ChatStreamTool>();
   const tools: ChatStreamTool[] = [];
+  const openTools = new Set<string>();
+  let phase: ReconstructedChatStream["phase"] = "thinking";
   const errors: string[] = [];
 
   for (const normalized of normalizeRunEvents(events)) {
@@ -396,6 +399,7 @@ export function reconstructChatStream(
       case "delta":
         if (normalized.channel === "text") trailingText += normalized.delta;
         else trailingThinking += normalized.delta;
+        if (normalized.delta) phase = normalized.channel === "text" ? "typing" : "thinking";
         break;
       case "turn_end": {
         const texts = normalized.blocks.filter(block => block.kind === "text" && block.text).map(block => block.text);
@@ -406,10 +410,12 @@ export function reconstructChatStream(
         if (thinkings.length > 0) completedThinkings.push(thinkings.join("\n"));
         trailingText = "";
         trailingThinking = "";
+        phase = texts.length ? "typing" : openTools.size ? "tool" : "thinking";
         if (normalized.error) errors.push(normalized.error);
         break;
       }
       case "block":
+        phase = normalized.channel === "text" ? "typing" : "thinking";
         // A block was never streamed, so text still streaming before it is a finished block of its own.
         if (normalized.channel === "text") {
           if (trailingText) completedTexts.push(trailingText);
@@ -430,6 +436,9 @@ export function reconstructChatStream(
           tools.push(card);
         }
         applyTool(card, normalized);
+        if (card.end || card.isError) openTools.delete(id);
+        else openTools.add(id);
+        phase = openTools.size ? "tool" : "thinking";
         break;
       }
       case "error":
@@ -440,6 +449,7 @@ export function reconstructChatStream(
 
   const allTexts = trailingText ? [...completedTexts, trailingText] : completedTexts;
   return {
+    phase,
     text: joinReplySegments(allTexts),
     completedTexts,
     trailingText,

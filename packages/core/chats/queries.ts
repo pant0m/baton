@@ -151,10 +151,13 @@ export function useChatRunEvents(
   return useQuery({ ...chatRunEventsQueryOptions(api, wsId, chatId, runId), enabled: options?.enabled });
 }
 
-export function chatSuggestionsQueryOptions(api: ApiClient, wsId: string, chatId: string) {
+export function chatSuggestionsQueryOptions(api: ApiClient, wsId: string, chatId: string, { messageId, refresh }: {
+  messageId?: string;
+  refresh?: number;
+} = {}) {
   return queryOptions({
-    queryKey: workKeys.chatSuggestions(wsId, chatId),
-    queryFn: ({ signal }) => api.listChatSuggestions(chatId, { workspaceId: wsId, signal }),
+    queryKey: workKeys.chatSuggestions(wsId, chatId, messageId, refresh),
+    queryFn: ({ signal }) => api.listChatSuggestions(chatId, { workspaceId: wsId, signal, ...(refresh ? { refresh } : {}) }),
   });
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Agent, ChatDetail, ChatMessage, Member, Run, Runtime } from "@baton/core";
+import { workKeys, type Agent, type ChatDetail, type ChatMessage, type Member, type Run, type Runtime } from "@baton/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -310,11 +310,9 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
     const group = await screen.findByRole("group", { name: t("chatFollowUpGroupLabel") });
     expect(group).toBeTruthy();
-    expect(listChatSuggestions).toHaveBeenCalledWith("chat-1");
-
-    // Verify exact query key contract: ["workspace", wsId, "chat-suggestions", chatId, latestMessageId]
+    expect(listChatSuggestions).toHaveBeenCalledWith("chat-1", expect.objectContaining({ workspaceId: "ws-1" }));
     expect(
-      queryClient.getQueryData(["workspace", "ws-1", "chat-suggestions", "chat-1", "msg-2"]),
+      queryClient.getQueryData(workKeys.chatSuggestions("ws-1", "chat-1", "msg-2")),
     ).toBeDefined();
 
     // Caps at 3 suggestions
@@ -356,10 +354,28 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     renderLiveConversation(queryClient);
 
     await waitFor(() => expect(
-      queryClient.getQueryData(["workspace", "ws-1", "chat-suggestions", "chat-1", "msg-2"]),
+      queryClient.getQueryData(workKeys.chatSuggestions("ws-1", "chat-1", "msg-2")),
     ).toEqual(response));
-    expect(listChatSuggestions).toHaveBeenCalledWith("chat-1");
+    expect(listChatSuggestions).toHaveBeenCalledWith("chat-1", expect.objectContaining({ workspaceId: "ws-1" }));
     expect(screen.queryByRole("group", { name: t("chatFollowUpGroupLabel") })).toBeNull();
+  });
+
+  it("refreshes the visible suggestions and inserts the new chip's complete prompt", async () => {
+    const listChatSuggestions = vi.fn()
+      .mockResolvedValueOnce({ suggestions: [{ id: "original", label: "Original", prompt: "Original prompt" }] })
+      .mockResolvedValueOnce({ suggestions: [{ id: "verify", action: "verify", topic: "API handlers" }] });
+    currentApi.listChatSuggestions = listChatSuggestions;
+    renderLiveConversation(createTestQueryClient());
+
+    expect(await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Original" }) })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "换一批" }));
+    const pencil = await screen.findByRole("button", { name: t("chatFollowUpEditAria", { label: "如何验证" }) });
+    fireEvent.click(pencil);
+    expect(await screen.findByRole("textbox", { name: t("chatComposerLabel") })).toHaveProperty(
+      "value", expect.stringContaining("API handlers"),
+    );
+    expect(screen.queryByText("Original")).toBeNull();
+    expect(listChatSuggestions).toHaveBeenNthCalledWith(2, "chat-1", expect.objectContaining({ workspaceId: "ws-1", refresh: 1 }));
   });
 
   it("hides follow-up chips while a run is streaming or when latest message is not a completed assistant turn", async () => {

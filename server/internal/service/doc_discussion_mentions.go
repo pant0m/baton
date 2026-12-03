@@ -36,8 +36,8 @@ func (p *discussionLinks) Parse(parent ast.Node, r text.Reader, ctx parser.Conte
 	if !ok || !bytes.HasPrefix(line, []byte("]("+string(link.Destination)+")")) {
 		return n
 	}
-	m, ok := inlineMention("(" + string(link.Destination) + ")")
-	if !ok || len(link.Destination) != len("mention://")+len(m.Type)+1+36 {
+	m, consumed := inlineMention("(" + string(link.Destination) + ")")
+	if consumed != len(link.Destination)+2 {
 		return n
 	}
 	label := r.Source()[start+1 : seg.Start]

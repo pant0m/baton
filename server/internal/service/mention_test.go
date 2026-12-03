@@ -22,6 +22,9 @@ func TestParseMentions(t *testing.T) {
 		kinds      []string
 	}{
 		{"member", member, []string{"member"}},
+		{"all workspace members", "[@全体成员](mention://all/all)", []string{"all"}},
+		{"noncanonical all", "@all [@Everyone](mention://all/other)", nil},
+		{"all inside code", "`[@Everyone](mention://all/all)`", nil},
 		{"duplicate target", member + " " + member, []string{"member"}},
 		{"inline code", "`" + member + "` and `` x ` " + member + "``", nil},
 		{"fenced code", "```go\n" + member + "\n```\n\n> ~~~~\n> " + member + "\n> ~~~~", nil},
@@ -134,7 +137,11 @@ func TestParseMentions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			want := make([]service.Mention, 0, len(tc.kinds))
 			for _, kind := range tc.kinds {
-				want = append(want, service.Mention{Type: kind, ID: id})
+				target := id
+				if kind == "all" {
+					target = uuid.Nil
+				}
+				want = append(want, service.Mention{Type: kind, ID: target})
 			}
 			if got := service.ParseMentions(tc.body); !slices.Equal(got, want) {
 				t.Fatalf("mentions = %+v, want %+v", got, want)

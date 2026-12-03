@@ -219,6 +219,18 @@ describe("assembleRunLog", () => {
 });
 
 describe("reconstructChatStream", () => {
+  test("updates the live phase as reasoning, tools and reply text take turns", () => {
+    const events = [
+      delta(1, "message", "I'll check."),
+      ev(2, "tool_start", { callId: "read", name: "Read" }),
+      ev(3, "tool_end", { callId: "read", result: "ok" }),
+      delta(4, "thinking", "Working through the result"),
+      block(5, "message", "Done."),
+    ];
+    expect(events.map((_, index) => reconstructChatStream(events.slice(0, index + 1)).phase))
+      .toEqual(["typing", "tool", "thinking", "thinking", "typing"]);
+  });
+
   test("snapshots replace deltas and later deltas trail", () => {
     const stream = reconstructChatStream([
       delta(1, "thinking", "Analyze "), delta(2, "thinking", "logs"), delta(3, "message", "Step "),

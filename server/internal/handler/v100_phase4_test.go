@@ -491,7 +491,14 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	var sugPayload struct {
 		Suggestions []service.ChatSuggestion `json:"suggestions"`
 	}
-	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil || sugPayload.Suggestions == nil || len(sugPayload.Suggestions) != 0 {
-		t.Fatalf("expected empty suggestions array for a legacy reply, got %s (%v)", sugBody, err)
+	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil || len(sugPayload.Suggestions) != 3 {
+		t.Fatalf("expected three suggestions for a legacy reply, got %s (%v)", sugBody, err)
 	}
+	sugPath := "/api/chats/" + chatEnv.Chat.ID.String() + "/suggestions"
+	refreshResp, refreshBody := workspaceResourceRequest(t, ownerClient, s, ws, ownerCSRF, http.MethodGet, sugPath+"?refresh=1", "")
+	if refreshResp.StatusCode != http.StatusOK || refreshBody == sugBody {
+		t.Fatalf("refresh suggestions = %d %s", refreshResp.StatusCode, refreshBody)
+	}
+	badRefreshResp, badRefreshBody := workspaceResourceRequest(t, ownerClient, s, ws, ownerCSRF, http.MethodGet, sugPath+"?refresh=-1", "")
+	assertStatusError(t, badRefreshResp, badRefreshBody, 400, "validation", "refresh")
 }

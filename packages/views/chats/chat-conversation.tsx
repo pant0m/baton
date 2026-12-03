@@ -31,9 +31,7 @@ import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
-import { t } from "../i18n";
-import { IssueTime } from "../issues/issue-display";
-import { Markdown } from "../shared/markdown";
+import { formatDateTimeShort, formatTimeShort, t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -45,6 +43,8 @@ import { ChatWaitingBar } from "./chat-waiting-bar";
 import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
+import { ChatMarkdown } from "./chat-markdown";
+import { ChatToolSteps } from "./chat-tool-steps";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { ChatQueuedMessages } from "./chat-queued-messages";
@@ -94,6 +94,10 @@ function isTransientAckError(error: unknown): boolean {
 function sortMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return [...messages].sort((left, right) => {
     if (left.turnSeq !== right.turnSeq) return left.turnSeq - right.turnSeq;
+    if (left.role !== right.role) {
+      if (left.role === "assistant") return 1;
+      if (right.role === "assistant") return -1;
+    }
     const timeDiff = Date.parse(left.createdAt) - Date.parse(right.createdAt);
     if (timeDiff !== 0) return timeDiff;
     return left.id.localeCompare(right.id);
@@ -149,18 +153,14 @@ export function ChatMessageCard({
         : null))
     : null;
   const hasRunDuration = runDurationMs !== null && Number.isFinite(runDurationMs);
-  const hasRunTools = Boolean(!isUser && runSummary && runSummary.toolCount > 0);
-  const runMetaLabel = hasRunDuration && hasRunTools && runSummary
-    ? t("chatRunMetaDurationTools", { duration: formatCompactDuration(runDurationMs), count: runSummary.toolCount })
-    : hasRunDuration
-      ? t("chatRunMetaDuration", { duration: formatCompactDuration(runDurationMs) })
-      : hasRunTools && runSummary
-        ? t("chatRunMetaTools", { count: runSummary.toolCount })
-        : undefined;
+  const runMetaLabel = hasRunDuration
+    ? t(message.status === "committed" ? "chatReplyElapsed" : "chatRunMetaDuration", { duration: formatCompactDuration(runDurationMs) })
+    : undefined;
   const runTimeWindow = !isUser && runSummary
     ? formatRunTimeWindow(runSummary.startedAt, runSummary.finishedAt, runSummary.createdAt)
     : null;
   const actionClass = "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
+  const replyTime = runSummary?.finishedAt ?? message.createdAt;
 
   return (
     <article className={isUser ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
@@ -168,9 +168,12 @@ export function ChatMessageCard({
       {message.status === "cancelled" && <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>}
       {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
       {message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
+      {!isUser && runSummary && runSummary.toolCount > 0 && message.runId && (
+        <ChatToolSteps chatId={message.chatId} runId={message.runId} count={runSummary.toolCount} />
+      )}
       <div className={isUser ? "rounded-2xl bg-surface-subtle px-4 py-2.5 text-ink" : undefined}>
       {hasBody && (
-        <Markdown
+        <ChatMarkdown
           source={message.body}
           slug={slug}
           members={members}
@@ -206,7 +209,7 @@ export function ChatMessageCard({
         {!isUser && <>
           {runMetaLabel && <span title={runTimeWindow?.title}>{runMetaLabel}</span>}
           {runMetaLabel && <span aria-hidden="true">·</span>}
-          <IssueTime value={message.createdAt} />
+          <time className="tabular-nums" dateTime={replyTime} title={formatDateTimeShort(replyTime)}>{formatTimeShort(replyTime)}</time>
         </>}
         {hasBody && <CopyButton iconOnly className={isUser ? actionClass : undefined} value={message.body}
           copyLabel={t("chatCopyMessage")} copiedLabel={t("chatCopied")} failedLabel={t("chatCopyFailed")} />}
@@ -591,7 +594,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
-
+  const latestTurnMessage = orderedMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
   // Keep following the newest turn while the reader is at the bottom; leave them alone once they scroll up.
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -729,6 +732,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
             {orderedMessages.map((message, index) => {
               if (message.wakeupId) {
+                if (queuedRuns.some(run => run.id === message.runId)) return null;
                 return <ChatWakeupDivider key={message.id} body={message.body}
                   wakeup={wakeups?.find(wakeup => wakeup.id === message.wakeupId)} />;
               }
@@ -767,9 +771,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
             {!chat.docThreadId && !chat.archivedAt && (agent === undefined || agent.archivedAt === null) && executor.canProceed && (
               <ChatFollowUpChips
+                key={latestTurnMessage?.id ?? chat.id}
                 workspaceId={workspace.id}
                 chatId={chat.id}
-                latestMessage={orderedMessages[orderedMessages.length - 1]}
+                latestMessage={latestTurnMessage}
                 activeRun={activeRun}
                 queuedRunsCount={queuedRuns.length}
                 isSending={sendMessage.isPending}
@@ -790,6 +795,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
             {activeRun && (
               <>
                 <ChatStreamTurn
+                  key={activeRun.id}
                   chatId={chat.id}
                   activeRun={activeRun}
                   agentLabel={streamAgentLabel}
@@ -825,9 +831,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
           scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
           wakeups={wakeups} queryError={wakeupsQuery.error} />
         <ChatQueuedMessages
-          key={chat.id}
+          key={`queued:${chat.id}`}
           runs={queuedRuns}
           messages={orderedMessages}
+          wakeups={wakeups}
           activeRunId={activeRun?.id}
           compact={compact}
           stoppingRunId={stoppingRunId}

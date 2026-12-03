@@ -265,7 +265,7 @@ export interface ApiClient {
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   stopChatRun(chatId: string, runId: string, queuedAction?: ChatQueuedAction): Promise<StopChatRunResponse>;
   ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
-  listChatSuggestions(chatId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
+  listChatSuggestions(chatId: string, scope?: RequestScope & { refresh?: number }): Promise<ChatSuggestionList>;
   archiveChat(id: string): Promise<Chat>;
   restoreChat(id: string): Promise<Chat>;
   deleteChat(id: string): Promise<void>;

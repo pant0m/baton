@@ -14,6 +14,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { issue } from "../issues/issue-test-support";
 import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { formatRunDuration } from "../runs/run-display";
@@ -326,7 +327,10 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
 
   // Live streaming text appears, then turn_end replaces deltas without double-rendering.
   expect(await screen.findByText("流式输出")).toBeTruthy();
-  expect(screen.getByText("read_logs")).toBeTruthy();
+  expect(screen.getByText(/处理中.*read_logs/u).getAttribute("role")).toBe("status");
+  const toolSummary = screen.getByText("read_logs").closest("summary")!;
+  expect(toolSummary.closest("details")?.parentElement?.closest("details")?.open).toBe(true);
+  expect(within(toolSummary).getByText(/参数.*build\.log/u)).toBeTruthy();
 
   currentEvents = finalEvents;
   act(() => {
@@ -343,6 +347,7 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   fireEvent.click(screen.getByText(t("chatStreamThinking")));
   expect(screen.getAllByText("完整思考步骤")).toHaveLength(1);
   expect(screen.getByText(t("chatStreamToolCompleted"))).toBeTruthy();
+  expect(within(toolSummary).getByText(/结果.*OK/u)).toBeTruthy();
 });
 
 test.each([
@@ -470,6 +475,7 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
   const steerRadio = screen.getByRole("radio", { name: t("chatBusySteer") }) as HTMLInputElement;
   const queueRadio = screen.getByRole("radio", { name: t("chatBusyQueue") }) as HTMLInputElement;
   expect(steerRadio.checked).toBe(true);
+  expect(composer.placeholder).toBe("插话到当前运行…");
 
   // Default steer via Cmd+Enter shortcut.
   fireEvent.change(composer, { target: { value: "请顺便检查 lint" } });
@@ -485,6 +491,7 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
 
   // Switch to queue while steerable.
   fireEvent.click(queueRadio);
+  expect(composer.placeholder).toBe("排队发送（当前回复结束后开始）…");
   fireEvent.change(composer, { target: { value: "下一轮做测试" } });
   click(t("chatSend"));
 
@@ -1279,14 +1286,20 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
         wireMessage({ id: "m2", role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "历史回复" }),
       ],
       active_run: wireRun({ id: "run-live", started_at: "2026-11-27T01:00:00Z" }),
+      run_summaries: [{
+        id: "run-1", status: "completed", trigger_kind: "chat", created_at: time,
+        started_at: time, finished_at: laterTime, duration_ms: 101_000, tool_count: 2,
+      }],
     }),
   );
   const elapsed = await screen.findByText(t("chatTurnElapsed", { duration: formatRunDuration(5_000) }));
-  expect(elapsed.closest("article")?.textContent).toContain(t("chatStreamRunning"));
+  expect(elapsed.closest("article")?.textContent).toContain("思考中");
   expect(screen.getAllByText(new RegExp(t("chatTurnElapsed", { duration: "" })))).toHaveLength(1);
 
   const reply = screen.getByText("历史回复").closest("article")!;
-  expect(reply.querySelector("time")).toBeTruthy();
+  expect(within(reply).getByText("用时 1m 41s 回复")).toBeTruthy();
+  expect(reply.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/u);
+  expect(within(reply).getByText("2 步").closest("details")?.open).toBe(false);
   fireEvent.click(within(reply).getByRole("button", { name: t("chatCopyMessage") }));
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("历史回复"));
   expect(await within(reply).findByText(t("chatCopied"))).toBeTruthy();
@@ -1727,6 +1740,11 @@ test("chat composer accepts pasted, dropped, and picked files and waits for uplo
   await act(async () => finish?.());
 
   fireEvent.drop(input, { dataTransfer: { files: [new File(["a"], "drop.txt", { type: "text/plain" })] } });
+  const pickerClick = vi.spyOn(HTMLInputElement.prototype, "click");
+  click(t("chatComposerAdd"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "上传图片或文件" }));
+  expect(pickerClick.mock.instances[0]).toBe(screen.getByLabelText(t("issueAttachFiles")));
+  pickerClick.mockRestore();
   fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), {
     target: { files: [new File(["b"], "pick.txt", { type: "text/plain" })] },
   });
@@ -1737,6 +1755,74 @@ test("chat composer accepts pasted, dropped, and picked files and waits for uplo
   await waitFor(() => expect(writes.find(entry => entry.path.endsWith("/messages"))?.body).toMatchObject({
     body: "", attachment_ids: ["paste.png", "pick.txt"],
   }));
+});
+
+test("chat composer keeps the workspace-wide mention readable and sends its canonical link", async () => {
+  const respond = chatRouteResponder(emptyDetail);
+  const { writes } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) =>
+    path.endsWith("/messages") && method === "POST"
+      ? Response.json({ message: wireMessage(), run: null, run_input: null }, { status: 201 })
+      : respond(path, method),
+  );
+  const input = await screen.findByRole("textbox", { name: t("chatComposerLabel") });
+  fireEvent.change(input, { target: { value: "@all" } });
+  fireEvent.click(await screen.findByRole("option", { name: /全体成员/u }));
+  expect(input).toHaveProperty("value", "@全体成员 ");
+  click(t("chatSend"));
+  await waitFor(() => expect(writes[0]?.body).toMatchObject({ body: "[@全体成员](mention://all/all) " }));
+});
+
+test("queued wakeups display their instruction and disable editing", async () => {
+  const wakeup = {
+    id: "wakeup-queued", workspace_id: workspace.id, chat_id: "chat-1", agent_id: boundAgent.id,
+    status: "fired", kind: "time", fired_run_id: "run-queued-wakeup", fired_reason: "time",
+    prompt: "汇总验证结果", fire_at: laterTime, created_at: time, updated_at: time,
+  };
+  const respond = chatRouteResponder({
+    ...emptyDetail,
+    active_run: wireRun({ id: "run-active" }),
+    queued_runs: [wireRun({ id: wakeup.fired_run_id, status: "queued", trigger_kind: "wakeup" })],
+    messages: [wireMessage({ run_id: wakeup.fired_run_id, wakeup_id: wakeup.id, body: "[Follow-up Wakeup]\nRaw dispatch payload" })],
+  });
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) =>
+    path.endsWith("/wakeups") ? Response.json({ wakeups: [wakeup] }) : respond(path, method),
+  );
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  expect(await within(queue).findByText("唤醒汇报")).toBeTruthy();
+  expect(await within(queue).findByText(/汇总验证结果/u)).toBeTruthy();
+  expect(within(queue).queryByText(/Follow-up Wakeup/u)).toBeNull();
+  expect(within(queue).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
+  expect(within(queue).getByRole("button", { name: t("chatQueuedDeleteLabel") })).toHaveProperty("disabled", false);
+  expect(within(queue).getByRole("button", { name: t("chatQueuedSendNow") })).toHaveProperty("disabled", false);
+});
+
+test("issue references in chat render live chips and preserve the focus preview", async () => {
+  const id = "12345678-aaaa-4aaa-aaaa-123456789abc";
+  const current = { ...issue(42, "in_progress"), id, title: "Investigate build failures" };
+  const href = paths.issue(workspace.slug, current.identifier);
+  const respond = chatRouteResponder({
+    ...emptyDetail,
+    messages: [wireMessage({ body: `[Old title](mention://issue/${id}) [Issue link](${href}) [Missing issue](${paths.issue(workspace.slug, "ACM-55")}) [External](https://elsewhere.test${href})` })],
+  });
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) => {
+    if (path === `/api/issues/${id}` || path === `/api/issues/${current.identifier}`) return Response.json(current);
+    if (path === "/api/issues/ACM-55") return failure("not_found", 404);
+    if (path === "/api/statuses") return Response.json({
+      statuses: [{ key: "in_progress", name: "Working", category: "started", color: "#ffa500", position: 1, is_builtin: true }],
+    });
+    return respond(path, method);
+  });
+  const name = new RegExp(`${current.identifier}.*${current.title}`);
+  await waitFor(() => expect(screen.getAllByRole("link", { name })).toHaveLength(2));
+  const links = screen.getAllByRole("link", { name });
+  for (const link of links) {
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.querySelector("svg")).toBeTruthy();
+  }
+  expect(screen.getByRole("link", { name: "Missing issue" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "External" }).getAttribute("target")).toBe("_blank");
+  fireEvent.focus(links[0]!);
+  expect(await screen.findByRole("tooltip", { name: new RegExp(current.identifier) })).toBeTruthy();
 });
 
 test("chat transcript shows an attachment-only message with an image and a download link", async () => {

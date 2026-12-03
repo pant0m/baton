@@ -115,9 +115,9 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     ackChatDraftRecovery(chatId, runId) {
       return request(() => `${chatPath(chatId)}/draft-recovery/ack`, { method: "POST", body: { run_id: runId } });
     },
-    listChatSuggestions(chatId, scope = {}) {
+    listChatSuggestions(chatId, { refresh, ...scope } = {}) {
       return request(
-        () => chatSuggestionsPath(chatId),
+        () => withQuery(chatSuggestionsPath(chatId), { refresh }),
         scope,
         data => ChatSuggestionListSchema.parse(data),
       );

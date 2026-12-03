@@ -151,8 +151,7 @@ test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream 
   expect(await screen.findByText("Bob")).toBeTruthy();
   expect(screen.queryByText(t("chatSpeakerSelf", { name: "Alice" }))).toBeNull();
 
-  // Collapsed tool summary pill shows completed count.
-  expect(await screen.findByText(t("chatStreamToolsCompletedSummary", { total: 2 }))).toBeTruthy();
+  expect((await screen.findByText(t("chatRunMetaTools", { count: 2 }))).closest("details")?.open).toBe(true);
 
   // Admin header exposes quick switch-runtime link.
   const switchLink = screen.getByRole("link", { name: new RegExp(agent.name) });
