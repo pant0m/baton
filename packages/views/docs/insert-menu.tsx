@@ -110,18 +110,18 @@ type BlockItem = {
 };
 
 const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
-  { key: "docBlockParagraph", hint: "p", aliases: ["p", "text", "paragraph", "body", "normal", "段落"] },
+  { key: "docBlockParagraph", hint: "p", aliases: ["p", "text", "paragraph", "body", "normal"] },
   { key: "docBlockHeading1", hint: "h1", aliases: ["h1", "heading1", "heading 1", "title", "#"] },
-  { key: "docBlockHeading", hint: "h2", aliases: ["h2", "heading2", "heading 2", "##", "标题"] },
+  { key: "docBlockHeading", hint: "h2", aliases: ["h2", "heading2", "heading 2", "##"] },
   { key: "docBlockHeading3", hint: "h3", aliases: ["h3", "heading3", "heading 3", "###"] },
   { key: "docBlockBullet", hint: "ul", aliases: ["ul", "bullet", "list", "unordered", "-"] },
   { key: "docBlockOrdered", hint: "ol", aliases: ["ol", "ordered", "number", "numbered", "1."] },
-  { key: "docBlockTasks", hint: "todo", aliases: ["todo", "task", "checkbox", "checklist", "[]", "任务清单"] },
+  { key: "docBlockTasks", hint: "todo", aliases: ["todo", "task", "checkbox", "checklist", "[]"] },
   { key: "docBlockQuote", hint: "quote", aliases: ["quote", "blockquote", ">"] },
   { key: "docBlockCode", hint: "code", aliases: ["code", "codeblock", "pre", "```"] },
-  { key: "docBlockMermaid", hint: "mermaid", aliases: ["mermaid", "diagram", "flowchart", "chart", "图表"] },
+  { key: "docBlockMermaid", hint: "mermaid", aliases: ["mermaid", "diagram", "flowchart", "chart"] },
   { key: "docBlockTable", hint: "table", aliases: ["table", "grid"] },
-  { key: "docBlockRule", hint: "hr", aliases: ["hr", "divider", "rule", "line", "---", "分隔线"] },
+  { key: "docBlockRule", hint: "hr", aliases: ["hr", "divider", "rule", "line", "---"] },
   { key: "docBlockImage", hint: "image", aliases: ["image", "img", "photo", "picture"] },
   { key: "docBlockFile", hint: "file", aliases: ["file", "attachment", "upload", "pdf"] },
 ];

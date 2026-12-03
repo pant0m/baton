@@ -283,7 +283,25 @@ test("block handle adds paragraph below, converts/duplicates/deletes blocks, and
 
 test("comment panel provides open/resolved tabs with counts and renders live in-thread @agent run status until settled", async () => {
   const id = "doc-threads";
-  let comments = [
+  type WireDocComment = {
+    id: string;
+    workspace_id: string;
+    doc_id: string;
+    parent_id: string | null;
+    anchor_quote: string;
+    anchor_prefix: string;
+    anchor_suffix: string;
+    body: string;
+    author_type: string;
+    author_id: string;
+    resolved_at: string | null;
+    resolved_by: string | null;
+    chat_id: string | null;
+    run_id: string | null;
+    created_at: string;
+    updated_at: string;
+  };
+  let comments: WireDocComment[] = [
     {
       id: "c-open",
       workspace_id: workspace.id,

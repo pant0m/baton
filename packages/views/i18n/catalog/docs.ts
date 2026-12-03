@@ -78,7 +78,6 @@ export const docMessages = {
   docReplyEmpty: "智能体已完成运行，未留下最终回复。",
   docCommentReply: "回复",
   docThreadOpen: "未解决",
-  docThreadClosed: "已解决的讨论",
   docCommentAgentUnavailable: "评论已保存。有智能体当前无法运行。",
   docSourceChat: "来自对话",
   docSourceDiscussion: "来自讨论",
