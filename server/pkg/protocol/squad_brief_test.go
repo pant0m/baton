@@ -118,10 +118,23 @@ func TestFormatSquadBriefSubIssueDecompositionGuidance(t *testing.T) {
 				Members:       members,
 			}
 			got := FormatSquadBrief(sq, tc.triggerKind)
-			for _, phrase := range tc.wantRequired {
+			required := tc.wantRequired
+			if tc.wantSubIssueDoc {
+				required = append(required,
+					"`--depends-on <prerequisite-sub-issue>`",
+					"the `depends_on` field of `baton_create_issue`",
+					"Set prerequisites at creation because assigned sub-issues without prerequisites start immediately.",
+					"starts automatically once all prerequisites are done",
+					"A cancelled prerequisite keeps it waiting.",
+				)
+			}
+			for _, phrase := range required {
 				if !strings.Contains(got, phrase) {
 					t.Errorf("missing phrase %q in brief:\n%s", phrase, got)
 				}
+			}
+			if strings.Contains(got, "baton_issue_create") {
+				t.Error("brief contains the incorrect MCP tool name baton_issue_create")
 			}
 			hasSubIssue := strings.Contains(got, "Sub-Issue Decomposition:")
 			if hasSubIssue != tc.wantSubIssueDoc {

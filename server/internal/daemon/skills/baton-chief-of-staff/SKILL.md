@@ -59,7 +59,15 @@ Create the squad:
   --output json
 ```
 
-## 4. Self-Verify with a Read-Only Smoke Issue
+## 4. Set Prerequisites When Dispatching Work
+When issues must run in order, record that order as prerequisites. A description such as “Depends on BAT-12” is only a note.
+
+- Create the later issue with `--depends-on <prerequisite-issue>`. Repeat the flag for each prerequisite. Include it at creation when assigning an agent or squad so the issue waits from the start.
+- For an existing issue, use `"$BATON_CLI" issue dependency add <issue> <blocker>`. As Chief of Staff, you can set prerequisites on any issue in the workspace.
+
+An assigned issue starts automatically once all its prerequisites are done. A cancelled prerequisite keeps it waiting.
+
+## 5. Self-Verify with a Read-Only Smoke Issue
 Validate the newly created project and squad using a lightweight, read-only smoke issue:
 ```sh
 "$BATON_CLI" issue create \
@@ -76,7 +84,7 @@ Check issue state and comments to verify dispatch:
 "$BATON_CLI" issue comment list <issue-id-or-identifier> --output json
 ```
 
-## 5. Response Formatting & Safety Guardrails
+## 6. Response Formatting & Safety Guardrails
 - Always link created or referenced workspace entities with clickable Baton mention links:
   - Projects: `[Project Name](mention://project/<project-id>)`
   - Issues: `[BAT-1 Issue Title](mention://issue/<issue-id>)`
