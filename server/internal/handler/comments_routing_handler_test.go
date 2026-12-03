@@ -167,3 +167,18 @@ func TestIssueMoveRunTokenWorkflowStepAndGuestGuards(t *testing.T) {
 	resp, body = f.runRequest(t, "POST", "/api/issues"+issue+"/move", `{"status_key":"in_review"}`)
 	assertStatusError(t, resp, body, 409, "workflow_step_moved", "")
 }
+
+func TestAssignIssueWithoutStarting(t *testing.T) {
+	f := newRunAuthFixture(t)
+	user := f.projectFixture
+	agent := f.bundle.Run.AgentID.String()
+	for _, status := range []string{"backlog", "cancelled"} {
+		issue := collaborationFields(t, user, "POST", "/api/issues", fmt.Sprintf(`{"title":"Deferred work","status_key":%q}`, map[string]string{"backlog": "todo", "cancelled": "cancelled"}[status]), 201)
+		path := "/api/issues/" + fieldID(t, issue["id"])
+		updated := collaborationFields(t, user, "PATCH", path, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q},"status_key":%q}`, agent, status), 200)
+		issueField(t, updated, "status_key", jsonString(status))
+		issueField(t, nestedFields(t, updated["assignee"]), "id", jsonString(agent))
+		runs := collaborationFields(t, user, "GET", path+"/runs", "", 200)
+		issueField(t, runs, "runs", "[]")
+	}
+}

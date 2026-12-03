@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
-import { applicableSteps, canMoveTo, effectiveNext, handoffTarget, normalizeSteps, resolveIssueWorkflow, slotNeighbours, type Workflow, type WorkflowStep } from "../index";
+import { issueStartOutcome, applicableSteps, canMoveTo, effectiveNext, handoffTarget, normalizeSteps, resolveIssueWorkflow, slotNeighbours, type Workflow, type WorkflowStep } from "../index";
 
 const categories = {
   custom_closed: "closed", custom_done: "done", done: "done", cancelled: "closed",
@@ -228,4 +228,56 @@ test.each([
 ] as const)("slotNeighbours uses visible anchors on a %s", (_name, real, visible, index, expected) => {
   const column = real.filter(id => visible.some(visibleId => visibleId === id)).map(id => ({ id }));
   expect(slotNeighbours(column, index, "moving")).toEqual(expected);
+});
+
+test("explicit assignment predicts the issue run trigger", () => {
+  const agent = { type: "agent", id: "agent-1" } as const;
+  const squad = { type: "squad", id: "squad-1" } as const;
+  const base = { statusKey: "todo", assignee: agent };
+  expect(issueStartOutcome(base)).toBe("start");
+  expect(issueStartOutcome({ ...base, assignee: squad })).toBe("start");
+  expect(issueStartOutcome({ ...base, assignee: { type: "member", id: "member-1" } })).toBe("none");
+  expect(issueStartOutcome({ ...base, statusKey: "backlog" })).toBe("backlog");
+  expect(issueStartOutcome({ ...base, statusCategory: "closed" })).toBe("closed");
+  expect(issueStartOutcome({ ...base, waitingCount: 1 })).toBe("prerequisites");
+  expect(issueStartOutcome({ ...base, before: { ...base, projectId: null }, projectId: "other" })).toBe("none");
+  expect(issueStartOutcome({ ...base, before: base })).toBe("none");
+});
+
+test("moving out of backlog starts only the assignee the server would enqueue", () => {
+  const agent = { type: "agent", id: "agent-1" } as const;
+  const squad = { type: "squad", id: "squad-1" } as const;
+  const todo = { statusKey: "todo", position: 1, handler: { type: "none", id: null } } as const;
+  const before = { statusKey: "backlog", assignee: agent };
+  const move = {
+    assignee: agent, before, statusKey: todo.statusKey, change: "status" as const,
+    workflow: { isScoped: true, steps: [todo] },
+  };
+
+  expect(issueStartOutcome(move)).toBe("start");
+  expect(issueStartOutcome({ ...move, assignee: squad, before: { ...before, assignee: squad } })).toBe("start");
+  expect(issueStartOutcome({ ...move, assignee: null })).toBe("none");
+  expect(issueStartOutcome({ ...move, assignee: { type: "member", id: "member-1" } })).toBe("none");
+  expect(issueStartOutcome({ ...move, statusKey: "backlog" })).toBe("backlog");
+  expect(issueStartOutcome({ ...move, before: { ...before, statusKey: "todo" } })).toBe("none");
+  expect(issueStartOutcome({ ...move, statusKey: "cancelled", statusCategory: "closed",
+    workflow: { ...move.workflow, steps: [{ ...todo, statusKey: "cancelled" }] } })).toBe("closed");
+  expect(issueStartOutcome({ ...move, statusKey: "verified", statusCategory: "done",
+    workflow: { ...move.workflow, steps: [{ ...todo, statusKey: "verified" }] } })).toBe("closed");
+  expect(issueStartOutcome({ ...move, waitingCount: 1 })).toBe("prerequisites");
+  expect(issueStartOutcome({ ...move, assigneeAvailable: false })).toBe("none");
+  expect(issueStartOutcome({ ...move, workflow: undefined })).toBe("none");
+  const memberHandoff = { ...todo, handler: { type: "member", id: "member-1" } } as const;
+  expect(issueStartOutcome({ ...move, workflow: { ...move.workflow, steps: [memberHandoff] } })).toBe("none");
+  expect(issueStartOutcome({ ...move, workflow: { ...move.workflow, steps: [{ ...todo, handler: squad }] } })).toBe("none");
+  expect(issueStartOutcome({ ...move, workflow: { ...move.workflow, steps: [{ ...todo, handler: agent }] } })).toBe("start");
+  expect(issueStartOutcome({ ...move, workflow: { isScoped: false, steps: [memberHandoff] } })).toBe("start");
+  expect(issueStartOutcome({ ...move, workflow: { ...move.workflow, steps: [{ ...memberHandoff, requiresReview: true }] } })).toBe("none");
+
+  const review = { ...memberHandoff, statusKey: "review", position: 2, requiresReview: true };
+  const afterReview = { ...todo, statusKey: "after_review", position: 3 };
+  const blocked = { ...afterReview, statusKey: "blocked" };
+  const workflow = { isScoped: true, steps: [review, afterReview, blocked] };
+  expect(issueStartOutcome({ ...move, statusKey: afterReview.statusKey, workflow })).toBe("none");
+  expect(issueStartOutcome({ ...move, statusKey: blocked.statusKey, workflow })).toBe("start");
 });

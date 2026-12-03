@@ -1,6 +1,6 @@
 import {
   actorKeyOf, decodeActorKey, useUpdateIssueMutation,
-  type Agent, type Issue, type Member,
+  type Agent, type Issue, type Member, type Status,
 } from "@baton/core";
 import {
   Badge, Button, Callout, CheckIcon, Dialog, DialogBody, DialogFooter, DialogForm, Field, Select,
@@ -15,6 +15,7 @@ import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/a
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { priorityTones, type MoveTarget } from "./issue-card";
 import { actorLabel } from "./issue-display";
 import { issuePriorityLabel, priorities } from "./issue-priority";
@@ -29,6 +30,7 @@ export function IssueQuickTriageDialog({
   destinations,
   statusName,
   statusColor,
+  statuses,
   members,
   membersTruncated,
   agents,
@@ -40,6 +42,7 @@ export function IssueQuickTriageDialog({
   destinations: readonly string[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
+  statuses: readonly Status[];
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
@@ -51,6 +54,7 @@ export function IssueQuickTriageDialog({
   const updateIssue = useUpdateIssueMutation(api, wsId);
   const squadQuery = useWorkspaceSquads(mode === "assignee");
   const squads = squadQuery.data?.squads;
+  const assignment = useIssueStartConfirmation(statuses, agents, squads);
   const workload = useAgentWorkload();
   const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
   const labelsQuery = useWorkspaceLabels(mode === "labels");
@@ -82,25 +86,24 @@ export function IssueQuickTriageDialog({
         ? t("triagePriorityTitle", { identifier: issue.identifier })
         : t("triageLabelsTitle", { identifier: issue.identifier });
 
-  async function applyAssignee(nextValue: string) {
+  function chooseAssignee(nextValue: string) {
     if (busy) return;
-    const decoded = decodeActorKey(nextValue);
-    if (decoded) recordPick(decoded);
-    setAssigneeValue(nextValue);
     if (nextValue === currentAssigneeValue) {
       onClose();
       return;
     }
-    setError(undefined);
-    setBusy(true);
-    try {
-      await updateIssue.mutateAsync({ id: issue.id, input: { assignee: decoded } });
-      onClose();
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
+    const decoded = decodeActorKey(nextValue);
+    assignment.confirmAssignment([issue], decoded, statusKey => {
+      if (decoded) recordPick(decoded);
+      setAssigneeValue(nextValue);
+      setError(undefined);
+      setBusy(true);
+      void updateIssue.mutateAsync({
+        id: issue.id, input: { assignee: decoded, ...(statusKey && { statusKey }) },
+      }).then(onClose, cause => {
+        setError(errorMessage(cause));
+      }).finally(() => setBusy(false));
+    });
   }
 
   async function applyPriority(nextPriority: (typeof priorities)[number]) {
@@ -172,7 +175,7 @@ export function IssueQuickTriageDialog({
     );
   }
 
-  return (
+  return (<>
     <Dialog title={title} busy={busy} onClose={onClose}>
       <DialogBody>
         <div className="grid gap-3">
@@ -218,7 +221,7 @@ export function IssueQuickTriageDialog({
                 agents={agents}
                 squads={squads}
                 disabled={busy}
-                onSelect={actorKey => { void applyAssignee(actorKey); }}
+                onSelect={chooseAssignee}
               />
               <Field label={t("issueAssignee")}>
                 {props => (
@@ -227,7 +230,7 @@ export function IssueQuickTriageDialog({
                     autoFocus
                     disabled={busy}
                     value={assigneeValue}
-                    onChange={event => { void applyAssignee(event.currentTarget.value); }}
+                    onChange={event => chooseAssignee(event.currentTarget.value)}
                   >
                     <option value="">{t("issueUnassigned")}</option>
                     {issue.assignee && !selectableAssignee && (
@@ -283,5 +286,6 @@ export function IssueQuickTriageDialog({
         <Button variant="ghost" disabled={busy} onClick={onClose}>{t("close")}</Button>
       </DialogFooter>
     </Dialog>
-  );
+    {assignment.dialog}
+  </>);
 }

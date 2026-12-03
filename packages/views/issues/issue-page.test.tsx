@@ -58,12 +58,14 @@ function mount(options: {
   role?: Me["workspaces"][number]["role"];
   comments?: ReturnType<typeof comment>[];
   projectUnavailable?: boolean;
+  statusKey?: string;
   refuseParent?: string;
   respond?: (write: Write, search: URLSearchParams) => Response | Promise<Response> | undefined;
 } = {}) {
   const ref = options.ref ?? parent.identifier;
   const writes: Write[] = [];
-  let record = { ...parent, creator: options.creator ?? parent.creator, assignee: options.assignee ?? parent.assignee, attachments: [file] };
+  const backlog = options.statusKey === "backlog" ? ["backlog"] : [];
+  let record = { ...parent, status_key: options.statusKey ?? parent.status_key, creator: options.creator ?? parent.creator, assignee: options.assignee ?? parent.assignee, attachments: [file] };
   let comments = options.comments ?? [comment()];
   let pins: object[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -90,10 +92,10 @@ function mount(options: {
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return options.projectUnavailable ? failure("not_found", 404) : Response.json(project);
     const status = (key: string) => ({ key, name: key, category: "started", position: 0, color: "#123456", is_builtin: key !== "review" });
-    if (path === "/api/statuses") return Response.json({ statuses: ["todo", "done", "review"].map(status) });
+    if (path === "/api/statuses") return Response.json({ statuses: [...backlog, "todo", "done", "review"].map(status) });
     if (path === "/api/workflows") return Response.json({ workflows: ["custom", "default"].map(id => ({
       id, name: id, description: "", is_default: id === "default", created_by: null, created_at: date, updated_at: date,
-      steps: (id === "custom" ? ["todo", "done"] : ["todo", "review"]).map((status_key, position) => ({
+      steps: (id === "custom" ? [...backlog, "todo", "done"] : ["todo", "review"]).map((status_key, position) => ({
         status_key, position, handler: status_key === "done" ? actor : { type: "none", id: null }, instructions: "",
         next_status_key: null, back_status_key: null, effective_next_status_key: null,
       })),
@@ -826,6 +828,8 @@ test("issue details show historical agents and let users replace an archived ass
   expect(await children.findByText(text => text.endsWith(archivedLabel))).toBeTruthy();
 
   fill(t("issueAssignee"), `agent:${activeAgent.id}`);
+  await screen.findByRole("dialog", { name: `指派后 ${activeAgent.name} 会立即开始` });
+  click("指派并开始");
   await waitFor(() => expect(writes).toEqual([
     { path: endpoint, method: "PATCH", body: { assignee: activeActor } },
   ]));
@@ -1445,4 +1449,75 @@ test("the timeline names each source still pending at run finish", async () => {
     }] });
   } });
   expect(await screen.findByText(t("issueActivitySourcesPending", { count: 2, sources: "ACM-8, ACM-9" }))).toBeTruthy();
+});
+
+test("the sidebar confirms starting the assignee when leaving backlog", async () => {
+  const { writes } = mount({
+    statusKey: "backlog",
+    assignee: { type: "agent", id: activeAgent.id },
+    respond: ({ path }) => path === "/api/agents" ? Response.json({ agents: [activeAgent] }) : undefined,
+  });
+  const status = await screen.findByLabelText(t("issueStatus"));
+  await waitFor(() => expect(status).toHaveProperty("disabled", false));
+  fill(t("issueStatus"), "todo");
+  const dialog = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  expect(within(dialog).getByText(`${activeAgent.name} 会立即开始。`)).toBeTruthy();
+  expect(within(dialog).getAllByRole("button")).toHaveLength(2);
+  click(t("cancel"));
+  expect(status).toHaveProperty("value", "backlog");
+  expect(writes).toEqual([]);
+  fill(t("issueStatus"), "todo");
+  click("开始");
+  await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "todo" } }]));
+});
+
+test("a quick action moving out of backlog waits for start confirmation", async () => {
+  const { writes } = mount({
+    statusKey: "backlog",
+    assignee: { type: "agent", id: activeAgent.id },
+    respond: ({ path, method }) => {
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (path === "/api/quick-actions") return Response.json({ quick_actions: [{
+        id: "start-qa", workspace_id: workspace.id, name: "Run QA", prompt: "Please test", target_status_key: "todo",
+        created_at: date, updated_at: date,
+      }] });
+      if (method === "POST" && path === endpoint + "/quick-actions/start-qa/run") {
+        return Response.json({ comment_id: "new", moved_status_key: "todo" });
+      }
+    },
+  });
+  await screen.findByRole("option", { name: activeAgent.name });
+  fireEvent.click(await screen.findByRole("button", { name: "Run QA" }));
+  const start = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  expect(writes).toEqual([]);
+  fireEvent.click(within(start).getByRole("button", { name: "开始" }));
+  await waitFor(() => expect(writes).toEqual([
+    { path: endpoint + "/quick-actions/start-qa/run", method: "POST", body: undefined },
+  ]));
+});
+
+test("backlog exit into a review step uses the delivery dialog", async () => {
+  const { writes } = mount({
+    statusKey: "backlog",
+    assignee: { type: "agent", id: activeAgent.id },
+    respond: ({ path }) => {
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (path === "/api/workflows") return Response.json({ workflows: [{
+        id: "custom", name: "Review workflow", description: "", is_default: false,
+        created_by: null, created_at: date, updated_at: date,
+        steps: ["backlog", "todo", "review", "done"].map((status_key, position) => ({
+          status_key, position, handler: status_key === "review" ? actor : { type: "none", id: null },
+          requires_review: status_key === "review", instructions: "", next_status_key: null, back_status_key: null,
+          effective_next_status_key: null,
+        })),
+      }] });
+    },
+  });
+  const status = await screen.findByLabelText(t("issueStatus"));
+  await waitFor(() => expect(status).toHaveProperty("disabled", false));
+  fill(t("issueStatus"), "review");
+  const delivery = await screen.findByRole("dialog", { name: t("reviewSubmit") });
+  expect(screen.getAllByRole("dialog")).toEqual([delivery]);
+  expect(within(delivery).getByRole("button", { name: t("reviewSubmit") })).toHaveProperty("disabled", true);
+  expect(writes).toEqual([]);
 });

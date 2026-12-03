@@ -77,3 +77,15 @@ export type CreateCommentInput = {
   busy_actions?: Readonly<Record<string, BusyActionInput>>;
 };
 export type UpdateCommentInput = { body: string; revision: number };
+
+export const CommentRoutingPreviewSchema = z.object({
+  recipients: z.array(z.object({
+    type: withUnknown(["agent", "squad"]),
+    id: z.string().uuid(),
+    name: z.string(),
+    outcome: withUnknown(["start", "busy", "skipped"]),
+    reason: z.string(),
+  })).default([]),
+});
+
+export type CommentRoutingPreview = z.infer<typeof CommentRoutingPreviewSchema>;

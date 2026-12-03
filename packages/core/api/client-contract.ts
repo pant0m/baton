@@ -12,7 +12,7 @@ import type { ActivityList } from "../activities/schema";
 import type { Attachment, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
 import type {
-  Comment, CommentList, CommentReactionsResponse, CreateCommentInput, CreateCommentResponse, UpdateCommentInput,
+  Comment, CommentList, CommentRoutingPreview, CommentReactionsResponse, CreateCommentInput, CreateCommentResponse, UpdateCommentInput,
 } from "../comments/schema";
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
 import type {
@@ -362,6 +362,7 @@ export interface ApiClient {
   updateDocComment(docId: string, commentId: string, input: UpdateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
   deleteDocComment(docId: string, commentId: string, scope?: WriteScope): Promise<DeleteDocResult>;
   listComments(issueId: string, scope?: RequestScope): Promise<CommentList>;
+  previewCommentRouting(issueId: string, input: Pick<CreateCommentInput, "body" | "replyToId">, scope?: RequestScope): Promise<CommentRoutingPreview>;
   createComment(issueId: string, input: CreateCommentInput): Promise<CreateCommentResponse>;
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;
   deleteComment(id: string): Promise<void>;

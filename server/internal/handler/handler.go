@@ -448,6 +448,8 @@ func (h *Handler) Routes() http.Handler {
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
+	router.With(middleware.RequireUserReadOnly(authDeps), middleware.RequireCSRF, workspace).
+		Post("/api/issues/{issue}/comments/preview", h.previewCommentRouting)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))

@@ -44,15 +44,22 @@ type commentRoutingEffects struct {
 }
 
 type commentRoutingContext struct {
-	issue   db.Issue
-	comment Comment
-	actor   Actor
-	source  db.Run
-	squads  map[uuid.UUID]db.Squad
-	agents  map[uuid.UUID]db.Agent
-	members []db.SquadMember
-	thread  []db.RunInput
-	reply   db.Comment
+	issue    db.Issue
+	comment  Comment
+	actor    Actor
+	source   db.Run
+	squads   map[uuid.UUID]db.Squad
+	agents   map[uuid.UUID]db.Agent
+	members  []db.SquadMember
+	thread   []db.RunInput
+	reply    db.Comment
+	archived map[Actor]string
+}
+
+type commentRoutingPlan struct {
+	targets     []commentTarget
+	skipped     []Actor
+	suppression string
 }
 
 func sortUUIDs(ids []uuid.UUID) []uuid.UUID {
@@ -67,22 +74,18 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	ws := issue.WorkspaceID
 	principal, fromRun := RunPrincipalFrom(ctx)
 
-	if err := r.lockRecipients(ctx, q, parent); err != nil {
+	if err := r.loadRecipients(ctx, q, parent, true); err != nil {
 		return effects, err
 	}
 	if err := r.maybeAutoAssignIssue(ctx, q, now, &effects); err != nil {
 		return effects, err
 	}
-	targets, err := r.resolve(ctx, q, in.BusyActions, now)
+	plan, err := r.resolve(ctx, q, in.BusyActions, now, false)
 	if err != nil {
 		return effects, err
 	}
-	// Lock the leader as a possible cap redirection before reading active runs.
-	ids := make([]uuid.UUID, 0, len(targets)+1)
-	for _, target := range targets {
-		ids = append(ids, target.agent)
-	}
-	candidates, err := q.ListUnfinishedIssueRunsByAgentIDs(ctx, db.ListUnfinishedIssueRunsByAgentIDsParams{WorkspaceID: ws, IssueID: pgconv.UUID(issue.ID), AgentIds: ids})
+	targets := plan.targets
+	candidates, err := r.unfinishedRuns(ctx, q, targets)
 	if err != nil {
 		return effects, err
 	}
@@ -233,7 +236,17 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	return effects, nil
 }
 
-func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Queries, parent db.Comment) error {
+func (r commentRoutingContext) unfinishedRuns(ctx context.Context, q *db.Queries, targets []commentTarget) ([]db.Run, error) {
+	ids := make([]uuid.UUID, 0, len(targets))
+	for _, target := range targets {
+		ids = append(ids, target.agent)
+	}
+	return q.ListUnfinishedIssueRunsByAgentIDs(ctx, db.ListUnfinishedIssueRunsByAgentIDsParams{
+		WorkspaceID: r.issue.WorkspaceID, IssueID: pgconv.UUID(r.issue.ID), AgentIds: ids,
+	})
+}
+
+func (r *commentRoutingContext) loadRecipients(ctx context.Context, q *db.Queries, parent db.Comment, lock bool) error {
 	ws := r.issue.WorkspaceID
 	var squads, agents []uuid.UUID
 	for _, m := range r.comment.Mentions {
@@ -289,13 +302,24 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 			}
 		}
 	}
-	locked, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: squads})
+	var rows []db.Squad
+	var err error
+	if lock {
+		rows, err = q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: squads})
+	} else {
+		r.archived = make(map[Actor]string)
+		rows, err = q.ListSquadsByIDs(ctx, db.ListSquadsByIDsParams{WorkspaceID: ws, Ids: squads})
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf("load squads for comment routing: %w", err)
 	}
 	r.squads = map[uuid.UUID]db.Squad{}
 	var squadIDs []uuid.UUID
-	for _, squad := range locked {
+	for _, squad := range rows {
+		if squad.ArchivedAt.Valid {
+			r.archived[Actor{Type: ActorSquad, ID: squad.ID}] = squad.Name
+			continue
+		}
 		r.squads[squad.ID] = squad
 		squadIDs = append(squadIDs, squad.ID)
 		agents = append(agents, squad.LeaderAgentID)
@@ -309,9 +333,21 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 			agents = append(agents, member.MemberID)
 		}
 	}
-	r.agents, err = lockCollaborationAgents(ctx, q, ws, agents, true)
-	if err != nil {
+	if lock {
+		r.agents, err = lockCollaborationAgents(ctx, q, ws, agents, true)
 		return err
+	}
+	agentRows, err := q.ListAgentsByIDs(ctx, db.ListAgentsByIDsParams{WorkspaceID: ws, Ids: agents})
+	if err != nil {
+		return fmt.Errorf("read agents for comment routing: %w", err)
+	}
+	r.agents = make(map[uuid.UUID]db.Agent, len(agentRows))
+	for _, agent := range agentRows {
+		if agent.ArchivedAt.Valid {
+			r.archived[Actor{Type: ActorAgent, ID: agent.ID}] = agent.Name
+		} else {
+			r.agents[agent.ID] = agent
+		}
 	}
 	return nil
 }
@@ -321,26 +357,7 @@ func (r *commentRoutingContext) lockRecipients(ctx context.Context, q *db.Querie
 // posts a non-note comment. The issue row is already locked FOR UPDATE by
 // CreateWithRouting at rank 5, so updating it here takes no new row locks.
 func (r *commentRoutingContext) maybeAutoAssignIssue(ctx context.Context, q *db.Queries, now time.Time, effects *commentRoutingEffects) error {
-	if r.actor.Type != ActorMember || r.comment.IsNote || r.issue.AssigneeID.Valid || r.issue.AssigneeType.Valid || r.issue.StatusKey == "backlog" {
-		return nil
-	}
-	var assignee *Actor
-	for _, m := range r.comment.Mentions {
-		if m.Type == ActorSquad {
-			if squad, ok := r.squads[m.ID]; ok && r.agents[squad.LeaderAgentID].ID != uuid.Nil {
-				assignee = &Actor{Type: ActorSquad, ID: squad.ID}
-				break
-			}
-		}
-	}
-	if assignee == nil {
-		for _, m := range r.comment.Mentions {
-			if m.Type == ActorAgent && r.agents[m.ID].ID != uuid.Nil {
-				assignee = &Actor{Type: ActorAgent, ID: m.ID}
-				break
-			}
-		}
-	}
+	assignee := r.autoAssignee()
 	if assignee == nil {
 		return nil
 	}
@@ -373,19 +390,58 @@ func (r *commentRoutingContext) maybeAutoAssignIssue(ctx context.Context, q *db.
 	return nil
 }
 
-func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actions map[uuid.UUID]BusyRunAction, now time.Time) ([]commentTarget, error) {
-	if r.comment.IsNote || r.issue.StatusKey == "backlog" {
-		return nil, nil
+func (r commentRoutingContext) autoAssignee() *Actor {
+	if r.actor.Type != ActorMember || r.comment.IsNote || r.issue.AssigneeID.Valid || r.issue.AssigneeType.Valid || r.issue.StatusKey == "backlog" {
+		return nil
+	}
+	var assignee *Actor
+	for _, m := range r.comment.Mentions {
+		if m.Type == ActorSquad {
+			if squad, ok := r.squads[m.ID]; ok && r.agents[squad.LeaderAgentID].ID != uuid.Nil {
+				assignee = &Actor{Type: ActorSquad, ID: squad.ID}
+				break
+			}
+		}
+	}
+	if assignee == nil {
+		for _, m := range r.comment.Mentions {
+			if m.Type == ActorAgent && r.agents[m.ID].ID != uuid.Nil {
+				assignee = &Actor{Type: ActorAgent, ID: m.ID}
+				break
+			}
+		}
+	}
+	return assignee
+}
+
+func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actions map[uuid.UUID]BusyRunAction, now time.Time, preview bool) (commentRoutingPlan, error) {
+	var plan commentRoutingPlan
+	if r.comment.IsNote {
+		if preview {
+			plan.suppression = commentPreviewNote
+			for _, mention := range r.comment.Mentions {
+				if mention.Type == ActorAgent || mention.Type == ActorSquad {
+					plan.skipped = append(plan.skipped, Actor{Type: mention.Type, ID: mention.ID})
+				}
+			}
+		}
+		return plan, nil
+	}
+	if r.issue.StatusKey == "backlog" {
+		if !preview {
+			return plan, nil
+		}
+		plan.suppression = commentPreviewBacklog
 	}
 	// The work on a finished issue is over. Agents replying to each other there would keep it going
 	// after the result was handed on; a person can still restart it with a comment.
 	if r.actor.Type == ActorAgent {
 		category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: r.issue.WorkspaceID, Key: r.issue.StatusKey})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+			return plan, err
 		}
 		if category == "done" || category == "closed" {
-			return nil, nil
+			return plan, nil
 		}
 	}
 	acting := r.squads[r.source.SquadID.Bytes]
@@ -403,7 +459,11 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		switch m.Type {
 		case ActorAgent:
 			explicit = true
-			if _, ok := targets[m.ID]; ok || r.agents[m.ID].ID == uuid.Nil {
+			if r.agents[m.ID].ID == uuid.Nil {
+				plan.skipped = append(plan.skipped, Actor{Type: ActorAgent, ID: m.ID})
+				continue
+			}
+			if _, ok := targets[m.ID]; ok {
 				continue
 			}
 			t := commentTarget{agent: m.ID, trigger: "mention"}
@@ -422,7 +482,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 							ParentID:    pgconv.UUID(r.issue.ID),
 						})
 						if err != nil {
-							return nil, fmt.Errorf("list open sub-issue assignees: %w", err)
+							return plan, fmt.Errorf("list open sub-issue assignees: %w", err)
 						}
 						openChildAssignees = make(map[uuid.UUID]bool, len(ids))
 						for _, id := range ids {
@@ -448,6 +508,7 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			squad := r.squads[m.ID]
 			agent := squad.LeaderAgentID
 			if r.agents[agent].ID == uuid.Nil {
+				plan.skipped = append(plan.skipped, Actor{Type: ActorSquad, ID: m.ID})
 				continue
 			}
 			t := targets[agent]
@@ -511,6 +572,10 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			t = commentTarget{agent: r.issue.AssigneeID.Bytes, trigger: "reply"}
 		case r.issue.AssigneeType.String == ActorSquad:
 			squad := r.squads[r.issue.AssigneeID.Bytes]
+			if r.agents[squad.LeaderAgentID].ID == uuid.Nil {
+				plan.skipped = append(plan.skipped, Actor{Type: ActorSquad, ID: r.issue.AssigneeID.Bytes})
+				break
+			}
 			t = r.squadTarget(squad, squad.LeaderAgentID, false, "reply")
 		}
 		if t.agent != uuid.Nil {
@@ -531,13 +596,13 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			var err error
 			count, err = q.CountRecentDirectSquadHandoffs(ctx, db.CountRecentDirectSquadHandoffsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, Since: now.Add(-squadHandoffWindow)})
 			if err != nil {
-				return nil, err
+				return plan, err
 			}
 			haveCount = true
 		}
 		legs, err := q.ListSquadHandoffPairLegs(ctx, db.ListSquadHandoffPairLegsParams{WorkspaceID: r.issue.WorkspaceID, IssueID: r.issue.ID, SquadID: t.squad.Bytes, FirstAgentID: r.actor.ID, SecondAgentID: id})
 		if err != nil {
-			return nil, err
+			return plan, err
 		}
 		outcome := directHandoffOutcome(legs, count)
 		if outcome == "direct" {
@@ -555,13 +620,15 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		leader.outcomes = append(leader.outcomes, commentHandoff{t.squad.Bytes, outcome})
 		targets[leader.agent] = leader
 	}
-	selected := make([]commentTarget, 0, len(targets))
+	plan.targets = make([]commentTarget, 0, len(targets))
 	for _, id := range sortUUIDs(slices.Collect(maps.Keys(targets))) {
 		if r.agents[id].ID != uuid.Nil {
-			selected = append(selected, targets[id])
+			plan.targets = append(plan.targets, targets[id])
+		} else {
+			plan.skipped = append(plan.skipped, Actor{Type: ActorAgent, ID: id})
 		}
 	}
-	return selected, nil
+	return plan, nil
 }
 
 // Direct-handoff caps for squads in direct_handoff mode. When a peer-to-peer

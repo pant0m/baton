@@ -50,6 +50,8 @@ export const workPrefixes = {
   agentMCPServers: (wsId: string) => work(wsId, "agent-mcp-servers"),
   agentPrivateMCPServers: (wsId: string) => work(wsId, "agent-private-mcp-servers"),
   comments: (wsId: string) => work(wsId, "comments"),
+  commentRoutingPreviews: (wsId: string, issueId?: string) =>
+    issueId === undefined ? work(wsId, "comment-routing-preview") : [...work(wsId, "comment-routing-preview"), issueId] as const,
   activities: (wsId: string) => work(wsId, "activities"),
   issueAttachments: (wsId: string) => work(wsId, "issue-attachments"),
   projectResources: (wsId: string) => work(wsId, "project-resources"),
@@ -152,6 +154,8 @@ export const workKeys = {
   issue: (wsId: string, idOrIdentifier: string) => [...workPrefixes.issue(wsId), idOrIdentifier] as const,
   issueSearch: (wsId: string, q: string, limit: number) => [...workPrefixes.issueSearch(wsId), q, limit] as const,
   comments: (wsId: string, issueId: string) => [...workPrefixes.comments(wsId), issueId] as const,
+  commentRoutingPreview: (wsId: string, issueId: string, body: string, replyToId?: string) =>
+    [...workPrefixes.commentRoutingPreviews(wsId, issueId), body, replyToId] as const,
   activities: (wsId: string, issueId: string) => [...workPrefixes.activities(wsId), issueId] as const,
   issueAttachments: (wsId: string, issueId: string) => [...workPrefixes.issueAttachments(wsId), issueId] as const,
   pins: (wsId: string) => work(wsId, "pins"),

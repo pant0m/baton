@@ -3,6 +3,7 @@
 import {
   actorKeyOf,
   decodeActorKey,
+  handoffTarget,
   issueQueryOptions,
   paths,
   projectQueryOptions,
@@ -29,7 +30,9 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { Markdown } from "../shared/markdown";
-import { actorLabel } from "./issue-display";
+import { actorLabel, memberName } from "./issue-display";
+import { HandoffConfirm } from "./handoff-confirm";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useWorkspaceAssigneePicks } from "./issue-view-provider";
 
@@ -80,6 +83,7 @@ export function IssuePeekDrawer({
 
   const squadQuery = useWorkspaceSquads();
   const squads = squadQuery.data?.squads;
+  const start = useIssueStartConfirmation(statuses, agents, squads);
   const workload = useAgentWorkload();
   const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
 
@@ -89,6 +93,7 @@ export function IssuePeekDrawer({
   });
 
   const [fieldError, setFieldError] = useState<string>();
+  const [handoff, setHandoff] = useState<{ statusKey: string; memberId: string; requiresReview?: boolean }>();
 
   useLayoutEffect(() => {
     panelRef.current?.focus();
@@ -138,6 +143,22 @@ export function IssuePeekDrawer({
     ? resolveIssueWorkflow({ ...detail, project }, workflows, issueTypes)
     : undefined;
   const steps = resolved?.steps;
+
+  function changeStatus(statusKey: string) {
+    if (!detail || !statusKey || statusKey === detail.statusKey) return;
+    const apply = () => { void patchField({ statusKey }); };
+    if (resolved && detail.statusKey === "backlog") {
+      const requiresReview = steps?.find(step => step.statusKey === statusKey)?.requiresReview;
+      const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
+      const target = handoffTarget(detail, statusKey, resolved.steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
+      if (target) {
+        setHandoff({ statusKey, memberId: target.id, requiresReview });
+        return;
+      }
+      if (start.confirmBacklogExit([{ issue: detail, workflow: resolved }], statusKey, apply)) return;
+    }
+    apply();
+  }
 
   const assigneeKey = detail ? actorKeyOf(detail.assignee) : "";
   const selectableAssignee = detail?.assignee?.type === "agent"
@@ -219,10 +240,7 @@ export function IssuePeekDrawer({
                     {...props}
                     value={detail.statusKey}
                     disabled={updateIssue.isPending}
-                    onChange={event => {
-                      const next = event.currentTarget.value;
-                      if (next && next !== detail.statusKey) void patchField({ statusKey: next });
-                    }}
+                    onChange={event => changeStatus(event.currentTarget.value)}
                   >
                     {!steps?.some(step => step.statusKey === detail.statusKey) && (
                       <option value={detail.statusKey}>{statusName(detail.statusKey)}</option>
@@ -265,9 +283,12 @@ export function IssuePeekDrawer({
                       disabled={updateIssue.isPending}
                       onChange={event => {
                         const nextVal = event.currentTarget.value;
+                        if (nextVal === assigneeKey) return;
                         const decoded = decodeActorKey(nextVal);
-                        if (decoded) recordPick(decoded);
-                        if (nextVal !== assigneeKey) void patchField({ assignee: decoded });
+                        start.confirmAssignment([detail], decoded, statusKey => {
+                          if (decoded) recordPick(decoded);
+                          void patchField({ assignee: decoded, ...(statusKey && { statusKey }) });
+                        });
                       }}
                     >
                       <option value="">{t("issueUnassigned")}</option>
@@ -340,6 +361,17 @@ export function IssuePeekDrawer({
           </>
         )}
       </div>
+      {start.dialog}
+      {detail && handoff && <HandoffConfirm
+        member={members ? memberName(handoff.memberId, members, membersTruncated) : t("issueConfiguredHandler")}
+        status={statusName(handoff.statusKey)}
+        reviewIssueId={handoff.requiresReview ? detail.id : undefined}
+        onClose={() => setHandoff(undefined)}
+        onConfirm={delivery => {
+          setHandoff(undefined);
+          void patchField({ statusKey: handoff.statusKey, ...delivery });
+        }}
+      />}
     </aside>
   );
 }

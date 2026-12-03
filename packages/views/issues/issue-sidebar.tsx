@@ -27,6 +27,7 @@ import { isHttpUrl } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { AttachmentList } from "./attachment-list";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
@@ -82,10 +83,12 @@ function SelectField({ label, hint, value, disabled, onChange, children }: {
   </Field>;
 }
 
-function StatusField({ issue, issueTypes, statuses, members, membersTruncated, save, projectPending }: {
+function StatusField({ issue, issueTypes, statuses, agents, squads, members, membersTruncated, save, projectPending }: {
   issue: IssueDetail;
   issueTypes?: readonly IssueType[];
   statuses: readonly Status[];
+  agents?: readonly Agent[];
+  squads?: readonly Squad[];
   members?: readonly Member[];
   membersTruncated?: boolean;
   save: Save;
@@ -112,6 +115,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
     : [];
   const field = useFieldSave();
   const reviewMove = useDeliveryMoveConfirmation(field.setError);
+  const start = useIssueStartConfirmation(statuses, agents, squads);
   const [selected, setSelected] = useState(issue.statusKey);
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
@@ -130,6 +134,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
   }, [apply, handoff, pendingMemberDeparted]);
   return <div className="grid gap-2">
     {reviewMove.dialog}
+    {start.dialog}
     <Field label={t("issueStatus")} error={field.error} hint={field.pending ? t("saving") : undefined}>
       {props => <Select {...props} value={handoff?.status ?? (field.pending ? selected : issue.statusKey)}
         disabled={!steps?.length || projectPending || field.pending || !!handoff}
@@ -139,9 +144,13 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
           field.setError(undefined);
           const confirmation = reviewMove.checkMove(issue, next, steps);
           if (confirmation && await confirmation) return;
-          const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped });
-          if (target) setHandoff({ status: next, member: target.id });
-          else apply(next);
+          const requiresReview = steps.find(step => step.statusKey === next)?.requiresReview;
+          const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
+          if (target) {
+            setHandoff({ status: next, member: target.id });
+          } else if (!start.confirmBacklogExit([{ issue, workflow: resolved }], next, () => apply(next))) {
+            apply(next);
+          }
         }}>
         {!steps?.some(step => step.statusKey === issue.statusKey) &&
           <option value={issue.statusKey} disabled>{status(issue.statusKey)}</option>}
@@ -582,12 +591,23 @@ function IssuePullRequestsSection({ issueId }: { issueId: string }) {
   );
 }
 
-function IssueQuickActionsSection({ issueId, statuses }: { issueId: string; statuses: readonly Status[] }) {
+function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, squads }: {
+  issue: IssueDetail;
+  issueTypes?: readonly IssueType[];
+  statuses: readonly Status[];
+  agents?: readonly Agent[];
+  squads?: readonly Squad[];
+}) {
   const api = useApi();
   const { id } = useWorkspace();
   const heading = useId();
   const query = useQuery(quickActionsQueryOptions(api, id));
   const runAction = useRunQuickActionMutation(api, id);
+  const start = useIssueStartConfirmation(statuses, agents, squads);
+  const backlog = issue.statusKey === "backlog";
+  const { data: project } = useQuery({ ...projectQueryOptions(api, id, issue.projectId ?? ""), enabled: backlog && !!issue.projectId });
+  const { data: workflows } = useQuery({ ...workflowsQueryOptions(api, id), enabled: backlog });
+  const workflow = resolveIssueWorkflow({ ...issue, project }, workflows?.workflows, issueTypes);
   const [feedback, setFeedback] = useState<string>();
 
   const actions = query.data?.quickActions ?? [];
@@ -607,7 +627,7 @@ function IssueQuickActionsSection({ issueId, statuses }: { issueId: string; stat
     setFeedback(undefined);
     runAction.reset();
     try {
-      const result = await runAction.mutateAsync({ id: action.id, issueId });
+      const result = await runAction.mutateAsync({ id: action.id, issueId: issue.id });
       setFeedback(
         result.movedStatusKey
           ? t("issueQuickActionsMoved", { name: action.name, status: statusName(result.movedStatusKey) })
@@ -620,6 +640,7 @@ function IssueQuickActionsSection({ issueId, statuses }: { issueId: string; stat
 
   return (
     <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
+      {start.dialog}
       <h3 id={heading} className="text-control font-medium text-ink">{t("issueQuickActionsHeading")}</h3>
       <div className="flex flex-wrap gap-1.5">
         {topActions.map(action => (
@@ -630,7 +651,10 @@ function IssueQuickActionsSection({ issueId, statuses }: { issueId: string; stat
             title={action.description || action.prompt}
             loading={runAction.isPending && runAction.variables?.id === action.id}
             disabled={runAction.isPending}
-            onClick={() => { void trigger(action); }}
+            onClick={() => {
+              const apply = () => { void trigger(action); };
+              if (!start.confirmBacklogExit([{ issue, workflow }], action.targetStatusKey, apply)) apply();
+            }}
           >
             {action.name}
           </Button>
@@ -783,6 +807,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const workload = useAgentWorkload();
   const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
   const assigneeField = useFieldSave();
+  const assignment = useIssueStartConfirmation(statuses, agents, squads);
   const [selectedAssignee, setSelectedAssignee] = useState(actorKeyOf(issue.assignee));
   const issueTypesQuery = useWorkspaceIssueTypes();
   const issueTypes = issueTypesQuery.data?.issueTypes;
@@ -791,12 +816,13 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const displayedAssignee = assigneeField.pending ? selectedAssignee : assignee;
   const assigneeDisabled = (!membersReady && !agents && !squads) || assigneeField.pending;
   function changeAssignee(nextValue: string) {
+    if (assignee === nextValue) return;
     const decoded = decodeActorKey(nextValue);
-    if (decoded) recordPick(decoded);
-    if (assignee !== nextValue) {
+    assignment.confirmAssignment([issue], decoded, statusKey => {
+      if (decoded) recordPick(decoded);
       setSelectedAssignee(nextValue);
-      void assigneeField.run(() => save({ assignee: decoded }));
-    }
+      void assigneeField.run(() => save({ assignee: decoded, ...(statusKey && { statusKey }) }));
+    });
   }
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
@@ -808,7 +834,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <h2 id={heading} className="text-control font-semibold tracking-wide text-muted">{t("issueFields")}</h2>
     {lookupFeedback}
     <IssueSubscriptionSection issue={issue} />
-    <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
+    <StatusField issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
     <SelectField label={t("projectPriority")} value={issue.priority} onChange={async priority => {
       if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
         await save({ priority });
@@ -868,7 +894,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       pending={projectField.pending} error={projectField.error}
       onClose={() => { setNeedsDelivery(false); projectField.setError(undefined); }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
-    <IssueQuickActionsSection issueId={issue.id} statuses={statuses} />
+    <IssueQuickActionsSection issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} />
     <IssueEnvironmentsSection issueId={issue.id} projectId={issue.projectId} />
     <IssuePullRequestsSection issueId={issue.id} />
     <LabelsField issue={issue} save={save} />
@@ -881,5 +907,6 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <IssueWakeupsSection issueId={issue.id} agents={agents} hasAgentAssignee={issue.assignee?.type === "agent"} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />
+    {assignment.dialog}
   </aside>;
 }

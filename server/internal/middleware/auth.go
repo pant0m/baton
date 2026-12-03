@@ -50,6 +50,7 @@ type Deps struct {
 	Now                func() time.Time
 	Logger             *slog.Logger
 	SkipSessionRenewal bool
+	skipTokenTouch     bool
 }
 
 func UserFrom(ctx context.Context) (db.User, bool) {
@@ -88,6 +89,13 @@ func RunPrincipalFrom(ctx context.Context) (RunPrincipal, bool) {
 
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
 	return deps.requirePrincipal(false)
+}
+
+// RequireUserReadOnly authenticates without updating session or token metadata.
+func RequireUserReadOnly(deps Deps) func(http.Handler) http.Handler {
+	deps.SkipSessionRenewal = true
+	deps.skipTokenTouch = true
+	return RequireUser(deps)
 }
 
 func SetupTokenFrom(ctx context.Context) (service.SetupTokenPrincipal, bool) {
@@ -276,17 +284,19 @@ func (deps Deps) requireToken(w http.ResponseWriter, r *http.Request, next http.
 		return
 	}
 
-	// Join the concurrent touch before returning so server shutdown can safely close the pool.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ctx, cancel := context.WithTimeout(context.Background(), tokenTouchTimeout)
-		defer cancel()
-		if err := deps.Tokens.Touch(ctx, token.ID); err != nil {
-			deps.Logger.Warn("update access token last used time", "error", err)
-		}
-	}()
-	defer func() { <-done }()
+	if !deps.skipTokenTouch {
+		// Join the concurrent touch before returning so server shutdown can safely close the pool.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ctx, cancel := context.WithTimeout(context.Background(), tokenTouchTimeout)
+			defer cancel()
+			if err := deps.Tokens.Touch(ctx, token.ID); err != nil {
+				deps.Logger.Warn("update access token last used time", "error", err)
+			}
+		}()
+		defer func() { <-done }()
+	}
 
 	ctx := context.WithValue(r.Context(), authContextKey{}, UserPrincipal{user: user, method: tokenAuth, token: token, expiresAt: token.ExpiresAt.Time})
 	next.ServeHTTP(w, r.WithContext(service.WithMemberActor(ctx, user.ID)))

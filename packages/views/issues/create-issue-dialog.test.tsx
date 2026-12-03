@@ -133,6 +133,7 @@ test("create groups assignees and sends an active agent without offering archive
   expect(members.getByRole("option", { name: "Alice" })).toBeTruthy();
 
   field(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
+  expect(within(dialog).getByText(`创建后 ${activeAgent.name} 立即开始`)).toBeTruthy();
   fill(t("issueTitle"), "Assigned to agent");
   click(t("issueCreate"));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
@@ -353,4 +354,21 @@ test("board cards show IssueTypeBadge only for non-task types and IssueFilters n
   click(t("issueClearFilters"));
   expect(await screen.findByRole("link", { name: "Plain task" })).toBeTruthy();
   expect(typeSelect.value).toBe("");
+});
+
+test("creation waits only for unfinished prerequisites", async () => {
+  mountIssues(<IssuesPage />, {
+    issues: [issue(8, "todo"), issue(9, "done")],
+    respond: url => url.pathname === "/api/agents" ? Response.json({ agents: [activeAgent] }) : undefined,
+  });
+  const dialog = await open();
+  await within(dialog).findByRole("option", { name: activeAgent.name });
+  field(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
+  const starts = `创建后 ${activeAgent.name} 立即开始`;
+  expect(within(dialog).getByText(starts)).toBeTruthy();
+  fill(t("issueDependencyCreate"), "ACM-8, ACM-9");
+  expect(within(dialog).queryByText(starts)).toBeNull();
+  expect(await within(dialog).findByText(`前置任务完成后，${activeAgent.name} 才能开始。`)).toBeTruthy();
+  fill(t("issueDependencyCreate"), "ACM-9");
+  expect(await within(dialog).findByText(starts)).toBeTruthy();
 });

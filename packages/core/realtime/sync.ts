@@ -130,6 +130,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           const { id, identifier } = parsed.data;
           const alias = identifier ?? cachedIssue(client, wsId, id)?.identifier;
           includeIssueDetail(id, alias);
+          include(workPrefixes.commentRoutingPreviews(wsId, id), false);
           if (type === "issue:deleted") {
             const detail = issueDetailFilter(client, wsId, id, alias);
             deletedFilters.push(detail);
@@ -163,9 +164,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           : CommentSchema.safeParse(payload).data?.issueId;
         if (issueId !== undefined) {
           include(workKeys.comments(wsId, issueId));
+          include(workPrefixes.commentRoutingPreviews(wsId, issueId), false);
           include(workKeys.issueAttachments(wsId, issueId));
         } else {
           include(workPrefixes.comments(wsId), false);
+          include(workPrefixes.commentRoutingPreviews(wsId), false);
           include(workPrefixes.issueAttachments(wsId), false);
         }
         break;
@@ -290,6 +293,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workKeys.runtimes(wsId));
         break;
       case "agent:changed": {
+        include(workPrefixes.commentRoutingPreviews(wsId), false);
         include(workKeys.agentWorkload(wsId));
         waitReasonsChanged = true;
         include(workPrefixes.agents(wsId), false);
@@ -299,6 +303,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       }
       case "squad:changed": {
+        include(workPrefixes.commentRoutingPreviews(wsId), false);
         include(workPrefixes.squads(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
         if (parsed.success) {
@@ -409,6 +414,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         include(workPrefixes.squadActiveGraph(wsId), false);
         if (change.issue_id) {
           include(workKeys.issueRuns(wsId, change.issue_id));
+          include(workPrefixes.commentRoutingPreviews(wsId, change.issue_id), false);
           include(workKeys.issueUsage(wsId, change.issue_id));
           const identifier = cachedIssue(client, wsId, change.issue_id)?.identifier;
           if (identifier) include(workKeys.issueUsage(wsId, identifier));

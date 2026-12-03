@@ -315,6 +315,57 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 	return items, nil
 }
 
+const listAgentsByIDs = `-- name: ListAgentsByIDs :many
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListAgentsByIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) ListAgentsByIDs(ctx context.Context, arg ListAgentsByIDsParams) ([]Agent, error) {
+	rows, err := q.db.Query(ctx, listAgentsByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RuntimeID,
+			&i.Name,
+			&i.Description,
+			&i.Instructions,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.EnvVars,
+			&i.CustomArgs,
+			&i.MaxConcurrency,
+			&i.ArchivedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.MaxRunTokens,
+			&i.MaxRunCostUsd,
+			&i.DoomLoopProtection,
+			&i.IsChiefOfStaff,
+			&i.Avatar,
+			&i.FallbackRoutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveAgentsForUse = `-- name: LockActiveAgentsForUse :many
 SELECT id FROM agents
 WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL

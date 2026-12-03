@@ -121,9 +121,20 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	creating := before == nil
 	movedProject := !creating && before.ProjectID != row.ProjectID
 	entered := creating || before.StatusKey != row.StatusKey
-	closed := !creating && entered && step.Category == "closed"
-	mayTrigger := !closed && !movedProject && row.StatusKey != "backlog" &&
-		(creating || before.StatusKey != "backlog" || (step.Category != "done" && step.Category != "closed"))
+	changedAssignee := explicit && row.AssigneeID.Valid &&
+		(creating || row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID)
+	category := step.Category
+	if category == "" && changedAssignee && row.StatusKey != "backlog" &&
+		(row.AssigneeType.String == ActorAgent || row.AssigneeType.String == ActorSquad) {
+		var err error
+		category, err = q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: ws, Key: row.StatusKey})
+		if err != nil {
+			return out, fmt.Errorf("read status for issue assignment: %w", err)
+		}
+	}
+	closed := !creating && entered && category == "closed"
+	mayTrigger := !closed && !(explicit && category == "closed") && !movedProject && row.StatusKey != "backlog" &&
+		(creating || before.StatusKey != "backlog" || (category != "done" && category != "closed"))
 	var candidate *Actor
 	fromStep, fromType := false, false
 	var hasScopedWorkflow bool
@@ -146,7 +157,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			candidate = &Actor{Type: typ.DefaultAssigneeType.String, ID: typ.DefaultAssigneeID.Bytes}
 			fromType = true
 		}
-	} else if explicit && row.AssigneeID.Valid && (creating || row.AssigneeType != before.AssigneeType || row.AssigneeID != before.AssigneeID) {
+	} else if changedAssignee {
 		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	} else if mayTrigger && entered && !creating && before.StatusKey == "backlog" && row.AssigneeID.Valid {
 		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}

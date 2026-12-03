@@ -314,10 +314,13 @@ test("workspace setup guide walks through runtime, agent creation, starter task 
   expect((within(sampleDialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe("agent:agent-new");
   fireEvent.click(within(sampleDialog).getByRole("button", { name: t("cancel") }));
 
-  // 1-click starter issue assignment dispatches ACM-3 to Code Pilot and reaches 3/3!
+  // Confirm the first assignment before dispatching ACM-3 to Code Pilot.
   fireEvent.click(within(guide).getByRole("button", {
     name: t("guideAssignStarter", { identifier: "ACM-3", agent: "Code Pilot" }),
   }));
+  const assignment = await screen.findByRole("dialog", { name: t("issueAssignStarts", { name: "Code Pilot" }) });
+  expect(writes.some(write => write.path === "/api/issues/id-3" && write.method === "PATCH")).toBe(false);
+  fireEvent.click(within(assignment).getByRole("button", { name: t("issueAssignAndStart") }));
   await waitFor(() => expect(writes.some(write =>
     write.path === "/api/issues/id-3" && write.method === "PATCH")).toBe(true));
   await waitFor(() => expect(within(guide).getByText(t("guideProgress", { done: 3, total: 3 }))).toBeTruthy());

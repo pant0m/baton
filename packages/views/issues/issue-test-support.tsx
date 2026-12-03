@@ -114,6 +114,7 @@ export function mountIssues(children: ReactNode, options: {
   respond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined;
 } = {}) {
   const rows = options.issues ?? [];
+  const backlog = rows.some(row => row.status_key === "backlog") ? ["backlog"] : [];
   const writes: { path: string; method: string; body: unknown }[] = [];
   const reads: URL[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -126,10 +127,13 @@ export function mountIssues(children: ReactNode, options: {
     const override = options.respond?.(url, method, body);
     if (override) return override;
     if (method !== "GET") return failure("unexpected", 500);
-    if (path === "/api/statuses") return Response.json({ statuses });
+    if (path === "/api/statuses") return Response.json({ statuses: [
+      ...backlog.map(key => ({ ...statuses[0], key, name: "Backlog" })),
+      ...statuses,
+    ] });
     if (path === "/api/workflows") return Response.json({
-      workflows: [workflow("default", options.defaultKeys ?? ["todo", "review", "done", "cancelled"]),
-        workflow("custom", ["todo", "done", "cancelled"], options.handoff)],
+      workflows: [workflow("default", options.defaultKeys ?? [...backlog, "todo", "review", "done", "cancelled"]),
+        workflow("custom", [...backlog, "todo", "done", "cancelled"], options.handoff)],
     });
     if (path === "/api/runtimes") return Response.json({ runtimes: [] });
     if (path === "/api/agents") return Response.json({ agents: [] });

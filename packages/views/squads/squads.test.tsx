@@ -339,7 +339,12 @@ test("IssueSidebar assigns active squads, displays squad badge, and shows archiv
   })).toBeTruthy();
 
   fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ assignee: { type: "squad", id: activeSquad.id } }));
+  const dialog = await screen.findByRole("dialog", {
+    name: t("issueAssignStarts", { name: t("squadOptionLabel", { name: activeSquad.name }) }),
+  });
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: t("issueAssignWithoutStart") }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ assignee: { type: "squad", id: activeSquad.id }, statusKey: "backlog" }));
 });
 
 test("IssueFilters supports squad:<id> filtering, activity text handles squad_archived, and HandoffConfirm renders squad copy", () => {

@@ -424,6 +424,14 @@ test("supports J/K focus across board/swimlane/list, Enter/Esc/C, and S/A/P/L qu
   const assigneeSelect = within(assigneeDialog).getByLabelText(t("issueAssignee"));
   await within(assigneeSelect).findByRole("option", { name: activeAgent.name });
   fireEvent.change(assigneeSelect, { target: { value: `agent:${activeAgent.id}` } });
+  const assignment = await screen.findByRole("dialog", { name: t("issueAssignStarts", { name: activeAgent.name }) });
+  expect(writes.at(-1)?.body).toEqual({ priority: "high" });
+  fireEvent.click(within(assignment).getByRole("button", { name: t("cancel") }));
+  expect(screen.queryByRole("dialog", { name: t("issueAssignStarts", { name: activeAgent.name }) })).toBeNull();
+  expect(assigneeSelect).toHaveProperty("value", "");
+  fireEvent.change(assigneeSelect, { target: { value: `agent:${activeAgent.id}` } });
+  const confirmedAssignment = await screen.findByRole("dialog", { name: t("issueAssignStarts", { name: activeAgent.name }) });
+  fireEvent.click(within(confirmedAssignment).getByRole("button", { name: t("issueAssignAndStart") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes.at(-1)).toEqual({
     path: "/api/issues/id-1",

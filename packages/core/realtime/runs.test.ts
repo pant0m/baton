@@ -14,6 +14,7 @@ const created = {
 };
 const detail = workKeys.run(ws, id);
 const issueRuns = workKeys.issueRuns(ws, issue);
+const commentPreview = workKeys.commentRoutingPreview(ws, issue, "Please continue");
 const activities = workKeys.activities(ws, issue);
 const events = workKeys.runEvents(ws, id);
 const usage = workKeys.runUsage(ws, id);
@@ -21,9 +22,10 @@ const alias = workKeys.issueRuns(ws, "APP-1");
 const filtered = workKeys.runs(ws, { agentId: "agent" });
 const general = workKeys.runs(ws);
 const keys = [
-  detail, usage, events, issueRuns, alias, activities, general, filtered,
+  detail, usage, events, issueRuns, alias, activities, general, filtered, commentPreview,
   workKeys.run(ws, "other"), workKeys.runUsage(ws, "other"), workKeys.runEvents(ws, "other"),
   workKeys.activities(ws, "other"), workKeys.run("other", id), workKeys.issueRuns("other", issue),
+  workKeys.commentRoutingPreview("other", issue, "Please continue"), workKeys.commentRoutingPreview(ws, "other", "Please continue"),
 ];
 
 let client: QueryClient;
@@ -33,7 +35,7 @@ beforeEach(() => {
 afterEach(() => client.clear());
 
 test.each<[typeof changed | typeof created, QueryKey[]]>([
-  [changed, [detail, usage, issueRuns, alias, activities, general, filtered]],
+  [changed, [detail, usage, issueRuns, alias, activities, general, filtered, commentPreview]],
   [created, [usage, events]],
 ])("$type invalidates the relevant run and issue caches in the matching workspace", (event, expected) => {
   for (const key of keys) client.setQueryData(key, "initial");
