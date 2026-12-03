@@ -267,7 +267,7 @@ export function ViewsDirectoryPage() {
                           className="text-danger-ink! hover:bg-danger-surface!"
                           onClick={() => setDeleting(view)}
                         >
-                          {t("delete")}
+                          {t("viewDeleteTitle")}
                         </Button>
                       )}
                     </div>

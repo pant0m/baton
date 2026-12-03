@@ -83,6 +83,7 @@ export function issue(number: number, status_key = "todo", fields: Partial<{
   start_date: string | null; due_date: string | null;
   duplicate_of_id: string | null; duplicate_of_identifier: string | null;
   unread: boolean; subscribed: boolean; subscriber_ids: string[];
+  description: string; active_run_status: string; active_agent_name: string; pr_count: number; pr_state: string;
 }> = {}) {
   return {
     id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",

@@ -5,11 +5,11 @@ import {
   useCreateProjectMutation, workflowsQueryOptions, type Member, type Project,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, DataTable, EmptyState, Icon, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
+  Avatar, Badge, Button, Callout, DataTable, EmptyState, Icon, Input, Menu, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
   TableRow,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -28,12 +28,14 @@ export function ProjectsPage() {
   const workspace = useWorkspace();
   const api = useApi();
   const queryClient = useQueryClient();
-  const { push } = useNavigation();
+  const { push, replace, pathname, search } = useNavigation();
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const workflowsQuery = useQuery(workflowsQueryOptions(api, workspace.id));
   const create = useCreateProjectMutation(api, workspace.id);
   const [creating, setCreating] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [linkingResource, setLinkingResource] = useState(false);
   const [resourceLinkError, setResourceLinkError] = useState<{
     projectId: string;
@@ -43,6 +45,24 @@ export function ProjectsPage() {
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
   const workflows = workflowsQuery.data?.workflows;
+
+  useEffect(() => {
+    if (!members || !workflows?.length) return;
+    const params = new URLSearchParams(search);
+    if (params.get("new") === "1") {
+      setCreating(true);
+      params.delete("new");
+      const next = params.toString();
+      replace(next ? `${pathname}?${next}` : pathname);
+    }
+  }, [members, pathname, replace, search, workflows]);
+
+  const filteredProjects = projects?.filter(project => {
+    if (statusFilter && project.status !== statusFilter) return false;
+    const needle = searchQuery.trim().toLowerCase();
+    if (needle && !project.name.toLowerCase().includes(needle)) return false;
+    return true;
+  });
   const createButton = <Button disabled={!members || !workflows?.length} onClick={() => {
     setResourceLinkError(undefined);
     setCreating(true);
@@ -85,6 +105,41 @@ export function ProjectsPage() {
         />
       )}
       {!!projects?.length && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-48 flex-1 sm:max-w-72">
+            <Input
+              type="search"
+              className="h-8!"
+              aria-label={t("projectSearchPlaceholder")}
+              placeholder={t("projectSearchPlaceholder")}
+              value={searchQuery}
+              onChange={event => setSearchQuery(event.currentTarget.value)}
+            />
+          </div>
+          <Menu
+            label={statusFilter ? `${t("projectStatus")}: ${projectStatusLabel(statusFilter as Project["status"])}` : t("projectFilterAllStatuses")}
+            triggerClassName="min-h-8! border border-divider bg-surface! px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!"
+            panelClassName="end-0 w-40"
+            items={[
+              { id: "all", label: t("projectFilterAllStatuses"), selected: statusFilter === "", onSelect: () => setStatusFilter("") },
+              ...(["planned", "in_progress", "paused", "completed", "cancelled"] as const).map(st => ({
+                id: st,
+                label: projectStatusLabel(st),
+                selected: statusFilter === st,
+                onSelect: () => setStatusFilter(st),
+              })),
+            ]}
+          />
+        </div>
+      )}
+      {!!projects?.length && filteredProjects?.length === 0 && (
+        <EmptyState
+          icon={<ProjectBoardIcon />}
+          title={t("projectFilterEmptyTitle")}
+          description={t("projectFilterEmptyDesc")}
+        />
+      )}
+      {!!filteredProjects?.length && (
         <DataTable>
           <TableHead>
             {(["projectName", "projectStatus", "projectLead", "projectProgress", "projectTargetDate"] as const).map(key => (
@@ -92,7 +147,7 @@ export function ProjectsPage() {
             ))}
           </TableHead>
           <TableBody>
-            {projects.map(project => (
+            {filteredProjects.map(project => (
               <TableRow key={project.id}>
                 <TableHeaderCell scope="row" className="wrap-anywhere">
                   <div className="flex flex-wrap items-center gap-2">

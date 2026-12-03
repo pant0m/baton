@@ -137,6 +137,22 @@ export const projectMessages = {
   projectVerificationMaxRepair: "最大自动修复次数",
   projectVerificationBlockOnFailure: "验证失败时阻止标记完成",
   projectVerificationCheckIncomplete: "请为每条验证检查填写名称和校验命令。",
+  projectSearchPlaceholder: "搜索项目名称…",
+  projectFilterAllStatuses: "全部状态",
+  projectFilterEmptyTitle: "没有匹配的项目",
+  projectFilterEmptyDesc: "尝试清空搜索词或切换项目状态筛选。",
+  projectTabTasks: "任务",
+  projectTabOverview: "概览",
+  projectTabDocs: "文档",
+  projectTabActivity: "动态",
+  projectDocsEmpty: "此项目下还没有关联文档。",
+  projectDocsCreate: "新建项目文档",
+  projectDocsUntitled: "未命名文档",
+  projectActivityEmpty: "此项目下暂无任务动态记录。",
+  projectActivityTruncated: "仅显示最近一批动态记录。",
+  projectOverviewDescription: "项目说明",
+  projectOverviewNoDescription: "暂未填写项目说明。",
+  projectOverviewStats: "进度与指标",
 } as const;
 
 export const englishProjectMessages = {
