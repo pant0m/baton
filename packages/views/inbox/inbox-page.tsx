@@ -15,15 +15,18 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { NavigationLink } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { runFailureMessage } from "../shared/run-failure-message";
+import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
+
+const InboxTriagePanel = lazy(() => import("./inbox-triage-panel"));
 
 const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc: MessageKey }> = {
   inbox: {
@@ -47,6 +50,7 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   doc_mentioned: { label: "docInboxMention", tone: "info" },
   doc_comment: { label: "docTabComments", tone: "neutral" },
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
+  issue_created_on_behalf: { label: "inboxKindIssueCreatedOnBehalf", tone: "info" },
   comment_mention: { label: "inboxKindCommentMention", tone: "accent" },
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },
   issue_blocked: { label: "inboxKindIssueBlocked", tone: "warning" },
@@ -75,10 +79,26 @@ function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): stri
   return nextWeek.toISOString();
 }
 
+function inboxItemTarget(slug: string, item: InboxItem) {
+  const doc = item.details?.doc_id;
+  if (doc) {
+    const path = paths.doc(slug, doc);
+    return item.details?.root_id ? path + "?thread=" + encodeURIComponent(item.details.root_id) : path;
+  }
+  const issue = item.issueIdentifier || item.issueId;
+  if (issue) return paths.issue(slug, issue);
+  if (item.details?.run_id) return paths.run(slug, item.details.run_id);
+}
+
 export function InboxPage() {
   const api = useApi();
   const workspace = useWorkspace();
+  const { push } = useNavigation();
   const [tab, setTab] = useState<InboxTab>("inbox");
+  const [selection, setSelection] = useState<{ id: string; index: number }>();
+  const [snoozeRequest, setSnoozeRequest] = useState(0);
+  const root = useRef<HTMLElement>(null);
+  const selectionButtons = useRef(new Map<string, HTMLButtonElement>());
 
   const query = useQuery(inboxQueryOptions(api, workspace.id, tab));
   const markRead = useMarkInboxReadMutation(api, workspace.id);
@@ -90,6 +110,9 @@ export function InboxPage() {
   const unsnooze = useUnsnoozeInboxItemMutation(api, workspace.id);
 
   const items = query.data?.items;
+  const selectedIndex = selection && items ? items.findIndex(item => item.id === selection.id) : -1;
+  const index = selectedIndex < 0 && selection && items ? Math.min(selection.index, items.length - 1) : selectedIndex;
+  const selected = items?.[index];
   const unreadCount = query.data?.unreadCount ?? 0;
   const copy = tabMeta[tab];
   const actionError =
@@ -111,8 +134,97 @@ export function InboxPage() {
     unsnooze.reset();
   }
 
+  function openItem(item: InboxItem) {
+    if (item.readAt || markRead.isPending) return;
+    resetErrors();
+    markRead.mutate(item.id);
+  }
+
+  function actions(item: InboxItem): InboxActionsProps {
+    return {
+      tab,
+      unread: !item.readAt,
+      busy: (markRead.isPending && markRead.variables === item.id) ||
+        (markUnread.isPending && markUnread.variables === item.id) ||
+        (archive.isPending && archive.variables === item.id) ||
+        (unarchive.isPending && unarchive.variables === item.id) ||
+        (snooze.isPending && snooze.variables?.id === item.id) ||
+        (unsnooze.isPending && unsnooze.variables === item.id),
+      onToggleRead: () => {
+        resetErrors();
+        (item.readAt ? markUnread : markRead).mutate(item.id);
+      },
+      onArchive: () => {
+        resetErrors();
+        (tab === "archived" ? unarchive : archive).mutate(item.id);
+      },
+      onSnooze: snoozedUntil => {
+        setSnoozeRequest(0);
+        resetErrors();
+        snooze.mutate({ id: item.id, snoozedUntil });
+      },
+      onUnsnooze: () => {
+        resetErrors();
+        unsnooze.mutate(item.id);
+      },
+    };
+  }
+
+  function select(item: InboxItem, nextIndex: number) {
+    setSnoozeRequest(0);
+    setSelection({ id: item.id, index: nextIndex });
+  }
+
+  function closePreview() {
+    if (selected) selectionButtons.current.get(selected.id)?.focus();
+    setSnoozeRequest(0);
+    setSelection(undefined);
+  }
+
+  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (shouldIgnorePageShortcut(event) || isGlobalChordPending() || !items?.length) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== document.body && !root.current?.contains(target)) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup") {
+      event.preventDefault();
+      const forward = key === "j" || key === "arrowdown";
+      const nextIndex = forward ? Math.min(index + 1, items.length - 1) : index < 0 ? items.length - 1 : Math.max(0, index - 1);
+      const item = items[nextIndex];
+      if (!item) return;
+      select(item, nextIndex);
+      selectionButtons.current.get(item.id)?.focus();
+      return;
+    }
+    if (!selected) return;
+    const controls = actions(selected);
+    if (controls.busy) return;
+    if (key === "enter") {
+      const control = target instanceof Element ? target.closest("a, button, summary") : null;
+      if (control && control !== selectionButtons.current.get(selected.id)) return;
+      const path = inboxItemTarget(workspace.slug, selected);
+      if (!path) return;
+      event.preventDefault();
+      openItem(selected);
+      push(path);
+    } else if (key === "e" || key === "u" || (key === "h" && tab === "inbox")) {
+      event.preventDefault();
+      if (key === "e") controls.onArchive();
+      if (key === "u") controls.onToggleRead();
+      if (key === "h") setSnoozeRequest(request => request + 1);
+    }
+  });
+
+  useEffect(() => {
+    function handle(event: KeyboardEvent) {
+      onShortcut(event);
+    }
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, []);
+
   return (
-    <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
+    <section ref={root} className={`mx-auto grid w-full min-w-0 gap-5 ${selected ? "max-w-6xl" : "max-w-5xl"}`}>
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid min-w-0 gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -141,7 +253,11 @@ export function InboxPage() {
       <SegmentedControl
         label={t("inboxTabsLabel")}
         value={tab}
-        onChange={setTab}
+        onChange={value => {
+          setTab(value);
+          setSelection(undefined);
+          setSnoozeRequest(0);
+        }}
         className="justify-self-start"
         options={(["inbox", "snoozed", "archived"] as const).map((key) => ({
           value: key,
@@ -167,91 +283,71 @@ export function InboxPage() {
       )}
 
       {items && items.length > 0 && (
-        <ul
-          aria-label={t(copy.label)}
-          className="divide-y divide-divider/80 overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)"
-        >
-          {items.map((item) => (
+        <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
+          {selected && <div className="min-w-0 lg:order-last lg:sticky lg:top-4">
+            <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
+              <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} onClose={closePreview}
+                onOpen={() => openItem(selected)}>
+                <InboxActions key={selected.id} {...actions(selected)} inPreview snoozeRequest={snoozeRequest} />
+              </InboxTriagePanel>
+            </Suspense>
+          </div>}
+          <ul aria-label={t(copy.label)}
+            className="divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
+          {items.map((item, itemIndex) => (
             <InboxRow
               key={item.id}
               item={item}
-              tab={tab}
-              slug={workspace.slug}
-              busy={
-                (markRead.isPending && markRead.variables === item.id) ||
-                (markUnread.isPending && markUnread.variables === item.id) ||
-                (archive.isPending && archive.variables === item.id) ||
-                (unarchive.isPending && unarchive.variables === item.id) ||
-                (snooze.isPending && snooze.variables?.id === item.id) ||
-                (unsnooze.isPending && unsnooze.variables === item.id)
-              }
-              onMarkRead={() => {
-                resetErrors();
-                markRead.mutate(item.id);
-              }}
-              onMarkUnread={() => {
-                resetErrors();
-                markUnread.mutate(item.id);
-              }}
-              onArchive={() => {
-                resetErrors();
-                archive.mutate(item.id);
-              }}
-              onUnarchive={() => {
-                resetErrors();
-                unarchive.mutate(item.id);
-              }}
-              onSnooze={(snoozedUntil) => {
-                resetErrors();
-                snooze.mutate({ id: item.id, snoozedUntil });
-              }}
-              onUnsnooze={() => {
-                resetErrors();
-                unsnooze.mutate(item.id);
+              actions={actions(item)}
+              target={inboxItemTarget(workspace.slug, item)}
+              split={Boolean(selected)}
+              selected={selected?.id === item.id}
+              onSelect={() => selected?.id === item.id ? closePreview() : select(item, itemIndex)}
+              onOpen={() => openItem(item)}
+              register={element => {
+                if (element) selectionButtons.current.set(item.id, element);
+                else selectionButtons.current.delete(item.id);
               }}
             />
           ))}
-        </ul>
+          </ul>
+        </div>
       )}
+      <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
     </section>
   );
 }
 
 function InboxRow({
   item,
-  tab,
-  slug,
-  busy,
-  onMarkRead,
-  onMarkUnread,
-  onArchive,
-  onUnarchive,
-  onSnooze,
-  onUnsnooze,
+  actions,
+  target,
+  split,
+  selected,
+  onSelect,
+  onOpen,
+  register,
 }: {
   item: InboxItem;
-  tab: InboxTab;
-  slug: string;
-  busy: boolean;
-  onMarkRead: () => void;
-  onMarkUnread: () => void;
-  onArchive: () => void;
-  onUnarchive: () => void;
-  onSnooze: (snoozedUntil: string) => void;
-  onUnsnooze: () => void;
+  actions: InboxActionsProps;
+  target?: string;
+  split: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  register: (element: HTMLButtonElement | null) => void;
 }) {
   const unread = !item.readAt;
   const kind = kindMeta[item.kind] ?? { label: "inboxKindDefault" as const, tone: "neutral" as const };
-  const issueRef = item.issueIdentifier || item.issueId;
-  const target = item.details?.doc_id ? paths.doc(slug, item.details.doc_id) + "?thread=" + encodeURIComponent(item.details.root_id ?? "") : issueRef ? paths.issue(slug, issueRef) : undefined;
   const displayTitle = item.issueTitle || item.title || item.issueIdentifier || t(kind.label);
 
   return (
     <li
       data-inbox-item-id={item.id}
       data-unread={unread ? "true" : "false"}
-      className={`group flex min-w-0 flex-col gap-2 px-4 py-3 transition-colors hover:bg-surface-subtle/50 sm:flex-row sm:items-start sm:justify-between sm:gap-4 ${
-        unread ? "bg-info-surface/20" : ""
+      className={`group flex min-w-0 flex-col gap-2 px-4 py-3 transition-colors ${!split ? "sm:flex-row sm:items-start sm:justify-between sm:gap-4" : ""} ${
+        selected ? "bg-info-surface/60 ring-1 ring-inset ring-info-ink/30" :
+          unread ? "bg-info-surface/20 hover:bg-info-surface/35" : "hover:bg-surface-subtle/50"
       }`}
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -263,14 +359,13 @@ function InboxRow({
         <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Badge tone={kind.tone}>{t(kind.label)}</Badge>
-            {target ? (
-              <NavigationLink
-                variant="title"
-                href={target}
-                onClick={() => {
-                  if (unread) onMarkRead();
-                }}
-                className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[13.5px] leading-5"
+              <button
+                ref={register}
+                type="button"
+                data-inbox-select
+                aria-pressed={selected}
+                onClick={onSelect}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-control text-left text-control leading-5 hover:text-info-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
               >
                 {item.issueIdentifier && (
                   <span className="shrink-0 rounded-control bg-surface-subtle px-1.5 py-0.5 font-mono text-caption font-normal tabular-nums text-muted ring-1 ring-inset ring-divider">
@@ -280,12 +375,7 @@ function InboxRow({
                 <span className={`truncate ${unread ? "font-semibold text-ink" : "font-medium text-ink/90"}`}>
                   {displayTitle}
                 </span>
-              </NavigationLink>
-            ) : (
-              <span className={`truncate text-[13.5px] leading-5 ${unread ? "font-semibold text-ink" : "font-medium text-ink/90"}`}>
-                {displayTitle}
-              </span>
-            )}
+              </button>
           </div>
 
           {item.body && (
@@ -300,12 +390,21 @@ function InboxRow({
             </p>
           )}
 
+          {(item.onBehalfOfUserId || item.subscribedByAgent) &&
+            <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-caption text-muted">
+              {item.onBehalfOfUserId && <span>{t("issueCreatedOnBehalf", {
+                agent: item.creationAgentName ?? t("issueAgentUnavailable"),
+                user: item.creationRequesterName ?? t("issueMemberUnavailable"),
+              })}</span>}
+              {item.subscribedByAgent && <span>{t("issueSubscribedByAgent")}</span>}
+            </div>}
+
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted">
-            {item.actorName && <span className="font-medium text-ink/80">{item.actorName}</span>}
+            {item.actorName && item.kind !== "issue_created_on_behalf" && <span className="font-medium text-ink/80">{item.actorName}</span>}
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="tabular-nums">
               {formatRelativeTime(item.createdAt)}
             </time>
-            {tab === "snoozed" && item.snoozedUntil && (
+            {actions.tab === "snoozed" && item.snoozedUntil && (
               <Badge tone="neutral">
                 {t("inboxSnoozedUntil", { time: formatDateTimeShort(item.snoozedUntil) })}
               </Badge>
@@ -314,44 +413,55 @@ function InboxRow({
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1 self-end sm:self-center">
-        {tab === "inbox" && (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={unread ? onMarkRead : onMarkUnread}
-            >
-              {t(unread ? "inboxMarkRead" : "inboxMarkUnread")}
-            </Button>
-            <Menu
-              label={t("inboxSnooze")}
-              align="end"
-              triggerClassName="min-h-7 px-2 py-1 text-caption"
-              items={[
-                { id: "1h", label: t("inboxSnooze1h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("1h")) },
-                { id: "3h", label: t("inboxSnooze3h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("3h")) },
-                { id: "tomorrow", label: t("inboxSnoozeTomorrow"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("tomorrow")) },
-                { id: "nextWeek", label: t("inboxSnoozeNextWeek"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("nextWeek")) },
-              ]}
-            />
-            <Button variant="ghost" size="sm" disabled={busy} onClick={onArchive}>
-              {t("inboxArchive")}
-            </Button>
-          </>
-        )}
-        {tab === "snoozed" && (
-          <Button variant="secondary" size="sm" disabled={busy} onClick={onUnsnooze}>
-            {t("inboxUnsnooze")}
-          </Button>
-        )}
-        {tab === "archived" && (
-          <Button variant="secondary" size="sm" disabled={busy} onClick={onUnarchive}>
-            {t("inboxUnarchive")}
-          </Button>
-        )}
-      </div>
+      {!selected && <div className={`flex min-w-0 flex-wrap items-center gap-1 self-end ${!split ? "sm:self-center" : ""}`}>
+        <InboxActions {...actions} />
+        {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
+          {t("inboxOpenItem")}
+        </NavigationLink>}
+      </div>}
     </li>
   );
+}
+
+type InboxActionsProps = {
+  tab: InboxTab;
+  unread: boolean;
+  busy: boolean;
+  onToggleRead: () => void;
+  onSnooze: (until: string) => void;
+  onArchive: () => void;
+  onUnsnooze: () => void;
+};
+
+function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, onUnsnooze, inPreview, snoozeRequest }: InboxActionsProps & {
+  inPreview?: boolean;
+  snoozeRequest?: number;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const trigger = menu.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (snoozeRequest && trigger?.getAttribute("aria-expanded") === "false") trigger.click();
+  }, [snoozeRequest]);
+
+  return <div className="flex flex-wrap items-center gap-1">
+    {(inPreview || tab === "inbox") && <Button variant="ghost" size="sm" disabled={busy} onClick={onToggleRead}>
+      {t(unread ? "inboxMarkRead" : "inboxMarkUnread")}
+    </Button>}
+    {tab === "inbox" && <div ref={menu}>
+      <Menu label={t("inboxSnooze")} align="end" triggerClassName="min-h-7 px-2 py-1 text-caption"
+        items={[
+          { id: "1h", label: t("inboxSnooze1h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("1h")) },
+          { id: "3h", label: t("inboxSnooze3h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("3h")) },
+          { id: "tomorrow", label: t("inboxSnoozeTomorrow"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("tomorrow")) },
+          { id: "nextWeek", label: t("inboxSnoozeNextWeek"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("nextWeek")) },
+        ]} />
+    </div>}
+    {(inPreview || tab !== "snoozed") && <Button variant={tab === "archived" ? "secondary" : "ghost"} size="sm"
+      disabled={busy} onClick={onArchive}>
+      {t(tab === "archived" ? "inboxUnarchive" : "inboxArchive")}
+    </Button>}
+    {tab === "snoozed" && <Button variant="secondary" size="sm" disabled={busy} onClick={onUnsnooze}>
+      {t("inboxUnsnooze")}
+    </Button>}
+  </div>;
 }

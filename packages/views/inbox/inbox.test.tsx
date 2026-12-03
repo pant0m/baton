@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
 import { me, setup, workspace } from "../test-support";
+import { issue } from "../issues/issue-test-support";
 import { InboxPage } from "./inbox-page";
 
 const now = new Date().toISOString();
@@ -22,6 +23,10 @@ function wireItem(overrides: Partial<{
   archived_at: string | null;
   snoozed_until: string | null;
   created_at: string;
+  on_behalf_of_user_id: string;
+  creation_agent_name: string;
+  creation_requester_name: string;
+  subscribed_by_agent: boolean;
 }> = {}) {
   return {
     id: "inb-1",
@@ -50,6 +55,7 @@ function mountInbox(tabs: {
   snoozed?: ReturnType<typeof wireItem>[];
   archived?: ReturnType<typeof wireItem>[];
   unreadCount?: number;
+  respond?: (path: string, method: string, body: unknown) => Response | undefined;
 } = {}) {
   const requests: { path: string; method: string; body: unknown }[] = [];
   const state = {
@@ -63,6 +69,8 @@ function mountInbox(tabs: {
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     requests.push({ path: url.pathname + url.search, method, body });
+    const custom = tabs.respond?.(url.pathname, method, body);
+    if (custom) return custom;
     if (url.pathname === "/api/inbox" && method === "GET") {
       const tab = (url.searchParams.get("tab") ?? "inbox") as "inbox" | "snoozed" | "archived";
       return Response.json({ items: state[tab], unread_count: state.unreadCount });
@@ -81,6 +89,44 @@ function mountInbox(tabs: {
     ),
   };
 }
+
+test("Inbox shortcuts operate on the selected preview and leave focused editors alone", async () => {
+  const { requests, navigation } = mountInbox({ inbox: [
+    wireItem({ id: "first" }),
+    wireItem({
+      id: "next", issue_id: "id-43", issue_identifier: "ACM-43", read_at: now,
+      on_behalf_of_user_id: "alice", creation_requester_name: "Alice",
+      creation_agent_name: "Planner", subscribed_by_agent: true,
+    }),
+  ], respond: (path) => path === "/api/issues/id-43"
+    ? Response.json({ ...issue(43, "todo", { title: "Next task" }), description: "Current issue context" }) : undefined });
+
+  await screen.findByText("由 Planner 代表 Alice 创建");
+  expect(screen.getByText("由智能体代你关注")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: "ArrowDown" });
+  const preview = within(await screen.findByRole("region", { name: "通知预览" }));
+  await preview.findByText("Current issue context");
+  fireEvent.keyDown(window, { key: "h" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("inboxSnooze3h") }));
+  await waitFor(() => expect(requests.some(request => request.path === "/api/inbox/next/snooze")).toBe(true));
+
+  const editor = document.createElement("textarea");
+  document.body.append(editor);
+  try {
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "u" });
+    expect(requests.some(request => request.path === "/api/inbox/next/unread")).toBe(false);
+  } finally {
+    editor.remove();
+  }
+  fireEvent.keyDown(window, { key: "u" });
+  await waitFor(() => expect(requests.some(request => request.path === "/api/inbox/next/unread")).toBe(true));
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(navigation.push).toHaveBeenCalledWith(paths.issue(workspace.slug, "ACM-43"));
+  fireEvent.keyDown(window, { key: "e" });
+  await waitFor(() => expect(requests.some(request => request.path === "/api/inbox/next/archive")).toBe(true));
+});
 
 test("renders inbox event kinds, unread pill, mark read/unread, mark all read, snooze, archive, and click-to-navigate", async () => {
   const items = [
