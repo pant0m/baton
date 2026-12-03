@@ -759,6 +759,111 @@ func TestPeriodicSynthesisSweepAndMissingDirectCalls(t *testing.T) {
 	})
 }
 
+// A synthesis that failed stays failed until something new arrives. The
+// periodic sweep recovers a synthesis nobody queued; it does not repeat one
+// the responsible agent already tried.
+func TestFailedSynthesisIsNotRepeatedBySweep(t *testing.T) {
+	setup := func(t *testing.T) (multiAgentSquadFixture, context.Context, service.Issue, func() int) {
+		f := newMultiAgentSquadFixture(t)
+		ctx, cancel := context.WithCancel(service.WithMemberActor(t.Context(), f.owner))
+		leader := f.createBoundAgent(t, "leader")
+		parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Parent"), StatusKey: new("backlog"), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: leader.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child 1"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")}); err != nil {
+			t.Fatal(err)
+		}
+		var tick atomic.Int64
+		clock := func() time.Time { return statusClock().Add(time.Duration(tick.Add(1)) * time.Second) }
+		sweeper := service.NewRunSweeper(service.NewRunService(f.pool, f.q, clock), service.NewRuntimeService(f.pool, f.q, clock), nil, 15*time.Millisecond, 3*time.Minute)
+		start := func() {
+			done := sweeper.Start(ctx)
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+		}
+		// attempts lets several sweeps pass, then counts the synthesis runs of the parent.
+		started := false
+		attempts := func() int {
+			if !started {
+				started = true
+				start()
+			}
+			time.Sleep(150 * time.Millisecond)
+			var n int
+			if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM runs WHERE workspace_id=$1 AND issue_id=$2 AND (trigger_kind='children_completed' OR trigger_context ? 'joined_children')", f.ws, parent.ID).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		return f, ctx, parent, attempts
+	}
+
+	t.Run("failed after it was claimed", func(t *testing.T) {
+		f, ctx, parent, attempts := setup(t)
+		b := f.claimByRunID(t, uuid.Nil)
+		if b.Run.IssueID != parent.ID || len(b.JoinedChildren) != 1 {
+			t.Fatalf("unexpected first run: %+v", b.Run)
+		}
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "failed", FailureKind: "permanent", FailureMessage: "boom"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts(); got != 1 {
+			t.Fatalf("sweep repeated a failed synthesis: %d runs", got)
+		}
+		if _, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child 2"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")}); err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts(); got != 2 {
+			t.Fatalf("a new finished child should start one new synthesis, got %d runs", got)
+		}
+	})
+
+	t.Run("failed before it was claimed", func(t *testing.T) {
+		f, ctx, parent, attempts := setup(t)
+		if tag, err := f.pool.Exec(ctx, "UPDATE runs SET status='failed', failure_kind='permanent', failure_message='runtime offline', finished_at=created_at WHERE workspace_id=$1 AND issue_id=$2 AND status='queued'", f.ws, parent.ID); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal(tag, err)
+		}
+		if got := attempts(); got != 1 {
+			t.Fatalf("sweep repeated a synthesis that failed unclaimed: %d runs", got)
+		}
+		child, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Child 2"), ParentID: new(pgconv.UUID(parent.ID)), StatusKey: new("done")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The fixture clock stands still; place the new child after the failed attempt.
+		if _, err := f.pool.Exec(ctx, "UPDATE issues SET created_at=created_at + interval '1 hour' WHERE workspace_id=$1 AND id=$2", f.ws, child.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(ctx, "UPDATE issue_activities SET created_at=created_at + interval '1 hour' WHERE workspace_id=$1 AND issue_id=$2", f.ws, child.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts(); got != 2 {
+			t.Fatalf("a new finished child should start one new synthesis, got %d runs", got)
+		}
+	})
+
+	t.Run("another agent takes the parent", func(t *testing.T) {
+		f, ctx, parent, attempts := setup(t)
+		b := f.claimByRunID(t, uuid.Nil)
+		if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, protocol.FinishRunRequest{RuntimeID: f.runtime.ID, Generation: f.runtime.Generation, Outcome: "failed", FailureKind: "permanent", FailureMessage: "boom"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts(); got != 1 {
+			t.Fatalf("sweep repeated a failed synthesis: %d runs", got)
+		}
+		other := f.createBoundAgent(t, "other")
+		if _, err := f.issues.Update(ctx, f.ws, parent.Identifier, service.IssueInput{SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: other.ID}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := attempts(); got != 2 {
+			t.Fatalf("the new assignee should get one synthesis, got %d runs", got)
+		}
+	})
+}
+
 func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)

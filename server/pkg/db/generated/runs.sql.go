@@ -1928,6 +1928,7 @@ const listSynthesisChildren = `-- name: ListSynthesisChildren :many
 WITH parent AS (
     SELECT i.workspace_id, i.id, a.id AS agent_id, a.runtime_id, sq.id AS squad_id, w.issue_prefix,
         COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
+        last_failed.deliveries AS failed_deliveries, last_failed.created_at AS failed_at,
         COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
     FROM issues i JOIN workspaces w ON w.id=i.workspace_id
     JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
@@ -1939,11 +1940,21 @@ WITH parent AS (
             AND r.status='completed' AND r.context_receipt ? 'synthesis_sequence'
         ORDER BY (r.context_receipt->>'synthesis_sequence')::bigint DESC LIMIT 1
     ) last_synthesis ON true
+    LEFT JOIN LATERAL (
+        SELECT r.context_receipt->'child_deliveries' AS deliveries, r.created_at FROM runs r
+        WHERE r.workspace_id=i.workspace_id AND r.issue_id=i.id AND r.agent_id=a.id AND r.status='failed'
+            AND (r.trigger_kind='children_completed' OR r.trigger_context ? 'joined_children')
+            AND NOT EXISTS (SELECT 1 FROM runs next WHERE next.workspace_id=r.workspace_id AND next.issue_id=r.issue_id
+                AND next.status IN ('queued','claimed','running')
+                AND (next.trigger_kind='children_completed' OR next.trigger_context ? 'joined_children'))
+        ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+    ) last_failed ON true
     WHERE i.workspace_id = $2 AND i.id = $3 AND st.category NOT IN ('closed','done')
 )
 SELECT c.id,c.number,c.title,c.status_key,st.category,p.agent_id,p.runtime_id,p.squad_id,p.issue_prefix,p.sequence::bigint AS sequence,
     delivery.ids::text[] AS deliveries,
-    bool_or(NOT p.consumed @> to_jsonb(delivery.ids)) OVER ()::boolean AS owed,
+    bool_or(NOT (p.consumed || COALESCE(p.failed_deliveries,'[]'::jsonb)) @> to_jsonb(delivery.ids)
+        AND (p.failed_at IS NULL OR p.failed_deliveries IS NOT NULL OR delivery.at > p.failed_at)) OVER ()::boolean AS owed,
     bool_and(st.category IN ('closed','done')) OVER ()::boolean AS finished,
     COALESCE(pending.grace_hold,false)::boolean AS grace_hold,
     COALESCE(pending.can_start,false)::boolean AS hold
@@ -1952,7 +1963,11 @@ JOIN issue_statuses st ON st.workspace_id=c.workspace_id AND st.key=c.status_key
 CROSS JOIN LATERAL (
     SELECT ARRAY(SELECT r.id::text FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'
         UNION ALL SELECT c.id::text || '/' || COALESCE((SELECT max(act.id) FROM issue_activities act
-            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category IN ('closed','done')) AS ids
+            WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed'),0)::text WHERE st.category IN ('closed','done')) AS ids,
+        GREATEST(c.created_at,
+            (SELECT max(r.finished_at) FROM runs r WHERE r.workspace_id=c.workspace_id AND r.issue_id=c.id AND r.status='completed'),
+            (SELECT max(act.created_at) FROM issue_activities act
+                WHERE act.workspace_id=c.workspace_id AND act.issue_id=c.id AND act.action='status_changed')) AS at
 ) delivery
 LEFT JOIN LATERAL (
     SELECT count(*) > 0 AS grace_hold,
@@ -2000,6 +2015,12 @@ type ListSynthesisChildrenRow struct {
 	Hold        bool        `json:"hold"`
 }
 
+// A synthesis is owed for child deliveries that no synthesis has consumed and
+// that the responsible agent has not already failed on. A failed attempt is
+// not repeated: it is tried again when a child delivers something new, when
+// the parent moves to another agent, or when a run is queued for it by hand.
+// An attempt that failed before it was claimed has no record of what it
+// covered, so it covers every delivery made up to its creation.
 func (q *Queries) ListSynthesisChildren(ctx context.Context, arg ListSynthesisChildrenParams) ([]ListSynthesisChildrenRow, error) {
 	rows, err := q.db.Query(ctx, listSynthesisChildren, arg.OnlineSince, arg.WorkspaceID, arg.ParentID)
 	if err != nil {
