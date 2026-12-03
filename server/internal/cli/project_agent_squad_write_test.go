@@ -172,7 +172,7 @@ func TestAgentGetCreateAndUpdateCLI(t *testing.T) {
 		expectedRequest{
 			method:   "POST",
 			path:     "/api/agents",
-			body:     `{"description":"Audits Go PRs","instructions":"Review Go diffs carefully.","max_concurrency":3,"model":"claude-sonnet-4-6","name":"Go Reviewer","runtime_id":"` + runtimeID + `","thinking_level":"high"}`,
+			body:     `{"description":"Audits Go PRs","instructions":"Review Go diffs carefully.","max_concurrency":3,"model":"claude-sonnet-4-6","name":"Go Reviewer","runtime_id":"` + runtimeID + `","thinking_level":"high","visibility":"private"}`,
 			status:   201,
 			response: createdJSON,
 		},
@@ -189,7 +189,7 @@ func TestAgentGetCreateAndUpdateCLI(t *testing.T) {
 		expectedRequest{
 			method:   "PATCH",
 			path:     "/api/agents/" + agentID,
-			body:     `{"instructions":"New prompt","model":"gpt-5","name":"Go Reviewer v2","runtime_id":null,"thinking_level":"medium"}`,
+			body:     `{"instructions":"New prompt","model":"gpt-5","name":"Go Reviewer v2","runtime_id":null,"thinking_level":"medium","visibility":"workspace"}`,
 			response: updatedJSON,
 		},
 	)
@@ -202,6 +202,7 @@ func TestAgentGetCreateAndUpdateCLI(t *testing.T) {
 		"--runtime", runtimeID,
 		"--model", "claude-sonnet-4-6",
 		"--thinking-level", "high",
+		"--visibility", "private",
 		"--max-concurrency", "3",
 		"--output", "json",
 	)
@@ -221,6 +222,7 @@ func TestAgentGetCreateAndUpdateCLI(t *testing.T) {
 		"--runtime", "none",
 		"--model", "gpt-5",
 		"--thinking-level", "medium",
+		"--visibility", "workspace",
 		"--output", "json",
 	)
 	if err != nil || stderr != "" || stdout != updatedJSON+"\n" {

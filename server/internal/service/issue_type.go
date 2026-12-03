@@ -415,7 +415,7 @@ func validateIssueTypeAssignee(ctx context.Context, q *db.Queries, wsID uuid.UUI
 			agentID = squads[0].LeaderAgentID
 		}
 		var agents []uuid.UUID
-		agents, err = q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: []uuid.UUID{agentID}})
+		agents, err = q.LockActiveWorkspaceAgents(ctx, db.LockActiveWorkspaceAgentsParams{WorkspaceID: wsID, Ids: []uuid.UUID{agentID}})
 		found = len(agents) > 0
 	}
 	if err != nil {

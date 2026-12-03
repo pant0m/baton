@@ -45,6 +45,7 @@ type Agent struct {
 	IsChiefOfStaff     bool               `json:"is_chief_of_staff"`
 	Avatar             string             `json:"avatar"`
 	FallbackRoutes     []byte             `json:"fallback_routes"`
+	Visibility         string             `json:"visibility"`
 }
 
 type AgentChatSession struct {

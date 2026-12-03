@@ -61,9 +61,9 @@ func TestChiefWorkflowMCP(t *testing.T) {
 	}{
 		{
 			name: "baton_create_agent",
-			args: map[string]any{"name": "文案助手", "description": "Short copy", "instructions": "Write in Chinese.", "model": "default", "runtime_id": mcpTestRuntimeOnline, "thinking_level": "low", "max_concurrency": 1},
+			args: map[string]any{"name": "文案助手", "description": "Short copy", "instructions": "Write in Chinese.", "model": "default", "runtime_id": mcpTestRuntimeOnline, "thinking_level": "low", "max_concurrency": 1, "visibility": "private"},
 			request: expectedRequest{method: "POST", path: "/api/agents", status: 201,
-				body:     `{"description":"Short copy","instructions":"Write in Chinese.","max_concurrency":1,"model":"default","name":"文案助手","runtime_id":"` + mcpTestRuntimeOnline + `","thinking_level":"low"}`,
+				body:     `{"description":"Short copy","instructions":"Write in Chinese.","max_concurrency":1,"model":"default","name":"文案助手","runtime_id":"` + mcpTestRuntimeOnline + `","thinking_level":"low","visibility":"private"}`,
 				response: `{"name":"文案助手"}`},
 			want: `"name":"文案助手"`,
 		},

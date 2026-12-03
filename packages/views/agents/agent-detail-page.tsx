@@ -276,6 +276,10 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                     <span className="wrap-anywhere">{creatorLabel}</span>
                   </span>
                 </Detail>
+                <Detail label={t("agentVisibility")} inline>
+                  {t(agent.visibility === "private" ? "agentVisibilityPrivate" :
+                    agent.visibility === "workspace" ? "agentVisibilityWorkspace" : "agentVisibilityUnknown")}
+                </Detail>
                 <Detail label={t("agentRuntimeProperty")} inline>
                   {canManage && canUseActions ? (
                     <AgentRuntimePopover agentId={agent.id} runtimeId={agent.runtimeId} runtime={runtime} runtimes={runtimes ?? []} />

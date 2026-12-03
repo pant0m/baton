@@ -95,7 +95,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return out, nil
 	}
 
-	updateSpec, addLabelIDs, err := s.validateBatchUpdateInput(ctx, wsID, in)
+	updateSpec, addLabelIDs, err := s.validateBatchUpdateInput(ctx, wsID, actor, in)
 	if err != nil {
 		return BatchIssuesResult{}, err
 	}
@@ -133,7 +133,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	return out, nil
 }
 
-func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.UUID, in BatchIssuesInput) (IssueInput, []uuid.UUID, error) {
+func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.UUID, actor Actor, in BatchIssuesInput) (IssueInput, []uuid.UUID, error) {
 	if in.ClearAssignee && (in.AssigneeID != nil || (in.AssigneeType != nil && strings.TrimSpace(*in.AssigneeType) != "")) {
 		return IssueInput{}, nil, ErrValidation{Field: "assignee_id", Message: "cannot specify assignee with clear_assignee"}
 	}
@@ -203,7 +203,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 				}
 			case ActorAgent:
 				ag, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: *in.AssigneeID})
-				if errors.Is(err, pgx.ErrNoRows) || (err == nil && ag.ArchivedAt.Valid) {
+				if errors.Is(err, pgx.ErrNoRows) || (err == nil && (ag.ArchivedAt.Valid || !canAccessAgent(ag, agentRequester(ctx, actor)))) {
 					return IssueInput{}, nil, ErrValidation{Field: "assignee_id", Message: "assignee agent must be active in this workspace"}
 				}
 				if err != nil {

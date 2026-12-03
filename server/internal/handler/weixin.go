@@ -13,10 +13,10 @@ import (
 func (h *Handler) messagingRoutes(scoped chi.Router) {
 	scoped.Get("/api/messaging-channels", h.listMessagingChannels)
 	scoped.Delete("/api/messaging-channels/{id}", h.deleteMessagingChannel)
-	scoped.Get("/api/agents/{id}/messaging-channels", h.listAgentMessagingChannels)
-	scoped.Put("/api/agents/{id}/messaging-channels/{provider}", h.upsertAgentMessagingChannel)
-	scoped.Post("/api/agents/{id}/weixin/qr", h.startAgentWeixinQR)
-	scoped.Get("/api/agents/{id}/weixin/qr/{sessionId}", h.pollAgentWeixinQR)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/messaging-channels", h.listAgentMessagingChannels)
+	scoped.With(h.requireVisibleAgent).Put("/api/agents/{id}/messaging-channels/{provider}", h.upsertAgentMessagingChannel)
+	scoped.With(h.requireVisibleAgent).Post("/api/agents/{id}/weixin/qr", h.startAgentWeixinQR)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/weixin/qr/{sessionId}", h.pollAgentWeixinQR)
 }
 
 func (h *Handler) listMessagingChannels(w http.ResponseWriter, r *http.Request) {

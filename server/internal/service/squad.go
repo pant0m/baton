@@ -749,7 +749,7 @@ func lockSquadRoster(ctx context.Context, q *db.Queries, wsID, leader uuid.UUID,
 			return ErrValidation{Field: "members", Message: "member must belong to this workspace"}
 		}
 	}
-	active, err := q.LockActiveAgentsForUse(ctx, db.LockActiveAgentsForUseParams{WorkspaceID: wsID, Ids: ids})
+	active, err := q.LockActiveWorkspaceAgents(ctx, db.LockActiveWorkspaceAgentsParams{WorkspaceID: wsID, Ids: ids})
 	if err != nil {
 		return fmt.Errorf("lock squad agents: %w", err)
 	}

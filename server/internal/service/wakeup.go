@@ -409,6 +409,9 @@ func (s *WakeupService) CreateForIssue(ctx context.Context, wsID uuid.UUID, ref 
 		if err != nil {
 			return fmt.Errorf("lock wakeup agent: %w", err)
 		}
+		if !canAccessAgent(agent, agentRequester(ctx, actor)) {
+			return ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+		}
 
 		row, err := createWakeup(ctx, q, db.CreateWakeupParams{
 			WorkspaceID:   wsID,
@@ -496,6 +499,9 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 		}
 		if err != nil {
 			return fmt.Errorf("lock chat wakeup agent: %w", err)
+		}
+		if !canAccessAgent(agent, agentRequester(ctx, actor)) {
+			return ErrChatForbidden
 		}
 
 		row, err := createWakeup(ctx, q, db.CreateWakeupParams{
@@ -834,6 +840,9 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 		}
 		if w.Status != "pending" || w.Kind == "time" && w.FireAt.After(now) {
 			return nil
+		}
+		if failure == nil && !canAccessAgent(agent, w.CreatorUserID.Bytes) {
+			failure = wakeupUnavailable("target agent is unavailable")
 		}
 
 		if failure == nil {

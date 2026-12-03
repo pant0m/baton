@@ -13,10 +13,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentHasSharedBindings = `-- name: AgentHasSharedBindings :one
+SELECT EXISTS (
+    SELECT 1 FROM chats c
+    WHERE c.workspace_id = $1::uuid AND c.agent_id = $2::uuid AND c.visibility = 'workspace'
+    UNION ALL
+    SELECT 1 FROM squads s
+    WHERE s.workspace_id = $1::uuid AND leader_agent_id = $2::uuid AND archived_at IS NULL
+    UNION ALL
+    SELECT 1 FROM squad_members m
+    JOIN squads s ON s.workspace_id = m.workspace_id AND s.id = m.squad_id
+    WHERE m.workspace_id = $1::uuid AND m.member_type = 'agent' AND m.member_id = $2::uuid AND s.archived_at IS NULL
+    UNION ALL
+    SELECT 1 FROM workflow_steps w
+    WHERE w.workspace_id = $1::uuid AND handler_type = 'agent' AND handler_id = $2::uuid
+    UNION ALL
+    SELECT 1 FROM issue_types t
+    WHERE t.workspace_id = $1::uuid AND default_assignee_type = 'agent' AND default_assignee_id = $2::uuid
+    UNION ALL
+    SELECT 1 FROM quick_actions a
+    WHERE a.workspace_id = $1::uuid AND a.target_agent_id = $2::uuid
+    UNION ALL
+    SELECT 1 FROM autopilots a
+    WHERE a.workspace_id = $1::uuid AND a.assignee_type = 'agent' AND a.assignee_id = $2::uuid
+    UNION ALL
+    SELECT 1 FROM issues i
+    WHERE i.workspace_id = $1::uuid AND i.assignee_type = 'agent' AND i.assignee_id = $2::uuid
+        AND i.dependency_start_held
+    UNION ALL
+    SELECT 1 FROM runs r
+    WHERE r.workspace_id = $1::uuid AND r.agent_id = $2::uuid AND r.status IN ('queued', 'claimed', 'running')
+)
+`
+
+type AgentHasSharedBindingsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) AgentHasSharedBindings(ctx context.Context, arg AgentHasSharedBindingsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, agentHasSharedBindings, arg.WorkspaceID, arg.AgentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const bindAgentRuntimeIfUnbound = `-- name: BindAgentRuntimeIfUnbound :one
 UPDATE agents SET runtime_id = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2 AND runtime_id IS NULL AND archived_at IS NULL
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type BindAgentRuntimeIfUnboundParams struct {
@@ -56,6 +101,7 @@ func (q *Queries) BindAgentRuntimeIfUnbound(ctx context.Context, arg BindAgentRu
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -64,9 +110,9 @@ const createAgent = `-- name: CreateAgent :one
 INSERT INTO agents (
     workspace_id, runtime_id, name, description, avatar, instructions, model, thinking_level,
     env_vars, custom_args, max_concurrency, max_run_tokens, max_run_cost_usd,
-    doom_loop_protection, created_by, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+    doom_loop_protection, created_by, created_at, updated_at, visibility
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type CreateAgentParams struct {
@@ -86,6 +132,7 @@ type CreateAgentParams struct {
 	DoomLoopProtection bool          `json:"doom_loop_protection"`
 	CreatedBy          uuid.UUID     `json:"created_by"`
 	CreatedAt          time.Time     `json:"created_at"`
+	Visibility         string        `json:"visibility"`
 }
 
 func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent, error) {
@@ -106,6 +153,7 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 		arg.DoomLoopProtection,
 		arg.CreatedBy,
 		arg.CreatedAt,
+		arg.Visibility,
 	)
 	var i Agent
 	err := row.Scan(
@@ -130,6 +178,7 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -139,7 +188,7 @@ INSERT INTO agents (
     workspace_id, runtime_id, name, description, instructions, model, thinking_level,
     env_vars, custom_args, max_concurrency, is_chief_of_staff, created_by, created_at, updated_at
 ) VALUES ($1, $2, $3, $4, $5, '', '', '{}'::jsonb, '[]'::jsonb, 6, TRUE, $6, $7, $7)
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type CreateChiefOfStaffAgentParams struct {
@@ -185,12 +234,13 @@ func (q *Queries) CreateChiefOfStaffAgent(ctx context.Context, arg CreateChiefOf
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents WHERE workspace_id = $1 AND id = $2
 `
 
 type GetAgentParams struct {
@@ -223,12 +273,13 @@ func (q *Queries) GetAgent(ctx context.Context, arg GetAgentParams) (Agent, erro
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
 
 const getWorkspaceChiefOfStaff = `-- name: GetWorkspaceChiefOfStaff :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents
 WHERE workspace_id = $1 AND is_chief_of_staff = TRUE AND archived_at IS NULL
 LIMIT 1
 `
@@ -258,23 +309,26 @@ func (q *Queries) GetWorkspaceChiefOfStaff(ctx context.Context, workspaceID uuid
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents
 WHERE workspace_id = $1 AND (archived_at IS NULL OR $2::boolean)
+    AND (visibility = 'workspace' OR created_by = $3::uuid)
 ORDER BY lower(name), id
 `
 
 type ListAgentsParams struct {
 	WorkspaceID     uuid.UUID `json:"workspace_id"`
 	IncludeArchived bool      `json:"include_archived"`
+	ViewerID        uuid.UUID `json:"viewer_id"`
 }
 
 func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent, error) {
-	rows, err := q.db.Query(ctx, listAgents, arg.WorkspaceID, arg.IncludeArchived)
+	rows, err := q.db.Query(ctx, listAgents, arg.WorkspaceID, arg.IncludeArchived, arg.ViewerID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +358,7 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 			&i.IsChiefOfStaff,
 			&i.Avatar,
 			&i.FallbackRoutes,
+			&i.Visibility,
 		); err != nil {
 			return nil, err
 		}
@@ -316,7 +371,7 @@ func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent
 }
 
 const listAgentsByIDs = `-- name: ListAgentsByIDs :many
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 `
 
 type ListAgentsByIDsParams struct {
@@ -355,6 +410,7 @@ func (q *Queries) ListAgentsByIDs(ctx context.Context, arg ListAgentsByIDsParams
 			&i.IsChiefOfStaff,
 			&i.Avatar,
 			&i.FallbackRoutes,
+			&i.Visibility,
 		); err != nil {
 			return nil, err
 		}
@@ -366,20 +422,21 @@ func (q *Queries) ListAgentsByIDs(ctx context.Context, arg ListAgentsByIDsParams
 	return items, nil
 }
 
-const lockActiveAgentsForUse = `-- name: LockActiveAgentsForUse :many
+const lockActiveWorkspaceAgents = `-- name: LockActiveWorkspaceAgents :many
 SELECT id FROM agents
 WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL
+    AND visibility = 'workspace'
 ORDER BY id
 FOR SHARE
 `
 
-type LockActiveAgentsForUseParams struct {
+type LockActiveWorkspaceAgentsParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	Ids         []uuid.UUID `json:"ids"`
 }
 
-func (q *Queries) LockActiveAgentsForUse(ctx context.Context, arg LockActiveAgentsForUseParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, lockActiveAgentsForUse, arg.WorkspaceID, arg.Ids)
+func (q *Queries) LockActiveWorkspaceAgents(ctx context.Context, arg LockActiveWorkspaceAgentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockActiveWorkspaceAgents, arg.WorkspaceID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +456,7 @@ func (q *Queries) LockActiveAgentsForUse(ctx context.Context, arg LockActiveAgen
 }
 
 const lockAgentForWrite = `-- name: LockAgentForWrite :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
 
@@ -433,6 +490,7 @@ func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWritePa
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -440,7 +498,7 @@ func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWritePa
 const setAgentArchivedAt = `-- name: SetAgentArchivedAt :one
 UPDATE agents SET archived_at = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type SetAgentArchivedAtParams struct {
@@ -480,6 +538,7 @@ func (q *Queries) SetAgentArchivedAt(ctx context.Context, arg SetAgentArchivedAt
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -488,9 +547,9 @@ const updateAgent = `-- name: UpdateAgent :one
 UPDATE agents SET runtime_id = $3, name = $4, description = $5, avatar = $6, instructions = $7,
     model = $8, thinking_level = $9, env_vars = $10, custom_args = $11,
     max_concurrency = $12, max_run_tokens = $13, max_run_cost_usd = $14,
-    doom_loop_protection = $15, updated_at = $16
+    doom_loop_protection = $15, updated_at = $16, visibility = $17
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type UpdateAgentParams struct {
@@ -510,6 +569,7 @@ type UpdateAgentParams struct {
 	MaxRunCostUsd      pgtype.Float8 `json:"max_run_cost_usd"`
 	DoomLoopProtection bool          `json:"doom_loop_protection"`
 	UpdatedAt          time.Time     `json:"updated_at"`
+	Visibility         string        `json:"visibility"`
 }
 
 func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent, error) {
@@ -530,6 +590,7 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent
 		arg.MaxRunCostUsd,
 		arg.DoomLoopProtection,
 		arg.UpdatedAt,
+		arg.Visibility,
 	)
 	var i Agent
 	err := row.Scan(
@@ -554,6 +615,7 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -561,7 +623,7 @@ func (q *Queries) UpdateAgent(ctx context.Context, arg UpdateAgentParams) (Agent
 const updateAgentFallbackRoutes = `-- name: UpdateAgentFallbackRoutes :one
 UPDATE agents SET fallback_routes = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility
 `
 
 type UpdateAgentFallbackRoutesParams struct {
@@ -601,6 +663,7 @@ func (q *Queries) UpdateAgentFallbackRoutes(ctx context.Context, arg UpdateAgent
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }

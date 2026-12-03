@@ -93,6 +93,9 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 		if err != nil {
 			return nil, nil, err
 		}
+		if !canAccessAgent(ag, comment.AuthorID) {
+			continue
+		}
 		if ag.ArchivedAt.Valid || !ag.RuntimeID.Valid {
 			unavailable = append(unavailable, id)
 			continue
@@ -127,6 +130,9 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 	}
 	for i := range turns {
 		turn := &turns[i]
+		if !canAccessAgent(turn.agent, comment.AuthorID) {
+			continue
+		}
 		if turn.agent.ArchivedAt.Valid || !turn.agent.RuntimeID.Valid {
 			unavailable = append(unavailable, turn.agent.ID)
 			continue

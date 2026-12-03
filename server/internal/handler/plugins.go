@@ -14,7 +14,7 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 	scoped.Get("/api/plugins/catalog", h.listPluginCatalog)
 	scoped.Get("/api/plugins", h.listPlugins)
 	scoped.Get("/api/plugins/{id}", h.getPlugin)
-	scoped.Get("/api/agents/{id}/plugins", h.listAgentPlugins)
+	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/plugins", h.listAgentPlugins)
 
 	writes.Post("/api/plugins/install-template", h.installPluginTemplate)
 	writes.Post("/api/plugins/preview-git", h.previewGitPlugin)
@@ -23,8 +23,8 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 	writes.Post("/api/plugins", h.createPlugin)
 	writes.Patch("/api/plugins/{id}", h.updatePlugin)
 	writes.Delete("/api/plugins/{id}", h.deletePlugin)
-	writes.Put("/api/agents/{id}/plugins/{pluginId}", h.bindPlugin)
-	writes.Delete("/api/agents/{id}/plugins/{pluginId}", h.unbindPlugin)
+	writes.With(h.requireVisibleAgent).Put("/api/agents/{id}/plugins/{pluginId}", h.bindPlugin)
+	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/plugins/{pluginId}", h.unbindPlugin)
 }
 
 func (h *Handler) writePluginError(w http.ResponseWriter, action string, err error) {

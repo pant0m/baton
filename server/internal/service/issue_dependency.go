@@ -330,10 +330,15 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 		if actor.ID == uuid.Nil {
 			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
 		}
+		trigger := actor
+		if agent := agents[agentID]; agent.Visibility == AgentVisibilityPrivate {
+			// The owner already authorized this assignment before it was held.
+			trigger = Actor{Type: ActorMember, ID: agent.CreatedBy}
+		}
 		now := s.now()
 		base := db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(id), AgentID: agentID,
 			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
-			TriggeredByType: actor.Type, TriggeredByID: actor.ID, CreatedAt: now, Attempt: 1,
+			TriggeredByType: trigger.Type, TriggeredByID: trigger.ID, CreatedAt: now, Attempt: 1,
 			RunMode: "rpc", TriggerContext: []byte("{}")}
 		hasWorkflow, err := issueHasScopedWorkflow(ctx, q, issue)
 		if err != nil {

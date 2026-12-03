@@ -81,6 +81,7 @@ LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_
 LEFT JOIN workload w ON w.agent_id = a.id
 LEFT JOIN latest l ON l.agent_id = a.id
 WHERE a.workspace_id = $2
+    AND (a.visibility = 'workspace' OR a.created_by = $3::uuid)
 ORDER BY a.id
 `
 

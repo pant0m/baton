@@ -69,6 +69,9 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if agentErr != nil {
 			return agentWriteError("lock agent for retry", agentErr)
 		}
+		if !canAccessAgent(agent, agentRequester(ctx, actor)) {
+			return ErrRunNotFound
+		}
 		if agent.ArchivedAt.Valid {
 			return ErrAgentArchived
 		}

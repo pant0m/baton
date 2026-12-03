@@ -2303,7 +2303,7 @@ func (q *Queries) ListWarmSessionsToClose(ctx context.Context, arg ListWarmSessi
 }
 
 const lockAgentForRun = `-- name: LockAgentForRun :one
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 type LockAgentForRunParams struct {
@@ -2336,6 +2336,7 @@ func (q *Queries) LockAgentForRun(ctx context.Context, arg LockAgentForRunParams
 		&i.IsChiefOfStaff,
 		&i.Avatar,
 		&i.FallbackRoutes,
+		&i.Visibility,
 	)
 	return i, err
 }
