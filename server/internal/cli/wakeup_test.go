@@ -137,6 +137,11 @@ func TestWakeupMCPTools(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/"+issueID+"/wakeups":
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["condition"]) != `{"type":"pull_request","issue":"BAT-12","pr_states":["merged"]}` ||
+				body["delay_minutes"] != nil || body["fire_at"] != nil {
+				t.Errorf("unexpected MCP schedule request: %s, %v", body["condition"], err)
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":       wakeupID,
@@ -176,8 +181,11 @@ func TestWakeupMCPTools(t *testing.T) {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name":      "baton_wakeup_schedule",
-			"arguments": map[string]any{"delay_minutes": 15, "prompt": "Re-check PR"},
+			"name": "baton_wakeup_schedule",
+			"arguments": map[string]any{
+				"prompt":    "Re-check PR",
+				"condition": map[string]any{"type": "pull_request", "issue": "BAT-12", "pr_states": []string{"merged"}},
+			},
 		},
 	})
 	_, scheduled := decodeToolTextJSON(t, h.readLineJSON(t), false)
@@ -211,5 +219,72 @@ func TestWakeupMCPTools(t *testing.T) {
 	_, cancelled := decodeToolTextJSON(t, h.readLineJSON(t), false)
 	if cancelled["status"] != "cancelled" {
 		t.Fatalf("baton_wakeup_cancel = %v", cancelled)
+	}
+}
+
+func TestWakeupCLICondition(t *testing.T) {
+	type request struct {
+		Path string
+		Body map[string]json.RawMessage
+	}
+	requests := make(chan request, 1)
+	chatID := uuid.NewString()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			var body map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+				http.Error(w, "invalid JSON", http.StatusBadRequest)
+				return
+			}
+			requests <- request{Path: r.URL.Path, Body: body}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"wakeup","kind":"condition"}`)
+		case http.MethodGet:
+			_, _ = io.WriteString(w, `{"wakeups":[{"id":"wakeup","kind":"condition","fired_reason":"condition_met","status":"fired","condition":{"type":"issue_status","issue_identifier":"BAT-12","statuses":["in_review","done"]}}]}`)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("BATON_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("BATON_RUN_ENV_FILE", "")
+	t.Setenv("BATON_RUN_TOKEN", "bat_run_"+strings.Repeat("c", 40))
+	t.Setenv("BATON_API_URL", srv.URL)
+	t.Setenv("BATON_WORKSPACE_ID", uuid.NewString())
+	t.Setenv("BATON_CHAT_ID", chatID)
+	t.Setenv("BATON_ISSUE_ID", "")
+
+	var out bytes.Buffer
+	cmd := NewRootCmd(Deps{Out: &out, Err: &out})
+	cmd.SetArgs([]string{"wakeup", "schedule", "--wait-for", "issue-status", "--wait-issue", "BAT-12", "--wait-status", "in_review", "--wait-status", "done", "--prompt", "Report results"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-requests
+	if got.Path != "/api/chats/"+chatID+"/wakeups" || got.Body["fire_at"] != nil || got.Body["delay_minutes"] != nil {
+		t.Fatalf("schedule request = %+v", got)
+	}
+	var condition struct {
+		Type     string   `json:"type"`
+		Issue    string   `json:"issue"`
+		Statuses []string `json:"statuses"`
+	}
+	if err := json.Unmarshal(got.Body["condition"], &condition); err != nil ||
+		condition.Type != "issue_status" || condition.Issue != "BAT-12" || strings.Join(condition.Statuses, ",") != "in_review,done" {
+		t.Fatalf("condition payload = %s, %v", got.Body["condition"], err)
+	}
+
+	out.Reset()
+	cmd = NewRootCmd(Deps{Out: &out, Err: &out})
+	cmd.SetArgs([]string{"wakeup", "list"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"condition", "issue_status", "BAT-12", "in_review", "done", "condition_met"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("wakeup list missing %q: %s", want, out.String())
+		}
 	}
 }

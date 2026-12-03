@@ -11,6 +11,8 @@
 
 每个新工作区都有一位默认名为「接力官」的总控。把需求告诉它，它可以直接回答，也可以建任务、指派给合适的智能体或小队，并告诉你去哪看进展。管理员可在智能体详情页查看内置角色说明，追加在对话和任务中都生效的工作区备注。
 
+通过 `baton wakeup schedule` 或 MCP 的 `baton_wakeup_schedule`，可在对话或任务中安排一次跟进。智能体可以等待任务进入指定状态、子任务全部结束、关联的拉取请求合并或关闭、运行结束，或成员发表评论。条件满足时触发，到期仍未满足也会汇报现状。条件唤醒默认等 24 小时，最长 7 天，定时唤醒最远可排到 30 天后。失败的唤醒可以重试，归档对话会取消其中所有待触发的唤醒。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/baton-architecture-dark.svg">

@@ -131,7 +131,7 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 			unavailable = append(unavailable, turn.agent.ID)
 			continue
 		}
-		turn.run, err = enqueueChatMessage(ctx, q, turn.chat, turn.agent, turn.message, "chat", now, "", nil)
+		turn.run, err = enqueueChatMessage(ctx, q, turn.chat, turn.agent, turn.message, "chat", now, "", nil, Actor{Type: turn.message.AuthorType, ID: turn.message.AuthorID})
 		if err != nil {
 			return nil, nil, err
 		}

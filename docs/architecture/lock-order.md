@@ -17,13 +17,14 @@
 - 关闭任务或重派原负责人为智能体的任务时，在小队和智能体之后按 ID 升序一并锁定来源运行和受影响的排队运行。取消这些排队运行后，按 ID 升序处理其待交付的运行输入。
 - `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
-- `Agent.Archive` 只按 `agents → runs → run_inputs` 加锁，取消未完成的任务和聊天运行，撤销令牌，并将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`）。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
+- `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
 - `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
 - 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
 - `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
 - `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。
 - `Run.FinishRun` 与 `RunSweeper` 共用按范围处理的终结逻辑。任务运行按 `workspaces → issue_statuses (todo) → issues → runtimes → squads → agents → runs → run_inputs` 加锁。若可能重排 `todo` 列，按 ID 将该列任务纳入任务锁集合。存在小队时锁定小队，并将失败智能体和小队队长纳入智能体锁集合。聊天运行按 `chats → runtimes → agents → runs → run_inputs` 加锁。
-- 聊天发送、停止、归档、恢复和删除按 `chats → agents (发送时) → runs → run_inputs` 加锁。聊天删除在同一事务中清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。
+- 聊天发送、停止、归档、恢复和删除按 `chats → agents (发送时) → runs → run_inputs` 加锁。聊天归档与删除在相关运行之后按 ID 升序锁定关联的 `wakeups` 行。归档在事务内取消待触发的唤醒。删除在同一事务中清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。
+- 唤醒创建先锁定投递目标（`issues` 或 `chats`）及接收智能体，再查询待触发数量并插入。编辑与重试按投递目标、`wakeups` 的顺序加锁。派发先无锁读取候选，再按投递目标、接收智能体、单条 `wakeups` 的顺序加锁，复核待触发状态后派发。派发时对被观察对象及创建者权限的查询不加行锁。任务删除在持有任务锁时按 ID 升序清理对应唤醒。
 - 成员从私聊发布任务时，在已有的工作区与状态锁之后锁定来源对话，再绑定标签、执行者并创建任务。来源消息的回执和新任务在同一事务中提交，公开任务事件只携带任务字段。
 - 人工验收沿用任务移动的工作区锁，轮次、交付快照、决定与交接在同一事务内写入。流程批量变更也要校验未决轮次，使失效的审批留在历史中。任务删除时同时清理审核轮次。交付验收人使用无锁成员查询。将草稿 PR 标为可评审时，先在工作区锁内认领轮次并提交，再调用执行端，最后重新取得工作区锁核对认领标识和 PR 集合。执行端在验收中只读本机目录和引用。
 - 任务删除钩子按 `comments → attachments → runs → run_inputs → pins` 执行，并删除任务的小队交接记录。删除时在事务内收集待取消的运行 ID，提交后通知执行端。

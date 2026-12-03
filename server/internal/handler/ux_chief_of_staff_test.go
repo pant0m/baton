@@ -75,6 +75,16 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 
 	// 1. Ordinary (non-Chief-of-Staff) chat run MUST be denied all write/admin endpoints
 	ordinaryBundle := claimChatRun(f.projectFixture, ordinaryAgent, "hello worker")
+	ordinaryChatWakeups := "/api/chats/" + ordinaryBundle.Run.ChatID.String() + "/wakeups"
+	wakeupInput := fmt.Sprintf(`{"prompt":"Report back","condition":{"type":"children_done","issue":%q}}`, strings.TrimPrefix(baseIssue, "/"))
+	resp, body = f.bearer(t, ordinaryBundle.RunToken, http.MethodPost, ordinaryChatWakeups, wakeupInput)
+	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(ordinaryBundle.Run.ID.String()))
+	resp, body = f.bearer(t, ordinaryBundle.RunToken, http.MethodPost, baseIssuePath+"/wakeups", wakeupInput)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	otherChat := collaborationFields(t, f.projectFixture, "POST", "/api/chats", fmt.Sprintf(`{"agent_id":%q}`, ordinaryAgent), 201)
+	otherChatPath := "/api/chats/" + fieldID(t, nestedFields(t, otherChat["chat"])["id"])
+	resp, body = f.bearer(t, ordinaryBundle.RunToken, http.MethodPost, otherChatPath+"/wakeups", wakeupInput)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 	for _, tc := range []struct{ method, path, payload string }{
 		{http.MethodGet, "/api/runtimes", ""},
 		{http.MethodPost, "/api/projects", `{"name":"DeniedProj"}`},
@@ -97,6 +107,11 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	if !adminCosBundle.Agent.IsChiefOfStaff {
 		t.Fatal("expected adminCosBundle.Agent.IsChiefOfStaff == true")
 	}
+
+	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, ordinaryChatWakeups, wakeupInput)
+	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(adminCosBundle.Run.ID.String()))
+	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, baseIssuePath+"/wakeups", wakeupInput)
+	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(adminCosBundle.Run.ID.String()))
 
 	r, b := f.bearer(t, adminCosBundle.RunToken, http.MethodGet, "/api/runtimes", "")
 	projectFields(t, r, b, 200)

@@ -14,12 +14,17 @@ import (
 )
 
 const cancelPendingWakeupsByAgent = `-- name: CancelPendingWakeupsByAgent :many
+WITH locked AS (
+    SELECT id FROM wakeups
+    WHERE wakeups.workspace_id = $2 AND wakeups.agent_id = $3 AND wakeups.status = 'pending'
+    ORDER BY id FOR UPDATE
+)
 UPDATE wakeups
 SET status = 'cancelled',
     failure_reason = 'agent archived',
     updated_at = $1
-WHERE workspace_id = $2 AND agent_id = $3 AND status = 'pending'
-RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at
+WHERE wakeups.workspace_id = $2 AND wakeups.id IN (SELECT id FROM locked)
+RETURNING wakeups.id, wakeups.workspace_id, wakeups.issue_id, wakeups.chat_id, wakeups.agent_id, wakeups.created_by_type, wakeups.created_by_id, wakeups.prompt, wakeups.fire_at, wakeups.status, wakeups.fired_run_id, wakeups.failure_reason, wakeups.created_at, wakeups.updated_at, wakeups.kind, wakeups.condition_type, wakeups.watched_issue_id, wakeups.watched_issue_identifier, wakeups.watched_issue_title, wakeups.watched_statuses, wakeups.watched_pr_states, wakeups.watched_run_id, wakeups.watched_member_id, wakeups.created_run_id, wakeups.creator_user_id, wakeups.fired_reason, wakeups.observed
 `
 
 type CancelPendingWakeupsByAgentParams struct {
@@ -52,10 +57,61 @@ func (q *Queries) CancelPendingWakeupsByAgent(ctx context.Context, arg CancelPen
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
+			&i.ConditionType,
+			&i.WatchedIssueID,
+			&i.WatchedIssueIdentifier,
+			&i.WatchedIssueTitle,
+			&i.WatchedStatuses,
+			&i.WatchedPrStates,
+			&i.WatchedRunID,
+			&i.WatchedMemberID,
+			&i.CreatedRunID,
+			&i.CreatorUserID,
+			&i.FiredReason,
+			&i.Observed,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelPendingWakeupsByChat = `-- name: CancelPendingWakeupsByChat :many
+WITH locked AS (
+    SELECT id FROM wakeups
+    WHERE workspace_id = $2 AND chat_id = $3::uuid AND status = 'pending'
+    ORDER BY id FOR UPDATE
+)
+UPDATE wakeups
+SET status = 'cancelled', failure_reason = 'chat archived', updated_at = $1
+WHERE wakeups.workspace_id = $2 AND wakeups.id IN (SELECT id FROM locked)
+RETURNING wakeups.id
+`
+
+type CancelPendingWakeupsByChatParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+}
+
+func (q *Queries) CancelPendingWakeupsByChat(ctx context.Context, arg CancelPendingWakeupsByChatParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cancelPendingWakeupsByChat, arg.UpdatedAt, arg.WorkspaceID, arg.ChatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -75,6 +131,25 @@ type CountPendingChatWakeupsParams struct {
 
 func (q *Queries) CountPendingChatWakeups(ctx context.Context, arg CountPendingChatWakeupsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countPendingChatWakeups, arg.WorkspaceID, arg.ChatID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingCreatorWakeups = `-- name: CountPendingCreatorWakeups :one
+SELECT count(*) FROM wakeups
+WHERE workspace_id = $1 AND created_by_type = $2
+    AND created_by_id = $3 AND status = 'pending'
+`
+
+type CountPendingCreatorWakeupsParams struct {
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	CreatedByType string    `json:"created_by_type"`
+	CreatedByID   uuid.UUID `json:"created_by_id"`
+}
+
+func (q *Queries) CountPendingCreatorWakeups(ctx context.Context, arg CountPendingCreatorWakeupsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingCreatorWakeups, arg.WorkspaceID, arg.CreatedByType, arg.CreatedByID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -100,24 +175,40 @@ func (q *Queries) CountPendingIssueWakeups(ctx context.Context, arg CountPending
 const createWakeup = `-- name: CreateWakeup :one
 INSERT INTO wakeups (
     workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id,
-    prompt, fire_at, status, created_at, updated_at
+    prompt, fire_at, status, created_at, updated_at,
+    kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title,
+    watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, 'pending', $9, $9
+    $7, $8, 'pending', $9, $9,
+    $10, $11, $12, $13, $14,
+    COALESCE($15::text[], '{}'), COALESCE($16::text[], '{}'),
+    $17, $18, $19, $20
 )
-RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at
+RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed
 `
 
 type CreateWakeupParams struct {
-	WorkspaceID   uuid.UUID   `json:"workspace_id"`
-	IssueID       pgtype.UUID `json:"issue_id"`
-	ChatID        pgtype.UUID `json:"chat_id"`
-	AgentID       uuid.UUID   `json:"agent_id"`
-	CreatedByType string      `json:"created_by_type"`
-	CreatedByID   uuid.UUID   `json:"created_by_id"`
-	Prompt        string      `json:"prompt"`
-	FireAt        time.Time   `json:"fire_at"`
-	Now           time.Time   `json:"now"`
+	WorkspaceID            uuid.UUID   `json:"workspace_id"`
+	IssueID                pgtype.UUID `json:"issue_id"`
+	ChatID                 pgtype.UUID `json:"chat_id"`
+	AgentID                uuid.UUID   `json:"agent_id"`
+	CreatedByType          string      `json:"created_by_type"`
+	CreatedByID            uuid.UUID   `json:"created_by_id"`
+	Prompt                 string      `json:"prompt"`
+	FireAt                 time.Time   `json:"fire_at"`
+	Now                    time.Time   `json:"now"`
+	Kind                   string      `json:"kind"`
+	ConditionType          string      `json:"condition_type"`
+	WatchedIssueID         pgtype.UUID `json:"watched_issue_id"`
+	WatchedIssueIdentifier string      `json:"watched_issue_identifier"`
+	WatchedIssueTitle      string      `json:"watched_issue_title"`
+	WatchedStatuses        []string    `json:"watched_statuses"`
+	WatchedPrStates        []string    `json:"watched_pr_states"`
+	WatchedRunID           pgtype.UUID `json:"watched_run_id"`
+	WatchedMemberID        pgtype.UUID `json:"watched_member_id"`
+	CreatedRunID           pgtype.UUID `json:"created_run_id"`
+	CreatorUserID          pgtype.UUID `json:"creator_user_id"`
 }
 
 func (q *Queries) CreateWakeup(ctx context.Context, arg CreateWakeupParams) (Wakeup, error) {
@@ -131,6 +222,17 @@ func (q *Queries) CreateWakeup(ctx context.Context, arg CreateWakeupParams) (Wak
 		arg.Prompt,
 		arg.FireAt,
 		arg.Now,
+		arg.Kind,
+		arg.ConditionType,
+		arg.WatchedIssueID,
+		arg.WatchedIssueIdentifier,
+		arg.WatchedIssueTitle,
+		arg.WatchedStatuses,
+		arg.WatchedPrStates,
+		arg.WatchedRunID,
+		arg.WatchedMemberID,
+		arg.CreatedRunID,
+		arg.CreatorUserID,
 	)
 	var i Wakeup
 	err := row.Scan(
@@ -148,6 +250,19 @@ func (q *Queries) CreateWakeup(ctx context.Context, arg CreateWakeupParams) (Wak
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
 	)
 	return i, err
 }
@@ -171,8 +286,13 @@ func (q *Queries) DeleteWakeup(ctx context.Context, arg DeleteWakeupParams) (int
 }
 
 const deleteWakeupsByChat = `-- name: DeleteWakeupsByChat :exec
+WITH locked AS (
+    SELECT id FROM wakeups
+    WHERE workspace_id = $1 AND chat_id = $2::uuid
+    ORDER BY id FOR UPDATE
+)
 DELETE FROM wakeups
-WHERE workspace_id = $1 AND chat_id = $2::uuid
+WHERE wakeups.workspace_id = $1 AND wakeups.id IN (SELECT id FROM locked)
 `
 
 type DeleteWakeupsByChatParams struct {
@@ -186,8 +306,13 @@ func (q *Queries) DeleteWakeupsByChat(ctx context.Context, arg DeleteWakeupsByCh
 }
 
 const deleteWakeupsByIssue = `-- name: DeleteWakeupsByIssue :exec
+WITH locked AS (
+    SELECT id FROM wakeups
+    WHERE workspace_id = $1 AND issue_id = $2::uuid
+    ORDER BY id FOR UPDATE
+)
 DELETE FROM wakeups
-WHERE workspace_id = $1 AND issue_id = $2::uuid
+WHERE wakeups.workspace_id = $1 AND wakeups.id IN (SELECT id FROM locked)
 `
 
 type DeleteWakeupsByIssueParams struct {
@@ -200,8 +325,52 @@ func (q *Queries) DeleteWakeupsByIssue(ctx context.Context, arg DeleteWakeupsByI
 	return err
 }
 
+const getWakeup = `-- name: GetWakeup :one
+SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed FROM wakeups WHERE workspace_id = $1 AND id = $2
+`
+
+type GetWakeupParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) GetWakeup(ctx context.Context, arg GetWakeupParams) (Wakeup, error) {
+	row := q.db.QueryRow(ctx, getWakeup, arg.WorkspaceID, arg.ID)
+	var i Wakeup
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.ChatID,
+		&i.AgentID,
+		&i.CreatedByType,
+		&i.CreatedByID,
+		&i.Prompt,
+		&i.FireAt,
+		&i.Status,
+		&i.FiredRunID,
+		&i.FailureReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
+	)
+	return i, err
+}
+
 const listChatWakeups = `-- name: ListChatWakeups :many
-SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at FROM wakeups
+SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed FROM wakeups
 WHERE workspace_id = $1 AND chat_id = $2::uuid
 ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, fire_at ASC, created_at DESC, id DESC
 `
@@ -235,6 +404,19 @@ func (q *Queries) ListChatWakeups(ctx context.Context, arg ListChatWakeupsParams
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
+			&i.ConditionType,
+			&i.WatchedIssueID,
+			&i.WatchedIssueIdentifier,
+			&i.WatchedIssueTitle,
+			&i.WatchedStatuses,
+			&i.WatchedPrStates,
+			&i.WatchedRunID,
+			&i.WatchedMemberID,
+			&i.CreatedRunID,
+			&i.CreatorUserID,
+			&i.FiredReason,
+			&i.Observed,
 		); err != nil {
 			return nil, err
 		}
@@ -247,7 +429,7 @@ func (q *Queries) ListChatWakeups(ctx context.Context, arg ListChatWakeupsParams
 }
 
 const listIssueWakeups = `-- name: ListIssueWakeups :many
-SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at FROM wakeups
+SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed FROM wakeups
 WHERE workspace_id = $1 AND issue_id = $2::uuid
 ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, fire_at ASC, created_at DESC, id DESC
 `
@@ -281,6 +463,19 @@ func (q *Queries) ListIssueWakeups(ctx context.Context, arg ListIssueWakeupsPara
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Kind,
+			&i.ConditionType,
+			&i.WatchedIssueID,
+			&i.WatchedIssueIdentifier,
+			&i.WatchedIssueTitle,
+			&i.WatchedStatuses,
+			&i.WatchedPrStates,
+			&i.WatchedRunID,
+			&i.WatchedMemberID,
+			&i.CreatedRunID,
+			&i.CreatorUserID,
+			&i.FiredReason,
+			&i.Observed,
 		); err != nil {
 			return nil, err
 		}
@@ -292,38 +487,62 @@ func (q *Queries) ListIssueWakeups(ctx context.Context, arg ListIssueWakeupsPara
 	return items, nil
 }
 
-const lockNextDueWakeup = `-- name: LockNextDueWakeup :one
-SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at FROM wakeups
-WHERE status = 'pending' AND fire_at <= $1
+const listWakeupCandidates = `-- name: ListWakeupCandidates :many
+SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed FROM wakeups
+WHERE status = 'pending' AND (fire_at <= $1 OR kind = 'condition')
 ORDER BY fire_at ASC, id ASC
-LIMIT 1
-FOR UPDATE SKIP LOCKED
 `
 
-func (q *Queries) LockNextDueWakeup(ctx context.Context, now time.Time) (Wakeup, error) {
-	row := q.db.QueryRow(ctx, lockNextDueWakeup, now)
-	var i Wakeup
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.ChatID,
-		&i.AgentID,
-		&i.CreatedByType,
-		&i.CreatedByID,
-		&i.Prompt,
-		&i.FireAt,
-		&i.Status,
-		&i.FiredRunID,
-		&i.FailureReason,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+func (q *Queries) ListWakeupCandidates(ctx context.Context, now time.Time) ([]Wakeup, error) {
+	rows, err := q.db.Query(ctx, listWakeupCandidates, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Wakeup{}
+	for rows.Next() {
+		var i Wakeup
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.ChatID,
+			&i.AgentID,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.Prompt,
+			&i.FireAt,
+			&i.Status,
+			&i.FiredRunID,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Kind,
+			&i.ConditionType,
+			&i.WatchedIssueID,
+			&i.WatchedIssueIdentifier,
+			&i.WatchedIssueTitle,
+			&i.WatchedStatuses,
+			&i.WatchedPrStates,
+			&i.WatchedRunID,
+			&i.WatchedMemberID,
+			&i.CreatedRunID,
+			&i.CreatorUserID,
+			&i.FiredReason,
+			&i.Observed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockWakeupForUpdate = `-- name: LockWakeupForUpdate :one
-SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at FROM wakeups
+SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed FROM wakeups
 WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -351,6 +570,19 @@ func (q *Queries) LockWakeupForUpdate(ctx context.Context, arg LockWakeupForUpda
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
 	)
 	return i, err
 }
@@ -361,7 +593,7 @@ SET status = 'failed',
     failure_reason = $1,
     updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at
+RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed
 `
 
 type MarkWakeupFailedParams struct {
@@ -394,6 +626,19 @@ func (q *Queries) MarkWakeupFailed(ctx context.Context, arg MarkWakeupFailedPara
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
 	)
 	return i, err
 }
@@ -402,14 +647,18 @@ const markWakeupFired = `-- name: MarkWakeupFired :one
 UPDATE wakeups
 SET status = 'fired',
     fired_run_id = $1::uuid,
+    fired_reason = $2,
+    observed = $3,
     failure_reason = '',
-    updated_at = $2
-WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at
+    updated_at = $4
+WHERE workspace_id = $5 AND id = $6
+RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed
 `
 
 type MarkWakeupFiredParams struct {
 	FiredRunID  uuid.UUID `json:"fired_run_id"`
+	FiredReason string    `json:"fired_reason"`
+	Observed    string    `json:"observed"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ID          uuid.UUID `json:"id"`
@@ -418,6 +667,8 @@ type MarkWakeupFiredParams struct {
 func (q *Queries) MarkWakeupFired(ctx context.Context, arg MarkWakeupFiredParams) (Wakeup, error) {
 	row := q.db.QueryRow(ctx, markWakeupFired,
 		arg.FiredRunID,
+		arg.FiredReason,
+		arg.Observed,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -438,21 +689,35 @@ func (q *Queries) MarkWakeupFired(ctx context.Context, arg MarkWakeupFiredParams
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
 	)
 	return i, err
 }
 
-const updatePendingWakeup = `-- name: UpdatePendingWakeup :one
+const updateWakeup = `-- name: UpdateWakeup :one
 UPDATE wakeups
 SET fire_at = $1,
     prompt = $2,
     status = $3,
+    failure_reason = '',
     updated_at = $4
-WHERE workspace_id = $5 AND id = $6 AND status = 'pending'
-RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at
+WHERE workspace_id = $5 AND id = $6 AND (status = 'pending' OR (status = 'failed' AND $3 = 'pending'))
+RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed
 `
 
-type UpdatePendingWakeupParams struct {
+type UpdateWakeupParams struct {
 	FireAt      time.Time `json:"fire_at"`
 	Prompt      string    `json:"prompt"`
 	Status      string    `json:"status"`
@@ -461,8 +726,8 @@ type UpdatePendingWakeupParams struct {
 	ID          uuid.UUID `json:"id"`
 }
 
-func (q *Queries) UpdatePendingWakeup(ctx context.Context, arg UpdatePendingWakeupParams) (Wakeup, error) {
-	row := q.db.QueryRow(ctx, updatePendingWakeup,
+func (q *Queries) UpdateWakeup(ctx context.Context, arg UpdateWakeupParams) (Wakeup, error) {
+	row := q.db.QueryRow(ctx, updateWakeup,
 		arg.FireAt,
 		arg.Prompt,
 		arg.Status,
@@ -486,6 +751,47 @@ func (q *Queries) UpdatePendingWakeup(ctx context.Context, arg UpdatePendingWake
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Kind,
+		&i.ConditionType,
+		&i.WatchedIssueID,
+		&i.WatchedIssueIdentifier,
+		&i.WatchedIssueTitle,
+		&i.WatchedStatuses,
+		&i.WatchedPrStates,
+		&i.WatchedRunID,
+		&i.WatchedMemberID,
+		&i.CreatedRunID,
+		&i.CreatorUserID,
+		&i.FiredReason,
+		&i.Observed,
 	)
 	return i, err
+}
+
+const watchWakeupMemberComment = `-- name: WatchWakeupMemberComment :one
+SELECT c.author_id FROM comments c
+JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = c.author_id
+WHERE c.workspace_id = $1 AND c.issue_id = $2
+    AND c.author_type = 'member' AND c.created_at > $3
+    AND ($4::uuid IS NULL OR c.author_id = $4)
+ORDER BY c.created_at, c.id LIMIT 1
+`
+
+type WatchWakeupMemberCommentParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	After       time.Time   `json:"after"`
+	MemberID    pgtype.UUID `json:"member_id"`
+}
+
+func (q *Queries) WatchWakeupMemberComment(ctx context.Context, arg WatchWakeupMemberCommentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, watchWakeupMemberComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.After,
+		arg.MemberID,
+	)
+	var author_id uuid.UUID
+	err := row.Scan(&author_id)
+	return author_id, err
 }

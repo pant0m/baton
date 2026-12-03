@@ -1054,7 +1054,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_schedule",
-			Description: "Schedule a deferred wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			Description: "Schedule a time or condition wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"prompt"},
@@ -1066,11 +1066,34 @@ func batonMCPTools() []mcpToolDefinition {
 					"delay_minutes": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
-						"description": "Minutes from now to fire the wakeup.",
+						"description": "Minutes until the scheduled time or condition deadline.",
 					},
 					"fire_at": map[string]any{
 						"type":        "string",
-						"description": "Optional explicit RFC3339 timestamp to fire the wakeup.",
+						"description": "RFC3339 scheduled time or condition deadline. A condition defaults to a 24-hour deadline.",
+					},
+					"condition": map[string]any{
+						"type":                 "object",
+						"description":          "Condition to wait for. At the deadline, the wakeup fires even if the condition is still unmet.",
+						"required":             []string{"type"},
+						"additionalProperties": false,
+						"properties": map[string]any{
+							"type": map[string]any{
+								"type": "string",
+								"enum": []string{"issue_status", "children_done", "pull_request", "run_finished", "member_comment"},
+							},
+							"issue": map[string]any{
+								"type": "string", "description": "Watched issue identifier or UUID. Defaults to the issue target.",
+							},
+							"statuses": map[string]any{
+								"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace status keys for issue_status.",
+							},
+							"pr_states": map[string]any{
+								"type": "array", "items": map[string]any{"type": "string", "enum": []string{"merged", "closed"}},
+							},
+							"run_id":    map[string]any{"type": "string", "description": "Watched run UUID for run_finished."},
+							"member_id": map[string]any{"type": "string", "description": "Optional workspace member user UUID for member_comment."},
+						},
 					},
 					"issue": map[string]any{
 						"type":        "string",
@@ -2104,14 +2127,15 @@ func resolveMCPWakeupPath(issueArg, chatArg, chatIDArg string) (string, error) {
 
 func (s *mcpStdioServer) callWakeupSchedule(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Prompt       string `json:"prompt"`
-		DelayMinutes *int   `json:"delay_minutes"`
-		FireAt       string `json:"fire_at"`
-		Issue        string `json:"issue"`
-		Chat         string `json:"chat"`
-		ChatID       string `json:"chat_id"`
-		AgentID      string `json:"agent_id"`
-		Workspace    string `json:"workspace"`
+		Prompt       string                  `json:"prompt"`
+		DelayMinutes *int                    `json:"delay_minutes"`
+		FireAt       string                  `json:"fire_at"`
+		Issue        string                  `json:"issue"`
+		Chat         string                  `json:"chat"`
+		ChatID       string                  `json:"chat_id"`
+		AgentID      string                  `json:"agent_id"`
+		Workspace    string                  `json:"workspace"`
+		Condition    *wakeupConditionPayload `json:"condition"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -2125,14 +2149,17 @@ func (s *mcpStdioServer) callWakeupSchedule(ctx context.Context, raw json.RawMes
 	}
 	hasDelay := args.DelayMinutes != nil
 	fireAtRaw := strings.TrimSpace(args.FireAt)
-	if !hasDelay && fireAtRaw == "" {
-		return toolErrorResult(usageError("delay_minutes or fire_at is required"))
+	if !hasDelay && fireAtRaw == "" && args.Condition == nil {
+		return toolErrorResult(usageError("provide delay_minutes, fire_at, or condition"))
 	}
 	if hasDelay && *args.DelayMinutes <= 0 {
 		return toolErrorResult(usageError("delay_minutes must be a positive integer"))
 	}
 	payload := map[string]any{
 		"prompt": args.Prompt,
+	}
+	if args.Condition != nil {
+		payload["condition"] = args.Condition
 	}
 	if hasDelay {
 		payload["delay_minutes"] = *args.DelayMinutes
