@@ -124,24 +124,43 @@ func TestParentRunManagesItsSubIssues(t *testing.T) {
 func TestAgentCommentsOnAFinishedIssueStartNoRuns(t *testing.T) {
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
-	if _, err := f.issues.Move(ctx, f.ws, f.child.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	out, err := f.comments.CreateWithRouting(f.leaderCtx, f.ws, f.child.Identifier, f.leader, service.CreateCommentInput{
-		Body: "Late review request " + mentionRunTarget("agent", f.review.ID),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out.TriggeredRuns) != 0 {
-		t.Fatalf("an agent comment on a done issue started %+v", out.TriggeredRuns)
-	}
-	// A person can still restart the work.
-	human, err := f.comments.CreateWithRouting(ctx, f.ws, f.child.Identifier, f.actor, service.CreateCommentInput{
-		Body: "Please look again " + mentionRunTarget("agent", f.review.ID),
-	})
-	if err != nil || len(human.TriggeredRuns) != 1 || human.TriggeredRuns[0].AgentID != f.review.ID {
-		t.Fatalf("a person's comment on a done issue = %+v, %v", human.TriggeredRuns, err)
+	for _, status := range []string{"done", "cancelled"} {
+		child, err := f.issues.Create(f.leaderCtx, f.ws, f.leader, service.IssueInput{
+			Title: new("Part " + status), ParentID: new(pgconv.UUID(f.parent.ID)), SetAssignee: true, Assignee: &service.Actor{Type: "agent", ID: f.backend.ID},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.issues.Move(ctx, f.ws, child.Identifier, service.IssueMoveInput{StatusKey: status}); err != nil {
+			t.Fatal(err)
+		}
+		// The reviewer's late comment, then the leader's mention, plain comment and reply.
+		review, err := f.comments.CreateWithRouting(ctx, f.ws, child.Identifier, service.Actor{Type: "agent", ID: f.review.ID}, service.CreateCommentInput{
+			Body: "Found one more thing " + mentionRunTarget("agent", f.backend.ID),
+		})
+		if err != nil || len(review.TriggeredRuns) != 0 {
+			t.Fatalf("%s: reviewer comment started %+v, %v", status, review.TriggeredRuns, err)
+		}
+		for name, in := range map[string]service.CreateCommentInput{
+			"mention": {Body: "Late review request " + mentionRunTarget("agent", f.review.ID)},
+			"plain":   {Body: "Anything left?"},
+			"reply":   {Body: "Thanks, noted.", ReplyToID: &review.Comment.ID},
+		} {
+			out, err := f.comments.CreateWithRouting(f.leaderCtx, f.ws, child.Identifier, f.leader, in)
+			if err != nil {
+				t.Fatalf("%s %s: %v", status, name, err)
+			}
+			if len(out.TriggeredRuns) != 0 {
+				t.Fatalf("%s: an agent's %s comment started %+v", status, name, out.TriggeredRuns)
+			}
+		}
+		// A person can still restart the work.
+		human, err := f.comments.CreateWithRouting(ctx, f.ws, child.Identifier, f.actor, service.CreateCommentInput{
+			Body: "Please look again " + mentionRunTarget("agent", f.review.ID),
+		})
+		if err != nil || len(human.TriggeredRuns) != 1 || human.TriggeredRuns[0].AgentID != f.review.ID {
+			t.Fatalf("%s: a person's comment = %+v, %v", status, human.TriggeredRuns, err)
+		}
 	}
 }
 
