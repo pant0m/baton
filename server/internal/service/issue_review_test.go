@@ -17,6 +17,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func TestProjectlessIssueUsesDefaultWorkflowReviewWithoutHandoff(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, service.RoleMember)
+
+	const reviewStatus = "in_review"
+	workflow := f.defaultWorkflow(t)
+	for i := range workflow.Steps {
+		if step := &workflow.Steps[i]; step.StatusKey == reviewStatus {
+			step.RequiresReview = true
+			step.Handler = service.StepHandler{Type: service.ActorMember, ID: &reviewer}
+		}
+	}
+	if _, err := f.WorkflowService.Update(ctx, f.ws, workflow.ID, service.WorkflowInput{
+		Name: workflow.Name, Steps: workflow.Steps,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	typ, err := f.issues.CreateType(ctx, f.ws, service.IssueTypeInput{Name: new("Unbound task")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Projectless delivery"), StatusKey: new("in_progress"), IssueTypeKey: &typ.Key,
+		Assignee: &f.actor, SetAssignee: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{
+		StatusKey: reviewStatus, Delivery: service.ReviewDelivery{Summary: "Ready for review"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Issue.StatusKey != reviewStatus {
+		t.Errorf("moved status = %q, want %q", moved.Issue.StatusKey, reviewStatus)
+	}
+	rounds, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(rounds) != 1 || rounds[0].State != "pending" || rounds[0].WorkflowID != workflow.ID || rounds[0].ReviewerID != reviewer {
+		t.Fatalf("want one pending round in default workflow %s for reviewer %s, got %+v, %v", workflow.ID, reviewer, rounds, err)
+	}
+	if moved.Issue.AssigneeType != issue.AssigneeType || moved.Issue.AssigneeID != issue.AssigneeID {
+		t.Errorf("assignee changed from %s/%v to %s/%v", issue.AssigneeType.String, issue.AssigneeID, moved.Issue.AssigneeType.String, moved.Issue.AssigneeID)
+	}
+	if runs := f.listIssueRuns(t, issue.ID); len(runs) != 0 {
+		t.Errorf("want no runs after moving to review, got %d", len(runs))
+	}
+}
+
 func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
