@@ -119,12 +119,11 @@ func TestRunTokenAgentRuntimeStatus(t *testing.T) {
 		t.Helper()
 		issueField(t, row, "id", jsonString(id))
 		issueField(t, row, "runtime_status", jsonString(status))
-		for _, key := range []string{
-			"runtime_id", "machine_name", "machine_id", "cli_kind", "cli_version",
-			"owner_user_id", "last_heartbeat_at", "capabilities", "max_concurrency", "boot_id", "generation",
-		} {
-			if _, ok := row[key]; ok {
-				t.Errorf("ordinary run response contains %q", key)
+		for key := range row {
+			switch key {
+			case "id", "name", "description", "avatar", "runtime_status", "is_chief_of_staff", "archived_at":
+			default:
+				t.Errorf("ordinary run response contains unexpected field %q", key)
 			}
 		}
 	}
