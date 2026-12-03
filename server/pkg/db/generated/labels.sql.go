@@ -92,6 +92,30 @@ func (q *Queries) DeleteLabel(ctx context.Context, arg DeleteLabelParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const getLabel = `-- name: GetLabel :one
+SELECT id, workspace_id, name, color, description, created_at, updated_at FROM labels WHERE workspace_id = $1 AND id = $2
+`
+
+type GetLabelParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) GetLabel(ctx context.Context, arg GetLabelParams) (Label, error) {
+	row := q.db.QueryRow(ctx, getLabel, arg.WorkspaceID, arg.ID)
+	var i Label
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Color,
+		&i.Description,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertIssueLabels = `-- name: InsertIssueLabels :exec
 INSERT INTO issue_labels (workspace_id, issue_id, label_id, created_at)
 SELECT $1, $2, label_id, $3

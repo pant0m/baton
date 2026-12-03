@@ -199,7 +199,7 @@ test("keeps historical replies borderless and sends to the fixed chat agent thro
   expect(screen.getByRole("menuitem", { name: t("chatAgentSettings") })).toBeTruthy();
   expect(screen.queryByRole("region", { name: t("chatWakeupsBannerLabel") })).toBeNull();
   fireEvent.click(screen.getByRole("menuitem", { name: t("wakeupScheduleButton") }));
-  expect(screen.getByLabelText(t("wakeupPromptLabel"))).toBeTruthy();
+  expect(await screen.findByLabelText(t("wakeupPromptLabel"))).toBeTruthy();
   fireEvent.click(within(screen.getByRole("region", { name: t("chatWakeupsBannerLabel") })).getByRole("button", { name: t("cancel") }));
   expect(screen.queryByRole("region", { name: t("chatWakeupsBannerLabel") })).toBeNull();
   click(t("chatComposerAdd"));

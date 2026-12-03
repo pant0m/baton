@@ -3,15 +3,15 @@
 import type { Wakeup } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { t, type MessageKey } from "../i18n";
-import { WAKEUP_STATUS_META, wakeupDescription, WakeupTime } from "../shared/wakeup-item-card";
+import { WAKEUP_STATUS_META, wakeupDescription, WakeupTime } from "../shared/wakeup-description";
 
-const firedReasonLabels: Record<Wakeup["firedReason"], MessageKey> = {
-  condition_met: "chatWakeupConditionMet",
-  deadline: "chatWakeupDeadlineReached",
-  time: "wakeupDescriptionTime",
-  "": "wakeupStatusFired",
-  unknown: "wakeupStatusFired",
-};
+const firedReasonLabels = new Map<string, MessageKey>([
+  ["condition_met", "chatWakeupConditionMet"],
+  ["deadline", "chatWakeupDeadlineReached"],
+  ["time", "wakeupDescriptionTime"],
+  ["manual", "wakeupReasonManual"],
+  ["periodic", "wakeupReasonPeriodic"],
+]);
 
 export function ChatWakeupPromise({ wakeup }: { wakeup: Wakeup }) {
   const status = WAKEUP_STATUS_META[wakeup.status];
@@ -29,11 +29,13 @@ export function ChatWakeupPromise({ wakeup }: { wakeup: Wakeup }) {
 }
 
 export function ChatWakeupDivider({ body, wakeup }: { body: string; wakeup?: Wakeup }) {
-  const reason = wakeup?.firedReason || (wakeup?.kind === "time" ? "time" : "");
+  // Each saved message carries its own reason even after a repeating rule fires again.
+  const recordedReason = /^\[Follow-up Wakeup\]\nAwaited: [^\n]*\nFired because: ([a-z_]+)\n/u.exec(body)?.[1];
+  const reason = recordedReason ?? (wakeup?.firedReason || (wakeup?.kind === "time" ? "time" : ""));
   return (
     <details className="min-w-0 border-y border-divider py-2 text-caption text-muted">
       <summary className="cursor-pointer rounded-control text-center focus-visible:outline-2 focus-visible:outline-action">
-        {t("chatWakeupReturn", { reason: t(firedReasonLabels[reason]) })}
+        {t("chatWakeupReturn", { reason: t(firedReasonLabels.get(reason) ?? "wakeupStatusFired") })}
       </summary>
       <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{body}</p>
     </details>

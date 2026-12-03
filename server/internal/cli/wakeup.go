@@ -15,12 +15,38 @@ import (
 var wakeupColumns = []string{"ID", "STATUS", "KIND", "FIRE_AT", "TARGET", "AGENT_ID", "CONDITION", "FIRED_REASON", "OBSERVED", "PROMPT"}
 
 type wakeupConditionPayload struct {
-	Type     string   `json:"type"`
-	Issue    string   `json:"issue,omitempty"`
-	Statuses []string `json:"statuses,omitempty"`
-	PRStates []string `json:"pr_states,omitempty"`
-	RunID    string   `json:"run_id,omitempty"`
-	MemberID string   `json:"member_id,omitempty"`
+	Type            string   `json:"type"`
+	Issue           string   `json:"issue,omitempty"`
+	Statuses        []string `json:"statuses,omitempty"`
+	PRStates        []string `json:"pr_states,omitempty"`
+	RunID           string   `json:"run_id,omitempty"`
+	MemberID        string   `json:"member_id,omitempty"`
+	AgentID         string   `json:"agent_id,omitempty"`
+	Outcomes        []string `json:"outcomes,omitempty"`
+	AssigneeType    string   `json:"assignee_type,omitempty"`
+	AssigneeID      string   `json:"assignee_id,omitempty"`
+	LabelID         string   `json:"label_id,omitempty"`
+	IntervalMinutes int      `json:"interval_minutes,omitempty"`
+	DailyTime       string   `json:"daily_time,omitempty"`
+	TimeZone        string   `json:"time_zone,omitempty"`
+}
+
+type wakeupRuleOptions struct {
+	Mode           string `json:"mode,omitempty"`
+	MaxFires       *int   `json:"max_fires,omitempty"`
+	DeadlineAction string `json:"deadline_action,omitempty"`
+}
+
+func (opts wakeupRuleOptions) addTo(payload map[string]any) {
+	if opts.Mode != "" {
+		payload["mode"] = opts.Mode
+	}
+	if opts.MaxFires != nil {
+		payload["max_fires"] = *opts.MaxFires
+	}
+	if opts.DeadlineAction != "" {
+		payload["deadline_action"] = opts.DeadlineAction
+	}
 }
 
 type wakeupConditionRow struct {
@@ -37,7 +63,7 @@ func (row *wakeupConditionRow) label() string {
 	if issue := cmp.Or(row.IssueIdentifier, row.IssueID); issue != "" {
 		parts = append(parts, issue)
 	}
-	for _, value := range []string{strings.Join(row.Statuses, ","), strings.Join(row.PRStates, ","), row.RunID, row.MemberID} {
+	for _, value := range []string{strings.Join(row.Statuses, ","), strings.Join(row.PRStates, ","), row.RunID, row.MemberID, row.AgentID, strings.Join(row.Outcomes, ","), row.AssigneeType, row.AssigneeID, row.LabelID, row.DailyTime, row.TimeZone} {
 		if value != "" {
 			parts = append(parts, value)
 		}
@@ -129,6 +155,8 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 		chatRef      string
 		agentIDRaw   string
 		condition    wakeupConditionPayload
+		options      wakeupRuleOptions
+		maxFires     int
 	)
 	cmd := &cobra.Command{
 		Use:   "schedule --prompt <text> [--delay-minutes <n> | --fire-at <rfc3339>] [--wait-for <type>] [--issue <ref> | --chat <id>]",
@@ -146,8 +174,12 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			hasFireAt := cmd.Flags().Changed("fire-at")
 			condition.Type = strings.ReplaceAll(strings.TrimSpace(condition.Type), "-", "_")
 			if condition.Type == "" {
-				if cmd.Flags().Changed("wait-for") || condition.Issue != "" || len(condition.Statuses)+len(condition.PRStates) > 0 || condition.RunID != "" || condition.MemberID != "" {
-					return usageError("--wait-for is required for condition wakeups")
+				for _, name := range []string{"wait-for", "wait-issue", "wait-status", "wait-pr-state", "wait-run", "wait-member",
+					"wait-agent", "wait-outcome", "wait-assignee-type", "wait-assignee", "wait-label", "interval-minutes", "daily-time", "time-zone",
+					"mode", "max-fires", "deadline-action"} {
+					if cmd.Flags().Changed(name) {
+						return usageError("--wait-for is required for condition wakeups")
+					}
 				}
 				if !hasDelay && !hasFireAt {
 					return usageError("provide --delay-minutes <n>, --fire-at <rfc3339>, or --wait-for <type>")
@@ -163,6 +195,10 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			if condition.Type != "" {
 				payload["condition"] = condition
 			}
+			if cmd.Flags().Changed("max-fires") {
+				options.MaxFires = &maxFires
+			}
+			options.addTo(payload)
 			if hasDelay {
 				payload["delay_minutes"] = delayMinutes
 			}
@@ -193,13 +229,24 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&delayMinutes, "delay-minutes", 0, "Minutes until the scheduled time or condition deadline")
-	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "RFC3339 scheduled time or condition deadline")
-	cmd.Flags().StringVar(&condition.Type, "wait-for", "", "Condition: issue-status, children-done, pull-request, run-finished, or member-comment")
+	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "RFC3339 scheduled time, condition deadline, or required periodic end time")
+	cmd.Flags().StringVar(&condition.Type, "wait-for", "", "Condition: issue-status, issue-assignee, issue-label, children-done, pull-request, run-finished, member-comment, or periodic")
 	cmd.Flags().StringVar(&condition.Issue, "wait-issue", "", "Watched issue identifier or UUID (defaults to the issue target)")
 	cmd.Flags().StringArrayVar(&condition.Statuses, "wait-status", nil, "Issue status key to wait for (repeatable)")
-	cmd.Flags().StringArrayVar(&condition.PRStates, "wait-pr-state", nil, "Pull request state to wait for: merged or closed (repeatable)")
-	cmd.Flags().StringVar(&condition.RunID, "wait-run", "", "Watched run UUID")
+	cmd.Flags().StringArrayVar(&condition.PRStates, "wait-pr-state", nil, "Pull request state to wait for: merged, closed, or checks_finished (repeatable)")
+	cmd.Flags().StringVar(&condition.RunID, "wait-run", "", "Optional specific run UUID; otherwise wait for a run on the watched issue")
 	cmd.Flags().StringVar(&condition.MemberID, "wait-member", "", "Optional workspace member user UUID to watch for comments")
+	cmd.Flags().StringVar(&condition.AgentID, "wait-agent", "", "Optional agent UUID for run-finished on an issue")
+	cmd.Flags().StringArrayVar(&condition.Outcomes, "wait-outcome", nil, "Run outcome: completed, failed, or cancelled (repeatable)")
+	cmd.Flags().StringVar(&condition.AssigneeType, "wait-assignee-type", "", "Watched assignee type: member, agent, or squad")
+	cmd.Flags().StringVar(&condition.AssigneeID, "wait-assignee", "", "Watched assignee UUID for issue-assignee")
+	cmd.Flags().StringVar(&condition.LabelID, "wait-label", "", "Watched label UUID for issue-label")
+	cmd.Flags().IntVar(&condition.IntervalMinutes, "interval-minutes", 0, "Periodic interval in minutes (1 to 10080)")
+	cmd.Flags().StringVar(&condition.DailyTime, "daily-time", "", "Daily periodic check, HH:mm")
+	cmd.Flags().StringVar(&condition.TimeZone, "time-zone", "", "IANA time zone for a daily check (defaults to UTC)")
+	cmd.Flags().StringVar(&options.Mode, "mode", "", "Event rule mode: once or repeat")
+	cmd.Flags().IntVar(&maxFires, "max-fires", 0, "Maximum firings for repeat rules (default 20, hard cap 200)")
+	cmd.Flags().StringVar(&options.DeadlineAction, "deadline-action", "", "At the deadline: wake the agent or end quietly")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Wakeup prompt delivered when fired")
 	cmd.Flags().StringVar(&issueRef, "issue", "", "Target issue identifier or UUID (defaults to BATON_ISSUE_ID)")
 	cmd.Flags().StringVar(&chatRef, "chat", "", "Target chat UUID (defaults to BATON_CHAT_ID)")
@@ -239,7 +286,7 @@ func wakeupListCommand(deps Deps) *cobra.Command {
 func wakeupCancelCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "cancel <id>",
-		Short: "Cancel a pending wakeup",
+		Short: "Cancel a wakeup and withdraw any runs it started that are still queued",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := uuid.Parse(strings.TrimSpace(args[0]))

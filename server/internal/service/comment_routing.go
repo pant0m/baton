@@ -45,6 +45,8 @@ type commentRoutingEffects struct {
 	cancelled, queued []db.Run
 	inputs            []routedRunInput
 	assignedIssue     *Issue
+	wakeups           []uuid.UUID
+	wakeupComments    []Comment
 }
 
 type commentRoutingContext struct {
@@ -247,7 +249,8 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 			}
 		}
 	}
-	return effects, nil
+	err = mergeCommentWakeups(ctx, q, out, &effects, now)
+	return effects, err
 }
 
 func (r commentRoutingContext) unfinishedRuns(ctx context.Context, q *db.Queries, targets []commentTarget) ([]db.Run, error) {
@@ -692,7 +695,7 @@ func (r commentRoutingContext) queueComment(ctx context.Context, q *db.Queries, 
 		kind, trigger = "followup_comment", "followup"
 	}
 	for _, candidate := range queued {
-		if candidate.SquadID != target.squad || candidate.IsGuest != target.guest {
+		if candidate.WakeupID.Valid || candidate.SquadID != target.squad || candidate.IsGuest != target.guest {
 			continue
 		}
 		if run.ID == uuid.Nil || candidate.CreatedAt.Before(run.CreatedAt) {

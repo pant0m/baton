@@ -46,6 +46,7 @@ type issueResponse struct {
 	SubIssueDoneCount     int64                  `json:"sub_issue_done_count"`
 	WaitingCount          int64                  `json:"waiting_count"`
 	HasCancelledBlocker   bool                   `json:"has_cancelled_blocker"`
+	HasPendingWakeup      bool                   `json:"has_pending_wakeup,omitempty"`
 	Labels                []labelSummaryResponse `json:"labels"`
 	IssueTypeKey          string                 `json:"issue_type_key,omitempty"`
 	CustomFields          map[string]string      `json:"custom_fields,omitempty"`
@@ -85,7 +86,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		Unread: row.Unread, Subscribed: row.Subscribed, SubscriberIDs: subscriberIDs,
 		Position: row.Position, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
-		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker,
+		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup,
 		Labels: toLabelSummaryResponses(row.Labels),
 	}
 	if row.IssueTypeKey != "" && row.IssueTypeKey != service.DefaultIssueTypeKey {

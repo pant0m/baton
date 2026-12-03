@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { actorSchema, date, prioritySchema, timestamp, withUnknown } from "../api/work-fields";
+import { WakeupConditionSchema } from "../issues/wakeups-schema";
 import { SquadHandoffOutcomeSchema } from "../squads/schema";
 
 const base = z.object({
@@ -10,12 +11,20 @@ const entry = <const Action extends string, Details extends z.ZodType>(action: A
   z.object({ action: z.literal(action), details });
 
 const reviewDetails = z.object({ ready_prs:z.array(z.number().int()).optional(), merged_prs:z.boolean().optional(), review_id:z.string(), round_no:z.number().int(), reviewer_id:z.string(), reason:z.string() });
+const wakeupDetails = z.object({
+  kind: withUnknown(["time", "condition"]),
+  condition: WakeupConditionSchema.nullable().default(null),
+  agent_id: z.string(),
+});
 const known = z.discriminatedUnion("action", [
   entry("sources_pending", z.object({ run_id: z.uuid(), identifiers: z.array(z.string()), undetermined: z.array(z.string()).nullish() })),
   entry("created", z.object({})),
   entry("dependency_added", z.object({ blocker_id: z.string() })),
   entry("dependency_removed", z.object({ blocker_id: z.string() })),
   entry("dependency_released", z.object({})),
+  entry("wakeup_added", wakeupDetails),
+  entry("wakeup_removed", wakeupDetails),
+  entry("labels_added", z.object({ ids: z.array(z.string()) })),
   entry("review_submitted", reviewDetails),
   entry("review_approved", reviewDetails),
   entry("review_returned", reviewDetails),

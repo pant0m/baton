@@ -29,7 +29,7 @@ import {
 } from "@baton/core";
 import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { t } from "../i18n";
 import { IssueTime } from "../issues/issue-display";
@@ -41,16 +41,18 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
-import { ChatWaitingBar } from "./chat-waiting-bar";
 import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
-import { ChatQueuedMessages } from "./chat-queued-messages";
 import { findById, findMember } from "../shared/actor-directory";
 import { formatCompactDuration, formatRunTimeWindow } from "../runs/run-display";
 import { RunLogModal } from "../runs/run-log-modal";
+
+const ChatWaitingBar = lazy(() => import("./chat-waiting-bar").then(module => ({ default: module.ChatWaitingBar })));
+
+const ChatQueuedMessages = lazy(() => import("./chat-queued-messages").then(module => ({ default: module.ChatQueuedMessages })));
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
@@ -821,21 +823,26 @@ export function ChatConversationPane({ conversation, compact = false }: {
       </div>
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
-        <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
-          scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
-          wakeups={wakeups} queryError={wakeupsQuery.error} />
-        <ChatQueuedMessages
-          key={chat.id}
-          runs={queuedRuns}
-          messages={orderedMessages}
-          activeRunId={activeRun?.id}
-          compact={compact}
-          stoppingRunId={stoppingRunId}
-          queueError={queuedStopError}
-          activeStopError={stopRun.isError && stopRun.variables?.runId === activeRun?.id ? chatErrorMessage(stopRun.error) : undefined}
-          onStop={stop}
-          onEdit={() => composerRef.current?.focusInput()}
-        />
+        {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
+          <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
+            scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
+            wakeups={wakeups} queryError={wakeupsQuery.error} />
+        </Suspense>}
+        {(queuedRuns.length > 0 || queuedStopError) && <Suspense fallback={null}>
+          <ChatQueuedMessages
+            key={chat.id}
+            runs={queuedRuns}
+            wakeups={wakeups}
+            messages={orderedMessages}
+            activeRunId={activeRun?.id}
+            compact={compact}
+            stoppingRunId={stoppingRunId}
+            queueError={queuedStopError}
+            activeStopError={stopRun.isError && stopRun.variables?.runId === activeRun?.id ? chatErrorMessage(stopRun.error) : undefined}
+            onStop={stop}
+            onEdit={() => composerRef.current?.focusInput()}
+          />
+        </Suspense>}
         <ChatComposer
           key={`composer:${chat.id}`}
           draftScope={draftScope}

@@ -1,3 +1,4 @@
+import { wakeupEditorCopy } from "../i18n/catalog/issue-wakeup-editor";
 import { createApiClient, createMemoryStorage } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -678,13 +679,13 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
   fireEvent.click(screen.getByRole("button", { name: t("issueDuplicateClear") }));
   await waitFor(() => expect(screen.queryByText(t("issueDuplicateBanner", { identifier: "ACM-2" }))).toBeNull());
 
-  // Schedule, reschedule (+30m), and cancel an Issue wakeup.
-  fireEvent.click(screen.getByRole("button", { name: t("wakeupScheduleButton") }));
-  fill(t("wakeupPromptLabel"), "Check deployment metrics");
+  // Schedule, expand, reschedule, and cancel an issue wakeup.
+  fireEvent.click(screen.getByRole("button", { name: t("issueWakeupAdd") }));
+  fireEvent.change(await screen.findByLabelText(wakeupEditorCopy.issueWakeupInstruction), { target: { value: "Check deployment metrics" } });
   fireEvent.click(screen.getByRole("button", { name: t("wakeupSubmit") }));
-  await screen.findByText("Check deployment metrics");
+  fireEvent.click(await screen.findByRole("button", { name: /Check deployment metrics/u }));
 
-  fireEvent.click(screen.getByRole("button", { name: t("wakeupReschedule30m") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("wakeupReschedule30m") }));
   await waitFor(() =>
     expect(writes.some(w => w.path === "/api/wakeups/wk-issue-1" && w.method === "PATCH")).toBe(true),
   );

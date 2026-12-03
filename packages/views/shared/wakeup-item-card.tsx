@@ -1,11 +1,11 @@
 "use client";
 
-import { describeWakeup, paths, type UpdateWakeupInput, type Wakeup, type WakeupStatus } from "@baton/core";
-import { Badge, Button, Input, Select, type BadgeTone } from "@baton/ui";
+import { paths, type UpdateWakeupInput, type Wakeup } from "@baton/core";
+import { Badge, Button, Input, Select } from "@baton/ui";
 import { useState } from "react";
-import { formatDateTimeShort, t, type MessageKey } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
-import { statusKeyLabel } from "./status-label";
+import { WAKEUP_STATUS_META, wakeupDescription, WakeupTime } from "./wakeup-description";
 
 export type WakeupPreset = "15m" | "30m" | "1h" | "4h" | "custom";
 
@@ -16,14 +16,6 @@ export const WAKEUP_PRESETS: readonly { value: WakeupPreset; minutes?: number; l
   { value: "4h", minutes: 240, label: "wakeupDelay4h" },
   { value: "custom", label: "wakeupCustomTime" },
 ];
-
-export const WAKEUP_STATUS_META: Record<WakeupStatus, { label: MessageKey; tone: BadgeTone }> = {
-  pending: { label: "wakeupStatusPending", tone: "info" },
-  fired: { label: "wakeupStatusFired", tone: "success" },
-  cancelled: { label: "wakeupStatusCancelled", tone: "neutral" },
-  failed: { label: "wakeupStatusFailed", tone: "danger" },
-  unknown: { label: "wakeupStatusUnknown", tone: "neutral" },
-};
 
 function toDatetimeLocalValue(iso: string): string {
   const dt = new Date(iso);
@@ -36,48 +28,6 @@ export function plusThirtyMinutesIso(fireAtIso: string): string {
   const currentMs = Date.parse(fireAtIso);
   const baseMs = Number.isFinite(currentMs) ? Math.max(Date.now(), currentMs) : Date.now();
   return new Date(baseMs + 30 * 60 * 1000).toISOString();
-}
-
-const prStateLabels = new Map<string, MessageKey>([
-  ["open", "wakeupPROpen"], ["draft", "wakeupPRDraft"], ["merged", "wakeupPRMerged"], ["closed", "wakeupPRClosed"],
-]);
-
-export function wakeupDescription(wakeup: Wakeup) {
-  const description = describeWakeup(wakeup);
-  const issue = description.values?.issue || t("wakeupDescriptionUnnamedIssue");
-  switch (description.key) {
-    case "wakeupDescriptionIssueStatus": {
-      const statuses = description.values.statuses.map(key => t("wakeupStatusName", { name: statusKeyLabel(key) }));
-      return statuses.length
-        ? t(description.key, { issue, statuses: statuses.join(t("wakeupConditionOr")) })
-        : t("wakeupDescriptionAnyStatus", { issue });
-    }
-    case "wakeupDescriptionPullRequest": {
-      const states = description.values.states.map(state => {
-        const label = prStateLabels.get(state);
-        return label ? t(label) : state;
-      });
-      return states.length
-        ? t(description.key, { issue, states: states.join(t("wakeupConditionOr")) })
-        : t("wakeupDescriptionAnyPR", { issue });
-    }
-    case "wakeupDescriptionChildren":
-    case "wakeupDescriptionComment":
-      return t(description.key, { issue });
-    case "wakeupDescriptionCondition":
-    case "wakeupDescriptionRun":
-    case "wakeupDescriptionTime":
-      return t(description.key);
-  }
-}
-
-export function wakeupTimeLabel(wakeup: Wakeup) {
-  const time = formatDateTimeShort(wakeup.fireAt);
-  return wakeup.kind === "condition" ? t("wakeupDeadline", { time }) : time;
-}
-
-export function WakeupTime({ wakeup }: { wakeup: Wakeup }) {
-  return <time dateTime={wakeup.fireAt} className="tabular-nums">{wakeupTimeLabel(wakeup)}</time>;
 }
 
 export function WakeupItemCard({

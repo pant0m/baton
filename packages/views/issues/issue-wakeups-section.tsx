@@ -2,24 +2,34 @@
 
 import {
   paths,
-  useCreateIssueWakeupMutation,
-  useDeleteWakeupMutation,
   useIssueWakeups,
   useMarkIssueDuplicateMutation,
   useSetIssueSubscribedMutation,
-  useUpdateWakeupMutation,
+  wakeupRemainingTime,
   type Agent,
   type IssueDetail,
+  type Member,
+  type Squad,
+  type Status,
 } from "@baton/core";
-import { Badge, Button, Callout, Field, Input, PlusIcon, Select, Textarea } from "@baton/ui";
-import { useId, useState } from "react";
+import { Badge, Button, Callout, Field, Input, PlusIcon } from "@baton/ui";
+import { lazy, Suspense, useId, useState } from "react";
 import { t } from "../i18n";
+import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { IssueHoverCard } from "../shared/issue-hover-card";
-import { plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset } from "../shared/wakeup-item-card";
+import { statusLabel } from "../shared/status-label";
+import { WAKEUP_STATUS_META, wakeupDescription, type WakeupDescriptionNames } from "../shared/wakeup-description";
+import { actorLabel } from "./issue-display";
+
+const WakeupForm = lazy(() => import("./issue-wakeup-form").then(module => ({ default: module.IssueWakeupForm })));
+const WakeupDetails = lazy(() => import("./issue-wakeup-details").then(module => ({ default: module.IssueWakeupDetails })));
+const remainingLabels = {
+  due: "wakeupRemainingDue", days: "wakeupRemainingDays", hours: "wakeupRemainingHours", minutes: "wakeupRemainingMinutes",
+} as const;
 
 export function IssueSubscriptionSection({ issue }: { issue: IssueDetail }) {
   const api = useApi();
@@ -185,242 +195,72 @@ export function IssueDuplicateSection({ issue }: { issue: IssueDetail }) {
   );
 }
 
-export function IssueWakeupsSection({
-  issueId,
-  agents,
-  hasAgentAssignee = true,
-}: {
-  issueId: string;
+export function IssueWakeupsSection({ issue, agents, members, squads, statuses }: {
+  issue: IssueDetail;
   agents?: readonly Agent[];
-  hasAgentAssignee?: boolean;
+  members: readonly Member[];
+  squads?: readonly Squad[];
+  statuses: readonly Status[];
 }) {
   const api = useApi();
-  const { id: wsId, slug } = useWorkspace();
+  const { id: wsId } = useWorkspace();
   const heading = useId();
-  const wakeupsQuery = useIssueWakeups(api, wsId, issueId);
-  const createWakeup = useCreateIssueWakeupMutation(api, wsId);
-  const updateWakeup = useUpdateWakeupMutation(api, wsId);
-  const deleteWakeup = useDeleteWakeupMutation(api, wsId);
-
+  const query = useIssueWakeups(api, wsId, issue.id);
   const [scheduling, setScheduling] = useState(false);
-  const [preset, setPreset] = useState<WakeupPreset>("30m");
-  const [customTime, setCustomTime] = useState("");
-  const [agentId, setAgentId] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [formError, setFormError] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string>();
+  const wakeups = query.data?.wakeups ?? [];
+  const labels = useWorkspaceLabels(wakeups.some(wakeup => wakeup.condition?.type === "issue_label")).data?.labels;
+  const pendingCount = wakeups.filter(wakeup => wakeup.status === "pending").length;
+  const names: WakeupDescriptionNames = {
+    localIssueId: issue.id,
+    actorName: (type, id) => actorLabel({ type, id }, members, false, agents, squads),
+    labelName: id => labels?.find(label => label.id === id)?.name ?? t("wakeupSpecifiedLabel"),
+    statusName: key => statusLabel(statuses.find(status => status.key === key) ?? key),
+  };
+  const loading = <p role="status" className="text-caption text-muted">{t("loading")}</p>;
 
-  const supported = typeof (api as { createIssueWakeup?: unknown }).createIssueWakeup === "function";
-  const wakeups = wakeupsQuery.data?.wakeups ?? [];
-  const pendingCount = wakeups.filter(w => w.status === "pending").length;
-  const activeAgents = (agents ?? []).filter(agent => agent.archivedAt === null);
-  const effectiveAgentId = !hasAgentAssignee && !agentId && activeAgents.length > 0
-    ? activeAgents[0]!.id
-    : agentId;
-  const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
-
-  async function handleCreate(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmedPrompt = prompt.trim();
-    if (!trimmedPrompt) {
-      setFormError(t("wakeupPromptRequired"));
-      return;
-    }
-    const chosenPreset = WAKEUP_PRESETS.find(item => item.value === preset);
-    let fireAt: string | undefined;
-    let delayMinutes: number | undefined = chosenPreset?.minutes;
-    if (preset === "custom") {
-      const parsedMs = Date.parse(customTime);
-      if (!Number.isFinite(parsedMs)) {
-        setFormError(t("wakeupTimeRequired"));
-        return;
-      }
-      fireAt = new Date(parsedMs).toISOString();
-      delayMinutes = undefined;
-    }
-    setFormError(undefined);
-    try {
-      await createWakeup.mutateAsync({
-        issueId,
-        input: {
-          prompt: trimmedPrompt,
-          ...(fireAt !== undefined ? { fireAt } : {}),
-          ...(delayMinutes !== undefined ? { delayMinutes } : {}),
-          ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
-        },
-      });
-      setPrompt("");
-      setCustomTime("");
-      setScheduling(false);
-    } catch (cause) {
-      setFormError(errorMessage(cause));
-    }
-  }
-
-  return (
-    <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <h3 id={heading} className="text-control font-medium text-ink">
-            {t("issueWakeupsHeading")}
-          </h3>
-          {pendingCount > 0 && (
-            <Badge tone="info">{t("wakeupPendingSummary", { count: pendingCount })}</Badge>
-          )}
-        </div>
-        {!scheduling && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!supported}
-            className="min-h-7 gap-1 px-2 text-caption"
-            onClick={() => {
-              setFormError(undefined);
-              setScheduling(true);
-            }}
-          >
-            <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>
-            <span>{t("wakeupScheduleButton")}</span>
-          </Button>
-        )}
+  return <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <h3 id={heading} className="text-control font-medium text-ink">{t("issueWakeupsHeading")}</h3>
+        {pendingCount > 0 && <Badge tone="info">{t("wakeupPendingSummary", { count: pendingCount })}</Badge>}
       </div>
-
-      {scheduling && (
-        <form onSubmit={event => void handleCreate(event)} className="grid gap-2.5 rounded-control border border-divider bg-surface-subtle/40 p-2.5">
-          <div className="flex flex-wrap gap-1" role="group" aria-label={t("wakeupScheduleButton")}>
-            {WAKEUP_PRESETS.map(option => (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={preset === option.value}
-                onClick={() => {
-                  setPreset(option.value);
-                  setFormError(undefined);
-                }}
-                className={`cursor-pointer rounded-full border px-2 py-0.5 text-dense transition-colors ${
-                  preset === option.value
-                    ? "border-action/50 bg-info-surface font-medium text-info-ink"
-                    : "border-divider bg-surface text-muted hover:text-ink"
-                }`}
-              >
-                {t(option.label)}
-              </button>
-            ))}
-          </div>
-
-          {preset === "custom" && (
-            <Field label={t("wakeupCustomTimeLabel")}>
-              {props => (
-                <Input
-                  {...props}
-                  type="datetime-local"
-                  value={customTime}
-                  disabled={createWakeup.isPending}
-                  onChange={event => {
-                    setCustomTime(event.currentTarget.value);
-                    setFormError(undefined);
-                  }}
-                />
-              )}
-            </Field>
-          )}
-
-          {activeAgents.length > 0 && (
-            <Field label={t("issueWakeupsAgentLabel")}>
-              {props => (
-                <Select
-                  {...props}
-                  value={effectiveAgentId}
-                  disabled={createWakeup.isPending}
-                  onChange={event => setAgentId(event.currentTarget.value)}
-                >
-                  {hasAgentAssignee && <option value="">{t("issueWakeupsAgentDefault")}</option>}
-                  {activeAgents.map(agent => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-          )}
-
-          <Field label={t("wakeupPromptLabel")} error={formError}>
-            {props => (
-              <Textarea
-                {...props}
-                rows={2}
-                placeholder={t("wakeupPromptPlaceholder")}
-                disabled={createWakeup.isPending}
-                value={prompt}
-                onChange={event => {
-                  setPrompt(event.currentTarget.value);
-                  setFormError(undefined);
-                }}
-              />
-            )}
-          </Field>
-
-          <div className="flex flex-wrap gap-1.5">
-            <Button type="submit" size="sm" loading={createWakeup.isPending}>
-              {t("wakeupSubmit")}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={createWakeup.isPending}
-              onClick={() => {
-                setScheduling(false);
-                setFormError(undefined);
-              }}
-            >
-              {t("cancel")}
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {wakeups.length > 0 ? (
-        <ul className="grid gap-2">
-          {wakeups.map(wakeup => (
-            <WakeupItemCard
-              key={wakeup.id}
-              wakeup={wakeup}
-              slug={slug}
-              busy={mutationBusy}
-              onReschedule30m={() => {
-                updateWakeup.mutate({
-                  id: wakeup.id,
-                  issueId,
-                  input: { fireAt: plusThirtyMinutesIso(wakeup.fireAt) },
-                });
-              }}
-              onReschedule={async input => {
-                await updateWakeup.mutateAsync({ id: wakeup.id, issueId, input });
-              }}
-              onCancel={() => {
-                updateWakeup.mutate({
-                  id: wakeup.id,
-                  issueId,
-                  input: { status: "cancelled" },
-                });
-              }}
-              onDelete={() => {
-                deleteWakeup.mutate({ id: wakeup.id, issueId });
-              }}
-            />
-          ))}
-        </ul>
-      ) : (
-        wakeupsQuery.isSuccess && !scheduling && (
-          <p className="text-caption text-muted">{t("wakeupEmpty")}</p>
-        )
-      )}
-
-      {(updateWakeup.isError || deleteWakeup.isError) && (
-        <Callout tone="warning" role="alert">
-          {errorMessage(updateWakeup.error ?? deleteWakeup.error)}
-        </Callout>
-      )}
-    </section>
-  );
+      {!scheduling && <Button variant="ghost" size="sm" className="min-h-7 shrink-0 gap-1 px-2 text-caption"
+        onClick={() => setScheduling(true)}>
+        <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>{t("issueWakeupAdd")}
+      </Button>}
+    </div>
+    {scheduling && <Suspense fallback={loading}>
+      <WakeupForm issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} onClose={() => setScheduling(false)} />
+    </Suspense>}
+    {query.isError && <Callout tone="warning" role="alert">{errorMessage(query.error)}</Callout>}
+    {query.isSuccess && !wakeups.length && !scheduling && <p className="text-caption text-muted">{t("wakeupEmpty")}</p>}
+    {wakeups.length > 0 && <ul className="grid gap-2">
+      {wakeups.map(wakeup => {
+        const selected = wakeup.id === selectedId;
+        const remaining = wakeupRemainingTime(wakeup.fireAt, Date.now());
+        const meta = WAKEUP_STATUS_META[wakeup.status];
+        return <li key={wakeup.id} data-wakeup-id={wakeup.id} className="min-w-0 rounded-control border border-divider bg-surface-subtle/40">
+          <Button variant="ghost" type="button" aria-expanded={selected} aria-controls={selected ? `wakeup-${wakeup.id}` : undefined}
+            className="h-auto w-full min-h-9 flex-col items-start gap-1 whitespace-normal px-3 py-2 text-start"
+            onClick={() => setSelectedId(selected ? undefined : wakeup.id)}>
+            <span className="font-medium wrap-anywhere">{wakeupDescription(wakeup, names)}</span>
+            {!selected && <span className="line-clamp-1 wrap-anywhere text-caption font-normal text-muted">{wakeup.prompt}</span>}
+            <span className="flex flex-wrap items-center gap-x-1.5 text-caption font-normal text-muted">
+              {wakeup.status === "pending"
+                ? <>{wakeup.mode === "repeat" ? t("issueWakeupRemainingRepeat", { count: wakeup.fireCount, cap: wakeup.maxFires }) : t("issueWakeupOnce")}
+                  <span aria-hidden="true">·</span>{t(remainingLabels[remaining.unit], { count: remaining.count })}</>
+                : t(meta.label)}
+            </span>
+          </Button>
+          {selected && <div id={`wakeup-${wakeup.id}`}><Suspense fallback={loading}>
+            <WakeupDetails wakeup={wakeup} issueId={issue.id}
+              creator={actorLabel({ type: wakeup.createdByType, id: wakeup.createdById }, members, false, agents, squads)}
+              agent={actorLabel({ type: "agent", id: wakeup.agentId }, members, false, agents, squads)}
+              onDelete={() => setSelectedId(undefined)} />
+          </Suspense></div>}
+        </li>;
+      })}
+    </ul>}
+  </section>;
 }

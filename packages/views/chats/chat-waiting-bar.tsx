@@ -7,8 +7,9 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import {
-  plusThirtyMinutesIso, WAKEUP_PRESETS, wakeupDescription, WakeupItemCard, wakeupTimeLabel, type WakeupPreset,
+  plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset,
 } from "../shared/wakeup-item-card";
+import { wakeupDescription, wakeupTimeLabel } from "../shared/wakeup-description";
 import { chatErrorMessage } from "./chat-composer";
 
 export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wakeups = [], queryError }: {

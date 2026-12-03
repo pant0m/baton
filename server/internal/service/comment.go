@@ -411,6 +411,12 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	}
 	if !out.Replayed {
 		s.publish(wsID, actor, EventCommentCreated, out.Comment)
+		for _, note := range effects.wakeupComments {
+			s.publish(wsID, Actor{Type: note.AuthorType, ID: note.AuthorID}, EventCommentCreated, note)
+		}
+		for _, id := range effects.wakeups {
+			s.publish(wsID, actor, EventWakeupChanged, WakeupChanged{ID: id, IssueID: &out.Comment.IssueID})
+		}
 		if effects.assignedIssue != nil {
 			s.publish(wsID, actor, EventIssueUpdated, *effects.assignedIssue)
 			s.publish(wsID, actor, EventActivityCreated, effects.assignedIssue.ID)

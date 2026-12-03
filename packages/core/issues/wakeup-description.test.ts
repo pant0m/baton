@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { describeWakeup } from "./wakeup-description";
-import { updateWakeupBody, WakeupSchema } from "./wakeups-schema";
+import { describeWakeup, wakeupRemainingTime } from "./wakeup-description";
+import { createIssueWakeupBody, updateWakeupBody, WakeupSchema } from "./wakeups-schema";
 
 const wire = {
   id: "wakeup-1",
@@ -41,4 +41,35 @@ test.each([
 
 test("serializes retry with an optional change of time", () => {
   expect(updateWakeupBody({ status: "pending", delayMinutes: 15 })).toEqual({ status: "pending", delay_minutes: 15 });
+});
+
+test("describes a filtered issue run and daily check", () => {
+  const run = WakeupSchema.parse({
+    ...wire, kind: "condition", mode: "repeat", max_fires: 20, fire_count: 2, deadline_action: "end",
+    condition: { type: "run_finished", issue_id: "issue-12", issue_identifier: "BAT-12", agent_id: "agent-1", outcomes: ["failed"] },
+  });
+  expect(run).toMatchObject({ mode: "repeat", maxFires: 20, fireCount: 2, deadlineAction: "end" });
+  expect(describeWakeup(run)).toEqual({
+    key: "wakeupDescriptionIssueRun", values: { issue: "BAT-12", agentId: "agent-1", outcomes: ["failed"] },
+  });
+  const daily = WakeupSchema.parse({
+    ...wire, kind: "condition", next_fire_at: wire.fire_at, condition: { type: "periodic", daily_time: "09:00", time_zone: "Asia/Shanghai" },
+  });
+  expect(describeWakeup(daily)).toEqual({ key: "wakeupDescriptionDaily", values: { time: "09:00", zone: "Asia/Shanghai" } });
+});
+
+test("serializes condition rules and an immediate trigger", () => {
+  expect(createIssueWakeupBody({
+    prompt: "Review the change",
+    condition: { type: "issue_assignee", assigneeType: "squad", assigneeId: "squad-1" },
+    mode: "repeat", maxFires: 3, deadlineAction: "end", delayMinutes: 4320,
+  })).toEqual({
+    prompt: "Review the change",
+    condition: { type: "issue_assignee", assignee_type: "squad", assignee_id: "squad-1" },
+    mode: "repeat", max_fires: 3, deadline_action: "end", delay_minutes: 4320,
+  });
+  expect(updateWakeupBody({ wakeNow: true })).toEqual({ wake_now: true });
+  expect(wakeupRemainingTime("2026-12-09T09:01:00Z", Date.parse(wire.created_at))).toEqual({
+    unit: "days", count: 7,
+  });
 });

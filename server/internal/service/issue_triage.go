@@ -72,6 +72,18 @@ func attachIssueTriageMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 		}
 	}
 
+	wakeupIDs, err := q.IssuesWithPendingWakeups(ctx, db.IssuesWithPendingWakeupsParams{WorkspaceID: wsID, IssueIds: issueIDs})
+	if err != nil {
+		return fmt.Errorf("list issues with pending wakeups: %w", err)
+	}
+	pendingWakeups := make(map[uuid.UUID]bool, len(wakeupIDs))
+	for _, id := range wakeupIDs {
+		pendingWakeups[id] = true
+	}
+	for i := range issues {
+		issues[i].HasPendingWakeup = pendingWakeups[issues[i].ID]
+	}
+
 	subRows, err := q.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
 		WorkspaceID: wsID,
 		IssueIds:    issueIDs,

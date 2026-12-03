@@ -42,7 +42,9 @@ func (h *Handler) writeWakeupError(w http.ResponseWriter, action string, err err
 		notFoundError(service.ErrIssueNotFound),
 		notFoundError(service.ErrChatNotFound),
 		forbiddenError(service.ErrRunForbidden),
+		forbiddenError(service.ErrRunTokenRevoked),
 		conflictError(service.ErrWakeupNotPending, "wakeup_not_pending"),
+		conflictError(service.ErrWakeupUnavailable, "wakeup_unavailable"),
 		conflictError(service.ErrChatArchived, "chat_archived"),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),
 	)

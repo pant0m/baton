@@ -1,3 +1,4 @@
+import { wakeupEditorCopy } from "../packages/views/i18n/catalog/issue-wakeup-editor";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -474,13 +475,24 @@ test("Phase 3 UI Walkthrough (Modules 8-13): Rich Media (Mermaid + HTML Sandbox)
     await page.getByRole("button", { name: t("commentReopenAction"), exact: true }).first().click();
     await expect(page.locator("[data-resolved-thread]")).toHaveCount(0);
 
-    // Module 13: Schedule Deferred Wakeup (+30m reschedule), Subscribe toggle, & Mark Duplicate!
+    // Module 13: Add, inspect, edit, and remove an issue wakeup rule.
     const wakeupsSection = page.getByRole("region", { name: t("issueWakeupsHeading") });
-    await wakeupsSection.getByRole("button", { name: t("wakeupScheduleButton") }).click();
-    await wakeupsSection.getByLabel(t("wakeupPromptLabel")).fill("30 分钟后自动回查网关压测流水线结果并汇总延迟 P99");
+    await wakeupsSection.getByRole("button", { name: t("issueWakeupAdd") }).click();
+    await wakeupsSection.getByLabel(wakeupEditorCopy.issueWakeupWhen).selectOption("issue_status");
+    await wakeupsSection.getByLabel(wakeupEditorCopy.issueWakeupStatus).selectOption("cancelled");
+    await wakeupsSection.getByLabel(wakeupEditorCopy.issueWakeupDeadlineAction).selectOption("end");
+    await wakeupsSection.getByLabel(wakeupEditorCopy.issueWakeupInstruction).fill("回查网关压测流水线结果并汇总延迟 P99");
     await wakeupsSection.getByRole("button", { name: t("wakeupSubmit"), exact: true }).click();
-    await expect(wakeupsSection.getByText("30 分钟后自动回查网关压测流水线结果并汇总延迟 P99")).toBeVisible();
-    await wakeupsSection.getByRole("button", { name: t("wakeupReschedule30m"), exact: true }).click();
+    const rule = wakeupsSection.getByRole("button", { name: /当状态变为/u });
+    await expect(rule).toContainText(t("issueWakeupOnce"));
+    await rule.click();
+    await expect(wakeupsSection.getByText(wakeupEditorCopy.issueWakeupDeadlineEnd, { exact: true })).toBeVisible();
+    await wakeupsSection.getByRole("button", { name: wakeupEditorCopy.issueWakeupEditInstruction }).click();
+    await wakeupsSection.getByLabel(wakeupEditorCopy.issueWakeupInstruction).fill("汇报压测指标和剩余风险");
+    await wakeupsSection.getByRole("button", { name: t("save"), exact: true }).click();
+    await expect(wakeupsSection.getByText("汇报压测指标和剩余风险", { exact: true })).toBeVisible();
+    await wakeupsSection.getByRole("button", { name: wakeupEditorCopy.issueWakeupDelete }).click();
+    await expect(rule).toHaveCount(0);
 
     // Toggle Subscribe button
     const subBtn = page.getByRole("button", { name: t("issueSubscribedAction"), exact: true });

@@ -106,6 +106,7 @@ export const chatMessages = {
   chatStreamToolResult: "输出",
   chatStreamError: "执行错误",
   chatStop: "停止",
+  chatQueuedWakeup: "唤醒 · {condition}",
   chatQueuedCount: "还有 {count} 条消息排队等待处理",
   chatQueuedMessage: "排队消息",
   chatQueuedEdit: "编辑",
