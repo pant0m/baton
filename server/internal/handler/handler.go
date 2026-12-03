@@ -428,6 +428,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/move", h.moveIssue)
+	// Runs reach this route only to reassign; see readIssueInput.
+	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
@@ -511,7 +513,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/projects/{id}/members/{user_id}", h.removeProjectMember)
 			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
 			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
-			scoped.With(allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 			scoped.Post("/api/issues/{issue}/subscribe", h.subscribeIssue)
 			scoped.Post("/api/issues/{issue}/read", h.markIssueRead)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)

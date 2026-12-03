@@ -1844,9 +1844,6 @@ func (s *mcpStdioServer) callAssignIssue(ctx context.Context, raw json.RawMessag
 	if err != nil {
 		return toolErrorResult(err)
 	}
-	if client.runAuthenticated() {
-		return toolErrorResult(authError("assigning an issue requires a personal login"))
-	}
 	person, err := resolveMCPAssignee(ctx, client, args.AssigneeType, args.AssigneeID, true)
 	if err != nil {
 		return toolErrorResult(err)

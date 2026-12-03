@@ -123,13 +123,18 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	}
 	dropUnknownJSONFields(r, fields, issueInputFields...)
 	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
-	if principal, run := middleware.RunPrincipalFrom(r.Context()); run && !principal.IsGuest {
-		if r.Method == http.MethodPost && principal.IsSquadLeader {
-			allowedRunFields = append(allowedRunFields, "assignee", "project_id")
-		}
-		// The service limits a run's reassignments to the sub-issues of its own issue.
-		if r.Method == http.MethodPatch {
-			allowedRunFields = append(allowedRunFields, "assignee")
+	principal, run := middleware.RunPrincipalFrom(r.Context())
+	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
+		allowedRunFields = append(allowedRunFields, "assignee", "project_id")
+	}
+	// A run may only reassign through PATCH; the service limits it to the sub-issues of its own issue.
+	if r.Method == http.MethodPatch && run {
+		allowedRunFields = []string{"assignee"}
+		for field := range fields {
+			if field != "assignee" {
+				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				return service.IssueInput{}, false
+			}
 		}
 	}
 	if !allowRunFields(w, r, fields, allowedRunFields...) {

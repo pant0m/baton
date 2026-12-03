@@ -262,7 +262,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		out.handoff = candidate
 	}
 	canAgentAssignTrigger := isRun && (principal.IsChiefOfStaff ||
-		(creating && explicit && principal.IsSquadLeader && !principal.IsGuest &&
+		(explicit && (principal.IsSquadLeader || !creating) && !principal.IsGuest &&
 			row.ParentID.Valid && row.ParentID.Bytes == principal.IssueID))
 	if !mayTrigger || recipient == uuid.Nil || (actor.Type == ActorAgent && !fromStep && !canAgentAssignTrigger) {
 		return out, nil
