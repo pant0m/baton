@@ -169,10 +169,8 @@ func TestWorkflowConflicts(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &list); err != nil || resp.StatusCode != http.StatusOK || len(list.Workflows) != 2 || !list.Workflows[0].IsDefault {
 		t.Fatalf("workflow list = %d %s", resp.StatusCode, body)
 	}
-	for _, method := range []string{http.MethodPut, http.MethodDelete} {
-		resp, body = workflowRequest(t, client, server, wsID, csrf, method, "/"+list.Workflows[0].ID.String(), workflowBody)
-		assertStatusError(t, resp, body, http.StatusConflict, "default_workflow", "")
-	}
+	resp, body = workflowRequest(t, client, server, wsID, csrf, http.MethodDelete, "/"+list.Workflows[0].ID.String(), "")
+	assertStatusError(t, resp, body, http.StatusConflict, "default_workflow", "")
 }
 
 func TestWorkflowEndpointsScopeAndReplace(t *testing.T) {

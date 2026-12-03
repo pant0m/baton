@@ -13,6 +13,45 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
+func TestProjectWorkflowSwitchToDefaultRequiresRemap(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	q := db.New(f.pool)
+	workflow := f.defaultWorkflow(t)
+	if _, err := f.pool.Exec(ctx, `
+		DELETE FROM workflow_steps WHERE workspace_id = $1 AND workflow_id = $2 AND status_key = 'in_review'`, f.ws, workflow.ID); err != nil {
+		t.Fatal(err)
+	}
+	source := f.create(t, workflowInput("Delivery", "in_review"))
+	projects := service.NewProjectService(f.pool, q, statusClock, nil)
+	project, err := projects.Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Project"), WorkflowID: &source.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := service.NewIssueService(f.pool, q, statusClock, f.statuses, nil)
+	issue, err := issues.Create(ctx, f.ws, service.Actor{Type: service.ActorMember, ID: f.owner}, service.IssueInput{
+		Title: new("Review needed"), StatusKey: new("in_review"), ProjectID: new(pgconv.UUID(project.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []service.StepUsage{{StatusKey: "in_review", IssueCount: 1}}
+	if missing, err := f.PreviewProjectWorkflow(ctx, f.ws, project.ID, &workflow.ID); err != nil || !slices.Equal(missing, want) {
+		t.Fatalf("preview switch to Default = %v, %v, want %v", missing, err, want)
+	}
+	_, err = f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &workflow.ID, nil)
+	var inUse service.ErrStepsInUse
+	if !errors.As(err, &inUse) || !slices.Equal(inUse.Statuses, want) {
+		t.Fatalf("switch to Default without remap = %v, want ErrStepsInUse for %v", err, want)
+	}
+	if _, err := f.SwitchProjectWorkflow(ctx, f.ws, project.ID, "owner", &workflow.ID, map[string]string{"in_review": "todo"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := issues.Get(ctx, f.ws, issue.Identifier); err != nil || got.StatusKey != "todo" {
+		t.Fatalf("remapped issue status = %q, err = %v, want todo", got.StatusKey, err)
+	}
+}
+
 func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)

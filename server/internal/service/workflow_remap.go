@@ -195,9 +195,6 @@ func projectWorkflowTarget(ctx context.Context, q *db.Queries, wsID uuid.UUID, t
 }
 
 func projectWorkflowMissing(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID, target db.Workflow) ([]StepUsage, error) {
-	if target.IsDefault && target.Name == defaultWorkflowName {
-		return nil, nil
-	}
 	rows, err := q.ProjectWorkflowMissingStatuses(ctx, db.ProjectWorkflowMissingStatusesParams{
 		WorkspaceID: wsID, ProjectID: pgconv.UUID(projectID), WorkflowID: target.ID,
 	})

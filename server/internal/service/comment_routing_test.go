@@ -607,6 +607,7 @@ func TestLeaderMentionSkipsSquadMemberWithOpenSubIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.addDefaultStep(t, customStarted.Key)
 
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
 	mode := "leader_dispatch"

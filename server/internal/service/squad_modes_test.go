@@ -246,12 +246,13 @@ func TestSquadMakerCheckerFullLoop(t *testing.T) {
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
-	// Create statuses including qa_review so Checker can move the issue forward.
-	if _, err := f.statuses.Create(ctx, f.ws, service.CreateStatusInput{
+	review, err := f.statuses.Create(ctx, f.ws, service.CreateStatusInput{
 		Name: "QA Review", Category: "started", Color: "#3366FF",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
+	f.addDefaultStep(t, review.Key)
 
 	checker := f.createBoundAgent(t, "Checker Reviewer")
 	maker := f.createBoundAgent(t, "Maker Builder")

@@ -19,11 +19,9 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
-const defaultWorkflowName = "Default"
-
 var (
 	ErrWorkflowNotFound = errors.New("workflow not found")
-	ErrDefaultWorkflow  = errors.New("default workflow name and steps are fixed and it cannot be deleted")
+	ErrDefaultWorkflow  = errors.New("default workflow cannot be deleted")
 	ErrWorkflowInUse    = errors.New("workflow is in use by a project or issue type")
 	ErrNotSupportedYet  = errors.New("squad handlers are not supported yet")
 )
@@ -150,7 +148,7 @@ func (s *WorkflowService) read(ctx context.Context, params db.ListWorkflowsParam
 }
 
 func (s *WorkflowService) Create(ctx context.Context, wsID, actor uuid.UUID, in WorkflowInput) (Workflow, error) {
-	name, err := validateWorkflowInput(in, false, nil)
+	name, err := validateWorkflowInput(in, nil)
 	if err != nil {
 		return Workflow{}, err
 	}
@@ -206,8 +204,7 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return fmt.Errorf("lock workspace for workflow update: %w", err)
 		}
-		// The built-in Default workflow name/steps are fixed; read it before
-		// locking statuses so the workflow row can be locked after status locks.
+		// Check existence before validating steps without locking the workflow ahead of statuses.
 		rows, err := q.ListWorkflows(ctx, db.ListWorkflowsParams{
 			WorkspaceID: wsID, WorkflowID: pgconv.UUID(id),
 		})
@@ -217,37 +214,26 @@ func (s *WorkflowService) UpdateWithRemap(ctx context.Context, wsID, id uuid.UUI
 		if len(rows) == 0 {
 			return ErrWorkflowNotFound
 		}
-		isBuiltinDefault := rows[0].Name == defaultWorkflowName
-		if isBuiltinDefault && strings.TrimSpace(in.Name) != defaultWorkflowName {
-			return ErrDefaultWorkflow
-		}
 		current, err := loadWorkflowSteps(ctx, q, wsID, []uuid.UUID{id})
 		if err != nil {
 			return err
 		}
 		steps := current[id]
-		name, err := validateWorkflowInput(in, isBuiltinDefault, steps)
+		name, err := validateWorkflowInput(in, steps)
 		if err != nil {
 			return err
 		}
-		var replacement []Step
-		if !isBuiltinDefault {
-			replacement, err = s.prepareSteps(ctx, tx, q, wsID, in.Steps, steps)
-			if err != nil {
-				return err
-			}
+		replacement, err := s.prepareSteps(ctx, tx, q, wsID, in.Steps, steps)
+		if err != nil {
+			return err
 		}
 		locked, err := lockWorkflow(ctx, q, wsID, id)
 		if err != nil {
 			return err
 		}
-		sameSteps := isBuiltinDefault || reflect.DeepEqual(steps, replacement)
+		sameSteps := reflect.DeepEqual(steps, replacement)
 		now := s.now()
-		if isBuiltinDefault {
-			if !slices.EqualFunc(steps, in.Steps, sameDefaultStep) {
-				return ErrDefaultWorkflow
-			}
-		} else if !sameSteps {
+		if !sameSteps {
 			required, err := s.removedStepUsage(ctx, tx, wsID, id, steps, replacement)
 			if err != nil {
 				return err
@@ -363,7 +349,7 @@ func (s *WorkflowService) Delete(ctx context.Context, wsID, id uuid.UUID) error 
 		if err != nil {
 			return err
 		}
-		if row.IsDefault || row.Name == defaultWorkflowName {
+		if row.IsDefault {
 			return ErrDefaultWorkflow
 		}
 		used, err := s.usage.UsedByProject(ctx, tx, wsID, id)
@@ -521,14 +507,7 @@ func (s *WorkflowService) removedStepUsage(ctx context.Context, tx pgx.Tx, wsID,
 	return required, nil
 }
 
-func sameDefaultStep(current, requested Step) bool {
-	return current.StatusKey == requested.StatusKey && requested.Handler.Type == "none" &&
-		!requested.RequiresReview &&
-		requested.Handler.ID == nil && requested.Instructions == "" &&
-		requested.NextStatusKey == nil && requested.BackStatusKey == nil
-}
-
-func validateWorkflowInput(in WorkflowInput, isDefault bool, previous []Step) (string, error) {
+func validateWorkflowInput(in WorkflowInput, previous []Step) (string, error) {
 	if count := utf8.RuneCountInString(strings.TrimSpace(in.Name)); count < 1 || count > 64 {
 		return "", ErrValidation{Field: "name", Message: "name must be 1 to 64 characters"}
 	}
@@ -536,14 +515,8 @@ func validateWorkflowInput(in WorkflowInput, isDefault bool, previous []Step) (s
 	if err != nil {
 		return "", err
 	}
-	if !isDefault && strings.EqualFold(name, defaultWorkflowName) {
-		return "", ErrValidation{Field: "name", Message: "Default is a reserved workflow name"}
-	}
 	if utf8.RuneCountInString(in.Description) > 256 || strings.ContainsRune(in.Description, 0) {
 		return "", ErrValidation{Field: "description", Message: "description must be at most 256 characters and contain no null characters"}
-	}
-	if isDefault {
-		return name, validateStepKeys(in.Steps)
 	}
 	return name, validateSteps(in.Steps, previous)
 }
@@ -631,36 +604,14 @@ func toWorkflow(row db.Workflow, steps []Step) Workflow {
 
 func seedDefaultWorkflow(ctx context.Context, q *db.Queries, wsID, actor uuid.UUID, now time.Time) error {
 	workflow, err := q.CreateWorkflow(ctx, db.CreateWorkflowParams{
-		WorkspaceID: wsID, Name: defaultWorkflowName, IsDefault: true,
+		WorkspaceID: wsID, Name: "Default", IsDefault: true,
 		CreatedBy: pgconv.UUID(actor), CreatedAt: now,
 	})
 	if err != nil {
 		return fmt.Errorf("create default workflow: %w", err)
 	}
-	return refreshDefaultSteps(ctx, q, wsID, workflow.ID)
-}
-
-func syncDefaultWorkflow(ctx context.Context, q *db.Queries, wsID uuid.UUID, archivedKey string, now time.Time) error {
-	id, err := q.TouchDefaultWorkflow(ctx, db.TouchDefaultWorkflowParams{WorkspaceID: wsID, UpdatedAt: now})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("update default workflow timestamp: %w", err)
-	}
-	if archivedKey != "" {
-		if err := q.RemoveDefaultWorkflowStep(ctx, db.RemoveDefaultWorkflowStepParams{
-			WorkspaceID: wsID, WorkflowID: id, StatusKey: archivedKey,
-		}); err != nil {
-			return fmt.Errorf("remove archived default workflow step: %w", err)
-		}
-	}
-	return refreshDefaultSteps(ctx, q, wsID, id)
-}
-
-func refreshDefaultSteps(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) error {
-	if err := q.RefreshDefaultWorkflowSteps(ctx, db.RefreshDefaultWorkflowStepsParams{WorkspaceID: wsID, WorkflowID: id}); err != nil {
-		return fmt.Errorf("refresh default workflow steps: %w", err)
+	if err := q.SeedDefaultWorkflowSteps(ctx, db.SeedDefaultWorkflowStepsParams{WorkspaceID: wsID, WorkflowID: workflow.ID}); err != nil {
+		return fmt.Errorf("seed default workflow steps: %w", err)
 	}
 	return nil
 }
