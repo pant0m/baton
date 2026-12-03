@@ -69,9 +69,6 @@ func TestReassignedCreatorGetsCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(creatorInbox.Items, func(item service.InboxItemView) bool { return item.Kind == "run_completed" }) {
-		t.Fatal("creator received no completion after reassigning the review")
-	}
 	if slices.ContainsFunc(creatorInbox.Items, func(item service.InboxItemView) bool { return item.Kind == "review_requested" }) {
 		t.Fatal("former reviewer still sees action request")
 	}

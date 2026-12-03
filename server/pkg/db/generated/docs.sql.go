@@ -1034,8 +1034,7 @@ FROM docs d JOIN doc_readers dr ON dr.workspace_id=d.workspace_id AND dr.doc_id=
 JOIN doc_comments c ON c.workspace_id=d.workspace_id AND c.doc_id=d.id AND c.id = $3
 WHERE d.workspace_id = $4 AND d.id = $5
 AND NOT (c.author_type='member' AND c.author_id=dr.user_id)
-AND (dr.user_id=ANY($1::uuid[]) OR (d.created_by_type='member' AND dr.user_id=d.created_by_id)
- OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
+AND (dr.user_id=ANY($1::uuid[]) OR EXISTS (SELECT 1 FROM doc_comments earlier WHERE earlier.workspace_id=d.workspace_id AND earlier.doc_id=d.id
  AND coalesce(earlier.parent_id,earlier.id) = $2::uuid AND earlier.author_type='member' AND earlier.author_id=dr.user_id))
 RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
 `

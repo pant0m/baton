@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -266,7 +268,7 @@ func TestUnifiedInboxLifecycleTabsSnoozeAndAutoHooks(t *testing.T) {
 	// Create a second newer item (comment mention) while first is snoozed.
 	advance(time.Minute)
 	if _, err := comments.Create(ownerCtx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{
-		Body: "Please check this update",
+		Body: fmt.Sprintf("Please check this update [@Member](mention://member/%s)", member),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -510,8 +512,11 @@ func TestVCSPullRequestsURLParsingWebhookAndMergeTransition(t *testing.T) {
 		t.Fatalf("prs = %+v, %v", prs, err)
 	}
 	inboxRes, err := inbox.List(ctx, f.ws, f.owner, "inbox", 50)
-	if err != nil || len(inboxRes.Items) == 0 || inboxRes.Items[0].Kind != "pr_merged" {
-		t.Fatalf("expected pr_merged inbox item, got %+v, %v", inboxRes, err)
+	// Linking and merging are visible on the issue and ask nothing of a person.
+	if err != nil || slices.ContainsFunc(inboxRes.Items, func(item service.InboxItemView) bool {
+		return item.Kind == "pr_merged" || item.Kind == "pr_linked"
+	}) {
+		t.Fatalf("expected no pull request inbox items, got %+v, %v", inboxRes, err)
 	}
 }
 

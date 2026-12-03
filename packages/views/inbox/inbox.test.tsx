@@ -92,6 +92,7 @@ test("renders inbox event kinds, unread pill, mark read/unread, mark all read, s
     wireItem({ id: "i6", kind: "pr_linked", issue_identifier: "BAT-6", issue_title: "PR link", read_at: now }),
     wireItem({ id: "i7", kind: "pr_merged", issue_identifier: "BAT-7", issue_title: "PR merge", read_at: now }),
     wireItem({ id: "i8", kind: "autopilot_triggered", issue_identifier: "BAT-8", issue_title: "Auto run", read_at: now }),
+    wireItem({ id: "i9", kind: "issue_blocked", issue_identifier: "BAT-9", issue_title: "Stopped task", body: "I need the **production** API key.", read_at: now }),
   ];
 
   const { requests, navigation } = mountInbox({ inbox: items, unreadCount: 2 });
@@ -109,9 +110,13 @@ test("renders inbox event kinds, unread pill, mark read/unread, mark all read, s
     t("inboxKindPrLinked"),
     t("inboxKindPrMerged"),
     t("inboxKindAutopilotTriggered"),
+    t("inboxKindIssueBlocked"),
   ]) {
     expect(screen.getByText(label)).toBeTruthy();
   }
+
+  // An agent's request for a person shows its comment as plain text.
+  expect(within(screen.getByText("Stopped task").closest("li")!).getByText("I need the production API key.")).toBeTruthy();
 
   // Clicking an unread issue link marks it read and navigates to the issue.
   const firstRow = screen.getByText("Assign task").closest("li")!;

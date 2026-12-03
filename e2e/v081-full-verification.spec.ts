@@ -462,9 +462,10 @@ test("v0.8.0 deep end-to-end: multi-hop failover persistence & Inbox notice, Dia
     data: { runtime_id: piRt.id, generation: piRt.generation, outcome: "completed", final_text: "Hop 2 Pi 接力成功完成。" },
   });
 
-  // Verify Inbox received run_failover notification!
+  // A failover keeps the work going, so it asks nothing of a person and stays out of the inbox.
   await page.goto(`/${owner.slug}/inbox`);
-  await expect(page.getByText(t("inboxKindRunFailover")).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { level: 1, name: t("inboxTitle") })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(t("inboxKindRunFailover"))).toHaveCount(0);
 
   // 2. Run Replay Compare: verify BOTH Metrics tab AND Tool Call Diff tab across Hop 0 vs Hop 2!
   await page.goto(`/${owner.slug}/runs/compare?left=${run0}&right=${b2.run.id}`);

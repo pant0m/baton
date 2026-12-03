@@ -49,6 +49,7 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
   comment_mention: { label: "inboxKindCommentMention", tone: "accent" },
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },
+  issue_blocked: { label: "inboxKindIssueBlocked", tone: "warning" },
   run_completed: { label: "inboxKindRunCompleted", tone: "success" },
   run_failed: { label: "inboxKindRunFailed", tone: "danger" },
   run_failover: { label: "inboxKindRunFailover", tone: "warning" },
