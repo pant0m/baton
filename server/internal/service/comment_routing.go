@@ -461,11 +461,11 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 		}
 	}
 	if !explicit {
+		leaderOnChild := acting.ID != uuid.Nil && r.actor.ID == acting.LeaderAgentID &&
+			r.source.IssueID.Valid && r.issue.ParentID == r.source.IssueID
 		t := commentTarget{}
 		switch {
-		// A leader commenting on a sub-issue of its own issue is talking to that sub-issue's assignee.
-		case r.actor.Type == ActorAgent && acting.ID != uuid.Nil &&
-			!(r.actor.ID == acting.LeaderAgentID && r.source.IssueID.Valid && r.issue.ParentID == r.source.IssueID):
+		case r.actor.Type == ActorAgent && acting.ID != uuid.Nil && !leaderOnChild:
 			if r.actor.ID == acting.LeaderAgentID {
 				break
 			}
@@ -488,6 +488,9 @@ func (r commentRoutingContext) resolve(ctx context.Context, q *db.Queries, actio
 			}
 			t.outcomes = []commentHandoff{{t.squad.Bytes, outcome}}
 		case len(human) > 0:
+		case leaderOnChild && !r.source.IsGuest && r.issue.AssigneeType.String == ActorAgent:
+			// The reply author can be a previous assignee.
+			t = commentTarget{agent: r.issue.AssigneeID.Bytes, trigger: "reply"}
 		case r.comment.ReplyToID.Valid:
 			t = commentTarget{agent: r.reply.AuthorID, trigger: "reply"}
 			if r.reply.AuthorSquadID.Valid {
