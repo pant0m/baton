@@ -47,7 +47,7 @@ export const settingsMessages = {
   workflowName: "工作流名称",
   workflowDescription: "说明",
   workflowDefault: "默认",
-  workflowDefaultHandoffScope: "交接只对使用此工作流的项目和任务类型生效；没有项目的任务只使用它的步骤，不触发交接。",
+  workflowDefaultHandoffScope: "交接只对使用此工作流的项目和任务类型生效。没有项目的任务使用它的步骤和人工验收，但不触发交接。",
   workflowProjectCount: "{count} 个项目使用",
   workflowProjectCountUnavailable: "项目数量暂不可用",
   workflowBoundProjectsLabel: "使用此工作流的项目",
@@ -1094,6 +1094,6 @@ export const englishSettingsMessages = {
   codeGithubLoginDisabled: "Not enabled on this server",
   codeHostingHint: "This only shows whether people can sign in to Baton with a GitHub account. A server admin sets it up. Reading and writing code uses the Git credentials on the runtime's machine, and opening pull requests automatically uses GITHUB_TOKEN or GH_TOKEN from the runtime's environment. Neither depends on this setting.",
   workflowsIntro: "View workflow steps, handoffs, and the projects that use them. Admins can create and edit workflows and delete non-default workflows.",
-  workflowDefaultHandoffScope: "Handoffs apply only to projects and issue types that use this workflow. Issues without a project use its steps without triggering handoffs.",
+  workflowDefaultHandoffScope: "Handoffs apply only to projects and issue types that use this workflow. Issues without a project use its steps and review gates but do not trigger handoffs.",
   errorDefaultWorkflow: "The default workflow cannot be deleted.",
 } satisfies Partial<Record<keyof typeof settingsMessages, string>>;
