@@ -38,6 +38,7 @@ export type { BodyInfo } from "./body-decorations";
 import type { connectEditor, Presence } from "./live-binding";
 
 type Props = {
+  readOnly?: boolean;
   onPresence: (presence: Presence) => void;
   onAccessCheck: () => void;
   session: DocumentSession<DocDetail>;
@@ -187,6 +188,10 @@ export function RichBody(props: Props) {
       return decorations(doc, authors, p.comments ?? [], avatar, tooltip);
     };
     function updateTrigger(ed: Editor) {
+      if (latest.current.readOnly) {
+        setTrigger(undefined);
+        return;
+      }
       if (mentionSearch.current && document.activeElement === mentionSearch.current) return;
       const { selection } = ed.state;
       if (ed.view.composing || !ed.isFocused) {
@@ -260,8 +265,10 @@ export function RichBody(props: Props) {
       });
     const fileInput = input.current!;
     const choose = () => {
-      for (const file of fileInput.files ?? [])
-        upload(file, ed.state.selection.from);
+      if (!latest.current.readOnly) {
+        for (const file of fileInput.files ?? [])
+          upload(file, ed.state.selection.from);
+      }
       fileInput.value = "";
     };
     fileInput.addEventListener("change", choose);
@@ -269,6 +276,7 @@ export function RichBody(props: Props) {
       element,
       extensions,
       content: "",
+      editable: !latest.current.readOnly,
       injectCSS: false,
       editorProps: {
         attributes: {
@@ -278,6 +286,7 @@ export function RichBody(props: Props) {
           class: "min-h-64 outline-none",
         },
         handleTextInput: (view, from, to, text) => {
+          if (latest.current.readOnly) return false;
           // The search term belongs to this reader, including when an input
           // method delivers the trigger and the term in a single text event.
           const match = /(?:^|\s)@([^@\s]+)$/u.exec(text);
@@ -291,6 +300,7 @@ export function RichBody(props: Props) {
           return true;
         },
         handlePaste: (view, event) => {
+          if (latest.current.readOnly) return false;
           const files = Array.from(event.clipboardData?.files ?? []).filter(
             (f) => f.type.startsWith("image/"),
           );
@@ -342,6 +352,7 @@ export function RichBody(props: Props) {
           return true;
         },
         handleDrop: (view, event) => {
+          if (latest.current.readOnly) return false;
           const files = Array.from(event.dataTransfer?.files ?? []).filter(
             (f) => f.type.startsWith("image/"),
           );
@@ -507,9 +518,16 @@ export function RichBody(props: Props) {
         signal: abort.signal,
       });
     async function join() {
+      if (latest.current.readOnly || abort.signal.aborted) {
+        rejoin.current = () => void join();
+        return;
+      }
       try {
         const grant = await renew();
-        if (!grant.enabled || abort.signal.aborted) return;
+        if (!grant.enabled || abort.signal.aborted || latest.current.readOnly) {
+          if (latest.current.readOnly) rejoin.current = () => void join();
+          return;
+        }
         const { connectEditor } = await import("./live-binding");
         if (abort.signal.aborted) return;
         const url = new URL("/api/collab", location.origin);
@@ -538,6 +556,7 @@ export function RichBody(props: Props) {
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected") latest.current.onAccessCheck();
             if (
+              latest.current.readOnly ||
               (reason === "document_limit" &&
                 session.limitedBodyBytes !== undefined) ||
               (reason === "rejected" && session.rejectedLive)
@@ -552,10 +571,11 @@ export function RichBody(props: Props) {
         if (abort.signal.aborted) return;
         if (err instanceof ApiError && [401, 403, 404].includes(err.status))
           latest.current.onAccessCheck();
+        else if (latest.current.readOnly) rejoin.current = () => void join();
         else retry = setTimeout(join, 5000);
       }
     }
-    if (session.limitedBodyBytes === undefined && !session.rejectedLive)
+    if (!latest.current.readOnly && session.limitedBodyBytes === undefined && !session.rejectedLive)
       void join();
     else rejoin.current = () => void join();
     return () => {
@@ -590,7 +610,11 @@ export function RichBody(props: Props) {
     props.members,
     props.agents,
   ]);
-  const ready = props.session.canJoinLive;
+  useEffect(() => {
+    editor.current?.setEditable(!props.readOnly, false);
+    if (props.readOnly) setTrigger(undefined);
+  }, [props.readOnly]);
+  const ready = !props.readOnly && props.session.canJoinLive;
   useEffect(() => {
     if (ready && rejoin.current) {
       const join = rejoin.current;

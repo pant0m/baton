@@ -378,7 +378,7 @@ export function DocRevisionPreviewDialog({
         </div>
       </DialogBody>
       <DialogFooter>
-        {!isCurrent && (
+        {!isCurrent && !currentDoc.archivedAt && (
           <Button
             variant="secondary"
             loading={pendingRollback}

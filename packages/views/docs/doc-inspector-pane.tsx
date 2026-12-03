@@ -306,7 +306,7 @@ export function DocInspectorPane({
                       >
                         {t("docHistoryPreviewAction")}
                       </Button>
-                      {!isCurrent && (
+                      {!isCurrent && !doc.archivedAt && (
                         <Button
                           variant="ghost"
                           size="sm"

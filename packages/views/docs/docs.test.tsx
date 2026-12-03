@@ -710,3 +710,102 @@ test("document rollback asks for confirmation naming the version and cancels cle
     }),
   );
 });
+
+test("archived document page is read-only, shows archived badge and restore action, and becomes editable again after restore", async () => {
+  let doc = {
+    ...makeDocSummary("doc-archive-state", "Runbook", { revision: 2 }),
+    content: "# Runbook\n\nActive steps.",
+    block_authors: [],
+  };
+  const revisions = [
+    {
+      id: "rev-2", workspace_id: workspace.id, doc_id: doc.id, revision: 2, title: "Runbook", content: doc.content,
+      summary: "Second version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+    {
+      id: "rev-1", workspace_id: workspace.id, doc_id: doc.id, revision: 1, title: "Runbook", content: "# Runbook\n\nInitial.",
+      summary: "Initial version", author_type: "member", author_id: "alice", created_at: timestamp,
+    },
+  ];
+
+  const { writes } = mountIssues(<DocsPage selectedDocId={doc.id} />, {
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/docs" && method === "GET") {
+        const includeArchived = url.searchParams.get("include_archived") === "true";
+        return Response.json({ docs: includeArchived || !doc.archived_at ? [doc] : [] });
+      }
+      if (url.pathname === `/api/docs/${doc.id}` && method === "GET") return Response.json(doc);
+      if (url.pathname === `/api/docs/${doc.id}` && method === "PATCH") {
+        const patch = body as { title?: string; content?: string; archived?: boolean };
+        doc = {
+          ...doc,
+          revision: doc.revision + 1,
+          title: patch.title ?? doc.title,
+          content: patch.content ?? doc.content,
+          archived_at: patch.archived === undefined ? doc.archived_at : patch.archived ? timestamp : null,
+        };
+        return Response.json(doc);
+      }
+      if (url.pathname === `/api/docs/${doc.id}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${doc.id}/revisions`) return Response.json({ revisions });
+      return undefined;
+    },
+  });
+
+  const contentEl = await screen.findByLabelText(t("docContentLabel"));
+  const titleInput = screen.getByLabelText(t("docTitleLabel")) as HTMLInputElement;
+  expect(contentEl.getAttribute("contenteditable")).toBe("true");
+  expect(titleInput.readOnly).toBe(false);
+  expect(screen.queryByText(t("docArchivedBadge"))).toBeNull();
+
+  // Archive from the document menu.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docArchiveAction") }));
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}`,
+      method: "PATCH",
+      body: { expected_revision: 2, archived: true },
+    }),
+  );
+
+  // Page becomes read-only, shows archived badge next to title, and offers Restore.
+  const article = contentEl.closest("article")!;
+  expect(await within(article).findByText(t("docArchivedBadge"))).toBeTruthy();
+  const restoreButton = within(article).getByRole("button", { name: t("docRestoreAction") });
+  expect(titleInput.readOnly).toBe(true);
+  expect(contentEl.getAttribute("contenteditable")).toBe("false");
+
+  // History preview remains available while rollback action is hidden when archived.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  expect(screen.queryByRole("button", { name: t("docMoveAction") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  await within(inspector).findByText("Second version");
+  expect(within(inspector).queryByRole("button", { name: t("docHistoryRollbackAction", { revision: 1 }) })).toBeNull();
+
+  // Restore makes the document editable again without reload.
+  fireEvent.click(restoreButton);
+  await waitFor(() =>
+    expect(writes.at(-1)).toEqual({
+      path: `/api/docs/${doc.id}`,
+      method: "PATCH",
+      body: { expected_revision: 3, archived: false },
+    }),
+  );
+  await waitFor(() => expect(within(article).queryByText(t("docArchivedBadge"))).toBeNull());
+  expect(within(article).queryByRole("button", { name: t("docRestoreAction") })).toBeNull();
+  expect(titleInput.readOnly).toBe(false);
+  expect(contentEl.getAttribute("contenteditable")).toBe("true");
+
+  fill(t("docTitleLabel"), "Runbook Restored");
+  await waitFor(
+    () =>
+      expect(writes.at(-1)).toEqual({
+        path: `/api/docs/${doc.id}`,
+        method: "PATCH",
+        body: { expected_revision: 4, title: "Runbook Restored" },
+      }),
+    { timeout: 3500 },
+  );
+});
