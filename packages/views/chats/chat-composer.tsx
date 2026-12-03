@@ -956,7 +956,7 @@ export function ChatComposer({
                 </div>
               )}
             </div>
-            {!readOnly && <DraftUploadPicker compact disabled={!canSend || sending} addFiles={uploads.add} inputRef={attachRef} />}
+            {!readOnly && <DraftUploadPicker compact visuallyHidden disabled={!canSend || sending} addFiles={uploads.add} inputRef={attachRef} />}
             <div className="ml-auto flex items-center gap-2">
               {!readOnly && isBusy ? (
                 isSteerable ? (

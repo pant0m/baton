@@ -73,16 +73,19 @@ export function useDraftUploads(
   return { addFiles, remove, start };
 }
 
-export function DraftUploadPicker({ compact, disabled, addFiles, inputRef }: {
+export function DraftUploadPicker({ compact, disabled, addFiles, inputRef, visuallyHidden = false }: {
   compact: boolean;
   disabled: boolean;
   addFiles: (files: File[]) => void;
   inputRef?: Ref<HTMLInputElement>;
+  visuallyHidden?: boolean;
 }) {
   return (
-    <label className={compact
-      ? "inline-flex min-h-7 w-fit cursor-pointer items-center rounded-control px-2 py-1 text-caption font-medium text-action transition-colors hover:bg-surface-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-action has-disabled:cursor-not-allowed has-disabled:opacity-60"
-      : "w-fit cursor-pointer rounded-control px-2 py-2 font-medium text-action focus-within:outline-2 focus-within:outline-action has-disabled:opacity-60"
+    <label className={visuallyHidden
+      ? "sr-only"
+      : compact
+        ? "inline-flex min-h-7 w-fit cursor-pointer items-center rounded-control px-2 py-1 text-caption font-medium text-action transition-colors hover:bg-surface-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-action has-disabled:cursor-not-allowed has-disabled:opacity-60"
+        : "w-fit cursor-pointer rounded-control px-2 py-2 font-medium text-action focus-within:outline-2 focus-within:outline-action has-disabled:opacity-60"
     }>
       {t("issueAttachFiles")}
       <input ref={inputRef} type="file" className="sr-only" multiple disabled={disabled} onChange={event => {
