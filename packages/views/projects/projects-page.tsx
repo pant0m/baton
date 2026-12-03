@@ -42,7 +42,8 @@ export function ProjectsPage() {
   }>();
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
-  const createButton = <Button disabled={!members} onClick={() => {
+  const workflows = workflowsQuery.data?.workflows;
+  const createButton = <Button disabled={!members || !workflows?.length} onClick={() => {
     setResourceLinkError(undefined);
     setCreating(true);
   }}>{t("projectCreate")}</Button>;
@@ -53,7 +54,7 @@ export function ProjectsPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>
         {projects?.length !== 0 && createButton}
       </header>
-      <LoadFeedback queries={[projectsQuery, membersQuery]} />
+      <LoadFeedback queries={[projectsQuery, membersQuery, workflowsQuery]} />
       {resourceLinkError && (
         <Callout tone="warning" role="alert">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -128,10 +129,10 @@ export function ProjectsPage() {
           </TableBody>
         </DataTable>
       )}
-      {creating && members && (
+      {creating && members && workflows && (
         <ProjectForm
           members={members}
-          workflows={workflowsQuery.data?.workflows}
+          workflows={workflows}
           pending={create.isPending || linkingResource}
           onClose={() => setCreating(false)}
           onSave={async (input, initialResource) => {

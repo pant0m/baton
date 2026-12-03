@@ -113,7 +113,7 @@ export const projectMessages = {
   projectDirectoryBrowsePath: "浏览路径",
   projectDirectoryBrowseAgain: "重新浏览目录",
   projectWorkflowLabel: "工作流",
-  projectWorkflowDefaultOption: "默认工作流（默认）",
+  projectWorkflowDefaultLabel: "{name}（默认）",
   projectInitialResourceLabel: "关联代码仓库或本地目录（可选）",
   projectInitialResourceNone: "暂不关联",
   projectInitialResourceGit: "Git 仓库",
@@ -137,4 +137,8 @@ export const projectMessages = {
   projectVerificationMaxRepair: "最大自动修复次数",
   projectVerificationBlockOnFailure: "验证失败时阻止标记完成",
   projectVerificationCheckIncomplete: "请为每条验证检查填写名称和校验命令。",
+} as const;
+
+export const englishProjectMessages = {
+  projectWorkflowDefaultLabel: "{name} (default)",
 } as const;

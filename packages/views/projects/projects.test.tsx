@@ -8,14 +8,14 @@ import { failure } from "../settings/settings-test-support";
 import { click, expectFieldError, fill, me, workspace } from "../test-support";
 import { ProjectPage } from "./project-page";
 import { ProjectsPage } from "./projects-page";
-import { mountProject, previewPath, project, projectPath, projectsPath, repository, resourcesPath } from "./project-test-support";
+import { defaultWorkflow, mountProject, previewPath, project, projectPath, projectsPath, repository, resourcesPath } from "./project-test-support";
 
 function submitCreate() {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("projectCreateSubmit") }));
 }
 
-test("project list shows progress from the api and opens the create dialog", async () => {
-  const created = { ...project, id: "new", name: "Orion" };
+test("project list shows progress and new projects bind the preselected default workflow by ID", async () => {
+  const created = { ...project, id: "new", name: "Orion", workflow_id: "default" };
   const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) => {
     if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
   });
@@ -34,10 +34,14 @@ test("project list shows progress from the api and opens the create dialog", asy
     expect(select.options[0]?.value).toBe(value);
     expect(select.options[0]?.textContent).toBe(t(defaultLabel));
   }
+  const workflow = within(dialog).getByLabelText<HTMLSelectElement>(t("projectWorkflowLabel"));
+  expect(Array.from(workflow.options, option => option.value)).toEqual(["branch", "default", "flow"]);
+  expect(workflow.value).toBe("default");
+  expect(workflow.selectedOptions[0]?.textContent).toBe(t("projectWorkflowDefaultLabel", { name: defaultWorkflow.name }));
   fill(t("projectName"), " Orion ");
   submitCreate();
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/new"));
-  expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion" } }]);
+  expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion", workflow_id: "default" } }]);
 });
 
 test("create validates the name and target date before the request", async () => {
@@ -297,7 +301,7 @@ test("editing another field preserves a former member lead and clearing it sends
 
 test("project name and icon length checks match the server", async () => {
   const { writes } = mountProject(<ProjectsPage />, (path, method) =>
-    path === projectsPath && method === "POST" ? Response.json(project, { status: 201 }) : undefined);
+    path === projectsPath && method === "POST" ? Response.json({ ...project, workflow_id: "default" }, { status: 201 }) : undefined);
   await screen.findByRole("link", { name: "Atlas" });
   click(t("projectCreate"));
   const name = "\u{1F600}".repeat(80);
@@ -314,7 +318,7 @@ test("project name and icon length checks match the server", async () => {
   fill(t("projectName"), name);
   fill(t("projectIcon"), icon);
   submitCreate();
-  await waitFor(() => expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name, icon } }]));
+  await waitFor(() => expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name, icon, workflow_id: "default" } }]));
 });
 
 test("server project name validation uses the generic field message", async () => {
@@ -373,13 +377,13 @@ test("project header shows the active workflow badge for custom and default work
 
   mountProject(<ProjectPage id={project.id} />, path => path === projectPath
     ? Response.json({
-      ...project, uses_default: true, workflow_id: "default",
+      ...project, workflow_id: "default",
       lead: { type: "member", id: "bob" }, creator: { type: "member", id: "bob" },
     }) : undefined, "member");
-  const defaultBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: t("workflowDefaultName") }) });
+  const defaultBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: "Default" }) });
   expect(defaultBadge.getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
   const panel = screen.getByRole("complementary", { name: t("projectDetails") });
-  expect(within(panel).getByRole("link", { name: t("workflowDefaultName") }).getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
+  expect(within(panel).getByRole("link", { name: "Default" }).getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
   expect(within(panel).getByText(t("workflowDefault"))).toBeTruthy();
   expect(screen.queryByLabelText(t("workflows"))).toBeNull();
 });
@@ -398,7 +402,7 @@ test("project header degrades gracefully without an alert when workflows cannot 
 });
 
 test("project creation binds a chosen workflow and associates a Git repository automatically", async () => {
-  const created = { ...project, id: "proj-git", name: "Nebula", workflow_id: "branch", uses_default: false };
+  const created = { ...project, id: "proj-git", name: "Nebula", workflow_id: "branch" };
   const { writes, navigation } = mountProject(<ProjectsPage />, (path, method, body) => {
     if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
     if (path === "/api/projects/proj-git/resources" && method === "POST") {
@@ -438,7 +442,7 @@ test("project creation binds a chosen workflow and associates a Git repository a
 });
 
 test("project creation validates and associates a local directory with an online machine", async () => {
-  const created = { ...project, id: "proj-local", name: "LocalApp" };
+  const created = { ...project, id: "proj-local", name: "LocalApp", workflow_id: "default" };
   const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) => {
     if (path === "/api/runtimes" && method === "GET") {
       return Response.json({
@@ -484,7 +488,7 @@ test("project creation validates and associates a local directory with an online
 
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/proj-local"));
   expect(writes).toEqual([
-    { path: projectsPath, method: "POST", body: { name: "LocalApp" } },
+    { path: projectsPath, method: "POST", body: { name: "LocalApp", workflow_id: "default" } },
     {
       path: "/api/projects/proj-local/resources",
       method: "POST",
@@ -498,7 +502,7 @@ test("project creation validates and associates a local directory with an online
 });
 
 test("project creation surfaces a visible error alert when binding the optional initial resource fails", async () => {
-  const created = { ...project, id: "proj-partial", name: "PartialApp" };
+  const created = { ...project, id: "proj-partial", name: "PartialApp", workflow_id: "default" };
   const { navigation } = mountProject(<ProjectsPage />, (path, method) => {
     if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
     if (path === "/api/projects/proj-partial/resources" && method === "POST") {

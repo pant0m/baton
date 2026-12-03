@@ -62,16 +62,24 @@ const workflows = [
 ] satisfies Pick<Workflow, "id" | "isDefault" | "steps">[];
 
 test.each([
-  ["project workflow", { workflowId: "delivery", usesDefault: false }, custom],
-  ["default project", { workflowId: "delivery", usesDefault: true }, defaults],
+  ["project workflow", { workflowId: "delivery" }, custom],
   ["unprojected issue", { projectId: null }, defaults],
-  ["unprojected issue with a stale project", { projectId: null, project: { workflowId: "delivery", usesDefault: false } }, defaults],
-  ["issue with loaded project", { projectId: "project", project: { workflowId: "delivery", usesDefault: false } }, custom],
+  ["unprojected issue with a stale project", { projectId: null, project: { workflowId: "delivery" } }, defaults],
+  ["issue with loaded project", { projectId: "project", project: { workflowId: "delivery" } }, custom],
   ["issue with unloaded project", { projectId: "project" }, null],
   ["issue with unloaded project set to null", { projectId: "project", project: null }, null],
-  ["missing custom workflow", { workflowId: "missing", usesDefault: false }, []],
+  ["missing custom workflow", { workflowId: "missing" }, []],
 ] as const)("applicableSteps uses the %s and preserves board order", (_name, subject, expected) => {
   expect(applicableSteps(subject, workflows)).toEqual(expected);
+});
+
+test("changing the workspace default leaves projects on their selected workflow", () => {
+  const issue = { projectId: "project", project: { workflowId: "default" } };
+  const nextWorkflows = workflows.map(workflow => ({ ...workflow, isDefault: workflow.id === "delivery" }));
+
+  expect(applicableSteps(issue, workflows)).toEqual(defaults);
+  expect(applicableSteps(issue, nextWorkflows)).toEqual(defaults);
+  expect(applicableSteps({ projectId: null }, nextWorkflows)).toEqual(custom);
 });
 
 test("applicableSteps distinguishes an unloaded workflow list from a loaded empty workflow", () => {
@@ -100,14 +108,14 @@ test("applicableSteps prioritizes an issue type's workflow over project and defa
 
   // Type workflow overrides both project workflow and default workflow, sorted by step position
   expect(applicableSteps(
-    { projectId: "project", issueTypeKey: "bug", project: { workflowId: "delivery", usesDefault: false } },
+    { projectId: "project", issueTypeKey: "bug", project: { workflowId: "delivery" } },
     withTriage,
     issueTypes,
   )?.map((s) => s.statusKey)).toEqual(["todo", "review", "done"]);
 
   // Falls back to project workflow when type has workflowId: null
   expect(applicableSteps(
-    { projectId: "project", issueTypeKey: "task", project: { workflowId: "delivery", usesDefault: false } },
+    { projectId: "project", issueTypeKey: "task", project: { workflowId: "delivery" } },
     withTriage,
     issueTypes,
   )).toEqual(custom);
@@ -190,7 +198,7 @@ test("resolveIssueWorkflow returns workflowId, isScoped, and sorted steps across
     steps: defaults,
   });
   expect(resolveIssueWorkflow(
-    { projectId: "proj-1", issueTypeKey: "task", project: { workflowId: "delivery", usesDefault: false } },
+    { projectId: "proj-1", issueTypeKey: "task", project: { workflowId: "delivery" } },
     allWorkflows,
     issueTypes,
   )).toEqual({

@@ -23,7 +23,7 @@ const time = "2026-11-27T09:23:45.123456+08:00";
 const creator = { type: "member", id: "user" };
 const project = {
   id: "project", name: "Delivery", icon: "", description: "", status: "in_progress", priority: "none",
-  lead: null, start_date: null, target_date: null, workflow_id: "custom", uses_default: false,
+  lead: null, start_date: null, target_date: null, workflow_id: "custom",
   creator, created_at: time, updated_at: time, progress: { done: 0, total: 2, cancelled: 0, percent: 0 },
 };
 const resource = {
@@ -66,7 +66,7 @@ beforeEach(() => {
   const defaultWorkflow = WorkflowSchema.parse({ ...workflow, id: "default", is_default: true, created_by: null });
   const parsedWorkflow = WorkflowSchema.parse(workflow);
   const parsedProject = ProjectSchema.parse(project);
-  const otherProject = ProjectSchema.parse({ ...project, id: "other", workflow_id: "default", uses_default: true });
+  const otherProject = ProjectSchema.parse({ ...project, id: "other", workflow_id: "default" });
   const issues = { pages: [{ issues: [issue], nextCursor: null }], pageParams: [null] };
   client.setQueryData(keys.statuses, { statuses: [] });
   client.setQueryData(keys.workflows, { workflows: [parsedWorkflow, defaultWorkflow] });
@@ -267,7 +267,7 @@ test("deletes a workflow, removes its detail and invalidates its list", async ()
 });
 
 test("switches a project's workflow and refreshes affected issues", async () => {
-  const response = { ...project, workflow_id: "default", uses_default: true };
+  const response = { ...project, workflow_id: "default" };
   const { api, check } = hookRequest({
     method: "PUT", path: "/projects/project/workflow", body: { workflow_id: null, remap }, response,
   });

@@ -1333,7 +1333,7 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
         return Response.json({
           projects: [{
             id: projectId, name: "Baton Web", icon: "", status: "in_progress", priority: "high",
-            lead: null, start_date: null, target_date: null, workflow_id: workflowId, uses_default: true,
+            lead: null, start_date: null, target_date: null, workflow_id: workflowId,
             creator: { type: "member", id: "alice" }, created_at: time, updated_at: time,
             progress: { done: 0, total: 1, cancelled: 0, percent: 0 },
           }],

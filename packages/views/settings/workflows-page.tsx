@@ -78,8 +78,7 @@ export function WorkflowsPage() {
         {workflows.data && statuses.data && workflows.data.workflows.length > 0 && (
           <ul className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
             {workflows.data.workflows.map(workflow => {
-              const usedByProjects = projectList?.filter(project =>
-                project.usesDefault ? workflow.isDefault : project.workflowId === workflow.id);
+              const usedByProjects = projectList?.filter(project => project.workflowId === workflow.id);
               const count = usedByProjects?.length;
               return (
                 <li key={workflow.id} className="grid gap-3 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">

@@ -20,7 +20,7 @@ const date = "2026-11-27T00:00:00Z";
 const alice = { type: "member", id: "alice" };
 export const project = {
   id: "atlas", name: "Atlas", icon: "", description: "", status: "in_progress", priority: "none",
-  start_date: null, target_date: null, lead: null, creator: alice, uses_default: false, workflow_id: "custom",
+  start_date: null, target_date: null, lead: null, creator: alice, workflow_id: "custom",
   created_at: date, updated_at: date, progress: { done: 0, total: 0, cancelled: 0, percent: 0 },
 };
 const statuses = [

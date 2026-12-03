@@ -28,7 +28,7 @@ const issue = {
 };
 const project = {
   id: "project", name: "Project", icon: "", description: "", status: "in_progress", priority: "none", lead: null,
-  start_date: null, target_date: null, workflow_id: "workflow", uses_default: true, creator: actor,
+  start_date: null, target_date: null, workflow_id: "workflow", creator: actor,
   created_at: time, updated_at: time, progress: { done: 1, total: 2, cancelled: 0, percent: 50 },
 };
 const comment = {
