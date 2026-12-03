@@ -76,7 +76,7 @@ func approvedReview(rounds []db.IssueReview, workflowID uuid.UUID, key string) b
 }
 
 func checkReviewPosition(steps []Step, target Step, workflowID uuid.UUID, rounds []db.IssueReview) error {
-	if target.Category == "closed" {
+	if target.Category == "closed" || target.StatusKey == blockedStatusKey {
 		return nil
 	}
 	for _, gate := range steps {
@@ -105,7 +105,10 @@ func abandonsReview(oldSteps, newSteps []Step, fromKey string, target Step, oldW
 		if oldWorkflow == newWorkflow && ok && retained.RequiresReview {
 			continue
 		}
-		if hasFrom && from.Position >= gate.Position || hasTo && toInOld.Position >= gate.Position || target.Category == "done" {
+		// Blocked pauses work even though it sorts after the review gates.
+		fromAtOrPastGate := hasFrom && fromKey != blockedStatusKey && from.Position >= gate.Position
+		toAtOrPastGate := hasTo && target.StatusKey != blockedStatusKey && toInOld.Position >= gate.Position
+		if fromAtOrPastGate || toAtOrPastGate || target.Category == "done" {
 			return true
 		}
 		for _, round := range rounds {
