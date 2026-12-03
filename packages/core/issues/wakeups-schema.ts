@@ -8,6 +8,26 @@ export type WakeupStatus = z.infer<typeof WakeupStatusSchema>;
 export const WakeupActorTypeSchema = withUnknown(["member", "agent", "squad"]);
 export type WakeupActorType = z.infer<typeof WakeupActorTypeSchema>;
 
+const WakeupConditionSchema = z.object({
+  type: withUnknown(["issue_status", "children_done", "pull_request", "run_finished", "member_comment"]).default("unknown"),
+  issue_id: z.string().nullable().default(null),
+  issue_identifier: z.string().default(""),
+  issue_title: z.string().default(""),
+  statuses: z.array(z.string()).nullish().transform(values => values ?? []),
+  pr_states: z.array(z.string()).nullish().transform(values => values ?? []),
+  run_id: z.string().nullable().default(null),
+  member_id: z.string().nullable().default(null),
+}).transform(row => ({
+  type: row.type,
+  issueId: row.issue_id,
+  issueIdentifier: row.issue_identifier,
+  issueTitle: row.issue_title,
+  statuses: row.statuses,
+  prStates: row.pr_states,
+  runId: row.run_id,
+  memberId: row.member_id,
+}));
+
 export const WakeupSchema = z
   .object({
     id: z.string(),
@@ -18,6 +38,11 @@ export const WakeupSchema = z
     created_by_type: WakeupActorTypeSchema.nullish().transform(value => value ?? "unknown"),
     created_by_id: z.string().nullish().transform(value => value ?? ""),
     prompt: z.string(),
+    kind: withUnknown(["time", "condition"]).default("time"),
+    condition: WakeupConditionSchema.nullable().default(null),
+    fired_reason: withUnknown(["", "time", "condition_met", "deadline"]).default(""),
+    observed: z.string().default(""),
+    created_run_id: z.string().nullable().default(null),
     fire_at: timestamp,
     status: WakeupStatusSchema,
     fired_run_id: z.string().nullish().transform(value => value ?? null),
@@ -34,6 +59,8 @@ export const WakeupSchema = z
     created_by_id,
     fire_at,
     fired_run_id,
+    fired_reason,
+    created_run_id,
     failure_reason,
     created_at,
     updated_at,
@@ -48,6 +75,8 @@ export const WakeupSchema = z
     createdById: created_by_id,
     fireAt: fire_at,
     firedRunId: fired_run_id,
+    firedReason: fired_reason,
+    createdRunId: created_run_id,
     failureReason: failure_reason,
     createdAt: created_at,
     updatedAt: updated_at,
@@ -109,7 +138,7 @@ export interface UpdateWakeupInput {
   fireAt?: string;
   delayMinutes?: number;
   prompt?: string;
-  status?: "cancelled";
+  status?: "cancelled" | "pending";
 }
 
 export function updateWakeupBody(input: UpdateWakeupInput) {

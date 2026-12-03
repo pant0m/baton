@@ -1497,3 +1497,93 @@ test("a chief greets an empty chat and hides the opening after the first message
   expect(screen.queryByText(opening)).toBeNull();
   expect(screen.queryByRole("group", { name: "总管推荐开场" })).toBeNull();
 });
+
+test("shows a follow-up under its reply, opens wakeup actions, and discloses fired text", async () => {
+  let wakeup = {
+    id: "wakeup-1", workspace_id: workspace.id, chat_id: "chat-1", agent_id: boundAgent.id,
+    status: "pending", kind: "condition", created_run_id: "run-1",
+    condition: { type: "issue_status", issue_identifier: "BAT-12", statuses: ["in_review", "done"] },
+    prompt: "Check BAT-12", fire_at: laterTime, created_at: time, updated_at: time,
+  };
+  const unmatched = {
+    ...wakeup, id: "unmatched-wakeup", fire_at: "2026-11-27T03:00:00Z", created_run_id: null,
+    condition: { ...wakeup.condition, type: "children_done", issue_identifier: "BAT-91" },
+  };
+  let failed = { ...unmatched, id: "failed-wakeup", status: "failed" };
+  const fired = { ...unmatched, id: "fired-wakeup", status: "fired", fired_reason: "deadline" };
+  let confirmRetry: (() => void) | undefined;
+  const detail = chatRouteResponder({
+    chat: wireChat({ pending_wakeups: 2 }),
+    messages: [
+      wireMessage({ role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "I will follow up." }),
+      wireMessage({ id: "fired-message", turn_seq: 2, run_id: "another-run", wakeup_id: "fired-wakeup", body: "[Scheduled Wakeup] Check BAT-12" }),
+    ],
+  });
+  const { writes } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) => {
+    if (path === "/api/chats/chat-1/wakeups") {
+      return Response.json({ wakeups: [unmatched, failed, wakeup, fired] });
+    }
+    if (path === "/api/wakeups/wakeup-1" && method === "PATCH") {
+      wakeup = { ...wakeup, fire_at: "2026-11-27T02:30:00Z" };
+      return Response.json({ wakeup });
+    }
+    if (path === "/api/wakeups/failed-wakeup" && method === "PATCH") {
+      return new Promise<Response>(resolve => {
+        confirmRetry = () => {
+          failed = { ...failed, status: "pending" };
+          resolve(Response.json({ wakeup: failed }));
+        };
+      });
+    }
+    return detail(path, method);
+  });
+  const card = await screen.findByText(/会回来汇报.*BAT-12/);
+  expect(card.textContent).toContain("「审核中」或「已完成」");
+  expect(card.closest("details")?.previousElementSibling?.textContent).toContain("I will follow up.");
+  const bar = screen.getByRole("button", { name: /等待中.*BAT-12.*截止/ });
+  expect(bar.textContent).toContain(t("wakeupPendingSummary", { count: 2 }));
+  expect(bar.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(bar);
+  expect(bar.getAttribute("aria-expanded")).toBe("true");
+  const panel = within(screen.getByRole("region", { name: t("chatWakeupsBannerLabel") }));
+  expect(panel.getByText("BAT-91 的子任务全部完成", { selector: '[data-wakeup-id="unmatched-wakeup"] p' })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "重试唤醒" }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/failed-wakeup", method: "PATCH", body: { status: "pending" },
+  }));
+  expect(bar.textContent).toContain(t("wakeupPendingSummary", { count: 2 }));
+  await act(async () => confirmRetry?.());
+  await within(bar).findByText(t("wakeupPendingSummary", { count: 3 }));
+
+  const wakeupRow = panel.getAllByRole("listitem")
+    .find(item => item.getAttribute("data-wakeup-id") === wakeup.id)!;
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("wakeupRescheduleCustom") }));
+  fireEvent.change(within(wakeupRow).getByRole("combobox", { name: "改期方式" }), { target: { value: "1h" } });
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("wakeupRescheduleSave") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/wakeup-1", method: "PATCH", body: { delay_minutes: 60 },
+  }));
+
+  const divider = screen.getByText("回来汇报 · 已到截止时间");
+  expect(divider.closest("details")?.open).toBe(false);
+  fireEvent.click(divider);
+  expect(divider.closest("details")?.open).toBe(true);
+  expect(screen.getByText("[Scheduled Wakeup] Check BAT-12")).toBeTruthy();
+});
+
+test("the chat list shows waiting for idle chats and omits it during a reply", async () => {
+  const idle = wireChat({ pending_wakeups: 1 });
+  const busy = wireChat({ id: "chat-busy", title: "正在检查", pending_wakeups: 2 });
+  const detail = chatRouteResponder({ chat: idle, messages: [] });
+  const { client } = mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), (path, method) => {
+    if (path === "/api/chats") return Response.json({ chats: [idle, busy] });
+    if (path === "/api/chats/chat-busy") {
+      return Response.json({ chat: busy, messages: [], active_run: wireRun({ chat_id: busy.id, status: "running" }) });
+    }
+    return detail(path, method);
+  });
+  expect(await screen.findByText(t("chatWakeupWaitingPreview"))).toBeTruthy();
+  await waitFor(() => expect(client.getQueryState(workKeys.chat(workspace.id, busy.id, { limit: 1 }))?.status).toBe("success"));
+  const busyRow = screen.getByRole("link", { name: busy.title }).closest("li");
+  expect(busyRow?.textContent).not.toContain(t("chatWakeupWaitingPreview"));
+});

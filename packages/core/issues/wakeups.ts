@@ -10,6 +10,7 @@ import type {
 } from "./wakeups-schema";
 
 export * from "./wakeups-schema";
+export { describeWakeup } from "./wakeup-description";
 
 export function issueWakeupsQueryOptions(api: ApiClient, wsId: string, issueId: string) {
   return queryOptions({
@@ -61,7 +62,11 @@ async function refreshWakeupScope(
     jobs.push(invalidateWithFreshRead(client, { queryKey: workKeys.issueWakeups(wsId, target.issueId), exact: true }));
   }
   if (target.chatId) {
-    jobs.push(invalidateWithFreshRead(client, { queryKey: workKeys.chatWakeups(wsId, target.chatId), exact: true }));
+    jobs.push(
+      invalidateWithFreshRead(client, { queryKey: workKeys.chatWakeups(wsId, target.chatId), exact: true }),
+      invalidateWithFreshRead(client, { queryKey: workKeys.chat(wsId, target.chatId) }),
+      invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+    );
   }
   if (jobs.length === 0) {
     jobs.push(
