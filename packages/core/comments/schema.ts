@@ -27,6 +27,7 @@ export const CommentSchema = z.object({
   issue_id: z.string(),
   root_id: z.string().nullable(),
   reply_to_id: z.string().nullable(),
+  source_run_id: z.string().nullish(),
   author: actorSchema,
   body: z.string(),
   is_note: z.boolean(),
@@ -46,8 +47,9 @@ export const CommentSchema = z.object({
   }).transform(({ agent_id, agent_name, delivered_at }) => ({
     agentId: agent_id, agentName: agent_name, deliveredAt: delivered_at ?? null,
   }))).default([]),
-}).transform(({ issue_id, root_id, reply_to_id, is_note, created_at, updated_at, resolved_at, resolved_by, ...comment }) => ({
+}).transform(({ issue_id, root_id, reply_to_id, source_run_id, is_note, created_at, updated_at, resolved_at, resolved_by, ...comment }) => ({
   ...comment, issueId: issue_id, rootId: root_id, replyToId: reply_to_id, isNote: is_note,
+  ...(source_run_id ? { sourceRunId: source_run_id } : {}),
   createdAt: created_at, updatedAt: updated_at, resolvedAt: resolved_at, resolvedBy: resolved_by,
 }));
 
@@ -79,6 +81,7 @@ export type BusyActionInput = {
 export type CreateCommentInput = {
   body: string;
   replyToId?: string;
+  isNote?: boolean;
   attachmentIds?: readonly string[];
   client_op_id?: string;
   busy_actions?: Readonly<Record<string, BusyActionInput>>;

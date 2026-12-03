@@ -78,6 +78,9 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 		if err != nil {
 			return err
 		}
+		if parent.StartDeferred {
+			return nil
+		}
 		if parent.AssigneeType.String == ActorSquad && parent.AssigneeID.Valid {
 			if _, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{WorkspaceID: ws, Ids: []uuid.UUID{parent.AssigneeID.Bytes}}); err != nil {
 				return err

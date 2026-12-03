@@ -190,7 +190,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
     });
     await test.step("Assign shared MCP with a write-only header", () => configureMcp(page, owner.slug, owner.id, agentUrl));
 
-    await test.step("Move a backlog issue and observe logs, comment, and board status live", async () => {
+    await test.step("Defer a backlog start, then follow a comment run live", async () => {
       await page.goto(boardPath);
       const unrelated = "Unassigned issue";
       await createIssue(page, unrelated, { assignee: "none" });
@@ -206,8 +206,22 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(activity.getByRole("link", { name: t("runViewLogs"), exact: true })).toHaveCount(0);
       await status(issuePage).selectOption("in_progress");
       await issuePage.getByRole("dialog", { name: t("issueBacklogStartTitle"), exact: true })
-        .getByRole("button", { name: t("issueBacklogStart"), exact: true }).click();
+        .getByRole("button", { name: t("issueBacklogDefer"), exact: true }).click();
+      await expect(status(issuePage)).toHaveValue("in_progress");
+      await expect(button(issuePage, "issueStartDeferred")).toBeVisible();
+      expect(await issueRuns(page, owner.id, issue.id)).toEqual([]);
+      await expect(issuePage.getByRole("button", { name: `${agentName} · ${t("commentRecipientStart")}`, exact: true })).toBeVisible();
+      const brief = "Check the release notes before delivery.";
+      await field(issuePage, "issueCommentBody").fill(brief);
+      await button(issuePage, "issueSend").click();
       const run = await waitForRun(page, owner.id, issue.id, 1, "running");
+      const thread = activity.getByRole("region", { name: t("issueRunCommentThread"), exact: true }).filter({ hasText: brief });
+      await expect(thread.getByText(t("issueRunAwaitingAgent"), { exact: true })).toBeVisible();
+      await expect(button(thread, "runFullLog")).toBeVisible();
+      await expect(button(thread, "runStop")).toBeVisible();
+      await expect(issuePage.getByText(t("issueAgentWorking", { name: agentName }), { exact: true })).toBeVisible();
+      const runList = issuePage.getByRole("region", { name: t("runLogs"), exact: true });
+      await expect(runList.getByRole("link", { name: t("issueRunOpenLatest"), exact: true })).toHaveAttribute("href", `/${owner.slug}/runs/${run.id}`);
       await expect(issueLink(column(page, t("statusInProgress")), title)).toBeVisible();
       const logs = await context.newPage();
       const logSocket = await observeRealtime(logs);
@@ -217,6 +231,9 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const navigations = documentRequests(logs, issuePage, page);
 
       await releasePi(daemon, run.id, "stream");
+      await expect(thread.getByText(/baton_cli/u)).toBeVisible();
+      await button(thread, "runLiveExpand").click();
+      await expect(thread.getByRole("list", { name: t("runLiveRecentSteps"), exact: true })).toBeVisible();
       const tool = logs.getByRole("button", { name: /baton_cli/u });
       const reply = logs.getByRole("button", { name: t("runStepReply") });
       await expect(tool).toContainText(t("runToolRunning"));
@@ -235,8 +252,12 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await logs.getByText(t("runUsageByModel"), { exact: true }).click();
       const usage = logs.getByRole("row").filter({ hasText: "fake-pi-1.6.1" });
       await expect(usage.getByRole("cell", { name: "214", exact: true })).toBeVisible();
-      const comment = issuePage.getByRole("article").filter({ hasText: "Review is ready from fake Pi." });
+      const comment = thread.getByRole("article").filter({ hasText: "Review is ready from fake Pi." });
       await expect(comment.getByText(agentName, { exact: true })).toBeVisible();
+      await expect(button(thread, "runStop")).toHaveCount(0);
+      await expect(field(thread, "issueReplyBody")).toBeVisible();
+      await expect(thread.getByText(/条动态$/u)).toBeVisible();
+      await expect(runList.getByRole("listitem").filter({ hasText: brief })).toContainText(t("runCompleted"));
       await expect(status(issuePage)).toHaveValue("in_review");
       await expect(issueLink(column(page, t("statusInReview")), title)).toBeVisible();
       expect(navigations).toEqual([]);

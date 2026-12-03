@@ -130,7 +130,7 @@ type StartWorkflow = {
 
 export function issueStartOutcome({
   assignee, statusKey, statusCategory, waitingCount = 0, projectId, before, change = "assignment",
-  workflow, assigneeAvailable = true,
+  workflow, assigneeAvailable = true, deferStart = false, startDeferred = false,
 }: AssignmentState & {
   statusCategory?: StatusCategory;
   waitingCount?: number;
@@ -138,7 +138,9 @@ export function issueStartOutcome({
   change?: "assignment" | "status";
   workflow?: StartWorkflow;
   assigneeAvailable?: boolean;
-}): "none" | "backlog" | "closed" | "prerequisites" | "start" {
+  deferStart?: boolean;
+  startDeferred?: boolean;
+}): "none" | "backlog" | "closed" | "prerequisites" | "deferred" | "start" {
   if (!assigneeAvailable || (assignee?.type !== "agent" && assignee?.type !== "squad")) return "none";
   if (before && before.projectId !== projectId) return "none";
   if (change === "status" && before?.statusKey !== "backlog") return "none";
@@ -146,6 +148,7 @@ export function issueStartOutcome({
   if (statusKey === "backlog") return "backlog";
   if (statusCategory === "closed" || statusKey === "cancelled" ||
     before?.statusKey === "backlog" && (statusCategory === "done" || statusKey === "done")) return "closed";
+  if (change === "assignment" && startDeferred) return "deferred";
   if (change === "status") {
     const targetStep = workflow?.steps?.find(step => step.statusKey === statusKey);
     if (!targetStep || targetStep.requiresReview) return "none";
@@ -153,6 +156,7 @@ export function issueStartOutcome({
     if (statusKey !== "blocked" && workflow?.steps?.some(step => step.requiresReview && step.position < targetStep.position)) return "none";
     const handler = targetStep.handler;
     if (workflow?.isScoped && handler.id && (handler.type !== assignee.type || handler.id !== assignee.id)) return "none";
+    if (deferStart) return "deferred";
   }
   if (waitingCount > 0) return "prerequisites";
   return "start";

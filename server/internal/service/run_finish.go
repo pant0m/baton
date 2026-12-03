@@ -759,7 +759,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if err != nil {
 				return fmt.Errorf("move issue after run failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, SourceRunID: row.ID}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)
@@ -1109,7 +1109,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if err != nil {
 				return fmt.Errorf("move issue after stranded failover failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, SourceRunID: row.ID}); err != nil {
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)

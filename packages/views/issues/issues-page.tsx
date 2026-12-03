@@ -471,7 +471,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   };
 
   async function send(issue: Issue, target: MoveTarget, confirmed: {
-    memberId?: string; delivery?: ReviewDeliveryInput; backlog?: boolean;
+    memberId?: string; delivery?: ReviewDeliveryInput; backlog?: { deferStart?: true };
   } = {}) {
     // Re-read both columns. Earlier optimistic moves may have changed their displayed order.
     const current = cardsIn(issue.statusKey)?.find(card => card.id === issue.id);
@@ -504,7 +504,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     }
     if (!handler && !confirmed.memberId && !confirmed.backlog &&
       issueStart.confirmBacklogExit([{ issue: current, workflow: issueResolved }], target.statusKey,
-        () => { void send(current, target, { backlog: true }); })) return;
+        deferStart => { void send(current, target, { backlog: { deferStart } }); })) return;
     const button = target.menuTrigger;
     const source = cardsIn(current.statusKey) ?? [];
     const sourceIndex = source.findIndex(card => card.id === current.id);
@@ -515,7 +515,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     } : null;
     if (focus) menuFocus.current = focus;
     try {
-      await move.mutateAsync({ id: current.id, input: { ...input, ...confirmed.delivery } });
+      await move.mutateAsync({ id: current.id, input: { ...input, ...confirmed.delivery, ...confirmed.backlog } });
       setRefusal(undefined);
       const status = statusName(target.statusKey);
       if (!button) {

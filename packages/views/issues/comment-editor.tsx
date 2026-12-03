@@ -1,15 +1,14 @@
 import {
   docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
-  type Attachment, type Member,
+  type Actor, type Agent, type Attachment, type Member,
 } from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { CommentRoutingPreview } from "./comment-routing-preview";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
@@ -32,7 +31,7 @@ type Props = {
   submitLabel: string;
   pending: boolean;
   error?: string;
-  onSubmit: (text: string, ids: string[]) => Promise<unknown>;
+  onSubmit: (text: string, ids: string[], note?: true) => Promise<unknown>;
   onDraftChange?: () => void;
   onRemoveStoredAttachment?: (id: string) => void;
   onCancel?: () => void;
@@ -46,13 +45,17 @@ type Props = {
   autoFocus?: boolean;
   comment?: "create" | "edit" | "discussion";
   compact?: boolean;
+  assignee?: Actor | null;
+  recipientAgents?: readonly Agent[];
 };
 
 const limit = 100_000;
+const CommentRecipientChip = lazy(() => import("./comment-recipient-chip"));
 
 export function CommentEditor({
   issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
+  assignee, recipientAgents,
 }: Props) {
   const { id, slug } = useWorkspace();
   const api = useApi();
@@ -60,6 +63,7 @@ export function CommentEditor({
   const textarea = useRef<HTMLTextAreaElement>(null);
   // The input shows mention links by name; `markdown` is what gets previewed and submitted.
   const [markdown, setMarkdown] = useState(initial);
+  const [note, setNote] = useState(false);
   const restore = useRef(false);
   const composing = useRef(false);
   const pendingDictation = useRef<string[]>([]);
@@ -255,11 +259,17 @@ export function CommentEditor({
       return;
     }
     setMention(undefined);
-    void onSubmit(markdown, files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []));
+    const ids = files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []);
+    void (note ? onSubmit(markdown, ids, true) : onSubmit(markdown, ids));
   }
 
+  const recipients = comment === "create" && <Suspense fallback={null}>
+    <CommentRecipientChip issueId={issueId} body={markdown} replyToId={replyToId}
+      assignee={assignee} agents={recipientAgents ?? agents.data?.agents} note={note} disabled={pending}
+      onNoteChange={value => { setNote(value); onDraftChange?.(); }} />
+  </Suspense>;
   const compactToolbarActions = <>
-    {comment === "create" && <span className="hidden min-w-0 truncate text-caption text-muted sm:inline">{t("commentNoteHint")}</span>}
+    {recipients}
     <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
       {!preview && (
         <VoiceDictationButton
@@ -348,7 +358,6 @@ export function CommentEditor({
         />
       </div>}
     </Field>}
-    {comment === "create" && !pending && <CommentRoutingPreview issueId={issueId} body={markdown} replyToId={replyToId} />}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
     {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} compact onChange={nextFiles => {
       setFiles(nextFiles);
@@ -366,6 +375,7 @@ export function CommentEditor({
         onRemoveStoredAttachment={onRemoveStoredAttachment}
         removeLink={removeLink} />}
       <div className="flex flex-wrap items-center gap-2">
+        {recipients}
         <Button type="submit" loading={pending} disabled={submitDisabled}>
           {submitLabel}
         </Button>

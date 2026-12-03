@@ -1654,6 +1654,43 @@ func (q *Queries) ListQueuedRoutedRunsForRuntime(ctx context.Context, arg ListQu
 	return items, nil
 }
 
+const listRunCosts = `-- name: ListRunCosts :many
+SELECT run_id, sum(cost_usd)::double precision AS cost_usd
+FROM run_usage
+WHERE workspace_id = $1 AND run_id = ANY($2::uuid[]) AND cost_usd IS NOT NULL
+GROUP BY run_id
+`
+
+type ListRunCostsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunIds      []uuid.UUID `json:"run_ids"`
+}
+
+type ListRunCostsRow struct {
+	RunID   uuid.UUID `json:"run_id"`
+	CostUsd float64   `json:"cost_usd"`
+}
+
+func (q *Queries) ListRunCosts(ctx context.Context, arg ListRunCostsParams) ([]ListRunCostsRow, error) {
+	rows, err := q.db.Query(ctx, listRunCosts, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunCostsRow{}
+	for rows.Next() {
+		var i ListRunCostsRow
+		if err := rows.Scan(&i.RunID, &i.CostUsd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunProjectResources = `-- name: ListRunProjectResources :many
 SELECT id, workspace_id, project_id, kind, ref, label, position, created_by, created_at, updated_at, verification_policy FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 ORDER BY position, id

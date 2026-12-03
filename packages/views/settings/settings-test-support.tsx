@@ -55,7 +55,7 @@ export function mountSettings(
     const path = requestUrl.pathname;
     const method = options?.method ?? "GET";
     const body: unknown = typeof options?.body === "string" ? JSON.parse(options.body) : undefined;
-    if (method !== "GET") writes.push({ path, method, body });
+    if (method !== "GET" && !path.endsWith("/comments/preview")) writes.push({ path, method, body });
     return respond(path, method, body, requestUrl.searchParams);
   });
   const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });

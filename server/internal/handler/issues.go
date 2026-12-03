@@ -45,6 +45,7 @@ type issueResponse struct {
 	SubIssueCount         int64                  `json:"sub_issue_count"`
 	SubIssueDoneCount     int64                  `json:"sub_issue_done_count"`
 	WaitingCount          int64                  `json:"waiting_count"`
+	StartDeferred         bool                   `json:"start_deferred,omitempty"`
 	HasCancelledBlocker   bool                   `json:"has_cancelled_blocker"`
 	HasPendingWakeup      bool                   `json:"has_pending_wakeup,omitempty"`
 	Labels                []labelSummaryResponse `json:"labels"`
@@ -86,7 +87,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		Unread: row.Unread, Subscribed: row.Subscribed, SubscriberIDs: subscriberIDs,
 		Position: row.Position, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
-		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup,
+		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup, StartDeferred: row.StartDeferred,
 		Labels: toLabelSummaryResponses(row.Labels),
 	}
 	if row.IssueTypeKey != "" && row.IssueTypeKey != service.DefaultIssueTypeKey {
@@ -108,7 +109,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 var issueInputFields = []string{
 	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
 	"description_attachment_ids", "attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
-	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id",
+	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id", "defer_start",
 }
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
@@ -156,6 +157,16 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	for field, raw := range fields {
 		var ok bool
 		switch field {
+		case "defer_start":
+			if r.Method != http.MethodPatch {
+				writeValidationError(w, field, "defer_start requires updating an existing issue")
+				return service.IssueInput{}, false
+			}
+			var value *bool
+			value, ok = readIssueValue[bool](w, field, raw)
+			if ok {
+				in.DeferStart = *value
+			}
 		case "depends_on":
 			var refs *[]string
 			refs, ok = readIssueValue[[]string](w, field, raw)
@@ -501,7 +512,7 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// position is known and refused: a move places the issue between neighbours.
-	dropUnknownJSONFields(r, fields, "status_key", "before_id", "after_id", "review_summary", "review_comment_id", "position")
+	dropUnknownJSONFields(r, fields, "status_key", "before_id", "after_id", "review_summary", "review_comment_id", "position", "defer_start")
 	if !allowRunFields(w, r, fields, "status_key", "review_comment_id") {
 		return
 	}
@@ -514,6 +525,12 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	for field, raw := range fields {
 		switch field {
 		case "status_key":
+		case "defer_start":
+			value, ok := readIssueValue[bool](w, field, raw)
+			if !ok {
+				return
+			}
+			in.DeferStart = *value
 		case "before_id", "after_id":
 			id, ok := readIssueUUID(w, field, raw)
 			if !ok {
@@ -551,6 +568,19 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 		issueResponse
 		Rebalanced bool `json:"rebalanced"`
 	}{issueResponse: toIssueResponse(result.Issue), Rebalanced: result.Rebalanced})
+}
+
+func (h *Handler) startDeferredIssue(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	issue, err := h.issues.StartDeferred(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeIssueError(w, "start deferred issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toIssueDetailResponse(issue))
 }
 
 func (h *Handler) listIssueChildren(w http.ResponseWriter, r *http.Request) {

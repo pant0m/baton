@@ -176,8 +176,8 @@ export function formatRunTimeWindow(
   };
 }
 
-export function RunDuration({ startedAt, finishedAt, status }: Pick<Run, "startedAt" | "finishedAt" | "status">) {
-  const live = status === "running" && Boolean(startedAt) && !finishedAt;
+export function RunDuration({ startedAt, finishedAt, status, live: forceLive }: Pick<Run, "startedAt" | "finishedAt" | "status"> & { live?: boolean }) {
+  const live = (forceLive || status === "running") && Boolean(startedAt) && !finishedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!live) return;
@@ -209,13 +209,13 @@ export function isRetryableRun(run: Pick<Run, "scope" | "status">) {
   return run.scope === "issue" && (run.status === "failed" || run.status === "cancelled");
 }
 
-export function RunStopButton({ run }: { run: Run }) {
+export function RunStopButton({ run, size }: { run: Run; size?: "sm" }) {
   const api = useApi();
   const { id } = useWorkspace();
   const stop = useCancelRunMutation(api, id);
   if (run.workspaceId !== id || !isActiveRun(run.status)) return null;
   return <div className="grid justify-items-start gap-2">
-    <Button variant="ghost" loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
+    <Button variant="ghost" size={size} loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
     {stop.isError && <Callout tone="warning" role="alert">{errorMessage(stop.error)}</Callout>}
   </div>;
 }

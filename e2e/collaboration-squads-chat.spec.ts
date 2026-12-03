@@ -64,7 +64,7 @@ function documentNavigations(page: Page) {
   return navigations;
 }
 
-async function mention(page: Page, agent: string, text: string) {
+async function mention(page: Page, agent: string, text: string, note = false) {
   const editor = label(page, t("issueCommentBody"));
   await editor.fill(text + " @");
   // The option label gains live workload (" · 执行中 1") while the agent is busy.
@@ -72,6 +72,18 @@ async function mention(page: Page, agent: string, text: string) {
   await page.getByRole("option", { name }).click();
   // The editor shows the mention by name; the canonical link is only in the submitted comment.
   await expect(editor).toHaveValue(`${text} @${agent} `);
+  if (note) {
+    await button(page, `${agent} · ${t("commentRecipientStart")}`).click();
+    const menu = page.getByRole("menu").filter({ has: page.getByRole("menuitemradio", { name: t("commentRecipientNoStart") }) });
+    await menu.getByRole("menuitemradio", { name: t("commentRecipientNoStart"), exact: true }).click();
+    const posted = page.waitForResponse(response => response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/comments"));
+    await button(page, t("issueSend")).click();
+    const response = await posted;
+    expect(response.status()).toBe(201);
+    expect(await response.json()).toMatchObject({ comment: { is_note: true }, triggered_runs: [] });
+    return;
+  }
   await button(page, t("issueSend")).click();
 }
 
@@ -152,11 +164,15 @@ test("comment mentions coalesce and offer all four busy-run actions", async ({ p
   const navigations = documentNavigations(page);
   await mention(page, agent.name, "/note Keep this private to the thread");
   await expect(page.getByRole("article").filter({ hasText: "/note Keep this private to the thread" })).toBeVisible();
+  await mention(page, agent.name, "One more note", true);
+  await expect(page.getByRole("article").filter({ hasText: "One more note" }).getByText(t("issueCommentNote"), { exact: true })).toBeVisible();
   expect(await issueRuns(page, owner.id, issue.id)).toEqual([]);
 
   await mention(page, agent.name, "Hold initial reply");
   const first = await steerableRun(page, owner.id, issue.id);
   expect(first).toMatchObject({ agent_id: agent.id, trigger_kind: "mention", run_mode: "rpc" });
+  await expect(button(page, `${agent.name} · ${t("commentRecipientBusy")}`)).toBeVisible();
+  await expect(page.getByRole("region", { name: t("runLogs"), exact: true }).getByText(`Hold initial reply @${agent.name}`, { exact: true })).toBeVisible();
   const logs = await context.newPage();
   const logSocket = await observeRealtime(logs);
   await logs.goto(`/${owner.slug}/runs/${first.id}`);
@@ -168,7 +184,10 @@ test("comment mentions coalesce and offer all four busy-run actions", async ({ p
     const dialog = page.getByRole("dialog", { name: t("busyRunTitle"), exact: true });
     await expect(dialog.getByRole("radio")).toHaveCount(4);
     await dialog.getByRole("radio", { name: t(action), exact: true }).check();
+    const posted = page.waitForResponse(response => response.request().method() === "POST" &&
+      new URL(response.url()).pathname === `/api/issues/${issue.id}/comments`);
     await button(dialog, t("busyRunConfirm")).click();
+    expect((await posted).status()).toBe(201);
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("article").filter({ hasText: text })).toBeVisible();
   }

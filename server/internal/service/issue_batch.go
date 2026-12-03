@@ -21,6 +21,7 @@ type BatchIssuesInput struct {
 	IssueIDs      []uuid.UUID `json:"issue_ids"`
 	Action        string      `json:"action"`
 	StatusKey     *string     `json:"status_key"`
+	DeferStart    bool        `json:"defer_start"`
 	Priority      *string     `json:"priority"`
 	AssigneeType  *string     `json:"assignee_type"`
 	AssigneeID    *uuid.UUID  `json:"assignee_id"`
@@ -72,6 +73,12 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	action := strings.TrimSpace(in.Action)
 	if action != "update" && action != "delete" {
 		return BatchIssuesResult{}, ErrValidation{Field: "action", Message: "action must be update or delete"}
+	}
+	if in.DeferStart && (action != "update" || in.StatusKey == nil) {
+		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "requires a status update"}
+	}
+	if _, run := RunPrincipalFrom(ctx); run && in.DeferStart {
+		return BatchIssuesResult{}, ErrRunForbidden
 	}
 
 	out := BatchIssuesResult{
@@ -144,7 +151,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		return IssueInput{}, nil, ErrValidation{Field: "project_id", Message: "cannot specify project_id with clear_project"}
 	}
 
-	var spec IssueInput
+	spec := IssueInput{DeferStart: in.DeferStart}
 	hasMutation := false
 
 	if in.StatusKey != nil {

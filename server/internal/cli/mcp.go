@@ -977,7 +977,11 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"reply_to_id": map[string]any{
 						"type":        "string",
-						"description": "Optional UUID of the comment to reply to.",
+						"description": "Optional UUID of the comment to reply to. Defaults to the triggering comment for a comment-started issue run.",
+					},
+					"top_level": map[string]any{
+						"type":        "boolean",
+						"description": "Post outside the triggering thread. Cannot be combined with reply_to_id.",
 					},
 					"steer_agent_id": map[string]any{
 						"type":        "string",
@@ -1997,6 +2001,7 @@ func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage
 		Issue        string  `json:"issue"`
 		Body         string  `json:"body"`
 		ReplyToID    string  `json:"reply_to_id"`
+		TopLevel     bool    `json:"top_level"`
 		SteerAgentID *string `json:"steer_agent_id"`
 		Workspace    string  `json:"workspace"`
 	}
@@ -2015,8 +2020,14 @@ func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage
 		return toolErrorResult(err)
 	}
 
-	input := map[string]string{"body": args.Body}
+	input := map[string]any{"body": args.Body}
+	if args.TopLevel {
+		input["top_level"] = true
+	}
 	if replyTo := strings.TrimSpace(args.ReplyToID); replyTo != "" {
+		if args.TopLevel {
+			return toolErrorResult(usageError("top_level cannot be combined with reply_to_id"))
+		}
 		id, err := uuid.Parse(replyTo)
 		if err != nil {
 			return toolErrorResult(usageError("reply_to_id must be a UUID"))

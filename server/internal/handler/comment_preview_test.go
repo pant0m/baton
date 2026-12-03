@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-
 )
 
 func TestCommentRoutingPreviewBusy(t *testing.T) {
@@ -176,7 +175,8 @@ func TestCommentRoutingPreviewMemberAuthAndInput(t *testing.T) {
 	resp, body := f.runRequest(t, "POST", path, `{"body":"Message"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 	for _, tc := range []struct{ input, field string }{
-		{`{"body":""}`, "body"},
+		{`{}`, "body"},
+		{`{"body":null}`, "body"},
 		{`{"body":42}`, "body"},
 		{`{"body":"Message","reply_to_id":"invalid"}`, "reply_to_id"},
 		{`{"body":"Message","reply_to_id":null}`, "reply_to_id"},
@@ -187,4 +187,5 @@ func TestCommentRoutingPreviewMemberAuthAndInput(t *testing.T) {
 			assertStatusError(t, resp, body, 400, "validation", tc.field)
 		})
 	}
+	collaborationFields(t, f.projectFixture, "POST", path, `{"body":""}`, 200)
 }

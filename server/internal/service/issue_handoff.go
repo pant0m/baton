@@ -49,6 +49,24 @@ type issueRunTrigger struct {
 	cancelled []archivedRun
 }
 
+func (t issueRunTrigger) persistIssueUpdate(ctx context.Context, q *db.Queries, before db.Issue, issue *db.Issue, category string, deferStart bool) ([]db.Run, error) {
+	sameAssignee := before.AssigneeID == issue.AssigneeID && before.AssigneeType == issue.AssigneeType
+	deferred := issue.StartDeferred || deferStart && before.StatusKey == "backlog" && sameAssignee && len(t.enqueues) > 0
+	if deferred {
+		t.enqueues = nil
+	}
+	if issue.StatusKey == "backlog" || category == "done" || category == "closed" ||
+		(issue.AssigneeType.String != ActorAgent && issue.AssigneeType.String != ActorSquad) {
+		deferred = false
+	}
+	if deferred != issue.StartDeferred {
+		if err := setIssueStartDeferred(ctx, q, issue, deferred); err != nil {
+			return nil, err
+		}
+	}
+	return t.persist(ctx, q, issue)
+}
+
 func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.Issue) ([]db.Run, error) {
 	for _, h := range t.handoffs {
 		if h.linkEnqueued {
@@ -71,7 +89,7 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 	if len(t.enqueues) == 0 {
 		return nil, nil
 	}
-	if issue.DependencyStartHeld {
+	if issue.DependencyStartHeld || issue.StartDeferred {
 		return nil, nil
 	}
 	counts, err := q.IssueDependencyCounts(ctx, db.IssueDependencyCountsParams{WorkspaceID: issue.WorkspaceID, IssueIds: []uuid.UUID{issue.ID}})
@@ -87,7 +105,10 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 	}
 	runs := make([]db.Run, 0, len(t.enqueues))
 	for i, p := range t.enqueues {
-		p.IssueID, p.CreatedAt = pgconv.UUID(issue.ID), issue.UpdatedAt
+		p.IssueID = pgconv.UUID(issue.ID)
+		if p.CreatedAt.IsZero() {
+			p.CreatedAt = issue.UpdatedAt
+		}
 		run, err := enqueueRun(ctx, q, p)
 		if err != nil {
 			return nil, err
@@ -106,7 +127,7 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 				ToID:        h.toAgentID,
 				RunID:       pgconv.UUID(run.ID),
 				Outcome:     h.outcome,
-				CreatedAt:   issue.UpdatedAt,
+				CreatedAt:   p.CreatedAt,
 			}); err != nil {
 				return nil, fmt.Errorf("record squad fanout handoff: %w", err)
 			}
@@ -115,8 +136,13 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 	return runs, nil
 }
 
-func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, row *db.Issue, step Step, explicit, checkOwner bool, now func() time.Time) (issueRunTrigger, error) {
+type issueTriggerOptions struct {
+	setsAssignee, checkOwner, startDeferred bool
+}
+
+func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, row *db.Issue, step Step, opts issueTriggerOptions, now func() time.Time) (issueRunTrigger, error) {
 	var out issueRunTrigger
+	explicit, checkOwner := opts.setsAssignee, opts.checkOwner
 	ws := row.WorkspaceID
 	creating := before == nil
 	movedProject := !creating && before.ProjectID != row.ProjectID
@@ -145,7 +171,10 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			return out, err
 		}
 	}
-	if mayTrigger && ShouldHandoff(HandoffInput{Creating: creating, StatusChanged: entered, HasProject: hasScopedWorkflow, SetsAssignee: explicit, ChangesProject: movedProject}, step.Handler, true) {
+	if opts.startDeferred {
+		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
+		fromStep = hasScopedWorkflow && step.Handler.ID != nil && step.Handler.Type == candidate.Type && *step.Handler.ID == candidate.ID
+	} else if mayTrigger && ShouldHandoff(HandoffInput{Creating: creating, StatusChanged: entered, HasProject: hasScopedWorkflow, SetsAssignee: explicit, ChangesProject: movedProject}, step.Handler, true) {
 		candidate = &Actor{Type: step.Handler.Type, ID: *step.Handler.ID}
 		fromStep = true
 	} else if creating && !explicit {
@@ -328,7 +357,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		return out, nil
 	}
-	if fromStep {
+	if fromStep && !opts.startDeferred {
 		out.handoff = candidate
 	}
 	canAgentAssignTrigger := isRun && (principal.IsChiefOfStaff ||

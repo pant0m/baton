@@ -25,7 +25,7 @@ function stripPositionUtilities(className?: string) {
     .join(" ");
 }
 
-export function Menu({ label, icon, items, align, triggerClassName, panelClassName, className }: {
+export function Menu({ label, icon, items, align, triggerClassName, panelClassName, className, initialFocus, disabled }: {
   label: string;
   icon?: ReactNode;
   items: readonly MenuItem[];
@@ -33,12 +33,14 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
   triggerClassName?: string;
   panelClassName?: string;
   className?: string;
+  initialFocus?: "first" | "last";
+  disabled?: boolean;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<"first" | "last" | null>(null);
+  const [open, setOpen] = useState<"first" | "last" | null>(initialFocus ?? null);
   const [position, setPosition] = useState<{ top: number; left: number }>({ top: VIEWPORT_PADDING, left: VIEWPORT_PADDING });
   const resolvedAlign = align ?? (panelClassName && /(?:^|\s)end-0(?:\s|$)/u.test(panelClassName) ? "end" : "start");
   const enabled = () => Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
@@ -122,7 +124,7 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
   const sanitizedPanelClass = stripPositionUtilities(panelClassName);
 
   return <div ref={root} className={`relative ${className ?? ""}`} onBlur={handleBlur}>
-    <Button variant="ghost" ref={trigger} aria-label={label} aria-haspopup="menu" aria-expanded={!!open} aria-controls={open ? id : undefined}
+    <Button variant="ghost" ref={trigger} disabled={disabled} aria-label={label} aria-haspopup="menu" aria-expanded={!!open && !disabled} aria-controls={open && !disabled ? id : undefined}
       className={triggerClassName} onClick={() => setOpen(open ? null : "first")}
       onKeyDown={event => {
         if (open) {
@@ -134,7 +136,7 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
       }}>
       {icon === undefined ? label : <span aria-hidden="true">{icon}</span>}
     </Button>
-    {open && (
+    {open && !disabled && (
       <div
         ref={panel}
         id={id}

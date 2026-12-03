@@ -30,6 +30,7 @@ const (
 type IssueActivityContext struct {
 	Handoff            *Actor
 	StatusReason       IssueActivityReason
+	RunID              *uuid.UUID
 	AttachmentsChanged bool
 	SourceRunID        uuid.UUID
 	AddedLabelIDs      []uuid.UUID
@@ -59,6 +60,7 @@ type statusActivityDetails struct {
 	activityDifference[string]
 	Handoff *activityHandoff    `json:"handoff,omitempty"`
 	Reason  IssueActivityReason `json:"reason,omitempty"`
+	RunID   *uuid.UUID          `json:"run_id,omitempty"`
 }
 
 func issueActivityAssignee(row db.Issue) *activityPerson {
@@ -81,6 +83,7 @@ func ChangedIssueActivities(before *db.Issue, after db.Issue, change IssueActivi
 		details := statusActivityDetails{
 			activityDifference: activityDifference[string]{before.StatusKey, after.StatusKey},
 			Reason:             change.StatusReason,
+			RunID:              change.RunID,
 		}
 		if assigneeChanged && change.Handoff != nil {
 			details.Handoff = &activityHandoff{activityPerson: activityPerson{Type: change.Handoff.Type, ID: change.Handoff.ID}, From: issueActivityAssignee(*before)}
@@ -119,6 +122,9 @@ func appendActivityDifference[T comparable](out []IssueActivityChange, action st
 
 // RecordIssueActivities uses transaction-bound queries and the saved issue's updated_at.
 func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, after db.Issue, change IssueActivityContext) error {
+	if principal, ok := RunPrincipalFrom(ctx); ok && change.RunID == nil && principal.IssueID == after.ID {
+		change.RunID = &principal.RunID
+	}
 	return recordIssueActivitySet(ctx, q, actor, []uuid.UUID{after.ID}, before, after, change)
 }
 

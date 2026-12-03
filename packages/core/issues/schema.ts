@@ -26,6 +26,7 @@ const issueFields = z.object({
   sub_issue_count: z.number().int(),
   sub_issue_done_count: z.number().int(),
   waiting_count: z.number().int().nonnegative().default(0),
+  start_deferred: z.boolean().default(false),
   has_cancelled_blocker: z.boolean().default(false),
   has_pending_wakeup: z.boolean().optional(),
   labels: z.array(LabelSummarySchema).default([]),
@@ -41,7 +42,7 @@ const issueFields = z.object({
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
-  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup,
+  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred,
   issue_type_key, custom_fields, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids,
   ...issue
@@ -57,7 +58,7 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     subscribed: subscribed ?? false,
     subscriberIds: subscriber_ids ?? [],
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
-    waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker,
+    waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker, startDeferred: start_deferred,
     ...(has_pending_wakeup === undefined ? {} : { hasPendingWakeup: has_pending_wakeup }),
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
   };
@@ -97,7 +98,7 @@ type IssueFields = {
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string; dependsOn?: readonly string[] };
 export type ReviewDeliveryInput = { reviewSummary?: string; reviewCommentId?: string };
-export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & (
+export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & { deferStart?: boolean } & (
   | ({ revision: number } & (
     | { title: string; description?: string; descriptionAttachmentIds?: readonly string[] }
     | { title?: string; description: string; descriptionAttachmentIds?: readonly string[] }
@@ -106,7 +107,7 @@ export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & (
   | { title?: undefined; description?: undefined; descriptionAttachmentIds?: undefined; revision?: number }
 );
 /** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
-export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null } & ReviewDeliveryInput;
+export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null; deferStart?: boolean } & ReviewDeliveryInput;
 export const ISSUE_DATE_WINDOWS = ["24h", "7d", "30d", "90d"] as const;
 export const IssueDateWindowSchema = z.enum(ISSUE_DATE_WINDOWS);
 export type IssueDateWindow = z.infer<typeof IssueDateWindowSchema>;
@@ -153,6 +154,7 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
     ...("dependsOn" in input && { depends_on: input.dependsOn }),
     ...("reviewSummary" in input && { review_summary: input.reviewSummary }),
     ...("reviewCommentId" in input && { review_comment_id: input.reviewCommentId }),
+    ...("deferStart" in input && { defer_start: input.deferStart }),
     title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,
     assignee: input.assignee, project_id: input.projectId, parent_id: input.parentId,
     start_date: input.startDate, due_date: input.dueDate, label_ids: input.labelIds,
@@ -226,6 +228,7 @@ export type BatchIssuesInput = {
   issueIds: readonly string[];
   action: "update" | "delete";
   statusKey?: string;
+  deferStart?: boolean;
   priority?: Exclude<Priority, "unknown">;
   assigneeType?: "member" | "agent" | "squad";
   assigneeId?: string | null;
@@ -242,6 +245,7 @@ export function batchIssuesBody(input: BatchIssuesInput) {
     issue_ids: [...input.issueIds],
     action: input.action,
     ...(input.statusKey !== undefined ? { status_key: input.statusKey } : {}),
+    ...(input.deferStart !== undefined ? { defer_start: input.deferStart } : {}),
     ...(input.priority !== undefined ? { priority: input.priority } : {}),
     ...(input.assigneeType !== undefined ? { assignee_type: input.assigneeType } : {}),
     ...(input.assigneeId !== undefined ? { assignee_id: input.assigneeId } : {}),

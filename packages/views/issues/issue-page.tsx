@@ -9,7 +9,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -28,6 +28,8 @@ import { IssueStatusHandoffSwimlane } from "./issue-handoff-swimlane";
 import { IssueDeliverablesSection } from "./issue-deliverables-section";
 import { IssueReviewPanel } from "./issue-reviews";
 import { Timeline } from "./timeline";
+
+const IssueRunHeader = lazy(() => import("./issue-run-header"));
 
 function IssueActions({ issue, onDeleting, onDeleted }: {
   issue: IssueDetail; onDeleting: (value: boolean) => void; onDeleted: () => void;
@@ -136,6 +138,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
         )}
         <span aria-hidden="true" className="text-border-strong">/</span>
         <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">{issue.identifier}</span>
+        <Suspense fallback={null}><IssueRunHeader issue={issue} agents={agents} /></Suspense>
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>

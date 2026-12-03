@@ -1,10 +1,10 @@
 import type { Activity, ActivityList, Comment, CommentList, Run } from "@baton/core";
 
-type Thread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[] };
+export type TimelineThread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[]; runs: Run[]; activities: Activity[] };
 type ActivityRow = { kind: "activity"; activity: Activity; count: number };
 type UpdateRun = { kind: "updates"; id: string; rows: ActivityRow[] };
 type Entry = { id: string; createdAt: string };
-type TimelineRow = Thread | ActivityRow | UpdateRun | { kind: "run"; run: Run };
+type TimelineRow = TimelineThread | ActivityRow | UpdateRun | { kind: "run"; run: Run };
 
 function order(a: string, b: string) {
   return a < b ? -1 : Number(a > b);
@@ -60,27 +60,42 @@ function appendActivity(rows: ActivityRow[] | TimelineRow[], activity: Activity)
 }
 
 export function buildTimeline(comments: CommentList, activities: ActivityList, runs: readonly Run[] = []): { rows: TimelineRow[]; truncated: boolean } {
-  const threads = new Map<string, Thread>();
+  const threads = new Map<string, TimelineThread>();
+  const threadsByComment = new Map<string, TimelineThread>();
   const orderedComments = [...comments.comments].sort(compare);
   const lastComment = orderedComments.at(-1);
   for (const comment of orderedComments) {
     if (comment.rootId && comment.deleted) continue;
     const id = comment.rootId ?? comment.id;
-    const thread = threads.get(id) ?? { kind: "thread", id, root: undefined, replies: [] };
+    const thread = threads.get(id) ?? { kind: "thread", id, root: undefined, replies: [], runs: [], activities: [] };
     if (comment.rootId) thread.replies.push(comment);
     else thread.root = comment;
     threads.set(id, thread);
+    if (!comment.deleted) threadsByComment.set(comment.id, thread);
   }
 
-  const entries: (Entry & { activity?: Activity; thread?: Thread; run?: Run })[] =
-    activities.activities.map(activity => ({ id: activity.id, createdAt: activity.createdAt, activity }));
+  const entries: (Entry & { activity?: Activity; thread?: TimelineThread; run?: Run })[] = [];
+  const threadsByRun = new Map<string, TimelineThread>();
+  for (const run of runs) {
+    const thread = run.triggerCommentId ? threadsByComment.get(run.triggerCommentId) : undefined;
+    if (thread) {
+      thread.runs.push(run);
+      threadsByRun.set(run.id, thread);
+    } else {
+      entries.push({ id: run.id, createdAt: run.createdAt, run });
+    }
+  }
+  for (const activity of activities.activities) {
+    const runId = activity.action === "status_changed" ? activity.details.run_id : undefined;
+    const thread = runId ? threadsByRun.get(runId) : undefined;
+    if (thread) thread.activities.push(activity);
+    else entries.push({ id: activity.id, createdAt: activity.createdAt, activity });
+  }
   for (const thread of threads.values()) {
     const anchor = thread.root ?? thread.replies[0];
     if (!anchor || (anchor.deleted && thread.replies.length === 0)) continue;
     entries.push({ id: anchor.id, createdAt: anchor.createdAt, thread });
   }
-
-  for (const run of runs) entries.push({ id: run.id, createdAt: run.createdAt, run });
 
   entries.sort(compare);
   const rows: TimelineRow[] = [];

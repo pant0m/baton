@@ -10,7 +10,7 @@ import {
   FlowchartIcon, Input, PlusIcon, Select, type BadgeTone,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { AgentDispatchHealthHint, useAgentWorkload } from "../shared/agent-workload";
@@ -38,6 +38,8 @@ import { IssueUsageSection } from "./issue-usage";
 import { IssuePeerAsksSection } from "./issue-peer-asks-section";
 import { IssueDuplicateSection, IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
+
+const IssueRunList = lazy(() => import("./issue-run-list"));
 
 type Save = (input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput)) => Promise<unknown>;
 
@@ -120,10 +122,10 @@ function StatusField({ issue, issueTypes, statuses, agents, squads, members, mem
   const [handoff, setHandoff] = useState<{ status: string; member: string }>();
   const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
   const pendingMemberDeparted = !!handoff && memberIds?.has(handoff.member) === false;
-  const apply = (statusKey: string, delivery?: ReviewDeliveryInput) => {
+  const apply = (statusKey: string, delivery?: ReviewDeliveryInput, deferStart?: true) => {
     if (steps?.some(step => step.statusKey === statusKey)) {
       setSelected(statusKey);
-      void field.run(() => save({ statusKey, ...delivery }));
+      void field.run(() => save({ statusKey, ...delivery, ...(deferStart && { deferStart }) }));
     }
   };
   useEffect(() => {
@@ -148,7 +150,7 @@ function StatusField({ issue, issueTypes, statuses, agents, squads, members, mem
           const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
           if (target) {
             setHandoff({ status: next, member: target.id });
-          } else if (!start.confirmBacklogExit([{ issue, workflow: resolved }], next, () => apply(next))) {
+          } else if (!start.confirmBacklogExit([{ issue, workflow: resolved }], next, defer => apply(next, undefined, defer))) {
             apply(next);
           }
         }}>
@@ -653,7 +655,7 @@ function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, squads 
             disabled={runAction.isPending}
             onClick={() => {
               const apply = () => { void trigger(action); };
-              if (!start.confirmBacklogExit([{ issue, workflow }], action.targetStatusKey, apply)) apply();
+              if (!start.confirmBacklogExit([{ issue, workflow }], action.targetStatusKey, apply, { allowDefer: false })) apply();
             }}
           >
             {action.name}
@@ -907,6 +909,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <IssueUsageSection issueId={issue.id} agents={agents} />
+    <Suspense fallback={null}><IssueRunList issueId={issue.id} /></Suspense>
     {assignment.dialog}
   </aside>;
 }

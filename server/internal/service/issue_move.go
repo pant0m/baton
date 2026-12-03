@@ -17,6 +17,7 @@ var ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the
 
 type IssueMoveInput struct {
 	StatusKey         string
+	DeferStart        bool
 	BeforeID, AfterID *uuid.UUID
 	Delivery          ReviewDelivery
 	decision          *ReviewDecision
@@ -37,7 +38,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		return IssueMoveResult{}, err
 	}
 	principal, run := RunPrincipalFrom(ctx)
-	if run && principal.IsGuest {
+	if run && (principal.IsGuest || in.DeferStart) {
 		return IssueMoveResult{}, ErrRunForbidden
 	}
 	var prClaim *reviewPRClaim
@@ -240,7 +241,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					reviewReviewerID = &rid
 				}
 			}
-			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil, statusChanged, s.now)
+			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, issueTriggerOptions{
+				setsAssignee: fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil, checkOwner: statusChanged,
+			}, s.now)
 			if err != nil {
 				return err
 			}
@@ -259,7 +262,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				mid := uuid.UUID(row.AssigneeID.Bytes)
 				assignedMemberID = &mid
 			}
-			queued, err = trigger.persist(ctx, q, &row)
+			queued, err = trigger.persistIssueUpdate(ctx, q, previous, &row, step.Category, in.DeferStart)
 			if err != nil {
 				return err
 			}

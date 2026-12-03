@@ -165,6 +165,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           : CommentSchema.safeParse(payload).data?.issueId;
         if (issueId !== undefined) {
           include(workKeys.comments(wsId, issueId));
+          if (type !== "comment:created") include(workKeys.issueRuns(wsId, issueId), false);
           include(workPrefixes.commentRoutingPreviews(wsId, issueId), false);
           include(workKeys.issueAttachments(wsId, issueId));
         } else {

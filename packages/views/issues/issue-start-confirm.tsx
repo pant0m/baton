@@ -1,19 +1,18 @@
 import { issueStartOutcome, type Actor, type Agent, type Issue, type ResolvedIssueWorkflow, type Squad, type Status } from "@baton/core";
-import { Button, Dialog, DialogBody, DialogFooter } from "@baton/ui";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { t } from "../i18n";
 import { isSquadSelectable } from "../shared/actor-options";
+import { statusLabel } from "../shared/status-label";
+import type { IssueStartPrompt } from "./issue-start-dialog";
 import { actorLabel } from "./issue-display";
 
-type StartIssue = Pick<Issue, "assignee" | "statusKey" | "projectId" | "waitingCount">;
+type StartIssue = Pick<Issue, "assignee" | "statusKey" | "projectId" | "waitingCount" | "startDeferred">;
 type ApplyAssignment = (statusKey?: "backlog") => void;
 
-type StartPrompt =
-  | { kind: "assignment"; name: string; apply: ApplyAssignment }
-  | { kind: "backlog"; description: string; apply: () => void };
+const IssueStartDialog = lazy(() => import("./issue-start-dialog"));
 
 export function useIssueStartConfirmation(statuses: readonly Status[], agents?: readonly Agent[], squads?: readonly Squad[]) {
-  const [pending, setPending] = useState<StartPrompt>();
+  const [pending, setPending] = useState<IssueStartPrompt>();
   const statusCategory = (key: string) => statuses.find(status => status.key === key)?.category;
   const nameOf = (assignee: Actor | null) => actorLabel(assignee, undefined, false, agents, squads);
 
@@ -33,8 +32,8 @@ export function useIssueStartConfirmation(statuses: readonly Status[], agents?: 
   function confirmBacklogExit(
     moves: readonly { issue: StartIssue; workflow: ResolvedIssueWorkflow }[],
     statusKey: string,
-    apply: () => void,
-    batch = false,
+    apply: (deferStart?: true) => void,
+    { batch = false, allowDefer = true }: { batch?: boolean; allowDefer?: boolean } = {},
   ): boolean {
     const starting = moves.filter(({ issue, workflow }) => {
       const agent = issue.assignee?.type === "agent" ? agents?.find(item => item.id === issue.assignee?.id) : undefined;
@@ -43,40 +42,25 @@ export function useIssueStartConfirmation(statuses: readonly Status[], agents?: 
         ...issue,
         before: issue,
         change: "status",
+        deferStart: true,
         statusKey,
         statusCategory: statusCategory(statusKey),
         workflow,
         assigneeAvailable: (!agent || !agent.archivedAt) && (!squad || isSquadSelectable(squad, agents)),
-      }) === "start";
+      }) === "deferred";
     });
     const first = starting[0];
     if (!first) return false;
+    const status = statusLabel(statuses.find(item => item.key === statusKey) ?? statusKey);
     const description = batch
-      ? t("issueBacklogStartsBatch", { count: starting.length })
-      : t("issueBacklogStartsAssignee", { name: nameOf(first.issue.assignee) });
-    setPending({ kind: "backlog", description, apply });
+      ? t("issueBacklogStartsBatch", { count: starting.length, status })
+      : t("issueBacklogStartsAssignee", { name: nameOf(first.issue.assignee), status });
+    setPending({ kind: "backlog", description, apply, allowDefer });
     return true;
   }
 
-  function choose(statusKey?: "backlog") {
-    setPending(undefined);
-    if (pending?.kind === "assignment") pending.apply(statusKey);
-    else pending?.apply();
-  }
-
-  const assigning = pending?.kind === "assignment";
-  const dialog = pending && <Dialog
-    title={pending.kind === "assignment" ? t("issueAssignStarts", { name: pending.name }) : t("issueBacklogStartTitle")}
-    onClose={() => setPending(undefined)}
-  >
-    <DialogBody>
-      <p className="text-muted">{pending.kind === "assignment" ? t("issueAssignBacklogExplanation") : pending.description}</p>
-    </DialogBody>
-    <DialogFooter>
-      <Button variant="ghost" onClick={() => setPending(undefined)}>{t("cancel")}</Button>
-      {assigning && <Button variant="secondary" onClick={() => choose("backlog")}>{t("issueAssignWithoutStart")}</Button>}
-      <Button onClick={() => choose()}>{t(assigning ? "issueAssignAndStart" : "issueBacklogStart")}</Button>
-    </DialogFooter>
-  </Dialog>;
+  const dialog = pending && <Suspense fallback={null}>
+    <IssueStartDialog prompt={pending} onClose={() => setPending(undefined)} />
+  </Suspense>;
   return { confirmAssignment, confirmBacklogExit, dialog };
 }

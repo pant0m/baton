@@ -752,7 +752,7 @@ test("defers a batch assignment with one status and assignee update", async () =
   }]));
 });
 
-test("batch backlog exit asks once and counts only issues that would start", async () => {
+test("batch backlog exit defers assigned issues including tasks waiting on prerequisites", async () => {
   const assignee = { type: "agent", id: activeAgent.id };
   const { writes } = mountIssues(<IssuesPage />, {
     issues: [issue(1, "backlog", { assignee }), issue(2, "backlog", { assignee, waiting_count: 1 }), issue(3, "backlog")],
@@ -768,14 +768,14 @@ test("batch backlog exit asks once and counts only issues that would start", asy
   fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
   const toolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
   fireEvent.change(within(toolbar).getByLabelText(t("batchActionStatus")), { target: { value: "todo" } });
-  const confirmation = await screen.findByRole("dialog", { name: "现在开始吗？" });
-  expect(within(confirmation).getByText("有 1 项任务会立即开始。")).toBeTruthy();
+  const confirmation = await screen.findByRole("dialog", { name: t("issueBacklogStartTitle") });
+  expect(within(confirmation).getByText(t("issueBacklogStartsBatch", { count: 2, status: t("statusTodo") }))).toBeTruthy();
   expect(writes).toEqual([]);
-  fireEvent.click(within(confirmation).getByRole("button", { name: "开始" }));
+  fireEvent.click(within(confirmation).getByRole("button", { name: t("issueBacklogDefer") }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/batch",
     method: "POST",
-    body: { issue_ids: ["id-1", "id-2", "id-3"], action: "update", status_key: "todo" },
+    body: { issue_ids: ["id-1", "id-2", "id-3"], action: "update", status_key: "todo", defer_start: true },
   }]));
 });
 
@@ -793,8 +793,8 @@ test("peek status editing confirms starting an assigned issue from backlog", asy
   fireEvent.keyDown(window, { key: " ", code: "Space" });
   const drawer = await screen.findByRole("complementary", { name: t("issuePeekDrawerLabel") });
   fireEvent.change(await within(drawer).findByLabelText(t("issueStatus")), { target: { value: "todo" } });
-  const start = await screen.findByRole("dialog", { name: "现在开始吗？" });
+  const start = await screen.findByRole("dialog", { name: t("issueBacklogStartTitle") });
   expect(writes).toEqual([]);
-  fireEvent.click(within(start).getByRole("button", { name: "开始" }));
+  fireEvent.click(within(start).getByRole("button", { name: t("issueBacklogStart") }));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues/id-1", method: "PATCH", body: { status_key: "todo" } }]));
 });

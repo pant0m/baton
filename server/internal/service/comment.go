@@ -50,6 +50,8 @@ type CommentSteerReceipt struct {
 type CreateCommentInput struct {
 	Body          string
 	ReplyToID     *uuid.UUID
+	TopLevel      bool
+	IsNote        bool
 	AttachmentIDs []uuid.UUID
 	ClientOpID    string
 	BusyActions   map[uuid.UUID]BusyRunAction
@@ -199,7 +201,10 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
-	isNote := IsNote(body)
+	isNote := in.IsNote || IsNote(body)
+	if in.TopLevel && in.ReplyToID != nil {
+		return CreateCommentResult{}, ErrValidation{Field: "top_level", Message: "cannot be combined with reply_to_id"}
+	}
 	hasSquadMention := actor.Type == ActorMember && !isNote && slices.ContainsFunc(mentions, func(m Mention) bool {
 		return m.Type == ActorSquad
 	})
@@ -209,6 +214,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	var notifyPrefix string
 	var notifyParentAuthor *Actor
 	var resolvedPeerAsk *db.PeerAsk
+	var startedIssue *Issue
 	create := func(tx pgx.Tx, lockWorkspace bool) error {
 		out = CreateCommentResult{}
 		effects = commentRoutingEffects{}
@@ -216,6 +222,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		notifyPrefix = ""
 		notifyParentAuthor = nil
 		resolvedPeerAsk = nil
+		startedIssue = nil
 		q := s.queries.WithTx(tx)
 		ws, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -258,8 +265,30 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		now := s.now()
 		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
 			Body: body, IsNote: isNote, Mentions: payload, ClientOpID: op, CreatedAt: now}
+		var source db.Run
+		var origin db.ListIssueRunOriginsRow
 		if fromRun {
 			params.SourceRunID = pgconv.UUID(principal.RunID)
+			source, err = q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRunTokenRevoked
+			}
+			if err != nil {
+				return fmt.Errorf("read source run for comment: %w", err)
+			}
+			params.AuthorSquadID, params.AuthorIsGuest = source.SquadID, source.IsGuest
+			if in.ReplyToID == nil && !in.TopLevel && source.IssueID == pgconv.UUID(issue.ID) {
+				origins, err := q.ListIssueRunOrigins(ctx, db.ListIssueRunOriginsParams{WorkspaceID: wsID, RunIds: []uuid.UUID{source.ID}})
+				if err != nil {
+					return fmt.Errorf("read comment that triggered run: %w", err)
+				}
+				if len(origins) != 0 {
+					origin = origins[0]
+					if !origin.DeletedAt.Valid {
+						params.ReplyToID = pgconv.UUID(origin.CommentID)
+					}
+				}
+			}
 		}
 		if in.ReplyToID != nil {
 			params.ReplyToID = pgconv.UUID(*in.ReplyToID)
@@ -267,6 +296,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if op.Valid {
 			prior, err := q.GetCommentByClientOpID(ctx, db.GetCommentByClientOpIDParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID, ClientOpID: op})
 			if err == nil {
+				if origin.DeletedAt.Valid && prior.ReplyToID == pgconv.UUID(origin.CommentID) {
+					params.ReplyToID = prior.ReplyToID
+				}
 				out, err = replayComment(ctx, q, prior, params, in.AttachmentIDs)
 				if err != nil {
 					return err
@@ -285,8 +317,8 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			}
 		}
 		var parent db.Comment
-		if in.ReplyToID != nil {
-			rootID, reply, err := lockCommentReplyRoot(ctx, q, wsID, issue.ID, *in.ReplyToID)
+		if params.ReplyToID.Valid {
+			rootID, reply, err := lockCommentReplyRoot(ctx, q, wsID, issue.ID, params.ReplyToID.Bytes)
 			if err != nil {
 				return err
 			}
@@ -298,17 +330,6 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		notifyIssue = issue
 		notifyPrefix = ws.IssuePrefix
-		var source db.Run
-		if fromRun {
-			source, err = q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrRunTokenRevoked
-			}
-			if err != nil {
-				return err
-			}
-			params.AuthorSquadID, params.AuthorIsGuest = source.SquadID, source.IsGuest
-		}
 		row, err := q.CreateComment(ctx, params)
 		if err != nil {
 			return fmt.Errorf("create comment: %w", err)
@@ -327,6 +348,16 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			}
 		}
 		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, &out, now)
+		if err == nil && issue.StartDeferred && actor.Type == ActorMember && len(out.RunInputs) != 0 {
+			if err := setIssueStartDeferred(ctx, q, &issue, false); err != nil {
+				return err
+			}
+			detail, err := readIssueDetailWithAttachments(ctx, q, ws.IssuePrefix, issue)
+			if err != nil {
+				return err
+			}
+			startedIssue = &detail
+		}
 		if err == nil && fromRun && !row.IsNote {
 			err = q.MarkRunDelivery(ctx, db.MarkRunDeliveryParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID), ID: principal.RunID, ReceivedAt: pgconv.Timestamptz(now)})
 		}
@@ -341,10 +372,10 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			} else if !errors.Is(aErr, pgx.ErrNoRows) {
 				return fmt.Errorf("check peer ask on thread root: %w", aErr)
 			}
-			if !askFound && in.ReplyToID != nil && *in.ReplyToID != row.RootID.Bytes {
+			if !askFound && row.ReplyToID.Valid && row.ReplyToID != row.RootID {
 				if cand, aErr := q.GetPeerAskByComment(ctx, db.GetPeerAskByCommentParams{
 					WorkspaceID:  wsID,
-					AskCommentID: *in.ReplyToID,
+					AskCommentID: row.ReplyToID.Bytes,
 				}); aErr == nil {
 					askCandidate, askFound = cand, true
 				} else if !errors.Is(aErr, pgx.ErrNoRows) {
@@ -420,6 +451,9 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		if effects.assignedIssue != nil {
 			s.publish(wsID, actor, EventIssueUpdated, *effects.assignedIssue)
 			s.publish(wsID, actor, EventActivityCreated, effects.assignedIssue.ID)
+		}
+		if startedIssue != nil {
+			s.publish(wsID, actor, EventIssueUpdated, *startedIssue)
 		}
 		for _, run := range effects.cancelled {
 			s.Runs.publishCancelled(actor, run)
@@ -499,7 +533,7 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 }
 
 func replayComment(ctx context.Context, q *db.Queries, prior db.Comment, request db.CreateCommentParams, attachments []uuid.UUID) (CreateCommentResult, error) {
-	if NeutralDocMentions(prior.Body) != request.Body || prior.ReplyToID != request.ReplyToID || prior.SourceRunID.Valid && prior.SourceRunID != request.SourceRunID {
+	if NeutralDocMentions(prior.Body) != request.Body || prior.IsNote != request.IsNote || prior.ReplyToID != request.ReplyToID || prior.SourceRunID.Valid && prior.SourceRunID != request.SourceRunID {
 		return CreateCommentResult{}, ErrClientOpConflict
 	}
 	comment, err := commentWithMentions(prior)
@@ -617,7 +651,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		}
 
 		row, err = q.EditComment(ctx, db.EditCommentParams{
-			WorkspaceID: wsID, ID: id, Body: body, IsNote: isNote, Mentions: payload, UpdatedAt: s.now(),
+			WorkspaceID: wsID, ID: id, Body: body, IsNote: isNote || row.IsNote && !IsNote(row.Body), Mentions: payload, UpdatedAt: s.now(),
 		})
 		if err != nil {
 			return fmt.Errorf("edit comment: %w", err)

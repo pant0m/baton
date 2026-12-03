@@ -123,9 +123,10 @@ export function mountIssues(children: ReactNode, options: {
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (method === "GET") reads.push(url);
-    else writes.push({ path, method, body });
+    else if (!path.endsWith("/comments/preview")) writes.push({ path, method, body });
     const override = options.respond?.(url, method, body);
     if (override) return override;
+    if (path.endsWith("/comments/preview")) return Response.json({ recipients: [] });
     if (method !== "GET") return failure("unexpected", 500);
     if (path === "/api/statuses") return Response.json({ statuses: [
       ...backlog.map(key => ({ ...statuses[0], key, name: "Backlog" })),

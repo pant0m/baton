@@ -1,5 +1,5 @@
-import { AgentSchema, createApiClient, type RunStatus } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { AgentSchema, createApiClient, workKeys, type RunStatus } from "@baton/core";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -129,7 +129,7 @@ test("shows active running tool summary, filters noise, expands latest 6 steps, 
   const collapseButton = screen.getByRole("button", { name: t("runLiveCollapse") });
   expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
 
-  const list = within(screen.getByRole("list", { name: t("runLiveRecentSteps") }));
+  const list = within(await screen.findByRole("list", { name: t("runLiveRecentSteps") }));
   expect(list.getAllByRole("listitem")).toHaveLength(6);
 
   // Oldest 2 visible steps (Step 1 initial analysis, old/first.ts) and noise are omitted.
@@ -212,7 +212,7 @@ test("previews Antigravity CommandLine and Path tool arguments cleanly instead o
 
   // Expand to verify completed Path tool step also displays clean path preview.
   fireEvent.click(screen.getByRole("button", { name: t("runLiveExpand") }));
-  const list = within(screen.getByRole("list", { name: t("runLiveRecentSteps") }));
+  const list = within(await screen.findByRole("list", { name: t("runLiveRecentSteps") }));
   expect(list.getByText("/repo/packages/views/issues/timeline.tsx")).toBeTruthy();
   expect(list.getByText("pnpm --filter @baton/views test")).toBeTruthy();
   expect(list.queryByText(/StartLine/u)).toBeNull();
@@ -315,7 +315,55 @@ test("Timeline renders RunLiveActivity for active runs, opens RunLogModal from i
 
   // Expand live activity and click "查看全部 1 步完整日志 →" to open RunLogModal.
   fireEvent.click(screen.getByRole("button", { name: t("runLiveExpand") }));
-  fireEvent.click(screen.getByRole("button", { name: t("runLiveViewAllSteps", { count: 1 }) }));
+  fireEvent.click(await screen.findByRole("button", { name: t("runLiveViewAllSteps", { count: 1 }) }));
 
   expect(await screen.findByRole("dialog", { name: t("runLogModalTitle") })).toBeTruthy();
+});
+
+test("a comment-triggered run lives in its thread until the agent replies", async () => {
+  const issueId = "issue-thread";
+  const runId = "12345678-eeee-4eee-aeee-123456789abc";
+  const run = {
+    id: runId, workspace_id: workspace.id, issue_id: issueId, agent_id: activeAgent.id, runtime_id: null,
+    trigger_kind: "reply", triggered_by_type: "member", triggered_by_id: "alice", status: "running", attempt: 1,
+    retry_of_run_id: null, failure_kind: "", failure_message: "", claimed_at: timestamp, started_at: timestamp,
+    finished_at: null, last_heartbeat_at: timestamp, created_at: timestamp, updated_at: timestamp, trigger_comment_id: "root",
+  };
+  const root = {
+    id: "root", issue_id: issueId, root_id: null, reply_to_id: null, is_note: false, deleted: false, revision: 1,
+    author: { type: "member", id: "alice" }, body: "Please check the release", mentions: [], created_at: timestamp, updated_at: timestamp,
+  };
+  const reply = {
+    ...root, id: "reply", root_id: root.id, reply_to_id: root.id, author: { type: "agent", id: activeAgent.id },
+    body: "The release is ready", source_run_id: runId, created_at: "2026-11-30T10:00:01Z",
+  };
+  let answered = false;
+  const { client } = mountLive(
+    <Timeline issueId={issueId} apiBase="" assignee={{ type: "agent", id: activeAgent.id }}
+      agents={[AgentSchema.parse(activeAgent)]} members={[]} membersReady statuses={[]} projects={[]} />,
+    url => {
+      if (url.pathname.endsWith("/comments")) return Response.json({ comments: answered ? [root, reply] : [root] });
+      if (url.pathname.endsWith("/activities")) return Response.json({ activities: [{
+        id: "12345678-dddd-4ddd-addd-123456789abc", issue_id: issueId, actor: reply.author,
+        action: "status_changed", details: { from: "todo", to: "in_progress", run_id: runId },
+        created_at: timestamp,
+      }] });
+      if (url.pathname.endsWith("/runs")) {
+        const status = url.searchParams.get("status");
+        return Response.json({ runs: !status || status === "running" ? [run] : [], next_cursor: null });
+      }
+      if (url.pathname.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    },
+  );
+
+  const comment = await screen.findByRole("region", { name: "评论与执行" });
+  const thread = within(comment);
+  expect(await thread.findByRole("button", { name: t("runStop") })).toBeTruthy();
+  expect(thread.getByRole("button", { name: t("runFullLog") })).toBeTruthy();
+  expect(thread.getByRole("textbox", { name: t("issueReplyBody") })).toBeTruthy();
+  expect(thread.getByText(t("issueActivityCount", { count: 1 }))).toBeTruthy();
+  answered = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: workKeys.comments(workspace.id, issueId) }); });
+  expect(await thread.findByText(reply.body)).toBeTruthy();
+  expect(thread.queryByRole("button", { name: t("runStop") })).toBeNull();
 });

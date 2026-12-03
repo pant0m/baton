@@ -371,6 +371,61 @@ func (q *Queries) ListIssueRunInputs(ctx context.Context, arg ListIssueRunInputs
 	return items, nil
 }
 
+const listIssueRunOrigins = `-- name: ListIssueRunOrigins :many
+SELECT r.id AS run_id, c.id AS comment_id, c.deleted_at,
+    left(split_part(ltrim(c.body, E'\n\r \t'), E'\n', 1), 160)::text AS excerpt
+FROM runs r
+CROSS JOIN LATERAL (
+    SELECT i.source_comment_id
+    FROM run_inputs i
+    WHERE i.workspace_id = r.workspace_id AND i.run_id = r.id
+        AND i.source_comment_id IS NOT NULL
+        AND i.kind IN ('initial_comment', 'followup_comment', 'restart_comment')
+    ORDER BY i.created_at, i.id
+    LIMIT 1
+) origin
+JOIN comments c ON c.workspace_id = r.workspace_id AND c.issue_id = r.issue_id AND c.id = origin.source_comment_id
+WHERE r.workspace_id = $1 AND r.id = ANY($2::uuid[])
+    AND r.trigger_kind IN ('mention', 'reply', 'squad_dispatch', 'squad_handoff', 'squad_escalation', 'followup', 'restart', 'retry', 'failover')
+`
+
+type ListIssueRunOriginsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunIds      []uuid.UUID `json:"run_ids"`
+}
+
+type ListIssueRunOriginsRow struct {
+	RunID     uuid.UUID          `json:"run_id"`
+	CommentID uuid.UUID          `json:"comment_id"`
+	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
+	Excerpt   string             `json:"excerpt"`
+}
+
+func (q *Queries) ListIssueRunOrigins(ctx context.Context, arg ListIssueRunOriginsParams) ([]ListIssueRunOriginsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueRunOrigins, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueRunOriginsRow{}
+	for rows.Next() {
+		var i ListIssueRunOriginsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.CommentID,
+			&i.DeletedAt,
+			&i.Excerpt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingRunSteers = `-- name: ListPendingRunSteers :many
 SELECT id, workspace_id, run_id, kind, source_comment_id, source_chat_message_id, source_run_id, root_id, squad_id, squad_role, is_guest, author_type, author_id, body, status, failure_reason, fallback_run_id, bundled_at, delivered_at, created_at, updated_at FROM run_inputs
 WHERE workspace_id = $1 AND run_id = $2 AND status = 'pending'

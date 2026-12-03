@@ -317,6 +317,7 @@ export interface ApiClient {
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput, scope?: WriteScope): Promise<MovedIssue>;
+  startDeferredIssue(idOrIdentifier: string, scope?: WriteScope): Promise<IssueDetail>;
   listChildren(idOrIdentifier: string, scope?: RequestScope): Promise<IssueChildren>;
   listIssueSummons(issueRef: string, scope?: RequestScope): Promise<IssueSummonList>;
   summonIssueCollaborator(issueRef: string, input: CreateIssueSummonInput, scope?: RequestScope): Promise<IssueSummon>;

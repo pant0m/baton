@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { agentName, useWorkspaceSquads } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
 import { t } from "../i18n";
@@ -20,9 +20,11 @@ import { wakeupDescription } from "../shared/wakeup-description";
 import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
 import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
-import { CommentThread, NewComment } from "./comment-thread";
+import { NewComment } from "./comment-thread";
+import { IssueCommentRunThread } from "./issue-comment-run-thread";
 import { actorLabel, IssueTime } from "./issue-display";
-import { RunLiveActivity } from "./run-live-activity";
+
+const RunLiveActivity = lazy(() => import("./run-live-activity").then(module => ({ default: module.RunLiveActivity })));
 
 type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
 
@@ -168,7 +170,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const activityNames = { ...names, squads: squads.data?.squads };
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);
-  const context = { issueId, apiBase, members: names.members, membersReady: names.membersReady,
+  const context = { issueId, apiBase, assignee, members: names.members, membersReady: names.membersReady,
     membersTruncated: names.membersTruncated, agents: names.agents };
   const queries = [comments, activities, history, ...active];
   const hasExecutor = assignee?.type === "agent" || assignee?.type === "squad";
@@ -184,6 +186,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
     if (itemTime !== latestTime) return itemTime > latestTime ? item : latest;
     return item.attempt > latest.attempt ? item : latest;
   }, undefined)?.id;
+  const retryableRunId = !hasUnfinishedRun ? runs.find(run => run.id === latestIssueRunId && isRetryableRun(run))?.id : undefined;
 
   function matchesAssignee(run: Run) {
     return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
@@ -197,8 +200,11 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
     {timeline.truncated && <p className="text-caption text-muted">{t("issueTimelineTruncated")}</p>}
     {timeline.rows.length > 0 ? <ol className="grid min-w-0 divide-y divide-divider">
       {timeline.rows.map(row => {
-        if (row.kind === "thread") return <li key={`thread-${row.id}`} className="py-3"><CommentThread {...context}
-          root={row.root} replies={row.replies} /></li>;
+        if (row.kind === "thread") return <li key={`thread-${row.id}`} className="py-3">
+          <IssueCommentRunThread {...context} row={row} openLog={setInspectedRun}
+            retryableId={retryableRunId}
+            renderActivity={activity => <ActivityLine activity={activity} count={1} names={activityNames} />} />
+        </li>;
         if (row.kind === "run") {
           const { run } = row;
           const failure = runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind);
@@ -225,7 +231,9 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                 <RunPrLink url={run.prUrl} />
               </p>}
               {isActiveRun(run.status) && (
-                <RunLiveActivity run={run} onOpenFullLog={() => setInspectedRun(run)} />
+                <Suspense fallback={null}>
+                  <RunLiveActivity run={run} onOpenFullLog={() => setInspectedRun(run)} />
+                </Suspense>
               )}
               {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -246,7 +254,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
                 </Button>
                 <RunLogsLink slug={slug} id={run.id} />
                 {isActiveRun(run.status) && <RunStopButton run={run} />}
-                {!hasUnfinishedRun && run.id === latestIssueRunId && isRetryableRun(run) && <RunRetryButton run={run} />}
+                {run.id === retryableRunId && <RunRetryButton run={run} />}
               </div>
             </div>
           </li>;

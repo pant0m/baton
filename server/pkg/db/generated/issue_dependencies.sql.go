@@ -279,7 +279,7 @@ const listReadyHeldIssues = `-- name: ListReadyHeldIssues :many
 SELECT i.id
 FROM issues i
 JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
-WHERE i.workspace_id = $1 AND i.dependency_start_held
+WHERE i.workspace_id = $1 AND i.dependency_start_held AND NOT i.start_deferred
     AND (NOT $2::boolean OR i.id = ANY($3::uuid[]))
     AND i.status_key <> 'backlog' AND s.category NOT IN ('backlog', 'done', 'closed')
     AND i.assignee_type IN ('agent', 'squad')
@@ -335,6 +335,23 @@ type SetIssueDependencyStartHeldParams struct {
 
 func (q *Queries) SetIssueDependencyStartHeld(ctx context.Context, arg SetIssueDependencyStartHeldParams) error {
 	_, err := q.db.Exec(ctx, setIssueDependencyStartHeld, arg.Held, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const setIssueStartDeferred = `-- name: SetIssueStartDeferred :exec
+UPDATE issues SET start_deferred = $1,
+    dependency_start_held = dependency_start_held AND NOT $1
+WHERE workspace_id = $2 AND id = $3
+`
+
+type SetIssueStartDeferredParams struct {
+	Deferred    bool      `json:"deferred"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetIssueStartDeferred(ctx context.Context, arg SetIssueStartDeferredParams) error {
+	_, err := q.db.Exec(ctx, setIssueStartDeferred, arg.Deferred, arg.WorkspaceID, arg.ID)
 	return err
 }
 

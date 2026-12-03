@@ -148,7 +148,7 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 		var squadRole string
 		var targetAgentID uuid.UUID
 		var targetAgent db.Agent
-		if status == "failed" && issue.StatusKey != "backlog" && !issue.DependencyStartHeld && issue.AssigneeID.Valid {
+		if status == "failed" && issue.StatusKey != "backlog" && !issue.StartDeferred && !issue.DependencyStartHeld && issue.AssigneeID.Valid {
 			switch issue.AssigneeType.String {
 			case ActorSquad:
 				squads, err := q.LockActiveSquadsForUse(ctx, db.LockActiveSquadsForUseParams{
@@ -200,7 +200,7 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 		}
 		out.CIFixAttempt = int(existingFixes)
 
-		if status != "failed" || issue.StatusKey == "backlog" || issue.DependencyStartHeld {
+		if status != "failed" || issue.StatusKey == "backlog" || issue.StartDeferred || issue.DependencyStartHeld {
 			return nil
 		}
 		category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{

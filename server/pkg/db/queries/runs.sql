@@ -492,6 +492,12 @@ WHERE r.workspace_id = @workspace_id AND r.id = ANY(@ids::uuid[])
 GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
 ORDER BY r.created_at ASC, r.id ASC;
 
+-- name: ListRunCosts :many
+SELECT run_id, sum(cost_usd)::double precision AS cost_usd
+FROM run_usage
+WHERE workspace_id = @workspace_id AND run_id = ANY(@run_ids::uuid[]) AND cost_usd IS NOT NULL
+GROUP BY run_id;
+
 -- name: LockUnfinishedMemberRuns :many
 SELECT * FROM runs WHERE workspace_id = @workspace_id AND triggered_by_type='member'
  AND triggered_by_id = @triggered_by_id AND status IN ('queued','claimed','running')

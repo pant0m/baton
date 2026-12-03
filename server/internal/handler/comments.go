@@ -20,6 +20,7 @@ type commentResponse struct {
 	IssueID     uuid.UUID                        `json:"issue_id"`
 	RootID      *uuid.UUID                       `json:"root_id"`
 	ReplyToID   *uuid.UUID                       `json:"reply_to_id"`
+	SourceRunID *uuid.UUID                       `json:"source_run_id,omitempty"`
 	Author      projectPerson                    `json:"author"`
 	Body        string                           `json:"body"`
 	IsNote      bool                             `json:"is_note"`
@@ -46,7 +47,8 @@ func toCommentResponse(row service.Comment) commentResponse {
 	}
 	return commentResponse{
 		ID: row.ID, IssueID: row.IssueID, RootID: pgconv.PtrUUID(row.RootID), ReplyToID: pgconv.PtrUUID(row.ReplyToID),
-		Author: projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: service.NeutralDocMentions(row.Body), IsNote: row.IsNote,
+		SourceRunID: pgconv.PtrUUID(row.SourceRunID),
+		Author:      projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: service.NeutralDocMentions(row.Body), IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid,
 		ResolvedAt: pgconv.PtrTimestamptz(row.ResolvedAt), ResolvedBy: pgconv.PtrUUID(row.ResolvedBy),
 		Reactions: reactions, Steering: row.Steering, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
@@ -75,8 +77,8 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 	if !h.readCollaborationJSON(w, r, &fields, 2<<20) {
 		return
 	}
-	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions", "steer_agent_id")
-	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions", "steer_agent_id") {
+	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions", "steer_agent_id", "is_note", "top_level")
+	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions", "steer_agent_id", "is_note", "top_level") {
 		return
 	}
 	var in service.CreateCommentInput
@@ -91,6 +93,15 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 			}
 			writeValidationError(w, field, message)
 			return
+		}
+	}
+	for field, dst := range map[string]*bool{"is_note": &in.IsNote, "top_level": &in.TopLevel} {
+		if raw, present := fields[field]; present {
+			value, ok := readIssueValue[bool](w, field, raw)
+			if !ok {
+				return
+			}
+			*dst = *value
 		}
 	}
 	if _, supplied := fields["client_op_id"]; supplied && in.ClientOpID == "" {
@@ -302,14 +313,14 @@ func (h *Handler) previewCommentRouting(w http.ResponseWriter, r *http.Request) 
 	if !h.readCollaborationJSON(w, r, &fields, 2<<20) {
 		return
 	}
-	var in service.CommentPreviewInput
+	body, ok := readIssueValue[string](w, "body", fields["body"])
+	if !ok {
+		return
+	}
+	in := service.CommentPreviewInput{Body: *body}
 	for field, raw := range fields {
 		switch field {
 		case "body":
-			if err := json.Unmarshal(raw, &in.Body); err != nil {
-				writeValidationError(w, field, "expected a string")
-				return
-			}
 		case "reply_to_id":
 			var id uuid.UUID
 			if err := json.Unmarshal(raw, &id); err != nil || id == uuid.Nil {

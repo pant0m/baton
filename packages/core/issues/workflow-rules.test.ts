@@ -240,6 +240,7 @@ test("explicit assignment predicts the issue run trigger", () => {
   expect(issueStartOutcome({ ...base, statusKey: "backlog" })).toBe("backlog");
   expect(issueStartOutcome({ ...base, statusCategory: "closed" })).toBe("closed");
   expect(issueStartOutcome({ ...base, waitingCount: 1 })).toBe("prerequisites");
+  expect(issueStartOutcome({ ...base, startDeferred: true })).toBe("deferred");
   expect(issueStartOutcome({ ...base, before: { ...base, projectId: null }, projectId: "other" })).toBe("none");
   expect(issueStartOutcome({ ...base, before: base })).toBe("none");
 });
@@ -265,6 +266,12 @@ test("moving out of backlog starts only the assignee the server would enqueue", 
   expect(issueStartOutcome({ ...move, statusKey: "verified", statusCategory: "done",
     workflow: { ...move.workflow, steps: [{ ...todo, statusKey: "verified" }] } })).toBe("closed");
   expect(issueStartOutcome({ ...move, waitingCount: 1 })).toBe("prerequisites");
+  const deferred = { ...move, deferStart: true };
+  expect(issueStartOutcome(deferred)).toBe("deferred");
+  expect(issueStartOutcome({ ...deferred, waitingCount: 1 })).toBe("deferred");
+  expect(issueStartOutcome({ ...deferred, assignee: squad, before: { ...before, assignee: squad } })).toBe("deferred");
+  expect(issueStartOutcome({ ...deferred, before: { ...before, statusKey: "todo" } })).toBe("none");
+  expect(issueStartOutcome({ ...deferred, statusCategory: "closed" })).toBe("closed");
   expect(issueStartOutcome({ ...move, assigneeAvailable: false })).toBe("none");
   expect(issueStartOutcome({ ...move, workflow: undefined })).toBe("none");
   const memberHandoff = { ...todo, handler: { type: "member", id: "member-1" } } as const;
