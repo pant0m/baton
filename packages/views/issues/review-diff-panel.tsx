@@ -560,9 +560,11 @@ export function ReviewDiffPanel({
                 <Checkbox checked={onlyChangedFiles} onChange={event => setOnlyChangedFiles(event.currentTarget.checked)} />
                 {t("reviewDiffOnlyChangedFiles")}
               </label>
-              <span className="text-dense text-muted" role="status">
-                {t("reviewDiffHiddenFiles", { count: hiddenCount })}
-              </span>
+              {filtered && hiddenCount > 0 && (
+                <span className="text-dense text-muted" role="status">
+                  {t("reviewDiffHiddenFiles", { count: hiddenCount })}
+                </span>
+              )}
             </div>
           )}
           {filtered && changedFiles.size === 0 && (

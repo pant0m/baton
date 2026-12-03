@@ -98,6 +98,8 @@ test("ReviewDiffPanel starts with round changes and can restore the full list", 
   expect(within(unchangedTab).queryByText("本轮有改动")).toBeNull();
   expect(screen.getByRole("tab", { name: /README\.md/u })).toBeTruthy();
   expect(screen.queryByText("reverted.md")).toBeNull();
+  // Nothing is hidden with the filter off, so no count is shown.
+  expect(screen.queryByText(/^隐藏 \d+ 个文件$/u)).toBeNull();
 
   fireEvent.click(unchangedTab);
   fireEvent.click(toggle);
