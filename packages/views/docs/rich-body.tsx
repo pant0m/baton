@@ -32,6 +32,7 @@ import {
 } from "./body-decorations";
 import { refreshBody } from "./refresh-body";
 import type { DocumentSession } from "./document-session";
+import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
 
@@ -193,6 +194,7 @@ export function RichBody(props: Props) {
         return;
       }
       if (mentionSearch.current && document.activeElement === mentionSearch.current) return;
+      if (menu.current && document.activeElement && menu.current.contains(document.activeElement)) return;
       const { selection } = ed.state;
       if (ed.view.composing || !ed.isFocused) {
         setTrigger(undefined);
@@ -210,14 +212,24 @@ export function RichBody(props: Props) {
         from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
       let left = 0,
         top = 0;
+      const isSelection = from !== to;
       if (typeof Range.prototype.getClientRects === "function") {
-        const coords = ed.view.coordsAtPos(to),
-          bounds = element.getBoundingClientRect();
-        left = Math.max(
-          0,
-          Math.min(bounds.width - 160, coords.left - bounds.left),
-        );
-        top = coords.bottom - bounds.top;
+        const bounds = element.getBoundingClientRect();
+        if (isSelection) {
+          const startCoords = ed.view.coordsAtPos(from);
+          const endCoords = ed.view.coordsAtPos(to);
+          const midpoint = (startCoords.left + endCoords.left) / 2 - bounds.left;
+          left = Math.max(0, Math.min(Math.max(0, bounds.width - 340), midpoint - 140));
+          const above = startCoords.top - bounds.top - 46;
+          top = above >= 0 ? above : endCoords.bottom - bounds.top + 6;
+        } else {
+          const coords = ed.view.coordsAtPos(to);
+          left = Math.max(
+            0,
+            Math.min(bounds.width - 160, coords.left - bounds.left),
+          );
+          top = coords.bottom - bounds.top;
+        }
       }
       setActive(0);
       setTrigger({
@@ -367,6 +379,8 @@ export function RichBody(props: Props) {
           if (view.composing || event.isComposing) return false;
           return menuKey(event.key);
         },
+        handleScrollToSelection: () =>
+          typeof Range.prototype.getClientRects !== "function",
         handleDOMEvents: {
           compositionstart: () => {
             session.compose(true);
@@ -635,7 +649,7 @@ export function RichBody(props: Props) {
             ?.getAttribute("data-thread");
           if (thread) props.onThread(thread);
         }}
-        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
+        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />
       {Array.from(portals, ([el, child]) => createPortal(child, el))}
@@ -647,23 +661,26 @@ export function RichBody(props: Props) {
       {trigger && ed && (
         <div
           ref={menu}
-          className="absolute z-10 w-40 max-w-full"
+          className={
+            trigger.kind === "comment"
+              ? "absolute z-20 w-max max-w-full"
+              : "absolute z-20 w-52 max-w-full"
+          }
           style={{ left: trigger.left, top: trigger.top }}
         >
           {trigger.kind === "comment" ? (
-            <button
-              type="button"
-              className="rounded-control border bg-surface px-2 py-1 text-caption"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
+            <DocSelectionToolbar
+              editor={ed}
+              from={trigger.from}
+              to={trigger.to}
+              onClose={() => setTrigger(undefined)}
+              onComment={() => {
                 props.onComment(
                   selectionAnchor(ed.state.doc, trigger.from, trigger.to),
                 );
                 setTrigger(undefined);
               }}
-            >
-              {t("docSelectionComment")}
-            </button>
+            />
           ) : trigger.kind === "mention" ? (
             <>
             <Input ref={mentionSearch} autoFocus aria-label={t("docMentionSearch")}

@@ -267,3 +267,76 @@ it("closes open HTML blocks that ignore blank lines only when a new seam follows
     expect(savedClosed, closed).toBe(`${closed}\n\nAfter`);
   }
 });
+
+it("round-trips highlight marks cleanly to and from <mark> Markdown", () => {
+  expect(schema.marks.highlight).toBeDefined();
+
+  const source =
+    "Before <mark>key point</mark> and <mark>mixed **bold** text</mark> and **outer <mark>inner</mark>**\n\n| Col |\n| --- |\n| <mark>cell</mark> |";
+  const doc = decode(source);
+  expect(encode(doc)).toBe(source);
+
+  const highlightedTexts: string[] = [];
+  doc.descendants((node) => {
+    if (
+      node.isText &&
+      node.marks.some((mark) => mark.type.name === "highlight")
+    ) {
+      highlightedTexts.push(node.text!);
+    }
+  });
+  expect(highlightedTexts).toEqual([
+    "key point",
+    "mixed ",
+    "bold",
+    " text",
+    "inner",
+    "cell",
+  ]);
+
+  // Strip cached source so serialize() must emit <mark>...</mark>.
+  const stripped = schema.node(
+    "doc",
+    null,
+    doc.content.content.map((n) =>
+      n.type.create(
+        {
+          ...n.attrs,
+          source: null,
+          sourceStart: null,
+          originalContent: null,
+        },
+        n.content,
+        n.marks,
+      ),
+    ),
+  );
+  const serialized = encode(stripped);
+  expect(serialized).toContain("<mark>key point</mark>");
+  expect(serialized).toContain("<mark>mixed **bold** text</mark>");
+  expect(serialized).toContain("<mark>cell</mark>");
+
+  const reopened = decode(serialized);
+  const reopenedStripped = schema.node(
+    "doc",
+    null,
+    reopened.content.content.map((n) =>
+      n.type.create(
+        {
+          ...n.attrs,
+          source: null,
+          sourceStart: null,
+          originalContent: null,
+        },
+        n.content,
+        n.marks,
+      ),
+    ),
+  );
+  expect(reopenedStripped.toJSON()).toEqual(stripped.toJSON());
+
+  // Unpaired <mark> tags remain raw HTML without corrupting the document.
+  for (const unpaired of ["keep <mark> open", "stray </mark> tag"]) {
+    expect(encode(decode(unpaired))).toBe(unpaired);
+  }
+});
