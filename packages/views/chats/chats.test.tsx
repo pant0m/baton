@@ -517,6 +517,13 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
     busy_action: "queue",
   });
   expect((writes[2]?.body as { target_run_id?: unknown }).target_run_id).toBeUndefined();
+
+  activeRun = wireRun({ id: "run-next", status: "running", steerable: true });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: workKeys.chat(workspace.id, "chat-1") });
+  });
+  expect((await screen.findByRole("radio", { name: t("chatBusyQueue") }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(screen.getByRole("radio", { name: t("chatBusySteer") }));
 });
 
 test("ChatDetailPage shows read-only banners for archived chat (with restore) and archived agent", async () => {
@@ -857,7 +864,7 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("before_turn_seq") === "5")).toBe(true);
 });
 
-test("queued chat turns render individual Stop buttons that recover draft even when activeRun is null", async () => {
+test("queued chat turns render individual edit buttons that recover draft even when activeRun is null", async () => {
   let detailState = {
     chat: wireChat(),
     messages: [
@@ -896,7 +903,7 @@ test("queued chat turns render individual Stop buttons that recover draft even w
     return failure("unexpected", 500);
   });
 
-  const stopButtons = await screen.findAllByRole("button", { name: t("chatStop") });
+  const stopButtons = await screen.findAllByRole("button", { name: "编辑排队消息" });
   expect(stopButtons).toHaveLength(2);
   fireEvent.click(stopButtons[1]!);
 
@@ -904,10 +911,113 @@ test("queued chat turns render individual Stop buttons that recover draft even w
   await waitFor(() => expect(composer.value).toBe("离线排队第二条"));
   await waitFor(() => {
     expect(writes).toEqual([
-      { path: "/api/chats/chat-1/runs/run-q2/stop", method: "POST", body: undefined },
+      { path: "/api/chats/chat-1/runs/run-q2/stop", method: "POST", body: { queued_action: "edit" } },
       { path: "/api/chats/chat-1/draft-recovery/ack", method: "POST", body: { run_id: "run-q2" } },
     ]);
   });
+});
+
+test.each([
+  { type: "issue", ref: "ACM-42", label: "ACM-42 Fix login" },
+  { type: "project", ref: "page-project", label: "Release planning" },
+] as const)("attaches the current $type as a real mention only on send", async ({ type, ref, label }) => {
+  const issue = {
+    id: "page-issue", number: 42, identifier: "ACM-42", title: "Fix login", description: "",
+    status_key: "todo", priority: "medium", position: 1, project_id: null, parent_id: null,
+    assignee: null, creator: { type: "member", id: "alice" }, labels: [], revision: 1,
+    start_date: null, due_date: null, sub_issue_count: 0, sub_issue_done_count: 0,
+    created_at: time, updated_at: time,
+  };
+  const project = {
+    id: "page-project", name: "Release planning", description: "", icon: "", status: "in_progress", priority: "high",
+    lead: null, start_date: null, target_date: null, workflow_id: "flow", uses_default: true,
+    creator: { type: "member", id: "alice" }, created_at: time, updated_at: time,
+    progress: { done: 0, total: 1, cancelled: 0, percent: 0 },
+  };
+  const respond = chatRouteResponder(emptyDetail);
+  const { writes } = mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    type === "issue" ? paths.issue(workspace.slug, ref) : paths.project(workspace.slug, ref),
+    (path, method) => {
+      if (path === `/api/issues/${issue.identifier}`) return Response.json(issue);
+      if (path === `/api/projects/${project.id}`) return Response.json(project);
+      if (path === "/api/chats/chat-1/messages" && method === "POST") {
+        return Response.json({ message: wireMessage({ body: "Review the page" }), run: null, run_input: null }, { status: 201 });
+      }
+      return respond(path, method);
+    },
+  );
+  const add = await screen.findByRole("button", { name: `把当前页加为上下文：${label}` });
+  fill(t("chatComposerLabel"), "Review the page");
+  fireEvent.click(add);
+  expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value", "Review the page");
+  click(t("chatSend"));
+  const id = type === "issue" ? issue.id : project.id;
+  await waitFor(() => expect(writes[0]?.body).toMatchObject({
+    body: `[@${label}](mention://${type}/${id})\n\nReview the page`,
+  }));
+  await screen.findByRole("button", { name: `把当前页加为上下文：${label}` });
+});
+
+test("the pinned queue offers confirmed send-now for its head and delete keeps the draft", async () => {
+  let detail = {
+    chat: wireChat(),
+    messages: [
+      wireMessage({ id: "m-q1", turn_seq: 1, run_id: "run-q1", body: "队首消息" }),
+      wireMessage({ id: "m-q2", turn_seq: 2, run_id: "run-q2", body: "待删除消息" }),
+    ],
+    active_run: wireRun({ id: "run-live", status: "running" }) as ReturnType<typeof wireRun> | null,
+    queued_runs: [
+      wireRun({ id: "run-q1", status: "queued" }),
+      wireRun({ id: "run-q2", status: "queued" }),
+    ],
+    pending_draft_recovery: null,
+  };
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detail);
+    if (path === "/api/chats/chat-1/runs/run-live/events") {
+      return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    }
+    if (path === "/api/chats/chat-1/runs/run-live/stop" && method === "POST") {
+      detail = { ...detail, active_run: null };
+      return Response.json({ run: wireRun({ id: "run-live", status: "cancelled" }), restored_draft: null });
+    }
+    if (path === "/api/chats/chat-1/runs/run-q2/stop" && method === "POST") {
+      detail = { ...detail, messages: detail.messages.slice(0, 1), queued_runs: detail.queued_runs.slice(0, 1) };
+      return Response.json({ run: wireRun({ id: "run-q2", status: "cancelled" }), restored_draft: null });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 2 }) });
+  const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
+  expect(queue.parentElement).toBe(composer.closest("section")?.parentElement);
+  expect(queue.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const [first, second] = within(queue).getAllByRole("listitem");
+  expect(within(second!).queryByRole("button", { name: "立即发送" })).toBeNull();
+  fireEvent.click(within(first!).getByRole("button", { name: "立即发送" }));
+  const confirm = await screen.findByRole("dialog");
+  expect(writes).toEqual([]);
+  fireEvent.click(within(confirm).getByRole("button", { name: t("cancel") }));
+  expect(writes).toEqual([]);
+  fireEvent.click(within(first!).getByRole("button", { name: "立即发送" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "立即发送" }));
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/chats/chat-1/runs/run-live/stop", method: "POST", body: undefined },
+  ]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fill(t("chatComposerLabel"), "保留当前草稿");
+  fireEvent.click(within(second!).getByRole("button", { name: "删除排队消息" }));
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/chats/chat-1/runs/run-live/stop", method: "POST", body: undefined },
+    { path: "/api/chats/chat-1/runs/run-q2/stop", method: "POST", body: { queued_action: "delete" } },
+  ]));
+  await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  expect(composer.value).toBe("保留当前草稿");
 });
 
 test("409 busy conflict refreshes chat detail, preserves draft and client_op_id, only offers steer when running+steerable, and rotates op_id on edit A->B->A", async () => {

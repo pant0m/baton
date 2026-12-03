@@ -1076,3 +1076,33 @@ func TestChatClaimChecksMemberBeforeDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestChatDiscardQueuedMessage(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats, chat := newRunChat(t, f)
+	send := func(body string) service.SendChatMessageResult {
+		t.Helper()
+		sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: body, BusyAction: "queue"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	first := send("active")
+	f.claimCollaborationRun(t)
+	second := send("delete this")
+	for _, action := range []string{"edit", "delete"} {
+		if _, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, first.Run.ID, service.StopChatRunOptions{QueuedAction: action}); !errors.Is(err, service.ErrBusyRunStateChanged) {
+			t.Fatalf("%s after claim: %v", action, err)
+		}
+	}
+	out, err := chats.StopRun(ctx, f.ws, f.owner, chat.ID, second.Run.ID, service.StopChatRunOptions{QueuedAction: "delete"})
+	if err != nil || out.Run.Status != "cancelled" || out.RestoredDraft != nil {
+		t.Fatalf("delete = %+v, %v", out, err)
+	}
+	detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+	if err != nil || detail.PendingDraftRecovery != nil || len(detail.Messages) != 1 || detail.ActiveRun == nil || detail.ActiveRun.ID != first.Run.ID {
+		t.Fatalf("detail after delete = %+v, %v", detail, err)
+	}
+}

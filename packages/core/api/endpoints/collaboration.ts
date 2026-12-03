@@ -107,8 +107,8 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         after_seq: afterSeq, limit,
       }), scope, data => RunEventPageSchema.parse(data));
     },
-    stopChatRun(chatId, runId) {
-      return request(() => `${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" },
+    stopChatRun(chatId, runId, queuedAction) {
+      return request(() => `${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST", ...(queuedAction ? { body: { queued_action: queuedAction } } : {}) },
         data => StopChatRunResponseSchema.parse(data));
     },
     ackChatDraftRecovery(chatId, runId) {

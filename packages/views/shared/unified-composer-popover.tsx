@@ -6,6 +6,8 @@ import { AgentWorkloadBadges, workloadOptionLabel } from "./agent-workload";
 
 export type MentionEntityType = "agent" | "squad" | "member" | "issue" | "project" | "workflow" | "doc";
 
+type MentionGroup = MentionEntityType | "current-page" | "recent-pages";
+
 export const DEFAULT_MENTION_GROUP_ORDER: readonly MentionEntityType[] = [
   "agent",
   "squad",
@@ -26,8 +28,15 @@ export const mentionTypeLabels: Record<MentionEntityType, MessageKey> = {
   workflow: "mentionWorkflow",
 };
 
+const mentionGroupLabels: Record<MentionGroup, MessageKey> = {
+  ...mentionTypeLabels,
+  "current-page": "chatMentionCurrentPage",
+  "recent-pages": "chatMentionRecentPages",
+};
+
 export interface UnifiedMentionOption {
   type: MentionEntityType;
+  group?: MentionGroup;
   id: string;
   name: string;
   /** Secondary text such as an issue identifier (`ACM-12`) or short hint. */
@@ -86,16 +95,16 @@ export function detectComposerTrigger(
 /** Orders mention options by group so visual groups and keyboard activeIndex stay in lockstep. */
 export function groupMentionOptions(
   options: readonly UnifiedMentionOption[],
-  groupOrder: readonly MentionEntityType[] = DEFAULT_MENTION_GROUP_ORDER,
-): { flat: UnifiedMentionOption[]; groups: { type: MentionEntityType; items: { option: UnifiedMentionOption; index: number }[] }[] } {
-  const buckets = new Map<MentionEntityType, UnifiedMentionOption[]>();
+  groupOrder: readonly MentionGroup[] = DEFAULT_MENTION_GROUP_ORDER,
+): { flat: UnifiedMentionOption[]; groups: { type: MentionGroup; items: { option: UnifiedMentionOption; index: number }[] }[] } {
+  const buckets = new Map<MentionGroup, UnifiedMentionOption[]>();
   for (const type of groupOrder) buckets.set(type, []);
   for (const option of options) {
-    const list = buckets.get(option.type);
+    const list = buckets.get(option.group ?? option.type);
     if (list) list.push(option);
   }
   const flat: UnifiedMentionOption[] = [];
-  const groups: { type: MentionEntityType; items: { option: UnifiedMentionOption; index: number }[] }[] = [];
+  const groups: { type: MentionGroup; items: { option: UnifiedMentionOption; index: number }[] }[] = [];
   for (const type of groupOrder) {
     const list = buckets.get(type);
     if (!list || list.length === 0) continue;
@@ -115,7 +124,7 @@ type MentionPopoverProps = {
   options: readonly UnifiedMentionOption[];
   activeIndex: number;
   onSelect: (option: UnifiedMentionOption) => void;
-  groupOrder?: readonly MentionEntityType[];
+  groupOrder?: readonly MentionGroup[];
   showGroups?: boolean;
   extended?: boolean;
   placement?: "above" | "below";
@@ -215,7 +224,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
                   role="presentation"
                   className="px-2.5 pt-2 pb-1 text-dense font-semibold tracking-wide text-muted first:pt-1"
                 >
-                  {t(mentionTypeLabels[group.type])}
+                  {t(mentionGroupLabels[group.type])}
                 </li>
               )}
               {group.items.map(({ option, index }) => {

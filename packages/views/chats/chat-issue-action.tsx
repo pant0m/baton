@@ -1,5 +1,5 @@
 import {
-  ApiError, chatIssueIntent, chatIssueReceiptQueryOptions, issueQueryOptions, paths, type ChatDraftScope, type ChatMessage,
+  ApiError, chatIssueIntent, chatIssueReceiptQueryOptions, issueQueryOptions, paths, type ChatMessage,
 } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -9,8 +9,8 @@ import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useChatDraftStore, useChatDraftScopeStore } from "./chat-draft-store";
+import { NavigationLink } from "../platform/navigation";
+import { useChatDraftScopeStore } from "./chat-draft-store";
 
 export function ChatIssueAction({ message, previous }: { message: ChatMessage; previous?: ChatMessage }) {
   const workspace = useWorkspace();
@@ -78,41 +78,5 @@ export function ChatIssueAction({ message, previous }: { message: ChatMessage; p
         />
       )}
     </div>
-  );
-}
-
-export function ChatIssueAttachment({ scope }: { scope: ChatDraftScope }) {
-  const workspace = useWorkspace();
-  const api = useApi();
-  const { pathname } = useNavigation();
-  const prefix = `/${workspace.slug}/issues/`;
-  const ref = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : "";
-  const issue = useQuery({ ...issueQueryOptions(api, workspace.id, ref), enabled: !!ref && !ref.includes("/") });
-  const draft = useChatDraftStore(scope, (state) => state.draft);
-  const setDraft = useChatDraftStore(scope, (state) => state.setDraft);
-  const label = t("chatAttachedIssue") + " · ";
-  // The reference is part of the editable, owner-scoped draft, including during surface changes and retries.
-  if (draft.startsWith(label)) {
-    const separator = draft.indexOf("\n\n");
-    return (
-      <Button
-        variant="ghost"
-        className="justify-self-start text-caption"
-        onClick={() => setDraft(separator < 0 ? "" : draft.slice(separator + 2))}
-      >
-        {t("chatRemoveIssue")}
-      </Button>
-    );
-  }
-  if (!issue.data) return null;
-  const reference = `${label}${issue.data.identifier} · ${issue.data.title.replace(/[\r\n]+/gu, " ")}`;
-  return (
-    <Button
-      variant="ghost"
-      className="justify-self-start text-caption"
-      onClick={() => setDraft(`${reference}\n\n${draft}`)}
-    >
-      {t("chatAttachIssue")} · {issue.data.identifier}
-    </Button>
   );
 }

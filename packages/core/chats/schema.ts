@@ -315,6 +315,7 @@ export interface UpdateChatInput {
 }
 
 export type ChatBusyAction = "steer" | "queue";
+export type ChatQueuedAction = "edit" | "delete";
 
 export interface SendChatMessageInput {
   body: string;
