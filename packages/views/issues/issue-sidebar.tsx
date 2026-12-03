@@ -3,7 +3,7 @@ import {
   paths, projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, useLinkIssuePullRequestMutation,
   useRunQuickActionMutation, useUnlinkIssuePullRequestMutation, workflowsQueryOptions, workspaceCodeSettingsQueryOptions,
   type Agent, type IssueDetail, type IssuePullRequest, type IssueType, type IssueTypeField, type Member, type ProjectListItem, type PullRequestProvider,
-  type PullRequestState, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput, type Workflow,
+  type PullRequestState, type ReviewDeliveryInput, type Squad, type Status, type UpdateIssueInput,
 } from "@baton/core";
 import {
   Badge, Button, Callout, CloseIcon, ColorSwatch, Dialog, DialogBody, DialogFooter, DialogForm, Field,
@@ -80,10 +80,6 @@ function SelectField({ label, hint, value, disabled, onChange, children }: {
         }
       }}>{children}</Select>}
   </Field>;
-}
-
-function workflowDisplayName(workflow: Pick<Workflow, "name" | "isDefault">): string {
-  return workflow.isDefault ? t("workflowDefaultName") : workflow.name;
 }
 
 function StatusField({ issue, issueTypes, statuses, members, membersTruncated, save, projectPending }: {
@@ -163,7 +159,7 @@ function StatusField({ issue, issueTypes, statuses, members, membersTruncated, s
               className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full! bg-surface px-2 py-0.5 text-[11.5px] leading-4 font-medium ring-1 ring-divider transition-colors hover:bg-info-surface hover:text-info-ink! hover:ring-info-ink/30"
             >
               <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3"><FlowchartIcon /></span>
-              <span className="truncate">{workflowDisplayName(activeWorkflow)}</span>
+              <span className="truncate">{activeWorkflow.name}</span>
             </NavigationLink>
           </div>
           <span className="text-[11px] text-muted">

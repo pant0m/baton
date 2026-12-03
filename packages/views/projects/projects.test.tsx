@@ -376,10 +376,10 @@ test("project header shows the active workflow badge for custom and default work
       ...project, uses_default: true, workflow_id: "default",
       lead: { type: "member", id: "bob" }, creator: { type: "member", id: "bob" },
     }) : undefined, "member");
-  const defaultBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: t("workflowDefaultName") }) });
+  const defaultBadge = await screen.findByRole("link", { name: t("workflowHeaderBadge", { name: "Default" }) });
   expect(defaultBadge.getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
   const panel = screen.getByRole("complementary", { name: t("projectDetails") });
-  expect(within(panel).getByRole("link", { name: t("workflowDefaultName") }).getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
+  expect(within(panel).getByRole("link", { name: "Default" }).getAttribute("href")).toBe("/acme-inc/settings/workflows/default");
   expect(within(panel).getByText(t("workflowDefault"))).toBeTruthy();
   expect(screen.queryByLabelText(t("workflows"))).toBeNull();
 });

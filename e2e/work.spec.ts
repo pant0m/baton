@@ -77,6 +77,19 @@ test("create a project, add a repository, create issues, and see them on the boa
   await expect(started.getByText(t("saving"), { exact: true })).toBeHidden();
   await expect(down).toBeFocused();
 
+  await settingsDialog(page).getByRole("link", { name: t("workflows"), exact: true }).click();
+  const workflows = settingsContent(page, "workflows");
+  await workflows.getByRole("link", { name: "Default", exact: true }).click();
+  await workflows.getByLabel(t("workflowName"), { exact: true }).fill("Atlas delivery");
+  for (const name of ["Ready to ship", "Waiting for release"]) {
+    const status = workflows.getByRole("checkbox", { name, exact: true });
+    await expect(status).not.toBeChecked();
+    await status.check();
+  }
+  await workflows.getByRole("button", { name: t("save"), exact: true }).click();
+  await expect(workflows.getByText(t("saved"), { exact: true })).toBeVisible();
+  await expect(workflows.getByRole("heading", { name: "Atlas delivery", exact: true })).toBeVisible();
+
   await closeSettings(page);
   await openBoard(page);
   await expect(column(page, "Ready to ship")).toBeVisible();

@@ -41,14 +41,13 @@ export const settingsMessages = {
   confirmArchiveStatus: "确认归档",
   archiveStatusWarning: "归档后，此状态将从状态库移除。",
   workflows: "工作流",
-  workflowsIntro: "查看工作流的步骤、交接和使用它的项目。管理员可以新建、编辑或删除自定义工作流。",
+  workflowsIntro: "查看工作流的步骤、交接和使用它的项目。管理员可以新建和编辑工作流，也可以删除非默认工作流。",
   workflowsEmpty: "还没有工作流。",
   workflowNew: "新建工作流",
   workflowName: "工作流名称",
   workflowDescription: "说明",
   workflowDefault: "默认",
-  workflowDefaultName: "默认工作流",
-  workflowDefaultExplanation: "默认工作流包含状态库中的所有状态，每个步骤均不交接。",
+  workflowDefaultHandoffScope: "交接只对使用此工作流的项目和任务类型生效；没有项目的任务只使用它的步骤，不触发交接。",
   workflowProjectCount: "{count} 个项目使用",
   workflowProjectCountUnavailable: "项目数量暂不可用",
   workflowBoundProjectsLabel: "使用此工作流的项目",
@@ -63,6 +62,7 @@ export const settingsMessages = {
   deleteWorkflow: "删除 {name}",
   confirmDeleteWorkflow: "确认删除",
   deleteWorkflowWarning: "删除后，此工作流将从工作流列表移除。",
+  errorDefaultWorkflow: "默认工作流不能删除。",
   workflowBackToList: "返回工作流",
   workflowStatuses: "选择状态",
   workflowSteps: "步骤",
@@ -91,7 +91,6 @@ export const settingsMessages = {
   workflowRemapSave: "迁移并保存",
   workflowNameRequired: "请输入工作流名称。",
   workflowNameInvalid: "请输入 1–64 个字符作为工作流名称。",
-  workflowNameReserved: "Default 是默认工作流的保留名称，请换一个名称。",
   workflowNameControl: "工作流名称中有制表符等不可见字符，请删除后重试。",
   workflowDescriptionInvalid: "说明最多可填写 256 个字符。",
   workflowInstructionsInvalid: "指示最多可填写 8000 个字符。",
@@ -1084,4 +1083,10 @@ export const settingsMessages = {
   modelPricingModelPlaceholder: "如 claude-sonnet-4-5",
   modelPricingValidationError: "请填写供应商与模型名称，且各项单价需为不小于 0 的数字。",
   modelPricingSave: "保存单价",
+} as const;
+
+export const englishSettingsMessages = {
+  workflowsIntro: "View workflow steps, handoffs, and the projects that use them. Admins can create and edit workflows and delete non-default workflows.",
+  workflowDefaultHandoffScope: "Handoffs apply only to projects and issue types that use this workflow. Issues without a project use its steps without triggering handoffs.",
+  errorDefaultWorkflow: "The default workflow cannot be deleted.",
 } as const;

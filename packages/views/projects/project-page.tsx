@@ -1,7 +1,7 @@
 "use client";
 
 import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
-  useUpdateProjectMutation, workflowsQueryOptions, type Project, type ProjectContents, type Workflow } from "@baton/core";
+  useUpdateProjectMutation, workflowsQueryOptions, type Project, type ProjectContents } from "@baton/core";
 import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
@@ -55,10 +55,6 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
       ))}
     </section>
   );
-}
-
-function workflowDisplayName(workflow: Pick<Workflow, "name" | "isDefault">): string {
-  return workflow.isDefault ? t("workflowDefaultName") : workflow.name;
 }
 
 function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
@@ -121,7 +117,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full! bg-surface-subtle px-2.5 py-0.5 text-caption font-medium text-muted! ring-1 ring-divider transition-colors hover:bg-info-surface hover:text-info-ink! hover:ring-info-ink/30"
             >
               <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3.5"><FlowchartIcon /></span>
-              <span>{t("workflowHeaderBadge", { name: workflowDisplayName(activeWorkflow) })}</span>
+              <span>{t("workflowHeaderBadge", { name: activeWorkflow.name })}</span>
             </NavigationLink>
           )}
         </div>
@@ -162,7 +158,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
                   <dt className="text-caption text-muted">{t("workflows")}</dt>
                   <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
                     <NavigationLink variant="inline" href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
-                      {workflowDisplayName(activeWorkflow)}
+                      {activeWorkflow.name}
                     </NavigationLink>
                     {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
                   </dd>

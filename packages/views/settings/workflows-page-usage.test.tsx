@@ -41,7 +41,7 @@ test("WorkflowsPage shows default badge, clickable bound project chips with +N o
         { workflows: [defaultFlow, busyFlow, unusedFlow] },
   ));
 
-  const defaultRow = within((await screen.findByRole("link", { name: t("workflowDefaultName") })).closest("li")!);
+  const defaultRow = within((await screen.findByRole("link", { name: defaultFlow.name })).closest("li")!);
   expect(defaultRow.getByText(t("workflowDefault"))).toBeTruthy();
   expect(defaultRow.getByText(t("workflowProjectCount", { count: 2 }))).toBeTruthy();
   const alphaLink = defaultRow.getByRole("link", { name: "Alpha" });
@@ -85,7 +85,7 @@ test("WorkflowsPage embeds the Status Library with keys, builtin descriptions, a
     return Response.json({ workflows: [defaultFlow] });
   });
 
-  const defaultRow = within((await screen.findByRole("link", { name: t("workflowDefaultName") })).closest("li")!);
+  const defaultRow = within((await screen.findByRole("link", { name: defaultFlow.name })).closest("li")!);
   expect(defaultRow.getByText(t("workflowDefaultUnassignedSuffix"))).toBeTruthy();
 
   expect(await screen.findByRole("heading", { level: 2, name: t("statuses") })).toBeTruthy();
@@ -113,7 +113,7 @@ test("WorkflowsPage lets admins promote a custom workflow to default", async () 
   });
 
   const customRow = within((await screen.findByRole("link", { name: "精简发布" })).closest("li")!);
-  const defaultRow = within(screen.getByRole("link", { name: t("workflowDefaultName") }).closest("li")!);
+  const defaultRow = within(screen.getByRole("link", { name: "Default" }).closest("li")!);
   expect(defaultRow.queryByRole("button", { name: t("workflowSetDefaultNamed", { name: "Default" }) })).toBeNull();
 
   const promoteButton = customRow.getByRole("button", { name: t("workflowSetDefaultNamed", { name: "精简发布" }) });
@@ -124,4 +124,6 @@ test("WorkflowsPage lets admins promote a custom workflow to default", async () 
     method: "POST",
     body: undefined,
   }));
+  expect(await customRow.findByText(t("workflowDefault"))).toBeTruthy();
+  expect(defaultRow.queryByText(t("workflowDefault"))).toBeNull();
 });

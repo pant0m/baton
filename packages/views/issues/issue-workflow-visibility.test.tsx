@@ -141,7 +141,7 @@ test("IssueSidebar shows inherited project workflow, sorted stage strip, current
 
 test("IssueSidebar shows workspace default source when issue has no project or project uses default workflow", async () => {
   const noProject = renderSidebar(makeIssue({ status_key: "todo", project_id: null }));
-  const link = await screen.findByRole("link", { name: t("workflowDefaultName") });
+  const link = await screen.findByRole("link", { name: defaultWorkflow.name });
   expect(link.getAttribute("href")).toBe("/acme-inc/settings/workflows/wf-default");
   expect(screen.getByText(t("workflowSourceDefault"))).toBeTruthy();
   const strip = screen.getByRole("list", { name: t("workflowStageProgress") });
@@ -151,7 +151,7 @@ test("IssueSidebar shows workspace default source when issue has no project or p
   noProject.unmount();
 
   renderSidebar(makeIssue({ status_key: "done", project_id: defaultProject.id }));
-  const projectDefaultLink = await screen.findByRole("link", { name: t("workflowDefaultName") });
+  const projectDefaultLink = await screen.findByRole("link", { name: defaultWorkflow.name });
   expect(projectDefaultLink.getAttribute("href")).toBe("/acme-inc/settings/workflows/wf-default");
   expect(screen.getByText(t("workflowSourceDefault"))).toBeTruthy();
   expect(screen.queryByText(t("workflowSourceProject", { project: "Horizon" }))).toBeNull();
@@ -173,5 +173,5 @@ test("IssueSidebar does not falsely display the default workflow when a project 
     url.pathname === `/api/projects/${customProject.id}` ? failure("not_found", 404) : undefined);
   await screen.findByText(t("errorNotFound"));
   expect(screen.queryByText(t("workflowActiveLabel"))).toBeNull();
-  expect(screen.queryByRole("link", { name: t("workflowDefaultName") })).toBeNull();
+  expect(screen.queryByRole("link", { name: defaultWorkflow.name })).toBeNull();
 });

@@ -191,32 +191,32 @@ test.each<HookCase>([
   expectCache({ invalidated: [keys.resources] });
 });
 
-test.each<HookCase & { changesDefault: boolean }>([
+test.each<HookCase>([
   {
-    name: "creates", changesDefault: true, method: "POST", path: "/statuses",
+    name: "creates", method: "POST", path: "/statuses",
     body: { name: "Review", category: "started" }, response: status,
     run: api => useCreateStatusMutation(api, ws).mutateAsync({ name: "Review", category: "started" }),
   },
   {
-    name: "renames", changesDefault: false, method: "PATCH", path: "/statuses/review",
+    name: "renames", method: "PATCH", path: "/statuses/review",
     body: { name: "Updated" }, response: { ...status, name: "Updated" },
     run: api => useUpdateStatusMutation(api, ws).mutateAsync({ key: "review", input: { name: "Updated" } }),
   },
   {
-    name: "reorders", changesDefault: true, method: "PUT", path: "/statuses/order",
+    name: "reorders", method: "PUT", path: "/statuses/order",
     body: { category: "started", keys: ["review"] },
     run: api => useReorderStatusesMutation(api, ws).mutateAsync({ category: "started", keys: ["review"] }),
   },
   {
-    name: "archives", changesDefault: true, method: "DELETE", path: "/statuses/review",
+    name: "archives", method: "DELETE", path: "/statuses/review",
     run: api => useArchiveStatusMutation(api, ws).mutateAsync("review"),
   },
-])("$name statuses and invalidates the affected status and workflow keys", async ({ run, changesDefault, ...exchange }) => {
+])("$name statuses and invalidates only the status library", async ({ run, ...exchange }) => {
   const { api, check } = hookRequest(exchange);
   const expectCache = cacheChanges();
   await run(api);
   check();
-  expectCache({ invalidated: [keys.statuses, ...(changesDefault ? [keys.workflows, keys.defaultWorkflow] : [])] });
+  expectCache({ invalidated: [keys.statuses] });
 });
 
 test("creates a workflow, writes its detail and invalidates its list", async () => {
