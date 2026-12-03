@@ -309,7 +309,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		if statusChanged {
-			s.notifySubscribersOnStatusChange(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
+			s.notifyBlockedInbox(ctx, wsID, result.Issue, beforeStatus, actor, alreadyNotified...)
 			if s.Autopilots != nil {
 				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, result.Issue, handoffActor, queued)
 			}

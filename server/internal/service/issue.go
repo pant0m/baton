@@ -734,7 +734,7 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 			}
 		}
 		if statusChanged {
-			s.notifySubscribersOnStatusChange(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
+			s.notifyBlockedInbox(ctx, wsID, issue, beforeStatus, actor, alreadyNotified...)
 			if s.Autopilots != nil {
 				s.Autopilots.OnIssueStatusChanged(ctx, wsID, actor, beforeStatus, issue, handoffActor, queued)
 			}

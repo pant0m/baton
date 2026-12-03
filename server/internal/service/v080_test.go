@@ -138,19 +138,15 @@ func TestV080FailoverRoutingValidationOfflineSkipAnd3HopCap(t *testing.T) {
 		t.Fatalf("issue status after failover = %q (err=%v), want in_progress", gotIssue.StatusKey, err)
 	}
 
-	// Verify Inbox received run_failover notification.
+	// A failover keeps the work going, so nobody is asked to act.
 	inboxList, err := f.runs.Inbox.List(ctx, f.ws, f.owner, "inbox", 20)
 	if err != nil {
 		t.Fatalf("list inbox: %v", err)
 	}
-	foundFailoverInbox := false
 	for _, item := range inboxList.Items {
-		if item.Kind == "run_failover" {
-			foundFailoverInbox = true
+		if item.Kind == "run_failover" || item.Kind == "run_failed" {
+			t.Fatalf("expected no inbox item for a failed-over run, got %+v", inboxList.Items)
 		}
-	}
-	if !foundFailoverInbox {
-		t.Fatalf("expected run_failover inbox notification, got %+v", inboxList.Items)
 	}
 
 	// Primary runtime must NOT steal the failover run!

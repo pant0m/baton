@@ -259,7 +259,7 @@ func TestV100Phase3SubscribersUnreadDatesGanttAndDuplicateAutoCancel(t *testing.
 		t.Fatalf("watcher after read = Unread:%t Subscribed:%t err:%v", watcherAfterRead.Unread, watcherAfterRead.Subscribed, err)
 	}
 
-	// Owner updates status -> watcher becomes unread again AND receives inbox status notification!
+	// Owner updates status -> watcher becomes unread again, but a status change asks nothing of them.
 	advance(time.Minute)
 	moved, err := issues.Move(ownerCtx, f.ws, created.Identifier, service.IssueMoveInput{StatusKey: "in_progress"})
 	if err != nil {
@@ -270,17 +270,17 @@ func TestV100Phase3SubscribersUnreadDatesGanttAndDuplicateAutoCancel(t *testing.
 		t.Fatalf("expected watcher Unread=true after status change, got %+v, %v", watcherAfterMove, err)
 	}
 	watcherInbox, err := inbox.List(watcherCtx, f.ws, watcher, "inbox", 50)
-	if err != nil || len(watcherInbox.Items) != 1 || watcherInbox.Items[0].Kind != "issue_status_changed" {
+	if err != nil || len(watcherInbox.Items) != 0 {
 		t.Fatalf("watcher inbox after move = %+v, %v", watcherInbox, err)
 	}
 
-	// Owner comments -> watcher receives comment notification!
+	// Owner comments without mentioning the watcher -> nothing in the watcher's inbox.
 	advance(time.Minute)
 	if _, err := comments.Create(ownerCtx, f.ws, created.Identifier, f.actor, service.CreateCommentInput{Body: "Progress update"}); err != nil {
 		t.Fatalf("comment on issue: %v", err)
 	}
 	watcherInbox2, err := inbox.List(watcherCtx, f.ws, watcher, "inbox", 50)
-	if err != nil || len(watcherInbox2.Items) != 2 {
+	if err != nil || len(watcherInbox2.Items) != 0 {
 		t.Fatalf("watcher inbox after comment = %+v, %v", watcherInbox2, err)
 	}
 

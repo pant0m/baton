@@ -144,8 +144,9 @@ func testDeliveryReturn(t *testing.T, early, reuse bool, retry func(*runFixture,
 	if !early {
 		finish()
 		items, err := f.runs.Inbox.List(ctx, f.ws, creator, "inbox", 50)
-		if err != nil || !slices.ContainsFunc(items.Items, func(item service.InboxItemView) bool { return item.Kind == "run_completed" }) {
-			t.Errorf("creator missing run_completed, err=%v", err)
+		// A finished run asks nothing of the creator; the review request is what does.
+		if err != nil || slices.ContainsFunc(items.Items, func(item service.InboxItemView) bool { return item.Kind == "run_completed" }) {
+			t.Errorf("creator got run_completed, err=%v", err)
 		}
 	}
 	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
@@ -350,7 +351,7 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 		t.Fatalf("expected colleague mentioned in delivery comment to still receive comment_mention, got %+v", colleagueInbox.Items)
 	}
 
-	// 2. When a run completes and posts a comment WITHOUT submitting a review round, comment_mention and run_completed are NOT suppressed.
+	// 2. A progress comment that mentions nobody and a completed run without a review round ask nothing of the creator.
 	plainIssue, err := f.issues.Create(creatorCtx, f.ws, service.Actor{Type: service.ActorMember, ID: creator}, service.IssueInput{
 		Title:       new("Progress run without review"),
 		Assignee:    &agent,
@@ -385,8 +386,8 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 	hasPlainRunCompleted := slices.ContainsFunc(afterPlainInbox.Items, func(item service.InboxItemView) bool {
 		return item.IssueID != nil && *item.IssueID == plainIssue.ID && item.Kind == "run_completed"
 	})
-	if !hasPlainComment || !hasPlainRunCompleted {
-		t.Fatalf("expected non-delivery comment_mention (%v) and run_completed (%v) to remain, got %+v", hasPlainComment, hasPlainRunCompleted, afterPlainInbox.Items)
+	if hasPlainComment || hasPlainRunCompleted {
+		t.Fatalf("expected no passive comment_mention (%v) or run_completed (%v), got %+v", hasPlainComment, hasPlainRunCompleted, afterPlainInbox.Items)
 	}
 }
 
