@@ -6,7 +6,7 @@ export const projectMessagesEn = {
   projectIcon: "Icon",
   projectStatus: "Project status",
   projectPriority: "Priority",
-  projectLead: "Assignee",
+  projectLead: "Lead",
   projectStartDate: "Start date",
   projectTargetDate: "Target date",
   projectsTruncated: "Showing some projects.",

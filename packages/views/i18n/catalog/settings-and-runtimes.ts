@@ -404,7 +404,7 @@ export const settingsMessages = {
   profileDisplayNameHint: "其他成员会在任务、评论和指派中看到这个名称。",
   profileNameRequired: "请输入显示名称。",
   profileEmail: "登录邮箱",
-  profileAboutMe: "关于你（About You）",
+  profileAboutMe: "关于你",
   profileAboutMeHint: "每次运行都会自动提供给为你工作的智能体，例如你的常用技术栈、代码规范、或不要自动 git push 等偏好。",
   profileAboutMePlaceholder: "例如：主用 Go + React TypeScript；优先写简洁可测试的代码；提交代码前请先运行测试，不要自动 git push。",
   profileAboutMeCount: "{count} / {max}",
