@@ -18,7 +18,7 @@ import { isTransactionOrigin, type Connection } from "@hocuspocus/server";
 import * as Y from "yjs";
 import { validateBody, markdown, patch, recover, writerRanges } from "./body";
 import type { Actor, Ticket } from "./ticket";
-import { reject } from "./ticket";
+import { kindOf, reject, resourceKey } from "./ticket";
 
 export type Snapshot = {
   content: string;
@@ -210,10 +210,10 @@ const pending = new Map<string, Pending>();
 
 export async function retryPending(
   workspace: string,
-  id: string,
+  resource: string,
   background = false,
 ) {
-  const key = workspace + "/" + id;
+  const key = workspace + "/" + resource;
   const entry = pending.get(key);
   if (!entry) return false;
   if (!entry.attempt) {
@@ -224,7 +224,7 @@ export async function retryPending(
         snapshot = await (await internal(t, "recover")).json();
       } catch (error) {
         if (!(error instanceof Error && "absent" in error)) throw error;
-        for (const file of journalFiles(workspace + "_" + id + "_"))
+        for (const file of journalFiles(workspace + "_" + resource + "_"))
           archiveJournal(file);
         pending.delete(key);
         return;
@@ -240,7 +240,7 @@ export async function retryPending(
           ).flush();
         } catch (error) {
           if (!(error instanceof Error && "permanent" in error)) throw error;
-          for (const file of journalFiles(workspace + "_" + id + "_"))
+          for (const file of journalFiles(workspace + "_" + resource + "_"))
             archiveJournal(file);
         }
         pending.delete(key);
@@ -260,7 +260,7 @@ export async function restorePending() {
   for (const file of journalFiles()) {
     try {
       const log = readJournal(join(directory, file));
-      pending.set(log.ticket.workspace + "/" + log.ticket.doc, {
+      pending.set(log.ticket.workspace + "/" + resourceKey(log.ticket), {
         ticket: log.ticket,
       });
     } catch {
@@ -274,7 +274,7 @@ export async function retryOffline() {
   for (const entry of pending.values()) {
     const t = entry.ticket;
     try {
-      await retryPending(t.workspace, t.doc, true);
+      await retryPending(t.workspace, resourceKey(t), true);
     } catch {
       console.error("Pending document checkpoint retained for retry", t.doc);
     }
@@ -288,7 +288,10 @@ export async function internal(
 ) {
   const response = await fetch(
     new URL(
-      "/internal/docs/" + ticket.doc + "/" + action,
+      (kindOf(ticket) === "issue" ? "/internal/issues/" : "/internal/docs/") +
+        ticket.doc +
+        "/" +
+        action,
       process.env.BATON_COLLAB_INTERNAL_URL,
     ),
     {
@@ -339,6 +342,9 @@ export class Live {
   get id() {
     return this.ticket.doc;
   }
+  get key() {
+    return resourceKey(this.ticket);
+  }
   private proofs: NonNullable<Journal["proofs"]> = {};
   private readonly fragment;
   private readonly path;
@@ -352,7 +358,7 @@ export class Live {
     this.retired = true;
     await this.sequence;
     if (existsSync(this.path))
-      pending.set(this.workspace + "/" + this.id, {
+      pending.set(this.workspace + "/" + this.key, {
         ticket: this.ticket,
         blocked: this.refused,
       });
@@ -376,7 +382,7 @@ export class Live {
     this.fragment = doc.getXmlFragment("body");
     this.path = join(
       directory,
-      ticket.workspace + "_" + ticket.doc + "_" + ticket.epoch + ".json",
+      ticket.workspace + "_" + resourceKey(ticket) + "_" + ticket.epoch + ".json",
     );
     this.revision = snapshot.revision;
     this.base = snapshot.content;
@@ -440,7 +446,7 @@ export class Live {
     // A retired grant cannot authorize a save in the new epoch. Keep the
     // original journal and expose its exact Markdown for deliberate recovery.
     for (const file of journalFiles(
-      ticket.workspace + "_" + ticket.doc + "_",
+      ticket.workspace + "_" + resourceKey(ticket) + "_",
     )) {
       if (join(directory, file) !== this.path) archiveJournal(file);
     }

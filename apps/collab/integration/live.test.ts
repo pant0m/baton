@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { createHmac } from "node:crypto";
 import {
   HocuspocusProvider,
+  HocuspocusProviderWebsocket,
   type onCloseParameters,
 } from "@hocuspocus/provider";
 import * as Y from "yjs";
@@ -117,7 +118,10 @@ function resign(
     createHmac("sha256", secret).update(payload).digest("base64url")
   );
 }
-async function start(internalURL = process.env.BATON_COLLAB_INTERNAL_URL) {
+async function start(
+  internalURL = process.env.BATON_COLLAB_INTERNAL_URL,
+  limits: Record<string, string> = {},
+) {
   sidecar = spawn(process.execPath, ["dist/collab.cjs"], {
     stdio: "inherit",
     env: {
@@ -125,6 +129,7 @@ async function start(internalURL = process.env.BATON_COLLAB_INTERNAL_URL) {
       BATON_COLLAB_INTERNAL_URL: internalURL,
       BATON_COLLAB_MAX_CONNECTIONS: "2",
       BATON_COLLAB_MAX_DOCS: "1",
+      ...limits,
     },
   });
   await eventually(async () => {
@@ -159,6 +164,54 @@ describe.skipIf(!api)("live Go and Node processes", () => {
   });
   afterAll(async () => {
     await stop("SIGTERM");
+  });
+  test("one connection carries several docs and archiving one leaves the other open", async () => {
+    await stop("SIGTERM");
+    await start(undefined, { BATON_COLLAB_MAX_DOCS: "4" });
+    const socket = new HocuspocusProviderWebsocket({
+      url: api!.replace("http", "ws") + "/api/collab",
+    });
+    try {
+      const ids = [await create("alpha"), await create("beta")];
+      const closed: string[] = [];
+      const providers = await Promise.all(
+        ids.map(async (id, index) => {
+          const grant = await ticket(id);
+          const p = new HocuspocusProvider({
+            websocketProvider: socket,
+            name: id + "/" + grant.epoch,
+            token: async () => (await ticket(id)).ticket,
+            onClose: ({ event }) => {
+              closed[index] = event.reason;
+            },
+          });
+          p.attach();
+          clients.add(p);
+          return p;
+        }),
+      );
+      await eventually(() => providers.every((p) => p.synced), 8000);
+      expect(providers.map((p) => markdown(p.document))).toEqual([
+        "alpha",
+        "beta",
+      ]);
+      await apiCall("PATCH", "/api/docs/" + ids[0], {
+        expected_revision: 1,
+        archived: true,
+      });
+      await eventually(() => closed[0] === "archived");
+      text(providers[1]!, 0).insert(0, "still ");
+      await eventually(() => providers[1]!.unsyncedChanges === 0);
+      expect(closed[1]).toBeUndefined();
+      expect((await apiCall("GET", "/api/docs/" + ids[1])).content).toBe(
+        "still beta",
+      );
+    } finally {
+      for (const p of clients) drop(p);
+      socket.destroy();
+      await stop("SIGTERM");
+      await start();
+    }
   });
   test("first join keeps BOM and UTF-8 author ranges", async () => {
     const id = await create("\uFEFF甲\n\n乙"),

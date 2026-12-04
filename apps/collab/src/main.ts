@@ -16,7 +16,14 @@ import {
   type Snapshot,
 } from "./live";
 import { cursorState, showAgent } from "./presence";
-import { reject, verify, type Ticket } from "./ticket";
+import {
+  reject,
+  resourceKey,
+  roomName,
+  verify,
+  type Kind,
+  type Ticket,
+} from "./ticket";
 
 const secret = process.env.BATON_COLLAB_SECRET;
 if (!process.env.BATON_COLLAB_INTERNAL_URL) process.exit(0);
@@ -31,7 +38,10 @@ const workspaceMax = Number(process.env.BATON_COLLAB_MAX_DOCS || 128);
 if (![visitorMax, workspaceMax].every((n) => Number.isSafeInteger(n) && n > 0))
   throw new Error("invalid collaboration limits");
 
-type Session = { socket: Slot; snapshot?: Snapshot };
+// One browser connection carries several rooms. Each room has its own slot
+// and ticket; the link is shared by all rooms of one connection.
+type Link = { proxyId?: string; closed?: boolean; slots: Set<Slot> };
+type Session = { link: Link; socket: Slot; snapshot?: Snapshot };
 type Slot = {
   proxyId?: string;
   ticket?: Ticket;
@@ -70,17 +80,22 @@ const engine = new Hocuspocus<Session>({
   maxDebounce: 30000,
   async onAuthenticate({ documentName, token, context }) {
     const ticket = verify(token, documentName, secret);
-    const slot = context.socket;
-    if (!slot.proxyId || slot.ticket || slot.closed) reject("rejected");
+    const link = context.link;
+    if (!link.proxyId || link.closed) reject("rejected");
+    const slot: Slot = { proxyId: link.proxyId };
+    context.socket = slot;
+    link.slots.add(slot);
     const active = [...slots].map((s) => s.ticket!);
     if (active.filter((t) => t.id === ticket.id).length >= visitorMax)
       reject("visitor_limit", 4429);
     const names = new Set(
-      active.filter((t) => t.workspace === ticket.workspace).map((t) => t.doc),
+      active
+        .filter((t) => t.workspace === ticket.workspace)
+        .map((t) => resourceKey(t)),
     );
     for (const live of lives.values())
-      if (live.workspace === ticket.workspace) names.add(live.id);
-    if (!names.has(ticket.doc) && names.size >= workspaceMax)
+      if (live.workspace === ticket.workspace) names.add(live.key);
+    if (!names.has(resourceKey(ticket)) && names.size >= workspaceMax)
       reject("workspace_limit", 4429);
     slot.ticket = ticket;
     slots.add(slot);
@@ -95,13 +110,13 @@ const engine = new Hocuspocus<Session>({
       for (const [key, active] of lives) {
         if (
           key !== documentName &&
-          active.id === ticket.doc &&
+          active.key === resourceKey(ticket) &&
           active.workspace === ticket.workspace
         ) {
           await retireEpoch(key, active);
         }
       }
-      if (await retryPending(ticket.workspace, ticket.doc)) {
+      if (await retryPending(ticket.workspace, resourceKey(ticket))) {
         snapshot = await (
           await internal(ticket, "load", undefined, slot.proxyId)
         ).json();
@@ -115,6 +130,7 @@ const engine = new Hocuspocus<Session>({
       return { snapshot };
     } catch (error) {
       clear(slot);
+      link.slots.delete(slot);
       delete slot.ticket;
       const doc = engine.documents.get(documentName);
       if (doc && engine.shouldUnloadDocument(doc))
@@ -212,7 +228,7 @@ const engine = new Hocuspocus<Session>({
         !s.closed &&
         !s.connection &&
         s.ticket &&
-        s.ticket.doc + "/" + s.ticket.epoch === documentName
+        roomName(s.ticket) === documentName
       )
         throw new Error("active_slot");
     }
@@ -227,7 +243,9 @@ const engine = new Hocuspocus<Session>({
     }
   },
   async onDisconnect({ context }) {
+    if (!context.socket) return;
     clear(context.socket);
+    context.link.slots.delete(context.socket);
     delete context.socket.ticket;
   },
 });
@@ -300,6 +318,8 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://localhost");
     const workspace = url.searchParams.get("workspace"),
       id = url.searchParams.get("id");
+    const kind: Kind =
+      url.searchParams.get("kind") === "issue" ? "issue" : "doc";
     if (url.pathname === "/internal/draft") {
       const epoch = url.searchParams.get("epoch");
       if (
@@ -310,7 +330,11 @@ const server = createServer(async (req, res) => {
         res.writeHead(400).end();
         return;
       }
-      const draft = recoverDraft(workspace!, id!, epoch);
+      const draft = recoverDraft(
+        workspace!,
+        resourceKey({ kind, doc: id! }),
+        epoch,
+      );
       res
         .writeHead(draft === null ? 404 : 200, {
           "Content-Type": "text/plain; charset=utf-8",
@@ -325,7 +349,11 @@ const server = createServer(async (req, res) => {
       const operation = url.pathname.startsWith("/internal/apply/")
         ? url.pathname.slice("/internal/apply/".length)
         : null;
-      const name = id + "/" + url.searchParams.get("epoch");
+      const name = roomName({
+        kind,
+        doc: id ?? "",
+        epoch: url.searchParams.get("epoch") ?? "",
+      });
       const live = lives.get(name);
       if (live && live.workspace === workspace) {
         const agent = url.searchParams.get("agent");
@@ -341,7 +369,7 @@ const server = createServer(async (req, res) => {
         if (operation) await live.apply(() => commitWrite(operation));
         else await live.flush(true);
       } else if (workspace && id) {
-        await retryPending(workspace, id);
+        await retryPending(workspace, resourceKey({ kind, doc: id }));
         if (operation) await commitWrite(operation);
       }
     } else {
@@ -364,11 +392,14 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   sockets.handleUpgrade(req, socket, head, (ws) => {
-    const slot: Slot = { proxyId: req.headers["x-baton-socket"] as string };
+    const link: Link = {
+      proxyId: req.headers["x-baton-socket"] as string,
+      slots: new Set(),
+    };
     const conn = engine.handleConnection(
       ws,
       new Request("http://localhost/api/collab"),
-      { socket: slot } as Session,
+      { link } as Session,
     );
     ws.on("message", (data) =>
       conn.handleMessage(
@@ -376,8 +407,11 @@ server.on("upgrade", (req, socket, head) => {
       ),
     );
     ws.on("close", () => {
-      slot.closed = true;
-      clear(slot);
+      link.closed = true;
+      for (const slot of link.slots) {
+        slot.closed = true;
+        clear(slot);
+      }
       conn.handleClose();
     });
     ws.on("error", () => {
