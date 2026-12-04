@@ -418,7 +418,7 @@ function RenameIssueDialog({ issue, onClose }: { issue: Issue; onClose: () => vo
     }
     setError(undefined);
     try {
-      await update.mutateAsync({ id: issue.id, input: { title, revision: issue.revision } });
+      await update.mutateAsync({ id: issue.id, input: { title, titleRevision: issue.titleRevision } });
       onClose();
     } catch (cause) {
       setError(errorMessage(cause));

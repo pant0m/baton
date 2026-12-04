@@ -255,7 +255,7 @@ SET duplicate_of_id = $1,
     position = $3,
     updated_at = $4
 WHERE workspace_id = $5 AND id = $6
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision
 `
 
 type SetIssueDuplicateParams struct {
@@ -306,6 +306,8 @@ func (q *Queries) SetIssueDuplicate(ctx context.Context, arg SetIssueDuplicatePa
 		&i.ActivitySeq,
 		&i.StartDeferred,
 		&i.OnBehalfOfUserID,
+		&i.TitleRevision,
+		&i.DescriptionRevision,
 	)
 	return i, err
 }

@@ -62,12 +62,14 @@ SET title = @title, description = @description, status_key = @status_key, priori
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
     parent_id = @parent_id, start_date = @start_date, due_date = @due_date, position = @position,
     revision = revision + CASE WHEN title <> @title OR description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
+    title_revision = title_revision + CASE WHEN title <> @title THEN 1 ELSE 0 END,
+    description_revision = description_revision + CASE WHEN description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
 -- name: UpdateIssueAttachmentRevision :one
-UPDATE issues SET revision = revision + 1, updated_at = @updated_at
+UPDATE issues SET revision = revision + 1, description_revision = description_revision + 1, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

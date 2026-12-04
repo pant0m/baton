@@ -205,6 +205,8 @@ make update                            # 拉取最新代码、执行数据库迁
 
 通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。未绑定的上传文件和评论附件只允许上传者或工作区所有者、管理员删除。工作区成员可以通过编辑描述附件集合或直接调用 `DELETE /api/attachments/{id}` 删除描述附件。两种方式都会增加任务版本号，并记录操作者的 `description_changed` 动态，即使描述文字没有改动。
 
+启用实时文档协作服务时，任务描述支持多人同时原地编辑：显示他人光标，任务页头显示正在查看描述的成员，输入自动保存。@ 提及、拖拽或粘贴文件、划词批注与编辑模式一致。网页、接口、命令行、MCP 和智能体对描述的修改会合并进正在进行的会话。同一成员连续输入只记一条「修改了描述」动态，停顿超过 10 分钟后再输入会另起一条。标题和描述各有版本号（`title_revision`、`description_revision`），保存其一不会与另一项的修改冲突；合并的 `revision` 含义不变，`baton issue edit-description --description-revision` 与 MCP `baton_edit_issue_description.description_revision` 只校验描述版本号。未启用协作服务时，描述仍是编辑后保存，冲突时显示对比对话框。
+
 工作区成员可用 `POST /api/issues/{issue}/comments/preview` 预览评论路由。请求包含 `body`，空字符串可查询默认接收者，回复时可带 `reply_to_id`。返回的 `recipients` 列出接收者及其 `start`、`busy` 或 `skipped` 结果和原因。该接口以只读方式计算路由，仅接受工作区成员凭据。
 
 看板和任务页通过 WebSocket 接收工作区变更，断线重连后会重新查询数据。实时通道每 30 秒检查一次是否需要发送心跳，发送队列中有待发送消息时会跳过应用心跳。退出登录或撤销访问令牌时，服务端会关闭该用户在所有工作区的实时连接，仍有有效凭证的客户端可以重连。
@@ -476,3 +478,5 @@ docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --p
 ```
 
 内部接口和协同服务端口仅供容器之间访问。使用二进制发布包时，核对同一版本的 SHA256SUMS，再用 Node 22.13 或更新版本运行 `node baton-collab.cjs`。给 Node 配置共享密钥、`BATON_COLLAB_INTERNAL_URL` 和可持久保存的 `BATON_COLLAB_STATE_DIR`。升级时先向协同进程发送 SIGTERM，等待退出后替换包，并复用原目录。Go 缺少服务地址或密钥时文档使用单人模式。本地开发可单独运行 `make collab-dev`。
+
+浏览器与协同服务只建立一条连接，所有打开的文档共用。一分钟内离开的文档（最多三篇）保持连接，返回时直接显示最新正文。Go 按文档分别校验权限，撤销某篇文档的访问权限或归档它，只关闭连接上的这一篇。Go 与协同服务需同时升级。

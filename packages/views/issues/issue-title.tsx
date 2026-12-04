@@ -28,7 +28,7 @@ export function IssueTitle({
   function startEdit() {
     setInvalid(undefined);
     revisionSave.clearError();
-    setEdit({ text: issue.title, revision: issue.revision });
+    setEdit({ text: issue.title, revision: issue.titleRevision });
   }
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function IssueTitle({
       return;
     }
     void revisionSave.submit(title, edit.revision, async revision => {
-      await save({ title, revision });
+      await save({ title, titleRevision: revision });
       setEdit(undefined);
     });
   }

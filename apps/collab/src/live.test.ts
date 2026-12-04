@@ -599,3 +599,59 @@ test("internal load and check map archived documents to the archived reason", as
     vi.unstubAllEnvs();
   }
 });
+
+test("an issue description journals and saves under its own namespace", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "baton-issue-"));
+  const doc = new Y.Doc();
+  try {
+    vi.stubEnv("BATON_COLLAB_STATE_DIR", directory);
+    vi.stubEnv("BATON_COLLAB_INTERNAL_URL", "http://localhost.invalid");
+    vi.resetModules();
+    const { Live } = await import("./live");
+    const ticket: Ticket = {
+      kind: "issue",
+      workspace: crypto.randomUUID(),
+      doc: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      type: "member",
+      id: crypto.randomUUID(),
+      name: "A",
+      token: "test-ticket",
+      avatar: "",
+      exp: Date.now() / 1000 + 300,
+    };
+    const live = new Live(doc, ticket, {
+      revision: 1,
+      epoch: ticket.epoch,
+      content: "one",
+      state: null,
+      state_revision: 0,
+    });
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const vector = Y.encodeStateVector(doc);
+    const block = peer.getXmlFragment("body").get(0) as Y.XmlElement;
+    (block.get(0) as Y.XmlText).insert(0, "A ");
+    live.acceptUpdate(Y.encodeStateAsUpdate(peer, vector), {
+      context: { socket: { ticket } },
+    } as Parameters<(typeof live)["acceptUpdate"]>[1]);
+    peer.destroy();
+    expect(readdirSync(directory)).toEqual([
+      ticket.workspace + "_issue-" + ticket.doc + "_" + ticket.epoch + ".json",
+    ]);
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ revision: 2, content: "A one" }));
+    vi.stubGlobal("fetch", fetch);
+    await live.flush();
+    expect(String(fetch.mock.calls[0]?.[0])).toBe(
+      "http://localhost.invalid/internal/issues/" + ticket.doc + "/save",
+    );
+    expect(readdirSync(directory)).toEqual([]);
+  } finally {
+    doc.destroy();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

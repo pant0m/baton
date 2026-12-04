@@ -153,7 +153,7 @@ export function mountIssues(children: ReactNode, options: {
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (method === "GET") reads.push(url);
-    else if (!path.endsWith("/comments/preview")) writes.push({ path, method, body });
+    else if (!path.endsWith("/comments/preview") && !path.endsWith("/collab-ticket")) writes.push({ path, method, body });
     const override = options.respond?.(url, method, body);
     if (override) return override;
     if (path.endsWith("/comments/preview")) return Response.json({ recipients: [] });

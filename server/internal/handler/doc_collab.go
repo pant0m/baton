@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"baton/server/internal/config"
@@ -49,7 +48,11 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch = s.Epoch
 	}
-	payload, err := json.Marshal(map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
+	h.writeCollabTicket(w, map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
+}
+
+func (h *Handler) writeCollabTicket(w http.ResponseWriter, claims map[string]any) {
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		h.internalError(w, "encode ticket", err)
 		return
@@ -57,7 +60,7 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 	encoded := base64.RawURLEncoding.EncodeToString(payload)
 	mac := hmac.New(sha256.New, []byte(h.deps.Config.CollabSecret))
 	mac.Write([]byte(encoded))
-	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": exp, "epoch": epoch})
+	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": claims["exp"], "epoch": claims["epoch"]})
 }
 
 func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +159,7 @@ func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	socket := &liveSocket{client: client, target: target}
+	socket := newLiveSocket(client, target)
 	h.liveSockets.Store(id, socket)
 	defer h.liveSockets.Delete(id)
 
@@ -165,22 +168,6 @@ func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
 	h.relayFrames(socket, target, client)
 	client.Close()
 	<-done
-}
-
-type liveSocket struct {
-	client, target *websocket.Conn
-	ticket         atomic.Pointer[liveTicket]
-	closeOnce      sync.Once
-}
-
-func (s *liveSocket) close(reason string) {
-	s.closeOnce.Do(func() {
-		if reason != "" {
-			s.client.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason), time.Now().Add(100*time.Millisecond))
-		}
-		s.client.Close()
-		s.target.Close()
-	})
 }
 
 func (h *Handler) writeTimeout() time.Duration {
@@ -214,16 +201,7 @@ func (h *Handler) relayFrames(socket *liveSocket, src, dst *websocket.Conn) {
 			}
 			return
 		}
-		if dst == socket.client {
-			if t := socket.ticket.Load(); t != nil && !h.checkLiveSocket(socket, t) {
-				return
-			}
-		} else if t := socket.ticket.Load(); t != nil && t.Exp <= h.deps.Now().Unix() {
-			socket.close("ticket_expired")
-			return
-		}
-		if dst.SetWriteDeadline(time.Now().Add(timeout)) != nil || dst.WriteMessage(kind, data) != nil {
-			socket.close("")
+		if !h.route(socket, dst, kind, data, timeout) {
 			return
 		}
 	}
@@ -241,6 +219,7 @@ func (h *Handler) CollabInternal() http.Handler {
 		})
 	})
 	router.Post("/internal/docs/{id}/{action}", h.collabDocument)
+	router.Post("/internal/issues/{id}/{action}", h.collabIssue)
 	router.Post("/internal/commits/{id}", h.commitLiveWrite)
 	return router
 }
@@ -265,16 +244,14 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 	if socketID := r.Header.Get("X-Baton-Socket"); action == "load" || socketID != "" {
 		t, ok := h.collabClaims(r.Header.Get("X-Baton-Ticket"))
 		entry, found := h.liveSockets.Load(socketID)
-		if !ok || !found || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() {
+		if !ok || !found || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() {
 			http.Error(w, "rejected", 403)
 			return
 		}
-		socket := entry.(*liveSocket)
-		if prior := socket.ticket.Load(); prior != nil && (prior.Workspace != t.Workspace || prior.Doc != t.Doc || prior.ID != t.ID || prior.Epoch != t.Epoch) {
+		if !entry.(*liveSocket).bind(t, action == "load") {
 			http.Error(w, "rejected", 403)
 			return
 		}
-		socket.ticket.Store(&t)
 	}
 	if action == "load" || action == "check" {
 		ctx, err = h.docs.CollabViewer(ctx, ws, user)
@@ -314,7 +291,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		verified := map[uuid.UUID]bool{}
 		for _, proof := range in.Proofs {
 			t, ok := h.collabClaims(proof.Token)
-			if !ok || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp {
+			if !ok || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp {
 				http.Error(w, "invalid ticket", 403)
 				return
 			}
@@ -355,10 +332,17 @@ func refuseCollabRedirect(*http.Request, []*http.Request) error { return http.Er
 // Only the control calls may be repeated. The document mutation executes once
 // in Go even when the sidecar times out after processing a request.
 func (h *Handler) collabControl(ctx context.Context, action string, ws, id, epoch uuid.UUID, actor service.Actor) error {
+	return h.collabKindControl(ctx, collabKindDoc, action, ws, id, epoch, actor)
+}
+
+func (h *Handler) collabKindControl(ctx context.Context, kind, action string, ws, id, epoch uuid.UUID, actor service.Actor) error {
 	if !h.deps.Config.CollabEnabled() {
 		return nil
 	}
 	query := url.Values{"workspace": {ws.String()}, "id": {id.String()}}
+	if kind != collabKindDoc {
+		query.Set("kind", kind)
+	}
 	if epoch != uuid.Nil {
 		query.Set("epoch", epoch.String())
 	}
@@ -417,31 +401,54 @@ func (p collabAccessPublisher) Publish(event service.Event) {
 	switch event.Type {
 	case service.EventDocChanged, service.EventDocDeleted:
 		doc, _ = event.Value.(uuid.UUID)
+	case service.EventIssueDeleted, service.EventIssueUpdated:
+		// A moved issue can leave a viewer's projects.
+		issue, _ := event.Value.(uuid.UUID)
+		if updated, ok := event.Value.(service.Issue); ok {
+			issue = updated.ID
+		}
+		p.handler.checkLiveRooms(event.WorkspaceID, collabKindIssue, issue)
+		p.Publisher.Publish(event)
+		return
 	case service.EventDocAccessChanged, service.EventProjectUpdated, service.EventProjectDeleted, service.EventMemberChanged:
 	default:
 		p.Publisher.Publish(event)
 		return
 	}
-	p.handler.liveSockets.Range(func(_, value any) bool {
-		socket := value.(*liveSocket)
-		t := socket.ticket.Load()
-		if t == nil || t.Workspace != event.WorkspaceID || doc != uuid.Nil && doc != t.Doc {
-			return true
-		}
-		p.handler.checkLiveSocket(socket, t)
-		return true
-	})
+	kind := ""
+	if doc != uuid.Nil {
+		kind = collabKindDoc
+	}
+	p.handler.checkLiveRooms(event.WorkspaceID, kind, doc)
 	p.Publisher.Publish(event)
 }
 
+// checkLiveRooms re-validates the open rooms of a workspace, or of one doc or
+// issue when an id is given.
+func (h *Handler) checkLiveRooms(ws uuid.UUID, kind string, id uuid.UUID) {
+	h.liveSockets.Range(func(_, value any) bool {
+		socket := value.(*liveSocket)
+		for name, t := range socket.openRooms() {
+			if t.Workspace != ws || id != uuid.Nil && (id != t.Doc || t.kind() != kind) {
+				continue
+			}
+			h.checkLiveRoom(socket, name, t)
+		}
+		return true
+	})
+}
+
 // Check the same grant on each outbound frame and on post-commit ACL events.
-func (h *Handler) checkLiveSocket(socket *liveSocket, t *liveTicket) bool {
+func (h *Handler) checkLiveRoom(socket *liveSocket, name string, t *liveTicket) bool {
+	if t == nil {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
 	defer cancel()
 	reason := "rejected"
 	viewer, err := h.docs.CollabViewer(ctx, t.Workspace, t.ID)
 	if err == nil {
-		head, e := h.docs.CollabHead(viewer, t.Workspace, t.Doc)
+		head, e := h.collabHead(viewer, t.kind(), t.Workspace, t.Doc)
 		if e == nil {
 			switch {
 			case head.Archived:
@@ -455,14 +462,44 @@ func (h *Handler) checkLiveSocket(socket *liveSocket, t *liveTicket) bool {
 			}
 		}
 	}
-	socket.close(reason)
+	socket.closeRoom(name, reason)
 	return false
 }
 
+const (
+	collabKindDoc   = "doc"
+	collabKindIssue = "issue"
+)
+
+// Doc tickets carry no kind, as before issue descriptions joined.
 type liveTicket struct {
 	Workspace, Doc, Epoch, ID uuid.UUID
 	Type                      string
+	Kind                      string
 	Exp                       int64
+}
+
+func (t liveTicket) kind() string {
+	if t.Kind == "" {
+		return collabKindDoc
+	}
+	return t.Kind
+}
+
+// room is the Hocuspocus document name the ticket admits.
+func (t liveTicket) room() string {
+	if t.kind() == collabKindDoc {
+		return t.Doc.String() + "/" + t.Epoch.String()
+	}
+	return t.kind() + "/" + t.Doc.String() + "/" + t.Epoch.String()
+}
+
+func (h *Handler) collabHead(ctx context.Context, kind string, ws, id uuid.UUID) (service.CollabHead, error) {
+	if kind == collabKindIssue {
+		_, head, err := h.issues.CollabHead(ctx, ws, id.String())
+		return head, err
+	}
+	return h.docs.CollabHead(ctx, ws, id)
 }
 
 func (h *Handler) collabClaims(token string) (t liveTicket, ok bool) {
@@ -480,7 +517,7 @@ func (h *Handler) collabClaims(token string) (t liveTicket, ok bool) {
 	if err != nil || json.Unmarshal(raw, &t) != nil {
 		return t, false
 	}
-	return t, t.Type == "member" && t.ID != uuid.Nil && t.Doc != uuid.Nil && t.Workspace != uuid.Nil && t.Epoch != uuid.Nil
+	return t, t.Type == "member" && (t.Kind == "" || t.Kind == collabKindIssue) && t.ID != uuid.Nil && t.Doc != uuid.Nil && t.Workspace != uuid.Nil && t.Epoch != uuid.Nil
 }
 
 type docWrite func() (service.DocDetail, error)
@@ -497,12 +534,20 @@ func (h *Handler) liveWrite(ctx context.Context, ws, id uuid.UUID, actor service
 }
 
 func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id, epoch uuid.UUID, actor service.Actor, write docWrite) (service.DocDetail, error) {
+	return dispatchLive(h, ctx, collabKindDoc, ws, id, epoch, actor, write)
+}
+
+// liveCommit runs a pending write when the sidecar calls back.
+type liveCommit func() error
+
+func dispatchLive[T any](h *Handler, ctx context.Context, kind string, ws, id, epoch uuid.UUID, actor service.Actor, write func() (T, error)) (T, error) {
 	key := uuid.New()
-	once := docWrite(sync.OnceValues(write))
-	h.liveWrites.Store(key, once)
+	once := sync.OnceValues(write)
+	h.liveWrites.Store(key, liveCommit(func() error { _, err := once(); return err }))
 	defer h.liveWrites.Delete(key)
-	if err := h.collabControl(ctx, "apply/"+key.String(), ws, id, epoch, actor); err != nil {
-		return service.DocDetail{}, err
+	if err := h.collabKindControl(ctx, kind, "apply/"+key.String(), ws, id, epoch, actor); err != nil {
+		var zero T
+		return zero, err
 	}
 	// If the service committed and its response was lost, this returns the
 	// original result. If it never called back, this performs the solo write.
@@ -519,7 +564,7 @@ func (h *Handler) commitLiveWrite(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, err := entry.(docWrite)()
+	err := entry.(liveCommit)()
 	if err != nil {
 		w.WriteHeader(http.StatusConflict)
 		return

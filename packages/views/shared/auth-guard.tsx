@@ -10,6 +10,7 @@ import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
 import { DesktopServerSwitcher } from "./desktop-server-switcher";
 import { errorMessage } from "./error-message";
+import { purgeLive } from "./live-tickets";
 import { RetryCallout } from "./load-feedback";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
@@ -21,6 +22,9 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const { pathname, search, replace } = useNavigation();
   const unauthorized = me.error instanceof ApiError && me.error.status === 401;
 
+  useEffect(() => {
+    if (logout.isSuccess || unauthorized) purgeLive();
+  }, [logout.isSuccess, unauthorized]);
   useEffect(() => {
     if (logout.isSuccess) {
       replace(paths.login());

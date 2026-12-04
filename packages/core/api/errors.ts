@@ -4,7 +4,10 @@ import { RunStatusSchema } from "../runs/schema";
 import { statusUsageSchema } from "./work-fields";
 
 const staleRevisionSchema = z.object({
-  current: z.object({ title: z.string(), description: z.string(), revision: z.number().int() }),
+  current: z.object({
+    title: z.string(), description: z.string(), revision: z.number().int(),
+    title_revision: z.number().int().optional(), description_revision: z.number().int().optional(),
+  }),
 });
 const staleCommentRevisionSchema = z.object({
   current: z.object({ body: z.string(), revision: z.number().int() }),

@@ -110,6 +110,16 @@ func TestChiefOpsCLICommands(t *testing.T) {
 		t.Fatalf("wakeup checkin out = %s", out)
 	}
 	runCLI("issue", "edit-description", "BAT-1", "--old", "old", "--new", "new", "--revision", "1", "--output", "json")
+	runCLI("issue", "edit-description", "BAT-1", "--old", "old", "--new", "new", "--description-revision", "3", "--output", "json")
+	editBodies := []string{}
+	for _, c := range calls {
+		if c.path == "/api/issues/BAT-1/description" {
+			editBodies = append(editBodies, c.body)
+		}
+	}
+	if len(editBodies) != 2 || !strings.Contains(editBodies[0], `"revision":1`) || !strings.Contains(editBodies[1], `"description_revision":3`) || strings.Contains(editBodies[1], `"revision"`) {
+		t.Fatalf("edit-description bodies = %v", editBodies)
+	}
 	runCLI("issue", "delete", "BAT-1", "--output", "json")
 	runCLI("issue", "duplicate", "BAT-1", "BAT-2", "--output", "json")
 	runCLI("issue", "runs", "BAT-1", "--status", "failed", "--output", "json")

@@ -74,7 +74,7 @@ function mount(options: {
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const req = { path, method, body };
-    if (method !== "GET" && path !== endpoint + "/comments/preview") writes.push(req);
+    if (method !== "GET" && path !== endpoint + "/comments/preview" && !path.endsWith("/collab-ticket")) writes.push(req);
     const overridden = options.respond?.(req, url.searchParams);
     if (overridden) return overridden;
     if (path === endpoint + "/comments/preview") return Response.json({ recipients: [] });
@@ -232,16 +232,17 @@ test("opening by UUID replaces the URL with the identifier and missing issues li
 });
 
 test.each(["title", "body"] as const)("%s conflict compares versions and overwrites with the current revision", async field => {
-  const { writes } = mount({ respond: ({ method, body }) => method === "PATCH" && JSON.stringify(body).includes('"revision":1')
+  const sent = field === "body" ? '"revision":1' : '"title_revision":1';
+  const { writes } = mount({ respond: ({ method, body }) => method === "PATCH" && JSON.stringify(body).includes(sent)
     ? stale(field === "body" ? { body: "Remote text", revision: 2 } :
-      { title: "Remote text", description: "Remote text", revision: 2 }) : undefined });
+      { title: "Remote text", description: "Remote text", revision: 5, title_revision: 2, description_revision: 4 }) : undefined });
   await edit(field, "My text");
   const dialog = await screen.findByRole("dialog", { name: t("issueConflict") });
   expect(within(dialog).getByText("Remote text")).toBeTruthy();
   expect(within(dialog).getByText("My text")).toBeTruthy();
   click(t("issueOverwrite"));
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({
-    [field]: "My text", revision: 2,
+    [field]: "My text", [field === "body" ? "revision" : "title_revision"]: 2,
   }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -258,12 +259,12 @@ test.each([
 ])("description overwrite $label", async ({ remote, expected, remove, add }) => {
   let conflicted = false;
   const { writes } = mount({ respond: ({ method, body, path }) => {
-    if (method === "PATCH" && JSON.stringify(body).includes('"revision":1')) {
+    if (method === "PATCH" && JSON.stringify(body).includes('"description_revision":1')) {
       conflicted = true;
-      return stale({ title: parent.title, description: "Remote text", revision: 2 });
+      return stale({ title: parent.title, description: "Remote text", revision: 2, title_revision: 1, description_revision: 2 });
     }
     if (method === "GET" && conflicted && (path === endpoint || path === "/api/issues/ACM-12")) {
-      return remote ? Response.json({ ...parent, description: "Latest text", revision: 3, attachments: remote }) :
+      return remote ? Response.json({ ...parent, description: "Latest text", revision: 4, title_revision: 2, description_revision: 3, attachments: remote }) :
         failure("forbidden", 403);
     }
   } });
@@ -285,7 +286,7 @@ test.each([
   click(t("issueOverwrite"));
   if (remote) {
     await waitFor(() => expect(writes[1]).toEqual({
-      path: endpoint, method: "PATCH", body: { description, description_attachment_ids: expected, revision: 3 },
+      path: endpoint, method: "PATCH", body: { description, description_attachment_ids: expected, description_revision: 3 },
     }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   } else {
@@ -489,7 +490,7 @@ test("description saves text, retained attachment IDs, new uploads and revision 
   expect(within(region).getByRole("img", { name: "Photo.png" })).toBeTruthy();
   click(t("save"));
   await waitFor(() => expect(writes[0]?.body).toEqual({
-    description: `Removed the link![Photo.png](${upload.url})`, description_attachment_ids: [fileId, newFileId], revision: 1,
+    description: `Removed the link![Photo.png](${upload.url})`, description_attachment_ids: [fileId, newFileId], description_revision: 1,
   }));
 });
 
@@ -551,7 +552,7 @@ test("title Escape cancels and Enter saves a nonblank trimmed title", async () =
   fill(t("issueTitle"), "  Trimmed title  ");
   fireEvent.keyDown(control, { key: "Enter" });
   expect(await screen.findByRole("heading", { level: 1, name: "Trimmed title" })).toBeTruthy();
-  expect(writes.map(write => write.body)).toEqual([{ title: "Trimmed title", revision: 1 }]);
+  expect(writes.map(write => write.body)).toEqual([{ title: "Trimmed title", title_revision: 1 }]);
 });
 
 test("parent lookup and dates send single-field patches and show parent and date validation locally", async () => {
@@ -603,7 +604,7 @@ test("discarding a description removal leaves stored files intact and saving rem
   fireEvent.click(desc.getByRole("button", { name: t("issueRemoveNamedAttachment", { name: file.filename }) }));
   fireEvent.click(desc.getByRole("button", { name: t("save") }));
   await waitFor(() => expect(writes.map(write => [write.method, write.body])).toEqual([
-    ["PATCH", { description: parent.description, revision: 1, description_attachment_ids: [] }],
+    ["PATCH", { description: parent.description, description_revision: 1, description_attachment_ids: [] }],
   ]));
 });
 

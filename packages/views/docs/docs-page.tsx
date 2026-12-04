@@ -24,6 +24,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
 import { DocNotFound } from "./doc-not-found";
 import { purgeDocSession } from "./doc-session-registry";
+import { purgeLive } from "../shared/live-tickets";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
 
 const DocumentWorkspace = lazy(() => import("./document-workspace"));
@@ -99,6 +100,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   function handleDeletedDoc(deletedId: string) {
     const draftKey = [workspace.id, account, deletedId].join("/");
     purgeDocSession(draftKey);
+    purgeLive(scope => scope.kind === "doc" && scope.id === deletedId);
     try {
       clearDocDrafts(localStorage, draftKey);
     } catch {

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/internal/service"
+	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
@@ -26,9 +27,9 @@ type runAuthFixture struct {
 	workflowPath string
 }
 
-func newRunAuthFixture(t *testing.T) runAuthFixture {
+func newRunAuthFixture(t *testing.T, opts ...testutil.Option) runAuthFixture {
 	t.Helper()
-	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	f := runAuthFixture{issueFixture: newIssueFixture(t, opts...)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	registration, _ := json.Marshal(protocol.RegisterRequest{
 		MachineID: "machine-01", MachineName: "Test machine", BootID: uuid.New(), DaemonSecret: "daemon-secret-value",

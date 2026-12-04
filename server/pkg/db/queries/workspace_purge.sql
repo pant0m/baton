@@ -222,6 +222,12 @@ WITH removed_issue_activities AS (
         ORDER BY id LIMIT 100 FOR UPDATE
     )
     RETURNING 1 AS deleted
+), removed_issue_collab_states AS (
+    DELETE FROM issue_collab_states WHERE issue_collab_states.workspace_id = @workspace_id AND ctid IN (
+        SELECT ctid FROM issue_collab_states WHERE issue_collab_states.workspace_id = @workspace_id
+        ORDER BY issue_id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
 )
 SELECT count(*) FROM (
     SELECT deleted FROM removed_issue_activities
@@ -245,6 +251,8 @@ SELECT count(*) FROM (
     SELECT deleted FROM removed_issue_pull_requests
     UNION ALL
     SELECT deleted FROM removed_issue_reactions
+    UNION ALL
+    SELECT deleted FROM removed_issue_collab_states
 ) removed;
 
 -- name: PurgeWorkspaceSettings :one

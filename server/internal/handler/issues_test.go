@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"baton/server/internal/testutil"
 )
 
 type issueFixture struct{ projectFixture }
 
-func newIssueFixture(t *testing.T) issueFixture {
-	return issueFixture{newProjectFixture(t)}
+func newIssueFixture(t *testing.T, opts ...testutil.Option) issueFixture {
+	return issueFixture{newProjectFixture(t, opts...)}
 }
 
 func (f issueFixture) request(t *testing.T, method, suffix, input string) (*http.Response, string) {
@@ -80,7 +82,7 @@ func TestCreateIssueDefaultsAndNumbering(t *testing.T) {
 	}
 	assertWorkflowKeys(t, first, "id", "number", "identifier", "title", "description", "status_key", "priority", "assignee",
 		"creator", "project_id", "parent_id", "start_date", "due_date", "duplicate_of_id", "duplicate_of_identifier",
-		"unread", "subscribed", "subscriber_ids", "position", "revision", "created_at", "updated_at",
+		"unread", "subscribed", "subscriber_ids", "position", "revision", "title_revision", "description_revision", "created_at", "updated_at",
 		"sub_issue_count", "sub_issue_done_count", "waiting_count", "has_cancelled_blocker", "labels", "attachments", "reactions", "duplicates")
 	for key, want := range map[string]string{"number": "1", "title": `"First"`, "identifier": `"ACM-1"`, "status_key": `"todo"`,
 		"priority": `"none"`, "assignee": "null", "position": "0", "revision": "1", "waiting_count": "0", "has_cancelled_blocker": "false", "creator": fmt.Sprintf(`{"type":"member","id":"%s"}`, owner)} {
@@ -229,7 +231,7 @@ func TestStaleRevisionIsRejected(t *testing.T) {
 	if errBody.Error.Message != "issue revision is stale" {
 		t.Errorf("stale revision message = %q", errBody.Error.Message)
 	}
-	assertWorkflowKeys(t, errBody.Error.Current, "title", "description", "revision")
+	assertWorkflowKeys(t, errBody.Error.Current, "title", "description", "revision", "title_revision", "description_revision")
 	for _, row := range []map[string]json.RawMessage{errBody.Error.Current, f.write(t, "GET", path, "", 200)} {
 		issueField(t, row, "title", `"Second"`)
 		issueField(t, row, "description", `"current"`)

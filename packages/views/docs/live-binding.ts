@@ -12,16 +12,17 @@ import {
   ySyncPlugin,
   yUndoPlugin,
 } from "@tiptap/y-tiptap";
-import { HocuspocusProvider } from "@hocuspocus/provider";
-import { Doc } from "yjs";
+import {
+  isVisitor,
+  openLiveSession,
+  releaseLiveSession,
+  TERMINAL_REASONS,
+  yieldWarmSessions,
+  type LiveVisitor,
+} from "../shared/live-sessions";
 import type { DocumentSession } from "./document-session";
 
-export type Visitor = {
-  type: "agent" | "member";
-  id: string;
-  name: string;
-  avatar?: string;
-};
+export type Visitor = LiveVisitor;
 export type Presence = {
   mode: "solo" | "live" | "reconnecting";
   visitors: Visitor[];
@@ -31,38 +32,6 @@ type Grant = Extract<
   { enabled: true }
 >;
 
-function isVisitor(value: unknown): value is Visitor {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "type" in value &&
-    (value.type === "member" || value.type === "agent") &&
-    "id" in value &&
-    typeof value.id === "string" &&
-    "name" in value &&
-    typeof value.name === "string" &&
-    (!("avatar" in value) || typeof value.avatar === "string")
-  );
-}
-
-// Replaying incoming frames after ProseMirror consumes the final composition
-// mutation also keeps Yjs relative positions meaningful across that edit.
-class EditorProvider extends HocuspocusProvider {
-  composing = () => false;
-  queued: MessageEvent[] = [];
-  override onMessage(event: MessageEvent) {
-    if (this.composing()) this.queued.push(event);
-    else {
-      this.drain();
-      super.onMessage(event);
-    }
-  }
-  drain() {
-    if (!this.composing())
-      for (const event of this.queued.splice(0)) super.onMessage(event);
-  }
-}
-
 export function connectEditor(options: {
   editor: Editor;
   session: DocumentSession<DocDetail>;
@@ -71,19 +40,28 @@ export function connectEditor(options: {
   renew: () => Promise<Awaited<ReturnType<ApiClient["docCollabTicket"]>>>;
   publish: (presence: Presence) => void;
   bound: (active: boolean) => void;
-  ended: (reason: string) => void;
+  /** `retrySoon` is set when a join can be retried right away. */
+  ended: (reason: string, retrySoon?: boolean) => void;
 }) {
   const { editor, session, grant, publish } = options;
-  const document = new Doc();
+  const live = openLiveSession({
+    url: options.url,
+    scope: {
+      workspaceId: session.base.workspaceId,
+      kind: "doc",
+      id: session.base.id,
+    },
+    grant,
+    renew: options.renew,
+  });
+  const { document, provider } = live;
   const soloPlugins = editor.state.plugins;
   let active = false,
-    stopped = false,
-    first = true;
+    stopped = false;
   let locallyEdited = false;
   let disconnectBase: DocDetail | undefined;
   let mode: Presence["mode"] = "solo";
   let visitors: Visitor[] = [];
-  let ownIdentity: Visitor | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let transition: ReturnType<typeof setTimeout> | undefined;
   const update = () => publish({ mode, visitors });
@@ -127,9 +105,11 @@ export function connectEditor(options: {
       )
         session.recoverBody(disconnectBase ?? session.base, content);
     }
-    provider.destroy();
-    document.destroy();
-    if (notify) options.ended(reason);
+    document.off("update", track);
+    // Leaving a doc keeps its session connected for a quick return; any other
+    // end means the session cannot continue.
+    releaseLiveSession(live, reason === "unmount");
+    if (notify) options.ended(reason, yieldWarmSessions(reason));
   }
   function bind() {
     if (stopped || !provider.synced) return;
@@ -204,72 +184,24 @@ export function connectEditor(options: {
     mode = "live";
     update();
   }
-  const provider = new EditorProvider({
-    url: options.url,
-    name: session.base.id + "/" + grant.epoch,
-    document,
-    token: async () => {
-      const ticket = first ? grant : await options.renew();
-      first = false;
-      if (!ticket.enabled) {
-        queueMicrotask(() => stop("archived"));
-        throw new Error("archived");
-      }
-      if (ticket.epoch !== grant.epoch) {
-        queueMicrotask(() => stop("stale_epoch"));
-        throw new Error("stale_epoch");
-      }
-      // Awareness does not replace our own state with a same-clock echo.
-      // Publish the local identity from the server-issued grant as well.
-      const payload = ticket.ticket
-        .split(".")[0]!
-        .replace(/-/g, "+")
-        .replace(/_/g, "/");
-      const claims: unknown = JSON.parse(
-        new TextDecoder().decode(
-          Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)),
-        ),
-      );
-      if (isVisitor(claims)) {
-        ownIdentity = {
-          type: claims.type,
-          id: claims.id,
-          name: claims.name,
-          avatar: claims.avatar,
-        };
-      }
-      return ticket.ticket;
-    },
-    onAuthenticated: () => {
-      if (ownIdentity && !stopped)
-        provider.setAwarenessField("user", ownIdentity);
-    },
-    onUnsyncedChanges: ({ number }) => {
+  live.handlers = {
+    onRefused: (reason) => stop(reason),
+    onUnsyncedChanges: (number) => {
       if (!stopped) session.livePending = active && number > 0;
     },
-    onSynced: ({ state }) => {
+    onSynced: (state) => {
       if (!state || stopped) return;
       clearTimeout(deadline);
       deadline = undefined;
       bind();
     },
-    onClose: ({ event }) => {
+    onClose: (event) => {
       if (stopped) return;
       if (event.code === 1009) {
         stop("document_limit");
         return;
       }
-      if (
-        [
-          "archived",
-          "rejected",
-          "ticket_expired",
-          "stale_epoch",
-          "visitor_limit",
-          "workspace_limit",
-          "document_limit",
-        ].includes(event.reason)
-      ) {
+      if (TERMINAL_REASONS.includes(event.reason)) {
         stop(event.reason);
       } else if (active) {
         disconnectBase ??= session.base;
@@ -278,23 +210,19 @@ export function connectEditor(options: {
         deadline ??= setTimeout(() => stop("disconnected"), 8000);
       }
     },
-    onAuthenticationFailed: ({ reason }) => stop(reason),
-    onAwarenessChange: ({ states }) => {
-      visitors = [
-        ...new Map(
-          states
-            .filter((s) => isVisitor(s.user))
-            .map((s) => [s.user.id, s.user as Visitor]),
-        ).values(),
-      ];
+    onAuthenticationFailed: (reason) => stop(reason),
+    onAwarenessChange: (states) => {
+      visitors = states;
       if (active && !stopped) update();
     },
-  });
-  document.on("update", (_update, origin) => {
+  };
+  const track = (_update: Uint8Array, origin: unknown) => {
     if (active && origin !== provider) locallyEdited = true;
-  });
+  };
+  document.on("update", track);
   provider.composing = () => session.isComposing;
-  deadline = setTimeout(() => stop("sync_timeout"), 8000);
+  if (provider.synced) queueMicrotask(bind);
+  else deadline = setTimeout(() => stop("sync_timeout"), 8000);
   return {
     destroy: () => stop("unmount", false),
     drain: () => provider.drain(),

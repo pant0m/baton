@@ -4,7 +4,15 @@ import { useRef, useState } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 
-type Current = { body: string; revision: number } | { title: string; description: string; revision: number };
+type Current = { body: string; revision: number } |
+  { title: string; description: string; revision: number; title_revision?: number; description_revision?: number };
+
+/** The revision to overwrite with: titles and descriptions have their own, older servers only the combined one. */
+export function conflictRevision(field: "title" | "description" | "body", current: Current) {
+  if (field === "title" && "title" in current) return current.title_revision ?? current.revision;
+  if (field === "description" && "title" in current) return current.description_revision ?? current.revision;
+  return current.revision;
+}
 type Conflict = { draft: string; current: Current; text: string; retry: () => void };
 
 export function useRevisionSave(field: "title" | "description" | "body", onDiscard: (current: Current) => void | Promise<void>) {
@@ -39,7 +47,7 @@ export function useRevisionSave(field: "title" | "description" | "body", onDisca
         const text = current && (field === "body" ? ("body" in current ? current.body : undefined) :
           ("title" in current ? current[field] : undefined));
         if (!current || text === undefined) throw cause;
-        setConflict({ draft, current, text, retry: () => { void submit(draft, current.revision, save, true); } });
+        setConflict({ draft, current, text, retry: () => { void submit(draft, conflictRevision(field, current), save, true); } });
       }
     });
   }

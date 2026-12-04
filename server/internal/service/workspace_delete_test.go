@@ -119,6 +119,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	exec("INSERT INTO project_activities (workspace_id, project_id, actor_type, actor_id, action, created_at) VALUES ($1,$2,'member',$3,'project_archived',now())", ws, project, owner)
 	exec("INSERT INTO issues (workspace_id, creator_id, id, number, title, status_key, priority, creator_type, position, created_at, updated_at) VALUES ($1,$2,$3,1,'Issue','todo','none','member',0,now(),now())", ws, owner, issue)
 	exec("INSERT INTO issue_reactions (workspace_id, issue_id, actor_type, actor_id, emoji, created_at) VALUES ($1,$2,'member',$3,'👍',now())", ws, issue, owner)
+	exec("INSERT INTO issue_collab_states (workspace_id, issue_id, revision) VALUES ($1,$2,1)", ws, issue)
 	exec("INSERT INTO comments (workspace_id, author_id, issue_id, id, author_type, body, created_at, updated_at) VALUES ($1,$2,$3,$4,'member','Comment',now(),now())", ws, owner, issue, comment)
 	exec("INSERT INTO attachments (workspace_id, uploader_id, issue_id, comment_id, id, uploader_type, filename, storage_key, created_at, bound_at) VALUES ($1,$2,$3,$4,gen_random_uuid(),'member','bound.txt','files/bound',now(),now())", ws, owner, issue, comment)
 	exec("INSERT INTO attachments (workspace_id, uploader_id, id, uploader_type, filename, storage_key, created_at) VALUES ($1,$2,gen_random_uuid(),'member','upload.txt','files/upload',now()), ($3,$2,gen_random_uuid(),'member','other.txt','files/other',now())", ws, owner, other)

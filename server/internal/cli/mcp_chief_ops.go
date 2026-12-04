@@ -49,11 +49,12 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 				"type":     "object",
 				"required": []string{"issue", "old_text", "new_text"},
 				"properties": map[string]any{
-					"issue":     map[string]any{"type": "string", "description": "Issue identifier or UUID."},
-					"old_text":  map[string]any{"type": "string", "description": "Exact existing substring (must match uniquely)."},
-					"new_text":  map[string]any{"type": "string", "description": "Replacement text."},
-					"revision":  map[string]any{"type": "integer", "minimum": 1},
-					"workspace": wsProp,
+					"issue":                map[string]any{"type": "string", "description": "Issue identifier or UUID."},
+					"old_text":             map[string]any{"type": "string", "description": "Exact existing substring (must match uniquely)."},
+					"new_text":             map[string]any{"type": "string", "description": "Replacement text."},
+					"revision":             map[string]any{"type": "integer", "minimum": 1},
+					"description_revision": map[string]any{"type": "integer", "minimum": 1, "description": "Expected description revision; title changes do not affect it."},
+					"workspace":            wsProp,
 				},
 				"additionalProperties": false,
 			},
@@ -1372,6 +1373,7 @@ func (s *mcpStdioServer) callEditIssueDescription(ctx context.Context, raw json.
 		OldText   string `json:"old_text"`
 		NewText   string `json:"new_text"`
 		Revision  *int32 `json:"revision"`
+		DescRev   *int32 `json:"description_revision"`
 		Workspace string `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
@@ -1383,6 +1385,9 @@ func (s *mcpStdioServer) callEditIssueDescription(ctx context.Context, raw json.
 	payload := map[string]any{"old_text": args.OldText, "new_text": args.NewText}
 	if args.Revision != nil {
 		payload["revision"] = *args.Revision
+	}
+	if args.DescRev != nil {
+		payload["description_revision"] = *args.DescRev
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPatch, issuePath(strings.TrimSpace(args.Issue))+"/description", payload)
 }

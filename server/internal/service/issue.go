@@ -29,9 +29,18 @@ var (
 )
 
 type ErrStaleRevision struct {
-	Title       string
-	Description string
-	Revision    int32
+	Title               string
+	Description         string
+	Revision            int32
+	TitleRevision       int32
+	DescriptionRevision int32
+}
+
+func staleIssue(row db.Issue) ErrStaleRevision {
+	return ErrStaleRevision{
+		Title: row.Title, Description: NeutralDocMentions(row.Description), Revision: row.Revision,
+		TitleRevision: row.TitleRevision, DescriptionRevision: row.DescriptionRevision,
+	}
 }
 
 func (ErrStaleRevision) Error() string { return "issue revision is stale" }
@@ -77,9 +86,13 @@ type IssueInput struct {
 	// A nil pointer leaves the field alone. An invalid value clears it.
 	ProjectID, ParentID, OwnerID *pgtype.UUID
 	StartDate, DueDate           *pgtype.Date
-	Revision                     *int32
-	Position                     *float64
-	// DescriptionAttachmentIDs replaces the set and requires Revision when non-nil.
+	// Revision counts title and description changes together. TitleRevision
+	// and DescriptionRevision each check only their own field.
+	Revision            *int32
+	TitleRevision       *int32
+	DescriptionRevision *int32
+	Position            *float64
+	// DescriptionAttachmentIDs replaces the set and requires a revision when non-nil.
 	DescriptionAttachmentIDs []uuid.UUID
 	// LabelIDs replaces the issue's labels when SetLabels is true. An empty set clears them.
 	DependsOn   []string
@@ -530,9 +543,10 @@ func (s *IssueService) Update(ctx context.Context, wsID uuid.UUID, ref string, i
 }
 
 type IssueDescriptionEditInput struct {
-	OldText  string `json:"old_text"`
-	NewText  string `json:"new_text"`
-	Revision *int32 `json:"revision"`
+	OldText             string `json:"old_text"`
+	NewText             string `json:"new_text"`
+	Revision            *int32 `json:"revision"`
+	DescriptionRevision *int32 `json:"description_revision"`
 }
 
 // EditDescription performs a surgical exact-match replacement on an issue's
@@ -579,8 +593,8 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 			}
 		}
 		currentDesc := NeutralDocMentions(row.Description)
-		if in.Revision != nil && *in.Revision != row.Revision {
-			return ErrStaleRevision{Title: row.Title, Description: currentDesc, Revision: row.Revision}
+		if in.Revision != nil && *in.Revision != row.Revision || in.DescriptionRevision != nil && *in.DescriptionRevision != row.DescriptionRevision {
+			return staleIssue(row)
 		}
 		count := strings.Count(currentDesc, in.OldText)
 		if count == 0 {
@@ -644,7 +658,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
 	}
-	if in.DescriptionAttachmentIDs != nil && in.Revision == nil {
+	if in.DescriptionAttachmentIDs != nil && in.Revision == nil && in.DescriptionRevision == nil {
 		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
 	}
 	// Chief of Staff runs (outside delegated issue-creation sessions) may update workspace issues; other runs are limited below.
@@ -655,7 +669,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	chiefWrite := run && principal.IsChiefOfStaff && !principal.IssueCreation
 	runWrite := run && !chiefWrite && !(batch && principal.IsChiefOfStaff)
 	runTextEdit := runWrite && (in.Title != nil || in.Description != nil) &&
-		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision})
+		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision, TitleRevision: in.TitleRevision, DescriptionRevision: in.DescriptionRevision})
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
@@ -740,9 +754,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
 			return errIssuePlacementChanged
 		}
-		if in.Revision != nil && *in.Revision != row.Revision &&
-			(in.DescriptionAttachmentIDs != nil || (in.Title != nil && *in.Title != row.Title) || (in.Description != nil && *in.Description != row.Description)) {
-			return ErrStaleRevision{Title: row.Title, Description: NeutralDocMentions(row.Description), Revision: row.Revision}
+		titleChanged := in.Title != nil && *in.Title != row.Title
+		descriptionChanged := in.DescriptionAttachmentIDs != nil || (in.Description != nil && *in.Description != row.Description)
+		if in.Revision != nil && *in.Revision != row.Revision && (titleChanged || descriptionChanged) ||
+			in.TitleRevision != nil && *in.TitleRevision != row.TitleRevision && titleChanged ||
+			in.DescriptionRevision != nil && *in.DescriptionRevision != row.DescriptionRevision && descriptionChanged {
+			return staleIssue(row)
 		}
 		changed := lockWorkspace && target != row.StatusKey
 		statusChanged = changed
@@ -1141,6 +1158,9 @@ func (s *IssueService) executeIssueDeleteTx(
 	}
 	if err := q.DeleteIssueSummons(ctx, db.DeleteIssueSummonsParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue summons: %w", err)
+	}
+	if err := q.DeleteIssueCollab(ctx, db.DeleteIssueCollabParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue collaboration state: %w", err)
 	}
 	if err := q.DeleteIssue(ctx, db.DeleteIssueParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("delete issue: %w", err)

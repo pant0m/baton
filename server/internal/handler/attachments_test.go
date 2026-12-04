@@ -411,7 +411,7 @@ func TestDescriptionAttachmentRevision(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &conflict); err != nil {
 			t.Fatal(err)
 		}
-		assertWorkflowKeys(t, conflict.Error.Current, "title", "description", "revision")
+		assertWorkflowKeys(t, conflict.Error.Current, "title", "description", "revision", "title_revision", "description_revision")
 		for _, field := range []string{"title", "description", "revision"} {
 			issueField(t, conflict.Error.Current, field, string(first[field]))
 		}

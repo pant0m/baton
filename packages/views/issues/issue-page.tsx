@@ -28,6 +28,7 @@ import { IssueAssigneeProperty } from "./issue-assignee-property";
 import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
 import { IssueReactionsBar } from "./reaction-bar";
 import { IssueOutlineToggle } from "./issue-outline-toggle";
+import { IssuePresenceChip } from "./issue-presence-chip";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
 import { IssueSidebar } from "./issue-sidebar";
@@ -175,6 +176,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
                 {copiedNotice}
               </span>
             )}
+            <IssuePresenceChip issueId={issue.id} />
             <Suspense fallback={null}><IssueRunHeader issue={issue} agents={agents} /></Suspense>
             <IssueOutlineToggle
               issue={issue}
@@ -286,7 +288,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
                   const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
                   return {
                     description,
-                    revision: overwrite ? current.revision : revision,
+                    descriptionRevision: overwrite ? current.descriptionRevision : revision,
                     descriptionAttachmentIds: [...new Set([...retained, ...uploaded])],
                   };
                 })}

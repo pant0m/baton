@@ -1,12 +1,15 @@
 import type { IssueDetail, Member } from "@baton/core";
 import { Button } from "@baton/ui";
-import { useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { Markdown } from "../shared/markdown";
 import { CommentSelectionBubble, useOptionalAnnotationTray } from "./comment-annotations";
 import { CommentEditor } from "./comment-editor";
 import { useRevisionSave } from "./conflict-dialog";
+import { useLiveDescriptionGrant } from "./live-description-mode";
+
+const LiveDescription = lazy(() => import("./live-description"));
 
 function nodeInsideElement(container: HTMLElement, node: Node | null): boolean {
   if (!node) return false;
@@ -20,6 +23,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
   membersReady: boolean;
   membersTruncated?: boolean;
   apiBase: string;
+  /** `revision` is the description revision the edit started from. */
   save: (edit: { description: string; revision: number; removed: readonly string[]; uploaded: readonly string[]; overwrite: boolean }) => Promise<unknown>;
   refetch: () => Promise<IssueDetail>;
 }) {
@@ -32,19 +36,21 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
   const [dragging, setDragging] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string[]>([]);
+  const live = useLiveDescriptionGrant(issue.id);
   const revisionSave = useRevisionSave("description", async () => {
     await refetch();
     setEditing(undefined);
     setDroppedFiles(undefined);
   });
 
-  function beginEditing(files?: File[]) {
+  function beginEditing(files?: File[], draft?: string) {
     revisionSave.clearError();
     setRemoved([]);
     setSelectedQuote(null);
     setDroppedFiles(files && files.length > 0 ? files : undefined);
-    setEditing(issue);
+    setEditing(draft === undefined ? issue : { ...issue, description: draft });
   }
+  const liveGrant = editing ? undefined : live.grant;
 
   function handleMouseUp() {
     if (!tray) return;
@@ -73,7 +79,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
       id="issue-description"
       aria-labelledby={heading}
       onDragOver={event => {
-        if (editing || !event.dataTransfer.types.includes("Files")) return;
+        if (editing || liveGrant || !event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         if (!dragging) setDragging(true);
       }}
@@ -81,7 +87,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
       }}
       onDrop={event => {
-        if (editing) return;
+        if (editing || liveGrant) return;
         const files = Array.from(event.dataTransfer.files);
         setDragging(false);
         if (files.length === 0) return;
@@ -94,7 +100,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueDescription")}</h2>
-        {!editing && (
+        {!editing && !liveGrant && (
           <Button
             variant="ghost"
             size="sm"
@@ -127,7 +133,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
               setDroppedFiles(undefined);
             }}
             onRemoveStoredAttachment={id => setRemoved(previous => [...previous, id])}
-            onSubmit={(description, uploaded) => revisionSave.submit(description, editing.revision, async (revision, overwrite) => {
+            onSubmit={(description, uploaded) => revisionSave.submit(description, editing.descriptionRevision, async (revision, overwrite) => {
               await save({ description, revision, removed, uploaded, overwrite });
               setEditing(undefined);
               setDroppedFiles(undefined);
@@ -135,6 +141,22 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
           />
           {revisionSave.dialog}
         </>
+      ) : liveGrant ? (
+        <Suspense fallback={<Markdown source={issue.description} slug={slug} members={members} membersReady={membersReady}
+          membersTruncated={membersTruncated} apiBase={apiBase} />}>
+          <LiveDescription
+            issue={issue}
+            grant={liveGrant}
+            members={members}
+            membersReady={membersReady}
+            membersTruncated={membersTruncated}
+            apiBase={apiBase}
+            onEnded={(reason, draft, retrySoon) => {
+              live.end(reason, retrySoon);
+              if (draft !== undefined) beginEditing(undefined, draft);
+            }}
+          />
+        </Suspense>
       ) : issue.description ? (
         <div className="grid gap-2">
           <div

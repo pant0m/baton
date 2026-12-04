@@ -21,6 +21,9 @@ const issueFields = z.object({
   due_date: date,
   position: z.number(),
   revision: z.number().int(),
+  // Servers before split revisions send only the combined revision.
+  title_revision: z.number().int().optional(),
+  description_revision: z.number().int().optional(),
   created_at: timestamp,
   updated_at: timestamp,
   sub_issue_count: z.number().int(),
@@ -51,11 +54,13 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
   sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred,
   issue_type_key, custom_fields, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids, on_behalf_of_user_id, subscribed_by_agent,
-  active_run_status, active_agent_name, pr_count, pr_state,
+  active_run_status, active_agent_name, pr_count, pr_state, title_revision, description_revision,
   ...issue
 }: T) {
   return {
     ...issue,
+    titleRevision: title_revision ?? issue.revision,
+    descriptionRevision: description_revision ?? issue.revision,
     ...(issue_type_key ? { issueTypeKey: issue_type_key } : {}),
     ...(custom_fields && Object.keys(custom_fields).length > 0 ? { customFields: custom_fields } : {}),
     ...(owner_id ? { ownerId: owner_id } : {}),
@@ -155,13 +160,21 @@ type IssueFields = {
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string; dependsOn?: readonly string[] };
 export type ReviewDeliveryInput = { reviewSummary?: string; reviewCommentId?: string };
+/**
+ * Text edits carry a revision: `titleRevision` for the title, `descriptionRevision`
+ * for the description and its attachments. The legacy `revision` counts both.
+ */
+type TextRevision =
+  | { revision: number; titleRevision?: number; descriptionRevision?: number }
+  | { revision?: number; titleRevision: number; descriptionRevision?: number }
+  | { revision?: number; titleRevision?: number; descriptionRevision: number };
 export type UpdateIssueInput = IssueFields & ReviewDeliveryInput & { deferStart?: boolean } & (
-  | ({ revision: number } & (
+  | (TextRevision & (
     | { title: string; description?: string; descriptionAttachmentIds?: readonly string[] }
     | { title?: string; description: string; descriptionAttachmentIds?: readonly string[] }
     | { title?: string; description?: string; descriptionAttachmentIds: readonly string[] }
   ))
-  | { title?: undefined; description?: undefined; descriptionAttachmentIds?: undefined; revision?: number }
+  | { title?: undefined; description?: undefined; descriptionAttachmentIds?: undefined; revision?: number; titleRevision?: number; descriptionRevision?: number }
 );
 /** Anchors come from the visible column and may be nonadjacent on the server. With both anchors, the server places the card directly below beforeId. */
 export type MoveIssueInput = { statusKey: string; beforeId: string | null; afterId: string | null; deferStart?: boolean } & ReviewDeliveryInput;

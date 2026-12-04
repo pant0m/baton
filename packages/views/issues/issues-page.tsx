@@ -10,6 +10,7 @@ import { Button, Callout, ConfirmDialog, Icon, IconButton, useCopy } from "@bato
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { purgeLive } from "../shared/live-tickets";
 import { errorMessage } from "../shared/error-message";
 import { t, useLanguage } from "../i18n";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
@@ -1164,7 +1165,10 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         error={deleteIssue.isError ? errorMessage(deleteIssue.error) : undefined}
         onClose={() => { deleteIssue.reset(); setDeletingTarget(null); }}
         onConfirm={() => {
-          void deleteIssue.mutateAsync(deletingTarget.id).then(() => setDeletingTarget(null), () => undefined);
+          void deleteIssue.mutateAsync(deletingTarget.id).then(() => {
+            purgeLive(scope => scope.kind === "issue" && scope.id === deletingTarget.id);
+            setDeletingTarget(null);
+          }, () => undefined);
         }}
       >
         <p>{t("issueDeleteWarning")}</p>

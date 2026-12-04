@@ -95,6 +95,8 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
     dueDate: null,
     position: 1,
     revision: 1,
+    titleRevision: 1,
+    descriptionRevision: 1,
     createdAt: "2026-11-27T00:00:00Z",
     updatedAt: "2026-11-27T00:00:00Z",
     subIssueCount: 0,

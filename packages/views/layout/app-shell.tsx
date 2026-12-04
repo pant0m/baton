@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
 } from "react";
 import { errorMessage } from "../shared/error-message";
+import { purgeLive } from "../shared/live-tickets";
 import { OverlayLoading } from "../shared/load-feedback";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -467,6 +468,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { me } = useAuth();
   useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();
+  // Leaving a workspace ends its connected live sessions.
+  useEffect(() => () => purgeLive(scope => scope.workspaceId === workspace.id), [workspace.id]);
   const { data: chatSummary } = useQuery(chatSummaryQueryOptions(useApi(), workspace.id));
   const { pathname, push } = useNavigation();
   const quickChat = useQuickChat();
