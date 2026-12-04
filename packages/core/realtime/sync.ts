@@ -301,6 +301,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "agent:changed": {
         include(workPrefixes.commentRoutingPreviews(wsId), false);
         include(workKeys.agentWorkload(wsId));
+        include(workKeys.chatPinnedAgents(wsId));
         waitReasonsChanged = true;
         include(workPrefixes.agents(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
@@ -376,6 +377,10 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "chat_view:changed": {
         include(workKeys.chatSummary(wsId));
         include(workPrefixes.chats(wsId), false);
+        break;
+      }
+      case "chat_pinned_agents:changed": {
+        include(workKeys.chatPinnedAgents(wsId));
         break;
       }
       case "skill:changed": {

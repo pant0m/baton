@@ -6,7 +6,7 @@ import { CommentSchema, CommentListSchema, CommentRoutingPreviewSchema, CommentR
 import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
 import { SquadEnvelopeSchema, SquadListSchema, SquadArchiveResultSchema, SquadBriefPreviewListSchema, squadBody } from "../../squads/schema";
 import {
-  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, ChatSuggestionListSchema, ChatSummarySchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
+  ChatEnvelopeSchema, ChatDetailSchema, ChatListPageSchema, ChatPinnedAgentListSchema, ChatPinnedAgentSchema, ChatSuggestionListSchema, ChatSummarySchema, SendChatMessageResponseSchema, StopChatRunResponseSchema,
   PublishedIssueBundleSchema, parseSynthesizedChatDraftResponse, publishChatIssueBundleBody, synthesizeChatDraftBody,
 } from "../../chats/schema";
 import { RunEventPageSchema } from "../../runs/schema";
@@ -15,7 +15,7 @@ import { IssueDetailSchema, issueBody } from "../../issues/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
 import {
-  issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath, chatSuggestionsPath,
+  issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, chatPinnedAgentsPath, chatPinnedAgentPath, chatPinnedAgentsOrderPath, squadPath, chatPath, chatIssuePath, chatSuggestionsPath,
   issueCommentResolvePath, issueCommentPinPath, issueCommentReactionsPath, chatWakeupsPath,
 } from "./paths";
 
@@ -58,6 +58,26 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     getChatSummary(scope = {}) {
       return request(`${chatsPath}/summary`, scope, data => ChatSummarySchema.parse(data));
+    },
+    listChatPinnedAgents(scope = {}) {
+      return request(chatPinnedAgentsPath, scope, data => ChatPinnedAgentListSchema.parse(data));
+    },
+    pinChatAgent(agentId, scope = {}) {
+      return request(
+        chatPinnedAgentsPath,
+        { ...scope, method: "POST", body: { agent_id: agentId } },
+        data => ChatPinnedAgentSchema.parse(data),
+      );
+    },
+    unpinChatAgent(agentId, scope = {}) {
+      return request(() => chatPinnedAgentPath(agentId), { ...scope, method: "DELETE" });
+    },
+    reorderChatPinnedAgents(agentIds, scope = {}) {
+      return request(
+        chatPinnedAgentsOrderPath,
+        { ...scope, method: "PUT", body: { agent_ids: [...agentIds] } },
+        data => ChatPinnedAgentListSchema.parse(data),
+      );
     },
     markChatRead(chatId, messageId, scope = {}) {
       return request(() => `${chatPath(chatId)}/read`, { ...scope, method: "POST", body: { message_id: messageId } });

@@ -253,6 +253,27 @@ export type PublishedIssueBundle = z.infer<typeof PublishedIssueBundleSchema>;
 export type ChatSuggestion = z.infer<typeof ChatSuggestionSchema>;
 export type ChatSuggestionList = z.infer<typeof ChatSuggestionListSchema>;
 
+export const CHAT_PINNED_AGENTS_LIMIT = 8;
+
+export const ChatPinnedAgentSchema = z.object({
+  agent_id: z.string(),
+  position: z.number().int().nonnegative().optional().default(0),
+  created_at: z.string().optional().default(""),
+}).transform(row => ({
+  agentId: row.agent_id,
+  position: row.position,
+  createdAt: row.created_at,
+}));
+
+export const ChatPinnedAgentListSchema = z.object({
+  pinned_agents: z.array(ChatPinnedAgentSchema).optional().default([]),
+}).transform(row => ({
+  pinnedAgents: row.pinned_agents,
+}));
+
+export type ChatPinnedAgent = z.infer<typeof ChatPinnedAgentSchema>;
+export type ChatPinnedAgentList = z.infer<typeof ChatPinnedAgentListSchema>;
+
 export interface SynthesizeChatDraftInput {
   messageIds?: readonly string[];
 }

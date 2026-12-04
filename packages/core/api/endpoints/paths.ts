@@ -19,6 +19,9 @@ export const runtimeProfilePath = (id: string) => `${runtimeProfilesPath}/${enco
 export const agentsPath = "/api/agents";
 export const squadsPath = "/api/squads";
 export const chatsPath = "/api/chats";
+export const chatPinnedAgentsPath = "/api/chat/pinned-agents";
+export const chatPinnedAgentPath = (agentId: string) => `${chatPinnedAgentsPath}/${encodeURIComponent(agentId)}`;
+export const chatPinnedAgentsOrderPath = `${chatPinnedAgentsPath}/order`;
 export const skillsPath = "/api/skills";
 export const mcpServersPath = "/api/mcp-servers";
 export const webhooksPath = "/api/webhooks";
