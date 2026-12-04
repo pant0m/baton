@@ -256,18 +256,19 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     // Default placeholder icon string ("doc") must NOT leak into tree/header text!
     await expect(page.getByText(/^doc\s+ACP/u)).toHaveCount(0);
 
-    // Switch back to root doc in tree, add an inline quote @Agent comment, and inspect Comments + History tabs!
+    // Return to the root document and start a discussion on the selected text.
     await page.getByRole("link", { name: /Baton 1\.0 系统架构白皮书/u }).first().click();
-    await page.getByRole("button", { name: new RegExp(t("docTabComments")) }).click();
-    await page.getByRole("button", { name: t("docAddCommentAction"), exact: true }).click();
-    const commentDialog = page.getByRole("dialog", { name: t("docCommentPopoverTitle") });
-    await commentDialog.getByLabel(t("docCommentQuoteLabel")).fill("AES-256-GCM 信封加密落盘");
-    await commentDialog.getByLabel(t("docCommentBodyLabel")).fill("请补充密钥在线轮换（DEK Rotation）的详细时序说明。 @文档架构师");
-    await commentDialog.getByRole("option", {name: /文档架构师/u}).click();
-    await commentDialog.getByRole("button", { name: t("docCommentSubmit"), exact: true }).click();
-    await expect(commentDialog.getByText(t("docCommentAgentUnavailable"))).toBeVisible();
-    await commentDialog.getByRole("button", {name: t("docTabComments")}).click();
-    await expect(commentDialog).toBeHidden();
+    const passage = editor.getByText(/AES-256-GCM 信封加密落盘/u);
+    await passage.click();
+    await passage.evaluate(element => window.getSelection()?.selectAllChildren(element));
+    await page.getByRole("button", { name: t("docSelectionComment"), exact: true }).click();
+    const draft = inspector.getByRole("group", { name: t("docCommentPopoverTitle") });
+    await expect(draft.locator("blockquote")).toContainText("AES-256-GCM 信封加密落盘");
+    await draft.getByPlaceholder(t("docCommentBodyLabel")).fill("请补充密钥在线轮换（DEK Rotation）的详细时序说明。 @文档架构师");
+    await draft.getByRole("option", {name: /文档架构师/u}).click();
+    await draft.getByRole("button", { name: t("docCommentSubmit"), exact: true }).click();
+    await expect(draft).toBeHidden();
+    await expect(inspector.getByText(t("docCommentAgentUnavailable"))).toBeVisible();
 
     // Comments tab shows the quote, body, and linked @Agent run receipt!
     await expect(inspector.getByText("请补充密钥在线轮换（DEK Rotation）的详细时序说明。")).toBeVisible();

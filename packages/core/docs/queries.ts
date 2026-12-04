@@ -97,6 +97,14 @@ export function useDocComments(
   });
 }
 
+export function useDocDiscussionRuns(api: ApiClient, wsId: string, docId: string) {
+  return useQuery({
+    queryKey: workKeys.docDiscussionRuns(wsId, docId),
+    queryFn: ({ signal }) => api.listDocDiscussionRuns(docId, { workspaceId: wsId, signal }),
+    refetchInterval: query => query.state.data?.runs.length ? 1_000 : false,
+  });
+}
+
 export function useDocReference(api: ApiClient, wsId: string, id: string) {
   return useQuery({
     queryKey: [...workKeys.doc(wsId, id), "reference"],

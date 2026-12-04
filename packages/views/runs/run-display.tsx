@@ -1,20 +1,18 @@
 import { paths, useCancelRunMutation, useRetryRunMutation, type Run, type RunStatus, type RunWaitReason } from "@baton/core";
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
-import { useEffect, useState } from "react";
 import { errorMessage } from "../shared/error-message";
 import { formatDateTime, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { isActiveRun } from "../shared/run-timing";
+
+export { formatRunDuration, formatStepDuration, isActiveRun, RunDuration } from "../shared/run-timing";
 
 const statusLabels = {
   queued: "runQueued", claimed: "runClaimed", running: "runRunning", completed: "runCompleted",
   failed: "runFailed", cancelled: "runCancelled", unknown: "runUnknown",
 } as const;
-
-export function isActiveRun(status: RunStatus) {
-  return status === "queued" || status === "claimed" || status === "running";
-}
 
 export const runStatusTones = {
   queued: "neutral", claimed: "info", running: "info", completed: "success",
@@ -113,30 +111,11 @@ export function RunPrLink({ url }: { url: string | null | undefined }) {
   );
 }
 
-export function formatRunDuration(milliseconds: number) {
-  if (milliseconds < 1_000) return t("runMilliseconds", { value: Math.round(milliseconds) });
-  if (milliseconds < 60_000) {
-    return t("runSeconds", { value: Number((milliseconds / 1_000).toFixed(1)) });
-  }
-  const seconds = Math.floor(milliseconds / 1_000);
-  return t("runMinutesSeconds", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
-}
-
 export function formatCompactDuration(milliseconds: number) {
   const clamped = Math.max(0, milliseconds);
   if (clamped === 0) return "0s";
   if (clamped < 100) return "<0.1s";
   if (clamped < 60_000) return `${Number((clamped / 1_000).toFixed(1))}s`;
-  const totalSeconds = Math.floor(clamped / 1_000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
-export function formatStepDuration(milliseconds: number) {
-  const clamped = Math.max(0, milliseconds);
-  if (clamped < 100) return "<0.1s";
-  if (clamped < 60_000) return `${(clamped / 1_000).toFixed(1)}s`;
   const totalSeconds = Math.floor(clamped / 1_000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
@@ -174,22 +153,6 @@ export function formatRunTimeWindow(
     label: `${formatClockTime(start)} → …`,
     title: formatDateTime(start),
   };
-}
-
-export function RunDuration({ startedAt, finishedAt, status, live: forceLive }: Pick<Run, "startedAt" | "finishedAt" | "status"> & { live?: boolean }) {
-  const live = (forceLive || status === "running") && Boolean(startedAt) && !finishedAt;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!live) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [live]);
-
-  if (!startedAt || (!live && !finishedAt)) return t("runUnknown");
-  const end = finishedAt ? Date.parse(finishedAt) : now;
-  const duration = end - Date.parse(startedAt);
-  return Number.isFinite(duration) ? formatRunDuration(Math.max(0, duration)) : t("runUnknown");
 }
 
 export function formatRunCost(costUsd: number | null) {

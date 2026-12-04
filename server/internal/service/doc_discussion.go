@@ -13,6 +13,27 @@ import (
 	"time"
 )
 
+func (s *DocService) ListDiscussionRuns(ctx context.Context, ws, doc uuid.UUID) ([]db.ListDocDiscussionRunsRow, error) {
+	_, user := docViewer(ctx)
+	var runs []db.ListDocDiscussionRunsRow
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		readers, err := q.ConnectedDocReaders(ctx, db.ConnectedDocReadersParams{WorkspaceID: ws, DocID: doc, UserIds: []uuid.UUID{user}})
+		if err != nil {
+			return fmt.Errorf("check document discussion visibility: %w", err)
+		}
+		if len(readers) == 0 {
+			return ErrDocNotFound
+		}
+		runs, err = q.ListDocDiscussionRuns(ctx, db.ListDocDiscussionRunsParams{WorkspaceID: ws, DocID: doc})
+		if err != nil {
+			return fmt.Errorf("list document discussion runs: %w", err)
+		}
+		return nil
+	})
+	return runs, err
+}
+
 func threadRoot(c db.DocComment) uuid.UUID {
 	if c.ParentID.Valid {
 		return c.ParentID.Bytes

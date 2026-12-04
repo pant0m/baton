@@ -58,6 +58,7 @@ type Props = {
   members: readonly Member[];
   agents: readonly Agent[];
   comments?: readonly DocComment[];
+  draftAnchor?: SelectionAnchor;
   onInfo: (info: BodyInfo) => void;
   onThread: (id: string) => void;
   onComment: (quote: SelectionAnchor) => void;
@@ -208,7 +209,7 @@ export function RichBody(props: Props) {
             updated_at: saved.updatedAt,
           })
         : [];
-      return decorations(doc, authors, p.comments ?? [], avatar, tooltip);
+      return decorations(doc, authors, p.comments ?? [], avatar, tooltip, p.draftAnchor);
     };
     function updateTrigger(ed: Editor) {
       if (latest.current.readOnly) {
@@ -681,6 +682,7 @@ export function RichBody(props: Props) {
     props.authors,
     props.session.base,
     props.comments,
+    props.draftAnchor,
     props.members,
     props.agents,
   ]);

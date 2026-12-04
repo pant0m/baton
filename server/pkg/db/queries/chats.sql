@@ -55,6 +55,18 @@ FOR UPDATE;
 -- name: LockChatInternal :one
 SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
+-- name: LockChatForRunStop :one
+SELECT * FROM chats
+WHERE chats.workspace_id = @workspace_id AND chats.id = @id
+    AND (
+        chats.doc_id IS NULL AND (chats.visibility = 'workspace' OR chats.owner_user_id = @owner_user_id)
+        OR chats.doc_thread_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id = chats.workspace_id AND dr.doc_id = chats.doc_id AND dr.user_id = @owner_user_id
+        )
+    )
+FOR UPDATE;
+
 -- name: UpdateChatSettings :one
 UPDATE chats
 SET title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at

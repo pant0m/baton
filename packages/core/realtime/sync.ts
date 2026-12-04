@@ -532,7 +532,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           removeIdleDetail(filter);
           include(detail, false);
           include(workKeys.docRevisions(wsId, parsed.data.id));
-          include(workKeys.docComments(wsId, parsed.data.id));
+          include(workKeys.docComments(wsId, parsed.data.id), false);
         } else {
           include(workPrefixes.doc(wsId), false);
           include(workPrefixes.docRevisions(wsId), false);
@@ -543,7 +543,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "doc_comment:changed": {
         const parsed = docRefSchema.safeParse(payload);
         if (parsed.success) {
-          include(workKeys.docComments(wsId, parsed.data.doc_id));
+          include(workKeys.docComments(wsId, parsed.data.doc_id), false);
         } else {
           include(workPrefixes.docComments(wsId), false);
         }

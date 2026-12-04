@@ -19,7 +19,7 @@ import {
   type Agent,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -28,7 +28,6 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { DocCommentComposer } from "./doc-comment-composer";
 import { MoveDocDialog } from "./doc-dialogs";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocOutlineToggle } from "./doc-outline-toggle";
@@ -184,6 +183,8 @@ export default function DocumentWorkspace({
   onDeletedDoc: () => void;
 }) {
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const commentsButton = useRef<HTMLButtonElement>(null);
+  const inspectorId = useId();
   const api = useApi();
   const ws = useWorkspace();
   const { push } = useNavigation();
@@ -293,14 +294,14 @@ export default function DocumentWorkspace({
   const [tab, setTab] = useState<DocInspectorTab>(
     threadId ? "comments" : "outline",
   );
-  const [thread, setThread] = useState(threadId);
+  const [thread, setThread] = useState(threadId ? { id: threadId } : undefined);
   useEffect(() => {
     if (threadId) {
-      setThread(threadId);
+      setThread({ id: threadId });
       setTab("comments");
     }
   }, [threadId]);
-  const [info, setInfo] = useState<BodyInfo>({ outline: [], text: "" });
+  const [info, setInfo] = useState<BodyInfo>({ outline: [] });
   const [quote, setQuote] = useState<SelectionAnchor>();
   const [menu, setMenu] = useState(false);
   const [move, setMove] = useState(false);
@@ -324,6 +325,17 @@ export default function DocumentWorkspace({
   function action(fn: () => void) {
     setMenu(false);
     fn();
+  }
+  function startDiscussion(anchor?: SelectionAnchor) {
+    setThread(undefined);
+    setQuote(anchor ?? { anchorQuote: "", anchorPrefix: "", anchorSuffix: "" });
+    setTab("comments");
+  }
+  function closeInspector() {
+    setQuote(undefined);
+    setThread(undefined);
+    setTab("outline");
+    if (tab === "comments") commentsButton.current?.focus();
   }
   return (
     <section className="min-w-0 rounded-panel border border-divider bg-surface px-4 py-3 sm:px-6">
@@ -387,9 +399,15 @@ export default function DocumentWorkspace({
             content={session.draft.content}
           />
           <Button
+            ref={commentsButton}
             size="sm"
             variant="ghost"
-            onClick={() => setTab(tab === "comments" ? "outline" : "comments")}
+            aria-expanded={tab === "comments"}
+            aria-controls={tab === "comments" ? inspectorId : undefined}
+            onClick={() => {
+              if (tab === "comments") closeInspector();
+              else setTab("comments");
+            }}
           >
             {t("docTabComments")}{" "}
             {comments?.filter((c) => !c.parentId && !c.resolvedAt).length ?? 0}
@@ -480,7 +498,7 @@ export default function DocumentWorkspace({
         </div>
       </header>
       <div
-        className={panel ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]" : ""}
+        className={panel ? `grid gap-4 ${tab === "comments" ? "xl:grid-cols-[minmax(0,1fr)_20rem]" : "xl:grid-cols-[minmax(0,1fr)_17rem]"}` : ""}
       >
         <article className="min-w-0 py-5 pl-14">
           {session.status === "conflict" && session.latest && (
@@ -569,7 +587,10 @@ export default function DocumentWorkspace({
           <button
             type="button"
             className="mt-1 mb-6 cursor-pointer text-caption text-muted"
-            onClick={() => setTab(tab === "history" ? "outline" : "history")}
+            onClick={() => {
+              setQuote(undefined);
+              setTab(tab === "history" ? "outline" : "history");
+            }}
           >
             {t("docUpdatedMeta", {
               actor: name(updated),
@@ -587,32 +608,23 @@ export default function DocumentWorkspace({
             agents={agents}
             userId={user.id}
             comments={comments}
+            draftAnchor={quote}
             onInfo={setInfo}
-            onComment={setQuote}
+            onComment={startDiscussion}
             onThread={(id) => {
-              setThread(id);
+              setThread({ id });
               setTab("comments");
             }}
           />
-          {quote !== undefined && (
-            <DocCommentComposer
-              doc={{ ...updated, content: info.text }}
-              members={members}
-              initialAnchor={quote}
-              onSubmitted={() => {
-                setQuote(undefined);
-                setTab("comments");
-              }}
-              onClose={() => setQuote(undefined)}
-            />
-          )}
         </article>
         {panel && (
           <div
             className={
               tab === "outline"
                 ? "hidden xl:block"
-                : "fixed inset-y-0 right-0 z-30 w-72 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:static xl:z-auto xl:w-auto xl:border-0 xl:p-0 xl:shadow-none"
+                : `fixed inset-y-0 right-0 z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:z-auto xl:w-auto xl:border-0 xl:p-0 xl:shadow-none ${
+                  tab === "comments" ? "xl:sticky xl:inset-auto xl:top-3 xl:max-h-[calc(100dvh-1.5rem)] xl:self-start" : "xl:static xl:overflow-visible"
+                }`
             }
           >
             {tab !== "outline" && (
@@ -620,13 +632,14 @@ export default function DocumentWorkspace({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => setTab("outline")}
+                  onClick={closeInspector}
                 >
                   {t("close")}
                 </Button>
               </div>
             )}
             <DocInspectorPane
+              id={inspectorId}
               doc={{ ...updated, archivedAt: doc.archivedAt, revision: Math.max(updated.revision, doc.revision) }}
               attached={info.attached}
               outline={info.outline}
@@ -634,15 +647,15 @@ export default function DocumentWorkspace({
               members={members}
               membersTruncated={membersTruncated}
               agents={agents}
-              threadId={thread}
+              thread={thread}
+              draft={quote}
               activeTab={tab}
-              onComment={() =>
-                setQuote({
-                  anchorQuote: "",
-                  anchorPrefix: "",
-                  anchorSuffix: "",
-                })
-              }
+              onStartDraft={() => startDiscussion()}
+              onEndDraft={id => {
+                setQuote(undefined);
+                if (id) setThread({ id });
+                else commentsButton.current?.focus();
+              }}
             />
           </div>
         )}

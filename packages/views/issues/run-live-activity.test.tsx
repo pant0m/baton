@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
 import { activeAgent, me, setup, workspace } from "../test-support";
-import { RunLiveActivity } from "./run-live-activity";
+import { RunLiveActivity } from "../shared/run-live-activity";
 import { Timeline } from "./timeline";
 
 beforeAll(() => {

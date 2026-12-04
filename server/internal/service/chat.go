@@ -1077,10 +1077,13 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		var err error
-		chat, _, err = lockMemberChat(ctx, q, ws, userID, id)
-		if err != nil {
+		if _, err := chatMember(ctx, q, ws, userID); err != nil {
 			return err
+		}
+		var err error
+		chat, err = q.LockChatForRunStop(ctx, db.LockChatForRunStopParams{WorkspaceID: ws, ID: id, OwnerUserID: userID})
+		if err != nil {
+			return chatLookupError(err)
 		}
 		attachments, err := q.LockChatAttachmentCandidates(ctx, db.LockChatAttachmentCandidatesParams{
 			WorkspaceID: ws, ChatID: pgconv.UUID(id), RunID: pgconv.UUID(runID),
@@ -1091,6 +1094,9 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		run, err := q.LockChatRun(ctx, db.LockChatRunParams{WorkspaceID: ws, OwnerUserID: userID, ChatID: pgconv.UUID(id), ID: runID})
 		if err != nil {
 			return chatLookupError(err)
+		}
+		if chat.DocID.Valid && (action != "" || run.TriggeredByType != ActorMember || run.TriggeredByID != userID) {
+			return ErrRunForbidden
 		}
 		out.Run = run
 		if run.Status == "cancelled" {
@@ -1150,6 +1156,9 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		if hasOutput {
 			assistant, err = saveAssistantMessage(ctx, q, run, body, "cancelled", now)
 			return err
+		}
+		if chat.DocID.Valid {
+			return nil
 		}
 		// The visible turn can move to a retry or fallback, but its withdrawn receipt belongs to the original send.
 		messages, err := q.WithdrawUnansweredChatMessagesForRun(ctx, db.WithdrawUnansweredChatMessagesForRunParams{WorkspaceID: ws, ChatID: id, RunID: runID, UpdatedAt: pgconv.Timestamptz(now)})

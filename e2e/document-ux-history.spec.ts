@@ -76,7 +76,7 @@ test("KB editor ergonomics (formatting toolbar + highlight, slash mermaid/file, 
     resolved: true,
   });
 
-  await page.getByRole("button", { name: new RegExp(t("docTabComments")) }).click();
+  await page.getByRole("button", { name: t("docTabComments") + " 1", exact: true }).click();
   const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
   const tablist = inspector.getByRole("tablist", { name: t("docCommentsFilterLabel") });
   const openTab = tablist.getByRole("tab", { name: new RegExp(t("docThreadOpen")) });
@@ -85,7 +85,8 @@ test("KB editor ergonomics (formatting toolbar + highlight, slash mermaid/file, 
   await expect(resolvedTab).toContainText("1");
   await expect(inspector.getByText("Open discussion item")).toBeVisible();
   await expect(inspector.getByText("Resolved discussion item")).toHaveCount(0);
-  await resolvedTab.click();
+  await openTab.press("ArrowRight");
+  await expect(resolvedTab).toBeFocused();
   await expect(inspector.getByText("Resolved discussion item")).toBeVisible();
 
   // K8: Open full-page split-pane rendered version history from ⋯ menu

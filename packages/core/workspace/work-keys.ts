@@ -188,6 +188,7 @@ export const workKeys = {
   docFolders: workPrefixes.docFolders,
   docRevisions: (wsId: string, docId: string) => [...workPrefixes.docRevisions(wsId), docId] as const,
   docComments: (wsId: string, docId: string) => [...workPrefixes.docComments(wsId), docId] as const,
+  docDiscussionRuns: (wsId: string, docId: string) => [...workPrefixes.docComments(wsId), docId, "runs"] as const,
   inbox: (wsId: string, tab: InboxTab = "inbox") => [...workPrefixes.inbox(wsId), tab] as const,
   plugins: workPrefixes.plugins,
   pluginCatalog: (wsId: string) => work(wsId, "plugin-catalog"),

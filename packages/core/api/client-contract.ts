@@ -96,7 +96,7 @@ import type {
 } from "../issues/deliverables-schema";
 import type {
   CreateDocCommentInput, CreateDocFolderInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail,
-  DocFolder, DocFolderList, DocList, DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocFolderInput,
+  DocDiscussionRuns, DocFolder, DocFolderList, DocList, DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocFolderInput,
   MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
@@ -367,6 +367,7 @@ export interface ApiClient {
   listDocRevisions(id: string, scope?: RequestScope): Promise<DocRevisionList>;
   rollbackDoc(id: string, input: RollbackDocInput, scope?: WriteScope): Promise<DocDetail>;
   listDocComments(id: string, scope?: RequestScope): Promise<DocCommentList>;
+  listDocDiscussionRuns(id: string, scope?: RequestScope): Promise<DocDiscussionRuns>;
   createDocComment(id: string, input: CreateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
   updateDocComment(docId: string, commentId: string, input: UpdateDocCommentInput, scope?: WriteScope): Promise<DocComment>;
   deleteDocComment(docId: string, commentId: string, scope?: WriteScope): Promise<DeleteDocResult>;

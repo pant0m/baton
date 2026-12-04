@@ -906,6 +906,49 @@ func (q *Queries) LockChat(ctx context.Context, arg LockChatParams) (Chat, error
 	return i, err
 }
 
+const lockChatForRunStop = `-- name: LockChatForRunStop :one
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id FROM chats
+WHERE chats.workspace_id = $1 AND chats.id = $2
+    AND (
+        chats.doc_id IS NULL AND (chats.visibility = 'workspace' OR chats.owner_user_id = $3)
+        OR chats.doc_thread_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id = chats.workspace_id AND dr.doc_id = chats.doc_id AND dr.user_id = $3
+        )
+    )
+FOR UPDATE
+`
+
+type LockChatForRunStopParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+	OwnerUserID uuid.UUID `json:"owner_user_id"`
+}
+
+func (q *Queries) LockChatForRunStop(ctx context.Context, arg LockChatForRunStopParams) (Chat, error) {
+	row := q.db.QueryRow(ctx, lockChatForRunStop, arg.WorkspaceID, arg.ID, arg.OwnerUserID)
+	var i Chat
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.AgentID,
+		&i.Title,
+		&i.NextTurnSeq,
+		&i.PendingDraftRecovery,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Visibility,
+		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.IssueCreation,
+		&i.IssueCreationProjectID,
+	)
+	return i, err
+}
+
 const lockChatInternal = `-- name: LockChatInternal :one
 SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id FROM chats WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `

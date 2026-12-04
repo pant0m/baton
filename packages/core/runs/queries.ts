@@ -129,7 +129,7 @@ export async function drainRunEvents(
 
 export function runEventsQueryOptions(api: ApiClient, wsId: string, id: string) {
   const queryKey = workKeys.runEvents(wsId, id);
-  return queryOptions({
+  return queryOptions<RunEventPage>({
     queryKey,
     async queryFn({ client, signal }) {
       let merged = client.getQueryData<RunEventPage>(queryKey) ?? { events: [], hasMore: false, nextAfterSeq: 0 };

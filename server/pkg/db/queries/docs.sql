@@ -225,6 +225,15 @@ DELETE FROM doc_revisions r WHERE r.workspace_id = @workspace_id AND r.group_rev
 SELECT * FROM chats WHERE workspace_id = @workspace_id AND doc_thread_id = @root_id::uuid AND agent_id = @agent_id
 ORDER BY created_at DESC,id DESC LIMIT 1;
 
+-- name: ListDocDiscussionRuns :many
+SELECT chats.doc_thread_id, sqlc.embed(runs)
+FROM doc_comments root
+JOIN chats ON chats.workspace_id = root.workspace_id AND chats.doc_id = root.doc_id AND chats.doc_thread_id = root.id
+JOIN runs ON runs.workspace_id = chats.workspace_id AND runs.chat_id = chats.id
+WHERE root.workspace_id = @workspace_id AND root.doc_id = @doc_id AND root.parent_id IS NULL
+    AND runs.status IN ('queued', 'claimed', 'running')
+ORDER BY runs.created_at, runs.id;
+
 -- name: CreateDocThreadChat :one
 INSERT INTO chats(workspace_id,doc_id,doc_thread_id,owner_user_id,agent_id,title,visibility,auto_mode,created_at,updated_at)
 VALUES (@workspace_id,@doc_id,@root_id::uuid,@owner_user_id,@agent_id,@title,'private',true,@now,@now) RETURNING *;
