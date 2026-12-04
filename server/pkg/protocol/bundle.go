@@ -221,6 +221,7 @@ type ChatExecutionSnapshot struct {
 	Visibility         string               `json:"visibility,omitempty"` // "private" or "workspace"
 	AutoMode           bool                 `json:"auto_mode,omitempty"`
 	IssueCreation      bool                 `json:"issue_creation,omitempty"`
+	DocumentDiscussion bool                 `json:"document_discussion,omitempty"`
 	SuggestFollowUps   bool                 `json:"suggest_follow_ups,omitempty"`
 	OpeningAlreadySent bool                 `json:"opening_already_sent,omitempty"`
 	TurnSeq            int64                `json:"turn_seq"`
