@@ -113,7 +113,7 @@ test("a custom workflow hands off between agents and suppresses self-runs and ba
   await page.getByRole("link", { name: t("projects"), exact: true }).click();
   await button(page, t("projectCreate")).click();
   const create = page.getByRole("dialog");
-  await label(create, t("projectName")).fill("Launch");
+  await label(create, t("projectCreateTitle")).fill("Launch");
   await button(create, t("projectCreateSubmit")).click();
   await expect(page.getByRole("heading", { name: "Launch", exact: true })).toBeVisible();
   const project = idFromUrl(page);

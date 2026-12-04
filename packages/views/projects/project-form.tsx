@@ -3,7 +3,12 @@ import {
   type AddProjectResourceInput, type CreateProjectInput, type Member, type Project,
   type UpdateProjectInput, type Workflow,
 } from "@baton/core";
-import { Button, Callout, Dialog, Field, Input, SegmentedControl, Select, Textarea } from "@baton/ui";
+import {
+  Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, IconButton, IconPicker, Input,
+  MaximizeIcon, MinimizeIcon, MoreHorizontalIcon, PropertyChip, PropertyPicker, SegmentedControl, Select,
+  StatusDot, Textarea,
+  type PropertyOption, type StatusDotTone,
+} from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { t } from "../i18n";
@@ -37,6 +42,14 @@ type FormProps = {
 const storedLead = "stored-lead";
 const iconSegmenter = new Intl.Segmenter();
 const utf8 = new TextEncoder();
+
+const statusDotTones: Record<keyof typeof projectStatuses, StatusDotTone> = {
+  planned: "offline",
+  in_progress: "busy",
+  paused: "warning",
+  completed: "online",
+  cancelled: "offline",
+};
 
 export function deriveProjectResourceLabel(raw: string): string | undefined {
   const cleaned = raw.trim().replace(/[\\/]+$/u, "").replace(/\.git$/iu, "");
@@ -77,6 +90,9 @@ export function ProjectForm(props: FormProps) {
   const [resourceTarget, setResourceTarget] = useState("");
   const [machineIdDraft, setMachineIdDraft] = useState("");
   const [errors, setErrors] = useState<Errors>({});
+  const [showMore, setShowMore] = useState(false);
+  const [iconOpen, setIconOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   // Lazily fetch runtimes only when user picks local directory on project creation.
   const runtimesQuery = useQuery({
@@ -103,13 +119,16 @@ export function ProjectForm(props: FormProps) {
   const resolvedMachineId = machineIdDraft || machines[0]?.machineId || "local";
 
   const change = (field: FieldName, value: string) => {
-    setDraft({ ...draft, [field]: value });
-    setErrors(current => ({ ...current, [field]: undefined, general: undefined,
-      ...(field === "start_date" ? { target_date: undefined } : {}) }));
+    setDraft(current => ({ ...current, [field]: value }));
+    setErrors(current => ({
+      ...current,
+      [field]: undefined,
+      general: undefined,
+      ...(field === "start_date" ? { target_date: undefined } : {}),
+    }));
   };
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submitForm() {
     if (pending || (!project && !workflowId)) return;
     const name = draft.name.trim();
     const invalid: Errors = {};
@@ -150,7 +169,13 @@ export function ProjectForm(props: FormProps) {
     }
 
     setErrors(invalid);
-    if (Object.keys(invalid).length) return;
+    if (Object.keys(invalid).length) {
+      if (!project) {
+        if (invalid.icon) setIconOpen(true);
+        if (invalid.lead || invalid.start_date || invalid.target_date || invalid.resource) setShowMore(true);
+      }
+      return;
+    }
 
     const input: UpdateProjectInput = {};
     if (name !== initial.name.trim()) input.name = name;
@@ -185,17 +210,228 @@ export function ProjectForm(props: FormProps) {
       onClose();
     } catch (cause) {
       const field = validationField(cause);
-      setErrors({ [fields.find(key => key === field) ?? "general"]: errorMessage(cause) });
+      const target = fields.find(key => key === field) ?? "general";
+      if (!project) {
+        if (target === "icon") setIconOpen(true);
+        if (target === "lead" || target === "start_date" || target === "target_date") setShowMore(true);
+      }
+      setErrors({ [target]: errorMessage(cause) });
     }
   }
 
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    void submitForm();
+  }
+
+  if (!project) {
+    const statusOptions: PropertyOption[] = Object.entries(projectStatuses).map(([id, key]) => ({
+      id, label: t(key),
+    }));
+    const priorityOptions: PropertyOption[] = Object.entries(projectPriorities).map(([id, key]) => ({
+      id, label: t(key),
+    }));
+    const leadOptions: PropertyOption[] = [
+      { id: "", label: t("projectUnset") },
+      ...members.map(member => ({ id: member.userId, label: member.name })),
+    ];
+    const workflowOptions: PropertyOption[] = (workflows ?? []).map(workflow => ({
+      id: workflow.id,
+      label: workflow.isDefault ? t("projectWorkflowDefaultLabel", { name: workflow.name }) : workflow.name,
+    }));
+    const visibilityOptions: PropertyOption[] = [
+      { id: "workspace", label: t("projectVisibilityWorkspaceOption") },
+      { id: "private", label: t("projectVisibilityPrivateOption") },
+    ];
+    const statusKey = (draft.status in projectStatuses ? draft.status : "planned") as keyof typeof projectStatuses;
+    const priorityKey = (draft.priority in projectPriorities ? draft.priority : "none") as keyof typeof projectPriorities;
+    const selectedWorkflow = (workflows ?? []).find(workflow => workflow.id === workflowId);
+    const visibilityDisplay = draft.visibility === "private"
+      ? t("projectVisibilityPrivateBadge")
+      : t("projectVisibilityWorkspaceShort");
+    const hasExtraDetails = Boolean(draft.lead || draft.start_date || draft.target_date || resourceKind !== "none");
+
+    return (
+      <Dialog
+        title={t("projectCreate")}
+        header={<p className="truncate text-caption text-muted">{t("projectCreateBreadcrumb", { workspace: workspace.name })}</p>}
+        headerActions={
+          <IconButton
+            size="sm"
+            aria-label={t(expanded ? "projectCreateCollapse" : "projectCreateExpand")}
+            aria-pressed={expanded}
+            title={t(expanded ? "projectCreateCollapse" : "projectCreateExpand")}
+            disabled={pending}
+            onClick={() => setExpanded(value => !value)}
+          >
+            {expanded ? <MinimizeIcon /> : <MaximizeIcon />}
+          </IconButton>
+        }
+        closeLabel={t("close")}
+        size={expanded ? "xl" : "lg"}
+        busy={pending}
+        onClose={onClose}
+      >
+        <DialogForm
+          noValidate
+          onSubmit={handleSubmit}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              if (!pending && draft.name.trim() && workflowId) void submitForm();
+            }
+          }}
+        >
+          <DialogBody>
+            <div className={expanded ? "flex min-h-full flex-col gap-3" : "grid gap-3"}>
+              <div className={expanded ? "flex flex-1 flex-col gap-2" : "grid gap-2"}>
+                <div className="justify-self-start">
+                  <IconPicker
+                    label={t("projectIcon")}
+                    value={draft.icon}
+                    customLabel={t("projectIconCustom")}
+                    clearLabel={t("projectIconNone")}
+                    error={errors.icon}
+                    disabled={pending}
+                    open={iconOpen}
+                    onOpenChange={setIconOpen}
+                    onChange={value => change("icon", value)}
+                  />
+                </div>
+                <Field label={t("projectCreateTitle")} hideLabel error={errors.name}>
+                  {control => (
+                    <Input
+                      {...control}
+                      autoFocus
+                      required
+                      disabled={pending}
+                      placeholder={t("projectCreateTitle")}
+                      className="h-auto! border-0! bg-transparent! px-0! py-0.5! text-title! font-semibold shadow-none! focus:ring-0!"
+                      value={draft.name}
+                      onChange={event => change("name", event.currentTarget.value)}
+                    />
+                  )}
+                </Field>
+                <div className={expanded ? "flex flex-1 flex-col" : undefined}>
+                  <Field label={t("projectCreateDescription")} hideLabel error={errors.description}>
+                    {control => (
+                      <Textarea
+                        {...control}
+                        disabled={pending}
+                        placeholder={t("projectCreateDescription")}
+                        className={expanded
+                          ? "min-h-48! flex-1 resize-none border-0! bg-transparent! px-0! py-0! shadow-none! focus:ring-0!"
+                          : "min-h-20! resize-none border-0! bg-transparent! px-0! py-0! shadow-none! focus:ring-0!"}
+                        value={draft.description}
+                        onChange={event => change("description", event.currentTarget.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-divider pt-3">
+                <PropertyChip
+                  label={t("projectStatus")}
+                  value={draft.status}
+                  display={t(projectStatuses[statusKey])}
+                  decoration={<StatusDot tone={statusDotTones[statusKey]} />}
+                  options={statusOptions}
+                  disabled={pending}
+                  onSelect={value => change("status", value)}
+                  search={{ label: t("issuePropertySearch", { property: t("projectStatus") }), empty: t("issuePropertyNoMatches") }}
+                />
+                <PropertyChip
+                  label={t("projectPriority")}
+                  value={draft.priority}
+                  display={t(projectPriorities[priorityKey])}
+                  options={priorityOptions}
+                  disabled={pending}
+                  onSelect={value => change("priority", value)}
+                  search={{ label: t("issuePropertySearch", { property: t("projectPriority") }), empty: t("issuePropertyNoMatches") }}
+                />
+                <PropertyChip
+                  label={t("projectWorkflowLabel")}
+                  value={workflowId ?? ""}
+                  display={selectedWorkflow?.name ?? ""}
+                  options={workflowOptions}
+                  disabled={pending || !workflowId}
+                  onSelect={setSelectedWorkflowId}
+                  search={{ label: t("issuePropertySearch", { property: t("projectWorkflowLabel") }), empty: t("issuePropertyNoMatches") }}
+                />
+                <PropertyChip
+                  label={t("projectVisibilityLabel")}
+                  value={draft.visibility}
+                  display={visibilityDisplay}
+                  options={visibilityOptions}
+                  disabled={pending}
+                  onSelect={value => change("visibility", value)}
+                  search={{ label: t("issuePropertySearch", { property: t("projectVisibilityLabel") }), empty: t("issuePropertyNoMatches") }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={pending}
+                  aria-label={t("projectMoreProperties")}
+                  aria-expanded={showMore}
+                  title={t("projectMoreProperties")}
+                  onClick={() => setShowMore(value => !value)}
+                  className="px-2! text-muted"
+                >
+                  <MoreHorizontalIcon />
+                  {hasExtraDetails && !showMore && <span aria-hidden="true" className="size-1.5 rounded-full bg-action" />}
+                </Button>
+              </div>
+
+              {showMore && (
+                <CompactProjectDetails
+                  draft={draft}
+                  errors={errors}
+                  pending={pending}
+                  memberOptions={leadOptions}
+                  resourceKind={resourceKind}
+                  resourceTarget={resourceTarget}
+                  machineId={resolvedMachineId}
+                  machines={machines}
+                  onChange={change}
+                  onResourceKindChange={kind => {
+                    setResourceKind(kind);
+                    setErrors(current => ({ ...current, resource: undefined, general: undefined }));
+                  }}
+                  onResourceTargetChange={value => {
+                    setResourceTarget(value);
+                    setErrors(current => ({ ...current, resource: undefined, general: undefined }));
+                  }}
+                  onMachineChange={setMachineIdDraft}
+                />
+              )}
+            </div>
+          </DialogBody>
+
+          {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
+          <DialogFooter>
+            <div className="flex w-full justify-end">
+              <Button type="submit" loading={pending} disabled={!draft.name.trim() || !workflowId}>
+                {t("projectCreateSubmit")}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogForm>
+      </Dialog>
+    );
+  }
+
   const selectProps = (field: FieldName) => ({
-    disabled: pending, value: draft[field], onChange: (event: ChangeEvent<HTMLSelectElement>) => change(field, event.target.value),
+    disabled: pending,
+    value: draft[field],
+    onChange: (event: ChangeEvent<HTMLSelectElement>) => change(field, event.target.value),
   });
 
   return (
-    <Dialog title={t(project ? "projectEdit" : "projectCreate")} busy={pending} onClose={onClose}>
-      <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
+    <Dialog title={t("projectEdit")} busy={pending} onClose={onClose}>
+      <form className="grid gap-4" noValidate onSubmit={handleSubmit}>
         <Field label={t("projectName")} error={errors.name}>
           {control => <Input {...control} autoFocus required disabled={pending} value={draft.name}
             onChange={event => change("name", event.target.value)} />}
@@ -210,17 +446,17 @@ export function ProjectForm(props: FormProps) {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t("projectStatus")} error={errors.status}>
             {control => <Select {...control} {...selectProps("status")}>
-              {project?.status === "unknown" && <option value="" disabled>{t("projectUnknownStatus")}</option>}
+              {project.status === "unknown" && <option value="" disabled>{t("projectUnknownStatus")}</option>}
               {Object.entries(projectStatuses).map(([value, label]) => (
-                <option key={value} value={value}>{t(!project && value === "planned" ? "projectPlannedDefault" : label)}</option>
+                <option key={value} value={value}>{t(label)}</option>
               ))}
             </Select>}
           </Field>
           <Field label={t("projectPriority")} error={errors.priority}>
             {control => <Select {...control} {...selectProps("priority")}>
-              {project?.priority === "unknown" && <option value="" disabled>{t("projectUnknownPriority")}</option>}
+              {project.priority === "unknown" && <option value="" disabled>{t("projectUnknownPriority")}</option>}
               {Object.entries(projectPriorities).map(([value, label]) => (
-                <option key={value} value={value}>{t(!project && value === "none" ? "projectPriorityNoneDefault" : label)}</option>
+                <option key={value} value={value}>{t(label)}</option>
               ))}
             </Select>}
           </Field>
@@ -228,7 +464,7 @@ export function ProjectForm(props: FormProps) {
         {canChangeLead && <Field label={t("projectLead")} error={errors.lead}>
           {control => <Select {...control} {...selectProps("lead")}>
             <option value="">{t("projectUnset")}</option>
-            {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project?.lead ?? null, members, props.membersTruncated)}</option>}
+            {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project.lead, members, props.membersTruncated)}</option>}
             {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
           </Select>}
         </Field>}
@@ -251,98 +487,90 @@ export function ProjectForm(props: FormProps) {
           ))}
         </div>
 
-        {!project && (
-          <div className="grid gap-3.5 border-t border-divider pt-3.5">
-            <Field label={t("projectWorkflowLabel")}>
-              {control => (
-                <Select
-                  {...control}
-                  disabled={pending || !workflowId}
-                  value={workflowId ?? ""}
-                  onChange={event => setSelectedWorkflowId(event.currentTarget.value)}
-                >
-                  {workflows?.map(workflow => (
-                    <option key={workflow.id} value={workflow.id}>
-                      {workflow.isDefault ? t("projectWorkflowDefaultLabel", { name: workflow.name }) : workflow.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-
-            <div className="grid gap-2">
-              <span className="text-control font-medium text-ink">{t("projectInitialResourceLabel")}</span>
-              <SegmentedControl
-                label={t("projectInitialResourceLabel")}
-                size="sm"
-                value={resourceKind}
-                onChange={next => {
-                  setResourceKind(next);
-                  setErrors(current => ({ ...current, resource: undefined, general: undefined }));
-                }}
-                options={[
-                  { value: "none", label: t("projectInitialResourceNone") },
-                  { value: "repository", label: t("projectInitialResourceGit") },
-                  { value: "local_directory", label: t("projectLocalDirectory") },
-                ]}
-              />
-              {resourceKind === "local_directory" && machines.length > 0 && (
-                <Field label={t("projectInitialResourceLocalMachine")}>
-                  {control => (
-                    <Select
-                      {...control}
-                      disabled={pending}
-                      value={resolvedMachineId}
-                      onChange={event => setMachineIdDraft(event.currentTarget.value)}
-                    >
-                      {machines.map(machine => (
-                        <option key={machine.machineId} value={machine.machineId}>
-                          {machine.machineName}
-                        </option>
-                      ))}
-                      {machines.length === 0 && (
-                        <option value="local">{t("projectInitialResourceLocalDefaultMachine")}</option>
-                      )}
-                    </Select>
-                  )}
-                </Field>
-              )}
-              {resourceKind !== "none" && (
-                <Field
-                  label={t(resourceKind === "repository" ? "projectRepositoryUrl" : "projectDirectoryPath")}
-                  error={errors.resource}
-                >
-                  {control => (
-                    <Input
-                      {...control}
-                      spellCheck={false}
-                      disabled={pending}
-                      placeholder={t(
-                        resourceKind === "repository"
-                          ? "projectInitialResourceUrlPlaceholder"
-                          : "projectInitialResourcePathPlaceholder",
-                      )}
-                      value={resourceTarget}
-                      onChange={event => {
-                        setResourceTarget(event.currentTarget.value);
-                        setErrors(current => ({ ...current, resource: undefined, general: undefined }));
-                      }}
-                    />
-                  )}
-                </Field>
-              )}
-            </div>
-          </div>
-        )}
-
         {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending} disabled={!project && !workflowId}>
-            {t(project ? "save" : "projectCreateSubmit")}
-          </Button>
+          <Button type="submit" loading={pending}>{t("save")}</Button>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
         </div>
       </form>
     </Dialog>
+  );
+}
+
+type CompactProjectDetailsProps = {
+  draft: Record<FieldName, string>;
+  errors: Errors;
+  pending: boolean;
+  memberOptions: readonly PropertyOption[];
+  resourceKind: ResourceKindOption;
+  resourceTarget: string;
+  machineId: string;
+  machines: readonly { machineId: string; machineName: string; online: boolean }[];
+  onChange: (field: FieldName, value: string) => void;
+  onResourceKindChange: (kind: ResourceKindOption) => void;
+  onResourceTargetChange: (value: string) => void;
+  onMachineChange: (value: string) => void;
+};
+
+function CompactProjectDetails({
+  draft, errors, pending, memberOptions, resourceKind, resourceTarget, machineId, machines,
+  onChange, onResourceKindChange, onResourceTargetChange, onMachineChange,
+}: CompactProjectDetailsProps) {
+  const leadDisplay = memberOptions.find(option => option.id === draft.lead)?.label ?? t("projectUnset");
+  return (
+    <div className="grid gap-3 rounded-control border border-divider/80 bg-surface-subtle/50 p-3">
+      <PropertyPicker
+        label={t("projectLead")}
+        value={draft.lead}
+        display={leadDisplay}
+        options={memberOptions}
+        error={errors.lead}
+        onSelect={value => onChange("lead", value)}
+        search={{ label: t("issuePropertySearch", { property: t("projectLead") }), empty: t("issuePropertyNoMatches") }}
+        disabled={pending}
+      />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("projectStartDate")} error={errors.start_date}>
+          {control => <Input {...control} type="date" disabled={pending} value={draft.start_date}
+            onChange={event => onChange("start_date", event.currentTarget.value)} />}
+        </Field>
+        <Field label={t("projectTargetDate")} error={errors.target_date}>
+          {control => <Input {...control} type="date" disabled={pending} value={draft.target_date}
+            onChange={event => onChange("target_date", event.currentTarget.value)} />}
+        </Field>
+      </div>
+      <div className="grid gap-2">
+        <span className="text-control font-medium text-ink">{t("projectInitialResourceLabel")}</span>
+        <SegmentedControl
+          label={t("projectInitialResourceLabel")}
+          size="sm"
+          value={resourceKind}
+          onChange={onResourceKindChange}
+          options={[
+            { value: "none", label: t("projectInitialResourceNone") },
+            { value: "repository", label: t("projectInitialResourceGit") },
+            { value: "local_directory", label: t("projectLocalDirectory") },
+          ]}
+        />
+        {resourceKind === "local_directory" && machines.length > 0 && (
+          <Field label={t("projectInitialResourceLocalMachine")}>
+            {control => (
+              <Select {...control} disabled={pending} value={machineId} onChange={event => onMachineChange(event.currentTarget.value)}>
+                {machines.map(machine => <option key={machine.machineId} value={machine.machineId}>{machine.machineName}</option>)}
+              </Select>
+            )}
+          </Field>
+        )}
+        {resourceKind !== "none" && (
+          <Field label={t(resourceKind === "repository" ? "projectRepositoryUrl" : "projectDirectoryPath")} error={errors.resource}>
+            {control => (
+              <Input {...control} spellCheck={false} disabled={pending}
+                placeholder={t(resourceKind === "repository" ? "projectInitialResourceUrlPlaceholder" : "projectInitialResourcePathPlaceholder")}
+                value={resourceTarget} onChange={event => onResourceTargetChange(event.currentTarget.value)} />
+            )}
+          </Field>
+        )}
+      </div>
+    </div>
   );
 }

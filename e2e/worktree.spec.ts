@@ -58,7 +58,7 @@ test("a local git directory in worktree mode delivers the run's work on a task b
       await page.goto(`/${owner.slug}/projects`);
       await expect(page.getByText(t("projectEmptyTitle"), { exact: true })).toBeVisible();
       await button(page, "projectCreate").click();
-      await field(page.getByRole("dialog"), "projectName").fill("Worktree project");
+      await field(page.getByRole("dialog"), "projectCreateTitle").fill("Worktree project");
       await button(page.getByRole("dialog"), "projectCreateSubmit").click();
       await expect(page.getByRole("heading", { name: "Worktree project", exact: true })).toBeVisible();
       const id = new URL(page.url()).pathname.split("/").at(-1)!;

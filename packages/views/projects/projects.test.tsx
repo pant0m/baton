@@ -14,6 +14,12 @@ function submitCreate() {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("projectCreateSubmit") }));
 }
 
+function chooseProjectProperty(label: string, option: string) {
+  const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
+  fireEvent.click(dialog.getByRole("button", { name: label }));
+  fireEvent.click(within(dialog.getByRole("menu", { name: label })).getByRole("menuitemradio", { name: option }));
+}
+
 test("project list shows progress and new projects bind the preselected default workflow by ID", async () => {
   const created = { ...project, id: "new", name: "Orion", workflow_id: "default" };
   const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) => {
@@ -25,49 +31,78 @@ test("project list shows progress and new projects bind the preselected default 
   for (const value of ["A", "3 / 8", "Alice", formatCalendarDate("2026-12-01"), t("projectInProgress"),
     t("projectCancelledCount", { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
   click(t("projectCreate"));
-  const dialog = screen.getByRole("dialog", { name: t("projectCreate") });
-  for (const [label, value, defaultLabel] of [
-    ["projectStatus", "planned", "projectPlannedDefault"], ["projectPriority", "none", "projectPriorityNoneDefault"],
-  ] as const) {
-    const select = within(dialog).getByLabelText<HTMLSelectElement>(t(label));
-    expect(select.value).toBe(value);
-    expect(select.options[0]?.value).toBe(value);
-    expect(select.options[0]?.textContent).toBe(t(defaultLabel));
-  }
-  const workflow = within(dialog).getByLabelText<HTMLSelectElement>(t("projectWorkflowLabel"));
-  expect(Array.from(workflow.options, option => option.value)).toEqual(["branch", "default", "flow"]);
-  expect(workflow.value).toBe("default");
-  expect(workflow.selectedOptions[0]?.textContent).toBe(t("projectWorkflowDefaultLabel", { name: defaultWorkflow.name }));
-  fill(t("projectName"), " Orion ");
+  const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
+  expect(dialog.getByText(t("projectCreateBreadcrumb", { workspace: workspace.name }))).toBeTruthy();
+  for (const [label, value] of [
+    [t("projectStatus"), t("projectPlanned")], [t("projectPriority"), t("projectPriorityNone")],
+    [t("projectWorkflowLabel"), defaultWorkflow.name], [t("projectVisibilityLabel"), t("projectVisibilityWorkspaceShort")],
+  ]) expect(dialog.getByRole("button", { name: label }).textContent).toBe(value);
+  fireEvent.click(dialog.getByRole("button", { name: t("projectWorkflowLabel") }));
+  const choices = within(dialog.getByRole("menu", { name: t("projectWorkflowLabel") }));
+  const defaultChoice = t("projectWorkflowDefaultLabel", { name: defaultWorkflow.name });
+  expect(choices.getAllByRole("menuitemradio")).toHaveLength(3);
+  expect(choices.getByRole("menuitemradio", { name: defaultChoice, checked: true })).toBeTruthy();
+  fireEvent.keyDown(choices.getByRole("menuitemradio", { name: defaultChoice }), { key: "Escape" });
+  fill(t("projectCreateTitle"), " Orion ");
   submitCreate();
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/new"));
   expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion", workflow_id: "default" } }]);
 });
 
-test("create validates the name and target date before the request", async () => {
+test("create stays disabled until the title contains non-whitespace text and supports expand toggle and Escape", async () => {
   const { writes } = mountProject(<ProjectsPage />);
   await screen.findByRole("link", { name: "Atlas" });
   click(t("projectCreate"));
-  fill(t("projectName"), "  ");
-  fill(t("projectStartDate"), "2026-12-02");
-  fill(t("projectTargetDate"), "2026-12-01");
-  submitCreate();
-  expectFieldError(t("projectName"), t("projectNameRequired"));
-  expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
+  const dialogEl = screen.getByRole("dialog", { name: t("projectCreate") });
+  const dialog = within(dialogEl);
+  const submit = dialog.getByRole("button", { name: t("projectCreateSubmit") });
+  expect(submit).toHaveProperty("disabled", true);
+  fill(t("projectCreateTitle"), "  ");
+  expect(submit).toHaveProperty("disabled", true);
+  fireEvent.keyDown(dialog.getByRole("textbox", { name: t("projectCreateTitle") }), { key: "Enter", metaKey: true });
   expect(writes).toEqual([]);
+  fill(t("projectCreateTitle"), "Orion");
+  expect(submit).toHaveProperty("disabled", false);
+
+  const expand = dialog.getByRole("button", { name: t("projectCreateExpand"), pressed: false });
+  fireEvent.click(expand);
+  const collapse = dialog.getByRole("button", { name: t("projectCreateCollapse"), pressed: true });
+  expect(dialogEl.className).toContain("max-w-4xl");
+  fireEvent.click(collapse);
+  expect(dialog.getByRole("button", { name: t("projectCreateExpand"), pressed: false })).toBeTruthy();
+
+  fireEvent(dialogEl, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("projectCreate") })).toBeNull());
 });
 
 test("create blocks a target date before the start date with a valid name", async () => {
   const { writes, navigation } = mountProject(<ProjectsPage />);
   await screen.findByText("Alice");
   click(t("projectCreate"));
-  fill(t("projectName"), "Orion");
+  fill(t("projectCreateTitle"), "Orion");
+  click(t("projectMoreProperties"));
   fill(t("projectStartDate"), "2026-12-02");
   fill(t("projectTargetDate"), "2026-12-01");
+  click(t("projectMoreProperties"));
   submitCreate();
   expectFieldError(t("projectTargetDate"), t("projectDateOrder"));
   expect(writes).toEqual([]);
   expect(navigation.push).not.toHaveBeenCalled();
+});
+
+test.each(["metaKey", "ctrlKey"] as const)("create submits from the description with %s+Enter", async modifier => {
+  const created = { ...project, id: "new", name: "Orion", workflow_id: "default" };
+  const { writes, navigation } = mountProject(<ProjectsPage />, (path, method) =>
+    path === projectsPath && method === "POST" ? Response.json(created, { status: 201 }) : undefined);
+  await screen.findByRole("link", { name: "Atlas" });
+  click(t("projectCreate"));
+  fill(t("projectCreateTitle"), "Orion");
+  const description = screen.getByRole("textbox", { name: t("projectCreateDescription") });
+  fireEvent.keyDown(description, { key: "Enter", [modifier]: true, isComposing: true });
+  expect(writes).toEqual([]);
+  fireEvent.keyDown(description, { key: "Enter", [modifier]: true });
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/new"));
+  expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name: "Orion", workflow_id: "default" } }]);
 });
 
 test("project list uses API order and displays a former-member lead", async () => {
@@ -304,19 +339,20 @@ test("project name and icon length checks match the server", async () => {
     path === projectsPath && method === "POST" ? Response.json({ ...project, workflow_id: "default" }, { status: 201 }) : undefined);
   await screen.findByRole("link", { name: "Atlas" });
   click(t("projectCreate"));
+  click(t("projectIcon"));
   const name = "\u{1F600}".repeat(80);
   const iconTooLong = "a" + "\u0301".repeat(8);
-  fill(t("projectName"), name + "x");
+  fill(t("projectCreateTitle"), name + "x");
   for (const icon of ["AB", iconTooLong]) {
-    fill(t("projectIcon"), icon);
+    fill(t("projectIconCustom"), icon);
     submitCreate();
-    expectFieldError(t("projectName"), t("projectNameTooLong"));
-    expectFieldError(t("projectIcon"), t("projectIconInvalid"));
+    expectFieldError(t("projectCreateTitle"), t("projectNameTooLong"));
+    expectFieldError(t("projectIconCustom"), t("projectIconInvalid"));
     expect(writes).toEqual([]);
   }
   const icon = "\u{1F469}\u200D\u{1F4BB}";
-  fill(t("projectName"), name);
-  fill(t("projectIcon"), icon);
+  fill(t("projectCreateTitle"), name);
+  fill(t("projectIconCustom"), icon);
   submitCreate();
   await waitFor(() => expect(writes).toEqual([{ path: projectsPath, method: "POST", body: { name, icon, workflow_id: "default" } }]));
 });
@@ -353,7 +389,10 @@ test("a plain member can choose a lead on project create", async () => {
   mountProject(<ProjectsPage />, undefined, "member");
   await screen.findByText("Alice");
   click(t("projectCreate"));
-  expect(within(screen.getByRole("dialog")).getByLabelText(t("projectLead"))).toBeTruthy();
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByRole("button", { name: t("projectLead") })).toBeNull();
+  click(t("projectMoreProperties"));
+  expect(dialog.getByRole("button", { name: t("projectLead") })).toBeTruthy();
 });
 
 test("project and resource panels display truncation and truncated membership uses a neutral lead label", async () => {
@@ -401,7 +440,7 @@ test("project header degrades gracefully without an alert when workflows cannot 
   expect(screen.queryByRole("link", { name: new RegExp(`^${t("workflows")}`) })).toBeNull();
 });
 
-test("project creation binds a chosen workflow and associates a Git repository automatically", async () => {
+test("project creation sends selected chips and additional properties, then associates the Git repository", async () => {
   const created = { ...project, id: "proj-git", name: "Nebula", workflow_id: "branch" };
   const { writes, navigation } = mountProject(<ProjectsPage />, (path, method, body) => {
     if (path === projectsPath && method === "POST") return Response.json(created, { status: 201 });
@@ -420,15 +459,35 @@ test("project creation binds a chosen workflow and associates a Git repository a
   click(t("projectCreate"));
   const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
 
-  fill(t("projectName"), "Nebula");
-  fireEvent.change(dialog.getByLabelText(t("projectWorkflowLabel")), { target: { value: "branch" } });
+  fill(t("projectCreateTitle"), "Nebula");
+  fill(t("projectCreateDescription"), "Release tracking");
+  fireEvent.click(dialog.getByRole("button", { name: t("projectIcon") }));
+  fireEvent.click(dialog.getByRole("button", { name: "🚀" }));
+  chooseProjectProperty(t("projectStatus"), t("projectInProgress"));
+  chooseProjectProperty(t("projectPriority"), t("projectPriorityHigh"));
+  chooseProjectProperty(t("projectWorkflowLabel"), "Branch");
+  chooseProjectProperty(t("projectVisibilityLabel"), t("projectVisibilityPrivateOption"));
+  expect(dialog.queryByLabelText(t("projectStartDate"))).toBeNull();
+  expect(dialog.queryByRole("button", { name: t("projectInitialResourceGit") })).toBeNull();
+  click(t("projectMoreProperties"));
+  chooseProjectProperty(t("projectLead"), "Alice");
+  fill(t("projectStartDate"), "2026-12-01");
+  fill(t("projectTargetDate"), "2026-12-02");
   fireEvent.click(dialog.getByRole("button", { name: t("projectInitialResourceGit") }));
   fill(t("projectRepositoryUrl"), "https://github.com/acme/nebula.git");
+  click(t("projectMoreProperties"));
   submitCreate();
 
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects/proj-git"));
   expect(writes).toEqual([
-    { path: projectsPath, method: "POST", body: { name: "Nebula", workflow_id: "branch" } },
+    {
+      path: projectsPath, method: "POST",
+      body: {
+        name: "Nebula", icon: "🚀", description: "Release tracking", status: "in_progress", priority: "high",
+        lead: { type: "member", id: "alice" }, visibility: "private", start_date: "2026-12-01", target_date: "2026-12-02",
+        workflow_id: "branch",
+      },
+    },
     {
       path: "/api/projects/proj-git/resources",
       method: "POST",
@@ -474,7 +533,8 @@ test("project creation validates and associates a local directory with an online
   click(t("projectCreate"));
   const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
 
-  fill(t("projectName"), "LocalApp");
+  fill(t("projectCreateTitle"), "LocalApp");
+  click(t("projectMoreProperties"));
   fireEvent.click(dialog.getByRole("button", { name: t("projectLocalDirectory") }));
   await dialog.findByLabelText(t("projectInitialResourceLocalMachine"));
 
@@ -514,7 +574,8 @@ test("project creation surfaces a visible error alert when binding the optional 
   click(t("projectCreate"));
   const dialog = within(screen.getByRole("dialog", { name: t("projectCreate") }));
 
-  fill(t("projectName"), "PartialApp");
+  fill(t("projectCreateTitle"), "PartialApp");
+  click(t("projectMoreProperties"));
   fireEvent.click(dialog.getByRole("button", { name: t("projectInitialResourceGit") }));
   fill(t("projectRepositoryUrl"), "https://github.com/acme/broken.git");
   submitCreate();

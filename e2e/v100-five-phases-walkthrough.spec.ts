@@ -881,9 +881,11 @@ test("Phase 5 UI Walkthrough (Modules 17-18): Operations Dashboard (Throughput +
       await page.goto(`/${owner.slug}/projects`);
       await page.getByRole("button", { name: t("projectCreate"), exact: true }).click();
       const projDialog = page.getByRole("dialog", { name: t("projectCreate"), exact: true });
-      await projDialog.getByLabel(t("projectName"), { exact: true }).fill("核心商业机密研发专项");
-      await projDialog.getByLabel(t("projectVisibilityLabel")).selectOption("private");
-      await projDialog.getByRole("button", { name: t("projectCreate"), exact: true }).click();
+      await projDialog.getByLabel(t("projectCreateTitle"), { exact: true }).fill("核心商业机密研发专项");
+      await projDialog.getByRole("button", { name: t("projectVisibilityLabel"), exact: true }).click();
+      await projDialog.getByRole("menu", { name: t("projectVisibilityLabel"), exact: true })
+        .getByRole("menuitemradio", { name: t("projectVisibilityPrivateOption"), exact: true }).click();
+      await projDialog.getByRole("button", { name: t("projectCreateSubmit"), exact: true }).click();
       await expect(projDialog).toBeHidden();
       await expect(page.getByRole("heading", { name: "核心商业机密研发专项", level: 1 })).toBeVisible();
       const privProjId = new URL(page.url()).pathname.split("/").at(-1)!;
