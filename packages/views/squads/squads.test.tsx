@@ -347,7 +347,7 @@ test("IssueSidebar assigns active squads, displays squad badge, and shows archiv
   await waitFor(() => expect(save).toHaveBeenCalledWith({ assignee: { type: "squad", id: activeSquad.id }, statusKey: "backlog" }));
 });
 
-test("IssueFilters supports squad:<id> filtering, activity text handles squad_archived, and HandoffConfirm renders squad copy", () => {
+test("IssueFilters supports squad:<id> filtering, activity text handles squad_archived, and HandoffConfirm renders squad copy", async () => {
   const onChange = vi.fn();
   const parsedSquads = SquadListSchema.parse({ squads: [activeSquad, archivedSquad] }).squads;
   mountSquads(
@@ -358,12 +358,16 @@ test("IssueFilters supports squad:<id> filtering, activity text handles squad_ar
     </>,
   );
 
-  const picker = screen.getByLabelText(t("issueAssignee"));
-  fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
-  expect(onChange).toHaveBeenCalledWith({ assignee: `squad:${activeSquad.id}` });
-  expect(within(picker).getByRole("option", {
+  fireEvent.click(screen.getByRole("button", { name: t("issueFilterButton") }));
+  const menu = await screen.findByRole("dialog", { name: t("issueFilterButton") });
+  fireEvent.click(within(menu).getByRole("button", { name: t("issueFilterFacetAssignee") }));
+  expect(within(menu).getByRole("button", {
     name: t("squadArchivedName", { name: archivedSquad.name }),
   })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("button", {
+    name: t("squadOptionLabel", { name: activeSquad.name }),
+  }));
+  expect(onChange).toHaveBeenCalledWith({ assignee: `squad:${activeSquad.id}` });
 
   expect(screen.getByText(t("issueHandoffSquadMove", { squad: "Platform", status: "审核中" }))).toBeTruthy();
   expect(assigneeActivityText({

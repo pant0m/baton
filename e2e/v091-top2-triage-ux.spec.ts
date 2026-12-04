@@ -107,10 +107,20 @@ test("Top-2 triage UX E2E: local recent assignee chips & optgroup, rolling creat
     // =========================================================================
     // 2. Rolling Created/Updated Time-Window Filter & Saved View Round-Trip
     // =========================================================================
-    const createdSelect = page.getByLabel(t("createdWindowFilterLabel"));
-    const updatedSelect = page.getByLabel(t("updatedWindowFilterLabel"));
-    await createdSelect.selectOption("7d");
-    await updatedSelect.selectOption("24h");
+    const createdPill = `${t("createdWindowFilterLabel")}: ${t("dateWindow7d")}`;
+    const updatedPill = `${t("updatedWindowFilterLabel")}: ${t("dateWindow24h")}`;
+    await page.getByRole("button", { name: t("issueFilterButton"), exact: true }).click();
+    let filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
+    await filterMenu.getByRole("button", { name: t("createdWindowFilterLabel"), exact: true }).click();
+    await filterMenu.getByRole("button", { name: t("dateWindow7d"), exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: new RegExp(`^${t("issueFilterButton")}`) }).click();
+    filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
+    await filterMenu.getByRole("button", { name: t("updatedWindowFilterLabel"), exact: true }).click();
+    await filterMenu.getByRole("button", { name: t("dateWindow24h"), exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-active-filter-pills]").getByText(createdPill, { exact: true })).toBeVisible();
+    await expect(page.locator("[data-active-filter-pills]").getByText(updatedPill, { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "利用快捷常用胶囊指派走查任务" })).toBeVisible();
 
     await page.getByRole("button", { name: t("viewMenu"), exact: true }).click();
@@ -121,15 +131,14 @@ test("Top-2 triage UX E2E: local recent assignee chips & optgroup, rolling creat
     await expect(saveViewDialog).toBeHidden();
     await maybeShot(page, "top2_02_rolling_time_window_view.png");
 
-    // Clear filters -> controls reset to "", then re-select the saved view -> `7d` & `24h` restore!
+    // Clear filters -> active pills disappear, then re-select the saved view -> `7d` & `24h` restore!
     await page.getByRole("button", { name: t("issueClearFilters") }).click();
-    await expect(createdSelect).toHaveValue("");
-    await expect(updatedSelect).toHaveValue("");
+    await expect(page.locator("[data-active-filter-pills]")).toHaveCount(0);
 
     await page.getByRole("button", { name: t("viewMenuModified", { name: "近7天活跃跟进" }) }).click();
     await page.getByRole("menuitemradio", { name: "近7天活跃跟进" }).click();
-    await expect(createdSelect).toHaveValue("7d");
-    await expect(updatedSelect).toHaveValue("24h");
+    await expect(page.locator("[data-active-filter-pills]").getByText(createdPill, { exact: true })).toBeVisible();
+    await expect(page.locator("[data-active-filter-pills]").getByText(updatedPill, { exact: true })).toBeVisible();
 
     // =========================================================================
     // 3. Keyboard Triage (`J/K`, `P`, `?` Cheat Sheet & `G N` Chord Navigation)

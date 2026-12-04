@@ -362,7 +362,7 @@ test("the sidebar settings entry opens the settings dialog over the page and lea
   fireEvent.click(within(nav).getByRole("link", { name: t("settings") }));
   const dialog = screen.getByRole("dialog", { name: t("settings") });
   const sections = within(dialog).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
-  expect(within(sections).getByRole("link", { name: t("statuses") }).getAttribute("aria-current")).toBe("page");
+  expect(within(sections).getByRole("link", { name: t("settingsGeneral") }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByText("board content")).toBeTruthy();
   expect(navigation.push).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole("button", { name: t("settingsClose") }));
@@ -402,6 +402,7 @@ test("navigating between non-settings pages resets scroll to top while settings 
     fireEvent.click(within(nav).getByRole("link", { name: t("settings") }));
     const dialog = screen.getByRole("dialog", { name: t("settings") });
     const sections = within(dialog).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+    fireEvent.click(within(sections).getByRole("button", { name: t("settingsGroupAdvanced") }));
     fireEvent.click(within(sections).getByRole("link", { name: t("tokens") }));
     fireEvent.click(within(dialog).getByRole("button", { name: t("settingsClose") }));
     expect(scrollTo).not.toHaveBeenCalled();

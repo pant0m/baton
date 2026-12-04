@@ -83,6 +83,7 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
 
   // 4. Test built-in sidebar views (`运行中`, `已订阅`, `无项目`) & `全部视图` directory.
   const nav = page.getByRole("navigation", { name: t("workspaceNav") });
+  await nav.getByRole("button", { name: t("navViewsSection"), exact: true }).click();
   await nav.getByRole("link", { name: t("navRunningIssues"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("issuePresetRunning"), level: 1 })).toBeVisible();
 
@@ -90,6 +91,7 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   await expect(page.getByRole("heading", { name: t("issuePresetSubscribed"), level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Parent mission task" })).toBeVisible();
 
+  await nav.getByRole("button", { name: t("navToggleProjects"), exact: true }).click();
   await nav.getByRole("link", { name: t("navNoProjectIssues"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("issuePresetUnassignedProject"), level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Standalone unattached task" })).toBeVisible();

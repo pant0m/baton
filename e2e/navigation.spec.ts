@@ -97,8 +97,8 @@ test("settings open as a dialog over the current page, switch sections, and clos
 
   const settings = await openSettings(page);
   const sections = settings.getByRole("navigation", { name: t("settingsNav"), exact: true });
-  await expect(settings.getByRole("heading", { name: t("statuses"), level: 1 })).toBeVisible();
-  await expect(link(sections, t("statuses"))).toHaveAttribute("aria-current", "page");
+  await expect(settings.getByRole("heading", { name: t("settingsGeneral"), level: 1 })).toBeVisible();
+  await expect(link(sections, t("settingsGeneral"))).toHaveAttribute("aria-current", "page");
   // The dialog is a large panel over the page, which stays in place underneath.
   const [panel, viewport] = [await settings.boundingBox(), page.viewportSize()!];
   expect(panel!.width).toBeGreaterThan(viewport.width * 0.7);
@@ -106,8 +106,9 @@ test("settings open as a dialog over the current page, switch sections, and clos
   expect(panel!.height).toBeGreaterThan(viewport.height * 0.8);
   await expect(page.getByRole("heading", { name: t("projects"), level: 1 })).toBeVisible();
 
+  await button(sections, t("settingsGroupAdvanced")).click();
   for (const key of [
-    "settingsGeneral", "labels", "workflows", "mcpSettings", "settingsProfile", "tokens", "usage", "appearance", "statuses",
+    "statuses", "labels", "workflows", "mcpSettings", "settingsProfile", "tokens", "usage", "appearance", "settingsGeneral",
   ] as const) {
     await link(sections, t(key)).click();
     await expect(settingsContent(page, key).getByRole("heading", { name: t(key), level: 1 })).toBeVisible();

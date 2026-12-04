@@ -826,8 +826,6 @@ export const settingsMessages = {
   notifDesktopSyncAction: "一键同步客户端开关",
   notifDesktopSyncedNotice: "已同步桌面客户端通知开关。",
   // Issue Type filters & view menu
-  typeFilterLabel: "类型",
-  typeFilterAny: "所有类型",
   typeFilterUnavailable: "已删除的类型",
   typeFilterStale: "任务类型",
   // Issue Type create dialog & settings page

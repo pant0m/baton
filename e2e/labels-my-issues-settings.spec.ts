@@ -82,12 +82,16 @@ test("colorful labels flow from settings onto board, list, filters and the issue
   await expect(card(page, labeled.id).getByText("高优缺陷", { exact: true })).toBeVisible();
   await expect(card(page, plain.id).locator("[data-label-chip]")).toHaveCount(0);
 
-  const filter = page.getByRole("combobox", { name: t("labelFilter"), exact: true });
-  await filter.selectOption({ label: "高优缺陷" });
+  await button(page, t("issueFilterButton")).click();
+  const filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
+  await button(filterMenu, t("issueFilterFacetLabel")).click();
+  await button(filterMenu, "高优缺陷").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-active-filter-pills]").getByText(`${t("issueFilterFacetLabel")}: 高优缺陷`, { exact: true })).toBeVisible();
   await expect(issueLink(page, labeledTitle)).toBeVisible();
   await expect(issueLink(page, plainTitle)).toBeHidden();
   await button(page, t("issueClearFilters")).click();
-  await expect(filter).toHaveValue("");
+  await expect(page.locator("[data-active-filter-pills]")).toHaveCount(0);
   await expect(issueLink(page, labeledTitle)).toBeVisible();
   await expect(issueLink(page, plainTitle)).toBeVisible();
 
@@ -135,6 +139,7 @@ test("My Issues groups the current user's work, and general and profile settings
   await createIssue(page, queuedTitle, { status: "todo", assignee: `member:${user.id}` });
   await createIssue(page, unassignedTitle, { status: "todo", assignee: "none" });
 
+  await button(sidebar(page), t("navViewsSection")).click();
   await sidebar(page).getByRole("link", { name: t("myIssues"), exact: true }).click();
   await expect(page).toHaveURL(`/${owner.slug}/my-issues`);
   await expect(page.getByRole("heading", { name: t("myIssues"), level: 1 })).toBeVisible();

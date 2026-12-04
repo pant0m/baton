@@ -16,8 +16,13 @@ export async function openSettings(page: Page, section?: Key) {
   const dialog = settingsDialog(page);
   await expect(dialog).toBeVisible();
   if (section) {
-    await dialog.getByRole("navigation", { name: t("settingsNav"), exact: true })
-      .getByRole("link", { name: t(section), exact: true }).click();
+    const nav = dialog.getByRole("navigation", { name: t("settingsNav"), exact: true });
+    const target = nav.getByRole("link", { name: t(section), exact: true });
+    if (!(await target.isVisible())) {
+      const advanced = nav.getByRole("button", { name: t("settingsGroupAdvanced"), exact: true });
+      if (await advanced.isVisible()) await advanced.click();
+    }
+    await target.click();
     await expect(settingsContent(page, section)).toBeVisible();
   }
   return dialog;

@@ -8,7 +8,7 @@ import { issueLink, workspace, write } from "./support/work";
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const viewMenu = (page: Page, name?: string, state: "viewMenuActive" | "viewMenuModified" = "viewMenuActive") =>
   button(page, name === undefined ? t("viewMenu") : t(state, { name }));
-const priority = (page: Page) => page.getByLabel(t("issuePriority"), { exact: true });
+const highPriorityPillLabel = `${t("issueFilterFacetPriority")}: ${t("issuePriorityHigh")}`;
 const listView = (page: Page) => button(page, t("issueListView"));
 
 function responseTo(page: Page, method: string, pathname: string | RegExp) {
@@ -31,7 +31,7 @@ async function saveView(page: Page, name: string, saveItem: "viewSave" | "viewSa
 }
 
 async function expectHighPriorityList(page: Page) {
-  await expect(priority(page)).toHaveValue("high");
+  await expect(page.locator("[data-active-filter-pills]").getByText(highPriorityPillLabel, { exact: true })).toBeVisible();
   await expect(listView(page)).toHaveAttribute("aria-pressed", "true");
   await expect(issueLink(page, "登录页报错")).toBeVisible();
   await expect(issueLink(page, "整理发布说明")).toBeHidden();
@@ -51,7 +51,11 @@ test("a saved view restores its conditions, is shared by link, and stops opening
 
   await page.goto(`/${owner.slug}/issues`);
   await expect(issueLink(page, "整理发布说明")).toBeVisible();
-  await priority(page).selectOption("high");
+  await button(page, t("issueFilterButton")).click();
+  const filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
+  await button(filterMenu, t("issueFilterFacetPriority")).click();
+  await button(filterMenu, t("issuePriorityHigh")).click();
+  await page.keyboard.press("Escape");
   await listView(page).click();
   await expect(issueLink(page, "整理发布说明")).toBeHidden();
 
@@ -75,7 +79,7 @@ test("a saved view restores its conditions, is shared by link, and stops opening
   await page.reload();
   await expect(viewMenu(page, "高优任务")).toBeVisible();
   await expectHighPriorityList(page);
-  await priority(page).selectOption("");
+  await button(page, t("issueFilterPillRemove", { label: highPriorityPillLabel })).click();
   await expect(viewMenu(page, "高优任务", "viewMenuModified")).toBeVisible();
   await expect(issueLink(page, "整理发布说明")).toBeVisible();
   await (await openMenu(page, "高优任务", "viewMenuModified")).getByRole("menuitemradio", { name: "高优任务", exact: true }).click();
