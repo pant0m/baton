@@ -97,8 +97,10 @@ test("run-only autopilot runs in a dedicated chat, queues overlapping fires, not
   await page.waitForURL(new RegExp(`/${owner.slug}/chats/${chatId}$`), { timeout: 15_000 });
 
   await expect(page.getByRole("heading", { name: "Daily Ops Digest" }).first()).toBeVisible();
-  await expect(page.getByText(t("chatMessageAutopilot"), { exact: true })).toBeVisible();
-  await expect(page.getByText("Summarize open blockers for Daily Ops Digest")).toBeVisible();
+  // Before the daemon claims, the queued-turn preview repeats the badge and prompt above the composer.
+  const transcript = page.getByRole("region", { name: t("chatMessagesLabel") });
+  await expect(transcript.getByText(t("chatMessageAutopilot"), { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Summarize open blockers for Daily Ops Digest")).toBeVisible();
 
   // 4. Daemon claims and starts turn 1; overlapping fire queues in the same chat instead of running in parallel.
   const claim1Res = await page.request.post("/api/daemon/runs/claim", { headers: daemonHeaders, data: daemon });
@@ -137,7 +139,7 @@ test("run-only autopilot runs in a dedicated chat, queues overlapping fires, not
     data: { ...daemon, outcome: "completed", final_text: "All services healthy on pass 1." },
   });
   expect(finish1Res.ok(), await finish1Res.text()).toBe(true);
-  await expect(page.getByText("All services healthy on pass 1.")).toBeVisible({ timeout: 10_000 });
+  await expect(transcript.getByText("All services healthy on pass 1.")).toBeVisible({ timeout: 10_000 });
 
   // 5. Navigate away before finishing turn 2 so the creator's chat unread count increments.
   await page.goto(`/${owner.slug}/settings/autopilots`);
