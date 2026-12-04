@@ -466,3 +466,65 @@ test("supports J/K focus across board/swimlane/list, Enter/Esc/C, and S/A/P/L qu
     body: { label_ids: ["bug", "ui"] },
   });
 });
+
+test("board quick status triage lists every workflow status including current, focuses it, and closes without request when re-selected", async () => {
+  const rows = [
+    issue(1, "in_progress", { title: "Active board task", project_id: project.id }),
+  ];
+
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: rows,
+    handoff: "done",
+    respond: (url) => {
+      if (url.pathname === "/api/statuses") {
+        return Response.json({
+          statuses: [
+            { key: "backlog", name: "Backlog", category: "backlog", position: 0, color: "#cbd5e1", is_builtin: true },
+            { key: "todo", name: "Todo", category: "unstarted", position: 1, color: "#94a3b8", is_builtin: true },
+            { key: "in_progress", name: "In Progress", category: "started", position: 2, color: "#3b82f6", is_builtin: true },
+            { key: "done", name: "Done", category: "done", position: 3, color: "#10b981", is_builtin: true },
+          ],
+        });
+      }
+      if (url.pathname === "/api/workflows") {
+        const customSteps = [
+          { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          { status_key: "in_progress", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          { status_key: "done", position: 2, handler: { type: "member", id: "alice" }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+        ];
+        const defaultSteps = [
+          { status_key: "backlog", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          ...customSteps.map((step, idx) => ({ ...step, position: idx + 1, handler: { type: "none", id: null } })),
+        ];
+        return Response.json({
+          workflows: [
+            { id: "default", name: "Default", description: "", is_default: true, created_by: null, created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", steps: defaultSteps },
+            { id: "custom", name: "Custom", description: "", is_default: false, created_by: null, created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z", steps: customSteps },
+          ],
+        });
+      }
+    },
+  });
+
+  await screen.findByRole("link", { name: "Active board task" });
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: "s" });
+
+  const statusDialog = await screen.findByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-1" }) });
+  const todoBtn = within(statusDialog).getByRole("button", { name: t("statusTodo") });
+  const currentBtn = within(statusDialog).getByRole("button", { name: t("statusInProgress") });
+  const doneBtn = within(statusDialog).getByRole("button", { name: t("statusDone") });
+
+  // Custom workflow omits backlog; current status is checked and focused initially.
+  expect(within(statusDialog).queryByRole("button", { name: t("statusBacklog") })).toBeNull();
+  expect(currentBtn.getAttribute("aria-current")).toBe("true");
+  expect(currentBtn.querySelector("svg")).toBeTruthy();
+  expect(todoBtn.getAttribute("aria-current")).toBeNull();
+  expect(doneBtn.getAttribute("aria-current")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(currentBtn));
+
+  // Re-selecting current status closes without issuing a move/patch request.
+  fireEvent.click(currentBtn);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-1" }) })).toBeNull());
+  expect(writes).toHaveLength(0);
+});

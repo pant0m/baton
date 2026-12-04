@@ -5,7 +5,7 @@ import {
 import {
   Badge, Button, Callout, CheckIcon, Dialog, DialogBody, DialogFooter, DialogForm, Field, Select,
 } from "@baton/ui";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -27,25 +27,31 @@ export type { IssueQuickTriageMode };
 export function IssueQuickTriageDialog({
   mode,
   issue,
-  destinations,
+  statusOptions,
   statusName,
   statusColor,
   statuses,
   members,
   membersTruncated,
   agents,
+  closeOnMove = true,
+  statusBusy = false,
+  statusError,
   onMove,
   onClose,
 }: {
   mode: IssueQuickTriageMode;
   issue: Issue;
-  destinations: readonly string[];
+  statusOptions: readonly string[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
   statuses: readonly Status[];
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  closeOnMove?: boolean;
+  statusBusy?: boolean;
+  statusError?: string;
   onMove: (issue: Issue, target: MoveTarget) => void;
   onClose: () => void;
 }) {
@@ -71,6 +77,21 @@ export function IssueQuickTriageDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const initialStatusRef = useRef<HTMLButtonElement>(null);
+  const focusedInitialStatusRef = useRef(false);
+  const hasCurrentStatus = statusOptions.includes(issue.statusKey);
+  const effectiveBusy = busy || (mode === "status" && statusBusy);
+  const effectiveError = error ?? (mode === "status" ? statusError : undefined);
+
+  // Native <dialog>.showModal() runs in a layout effect and defaults focus to the first
+  // focusable control, overriding React autoFocus when the current status is not first.
+  useEffect(() => {
+    if (mode !== "status" || statusOptions.length === 0 || focusedInitialStatusRef.current) return;
+    if (initialStatusRef.current) {
+      initialStatusRef.current.focus();
+      focusedInitialStatusRef.current = true;
+    }
+  }, [mode, statusOptions.length]);
 
   const selectableAssignee = issue.assignee?.type === "agent"
     ? agents?.some(agent => agent.id === issue.assignee?.id && agent.archivedAt === null)
@@ -176,33 +197,53 @@ export function IssueQuickTriageDialog({
   }
 
   return (<>
-    <Dialog title={title} busy={busy} onClose={onClose}>
+    <Dialog title={title} busy={effectiveBusy} onClose={onClose}>
       <DialogBody>
         <div className="grid gap-3">
           <p className="truncate text-caption text-muted">{issue.title}</p>
 
           {mode === "status" && (
-            destinations.length > 0 ? (
+            statusOptions.length > 0 ? (
               <div className="grid gap-1.5">
-                {destinations.map((statusKey, index) => {
+                {statusOptions.map((statusKey, index) => {
                   const color = statusColor(statusKey);
+                  const selected = statusKey === issue.statusKey;
+                  const isInitialFocus = selected || (!hasCurrentStatus && index === 0);
                   return (
                     <button
                       key={statusKey}
+                      ref={isInitialFocus ? initialStatusRef : undefined}
                       type="button"
-                      autoFocus={index === 0}
+                      autoFocus={isInitialFocus}
+                      aria-current={selected ? "true" : undefined}
+                      disabled={effectiveBusy}
                       onClick={() => {
-                        onClose();
+                        if (selected) {
+                          onClose();
+                          return;
+                        }
+                        if (closeOnMove) onClose();
                         onMove(issue, { statusKey, slot: { kind: "top" } });
                       }}
-                      className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-control border border-divider bg-surface px-3 py-1.5 text-left text-control font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+                      className={`flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-control border px-3 py-1.5 text-left text-control font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:opacity-60 ${
+                        selected
+                          ? "border-action/50 bg-info-surface text-info-ink"
+                          : "border-divider bg-surface text-ink hover:border-border-strong hover:bg-surface-subtle"
+                      }`}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`inline-block size-2 shrink-0 rounded-full ${color ? "" : "bg-control-border"}`}
-                        style={color ? { backgroundColor: color } : undefined}
-                      />
-                      <span className="truncate">{statusName(statusKey)}</span>
+                      <span className="inline-flex min-w-0 items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block size-2 shrink-0 rounded-full ${color ? "" : "bg-control-border"}`}
+                          style={color ? { backgroundColor: color } : undefined}
+                        />
+                        <span className="truncate">{statusName(statusKey)}</span>
+                      </span>
+                      {selected && (
+                        <span aria-hidden="true" className="shrink-0 [&_svg]:size-3.5">
+                          <CheckIcon />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -279,11 +320,11 @@ export function IssueQuickTriageDialog({
             </div>
           )}
 
-          {error && <Callout tone="warning" role="alert">{error}</Callout>}
+          {effectiveError && <Callout tone="warning" role="alert">{effectiveError}</Callout>}
         </div>
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>{t("close")}</Button>
+        <Button variant="ghost" disabled={effectiveBusy} onClick={onClose}>{t("close")}</Button>
       </DialogFooter>
     </Dialog>
     {assignment.dialog}
