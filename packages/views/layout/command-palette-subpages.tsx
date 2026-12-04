@@ -327,7 +327,11 @@ export function useSubpageOptions({
       const statusText = action.targetStatusKey
         ? statusLabel(statusByKey.get(action.targetStatusKey) ?? statusKeyLabel(action.targetStatusKey))
         : undefined;
-      const parts = [target.label, statusText ? `→ ${statusText}` : undefined].filter(Boolean);
+      const parts = [
+        action.visibility === "private" ? t("quickActionVisibilityPrivate") : undefined,
+        target.label,
+        statusText ? `→ ${statusText}` : undefined,
+      ].filter(Boolean);
       return {
         id: `sub-qa-${action.id}`,
         label: action.name,

@@ -13,27 +13,28 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
-func (h *Handler) quickActionRoutes(scoped, writes chi.Router) {
+func (h *Handler) quickActionRoutes(scoped chi.Router) {
 	scoped.Get("/api/quick-actions", h.listQuickActions)
+	scoped.Post("/api/quick-actions", h.createQuickAction)
+	scoped.Patch("/api/quick-actions/{id}", h.updateQuickAction)
+	scoped.Delete("/api/quick-actions/{id}", h.deleteQuickAction)
 	scoped.Post("/api/issues/{issue}/quick-actions/{qaId}/run", h.runQuickAction)
-
-	writes.Post("/api/quick-actions", h.createQuickAction)
-	writes.Patch("/api/quick-actions/{id}", h.updateQuickAction)
-	writes.Delete("/api/quick-actions/{id}", h.deleteQuickAction)
 }
 
 func (h *Handler) writeQuickActionError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrQuickActionNotFound),
 		notFoundError(service.ErrIssueNotFound),
+		forbiddenError(service.ErrQuickActionForbidden),
 		conflictError(service.ErrStatusNotInWorkflow, "status_not_in_workflow"),
 		conflictError(service.ErrReviewRequired, "review_required"),
 	)
 }
 
 func (h *Handler) listQuickActions(w http.ResponseWriter, r *http.Request) {
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	items, err := h.quickActions.List(r.Context(), ws.ID)
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	viewerID, _ := originatorUserID(r.Context(), member)
+	items, err := h.quickActions.List(r.Context(), ws.ID, viewerID)
 	if err != nil {
 		h.writeQuickActionError(w, "list quick actions", err)
 		return
@@ -51,18 +52,26 @@ func (h *Handler) createQuickAction(w http.ResponseWriter, r *http.Request) {
 		TargetAgentID   *uuid.UUID `json:"target_agent_id"`
 		TargetSquadID   *uuid.UUID `json:"target_squad_id"`
 		TargetStatusKey string     `json:"target_status_key"`
+		Visibility      string     `json:"visibility"`
 	}
 	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	created, err := h.quickActions.Create(r.Context(), ws.ID, member.UserID, service.CreateQuickActionInput{
+	originator, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, role := actorUserAndRole(r.Context(), member)
+	created, err := h.quickActions.Create(r.Context(), ws.ID, originator, role, service.CreateQuickActionInput{
 		Name:            in.Name,
 		Description:     in.Description,
 		Prompt:          in.Prompt,
 		TargetAgentID:   in.TargetAgentID,
 		TargetSquadID:   in.TargetSquadID,
 		TargetStatusKey: in.TargetStatusKey,
+		Visibility:      in.Visibility,
 	})
 	if err != nil {
 		h.writeQuickActionError(w, "create quick action", err)
@@ -83,6 +92,7 @@ func (h *Handler) updateQuickAction(w http.ResponseWriter, r *http.Request) {
 		TargetAgentID   json.RawMessage `json:"target_agent_id"`
 		TargetSquadID   json.RawMessage `json:"target_squad_id"`
 		TargetStatusKey *string         `json:"target_status_key"`
+		Visibility      *string         `json:"visibility"`
 	}
 	if !h.readCollaborationJSON(w, r, &payload, 64<<10) {
 		return
@@ -92,6 +102,7 @@ func (h *Handler) updateQuickAction(w http.ResponseWriter, r *http.Request) {
 		Description:     payload.Description,
 		Prompt:          payload.Prompt,
 		TargetStatusKey: payload.TargetStatusKey,
+		Visibility:      payload.Visibility,
 	}
 	if payload.TargetAgentID != nil {
 		if string(payload.TargetAgentID) == "null" {
@@ -121,8 +132,14 @@ func (h *Handler) updateQuickAction(w http.ResponseWriter, r *http.Request) {
 			in.TargetSquadID = &v
 		}
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	updated, err := h.quickActions.Update(r.Context(), ws.ID, id, in)
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	originator, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, role := actorUserAndRole(r.Context(), member)
+	updated, err := h.quickActions.Update(r.Context(), ws.ID, id, originator, role, in)
 	if err != nil {
 		h.writeQuickActionError(w, "update quick action", err)
 		return
@@ -135,8 +152,14 @@ func (h *Handler) deleteQuickAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.quickActions.Delete(r.Context(), ws.ID, id); err != nil {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	originator, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, role := actorUserAndRole(r.Context(), member)
+	if err := h.quickActions.Delete(r.Context(), ws.ID, id, originator, role); err != nil {
 		h.writeQuickActionError(w, "delete quick action", err)
 		return
 	}
@@ -153,8 +176,9 @@ func (h *Handler) runQuickAction(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "run quick action", err)
 		return
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	res, err := h.quickActions.Run(r.Context(), ws.ID, chi.URLParam(r, "issue"), qaID, actor)
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	viewerID, _ := originatorUserID(r.Context(), member)
+	res, err := h.quickActions.Run(r.Context(), ws.ID, chi.URLParam(r, "issue"), qaID, viewerID, actor)
 	if err != nil {
 		if !writeCollaborationError(w, err) {
 			h.writeQuickActionError(w, "run quick action", err)

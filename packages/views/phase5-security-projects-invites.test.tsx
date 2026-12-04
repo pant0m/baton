@@ -134,6 +134,7 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
     startDate: null,
     targetDate: null,
     workflowId: "wf-default",
+    folderId: null,
     createdAt: now,
     updatedAt: now,
     archivedAt: null,

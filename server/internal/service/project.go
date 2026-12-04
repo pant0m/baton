@@ -76,6 +76,9 @@ type ProjectInput struct {
 	StartDate, TargetDate *pgtype.Date
 	// WorkflowID is optional on project creation.
 	WorkflowID *uuid.UUID
+	// SetFolder indicates whether FolderID should be applied (nil clears the folder).
+	FolderID  *uuid.UUID
+	SetFolder bool
 }
 
 // ProjectDeletedHook runs inside the delete transaction after locking the project.
@@ -306,11 +309,16 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 		if _, err := lockWorkflow(ctx, q, wsID, target.ID); err != nil {
 			return err
 		}
+		if in.SetFolder {
+			if err := validateAndLockProjectFolderTx(ctx, q, wsID, in.FolderID); err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		created, err := q.CreateProject(ctx, db.CreateProjectParams{
 			WorkspaceID: wsID, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: target.ID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: target.ID, FolderID: row.FolderID,
 			CreatorType: ActorMember, CreatorID: actor, CreatedAt: now,
 		})
 		if err != nil {
@@ -344,6 +352,14 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if in.SetFolder {
+			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+				return projectLookupError("lock workspace for project folder change", err)
+			}
+			if err := validateAndLockProjectFolderTx(ctx, q, wsID, in.FolderID); err != nil {
+				return err
+			}
+		}
 		row, err := lockProject(ctx, q, wsID, id)
 		if err != nil {
 			return err
@@ -381,7 +397,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		updated, err := q.UpdateProject(ctx, db.UpdateProjectParams{
 			WorkspaceID: wsID, ID: id, Name: row.Name, Icon: row.Icon, Description: row.Description,
 			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate, UpdatedAt: now,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, FolderID: row.FolderID, UpdatedAt: now,
 		})
 		if err != nil {
 			return fmt.Errorf("update project: %w", err)
@@ -780,6 +796,9 @@ func applyProjectInput(row *db.Project, in ProjectInput) {
 			row.LeadType = pgconv.Text(in.Lead.Type)
 			row.LeadID = pgconv.UUID(in.Lead.ID)
 		}
+	}
+	if in.SetFolder {
+		row.FolderID = pgconv.UUIDPtr(in.FolderID)
 	}
 }
 

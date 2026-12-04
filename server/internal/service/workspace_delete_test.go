@@ -113,6 +113,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	}
 	exec("INSERT INTO agents (workspace_id, created_by, id, name, created_at, updated_at) VALUES ($1,$2,$3,'Agent',now(),now())", ws, owner, agent)
 	exec("INSERT INTO workflows (workspace_id, id, name, created_at, updated_at) VALUES ($1,$2,'Flow',now(),now())", ws, workflow)
+	exec("INSERT INTO project_folders (workspace_id, id, name, position, created_by, created_at, updated_at) VALUES ($1,gen_random_uuid(),'Folder',0,$2,now(),now())", ws, owner)
 	exec("INSERT INTO projects (workspace_id, id, creator_id, workflow_id, name, creator_type, created_at, updated_at) VALUES ($1,$2,$3,$4,'Project','member',now(),now())", ws, project, owner, workflow)
 	exec("INSERT INTO project_subscribers (workspace_id, project_id, user_id, created_at) VALUES ($1,$2,$3,now())", ws, project, owner)
 	exec("INSERT INTO project_activities (workspace_id, project_id, actor_type, actor_id, action, created_at) VALUES ($1,$2,'member',$3,'project_archived',now())", ws, project, owner)

@@ -6,7 +6,7 @@
 
 ## 总顺序和通用规则
 
-- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `projects (4, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `project_folders (3.5, id asc)` → `projects (4, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
 - 取得后序锁后不得回头取得前序锁。`issues (5a)` 与 `chats (5b)` 互斥，每个运行和运行令牌只能绑定其中一种范围，由数据库 CHECK 保证。校验小队及其队长、成员时，先按 ID 升序锁定所有涉及的小队，再按 ID 升序锁定所有涉及的智能体。
 
 ## 各操作的加锁序列
@@ -19,7 +19,8 @@
 - 接受邀请按 `members → workspaces (FOR SHARE)` 加锁。关联拉取请求、记录自动驾驶执行结果、写入即时通讯去重记录和线程会话前先以 `FOR SHARE` 锁定活跃工作区。独立创建聊天、初始化实时文档快照、协同服务保存文档时，也先确认并共享锁定活跃工作区。
 - 仅运行模式的自动驾驶（`execution_mode = 'run_only'`）触发时，按 `workspaces (FOR SHARE) → autopilots (FOR UPDATE) → chats (检查并复用既有 run_chat_id 时) → agents (FOR UPDATE)` 加锁，再写入或推进该专属对话的轮次、插入运行与自动驾驶执行记录并更新已锁定的 `autopilots.run_chat_id`。新建专属对话时仅更新同一事务内刚插入的 `chats` 行。对话删除不锁定 `autopilots`，下次触发发现 `run_chat_id` 不存在或已归档时重新创建专属对话。
 
-- 创建项目按 `workspaces → workflows` 加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
+- 创建项目按 `workspaces → workflows`（指定文件夹时再 `FOR SHARE` 锁定 `project_folders`）加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
+- 项目文件夹（`project_folders`）的创建按 `workspaces` 加锁，更新按 `workspaces → project_folders` 加锁，删除按 `workspaces → project_folders → projects (id asc)` 加锁并在同一事务内把该文件夹下所有项目的 `folder_id` 清空为 `NULL` 后再删除文件夹。更改项目所属文件夹（`Project.Update` 携带 `folder_id`）按 `workspaces → project_folders (目标非空时 FOR SHARE) → projects` 加锁，使移动项目与删除文件夹串行化。
 - 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 后再锁 `workspaces`。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
 - 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。

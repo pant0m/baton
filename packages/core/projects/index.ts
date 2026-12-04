@@ -1,12 +1,14 @@
 export {
-  ProjectArchiveResultSchema, ProjectListItemSchema, ProjectListSchema, ProjectMemberListSchema, ProjectMemberSchema,
-  ProjectSchema, ProjectSubscriptionSchema, ProjectVisibilitySchema, ProjectWorkflowPreviewSchema,
+  ProjectArchiveResultSchema, ProjectFolderListSchema, ProjectFolderSchema, ProjectListItemSchema, ProjectListSchema,
+  ProjectMemberListSchema, ProjectMemberSchema, ProjectProgressPointSchema, ProjectProgressTrendSchema, ProjectSchema,
+  ProjectSubscriptionSchema, ProjectVisibilitySchema, ProjectWorkflowPreviewSchema,
   parseProjectMemberResponse,
 } from "./schema";
 export type {
-  AddProjectMemberInput, CreateProjectInput, Project, ProjectArchiveResult, ProjectList, ProjectListItem,
-  ProjectMember, ProjectMemberList, ProjectStatus, ProjectSubscription, ProjectVisibility, ProjectWorkflowPreview,
-  UpdateProjectInput, UpdateProjectWorkflowInput,
+  AddProjectMemberInput, CreateProjectFolderInput, CreateProjectInput, Project, ProjectArchiveResult, ProjectFolder,
+  ProjectFolderList, ProjectList, ProjectListItem, ProjectMember, ProjectMemberList, ProjectProgressPoint,
+  ProjectProgressTrend, ProjectStatus, ProjectSubscription, ProjectVisibility, ProjectWorkflowPreview,
+  UpdateProjectFolderInput, UpdateProjectInput, UpdateProjectWorkflowInput,
 } from "./schema";
 export { ProjectResourceSchema, ProjectResourceListSchema, VerificationCheckSchema, VerificationPolicySchema } from "./resource-schema";
 export type {

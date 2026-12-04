@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead, refreshProjectIssues, removeUnobservedQueries } from "../issues/cache";
-import { workKeys } from "../workspace/work-keys";
+import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type { AddProjectResourceInput, UpdateProjectResourceInput } from "./resource-schema";
 import type {
-  AddProjectMemberInput, CreateProjectInput, Project, ProjectList, UpdateProjectInput, UpdateProjectWorkflowInput,
+  AddProjectMemberInput, CreateProjectFolderInput, CreateProjectInput, Project, ProjectList,
+  UpdateProjectFolderInput, UpdateProjectInput, UpdateProjectWorkflowInput,
 } from "./schema";
 
 function useProjectWrite<TInput>(
@@ -120,6 +121,7 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
       client.removeQueries({ queryKey: workKeys.projectMembers(wsId, id), exact: true });
       client.removeQueries({ queryKey: workKeys.projectSubscription(wsId, id), exact: true });
+      client.removeQueries({ queryKey: workKeys.projectProgress(wsId, id), exact: true });
       await Promise.all([
         invalidateWithFreshRead(client, detail, { shouldRestart: query => query.isActive() }),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
@@ -197,3 +199,34 @@ export function useRemoveProjectMemberMutation(api: ApiClient, wsId: string) {
 }
 
 export const useRemoveProjectMember = useRemoveProjectMemberMutation;
+
+export function useCreateProjectFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateProjectFolderInput) => api.createProjectFolder(input, { workspaceId: wsId }),
+    onSuccess: () => client.invalidateQueries({ queryKey: workKeys.projectFolders(wsId) }),
+  });
+}
+
+export function useUpdateProjectFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateProjectFolderInput }) =>
+      api.updateProjectFolder(id, input, { workspaceId: wsId }),
+    onSuccess: () => client.invalidateQueries({ queryKey: workKeys.projectFolders(wsId) }),
+  });
+}
+
+export function useDeleteProjectFolderMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteProjectFolder(id, { workspaceId: wsId }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: workKeys.projectFolders(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+        client.invalidateQueries({ queryKey: workPrefixes.project(wsId) }),
+      ]);
+    },
+  });
+}

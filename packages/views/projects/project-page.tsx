@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectSubscriptionQueryOptions,
-  useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation, useDeleteProjectMutation,
-  useProjectMembers, useRestoreProjectMutation, useSubscribeProjectMutation, useUnsubscribeProjectMutation,
-  useUpdateProjectMutation, workflowsQueryOptions,
+  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
+  projectSubscriptionQueryOptions, useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation,
+  useDeleteProjectMutation, useProjectMembers, useRestoreProjectMutation, useSubscribeProjectMutation,
+  useUnsubscribeProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
   type Project, type ProjectContents,
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog, FlowchartIcon, Icon, Menu, MoreHorizontalIcon, useCopy } from "@baton/ui";
@@ -95,6 +95,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
 
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
+  const foldersQuery = useQuery({ ...projectFoldersQueryOptions(api, workspace.id), enabled: !deleting, retry: false });
   const pinsQuery = useQuery({ ...pinsQueryOptions(api, workspace.id), enabled: !deleting, retry: false });
   const subscriptionQuery = useQuery({
     ...projectSubscriptionQueryOptions(api, workspace.id, project.id),
@@ -390,6 +391,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               workspaceSlug={workspace.slug}
               members={members.data?.members}
               membersTruncated={members.data?.truncated}
+              folders={foldersQuery.data?.folders}
               activeWorkflow={activeWorkflow}
               canSwitch={canSwitch}
               canChangeLead={canChangeLead}

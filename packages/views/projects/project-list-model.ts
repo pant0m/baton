@@ -1,10 +1,10 @@
-import type { Member, Project, ProjectListItem, ProjectMember, WorkspaceRole } from "@baton/core";
+import type { Member, Project, ProjectFolder, ProjectListItem, ProjectMember, WorkspaceRole } from "@baton/core";
 import { t } from "../i18n";
 import { projectLeadLabel, projectPriorityLabel, projectStatusLabel } from "./project-display";
 
 export type ProjectScope = "all" | "active" | "closed" | "archived";
 export type ProjectLayout = "table" | "board";
-export type ProjectGroupBy = "none" | "status" | "priority" | "lead";
+export type ProjectGroupBy = "none" | "folder" | "status" | "priority" | "lead";
 export type ProjectSortField = "default" | "name" | "status" | "priority" | "progress" | "startDate" | "targetDate" | "updatedAt";
 export type ProjectSortDir = "asc" | "desc";
 export type ProjectColumnKey = "priority" | "lead" | "progress" | "startDate" | "targetDate" | "updatedAt";
@@ -128,6 +128,7 @@ export type ProjectGroup = {
   id: string;
   label: string;
   projects: ProjectListItem[];
+  folder?: ProjectFolder | null;
 };
 
 const STATUS_GROUP_ORDER: readonly Exclude<Project["status"], "unknown">[] = [
@@ -142,7 +143,39 @@ export function groupProjects(
   groupBy: Exclude<ProjectGroupBy, "none">,
   members: readonly Member[],
   membersTruncated = false,
+  folders: readonly ProjectFolder[] = [],
+  options?: { includeEmptyFolders?: boolean },
 ): ProjectGroup[] {
+  if (groupBy === "folder") {
+    const orderedFolders = [...folders].sort((a, b) => (
+      a.position !== b.position ? a.position - b.position : a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    ));
+    const folderIds = new Set(orderedFolders.map(folder => folder.id));
+    const byFolder = new Map<string, ProjectListItem[]>();
+    const unfiled: ProjectListItem[] = [];
+    for (const project of projects) {
+      if (project.folderId && folderIds.has(project.folderId)) {
+        const list = byFolder.get(project.folderId) ?? [];
+        list.push(project);
+        byFolder.set(project.folderId, list);
+      } else {
+        unfiled.push(project);
+      }
+    }
+    const includeEmpty = options?.includeEmptyFolders ?? false;
+    const groups: ProjectGroup[] = [];
+    for (const folder of orderedFolders) {
+      const items = byFolder.get(folder.id) ?? [];
+      if (items.length > 0 || includeEmpty) {
+        groups.push({ id: `folder:${folder.id}`, label: folder.name, projects: items, folder });
+      }
+    }
+    if (unfiled.length > 0 || (includeEmpty && orderedFolders.length > 0)) {
+      groups.push({ id: "folder:none", label: t("projectFolderNone"), projects: unfiled, folder: null });
+    }
+    return groups;
+  }
+
   if (groupBy === "status") {
     const groups: ProjectGroup[] = [];
     for (const status of STATUS_GROUP_ORDER) {
@@ -216,4 +249,16 @@ export function canDeleteProject(
 ): boolean {
   if (role === "owner" || role === "admin") return true;
   return project.creator.type === "member" && project.creator.id === userId;
+}
+
+export function canCreateProjectFolder(role: WorkspaceRole): boolean {
+  return role === "owner" || role === "admin";
+}
+
+export function canManageProjectFolder(
+  folder: Pick<ProjectFolder, "createdBy">,
+  role: WorkspaceRole,
+  userId: string,
+): boolean {
+  return role === "owner" || role === "admin" || folder.createdBy === userId;
 }

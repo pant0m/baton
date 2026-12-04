@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  paths, type Member, type Project, type ProjectListItem, type UpdateProjectInput,
+  paths, type Member, type Project, type ProjectFolder, type ProjectListItem, type UpdateProjectInput,
 } from "@baton/core";
 import {
   Avatar, Badge, Menu, MoreHorizontalIcon,
@@ -166,6 +166,7 @@ export function buildProjectActionItems({
   project,
   workspaceSlug,
   pinned,
+  folders,
   canArchive,
   canDelete,
   onUpdate,
@@ -180,6 +181,7 @@ export function buildProjectActionItems({
   project: ProjectListItem;
   workspaceSlug: string;
   pinned: boolean;
+  folders?: readonly ProjectFolder[];
   canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
@@ -191,6 +193,7 @@ export function buildProjectActionItems({
   onRestore?: () => void;
   onDelete: () => void;
 }): MenuItem[] {
+  const showFolderSubmenu = Boolean((folders && folders.length > 0) || project.folderId !== null);
   const items: MenuItem[] = [
     {
       id: "open-new-tab",
@@ -229,6 +232,28 @@ export function buildProjectActionItems({
         },
       })),
     },
+    ...(showFolderSubmenu ? [{
+      id: "folder-sub",
+      label: t("projectActionMoveToFolder"),
+      submenu: [
+        {
+          id: "folder-none",
+          label: t("projectFolderNone"),
+          selected: project.folderId === null,
+          onSelect: () => {
+            if (project.folderId !== null) onUpdate({ folderId: null });
+          },
+        },
+        ...(folders ?? []).map(folder => ({
+          id: `folder-${folder.id}`,
+          label: folder.name,
+          selected: project.folderId === folder.id,
+          onSelect: () => {
+            if (project.folderId !== folder.id) onUpdate({ folderId: folder.id });
+          },
+        })),
+      ],
+    }] : []),
     {
       id: "copy-link",
       label: t("projectActionCopyLink"),
@@ -283,6 +308,7 @@ export function ProjectRowActionsMenu({
   project,
   workspaceSlug,
   pinned,
+  folders,
   canArchive,
   canDelete,
   onUpdate,
@@ -297,6 +323,7 @@ export function ProjectRowActionsMenu({
   project: ProjectListItem;
   workspaceSlug: string;
   pinned: boolean;
+  folders?: readonly ProjectFolder[];
   canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
@@ -312,6 +339,7 @@ export function ProjectRowActionsMenu({
     project,
     workspaceSlug,
     pinned,
+    folders,
     canArchive,
     canDelete,
     onUpdate,

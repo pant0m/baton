@@ -56,11 +56,15 @@ test("quick action schemas map fields and defaults", () => {
     targetAgentId: null,
     targetSquadId: "squad-sec",
     targetStatusKey: "in_review",
+    visibility: "workspace",
     useCount: 4,
     createdBy: "user-1",
     createdAt: now,
     updatedAt: now,
   });
+
+  expect(QuickActionSchema.parse({ ...wireAction, visibility: "private" }).visibility).toBe("private");
+  expect(QuickActionSchema.parse({ ...wireAction, visibility: "future_scope" }).visibility).toBe("workspace");
 
   expect(QuickActionListSchema.parse({ quick_actions: null })).toEqual({ quickActions: [] });
   expect(RunQuickActionResultSchema.parse({ comment_id: "cmt-1", moved_status_key: "in_review" })).toEqual({
@@ -100,6 +104,7 @@ test("quick action queries and mutations send expected payloads and invalidate c
     prompt: "Audit diff",
     targetSquadId: "squad-sec",
     targetStatusKey: "in_review",
+    visibility: "private",
   });
   expect(calls.at(-1)).toEqual({
     url: "https://baton.test/api/quick-actions",
@@ -109,6 +114,7 @@ test("quick action queries and mutations send expected payloads and invalidate c
       prompt: "Audit diff",
       target_squad_id: "squad-sec",
       target_status_key: "in_review",
+      visibility: "private",
     },
   });
   expect(client.getQueryState(workKeys.quickActions(ws))?.isInvalidated).toBe(true);

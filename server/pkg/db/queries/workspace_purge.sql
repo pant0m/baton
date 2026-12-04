@@ -686,3 +686,13 @@ SELECT count(*) FROM (
     UNION ALL
     SELECT deleted FROM removed_agent_messaging_channels
 ) removed;
+
+-- name: PurgeWorkspaceProjectFolders :one
+WITH removed AS (
+    DELETE FROM project_folders WHERE project_folders.workspace_id = @workspace_id AND ctid IN (
+        SELECT ctid FROM project_folders WHERE project_folders.workspace_id = @workspace_id
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM removed;

@@ -33,6 +33,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ActorOptions, agentName, squadName, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage, validationField } from "../shared/error-message";
@@ -43,6 +44,15 @@ function BoltIcon() {
   return (
     <Icon>
       <path d="M13 2 4.5 13.5h6.5L10 22l9.5-12H13l0-8Z" />
+    </Icon>
+  );
+}
+
+function LockIcon() {
+  return (
+    <Icon className="size-3 shrink-0">
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
     </Icon>
   );
 }
@@ -89,6 +99,8 @@ function sortStatuses(list: readonly Status[] | undefined): Status[] {
   });
 }
 
+type EditableVisibility = "workspace" | "private";
+
 type QuickActionDialogState =
   | { type: "create" }
   | { type: "edit"; action: QuickAction }
@@ -97,7 +109,8 @@ type QuickActionDialogState =
 export function QuickActionsSettingsPage() {
   const api = useApi();
   const workspace = useWorkspace();
-  const canManage = workspace.role !== "member";
+  const { me } = useAuth();
+  const canManageWorkspace = workspace.role !== "member";
 
   const actionsQuery = useQuery(quickActionsQueryOptions(api, workspace.id));
   const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));
@@ -108,12 +121,98 @@ export function QuickActionsSettingsPage() {
   const [dialog, setDialog] = useState<QuickActionDialogState>();
 
   const quickActions = actionsQuery.data?.quickActions ?? [];
+  const mineActions = useMemo(() => quickActions.filter(action => action.visibility === "private"), [quickActions]);
+  const workspaceActions = useMemo(() => quickActions.filter(action => action.visibility !== "private"), [quickActions]);
   const orderedStatuses = useMemo(() => sortStatuses(statusesQuery.data?.statuses), [statusesQuery.data?.statuses]);
   const statusByKey = useMemo(() => new Map(orderedStatuses.map(status => [status.key, status])), [orderedStatuses]);
   const agents = agentsQuery.data?.agents;
   const squads = squadsQuery.data?.squads;
 
+  const canEditAction = (action: QuickAction) =>
+    action.visibility === "private" ? action.createdBy === me.user.id : canManageWorkspace;
+
   const close = () => setDialog(undefined);
+
+  function renderActionList(label: string, items: readonly QuickAction[], emptyMessage: string) {
+    if (items.length === 0) {
+      return <p className="text-caption text-muted">{emptyMessage}</p>;
+    }
+    return (
+      <ul
+        aria-label={label}
+        className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)"
+      >
+        {items.map(action => {
+          const targetActorLabel = action.targetAgentId
+            ? agentName(action.targetAgentId, agents)
+            : action.targetSquadId
+              ? squadName(action.targetSquadId, squads, agents)
+              : null;
+          const targetStatus = action.targetStatusKey
+            ? statusLabel(statusByKey.get(action.targetStatusKey) ?? action.targetStatusKey)
+            : null;
+          const missingTarget = isTargetMissing(action, agents, squads);
+          const editable = canEditAction(action);
+
+          return (
+            <li key={action.id} className="grid gap-2.5 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="grid min-w-0 flex-1 gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-body font-semibold text-ink wrap-anywhere">{action.name}</strong>
+                    {action.visibility === "private" && (
+                      <Badge tone="neutral">
+                        <LockIcon />
+                        <span>{t("quickActionVisibilityPrivate")}</span>
+                      </Badge>
+                    )}
+                    {targetActorLabel && <Badge tone="info">{targetActorLabel}</Badge>}
+                    {missingTarget && <Badge tone="warning">{t("quickActionMissingTarget")}</Badge>}
+                    {targetStatus && (
+                      <Badge tone="neutral">{t("quickActionTargetStatusBadge", { status: targetStatus })}</Badge>
+                    )}
+                    <span className="text-caption tabular-nums text-muted">
+                      {t("quickActionUseCount", { count: action.useCount })}
+                    </span>
+                  </div>
+                  {action.description && (
+                    <p className="text-caption text-muted wrap-anywhere">{action.description}</p>
+                  )}
+                  <p className="line-clamp-2 rounded-control border border-divider/80 bg-canvas px-3 py-2 font-mono text-caption text-ink/90 whitespace-pre-wrap wrap-anywhere">
+                    {action.prompt}
+                  </p>
+                </div>
+                {editable && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-label={t("quickActionEditNamed", { name: action.name })}
+                      onClick={() => setDialog({ type: "edit", action })}
+                    >
+                      {t("quickActionEdit")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t("quickActionDeleteNamed", { name: action.name })}
+                      className="text-danger-ink! hover:bg-danger-surface!"
+                      onClick={() => {
+                        deleteAction.reset();
+                        setDialog({ type: "delete", action });
+                      }}
+                    >
+                      {t("quickActionDelete")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
 
   return (
     <section className="grid gap-6">
@@ -122,14 +221,11 @@ export function QuickActionsSettingsPage() {
           <h1 className="text-title font-semibold tracking-tight">{t("settingsQuickActions")}</h1>
           <p className="text-[13.5px] text-muted">{t("quickActionsIntro")}</p>
         </div>
-        {canManage && (
-          <Button onClick={() => setDialog({ type: "create" })}>
-            {t("quickActionCreateButton")}
-          </Button>
-        )}
+        <Button onClick={() => setDialog({ type: "create" })}>
+          {t("quickActionCreateButton")}
+        </Button>
       </header>
 
-      {!canManage && <Callout tone="info">{t("quickActionsReadOnly")}</Callout>}
       <LoadFeedback queries={[actionsQuery]} />
 
       {actionsQuery.data && quickActions.length === 0 && (
@@ -137,84 +233,45 @@ export function QuickActionsSettingsPage() {
           icon={<BoltIcon />}
           title={t("quickActionsEmpty")}
           description={t("quickActionsEmptyHint")}
-          action={canManage ? (
+          action={(
             <Button onClick={() => setDialog({ type: "create" })}>{t("quickActionCreateButton")}</Button>
-          ) : undefined}
+          )}
         />
       )}
 
       {quickActions.length > 0 && (
-        <ul
-          aria-label={t("settingsQuickActions")}
-          className="divide-y divide-divider overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)"
-        >
-          {quickActions.map(action => {
-            const targetActorLabel = action.targetAgentId
-              ? agentName(action.targetAgentId, agents)
-              : action.targetSquadId
-                ? squadName(action.targetSquadId, squads, agents)
-                : null;
-            const targetStatus = action.targetStatusKey
-              ? statusLabel(statusByKey.get(action.targetStatusKey) ?? action.targetStatusKey)
-              : null;
-            const missingTarget = isTargetMissing(action, agents, squads);
+        <div className="grid gap-6">
+          <section className="grid gap-2.5">
+            <div className="flex items-center gap-2">
+              <h2 className="text-heading font-semibold text-ink">{t("quickActionsSectionMine")}</h2>
+              <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+                {mineActions.length}
+              </span>
+            </div>
+            {renderActionList(t("quickActionsSectionMine"), mineActions, t("quickActionsMineEmpty"))}
+          </section>
 
-            return (
-              <li key={action.id} className="grid gap-2.5 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="grid min-w-0 flex-1 gap-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-body font-semibold text-ink wrap-anywhere">{action.name}</strong>
-                      {targetActorLabel && <Badge tone="info">{targetActorLabel}</Badge>}
-                      {missingTarget && <Badge tone="warning">{t("quickActionMissingTarget")}</Badge>}
-                      {targetStatus && (
-                        <Badge tone="neutral">{t("quickActionTargetStatusBadge", { status: targetStatus })}</Badge>
-                      )}
-                      <span className="text-caption tabular-nums text-muted">
-                        {t("quickActionUseCount", { count: action.useCount })}
-                      </span>
-                    </div>
-                    {action.description && (
-                      <p className="text-caption text-muted wrap-anywhere">{action.description}</p>
-                    )}
-                    <p className="line-clamp-2 rounded-control border border-divider/80 bg-canvas px-3 py-2 font-mono text-caption text-ink/90 whitespace-pre-wrap wrap-anywhere">
-                      {action.prompt}
-                    </p>
-                  </div>
-                  {canManage && (
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label={t("quickActionEditNamed", { name: action.name })}
-                        onClick={() => setDialog({ type: "edit", action })}
-                      >
-                        {t("quickActionEdit")}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t("quickActionDeleteNamed", { name: action.name })}
-                        className="text-danger-ink! hover:bg-danger-surface!"
-                        onClick={() => {
-                          deleteAction.reset();
-                          setDialog({ type: "delete", action });
-                        }}
-                      >
-                        {t("quickActionDelete")}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+          <section className="grid gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-heading font-semibold text-ink">{t("quickActionsSectionWorkspace")}</h2>
+                <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+                  {workspaceActions.length}
+                </span>
+              </div>
+              {!canManageWorkspace && (
+                <p className="text-caption text-muted">{t("quickActionsReadOnly")}</p>
+              )}
+            </div>
+            {renderActionList(t("quickActionsSectionWorkspace"), workspaceActions, t("quickActionsWorkspaceEmpty"))}
+          </section>
+        </div>
       )}
 
-      {canManage && (dialog?.type === "create" || dialog?.type === "edit") && (
+      {(dialog?.type === "create" || (dialog?.type === "edit" && canEditAction(dialog.action))) && (
         <QuickActionFormDialog
           action={dialog.type === "edit" ? dialog.action : undefined}
+          canManageWorkspace={canManageWorkspace}
           agents={agents}
           squads={squads}
           statuses={orderedStatuses}
@@ -222,7 +279,7 @@ export function QuickActionsSettingsPage() {
         />
       )}
 
-      {canManage && dialog?.type === "delete" && (
+      {dialog?.type === "delete" && canEditAction(dialog.action) && (
         <ConfirmDialog
           title={t("quickActionConfirmDelete")}
           cancelLabel={t("cancel")}
@@ -233,7 +290,7 @@ export function QuickActionsSettingsPage() {
             close();
           }}
           onConfirm={() => {
-            deleteAction.mutate(dialog.action.id, { onSuccess: close });
+            void deleteAction.mutateAsync(dialog.action.id).then(close, () => {});
           }}
         >
           <p className="text-muted">{t("quickActionDeleteWarning", { name: dialog.action.name })}</p>
@@ -252,12 +309,14 @@ function initialActorKey(action?: QuickAction): string {
 
 function QuickActionFormDialog({
   action,
+  canManageWorkspace,
   agents,
   squads,
   statuses,
   onClose,
 }: {
   action?: QuickAction;
+  canManageWorkspace: boolean;
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   statuses: readonly Status[];
@@ -272,11 +331,32 @@ function QuickActionFormDialog({
   const [name, setName] = useState(action?.name ?? "");
   const [description, setDescription] = useState(action?.description ?? "");
   const [prompt, setPrompt] = useState(action?.prompt ?? "");
+  const [visibility, setVisibility] = useState<EditableVisibility>(() => {
+    if (action) return action.visibility === "private" ? "private" : "workspace";
+    return canManageWorkspace ? "workspace" : "private";
+  });
   const [actorKey, setActorKey] = useState(() => initialActorKey(action));
   const [targetStatusKey, setTargetStatusKey] = useState(action?.targetStatusKey ?? "");
   const [errors, setErrors] = useState<{ name?: string; prompt?: string; general?: string }>({});
 
+  const selectableAgents = useMemo(
+    () => (visibility === "workspace" ? agents?.filter(agent => agent.visibility !== "private") : agents),
+    [agents, visibility],
+  );
   const hasMatchingStatus = !targetStatusKey || statuses.some(status => status.key === targetStatusKey);
+
+  function handleVisibilityChange(next: EditableVisibility) {
+    setVisibility(next);
+    if (next === "workspace") {
+      const decoded = decodeActorKey(actorKey);
+      if (decoded?.type === "agent") {
+        const selected = agents?.find(agent => agent.id === decoded.id);
+        if (selected?.visibility === "private") {
+          setActorKey("");
+        }
+      }
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -313,6 +393,7 @@ function QuickActionFormDialog({
             targetAgentId,
             targetSquadId,
             targetStatusKey,
+            visibility,
           },
         });
       } else {
@@ -320,6 +401,7 @@ function QuickActionFormDialog({
           name: trimmedName,
           description: description.trim() || undefined,
           prompt: trimmedPrompt,
+          visibility,
           ...(targetAgentId ? { targetAgentId } : {}),
           ...(targetSquadId ? { targetSquadId } : {}),
           ...(targetStatusKey ? { targetStatusKey } : {}),
@@ -345,21 +427,36 @@ function QuickActionFormDialog({
         <DialogBody>
           <div className="grid min-w-0 gap-4">
             {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
-            <Field label={t("quickActionNameLabel")} error={errors.name}>
-              {props => (
-                <Input
-                  {...props}
-                  autoFocus
-                  required
-                  disabled={pending}
-                  value={name}
-                  onChange={event => {
-                    setName(event.currentTarget.value);
-                    setErrors(prev => ({ ...prev, name: undefined, general: undefined }));
-                  }}
-                />
-              )}
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+              <Field label={t("quickActionNameLabel")} error={errors.name}>
+                {props => (
+                  <Input
+                    {...props}
+                    autoFocus
+                    required
+                    disabled={pending}
+                    value={name}
+                    onChange={event => {
+                      setName(event.currentTarget.value);
+                      setErrors(prev => ({ ...prev, name: undefined, general: undefined }));
+                    }}
+                  />
+                )}
+              </Field>
+              <Field label={t("quickActionVisibilityLabel")}>
+                {props => (
+                  <Select
+                    {...props}
+                    disabled={pending || !canManageWorkspace}
+                    value={visibility}
+                    onChange={event => handleVisibilityChange(event.currentTarget.value === "private" ? "private" : "workspace")}
+                  >
+                    <option value="private">{t("quickActionVisibilityPrivate")}</option>
+                    <option value="workspace" disabled={!canManageWorkspace}>{t("quickActionVisibilityWorkspace")}</option>
+                  </Select>
+                )}
+              </Field>
+            </div>
             <Field label={t("quickActionDescLabel")}>
               {props => (
                 <Input
@@ -396,7 +493,7 @@ function QuickActionFormDialog({
                     onChange={event => setActorKey(event.currentTarget.value)}
                   >
                     <option value="">{t("quickActionTargetActorNone")}</option>
-                    <ActorOptions agents={agents} squads={squads} />
+                    <ActorOptions agents={selectableAgents} squads={squads} />
                   </Select>
                 )}
               </Field>

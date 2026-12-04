@@ -37,7 +37,7 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := qaSvc.Create(ctx, f.ws, f.owner, service.CreateQuickActionInput{
+			_, err := qaSvc.Create(ctx, f.ws, f.owner, service.RoleOwner, service.CreateQuickActionInput{
 				Name:   "Guard Test",
 				Prompt: tc.prompt,
 			})
@@ -49,7 +49,7 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 	}
 
 	// Code-quoted mustache syntax and ordinary prompts remain allowed.
-	created, err := qaSvc.Create(ctx, f.ws, f.owner, service.CreateQuickActionInput{
+	created, err := qaSvc.Create(ctx, f.ws, f.owner, service.RoleOwner, service.CreateQuickActionInput{
 		Name:   "Template Code Review",
 		Prompt: "Verify that Handlebars tokens like `{{user.name}}` are properly escaped.",
 	})
@@ -59,7 +59,7 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 
 	// Update enforces the same prompt validation guardrail.
 	badPrompt := "Run on {{issue_id}} now"
-	_, err = qaSvc.Update(ctx, f.ws, created.ID, service.UpdateQuickActionInput{
+	_, err = qaSvc.Update(ctx, f.ws, created.ID, f.owner, service.RoleOwner, service.UpdateQuickActionInput{
 		Prompt: &badPrompt,
 	})
 	var valErr service.ErrValidation

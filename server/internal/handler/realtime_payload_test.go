@@ -83,6 +83,8 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventIssueReadChanged:        {value: id},
 		service.EventMessagingChannelChanged: {value: service.MessagingChannelChanged{ID: id, AgentID: id}},
 		service.EventAutopilotChanged:        {value: id},
+		service.EventQuickActionChanged:      {value: id},
+		service.EventProjectFolderChanged:    {value: id},
 	}
 }
 

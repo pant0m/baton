@@ -14,8 +14,9 @@ import { IssueTypeListSchema, issueTypeBody, parseIssueTypeResponse } from "../.
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import {
-  addProjectMemberBody, parseProjectMemberResponse, projectBody, ProjectArchiveResultSchema, ProjectListSchema,
-  ProjectMemberListSchema, ProjectSchema, ProjectSubscriptionSchema, ProjectWorkflowPreviewSchema,
+  addProjectMemberBody, createProjectFolderBody, parseProjectMemberResponse, projectBody, ProjectArchiveResultSchema,
+  ProjectFolderListSchema, ProjectFolderSchema, ProjectListSchema, ProjectMemberListSchema, ProjectProgressTrendSchema,
+  ProjectSchema, ProjectSubscriptionSchema, ProjectWorkflowPreviewSchema, updateProjectFolderBody,
 } from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import {
@@ -43,7 +44,8 @@ import {
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
-  statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
+  statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, projectProgressPath,
+  projectFoldersPath, projectFolderPath, resourcesPath,
   projectMembers, projectMember, projectSubscription,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
@@ -180,6 +182,29 @@ export function workItemEndpoints({ request }: RequestContext) {
         scope,
         (data, headers) => ({ ...ProjectActivityListSchema.parse(data), truncated: truncated(headers) }),
       );
+    },
+    getProjectProgress(projectId, scope = {}) {
+      return request(() => projectProgressPath(projectId), scope, (data) => ProjectProgressTrendSchema.parse(data));
+    },
+    listProjectFolders(scope = {}) {
+      return request(projectFoldersPath, scope, (data) => ProjectFolderListSchema.parse(data));
+    },
+    createProjectFolder(input, scope = {}) {
+      return request(
+        projectFoldersPath,
+        { ...scope, method: "POST", body: createProjectFolderBody(input) },
+        (data) => ProjectFolderSchema.parse(data),
+      );
+    },
+    updateProjectFolder(id, input, scope = {}) {
+      return request(
+        () => projectFolderPath(id),
+        { ...scope, method: "PATCH", body: updateProjectFolderBody(input) },
+        (data) => ProjectFolderSchema.parse(data),
+      );
+    },
+    deleteProjectFolder(id, scope = {}) {
+      return request(() => projectFolderPath(id), { ...scope, method: "DELETE" });
     },
     addProjectMember(projectId, input, scope = {}) {
       const normalized = typeof input === "string" ? { userId: input } : input;

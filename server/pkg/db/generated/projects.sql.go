@@ -64,7 +64,7 @@ func (q *Queries) AddProjectResource(ctx context.Context, arg AddProjectResource
 const archiveProject = `-- name: ArchiveProject :one
 UPDATE projects SET archived_at = $1, archived_by = $2, updated_at = $1
 WHERE workspace_id = $3 AND id = $4 AND archived_at IS NULL
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id
 `
 
 type ArchiveProjectParams struct {
@@ -102,6 +102,7 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -148,12 +149,12 @@ func (q *Queries) CountProjectMembers(ctx context.Context, arg CountProjectMembe
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (
     workspace_id, name, icon, description, status, priority, visibility, lead_type, lead_id,
-    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+    start_date, target_date, workflow_id, folder_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15, $15
+    $10, $11, $12, $13, $14, $15, $16, $16
 )
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id
 `
 
 type CreateProjectParams struct {
@@ -169,6 +170,7 @@ type CreateProjectParams struct {
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
 	WorkflowID  uuid.UUID   `json:"workflow_id"`
+	FolderID    pgtype.UUID `json:"folder_id"`
 	CreatorType string      `json:"creator_type"`
 	CreatorID   uuid.UUID   `json:"creator_id"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -188,6 +190,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		arg.StartDate,
 		arg.TargetDate,
 		arg.WorkflowID,
+		arg.FolderID,
 		arg.CreatorType,
 		arg.CreatorID,
 		arg.CreatedAt,
@@ -213,6 +216,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -261,7 +265,7 @@ func (q *Queries) DeleteProjectResources(ctx context.Context, arg DeleteProjectR
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by FROM projects WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id FROM projects WHERE workspace_id = $1 AND id = $2
 `
 
 type GetProjectParams struct {
@@ -292,6 +296,7 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -466,7 +471,7 @@ func (q *Queries) ListProjectResources(ctx context.Context, arg ListProjectResou
 
 const listProjects = `-- name: ListProjects :many
 SELECT p.id, p.workspace_id, p.name, p.icon, p.status, p.priority, p.visibility, p.lead_type, p.lead_id,
-    p.start_date, p.target_date, p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
+    p.start_date, p.target_date, p.workflow_id, p.folder_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
     p.archived_at, p.archived_by,
     (SELECT count(*) FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id)::bigint AS member_count
 FROM projects p
@@ -504,6 +509,7 @@ type ListProjectsRow struct {
 	StartDate   pgtype.Date        `json:"start_date"`
 	TargetDate  pgtype.Date        `json:"target_date"`
 	WorkflowID  uuid.UUID          `json:"workflow_id"`
+	FolderID    pgtype.UUID        `json:"folder_id"`
 	CreatorType string             `json:"creator_type"`
 	CreatorID   uuid.UUID          `json:"creator_id"`
 	CreatedAt   time.Time          `json:"created_at"`
@@ -540,6 +546,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 			&i.StartDate,
 			&i.TargetDate,
 			&i.WorkflowID,
+			&i.FolderID,
 			&i.CreatorType,
 			&i.CreatorID,
 			&i.CreatedAt,
@@ -632,7 +639,7 @@ func (q *Queries) ListWorkspaceRepositories(ctx context.Context, arg ListWorkspa
 }
 
 const lockProjectForWrite = `-- name: LockProjectForWrite :one
-SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockProjectForWriteParams struct {
@@ -663,6 +670,7 @@ func (q *Queries) LockProjectForWrite(ctx context.Context, arg LockProjectForWri
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -755,7 +763,7 @@ func (q *Queries) RemoveProjectResource(ctx context.Context, arg RemoveProjectRe
 const restoreProject = `-- name: RestoreProject :one
 UPDATE projects SET archived_at = NULL, archived_by = NULL, updated_at = $1
 WHERE workspace_id = $2 AND id = $3 AND archived_at IS NOT NULL
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id
 `
 
 type RestoreProjectParams struct {
@@ -787,6 +795,7 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -794,7 +803,7 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 const setProjectWorkflow = `-- name: SetProjectWorkflow :one
 UPDATE projects SET workflow_id = $1, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id
 `
 
 type SetProjectWorkflowParams struct {
@@ -832,6 +841,7 @@ func (q *Queries) SetProjectWorkflow(ctx context.Context, arg SetProjectWorkflow
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }
@@ -839,9 +849,9 @@ func (q *Queries) SetProjectWorkflow(ctx context.Context, arg SetProjectWorkflow
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects SET name = $1, icon = $2, description = $3,
     status = $4, priority = $5, visibility = $6, lead_type = $7, lead_id = $8,
-    start_date = $9, target_date = $10, updated_at = $11
-WHERE workspace_id = $12 AND id = $13
-RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by
+    start_date = $9, target_date = $10, folder_id = $11, updated_at = $12
+WHERE workspace_id = $13 AND id = $14
+RETURNING id, workspace_id, name, icon, description, status, priority, lead_type, lead_id, start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at, visibility, archived_at, archived_by, folder_id
 `
 
 type UpdateProjectParams struct {
@@ -855,6 +865,7 @@ type UpdateProjectParams struct {
 	LeadID      pgtype.UUID `json:"lead_id"`
 	StartDate   pgtype.Date `json:"start_date"`
 	TargetDate  pgtype.Date `json:"target_date"`
+	FolderID    pgtype.UUID `json:"folder_id"`
 	UpdatedAt   time.Time   `json:"updated_at"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	ID          uuid.UUID   `json:"id"`
@@ -872,6 +883,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		arg.LeadID,
 		arg.StartDate,
 		arg.TargetDate,
+		arg.FolderID,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -897,6 +909,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.Visibility,
 		&i.ArchivedAt,
 		&i.ArchivedBy,
+		&i.FolderID,
 	)
 	return i, err
 }

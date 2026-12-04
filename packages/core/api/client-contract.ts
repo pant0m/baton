@@ -73,8 +73,9 @@ import type {
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type {
-  AddProjectMemberInput, CreateProjectInput, Project, ProjectArchiveResult, ProjectList, ProjectMember,
-  ProjectMemberList, ProjectSubscription, ProjectWorkflowPreview, UpdateProjectInput, UpdateProjectWorkflowInput,
+  AddProjectMemberInput, CreateProjectFolderInput, CreateProjectInput, Project, ProjectArchiveResult, ProjectFolder,
+  ProjectFolderList, ProjectList, ProjectMember, ProjectMemberList, ProjectProgressTrend, ProjectSubscription,
+  ProjectWorkflowPreview, UpdateProjectFolderInput, UpdateProjectInput, UpdateProjectWorkflowInput,
 } from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type {
@@ -218,6 +219,11 @@ export interface ApiClient {
   removeProjectResource(projectId: string, resourceId: string): Promise<void>;
   listProjectMembers(projectId: string, scope?: RequestScope): Promise<ProjectMemberList>;
   listProjectActivities(projectId: string, scope?: RequestScope): Promise<ProjectActivityList>;
+  getProjectProgress(projectId: string, scope?: RequestScope): Promise<ProjectProgressTrend>;
+  listProjectFolders(scope?: RequestScope): Promise<ProjectFolderList>;
+  createProjectFolder(input: CreateProjectFolderInput, scope?: WriteScope): Promise<ProjectFolder>;
+  updateProjectFolder(id: string, input: UpdateProjectFolderInput, scope?: WriteScope): Promise<ProjectFolder>;
+  deleteProjectFolder(id: string, scope?: WriteScope): Promise<void>;
   addProjectMember(projectId: string, input: AddProjectMemberInput | string, scope?: WriteScope): Promise<ProjectMember>;
   removeProjectMember(projectId: string, userId: string, scope?: WriteScope): Promise<void>;
   listRuntimes(scope?: RequestScope): Promise<RuntimeList>;

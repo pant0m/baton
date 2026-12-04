@@ -529,7 +529,7 @@ func TestQuickActionsCRUDAndRun(t *testing.T) {
 
 	// Setting both agent and squad is rejected.
 	otherID := uuid.New()
-	if _, err := qaSvc.Create(ctx, f.ws, f.owner, service.CreateQuickActionInput{
+	if _, err := qaSvc.Create(ctx, f.ws, f.owner, service.RoleOwner, service.CreateQuickActionInput{
 		Name:          "Invalid",
 		Prompt:        "Do thing",
 		TargetAgentID: &f.agent,
@@ -538,7 +538,7 @@ func TestQuickActionsCRUDAndRun(t *testing.T) {
 		t.Fatal("expected validation error when both target_agent_id and target_squad_id are set")
 	}
 
-	qa, err := qaSvc.Create(ctx, f.ws, f.owner, service.CreateQuickActionInput{
+	qa, err := qaSvc.Create(ctx, f.ws, f.owner, service.RoleOwner, service.CreateQuickActionInput{
 		Name:            "Ask Runner",
 		Description:     "Kick off agent",
 		Prompt:          "Please investigate and fix.",
@@ -550,7 +550,7 @@ func TestQuickActionsCRUDAndRun(t *testing.T) {
 	}
 
 	issue := f.createRunIssue(t, "todo")
-	runRes, err := qaSvc.Run(ctx, f.ws, issue.Identifier, qa.ID, f.actor)
+	runRes, err := qaSvc.Run(ctx, f.ws, issue.Identifier, qa.ID, f.owner, f.actor)
 	if err != nil {
 		t.Fatalf("run quick action: %v", err)
 	}
@@ -562,7 +562,7 @@ func TestQuickActionsCRUDAndRun(t *testing.T) {
 	if err != nil || updatedIssue.StatusKey != "in_progress" {
 		t.Fatalf("issue status after quick action = %q, %v", updatedIssue.StatusKey, err)
 	}
-	listed, err := qaSvc.List(ctx, f.ws)
+	listed, err := qaSvc.List(ctx, f.ws, f.owner)
 	if err != nil || len(listed) != 1 || listed[0].UseCount != 1 {
 		t.Fatalf("quick actions after run = %+v, %v", listed, err)
 	}
