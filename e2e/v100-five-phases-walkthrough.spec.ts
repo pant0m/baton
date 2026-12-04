@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { account, signUp } from "./support/browser";
+import { controlStack } from "./support/control";
 import { releasePi, withDaemon, withMultiCLIDaemon } from "./support/daemon";
 import { joinAsMember } from "./support/member";
 import { openSettings } from "./support/settings";
@@ -72,6 +73,8 @@ test("Phase 1 UI Walkthrough (Modules 1-5): 34 CLI brands & ACP engines, Custom 
     expect(regRes.ok(), await regRes.text()).toBe(true);
     const regBody = await regRes.json() as { runtimes: Array<{ id: string; cli_kind: string; generation: number }> };
     const primaryRt = regBody.runtimes[0]!;
+    // This machine never heartbeats; backdating its runtimes shows it as offline without waiting out the online window.
+    for (const runtime of regBody.runtimes) await controlStack(`expire-runtime ${owner.id} ${runtime.id}`);
 
     // Navigate to Runtimes page as a real user via Workforce sidebar.
     const sidebar = page.getByRole("navigation", { name: t("workspaceNav"), exact: true });
