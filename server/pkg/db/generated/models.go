@@ -291,6 +291,9 @@ type Comment struct {
 	ResolvedAt    pgtype.Timestamptz `json:"resolved_at"`
 	ResolvedBy    pgtype.UUID        `json:"resolved_by"`
 	IssueSeq      int64              `json:"issue_seq"`
+	PinnedAt      pgtype.Timestamptz `json:"pinned_at"`
+	PinnedByType  pgtype.Text        `json:"pinned_by_type"`
+	PinnedByID    pgtype.UUID        `json:"pinned_by_id"`
 }
 
 type CommentReaction struct {

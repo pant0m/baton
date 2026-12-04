@@ -1053,7 +1053,7 @@ func resolveRunPeerAsksTx(
 		case outcome == "completed" && trimmedFinal != "":
 			params.Status = "answered"
 			params.Resolution = "auto_final_text"
-			params.AutoReplyBody = trimmedFinal
+			params.AutoReplyBody = clipSystemCommentBody(trimmedFinal)
 		case outcome == "completed":
 			params.Status = "failed"
 			params.Resolution = "no_answer"

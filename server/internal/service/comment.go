@@ -189,7 +189,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if in.SteerAgent != nil && (strings.TrimSpace(*in.SteerAgent) == "" || len(in.BusyActions) > 0) {
 		return CreateCommentResult{}, ErrValidation{Field: "steer_agent_id", Message: "expected an agent name or UUID without busy actions"}
 	}
-	validatedBody, err := validateCommentBody(in.Body)
+	validatedBody, err := validateIssueCommentBody(in.Body)
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
@@ -271,7 +271,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			}
 			steerAgentID = &recipient.ID
 			if addressed := addSteeringMention(body, mentions, recipient); addressed != body {
-				body, err = validateCommentBody(addressed)
+				body, err = validateIssueCommentBody(addressed)
 				if err != nil {
 					return err
 				}
@@ -649,6 +649,10 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if row.Revision != *in.Revision {
 			return ErrStaleCommentRevision{Body: NeutralDocMentions(row.Body), Revision: row.Revision}
 		}
+		// A comment stored before the limit may still be edited as long as the edit does not grow it.
+		if length := utf8.RuneCountInString(body); length > CommentBodyMaxChars && length > utf8.RuneCountInString(row.Body) {
+			return errCommentBodyTooLong
+		}
 		current, err := commentWithMentions(row)
 		if err != nil {
 			return err
@@ -872,6 +876,31 @@ func validateCommentBody(body string) (string, error) {
 		return "", ErrValidation{Field: "body", Message: "body must contain text and be at most 100000 characters"}
 	}
 	return NeutralDocMentions(body), nil
+}
+
+// CommentBodyMaxChars bounds every issue comment written by a person or an agent, counted in
+// Unicode code points.
+const CommentBodyMaxChars = 65_536
+
+const commentTruncatedMarker = "\n\n…(truncated)"
+
+var errCommentBodyTooLong = ErrValidation{Field: "body", Message: fmt.Sprintf("body must be at most %d characters", CommentBodyMaxChars)}
+
+func validateIssueCommentBody(body string) (string, error) {
+	body, err := validateCommentBody(body)
+	if err == nil && utf8.RuneCountInString(body) > CommentBodyMaxChars {
+		return "", errCommentBodyTooLong
+	}
+	return body, err
+}
+
+// clipSystemCommentBody shortens text Baton posts on its own, which nobody could resend.
+func clipSystemCommentBody(body string) string {
+	if utf8.RuneCountInString(body) <= CommentBodyMaxChars {
+		return body
+	}
+	keep := CommentBodyMaxChars - utf8.RuneCountInString(commentTruncatedMarker)
+	return string([]rune(body)[:keep]) + commentTruncatedMarker
 }
 
 func (s *IssueService) deleteComments(ctx context.Context, tx pgx.Tx, wsID, issueID uuid.UUID) error {

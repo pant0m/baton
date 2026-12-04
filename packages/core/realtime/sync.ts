@@ -2,6 +2,7 @@ import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, t
 import { z } from "zod";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
+import { patchInboxIssueTitle } from "../inbox/cache";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
@@ -11,6 +12,7 @@ import type { RealtimeEvent } from "./socket";
 
 const deleteSchema = z.object({ id: z.string() });
 const issueChangeSchema = deleteSchema.extend({ identifier: z.string().optional().catch(undefined) });
+const issueTitleSchema = deleteSchema.extend({ title: z.string() });
 const issueRefSchema = z.object({ issue_id: z.string() });
 const chatRefSchema = z.object({ chat_id: z.string() });
 const runChangeSchema = z.object({
@@ -126,6 +128,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "issue:updated":
       case "issue:deleted": {
         if (type === "issue:deleted") include(workPrefixes.issueReviews(wsId), false);
+        const renamed = type === "issue:updated" ? issueTitleSchema.safeParse(payload).data : undefined;
+        if (renamed) patchInboxIssueTitle(client, wsId, renamed.id, renamed.title);
         const parsed = issueChangeSchema.safeParse(payload);
         if (parsed.success) {
           const { id, identifier } = parsed.data;

@@ -88,6 +88,21 @@ export function useResolveCommentMutation(api: ApiClient, wsId: string) {
   });
 }
 
+export function usePinCommentMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ issueId, commentId, pinned }: { issueId: string; commentId: string; pinned: boolean }) =>
+      api.pinComment(issueId, commentId, pinned, { workspaceId: wsId }),
+    onSuccess: async (updated, { issueId }) => {
+      client.setQueryData<CommentList>(workKeys.comments(wsId, issueId), current => current ? {
+        ...current,
+        comments: current.comments.map(item => item.id === updated.id ? updated : item),
+      } : current);
+      await refreshThread(client, wsId, issueId, false);
+    },
+  });
+}
+
 export function useToggleCommentReactionMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({

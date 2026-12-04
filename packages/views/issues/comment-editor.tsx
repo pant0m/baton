@@ -1,5 +1,5 @@
 import {
-  docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
+  COMMENT_BODY_MAX_CHARS, docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
   type Actor, type Agent, type Attachment, type Member,
 } from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
@@ -253,6 +253,9 @@ export function CommentEditor({
     restore.current = true;
   };
   const submitDisabled = files.some(file => file.busy || !file.attachment || file.error);
+  const issueComment = comment === "create" || comment === "edit";
+  // A comment stored before the limit may be saved again as long as the edit does not grow it.
+  const commentLimit = comment === "edit" ? Math.max(COMMENT_BODY_MAX_CHARS, [...initial].length) : COMMENT_BODY_MAX_CHARS;
 
   function submitForm() {
     if (pending || submitDisabled) return;
@@ -260,7 +263,12 @@ export function CommentEditor({
       setInvalid(t("issueCommentRequired"));
       return;
     }
-    if ([...markdown].length > limit) {
+    const length = [...markdown].length;
+    if (issueComment && length > commentLimit) {
+      setInvalid(t("commentBodyTooLong", { limit: COMMENT_BODY_MAX_CHARS, count: length }));
+      return;
+    }
+    if (length > limit) {
       setInvalid(t("issueMarkdownTooLong"));
       return;
     }

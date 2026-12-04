@@ -385,6 +385,7 @@ export interface ApiClient {
   updateComment(id: string, input: UpdateCommentInput): Promise<Comment>;
   deleteComment(id: string): Promise<void>;
   resolveComment(issueId: string, commentId: string, resolved: boolean, scope?: WriteScope): Promise<Comment>;
+  pinComment(issueId: string, commentId: string, pinned: boolean, scope?: WriteScope): Promise<Comment>;
   toggleCommentReaction(issueId: string, commentId: string, emoji: string, scope?: WriteScope): Promise<CommentReactionsResponse>;
   listActivities(issueId: string, scope?: RequestScope): Promise<ActivityList>;
   uploadAttachment(file: File, options?: UploadAttachmentOptions): Promise<Attachment>;

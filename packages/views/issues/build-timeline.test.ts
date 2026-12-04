@@ -10,7 +10,7 @@ const update = (id: string, minute: number, from = "a", to = "b", by: string = a
 const comment = (id: string, minute: number, fields: Partial<Comment> = {}): Comment => ({
   id, issueId: "issue", createdAt: date(minute), updatedAt: date(minute), author: actor, body: id,
   revision: 1, isNote: false, deleted: false, mentions: [], attachments: [], rootId: null, replyToId: null,
-  resolvedAt: null, resolvedBy: null, reactions: [], steering: [], ...fields,
+  resolvedAt: null, resolvedBy: null, pinnedAt: null, pinnedBy: null, reactions: [], steering: [], ...fields,
 });
 
 test.each([
