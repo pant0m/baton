@@ -4,6 +4,7 @@ import {
 import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
@@ -362,6 +363,7 @@ export function Markdown({
     [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
     <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[
       remarkGfm,
+      remarkCjkFriendly,
       () => (tree: MarkdownNode) => {
         literalFootnotes(tree, normalized);
         linkInlineIssueRefs(tree);

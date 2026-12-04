@@ -8,6 +8,7 @@ import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { formatRunDuration } from "../runs/run-display";
 import { errorMessage } from "../shared/error-message";
+import { chatToolDurationMs } from "./chat-tool-duration";
 
 export function ChatElapsedTime({ since, showLabel = false }: { since: string; showLabel?: boolean }) {
   const [now, setNow] = useState(Date.now);
@@ -44,7 +45,7 @@ function ToolPayload({ label, value }: { label: string; value: RunEventPayload }
 function ToolStep({ tool, live }: { tool: ChatStreamTool; live: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const started = tool.start;
-  const duration = tool.durationMs ?? (started && tool.end ? Date.parse(tool.end) - Date.parse(started) : undefined);
+  const duration = chatToolDurationMs(tool);
   const running = live && !tool.end && !tool.isError;
   const finished = Boolean(tool.end);
   const args = tool.args === undefined ? undefined : summarizePayload(tool.args);
@@ -59,7 +60,7 @@ function ToolStep({ tool, live }: { tool: ChatStreamTool; live: boolean }) {
           <Badge tone={tool.isError ? "danger" : finished ? "success" : running ? "info" : "neutral"}>
             {t(tool.isError ? "chatStreamToolError" : finished ? "chatStreamToolCompleted" : running ? "chatStreamToolRunning" : "chatStreamToolInterrupted")}
           </Badge>
-          {duration !== undefined && duration >= 0
+          {duration !== undefined
             ? <span className="text-muted tabular-nums">{formatRunDuration(duration)}</span>
             : running && started && <ChatElapsedTime since={started} />}
         </span>

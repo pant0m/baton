@@ -28,6 +28,20 @@ import (
 
 const module = "baton/server"
 
+func TestAssistCallsUseOneEntryPoint(t *testing.T) {
+	for _, literal := range sourceStringLiterals(t) {
+		if literal.test || literal.pkgPath == module+"/pkg/assist" {
+			continue
+		}
+		if strings.Contains(literal.value, "chat/completions") {
+			t.Errorf("%s uses a chat completions endpoint outside pkg/assist", literal.position)
+		}
+		if strings.HasPrefix(literal.value, "BATON_ASSIST_LLM_") && literal.pkgPath != module+"/internal/config" {
+			t.Errorf("%s reads assist configuration outside internal/config", literal.position)
+		}
+	}
+}
+
 // serverRoot is the directory of server/go.mod; tests run in their package
 // directory.
 var serverRoot = filepath.Join("..", "..")

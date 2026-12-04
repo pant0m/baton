@@ -846,6 +846,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	}
 	if assistant.ID != uuid.Nil && audience != nil {
 		s.publishScoped(wsID, actor, audience, EventChatMessageChanged, assistant)
+		if s.OnCommittedChatReply != nil && assistant.Status == "committed" {
+			s.OnCommittedChatReply(ctx, assistant)
+		}
 	}
 	if silentCheckinSuppressed && finishedChat.ID != uuid.Nil && audience != nil {
 		s.publishScoped(wsID, actor, audience, EventChatChanged, finishedChat)

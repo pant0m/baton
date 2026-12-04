@@ -170,7 +170,7 @@ test("keeps historical replies borderless and sends to the fixed chat agent thro
       }, { status: 201 });
     }
     if (path.endsWith("/wakeups")) return Response.json({ wakeups: [] });
-    if (path.endsWith("/suggestions")) return Response.json({ suggestions: [] });
+    if (path.endsWith("/suggestions")) return Response.json({ message_id: null, suggestions: [] });
     if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     if (path === "/api/agents") return Response.json({ agents: [agentClaude, agentCodex] });
     if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeClaude, runtimeCodex] });

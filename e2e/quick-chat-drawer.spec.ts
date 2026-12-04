@@ -97,8 +97,11 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   });
 
   const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
-  await editor.fill("Start the private conversation");
-  await button(drawer, t("chatSend")).click();
+  await editor.fill("Review context");
+  await editor.press("Shift+Enter");
+  await expect(editor).toHaveValue("Review context\n");
+  await page.keyboard.insertText("Start the private conversation");
+  await editor.press("Enter");
   await expect(editor).toHaveValue("");
   await expect(drawer.getByText(liveReply, { exact: true })).toBeVisible();
   await expect(button(drawer, t("chatStop"))).toBeVisible();

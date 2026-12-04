@@ -270,7 +270,8 @@ export interface ApiClient {
   listChatRunEvents(chatId: string, runId: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   stopChatRun(chatId: string, runId: string, queuedAction?: ChatQueuedAction): Promise<StopChatRunResponse>;
   ackChatDraftRecovery(chatId: string, runId: string): Promise<void>;
-  listChatSuggestions(chatId: string, scope?: RequestScope & { refresh?: number }): Promise<ChatSuggestionList>;
+  listChatSuggestions(chatId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
+  refreshChatSuggestions(chatId: string, messageId: string, scope?: RequestScope): Promise<ChatSuggestionList>;
   markChatRead(chatId: string, messageId: string, scope?: RequestScope): Promise<void>;
   setChatPinned(chatId: string, pinned: boolean, scope?: RequestScope): Promise<void>;
   archiveChat(id: string): Promise<Chat>;

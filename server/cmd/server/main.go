@@ -20,6 +20,7 @@ import (
 	"baton/server/internal/handler"
 	"baton/server/internal/realtime"
 	"baton/server/internal/storage"
+	"baton/server/pkg/assist"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -38,6 +39,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load server config: %w", err)
+	}
+	assistClient, err := assist.New(cfg.AssistLLMBaseURL, cfg.AssistLLMModel, cfg.AssistLLMAPIKey)
+	if err != nil {
+		return fmt.Errorf("configure chat assist model: %w", err)
 	}
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -59,6 +64,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Now:      time.Now,
 		Logger:   logger,
 		Storage:  files,
+		Assist:   assistClient,
 	})
 	defer h.DaemonHub.Close()
 	defer h.CloseWebhooks()

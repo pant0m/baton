@@ -197,8 +197,8 @@ export const workKeys = {
   autopilotRuns: (wsId: string, autopilotId: string) => [...workPrefixes.autopilotRuns(wsId), autopilotId] as const,
   workspaceSearch: (wsId: string, q: string, category: SearchCategory = "all", limit = 24) =>
     [...workPrefixes.workspaceSearch(wsId), q, category, limit] as const,
-  chatSuggestions: (wsId: string, chatId: string, messageId?: string, refresh = 0) =>
-    [...workPrefixes.chatSuggestions(wsId), chatId, ...(messageId ? [messageId, refresh] : [])] as const,
+  chatSuggestions: (wsId: string, chatId: string, messageId?: string) =>
+    [...workPrefixes.chatSuggestions(wsId), chatId, ...(messageId ? [messageId] : [])] as const,
   dashboardSummary: (wsId: string, range: DashboardRange = "30d", projectId: string | null = null) =>
     [...workPrefixes.dashboard(wsId), "summary", range, projectId] as const,
   runtimeMetrics: (wsId: string, runtimeId: string, days = 180, scope: RuntimeMetricsScope = "runtime") =>

@@ -67,6 +67,7 @@ func (h *Handler) chatRoutes(scoped chi.Router) {
 	scoped.Post("/api/chats/{id}/read", h.markChatRead)
 	scoped.Put("/api/chats/{id}/pin", h.setChatPinned)
 	scoped.Get("/api/chats/{id}/suggestions", h.getChatSuggestions)
+	scoped.Post("/api/chats/{id}/suggestions/refresh", h.refreshChatSuggestions)
 }
 
 func (h *Handler) listChatMessages(w http.ResponseWriter, r *http.Request) {
@@ -174,28 +175,46 @@ func (h *Handler) getChatSuggestions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values, ok := readCollaborationQuery(w, r, "refresh")
-	if !ok {
+	if _, ok := readCollaborationQuery(w, r); !ok {
 		return
 	}
-	var refresh uint64
-	if raw := values.Get("refresh"); raw != "" {
-		var err error
-		refresh, err = strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			writeValidationError(w, "refresh", "expected a nonnegative refresh number")
-			return
-		}
-	}
 	ws, userID := chatScope(r)
-	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID, refresh)
+	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID)
 	if err != nil {
 		h.collaborationError(w, "get chat suggestions", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Suggestions []service.ChatSuggestion `json:"suggestions"`
-	}{Suggestions: suggestions})
+	writeJSON(w, http.StatusOK, suggestions)
+}
+
+func (h *Handler) refreshChatSuggestions(w http.ResponseWriter, r *http.Request) {
+	chatID, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		MessageID string `json:"message_id"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 4<<10) {
+		return
+	}
+	messageID, err := uuid.Parse(in.MessageID)
+	if err != nil || messageID == uuid.Nil {
+		writeValidationError(w, "message_id", "expected an assistant message UUID")
+		return
+	}
+	ws, userID := chatScope(r)
+	batch, err := h.chats.RefreshSuggestions(r.Context(), ws, userID, chatID, messageID)
+	switch {
+	case errors.Is(err, service.ErrChatSuggestionsUnavailable):
+		writeError(w, http.StatusConflict, "chat_suggestions_unavailable", err.Error())
+	case errors.Is(err, service.ErrChatAssistFailed):
+		writeError(w, http.StatusBadGateway, "chat_assist_failed", err.Error())
+	case err != nil:
+		h.collaborationError(w, "refresh chat suggestions", err)
+	default:
+		writeJSON(w, http.StatusOK, batch)
+	}
 }
 
 func (h *Handler) getChatIssueReceipt(w http.ResponseWriter, r *http.Request) {

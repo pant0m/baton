@@ -155,6 +155,9 @@ export default async function setup() {
     BATON_ALLOWED_EMAILS: "",
     BATON_ALLOWED_EMAIL_DOMAINS: "",
     BATON_AUTH_TOKEN_TTL: "720h",
+    BATON_ASSIST_LLM_BASE_URL: "",
+    BATON_ASSIST_LLM_MODEL: "",
+    BATON_ASSIST_LLM_API_KEY: "",
   };
   const webEnv: NodeJS.ProcessEnv = {
     ...cleanEnv, NODE_ENV: mode, BATON_API_URL: serverUrl, NEXT_TELEMETRY_DISABLED: "1",

@@ -713,6 +713,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			if err := loadChatExecution(ctx, q, row, out); err != nil {
 				return err
 			}
+			if s.OnCommittedChatReply != nil {
+				out.Chat.SuggestFollowUps = false
+			}
 			if out.Agent.IsChiefOfStaff {
 				out.Agent.Instructions = composeChiefInstructions(agent.Name, agent.Instructions)
 			}

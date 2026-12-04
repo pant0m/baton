@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"baton/server/pkg/assist"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
@@ -81,6 +82,7 @@ type ChatService struct {
 	queries   *db.Queries
 	now       func() time.Time
 	masterKey []byte
+	assist    *assist.Client
 	Runs      *RunService
 }
 
@@ -276,6 +278,7 @@ func (s *ChatService) createChat(ctx context.Context, q *db.Queries, ws, userID 
 	chat, err := q.CreateChat(ctx, db.CreateChatParams{
 		WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility,
 		AutoMode: in.AutoMode, CreatedAt: s.now(), IssueCreation: in.issueCreation, IssueCreationProjectID: in.issueCreationProjectID,
+		TitleIsAutomatic: title == "",
 	})
 	return chat, agent, err
 }
@@ -692,7 +695,7 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 		}
 		chat, err = q.UpdateChatSettings(ctx, db.UpdateChatSettingsParams{
 			WorkspaceID: ws, ID: id, ActorUserID: userID, CanManageShared: wasShared,
-			Title: current.Title, Visibility: current.Visibility, AutoMode: current.AutoMode, UpdatedAt: s.now(),
+			Title: current.Title, Visibility: current.Visibility, AutoMode: current.AutoMode, UpdatedAt: s.now(), ManualTitle: in.Title != nil,
 		})
 		return chatLookupError(err)
 	})
@@ -928,6 +931,9 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 	}
 	if !out.Replayed {
 		s.publishSentMessage(chat, userID, out)
+		if chat.NextTurnSeq == 1 && chat.TitleIsAutomatic && chat.Title != "" {
+			s.startAssistTitle(ctx, chat, out.Message.Body)
+		}
 	}
 	return out, nil
 }

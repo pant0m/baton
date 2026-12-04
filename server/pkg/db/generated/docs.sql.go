@@ -301,7 +301,7 @@ func (q *Queries) CreateDocRevision(ctx context.Context, arg CreateDocRevisionPa
 
 const createDocThreadChat = `-- name: CreateDocThreadChat :one
 INSERT INTO chats(workspace_id,doc_id,doc_thread_id,owner_user_id,agent_id,title,visibility,auto_mode,created_at,updated_at)
-VALUES ($1,$2,$3::uuid,$4,$5,$6,'private',true,$7,$7) RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id
+VALUES ($1,$2,$3::uuid,$4,$5,$6,'private',true,$7,$7) RETURNING id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id, title_is_automatic
 `
 
 type CreateDocThreadChatParams struct {
@@ -342,6 +342,7 @@ func (q *Queries) CreateDocThreadChat(ctx context.Context, arg CreateDocThreadCh
 		&i.DocThreadID,
 		&i.IssueCreation,
 		&i.IssueCreationProjectID,
+		&i.TitleIsAutomatic,
 	)
 	return i, err
 }
@@ -595,7 +596,7 @@ func (q *Queries) GetDocRevision(ctx context.Context, arg GetDocRevisionParams) 
 }
 
 const getDocThreadChat = `-- name: GetDocThreadChat :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id FROM chats WHERE workspace_id = $1 AND doc_thread_id = $2::uuid AND agent_id = $3
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id, title_is_automatic FROM chats WHERE workspace_id = $1 AND doc_thread_id = $2::uuid AND agent_id = $3
 ORDER BY created_at DESC,id DESC LIMIT 1
 `
 
@@ -625,6 +626,7 @@ func (q *Queries) GetDocThreadChat(ctx context.Context, arg GetDocThreadChatPara
 		&i.DocThreadID,
 		&i.IssueCreation,
 		&i.IssueCreationProjectID,
+		&i.TitleIsAutomatic,
 	)
 	return i, err
 }

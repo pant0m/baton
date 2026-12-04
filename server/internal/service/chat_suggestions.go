@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -12,21 +14,34 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/pkg/assist"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
 
 type ChatSuggestion struct {
-	ID     string `json:"id"`
-	Label  string `json:"label,omitempty"`
-	Prompt string `json:"prompt,omitempty"`
-	Action string `json:"action,omitempty"`
-	Topic  string `json:"topic,omitempty"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Prompt  string `json:"prompt"`
+	Primary bool   `json:"primary"`
 }
 
-func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID, refresh uint64) ([]ChatSuggestion, error) {
+type ChatSuggestionBatch struct {
+	MessageID   *uuid.UUID       `json:"message_id"`
+	Suggestions []ChatSuggestion `json:"suggestions"`
+	CanRefresh  bool             `json:"can_refresh"`
+}
+
+func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) (ChatSuggestionBatch, error) {
+	reply, err := s.suggestionReply(ctx, wsID, userID, chatID)
+	if err != nil {
+		return ChatSuggestionBatch{}, err
+	}
+	return chatSuggestionBatch(reply, s.assist.Enabled())
+}
+
+func (s *ChatService) suggestionReply(ctx context.Context, wsID, userID, chatID uuid.UUID) (db.ChatMessage, error) {
 	var reply db.ChatMessage
-	var topic string
 
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -55,47 +70,50 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 			return nil
 		}
 
-		msgs, err := q.ListLatestChatTurnMessages(ctx, db.ListLatestChatTurnMessagesParams{
+		reply, err = q.GetLatestChatTurnMessage(ctx, db.GetLatestChatTurnMessageParams{
 			WorkspaceID: wsID,
 			ChatID:      chatID,
 		})
-		if err != nil {
-			return fmt.Errorf("list messages for suggestions: %w", err)
-		}
-		if len(msgs) == 0 || msgs[0].Role != "assistant" {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		reply = msgs[0]
-		if len(msgs) == 2 && msgs[1].TurnSeq == reply.TurnSeq && msgs[1].Role == "user" {
-			topic = summarizeContextText(NeutralDocMentions(msgs[1].Body), 120)
+		if err != nil {
+			return fmt.Errorf("read latest chat turn for suggestions: %w", err)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
+	if reply.Role != "assistant" || reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
+		return db.ChatMessage{}, err
 	}
-	suggestions := make([]ChatSuggestion, 0, 3)
-	if reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
-		return suggestions, nil
+	return reply, err
+}
+
+func chatSuggestionBatch(reply db.ChatMessage, enabled bool) (ChatSuggestionBatch, error) {
+	batch := ChatSuggestionBatch{Suggestions: make([]ChatSuggestion, 0, 3)}
+	if reply.ID == uuid.Nil {
+		return batch, nil
 	}
-	alternate := refresh%2 != 0
-	if !alternate && len(reply.FollowUps) > 0 {
-		for i, question := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
-			suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: question, Prompt: question})
+	batch.MessageID = &reply.ID
+	if enabled {
+		if len(reply.AssistFollowUps) == 0 {
+			return batch, nil
 		}
-		return suggestions, nil
+		var suggestions []assist.Suggestion
+		if json.Unmarshal(reply.AssistFollowUps, &suggestions) != nil {
+			return ChatSuggestionBatch{}, errors.New("decode saved assist suggestions")
+		}
+		for i, suggestion := range suggestions {
+			batch.Suggestions = append(batch.Suggestions, ChatSuggestion{
+				ID: "followup-" + strconv.Itoa(i+1), Label: suggestion.Label, Prompt: suggestion.Prompt, Primary: suggestion.Primary,
+			})
+		}
+		batch.CanRefresh = len(batch.Suggestions) > 0
+		return batch, nil
 	}
-	if topic == "" {
-		topic = summarizeContextText(NeutralDocMentions(reply.Body), 120)
+	for i, prompt := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
+		batch.Suggestions = append(batch.Suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: prompt, Prompt: prompt})
 	}
-	actions := [3]string{"next_steps", "verify", "risks"}
-	if alternate {
-		actions = [3]string{"summarize", "alternatives", "example"}
-	}
-	for _, action := range actions {
-		suggestions = append(suggestions, ChatSuggestion{ID: action, Action: action, Topic: topic})
-	}
-	return suggestions, nil
+	return batch, nil
 }
 
 var followUpListPrefix = regexp.MustCompile(`^(?:[-*]|[0-9]+\.)(?:[ \t]+|$)|^[0-9]+\)`)

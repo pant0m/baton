@@ -12,7 +12,11 @@ sql:
         emit_json_tags: true
         emit_empty_slices: true
         overrides:
+          - column: chats.title_is_automatic
+            go_struct_tag: 'json:"-"'
           - column: chat_messages.follow_ups
+            go_struct_tag: 'json:"-"'
+          - column: chat_messages.assist_follow_ups
             go_struct_tag: 'json:"-"'
           - db_type: uuid
             go_type: github.com/google/uuid.UUID

@@ -299,6 +299,7 @@ test("workspace MCP OAuth 2.0 schema, create/update payload, startMCPOAuth, disc
     }
     if (url.endsWith("/api/chats/chat-1/suggestions") && method === "GET") {
       return Response.json({
+        message_id: "msg-1",
         suggestions: [{ id: "sug-1", label: "Summarize", prompt: "Summarize the findings into an issue." }],
       });
     }
@@ -349,7 +350,7 @@ test("workspace MCP OAuth 2.0 schema, create/update payload, startMCPOAuth, disc
   const client = new QueryClient();
   const suggestions = await client.fetchQuery(chatSuggestionsQueryOptions(api, ws, "chat-1"));
   expect(suggestions.suggestions).toEqual([
-    { id: "sug-1", label: "Summarize", prompt: "Summarize the findings into an issue." },
+    { id: "sug-1", label: "Summarize", prompt: "Summarize the findings into an issue.", primary: false },
   ]);
 });
 

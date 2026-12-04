@@ -816,6 +816,7 @@ export function ChatComposer({
               aria-controls={popoverOpen ? listId : undefined}
               aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
               placeholder={placeholder}
+              enterKeyHint="send"
               className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -850,7 +851,7 @@ export function ChatComposer({
               }}
               onBlur={() => setTrigger(undefined)}
               onKeyDown={event => {
-                if (event.nativeEvent.isComposing) return;
+                if (event.defaultPrevented || composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (trigger) {
                   if (event.key === "Escape") {
                     event.preventDefault();
@@ -864,7 +865,7 @@ export function ChatComposer({
                     setActiveIndexRaw((activeIndex + direction + popoverCount) % popoverCount);
                     return;
                   }
-                  if (popoverCount > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+                  if (popoverCount > 0 && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
                     event.preventDefault();
                     if (mentionActive) {
                       const option = mentionOptions[activeIndex];
@@ -876,7 +877,7 @@ export function ChatComposer({
                     return;
                   }
                 }
-                if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
                   event.preventDefault();
                   void submit();
                 }
@@ -997,6 +998,7 @@ export function ChatComposer({
               {activeRun && onStop && <Button variant="ghost" loading={stopping} aria-label={t("chatStop")} className="size-7 min-h-0! rounded-full p-0!" onClick={onStop}>■</Button>}
               {(!activeRun || draft.trim() || uploads.files.length > 0 || !onStop) && <Button type="submit" loading={sending}
                 disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
+                aria-keyshortcuts="Enter Meta+Enter Control+Enter"
                     className="size-7 min-h-0! rounded-full p-0!">↑</Button>}
             </div>
           </div>
