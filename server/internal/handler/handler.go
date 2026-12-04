@@ -20,6 +20,7 @@ import (
 	"baton/server/internal/realtime"
 	"baton/server/internal/service"
 	"baton/server/internal/storage"
+	"baton/server/pkg/assist"
 	db "baton/server/pkg/db/generated"
 )
 
@@ -51,6 +52,7 @@ type Deps struct {
 	WeixinHTTPClient  *http.Client
 	IMHTTPClient      *http.Client
 	Mailer            mailer.Sender
+	Assist            *assist.Client
 }
 
 type Handler struct {
@@ -136,6 +138,8 @@ func New(deps Deps) *Handler {
 		deps.DaemonHub.NotifySteerRunForGeneration(wsID, runtimeID, generation, runID, inputID, text)
 	}
 	chats := service.NewChatService(deps.Pool, deps.Queries, deps.Now, runs)
+	chats.SetAssist(deps.Assist)
+	chats.SetEventLogger(deps.Logger)
 	inbox := service.NewInboxService(deps.Pool, deps.Queries, deps.Now)
 	docs := service.NewDocService(deps.Pool, deps.Queries, chats, inbox, deps.Now)
 	issueDeliverables := service.NewIssueDeliverableService(deps.Pool, deps.Queries, deps.Storage, deps.Now)
@@ -475,7 +479,6 @@ func (h *Handler) Routes() http.Handler {
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
 	actor.Get("/api/chats/{id}/messages", h.listChatMessages)
-	actor.Patch("/api/chats/{id}/auto-title", h.setAutomaticChatTitle)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))

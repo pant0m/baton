@@ -299,23 +299,6 @@ func TestBuildChatPromptSuggestFollowUps(t *testing.T) {
 	}
 }
 
-func TestBuildChatPromptRequestsTitleOnFirstAutomaticTurn(t *testing.T) {
-	chat := &protocol.ChatExecutionSnapshot{TitleIsAutomatic: true, TurnSeq: 1, TriggerBody: "为咖啡店写宣传语"}
-	bundle := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{Scope: "chat"}, Chat: chat}
-	if got := buildRunPrompt(bundle, false); !strings.Contains(got, "at most 20 characters in the user's language") ||
-		!strings.Contains(got, `"$BATON_CLI" chat set-title --title`) || !strings.Contains(got, "baton_set_chat_title") {
-		t.Fatalf("missing first-turn title instructions: %q", got)
-	}
-	chat.TurnSeq = 2
-	if got := buildRunPrompt(bundle, false); strings.Contains(got, "baton_set_chat_title") {
-		t.Fatalf("follow-up prompt asks for a title: %q", got)
-	}
-	chat.TurnSeq, chat.TitleIsAutomatic = 1, false
-	if got := buildRunPrompt(bundle, false); strings.Contains(got, "baton_set_chat_title") {
-		t.Fatalf("named chat prompt asks for a title: %q", got)
-	}
-}
-
 func TestBuildChatPromptOpeningAlreadySent(t *testing.T) {
 	bundle := &protocol.RunExecutionBundle{
 		Run:   protocol.RunDescriptor{Scope: "chat"},

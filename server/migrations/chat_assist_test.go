@@ -12,8 +12,8 @@ import (
 	schema "baton/server/migrations"
 )
 
-func TestChatTitleIsAutomaticMigrationRoundTrip(t *testing.T) {
-	files, err := fs.Glob(schema.FS, "*_chat_title_is_automatic.up.sql")
+func TestChatAssistMigrationRoundTrip(t *testing.T) {
+	files, err := fs.Glob(schema.FS, "*_chat_assist.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find chat title migration: %v, %v", files, err)
 	}

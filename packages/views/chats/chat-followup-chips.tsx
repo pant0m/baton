@@ -1,6 +1,7 @@
 "use client";
 
-import { chatSuggestionsQueryOptions, type ChatMessage, type Run } from "@baton/core";
+import { chatSuggestionsQueryOptions, useRefreshChatSuggestions, type ChatMessage, type Run } from "@baton/core";
+import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -78,17 +79,19 @@ export function ChatFollowUpChips({
     enabled: eligible && Boolean(workspaceId && chatId && latestMessageId) && typeof api.listChatSuggestions === "function",
     staleTime: 60_000,
   });
+  const refresh = useRefreshChatSuggestions(api, workspaceId, chatId, latestMessageId);
 
   if (!eligible) return null;
 
-  const visibleSuggestions = (suggestionsQuery.data?.suggestions ?? []).slice(0, 3);
+  const batch = suggestionsQuery.data?.messageId === latestMessageId ? suggestionsQuery.data : undefined;
+  const visibleSuggestions = (batch?.suggestions ?? []).slice(0, 3);
   if (visibleSuggestions.length === 0) {
     return suggestionsQuery.isError
       ? <p role="alert" className="text-caption text-danger-ink">{t("chatFollowUpLoadFailed")}</p>
       : null;
   }
 
-  const chipsDisabled = isSending || localSending;
+  const chipsDisabled = isSending || localSending || refresh.isPending;
 
   async function handleOneClickSend(prompt: string) {
     if (chipsDisabled || sendingLockRef.current) return;
@@ -106,12 +109,8 @@ export function ChatFollowUpChips({
   }
 
   return (
-    <div
-      role="group"
-      aria-label={t("chatFollowUpGroupLabel")}
-      aria-busy={suggestionsQuery.isFetching || undefined}
-      className="flex flex-wrap items-center gap-2 pt-0.5"
-    >
+    <div className="flex flex-wrap items-center gap-2 pt-0.5" aria-busy={refresh.isPending || undefined}>
+      <div role="group" aria-label={t("chatFollowUpGroupLabel")} className="flex flex-wrap items-center gap-2">
       {visibleSuggestions.map(item => {
         const tooltipId = `${basePreviewId}-${item.id}`;
         const showPreview = previewId === item.id;
@@ -134,8 +133,11 @@ export function ChatFollowUpChips({
             }}
           >
             <div
-              className={`inline-flex items-center rounded-full border border-divider bg-surface shadow-(--shadow-card) transition-colors ${
-                chipsDisabled ? "opacity-60" : "hover:border-action/45 hover:bg-info-surface/40"
+              data-primary={item.primary || undefined}
+              className={`inline-flex items-center rounded-full border shadow-(--shadow-card) transition-colors ${
+                item.primary ? "border-action/45 bg-info-surface" : "border-divider bg-surface"
+              } ${
+                chipsDisabled ? "opacity-60" : "hover:border-action/75"
               }`}
             >
               <button
@@ -179,6 +181,18 @@ export function ChatFollowUpChips({
           </div>
         );
       })}
+      </div>
+      {batch?.canRefresh && (
+        <Button type="button" size="sm" variant="ghost" loading={refresh.isPending} disabled={chipsDisabled}
+          className="min-h-7! text-caption"
+          onClick={() => {
+            setPreviewId(null);
+            refresh.mutate();
+          }}>
+          {t("chatFollowUpRefresh")}
+        </Button>
+      )}
+      {refresh.isError && <p role="alert" className="w-full text-caption text-danger-ink">{t("chatFollowUpRefreshFailed")}</p>}
     </div>
   );
 }

@@ -80,11 +80,12 @@ test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", ()
   const detail = workKeys.chat(ws, chatId);
   const paged = workKeys.chat(ws, chatId, { beforeTurnSeq: 10 });
   const eventsKey = workKeys.chatRunEvents(ws, chatId, runId);
+  const suggestions = workKeys.chatSuggestions(ws, chatId, "msg-1");
   const workloadKey = workKeys.agentWorkload(ws);
   const summonsKey = workKeys.issueSummons(ws, issueId);
   const otherDetail = workKeys.chat(ws, "other-chat");
   const otherWsList = workKeys.chats(otherWs);
-  const keys: QueryKey[] = [list, detail, paged, eventsKey, workloadKey, summonsKey, otherDetail, otherWsList];
+  const keys: QueryKey[] = [list, detail, paged, eventsKey, suggestions, workloadKey, summonsKey, otherDetail, otherWsList];
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("chat:changed", { id: chatId })]);
@@ -94,7 +95,7 @@ test("chat:changed, chat_message:changed, and chat:deleted sync chat caches", ()
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("chat_message:changed", { id: "msg-1", chat_id: chatId })]);
-  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([list, detail, paged]);
+  expect(keys.filter(key => client.getQueryState(key)?.isInvalidated)).toEqual([list, detail, paged, suggestions]);
 
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [event("chat:deleted", { id: chatId })]);

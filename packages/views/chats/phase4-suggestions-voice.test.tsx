@@ -280,6 +280,8 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
   it("renders up to 3 follow-up chips on a completed assistant turn and reveals full prompt on hover and focus", async () => {
     const listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
       suggestions: [
         {
           id: "sug-1",
@@ -346,7 +348,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
   });
 
   it("does not render follow-up chips when the suggestions response is empty", async () => {
-    const response = { suggestions: [] };
+    const response = { messageId: "msg-2", canRefresh: false, suggestions: [] };
     const listChatSuggestions = vi.fn().mockResolvedValue(response);
     currentApi.listChatSuggestions = listChatSuggestions;
 
@@ -358,10 +360,13 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     ).toEqual(response));
     expect(listChatSuggestions).toHaveBeenCalledWith("chat-1", expect.objectContaining({ workspaceId: "ws-1" }));
     expect(screen.queryByRole("group", { name: t("chatFollowUpGroupLabel") })).toBeNull();
+    expect(screen.queryByRole("button", { name: "换一批" })).toBeNull();
   });
 
   it("shows authored suggestions without an action to replace them", async () => {
     currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
       suggestions: [{ id: "original", label: "Original", prompt: "Original prompt" }],
     });
     renderLiveConversation(createTestQueryClient());
@@ -370,8 +375,33 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(screen.queryByRole("button", { name: "换一批" })).toBeNull();
   });
 
+  it("emphasizes the primary suggestion and keeps the current batch when refresh fails", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: true,
+      suggestions: [
+        { id: "regular", label: "Explain validation", prompt: "Explain both validation checks.", primary: false },
+        { id: "primary", label: "Add regression tests", prompt: "Help me test the two validation checks.", primary: true },
+        { id: "third", label: "Update the checklist", prompt: "Add these checks to my release checklist.", primary: false },
+      ],
+    });
+    const refresh = vi.fn().mockRejectedValue(new Error("provider failed"));
+    currentApi.refreshChatSuggestions = refresh;
+    renderLiveConversation(createTestQueryClient());
+    const primary = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Add regression tests" }) });
+    expect(primary.closest("[data-primary=true]")?.classList.contains("bg-info-surface")).toBe(true);
+    const regular = screen.getByRole("button", { name: t("chatFollowUpSendAria", { label: "Explain validation" }) });
+    expect(regular.closest("[data-primary=true]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "换一批" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "暂时无法生成新的追问，请重试。");
+    expect(refresh).toHaveBeenCalledWith("chat-1", "msg-2", { workspaceId: "ws-1" });
+    expect(primary.isConnected).toBe(true);
+  });
+
   it("hides follow-up chips while a run is streaming or when latest message is not a completed assistant turn", async () => {
     const listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
       suggestions: [{ id: "sug-1", label: "Next step", prompt: "Continue analysis" }],
     });
     currentApi.listChatSuggestions = listChatSuggestions;
@@ -405,6 +435,8 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     );
     currentApi.sendChatMessage = sendChatMessage;
     currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
       suggestions: [
         { id: "sug-1", label: "Run Nuclei check", prompt: "Execute Nuclei template verification now." },
         { id: "sug-2", label: "Export report", prompt: "Export markdown audit summary." },
@@ -445,6 +477,8 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     const sendChatMessage = vi.fn();
     currentApi.sendChatMessage = sendChatMessage;
     currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
       suggestions: [
         {
           id: "sug-edit",

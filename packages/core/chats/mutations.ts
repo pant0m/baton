@@ -29,6 +29,14 @@ function refreshChat(client: QueryClient, wsId: string, chatId: string) {
   ]);
 }
 
+export function useRefreshChatSuggestions(api: ApiClient, wsId: string, chatId: string, messageId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.refreshChatSuggestions(chatId, messageId, { workspaceId: wsId }),
+    onSuccess: batch => client.setQueryData(workKeys.chatSuggestions(wsId, chatId, messageId), batch),
+  });
+}
+
 export function useMarkChatRead(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({

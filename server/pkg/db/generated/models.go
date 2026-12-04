@@ -257,6 +257,7 @@ type ChatMessage struct {
 	PublishedIssueID pgtype.UUID        `json:"published_issue_id"`
 	FollowUps        []string           `json:"-"`
 	WakeupID         pgtype.UUID        `json:"wakeup_id"`
+	AssistFollowUps  []byte             `json:"-"`
 }
 
 type ChatUserState struct {

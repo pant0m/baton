@@ -713,6 +713,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			if err := loadChatExecution(ctx, q, row, out); err != nil {
 				return err
 			}
+			if s.OnCommittedChatReply != nil {
+				out.Chat.SuggestFollowUps = false
+			}
 			if out.Agent.IsChiefOfStaff {
 				out.Agent.Instructions = composeChiefInstructions(agent.Name, agent.Instructions)
 			}
@@ -1261,7 +1264,6 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	}
 	out.Chat = &protocol.ChatExecutionSnapshot{
 		ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode,
-		TitleIsAutomatic: chat.TitleIsAutomatic && !chat.DocID.Valid,
 		SuggestFollowUps: !chat.DocID.Valid, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body),
 		IssueCreation: chat.IssueCreation && run.TriggeredByType == ActorMember && run.TriggeredByID == chat.OwnerUserID && chat.AgentID == run.AgentID,
 	}

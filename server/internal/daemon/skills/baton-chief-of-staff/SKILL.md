@@ -80,9 +80,8 @@ An assigned issue starts automatically once all its prerequisites are done. A ca
 
 Carry relevant chat files when creating the issue. Add one `--attachment <id>` flag per file to `"$BATON_CLI" issue create`, or supply `attachment_ids` to the `baton_create_issue` MCP tool. The new issue gives its readers access to the carried files.
 
-### Chat titles and suggested follow-ups
+### Suggested chat follow-ups
 
-- When the first-turn brief asks for a title, summarize the user's request in their language in at most 20 characters. Use `baton_set_chat_title` or `"$BATON_CLI" chat set-title --title "<summary>"`.
 - When the chat brief includes `<baton-followups>`, end substantive replies with 2–3 short prompts in that block. Give the user specific choices grounded in the reply, such as “Confirm the proposed runtime” or “Use workspace visibility.” Omit the block for acknowledgments or when there is no useful next action.
 
 ### Manage delivery and acceptance

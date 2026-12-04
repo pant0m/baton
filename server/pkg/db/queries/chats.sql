@@ -64,8 +64,9 @@ WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
 -- name: SetChatAutomaticTitle :one
-UPDATE chats SET title = @title, title_is_automatic = false
-WHERE workspace_id = @workspace_id AND id = @id AND title_is_automatic
+UPDATE chats SET title = @new_title, title_is_automatic = false
+WHERE workspace_id = @workspace_id AND id = @id AND title_is_automatic AND title = @old_title
+    AND archived_at IS NULL AND doc_id IS NULL
 RETURNING *;
 
 -- name: SetChatArchivedAt :one

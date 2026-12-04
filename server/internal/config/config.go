@@ -51,6 +51,9 @@ type Config struct {
 	OIDCDisplayName         string
 	AllowPrivateWebhookURLs bool
 	WeixinILinkBaseURL      string
+	AssistLLMBaseURL        string
+	AssistLLMModel          string
+	AssistLLMAPIKey         string
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -67,6 +70,9 @@ func Load() (Config, error) {
 		JWTSecret:           []byte(os.Getenv("BATON_JWT_SECRET")),
 		AllowedEmails:       parseAllowlist(os.Getenv("BATON_ALLOWED_EMAILS")),
 		AllowedEmailDomains: parseAllowlist(os.Getenv("BATON_ALLOWED_EMAIL_DOMAINS")),
+		AssistLLMBaseURL:    os.Getenv("BATON_ASSIST_LLM_BASE_URL"),
+		AssistLLMModel:      os.Getenv("BATON_ASSIST_LLM_MODEL"),
+		AssistLLMAPIKey:     os.Getenv("BATON_ASSIST_LLM_API_KEY"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("BATON_DATABASE_URL is required")

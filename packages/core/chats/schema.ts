@@ -220,11 +220,16 @@ export const PublishedIssueBundleSchema = z.object({
 
 export const ChatSuggestionSchema = z.object({
   id: z.string(), label: z.string().trim().min(1), prompt: z.string().min(1),
+  primary: z.boolean().default(false),
 });
 
 export const ChatSuggestionListSchema = z.object({
+  message_id: z.string().nullable(),
   suggestions: z.array(ChatSuggestionSchema).nullish().transform(items => items ?? []),
-});
+  can_refresh: z.boolean().default(false),
+}).transform(({ message_id, suggestions, can_refresh }) => ({
+  messageId: message_id, suggestions, canRefresh: can_refresh,
+}));
 
 export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;
 export type ChatVisibilityFilter = "all" | ChatVisibility;

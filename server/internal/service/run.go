@@ -32,14 +32,15 @@ type RunService struct {
 	now       func() time.Time
 	masterKey []byte
 
-	TokenTTL            time.Duration
-	MaxClaimBundleBytes int
-	Inbox               *InboxService
-	MCP                 *MCPService
-	OnShipPR            func(ctx context.Context, wsID, issueID uuid.UUID, prURL, branchName string)
-	OnRunQueued         func(workspaceID, runtimeID uuid.UUID)
-	OnRunCancelled      func(workspaceID, runtimeID, runID uuid.UUID)
-	OnRunSteer          func(workspaceID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string)
+	TokenTTL             time.Duration
+	MaxClaimBundleBytes  int
+	Inbox                *InboxService
+	MCP                  *MCPService
+	OnShipPR             func(ctx context.Context, wsID, issueID uuid.UUID, prURL, branchName string)
+	OnRunQueued          func(workspaceID, runtimeID uuid.UUID)
+	OnRunCancelled       func(workspaceID, runtimeID, runID uuid.UUID)
+	OnRunSteer           func(workspaceID, runtimeID uuid.UUID, generation int64, runID, inputID uuid.UUID, text string)
+	OnCommittedChatReply func(context.Context, db.ChatMessage)
 }
 
 func NewRunService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *RunService {

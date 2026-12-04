@@ -1,62 +1,88 @@
 package service_test
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"baton/server/internal/service"
+	"baton/server/pkg/assist"
 )
 
-func TestChatRunReplacesOnlyAnAutomaticTitle(t *testing.T) {
-	const initialMessage = "帮我新建文案助手，让它为咖啡店写宣传语"
-	const summary = "创建文案助手并编写宣传语"
+func TestAssistTitleCompareAndSet(t *testing.T) {
+	const message = "帮我为咖啡店写适合周末推广的宣传语"
+	const title = "周末咖啡店宣传语"
+	for _, manual := range []bool{false, true} {
+		name := "automatic"
+		if manual {
+			name = "member saved the same text during generation"
+		}
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(started)
+				select {
+				case <-release:
+					writeAssistResponse(w, title)
+				case <-r.Context().Done():
+				}
+			}))
+			defer upstream.Close()
+			client, err := assist.New(upstream.URL, "fake", "")
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	for _, tc := range []struct {
-		name, title, want string
-		rename, updated   bool
-	}{
-		{name: "new chat", want: summary, updated: true},
-		{name: "named at creation", title: "My title", want: "My title"},
-		{name: "manual rename to the same text", rename: true, want: initialMessage},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
 			f := newRunFixture(t)
-			chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
-			chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: f.agent, Title: tc.title})
-			if err != nil {
+			chats, chat := newRunChat(t, f)
+			chats.SetAssist(client)
+			ctx := t.Context()
+			if _, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: message}); err != nil {
 				t.Fatal(err)
 			}
-			_, err = chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: initialMessage})
-			if err != nil {
-				t.Fatal(err)
+			readTitle := func() string {
+				t.Helper()
+				detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return detail.Chat.Title
 			}
-			bundle := f.claimCollaborationRun(t)
-			principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
-			if err != nil {
-				t.Fatal(err)
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("assistant title request did not start")
 			}
-			runCtx := service.WithRunPrincipal(ctx, principal, bundle.RunToken)
-
-			// Unrelated settings changes preserve eligibility.
-			autoMode := true
-			if _, err := chats.Update(ctx, f.ws, f.owner, chat.ID, service.UpdateChatInput{AutoMode: &autoMode}); err != nil {
-				t.Fatal(err)
+			if got := readTitle(); got != message {
+				t.Fatalf("immediate title = %q", got)
 			}
-			if tc.rename {
-				if _, err := chats.UpdateTitle(ctx, f.ws, f.owner, chat.ID, initialMessage); err != nil {
+			if manual {
+				if _, err := chats.UpdateTitle(ctx, f.ws, f.owner, chat.ID, message); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if updated, err := chats.SetAutomaticTitle(runCtx, f.ws, chat.ID, "  "+summary+"  "); err != nil || updated != tc.updated {
-				t.Fatalf("set automatic title = %t, %v, want %t", updated, err, tc.updated)
+			close(release)
+			if manual {
+				for range 20 {
+					if got := readTitle(); got != message {
+						t.Fatalf("assistant overwrote a member's title: %q", got)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				return
 			}
-			if updated, err := chats.SetAutomaticTitle(runCtx, f.ws, chat.ID, "Another title"); err != nil || updated {
-				t.Fatalf("set title again = %t, %v", updated, err)
+			for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if readTitle() == title {
+					return
+				}
 			}
-			detail, err := chats.Get(ctx, f.ws, f.owner, chat.ID, service.ChatGetInput{})
-			if err != nil || detail.Chat.Title != tc.want {
-				t.Fatalf("stored title = %q, %v, want %q", detail.Chat.Title, err, tc.want)
-			}
+			t.Fatalf("assistant title was not saved: %q", readTitle())
 		})
 	}
+}
+
+func writeAssistResponse(w http.ResponseWriter, content string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 }

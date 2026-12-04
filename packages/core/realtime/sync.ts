@@ -362,8 +362,10 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           const detail = workKeys.chat(wsId, parsed.data.chat_id);
           include(detail, true);
           include(detail, false);
+          include(workKeys.chatSuggestions(wsId, parsed.data.chat_id), false);
         } else {
           include(workPrefixes.chat(wsId), false);
+          include(workPrefixes.chatSuggestions(wsId), false);
         }
         break;
       }

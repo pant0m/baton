@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,17 +14,33 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/pkg/assist"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
 
 type ChatSuggestion struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Prompt string `json:"prompt"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Prompt  string `json:"prompt"`
+	Primary bool   `json:"primary"`
 }
 
-func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) ([]ChatSuggestion, error) {
+type ChatSuggestionBatch struct {
+	MessageID   *uuid.UUID       `json:"message_id"`
+	Suggestions []ChatSuggestion `json:"suggestions"`
+	CanRefresh  bool             `json:"can_refresh"`
+}
+
+func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) (ChatSuggestionBatch, error) {
+	reply, err := s.suggestionReply(ctx, wsID, userID, chatID)
+	if err != nil {
+		return ChatSuggestionBatch{}, err
+	}
+	return chatSuggestionBatch(reply, s.assist.Enabled())
+}
+
+func (s *ChatService) suggestionReply(ctx context.Context, wsID, userID, chatID uuid.UUID) (db.ChatMessage, error) {
 	var reply db.ChatMessage
 
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -65,17 +82,38 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	suggestions := make([]ChatSuggestion, 0, 3)
 	if reply.Role != "assistant" || reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
-		return suggestions, nil
+		return db.ChatMessage{}, err
+	}
+	return reply, err
+}
+
+func chatSuggestionBatch(reply db.ChatMessage, enabled bool) (ChatSuggestionBatch, error) {
+	batch := ChatSuggestionBatch{Suggestions: make([]ChatSuggestion, 0, 3)}
+	if reply.ID == uuid.Nil {
+		return batch, nil
+	}
+	batch.MessageID = &reply.ID
+	if enabled {
+		if len(reply.AssistFollowUps) == 0 {
+			return batch, nil
+		}
+		var suggestions []assist.Suggestion
+		if json.Unmarshal(reply.AssistFollowUps, &suggestions) != nil {
+			return ChatSuggestionBatch{}, errors.New("decode saved assist suggestions")
+		}
+		for i, suggestion := range suggestions {
+			batch.Suggestions = append(batch.Suggestions, ChatSuggestion{
+				ID: "followup-" + strconv.Itoa(i+1), Label: suggestion.Label, Prompt: suggestion.Prompt, Primary: suggestion.Primary,
+			})
+		}
+		batch.CanRefresh = len(batch.Suggestions) > 0
+		return batch, nil
 	}
 	for i, prompt := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
-		suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: prompt, Prompt: prompt})
+		batch.Suggestions = append(batch.Suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: prompt, Prompt: prompt})
 	}
-	return suggestions, nil
+	return batch, nil
 }
 
 var followUpListPrefix = regexp.MustCompile(`^(?:[-*]|[0-9]+\.)(?:[ \t]+|$)|^[0-9]+\)`)

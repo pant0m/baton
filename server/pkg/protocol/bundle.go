@@ -218,7 +218,6 @@ const ChatIssueCreationToolScope = "chat_issue_creation"
 type ChatExecutionSnapshot struct {
 	ID                 uuid.UUID            `json:"id"`
 	Title              string               `json:"title"`
-	TitleIsAutomatic   bool                 `json:"title_is_automatic,omitempty"`
 	Visibility         string               `json:"visibility,omitempty"` // "private" or "workspace"
 	AutoMode           bool                 `json:"auto_mode,omitempty"`
 	IssueCreation      bool                 `json:"issue_creation,omitempty"`

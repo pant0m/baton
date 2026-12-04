@@ -131,6 +131,13 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
         data => ChatSuggestionListSchema.parse(data),
       );
     },
+    refreshChatSuggestions(chatId, messageId, scope = {}) {
+      return request(
+        () => `${chatSuggestionsPath(chatId)}/refresh`,
+        { ...scope, method: "POST", body: { message_id: messageId } },
+        data => ChatSuggestionListSchema.parse(data),
+      );
+    },
     archiveChat(id) {
       return request(() => `${chatPath(id)}/archive`, { method: "POST" }, data => ChatEnvelopeSchema.parse(data));
     },
