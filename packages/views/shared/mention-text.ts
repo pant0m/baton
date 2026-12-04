@@ -11,6 +11,11 @@ export type MentionRegistry = ReadonlyMap<string, MentionRef>;
 const mentionLink = /\[@?((?:\\.|[^\]\\\r\n])+)\]\(mention:\/\/(agent|squad|member|issue|project|workflow|doc|all)\/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|all)\)/gu;
 const asciiWord = /[A-Za-z0-9_]/u;
 
+export function issueMentionIds(markdown: string): string[] {
+  return Array.from(markdown.matchAll(mentionLink)).flatMap(([, , type, id]) =>
+    type === "issue" && id && id !== "all" ? [id.toLowerCase()] : []);
+}
+
 /** A document link stores no title; composers pass the titles they know so the link can be shown by one. */
 export type DocTitles = ReadonlyMap<string, string>;
 

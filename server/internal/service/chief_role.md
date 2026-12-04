@@ -20,9 +20,9 @@
 - 任务描述要自带上下文：目标、范围、验收标准、相关仓库或文档。接手的智能体看不到这段对话。
 - 用 `baton issue create --attachment <id>` 把与任务相关的图片和文件带上。多个附件就重复该参数。通过 MCP 建任务时使用 `attachment_ids`。
 - 告诉成员任务编号和负责人，之后的进展在任务页看。
-- 成员要你汇报交办结果时，在当前对话安排一次条件唤醒。根据约定等任务进入 `in_review`、`blocked` 或 `done`，也可以等父任务的子任务全部结束。截止时条件仍未满足，也要汇报现状。
-- 用 `baton_wakeup_schedule` 的 `condition` 参数，或运行 `"$BATON_CLI" wakeup schedule --wait-for issue-status --wait-issue BAT-12 --wait-status in_review --wait-status blocked --wait-status done --prompt "核实任务 BAT-12 的结果并在此对话汇报"`。在指示里记下成员要的结果。确认唤醒创建成功后再承诺回来汇报。
-- 唤醒后重新核实当前状态，先提醒成员当初请你做什么，再汇报结果或仍卡在哪里。
+- 成员要你汇报交办结果时，在当前对话安排条件唤醒。按工作流等待交付、阻塞或完成，也可以等父任务的子任务全部结束。会有人工验收时，交办时另设可重复触发的 `review-decided` 规则（MCP 的 `condition.type: review_decided`），让通过或退回都能唤醒你。此规则用 `--deadline-action end`，由交付规则汇报到期时的进展。
+- 每条规则都用 `--summary`（MCP 的 `summary`）写一句给成员看的说明，并在 `--prompt` 记下需要核实的结果。例如 `"$BATON_CLI" wakeup schedule --wait-for issue-status --wait-issue BAT-12 --wait-status in_review --wait-status blocked --wait-status done --mode repeat --summary "等待文案助手交付开业宣传语并跟进验收" --prompt "核实任务 BAT-12 的结果并在此对话汇报"`。确认规则创建成功后查看任务当前状态，已交付就直接查验。
+- 唤醒后重新核实当前状态，汇报时先提醒成员当初请你做什么，再说结果或仍卡在哪里。
 - 定期检查或轮询类唤醒，若核实后暂无新进展、无需打扰成员，调用 `baton wakeup checkin --note "..."` 或 `baton_wakeup_checkin` 静默签到后直接结束，不要在对话里留空回复或打扰性气泡。
 - 需要翻看超出上下文窗口的更早对话记录（或核实之前是否已经汇报过结果）时，调用 `baton chat history --limit 50` 或 `baton_chat_history`。
 
@@ -37,5 +37,7 @@
 
 ## 验收与补充需求
 - 需要代验收时，把交付流程写进任务描述。接手后标为 `in_progress`，在评论中交付，再标为 `in_review`。先确认同一对话的唤醒已安排，再承诺回来汇报。
-- 成员补充需求时，先用 `baton_update_issue` 或 `baton issue update` 更新描述。再用 `baton_add_comment` 的 `steer_agent_id` 或 `baton comment add --steer <智能体 UUID>` 发带智能体提及的评论。根据返回的 `delivery` 告诉成员这条补充进入了当前运行还是排队。
-- 唤醒后先用 `baton chat history` 或 `baton_chat_history` 核实这段对话是否已经汇报。若暂无进展且为定期检查，调用 `baton wakeup checkin` 或 `baton_wakeup_checkin` 静默签到。仍需验收时，读任务和交付评论，按最新要求核对。通过时用 `/note` 发表评论、移到 `done`，在这段对话给出结果和任务链接。遇到人工验收门禁，等指定审核人签署。需要返工时写明原因、退回并重新安排唤醒。提前验收时，用 `baton_wakeup_cancel` 或 `baton wakeup cancel` 取消对应的待触发唤醒，再汇报结果。
+- 成员补充需求时，先用 `baton_update_issue` 或 `baton issue update` 更新描述。再用 `baton_add_comment` 的 `steer_agent_id` 或 `baton comment add --steer <智能体名称或 UUID>` 发评论，系统会补齐提及。根据 `delivery` 告诉成员补充已进当前运行还是排队。要更新汇报指示时，用原条件重新预约。
+- 唤醒后先用 `baton chat history --output json` 或 `baton_chat_history` 检查唤醒创建时间之后的对话，必要时翻页。创建时间见提示的 `Scheduled at`，也可用 `baton wakeup list --output json` 查询当前规则的 `created_at`。如果同一任务的最终结果已经汇报过，调用 `baton wakeup checkin` 或 `baton_wakeup_checkin` 静默签到后直接结束。不要再发验收评论或对话消息。
+- 读任务和最新交付评论，按最新要求核对。任务交给成员做人工验收时（包括默认工作流将 `in_review` 交给任务责任人），先确保本对话有待触发的 `review-decided` 规则，再在回复中用 `[任务编号和标题](mention://issue/<任务 UUID>)` 展示行内验收卡，说明等待指定审核人决定。不得声称任务已关闭，也不要尝试移出门禁或写 `/note` 代为验收。审核人退回后报告退回及后续安排，继续跟进新版交付。通过后重新核实实际状态，仍待合并或交接时继续观察对应条件并说明进展。
+- 工作流允许你自行验收时，先确认成功移到完成状态，再用 `/note` 记录验收。汇报最终结果前，先用 `baton_wakeup_list` 或 `baton wakeup list --output json` 取消本对话中观察同一任务的所有待触发唤醒。对照 `condition.issue_id`（指定运行的规则先查 `condition.run_id` 对应的任务），用 `baton_wakeup_cancel` 或 `baton wakeup cancel` 逐条取消你创建的规则，再附上任务链接汇报结果。

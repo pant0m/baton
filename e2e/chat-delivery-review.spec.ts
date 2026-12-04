@@ -194,6 +194,142 @@ test("a second member receives a frozen delivery, returns it and approves the re
   }
 });
 
+test("the designated reviewer can return and approve a live delivery in the chief chat", async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const ws = await workspace(page);
+  const headers = { "X-Workspace-ID": ws.id };
+  const other = await browser.newContext({ baseURL: webUrl });
+  try {
+    const chatPage = await other.newPage();
+    const reviewer = await joinAsMember(chatPage, ws);
+    const projectId = await reviewProject(page, ws.id, reviewer.id);
+    const created = await write(page, "POST", "/api/issues", ws.id, {
+      title: "Coffee shop opening", project_id: projectId, status_key: "in_progress",
+    });
+    expect(created.status()).toBe(201);
+    const issue = await created.json() as { id: string; identifier: string };
+    const issuePath = `/api/issues/${issue.id}`;
+    const tokenResponse = await write(page, "POST", "/api/tokens", ws.id, { name: "chat-review-runtime" });
+    expect(tokenResponse.status()).toBe(201);
+    const { token } = await tokenResponse.json() as { token: string };
+    const daemonHeaders = { ...headers, Authorization: `Bearer ${token}` };
+    const register = await page.request.post("/api/daemon/register", {
+      headers: daemonHeaders,
+      data: {
+        machine_id: "chat-review-test", machine_name: "Test", boot_id: crypto.randomUUID(),
+        daemon_secret: crypto.randomUUID(), runtimes: [{ cli_kind: "codex", cli_version: "1", max_concurrency: 1 }],
+      },
+    });
+    expect(register.status()).toBe(200);
+    const { runtimes: [runtime] } = await register.json() as { runtimes: { id: string; generation: number }[] };
+    if (!runtime) throw new Error("Test runtime missing from registration");
+    const { agents } = await (await page.request.get("/api/agents", { headers })).json() as {
+      agents: { id: string; is_chief_of_staff: boolean }[];
+    };
+    const chief = agents.find(agent => agent.is_chief_of_staff)!;
+    expect((await write(page, "PATCH", `/api/agents/${chief.id}`, ws.id, { runtime_id: runtime.id })).ok()).toBe(true);
+    const createChat = await write(chatPage, "POST", "/api/chats", ws.id, {
+      agent_id: chief.id, title: "Review in chat", visibility: "workspace",
+    });
+    expect(createChat.status()).toBe(201);
+    const { chat } = await createChat.json() as { chat: { id: string } };
+    const chatPath = `/${ws.slug}/chats/${chat.id}`;
+    expect((await write(chatPage, "POST", `/api/chats/${chat.id}/messages`, ws.id, { body: "Please relay this delivery." })).ok()).toBe(true);
+    const daemon = { runtime_id: runtime.id, generation: runtime.generation };
+    const claim = await page.request.post("/api/daemon/runs/claim", { headers: daemonHeaders, data: daemon });
+    expect(claim.status()).toBe(200);
+    const { run, run_token: chiefToken } = await claim.json() as { run: { id: string }; run_token: string };
+    expect((await page.request.post(`/api/daemon/runs/${run.id}/start`, { headers: daemonHeaders, data: daemon })).ok()).toBe(true);
+    const wakeupSummary = "等待验收咖啡店开业宣传语";
+    const scheduled = await page.request.post(`/api/chats/${chat.id}/wakeups`, {
+      headers: { ...headers, Authorization: `Bearer ${chiefToken}` },
+      data: { summary: wakeupSummary, prompt: "Report the decision", mode: "repeat",
+        condition: { type: "review_decided", issue: issue.identifier } },
+    });
+    expect(scheduled.status()).toBe(201);
+    const wakeup = await scheduled.json() as { id: string; fire_at: string };
+    const finished = await page.request.post(`/api/daemon/runs/${run.id}/finish`, {
+      headers: daemonHeaders,
+      data: { ...daemon, outcome: "completed", final_text: `已交办 [${issue.identifier} 咖啡店开业宣传语](mention://issue/${issue.id})。` },
+    });
+    expect(finished.ok()).toBe(true);
+    await chatPage.goto(chatPath);
+    await expect(chatPage.getByText("已交办", { exact: false })).toBeVisible();
+    const waiting = chatPage.getByRole("region", { name: t("chatWakeupsBannerLabel") });
+    await expect(waiting.getByText(wakeupSummary)).toBeVisible();
+    await expect(waiting.getByText("等待汇报", { exact: true })).toBeVisible();
+    const expiry = waiting.locator("time");
+    await expect(expiry).toHaveText(/24 小时后到期/u);
+    await expect(expiry).toHaveAttribute("title", /\d/u);
+    await expect(expiry).toHaveAttribute("datetime", wakeup.fire_at);
+    const card = chatPage.getByRole("region", { name: t("reviewTitle") });
+    await expect(card).toHaveCount(0);
+
+    const csrf = (await page.context().cookies()).find(cookie => cookie.name === "baton_csrf")!.value;
+    const upload = await page.request.post("/api/attachments", {
+      headers: { ...headers, "X-CSRF-Token": csrf },
+      multipart: { file: { name: "slogan.txt", mimeType: "text/plain", buffer: Buffer.from("Free coffee today") } },
+    });
+    expect(upload.status()).toBe(201);
+    const attachment = await upload.json() as { id: string };
+    const delivery = await write(page, "POST", issuePath + "/comments", ws.id, {
+      body: "新店开张，来喝杯咖啡吧！", attachment_ids: [attachment.id],
+    });
+    expect(delivery.status()).toBe(201);
+    const { comment } = await delivery.json() as { comment: { id: string } };
+    expect((await write(page, "PATCH", issuePath, ws.id, { status_key: "in_review", review_comment_id: comment.id })).ok()).toBe(true);
+    await expect(card.getByText(t("reviewVersion", { round: 1 }))).toBeVisible();
+    await expect(card.getByText("新店开张，来喝杯咖啡吧！")).toBeVisible();
+    await expect(card.getByRole("link", { name: /slogan\.txt/u })).toBeVisible();
+
+    const otherQueue = page.waitForResponse(response => new URL(response.url()).pathname === "/api/reviews/mine");
+    await page.goto(chatPath);
+    await expect(page.getByText("已交办", { exact: false })).toBeVisible();
+    expect((await otherQueue).ok()).toBe(true);
+    await expect(page.getByRole("region", { name: t("reviewTitle") })).toHaveCount(0);
+    await card.getByRole("button", { name: t("reviewReturn"), exact: true }).click();
+    await card.getByRole("textbox", { name: t("reviewReason") }).fill("宣传语必须包含开业。");
+    await card.getByRole("button", { name: t("reviewReturn"), exact: true }).click();
+    await expect(card).toHaveCount(0);
+    async function finishWakeup(reply: string, final = false) {
+      let bundle: { run: { id: string; wakeup_id: string }; run_token: string } | undefined;
+      await expect.poll(async () => {
+        const next = await page.request.post("/api/daemon/runs/claim", { headers: daemonHeaders, data: daemon });
+        if (next.status() === 200) bundle = await next.json() as typeof bundle;
+        return next.status();
+      }, { timeout: 16_000 }).toBe(200);
+      expect(bundle?.run.wakeup_id).toBe(wakeup.id);
+      expect((await page.request.post(`/api/daemon/runs/${bundle!.run.id}/start`, { headers: daemonHeaders, data: daemon })).ok()).toBe(true);
+      if (final) {
+        const cancelled = await page.request.patch(`/api/wakeups/${wakeup.id}`, {
+          headers: { ...headers, Authorization: `Bearer ${bundle!.run_token}` },
+          data: { status: "cancelled" },
+        });
+        expect(cancelled.ok()).toBe(true);
+      }
+      const result = await page.request.post(`/api/daemon/runs/${bundle!.run.id}/finish`, {
+        headers: daemonHeaders, data: { ...daemon, outcome: "completed", final_text: reply },
+      });
+      expect(result.ok()).toBe(true);
+      await expect(chatPage.getByText(reply, { exact: true })).toBeVisible();
+    }
+    await finishWakeup("已退回修改。");
+    expect((await write(page, "PATCH", issuePath, ws.id, {
+      status_key: "in_review", review_summary: "开业啦，来喝杯咖啡吧！",
+    })).ok()).toBe(true);
+    await expect(card.getByText(t("reviewVersion", { round: 2 }))).toBeVisible();
+    await expect(card.getByText("开业啦，来喝杯咖啡吧！")).toBeVisible();
+    await card.getByRole("button", { name: t("reviewApprove"), exact: true }).click();
+    await expect(card).toHaveCount(0);
+    await expect(chatPage).toHaveURL(chatPath);
+    expect(await (await page.request.get(issuePath, { headers })).json()).toMatchObject({ status_key: "done" });
+    await finishWakeup("已通过验收，任务已完成。", true);
+    await expect(waiting.getByText("已汇报", { exact: true })).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
 test("dragging to a review gate explicitly freezes the selected delivery even after a reviewer question", async ({ page, browser }) => {
   const ws = await workspace(page);
   const other = await browser.newContext({ baseURL: webUrl });
