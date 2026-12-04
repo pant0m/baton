@@ -37,7 +37,8 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
   - Define workspace-wide status libraries and per-project custom workflows where entering a stage automatically hands off the issue to a member, an agent, or a squad with stage-specific instructions.
   - Model DAG blocker dependencies (`Waiting on N`): automatic runs hold until upstream blockers finish, then wake automatically.
   - Enforce **Human Review Gates** on critical workflow stages with frozen acceptance criteria, signed delivery comment/summary snapshots, and a dedicated **Awaiting My Review** inbox.
-  - Save personal or workspace-shared filter/layout/column presets as **Saved Views** per issue board or project.
+  - Create projects in a compact dialog with an inline icon picker, borderless title and description, property chips (status, priority, workflow, visibility), an expandable panel for lead, dates, and initial repository or local directory, a dialog expand toggle, and `Cmd/Ctrl+Enter` submission.
+  - Save personal or workspace-shared filter/layout/column presets as **Saved Views** per issue board or project, and browse built-in and saved views together in a single **All views** table with pin stars (for owned saved views), row actions (rename, share, copy link, duplicate, delete), and a header `+` action.
 - **Multi-CLI & Offline Local Model Execution Daemons Across Unlimited Machines**
   - Connect any number of laptops, workstations, or remote dev boxes to a single workspace via outbound HTTP/WebSocket connections (plus HTTP polling fallback — zero inbound firewall ports required).
   - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, `grok`, and `praisonai` (`praisonai-code`) concurrently as distinct runtimes.
