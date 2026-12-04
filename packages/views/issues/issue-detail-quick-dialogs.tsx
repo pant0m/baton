@@ -314,7 +314,14 @@ export function IssueDetailQuickDialogs({
                 }}
                 className="grid min-h-9 w-full cursor-pointer gap-0.5 rounded-control border border-divider bg-surface px-3 py-2 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:opacity-60"
               >
-                <span className="text-control font-medium text-ink">{action.name}</span>
+                <span className="inline-flex items-center gap-1.5 text-control font-medium text-ink">
+                  <span>{action.name}</span>
+                  {action.visibility === "private" && (
+                    <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-dense font-normal text-muted ring-1 ring-divider">
+                      {t("quickActionVisibilityPrivate")}
+                    </span>
+                  )}
+                </span>
                 {action.description && <span className="text-caption text-muted">{action.description}</span>}
               </button>
             )) : (

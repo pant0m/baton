@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  paths, type Member, type Project, type UpdateProjectInput, type Workflow,
+  paths, type Member, type Project, type ProjectFolder, type UpdateProjectInput, type Workflow,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, Input, Menu, PropertyRow } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, FolderIcon, Input, Menu, PropertyRow } from "@baton/ui";
 import { useState } from "react";
 import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
@@ -106,6 +106,7 @@ export function ProjectPropertiesPanel({
   workspaceSlug,
   members,
   membersTruncated,
+  folders,
   activeWorkflow,
   canSwitch,
   canChangeLead,
@@ -118,6 +119,7 @@ export function ProjectPropertiesPanel({
   workspaceSlug: string;
   members?: readonly Member[];
   membersTruncated?: boolean;
+  folders?: readonly ProjectFolder[];
   activeWorkflow?: Workflow;
   canSwitch: boolean;
   canChangeLead: boolean;
@@ -261,6 +263,47 @@ export function ProjectPropertiesPanel({
             <span>{isPrivate ? t("projectVisibilityPrivateOption") : t("projectVisibilityWorkspaceShort")}</span>
           </button>
         </PropertyRow>
+
+        {((folders && folders.length > 0) || project.folderId !== null) && (() => {
+          const currentFolder = folders?.find(folder => folder.id === project.folderId);
+          const currentLabel = currentFolder?.name ?? t("projectFolderNone");
+          return (
+            <PropertyRow label={t("projectFolderLabel")}>
+              <Menu
+                label={t("projectInlineFolderAria")}
+                description={currentLabel}
+                disabled={pending}
+                align="end"
+                triggerClassName="max-w-full min-h-7! px-1.5! py-0.5! text-caption text-ink! bg-transparent! hover:bg-surface-subtle!"
+                panelClassName="w-48"
+                icon={(
+                  <span className={`inline-flex min-w-0 items-center gap-1.5 ${currentFolder ? "text-ink" : "text-muted"}`}>
+                    {currentFolder && <FolderIcon className="size-3.5 shrink-0 text-muted" />}
+                    <span className="truncate">{currentLabel}</span>
+                  </span>
+                )}
+                items={[
+                  {
+                    id: "folder-none",
+                    label: t("projectFolderNone"),
+                    selected: project.folderId === null,
+                    onSelect: () => {
+                      if (project.folderId !== null) void save({ folderId: null });
+                    },
+                  },
+                  ...(folders ?? []).map(folder => ({
+                    id: `folder-${folder.id}`,
+                    label: folder.name,
+                    selected: project.folderId === folder.id,
+                    onSelect: () => {
+                      if (project.folderId !== folder.id) void save({ folderId: folder.id });
+                    },
+                  })),
+                ]}
+              />
+            </PropertyRow>
+          );
+        })()}
 
         <PropertyRow label={t("projectStartDate")}>
           <InlineDateControl

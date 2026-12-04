@@ -1,7 +1,9 @@
-import type { Member, ProjectListItem } from "@baton/core";
+import type { Member, ProjectFolder, ProjectListItem } from "@baton/core";
 import { describe, expect, test } from "vitest";
 import {
   canArchiveProject,
+  canCreateProjectFolder,
+  canManageProjectFolder,
   filterProjects,
   groupProjects,
   isProjectArchived,
@@ -25,6 +27,7 @@ function makeProject(id: string, overrides: Partial<ProjectListItem> = {}): Proj
     startDate: "2026-11-01",
     targetDate: "2026-12-15",
     workflowId: "wf-1",
+    folderId: null,
     visibility: "workspace",
     memberCount: 1,
     creator: { type: "member", id: "alice" },
@@ -98,5 +101,35 @@ describe("project-list-model", () => {
     expect(canArchiveProject(p2, "member", "carol", [
       { projectId: "2", userId: "carol", role: "lead", name: "Carol", email: "c@example.test", avatar: "", addedBy: "alice", createdAt: now },
     ])).toBe(true);
+  });
+
+  test("groups by folder in position order with No folder last, and checks folder permissions", () => {
+    const f1: ProjectFolder = { id: "f1", workspaceId: "ws", name: "Core", position: 1, createdBy: "alice", createdAt: now, updatedAt: now };
+    const f2: ProjectFolder = { id: "f2", workspaceId: "ws", name: "Apps", position: 0, createdBy: "bob", createdAt: now, updatedAt: now };
+    const f3: ProjectFolder = { id: "f3", workspaceId: "ws", name: "Empty", position: 2, createdBy: "alice", createdAt: now, updatedAt: now };
+    const list = [
+      makeProject("1", { folderId: "f1" }),
+      makeProject("2", { folderId: null }),
+      makeProject("3", { folderId: "f2" }),
+    ];
+
+    const withEmpty = groupProjects(list, "folder", [alice, bob], false, [f1, f2, f3], { includeEmptyFolders: true });
+    expect(withEmpty.map(g => ({ id: g.id, count: g.projects.length }))).toEqual([
+      { id: "folder:f2", count: 1 },
+      { id: "folder:f1", count: 1 },
+      { id: "folder:f3", count: 0 },
+      { id: "folder:none", count: 1 },
+    ]);
+
+    const nonEmpty = groupProjects(list, "folder", [alice, bob], false, [f1, f2, f3], { includeEmptyFolders: false });
+    expect(nonEmpty.map(g => g.id)).toEqual(["folder:f2", "folder:f1", "folder:none"]);
+
+    expect(canCreateProjectFolder("owner")).toBe(true);
+    expect(canCreateProjectFolder("admin")).toBe(true);
+    expect(canCreateProjectFolder("member")).toBe(false);
+    expect(canManageProjectFolder(f2, "owner", "carol")).toBe(true);
+    expect(canManageProjectFolder(f2, "admin", "carol")).toBe(true);
+    expect(canManageProjectFolder(f2, "member", "bob")).toBe(true);
+    expect(canManageProjectFolder(f2, "member", "carol")).toBe(false);
   });
 });

@@ -11,7 +11,7 @@ const timestamp = "2026-11-27T00:00:00Z";
 export const project = {
   id: "project-1", name: "Atlas", icon: "A", description: "", status: "in_progress", priority: "medium",
   lead: { type: "member", id: "alice" }, creator: { type: "member", id: "alice" },
-  start_date: null, target_date: "2026-12-01", workflow_id: "flow",
+  start_date: null, target_date: "2026-12-01", workflow_id: "flow", folder_id: null,
   created_at: timestamp, updated_at: timestamp, progress: { done: 3, total: 8, cancelled: 2, percent: 38 },
 };
 export const repository = {
@@ -31,6 +31,8 @@ export function mountProject(children: ReactNode, respond?: (path: string, metho
     switch (path) {
       case projectsPath: return Response.json({ projects: [project] });
       case projectPath: return Response.json(project);
+      case `${projectPath}/progress`: return Response.json({ points: [], forecast_completion_date: null, weekly_completion_rate: null });
+      case "/api/project-folders": return Response.json({ folders: [] });
       case resourcesPath: return Response.json({ resources: [] });
       case "/api/members": return Response.json({ members: [
         { user_id: "alice", name: "Alice", email: "alice@example.test", role },

@@ -2,11 +2,15 @@
 
 import type { Project, UpdateProjectInput } from "@baton/core";
 import { Badge, Callout, IconPicker, Input, Textarea } from "@baton/ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { errorMessage } from "../shared/error-message";
 import { ProjectDate, ProjectProgressBar, projectPriorityLabel, projectStatusLabel, projectStatusTones } from "./project-display";
 import { ResourcesPanel } from "./resources-panel";
+
+const ProjectProgressTrend = lazy(() =>
+  import("./project-progress-trend").then(({ ProjectProgressTrend }) => ({ default: ProjectProgressTrend })),
+);
 
 const DESCRIPTION_DEBOUNCE_MS = 1200;
 
@@ -211,6 +215,13 @@ export function ProjectOverviewTab({
               <dd className="mt-1 tabular-nums"><ProjectDate value={project.targetDate} /></dd>
             </div>
           </dl>
+          {!deleting && total > 0 && (
+            <div className="border-t border-divider/70 pt-3">
+              <Suspense fallback={<div className="h-24 animate-pulse rounded-control bg-surface-subtle/60" aria-hidden="true" />}>
+                <ProjectProgressTrend projectId={project.id} targetDate={project.targetDate} enabled={!deleting} />
+              </Suspense>
+            </div>
+          )}
         </section>
       )}
 

@@ -6,7 +6,7 @@ import {
 } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { formatRelativeTime, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -15,6 +15,10 @@ import { findById, findMember } from "../shared/actor-directory";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { useOptionalIssueView } from "../shared/issue-view-provider";
 import { ProjectProgressBar } from "./project-display";
+
+const ProjectProgressTrend = lazy(() =>
+  import("./project-progress-trend").then(({ ProjectProgressTrend }) => ({ default: ProjectProgressTrend })),
+);
 
 type BreakdownDimension = "assignee" | "label";
 
@@ -132,6 +136,13 @@ export function ProjectInsightsPanel({
             </div>
           ))}
         </dl>
+        {!deleting && total > 0 && (
+          <div className="border-t border-divider/70 pt-3">
+            <Suspense fallback={<div className="h-24 animate-pulse rounded-control bg-surface-subtle/60" aria-hidden="true" />}>
+              <ProjectProgressTrend projectId={project.id} targetDate={project.targetDate} enabled={!deleting} />
+            </Suspense>
+          </div>
+        )}
       </section>
 
       {issues.length > 0 && (

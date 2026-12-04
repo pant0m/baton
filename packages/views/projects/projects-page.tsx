@@ -1,19 +1,21 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectsQueryOptions,
-  refreshProjectResources, refreshWorkspaceRepositories, useArchiveProjectMutation, useCreatePinMutation,
-  useCreateProjectMutation, useDeletePinMutation, useDeleteProjectMutation, useRestoreProjectMutation,
-  useUpdateProjectMutation, workflowsQueryOptions,
-  type Project, type ProjectContents, type ProjectListItem, type UpdateProjectInput,
+  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
+  projectsQueryOptions, refreshProjectResources, refreshWorkspaceRepositories, useArchiveProjectMutation,
+  useCreatePinMutation, useCreateProjectFolderMutation, useCreateProjectMutation, useDeletePinMutation,
+  useDeleteProjectFolderMutation, useDeleteProjectMutation, useRestoreProjectMutation,
+  useUpdateProjectFolderMutation, useUpdateProjectMutation, workflowsQueryOptions,
+  type Project, type ProjectContents, type ProjectFolder, type ProjectListItem, type UpdateProjectInput,
 } from "@baton/core";
 import {
-  Badge, Button, Callout, ConfirmDialog, DataTable, EmptyState, Icon, Input, Menu, ProjectBoardIcon,
-  SegmentedControl, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
+  Badge, Button, Callout, ConfirmDialog, DataTable, Dialog, DialogBody, DialogFooter, DialogForm,
+  EmptyState, Field, FolderIcon, Icon, Input, Menu, MoreHorizontalIcon, ProjectBoardIcon, SegmentedControl,
+  TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
   type MenuItem,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatCalendarDate, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
@@ -21,7 +23,7 @@ import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ChiefEmptyAction } from "../shared/chief-empty-action";
-import { errorMessage } from "../shared/error-message";
+import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ProjectBoardView } from "./project-board-view";
 import {
@@ -30,8 +32,8 @@ import {
 } from "./project-display";
 import { ProjectForm } from "./project-form";
 import {
-  canArchiveProject, canChangeProjectLead, canDeleteProject, DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects,
-  isProjectOverdue, projectScopeCounts, sortProjects,
+  canArchiveProject, canChangeProjectLead, canCreateProjectFolder, canDeleteProject, canManageProjectFolder,
+  DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects, isProjectOverdue, projectScopeCounts, sortProjects,
   type ProjectColumnKey, type ProjectGroupBy, type ProjectLayout, type ProjectScope,
   type ProjectSortDir, type ProjectSortField,
 } from "./project-list-model";
@@ -47,6 +49,10 @@ const priorityOrder = ["urgent", "high", "medium", "low", "none"] as const satis
 const toolbarMenuClass = "min-h-8! border border-divider bg-surface! px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
 
 type ContextMenuState = { project: ProjectListItem; x: number; y: number };
+type FolderDialogState =
+  | { type: "create" }
+  | { type: "rename"; folder: ProjectFolder }
+  | { type: "delete"; folder: ProjectFolder };
 
 export function ProjectsPage() {
   useLanguage();
@@ -61,6 +67,7 @@ export function ProjectsPage() {
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const workflowsQuery = useQuery(workflowsQueryOptions(api, workspace.id));
+  const foldersQuery = useQuery({ ...projectFoldersQueryOptions(api, workspace.id), retry: false });
   const pinsQuery = useQuery({ ...pinsQueryOptions(api, workspace.id), retry: false });
 
   const create = useCreateProjectMutation(api, workspace.id);
@@ -68,12 +75,19 @@ export function ProjectsPage() {
   const archive = useArchiveProjectMutation(api, workspace.id);
   const restore = useRestoreProjectMutation(api, workspace.id);
   const remove = useDeleteProjectMutation(api, workspace.id);
+  const createFolder = useCreateProjectFolderMutation(api, workspace.id);
+  const updateFolder = useUpdateProjectFolderMutation(api, workspace.id);
+  const deleteFolder = useDeleteProjectFolderMutation(api, workspace.id);
   const createPin = useCreatePinMutation(api, workspace.id);
   const deletePin = useDeletePinMutation(api, workspace.id);
 
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string>();
   const [deletingProject, setDeletingProject] = useState<ProjectListItem>();
+  const [folderDialog, setFolderDialog] = useState<FolderDialogState>();
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
+  const [dragOverGroupId, setDragOverGroupId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const contextAnchorRef = useRef<HTMLButtonElement>(null);
 
@@ -107,6 +121,8 @@ export function ProjectsPage() {
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
   const workflows = workflowsQuery.data?.workflows;
+  const folders = useMemo(() => foldersQuery.data?.folders ?? [], [foldersQuery.data?.folders]);
+  const canCreateFolder = canCreateProjectFolder(workspace.role);
 
   const pinnedIds = useMemo(
     () => new Set((pinsQuery.data?.pins ?? []).filter(pin => pin.itemType === "project").map(pin => pin.itemId)),
@@ -242,6 +258,10 @@ export function ProjectsPage() {
       selected: groupBy === "none", onSelect: () => setGroupBy("none"),
     },
     {
+      id: "group-folder", group: t("projectGroupByLabel"), label: t("projectGroupFolder"),
+      selected: groupBy === "folder", onSelect: () => setGroupBy("folder"),
+    },
+    {
       id: "group-status", group: t("projectGroupByLabel"), label: t("projectStatus"),
       selected: groupBy === "status", onSelect: () => setGroupBy("status"),
     },
@@ -315,9 +335,30 @@ export function ProjectsPage() {
   }}>{t("projectCreate")}</Button>;
 
   const tableGroups = useMemo(() => {
-    if (!filteredProjects?.length || groupBy === "none") return null;
-    return groupProjects(filteredProjects, groupBy, members ?? [], membersQuery.data?.truncated);
-  }, [filteredProjects, groupBy, members, membersQuery.data?.truncated]);
+    if (!filteredProjects || groupBy === "none") return null;
+    if (groupBy !== "folder" && filteredProjects.length === 0) return null;
+    return groupProjects(filteredProjects, groupBy, members ?? [], membersQuery.data?.truncated, folders, {
+      includeEmptyFolders: groupBy === "folder" && !hasActiveFilters,
+    });
+  }, [filteredProjects, folders, groupBy, hasActiveFilters, members, membersQuery.data?.truncated]);
+
+  function toggleGroupCollapsed(groupId: string) {
+    setCollapsedGroups(current => ({ ...current, [groupId]: !current[groupId] }));
+  }
+
+  function handleDropOnFolderGroup(groupId: string, folderId: string | null, rawProjectId: string) {
+    setDragOverGroupId(null);
+    setDraggingProjectId(null);
+    const projectId = rawProjectId || draggingProjectId;
+    if (!projectId || !projects) return;
+    const dragged = projects.find(item => item.id === projectId);
+    if (!dragged || dragged.folderId === folderId) return;
+    handleInlineUpdate(dragged, { folderId });
+    // Expand the target folder if it was collapsed so the moved project is visible.
+    if (collapsedGroups[groupId]) {
+      setCollapsedGroups(current => ({ ...current, [groupId]: false }));
+    }
+  }
 
   function renderSortableHeader(field: Exclude<ProjectSortField, "default">, label: string) {
     const active = sortField === field;
@@ -335,7 +376,7 @@ export function ProjectsPage() {
     );
   }
 
-  function renderTable(rows: readonly ProjectListItem[]) {
+  function renderTable(rows: readonly ProjectListItem[], draggableRows = false) {
     return (
       <DataTable>
         <TableHead>
@@ -355,6 +396,18 @@ export function ProjectsPage() {
             return (
               <TableRow
                 key={project.id}
+                draggable={draggableRows}
+                className={draggableRows ? "cursor-grab active:cursor-grabbing" : undefined}
+                onDragStart={draggableRows ? event => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("application/x-baton-project-id", project.id);
+                  event.dataTransfer.setData("text/plain", project.id);
+                  setDraggingProjectId(project.id);
+                } : undefined}
+                onDragEnd={draggableRows ? () => {
+                  setDraggingProjectId(null);
+                  setDragOverGroupId(null);
+                } : undefined}
                 onContextMenu={event => {
                   event.preventDefault();
                   setContextMenu({ project, x: event.clientX, y: event.clientY });
@@ -441,6 +494,7 @@ export function ProjectsPage() {
                     project={project}
                     workspaceSlug={workspace.slug}
                     pinned={pinnedIds.has(project.id)}
+                    folders={folders}
                     canArchive={canArchiveProject(project, workspace.role, me.user.id)}
                     canDelete={canDeleteProject(project, workspace.role, me.user.id)}
                     onUpdate={input => handleInlineUpdate(project, input)}
@@ -483,7 +537,16 @@ export function ProjectsPage() {
             />
           )}
         </div>
-        {projects?.length !== 0 && createButton}
+        {projects?.length !== 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreateFolder && (
+              <Button variant="secondary" onClick={() => setFolderDialog({ type: "create" })}>
+                {t("projectFolderCreate")}
+              </Button>
+            )}
+            {createButton}
+          </div>
+        )}
       </header>
 
       <LoadFeedback queries={[projectsQuery, membersQuery, workflowsQuery]} />
@@ -605,6 +668,17 @@ export function ProjectsPage() {
                 {sortDir === "asc" ? "↑" : "↓"}
               </Button>
             )}
+            {folders.length > 0 && (
+              <Button
+                variant={groupBy === "folder" ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={groupBy === "folder"}
+                onClick={() => setGroupBy(current => (current === "folder" ? "none" : "folder"))}
+              >
+                <FolderIcon className="size-3.5 shrink-0" />
+                <span>{t("projectGroupFolder")}</span>
+              </Button>
+            )}
             <SegmentedControl
               label={t("projectLayoutLabel")}
               value={layout}
@@ -639,23 +713,108 @@ export function ProjectsPage() {
 
       {!!filteredProjects?.length && layout === "table" && tableGroups && (
         <div className="grid gap-5">
-          {tableGroups.map(group => (
-            <section key={group.id} aria-label={group.label} className="grid gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-control font-semibold text-ink">{group.label}</h2>
-                <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
-                  {group.projects.length}
-                </span>
-              </div>
-              {renderTable(group.projects)}
-            </section>
-          ))}
+          {tableGroups.map(group => {
+            const isFolderGroup = groupBy === "folder";
+            const collapsed = isFolderGroup && Boolean(collapsedGroups[group.id]);
+            const dropActive = isFolderGroup && dragOverGroupId === group.id;
+            const folder = group.folder ?? null;
+            const canManageFolder = Boolean(folder && canManageProjectFolder(folder, workspace.role, me.user.id));
+
+            return (
+              <section
+                key={group.id}
+                role="region"
+                aria-label={group.label}
+                onDragOver={isFolderGroup ? event => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (dragOverGroupId !== group.id) setDragOverGroupId(group.id);
+                } : undefined}
+                onDragLeave={isFolderGroup ? event => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDragOverGroupId(current => (current === group.id ? null : current));
+                  }
+                } : undefined}
+                onDrop={isFolderGroup ? event => {
+                  event.preventDefault();
+                  handleDropOnFolderGroup(
+                    group.id,
+                    folder ? folder.id : null,
+                    event.dataTransfer.getData("application/x-baton-project-id"),
+                  );
+                } : undefined}
+                className={`grid gap-2 transition-colors ${
+                  dropActive ? "rounded-panel bg-surface-subtle/60 p-2 -m-2 ring-2 ring-action/50" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {isFolderGroup ? (
+                      <h2 className="min-w-0 text-control font-semibold text-ink">
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed}
+                          onClick={() => toggleGroupCollapsed(group.id)}
+                          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-control px-1 py-0.5 text-left transition-colors hover:bg-surface-subtle"
+                        >
+                          <span aria-hidden="true" className="text-caption text-muted">{collapsed ? "▸" : "▾"}</span>
+                          {folder && <FolderIcon className="size-4 shrink-0 text-muted" />}
+                          <span className="truncate">{group.label}</span>
+                        </button>
+                      </h2>
+                    ) : (
+                      <h2 className="text-control font-semibold text-ink">{group.label}</h2>
+                    )}
+                    <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+                      {group.projects.length}
+                    </span>
+                  </div>
+                  {folder && canManageFolder && (
+                    <Menu
+                      label={t("projectFolderActionsNamed", { name: folder.name })}
+                      icon={<MoreHorizontalIcon />}
+                      triggerClassName="size-7! px-0! text-muted hover:text-ink"
+                      panelClassName="end-0 w-44"
+                      items={[
+                        {
+                          id: "rename-folder",
+                          label: t("projectFolderRename"),
+                          onSelect: () => setFolderDialog({ type: "rename", folder }),
+                        },
+                        {
+                          id: "delete-folder",
+                          label: t("projectFolderDelete"),
+                          danger: true,
+                          separatorBefore: true,
+                          onSelect: () => {
+                            deleteFolder.reset();
+                            setFolderDialog({ type: "delete", folder });
+                          },
+                        },
+                      ]}
+                    />
+                  )}
+                </div>
+                {!collapsed && (
+                  group.projects.length > 0
+                    ? renderTable(group.projects, isFolderGroup)
+                    : (
+                      <p className="rounded-panel border border-dashed border-divider px-4 py-3 text-caption text-muted">
+                        {t("projectFolderEmpty")}
+                      </p>
+                    )
+                )}
+              </section>
+            );
+          })}
         </div>
       )}
 
       {!!filteredProjects?.length && layout === "board" && (
         <ProjectBoardView
           projects={filteredProjects}
+          folders={folders}
+          includeEmptyFolders={groupBy === "folder" && !hasActiveFilters}
           groupBy={groupBy}
           members={members ?? []}
           membersTruncated={membersQuery.data?.truncated}
@@ -688,6 +847,7 @@ export function ProjectsPage() {
             project: contextMenu.project,
             workspaceSlug: workspace.slug,
             pinned: pinnedIds.has(contextMenu.project.id),
+            folders,
             canArchive: canArchiveProject(contextMenu.project, workspace.role, me.user.id),
             canDelete: canDeleteProject(contextMenu.project, workspace.role, me.user.id),
             onUpdate: input => handleInlineUpdate(contextMenu.project, input),
@@ -767,6 +927,114 @@ export function ProjectsPage() {
           </p>
         </ConfirmDialog>
       )}
+
+      {(folderDialog?.type === "create" || folderDialog?.type === "rename") && (
+        <ProjectFolderDialog
+          folder={folderDialog.type === "rename" ? folderDialog.folder : undefined}
+          pending={createFolder.isPending || updateFolder.isPending}
+          onClose={() => setFolderDialog(undefined)}
+          onSave={async name => {
+            if (folderDialog.type === "rename") {
+              await updateFolder.mutateAsync({ id: folderDialog.folder.id, input: { name } });
+            } else {
+              await createFolder.mutateAsync({ name });
+              if (groupBy === "none") setGroupBy("folder");
+            }
+          }}
+        />
+      )}
+
+      {folderDialog?.type === "delete" && (
+        <ConfirmDialog
+          title={t("projectFolderConfirmDelete")}
+          cancelLabel={t("cancel")}
+          pending={deleteFolder.isPending}
+          error={deleteFolder.isError ? errorMessage(deleteFolder.error) : undefined}
+          onClose={() => {
+            deleteFolder.reset();
+            setFolderDialog(undefined);
+          }}
+          onConfirm={() => {
+            void deleteFolder.mutateAsync(folderDialog.folder.id).then(() => {
+              setFolderDialog(undefined);
+            }, () => {});
+          }}
+        >
+          <p className="text-muted">{t("projectFolderDeleteWarning", { name: folderDialog.folder.name })}</p>
+        </ConfirmDialog>
+      )}
     </section>
+  );
+}
+
+function ProjectFolderDialog({
+  folder,
+  pending,
+  onClose,
+  onSave,
+}: {
+  folder?: ProjectFolder;
+  pending: boolean;
+  onClose: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(folder?.name ?? "");
+  const [errors, setErrors] = useState<{ name?: string; general?: string }>({});
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setErrors({ name: t("projectFolderNameRequired") });
+      return;
+    }
+    setErrors({});
+    try {
+      await onSave(trimmed);
+      onClose();
+    } catch (cause) {
+      if (validationField(cause) === "name") {
+        setErrors({ name: errorMessage(cause) });
+      } else {
+        setErrors({ general: errorMessage(cause) });
+      }
+    }
+  }
+
+  return (
+    <Dialog
+      title={t(folder ? "projectFolderRename" : "projectFolderCreate")}
+      busy={pending}
+      onClose={onClose}
+    >
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <div className="grid gap-3">
+            {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
+            <Field label={t("projectFolderNameLabel")} error={errors.name}>
+              {props => (
+                <Input
+                  {...props}
+                  autoFocus
+                  required
+                  maxLength={80}
+                  disabled={pending}
+                  value={name}
+                  onChange={event => {
+                    setName(event.currentTarget.value);
+                    setErrors({});
+                  }}
+                />
+              )}
+            </Field>
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="submit" loading={pending}>{t("save")}</Button>
+          <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
   );
 }
