@@ -129,6 +129,7 @@ test("AutopilotsPage lists schedule/webhook autopilots, triggers runs, expands r
 
   expect(await screen.findByText("Nightly Dependency Audit")).toBeTruthy();
   expect(screen.getByText(t("autopilotTriggerSchedule"))).toBeTruthy();
+  expect(screen.getByText(t("autopilotsScopeHint"))).toBeTruthy();
   expect(screen.getByText(t("autopilotTriggerWebhook"))).toBeTruthy();
   expect(screen.getByText(/\/api\/webhooks\/autopilots\/wh_sec••••cdef/u)).toBeTruthy();
   expect(screen.getByText(t("autopilotRunCount", { count: 5 }))).toBeTruthy();

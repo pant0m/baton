@@ -1,29 +1,19 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { CloseIcon, IconButton, NavTabs, PanelDialog } from "@baton/ui";
-import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { t, type MessageKey } from "../i18n";
+import { Button, CloseIcon, Icon, IconButton, Input, NavTabs, PanelDialog } from "@baton/ui";
+import { Suspense, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { t } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useQuickChat } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
-  getSettingsSections, settingsSection, type SettingsGroup, type SettingsSection, type SettingsSectionKey, type SettingsView,
+  getSettingsSections, settingsSection, type SettingsSection, type SettingsSectionKey, type SettingsView,
 } from "./settings-sections";
 
-// The settings root has always opened on the status library.
-const defaultSection: SettingsSectionKey = "statuses";
-// The navigation's groups, in order. The first and the last carry no heading.
-const groups: readonly { group: SettingsGroup; title?: MessageKey }[] = [
-  { group: "basics" },
-  { group: "issues", title: "settingsGroupIssues" },
-  { group: "agents", title: "settingsGroupAgents" },
-  { group: "connections", title: "settingsGroupConnections" },
-  { group: "access", title: "settingsGroupAccess" },
-  { group: "system" },
-];
+const defaultSection: SettingsSectionKey = "general";
 
 /** Maps a settings path to what the dialog shows; undefined when the path is outside settings. Unknown pages fall back to the default section. */
 export function settingsViewOf(slug: string, pathname: string, hasDesktop = false): SettingsView | undefined {
@@ -45,6 +35,7 @@ export function settingsViewOf(slug: string, pathname: string, hasDesktop = fals
 }
 
 function SectionGroup({ title, items, slug }: { title?: string; items: readonly SettingsSection[]; slug: string }) {
+  if (!items.length) return null;
   return (
     <div className="grid gap-1">
       {title !== undefined && <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">{title}</p>}
@@ -75,6 +66,21 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const sidebar = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
 
+  const [filter, setFilter] = useState("");
+  const [filterSection, setFilterSection] = useState(current.key);
+  if (filterSection !== current.key) {
+    setFilterSection(current.key);
+    setFilter("");
+  }
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedId = useId();
+  const query = filter.trim().toLowerCase();
+  const matches = sections.filter(section =>
+    t(section.labelKey).toLowerCase().includes(query) || section.keywords.toLowerCase().includes(query));
+  const advanced = matches.filter(section => section.tier === "advanced");
+  const forceExpanded = current.tier === "advanced" || query !== "";
+  const expanded = forceExpanded || advancedOpen;
+
   useLayoutEffect(() => {
     const aside = sidebar.current;
     const sidebarVisible = aside !== null &&
@@ -83,9 +89,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     const activeLink = sidebarVisible
       ? aside.querySelector<HTMLAnchorElement>('a[aria-current="page"]')
       : null;
-    if (activeLink) activeLink.focus({ preventScroll: true });
+    if (activeLink) activeLink.focus();
     else body.current?.focus({ preventScroll: true });
-  }, []);
+  }, [current.key]);
 
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
@@ -95,11 +101,25 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     <PanelDialog label={t("settings")} onClose={onClose}>
       <aside ref={sidebar} className="hidden w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-divider bg-chrome p-3 md:flex">
         <h2 className="px-2.5 pt-1.5 text-heading font-semibold tracking-tight">{t("settings")}</h2>
+        <Input type="search" aria-label={t("settingsFilter")} placeholder={t("settingsFilter")}
+          value={filter} onChange={event => setFilter(event.currentTarget.value)} />
         <nav aria-label={t("settingsNav")} className="grid gap-4">
-          {groups.map(({ group, title }) => (
-            <SectionGroup key={group} title={title && t(title)} slug={slug}
-              items={sections.filter(section => section.group === group)} />
-          ))}
+          <SectionGroup slug={slug} items={matches.filter(section => section.tier === "core" && section.group === "basics")} />
+          <SectionGroup slug={slug} title={t("settingsGroupWorkspace")}
+            items={matches.filter(section => section.tier === "core" && section.group === "workspace")} />
+          {advanced.length > 0 && (
+            <div className="grid gap-1">
+              <Button size="sm" variant="ghost" className="w-full justify-between" aria-expanded={expanded}
+                aria-controls={advancedId} disabled={forceExpanded} onClick={() => setAdvancedOpen(!advancedOpen)}>
+                {t("settingsGroupAdvanced")}
+                <Icon className={`size-4 shrink-0 ${expanded ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></Icon>
+              </Button>
+              <div id={advancedId} hidden={!expanded}>
+                <SectionGroup slug={slug} items={advanced} />
+              </div>
+            </div>
+          )}
+          {matches.length === 0 && <p role="status" className="px-2.5 text-caption text-muted">{t("settingsFilterEmpty")}</p>}
         </nav>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
