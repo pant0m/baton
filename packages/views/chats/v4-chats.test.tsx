@@ -324,6 +324,27 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
   expect(within(starters).getByText(t("chatChiefStarterDigestTitle"))).toBeTruthy();
   fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterTaskTitle"), "u") }));
   expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value", t("chatChiefStarterTaskPrompt"));
+
+  // Clear draft so starters reappear, then verify daily digest injects the detected browser IANA timezone.
+  fireEvent.change(screen.getByLabelText(t("chatComposerLabel")), { target: { value: "" } });
+  const startersAgain = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
+  const origDateTimeFormat = Intl.DateTimeFormat;
+  vi.spyOn(Intl, "DateTimeFormat").mockImplementation((...args) => {
+    const fmt = origDateTimeFormat(...args);
+    return {
+      ...fmt,
+      resolvedOptions: () => ({ ...fmt.resolvedOptions(), timeZone: "America/Los_Angeles" }),
+    } as Intl.DateTimeFormat;
+  });
+  try {
+    fireEvent.click(within(startersAgain).getByRole("button", { name: new RegExp(t("chatChiefStarterDigestTitle"), "u") }));
+    const digestValue = (screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement).value;
+    expect(digestValue).toContain("America/Los_Angeles");
+    expect(digestValue).not.toContain("北京时间");
+    expect(digestValue).not.toContain("Beijing time");
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 test("empty chat renders custom per-agent conversation_starters when configured", async () => {

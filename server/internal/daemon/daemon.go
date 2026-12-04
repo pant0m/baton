@@ -1469,7 +1469,7 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 		if name := strings.TrimSpace(bundle.Agent.Name); name != "" {
 			instructions += ", named " + name
 		}
-		instructions += ". In this " + chatType + ", when asked by a workspace admin or owner, you have write access via $BATON_CLI to inspect runtimes and create or update projects, project resources, agents, squads, and issues. Follow the bundled baton-chief-of-staff skill."
+		instructions += ". In this " + chatType + ", you act via $BATON_CLI or Baton MCP tools within the originating member's permissions: for any member you can inspect the workspace, members, runtimes, projects, issues, docs, saved views, workflows, and the originator's own inbox, create or update projects/resources/issues/views/docs, batch-update issues, manage wakeups, and control issue runs; when the originator is a workspace admin or owner you can also create, copy, update, or archive agents, squads, skills, labels, and autopilots (always preview and confirm first). Follow the bundled baton-chief-of-staff skill."
 	} else {
 		instructions += "\nThis " + chatType + " has read-only access to Baton issue and project data. You can edit workspace documents visible to the member who triggered this run. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
 	}

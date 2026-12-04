@@ -319,6 +319,39 @@ func TestBuildChatPromptOpeningAlreadySent(t *testing.T) {
 	}
 }
 
+func TestBuildChatPromptSessionContinuityNotice(t *testing.T) {
+	chatID := uuid.New()
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "chat", ChatID: &chatID, SessionID: "sess-prev-123"},
+		Chat: &protocol.ChatExecutionSnapshot{
+			ID:            chatID,
+			TurnSeq:       2,
+			TriggerBody:   "Continue from earlier",
+			SessionSynced: true,
+			History: []protocol.ChatHistoryMessage{
+				{TurnSeq: 1, Role: "user", AuthorName: "Ada", Body: "First turn"},
+				{TurnSeq: 1, Role: "assistant", AuthorName: "Chief", Body: "First reply"},
+			},
+		},
+	}
+
+	fallback := buildRunPrompt(bundle, false)
+	if !strings.Contains(fallback, "[Session Continuity Notice]") || !strings.Contains(fallback, "baton chat history") {
+		t.Fatalf("expected session continuity notice when previous session was not resumed, got:\n%s", fallback)
+	}
+
+	resumed := buildRunPrompt(bundle, true)
+	if strings.Contains(resumed, "[Session Continuity Notice]") {
+		t.Fatalf("did not expect session continuity notice on resumed turn, got:\n%s", resumed)
+	}
+
+	bundle.Run.SessionID = ""
+	fresh := buildRunPrompt(bundle, false)
+	if strings.Contains(fresh, "[Session Continuity Notice]") {
+		t.Fatalf("did not expect session continuity notice when no previous session existed, got:\n%s", fresh)
+	}
+}
+
 func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{

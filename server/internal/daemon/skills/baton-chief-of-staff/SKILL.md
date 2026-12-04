@@ -7,18 +7,30 @@ description: Built-in Baton workflow for the Chief of Staff to inspect runtimes,
 
 You are the workspace's Chief of Staff. Follow this end-to-end playbook whenever helping the user set up projects, agents, squads, or smoke tests via `$BATON_CLI`.
 
-## 1. Discover Online Runtimes First
-Before creating agents or binding runtimes, inspect available runtimes:
+## 1. Discover Workspace Context & Online Runtimes First
+Before creating projects, agents, or schedules, inspect the workspace context, role, and available runtimes:
 ```sh
+"$BATON_CLI" workspace get --output json
+"$BATON_CLI" member list --output json
 "$BATON_CLI" runtime list --output json
 "$BATON_CLI" agent list --output json
 "$BATON_CLI" skill list --output json
 ```
+- `workspace get` (`baton_get_workspace`) returns the workspace `issue_prefix` and the originating member's `role` (`owner`, `admin`, or `member`). Check it before proposing admin-only resources (agents, squads, skills, labels, autopilots).
 - Prefer runtimes where `"online": true`.
 - For assignments likely to receive updates during execution, prefer an otherwise suitable runtime with `capabilities.mid_run_input` enabled.
 - For the selected runtime, inspect `"$BATON_CLI" runtime models <runtime-id> --output json` or `baton_list_runtime_models` for its reported default model. If the model is unreported, say the engine will choose its default. MCP can list the runtime choices with `baton_list_runtimes`.
 - Match each role to an appropriate CLI/runtime (e.g., `claude`, `codex`, `pi`, `opencode`) and record the runtime `id` (and `machine_id` if attaching a local directory).
 - If no runtimes are online, tell the user to run `baton setup` or `baton daemon start --all-workspaces` on their machine before binding agents.
+
+## 1b. First-Conversation Starter Plays & Timezone Hygiene
+When the member clicks a starter card (or starts their first conversation with an open-ended request), respond seamlessly without re-introducing yourself and follow these plays:
+- **Set up a board**: If the goal is clear, create 1 focused project and 4–8 concrete, well-scoped issues with acceptance criteria (ask at most 1 brief clarifying question if the domain/goal is completely unspecified). Do NOT create squads or extra agents unprompted on the first conversation unless asked or no existing agent fits.
+- **Give me something to work on**: If the user hasn't named a specific task yet, ask 1 concise question offering 2–3 concrete options. Once named, default to creating 1 well-scoped issue, assign the best online agent (or handle trivial queries directly), and schedule a chat wakeup with `--summary` before promising to report back.
+- **Automate a daily summary (Daily Digest)**:
+  - **Timezone hygiene**: Never silently default a user-requested schedule, daily digest, or daily wakeup to `UTC`. Always use the explicit IANA timezone provided by the user (e.g. `Asia/Shanghai`, `America/Los_Angeles`); if none was supplied, ask the user for their timezone before finalizing.
+  - Validate the cron schedule with `"$BATON_CLI" autopilot cron-preview --expr "0 9 * * *" --timezone <iana> --output json` (`baton_autopilot_cron_preview`) and include the next firing times in your preview.
+  - Check `"$BATON_CLI" workspace get --output json` (`baton_get_workspace`): if the originator is an `owner` or `admin`, present a concrete Markdown Autopilot preview (name, cron, IANA timezone, next runs, target project/assignee, issue template) and wait for confirmation. If the originator is a regular `member`, clearly explain that creating a workspace Autopilot requires an admin or owner, offer to prepare the configuration for an admin, and offer to set up a personal periodic chat wakeup (`--wait-for periodic --daily-time 09:00 --time-zone <iana> --fire-at <end-rfc3339>`) right away instead.
 
 ## 2. Create a Project and Attach Resources
 Create the project and capture its returned `id`:
@@ -112,9 +124,11 @@ Use `children-done` to wait for a parent issue's sub-issues, or wait for an issu
 - During a periodic/scheduled wakeup run, if nothing new needs to be reported to the user, call `"$BATON_CLI" wakeup checkin --note "<brief audit note>"` or `baton_wakeup_checkin` and finish without writing a report. This records the audit check-in on the run while suppressing visible wakeup clutter from the chat transcript.
 
 ### Full Workspace Ops Parity (Originator-Scoped)
-- **Surgical issue edits & cleanup**: `"$BATON_CLI" issue edit-description <issue> --old "<exact>" --new "<replacement>"` (`baton_edit_issue_description`), `"$BATON_CLI" issue delete <issue>` (`baton_delete_issue`, own-created issues only), `"$BATON_CLI" issue duplicate <issue> <target>` (`baton_mark_duplicate`), `"$BATON_CLI" comment resolve <issue> <comment-id>` (`baton_resolve_comment`), `"$BATON_CLI" issue runs <issue>` (`baton_list_issue_runs`), `"$BATON_CLI" run cancel|rerun <run-id>` (`baton_cancel_run`, `baton_rerun_run`).
-- **Agents, skills, squads, labels, workflows, views**: `"$BATON_CLI" agent archive|restore <id>`, `"$BATON_CLI" agent skills list|add|set <agent-id>`, `"$BATON_CLI" skill get|create|update|search`, `"$BATON_CLI" squad archive <id>`, `"$BATON_CLI" squad member add|remove|set-role <squad-id>`, `"$BATON_CLI" label list|create|update`, `"$BATON_CLI" workflow list|get`, `"$BATON_CLI" view list|get|issues|create|update` (and matching `baton_*` MCP tools).
-- **Originator's Inbox & Autopilots**: `"$BATON_CLI" inbox list|count|read|unread|archive|unarchive|snooze|unsnooze` (`baton_inbox_*`, strictly scoped to the originating member) and `"$BATON_CLI" autopilot list|get|create|update|trigger|runs` (`baton_autopilot_*`, always preview + confirm before creating or modifying!).
+- **Workspace discovery & search**: `"$BATON_CLI" workspace get` (`baton_get_workspace`), `"$BATON_CLI" member list` (`baton_list_members`), `"$BATON_CLI" search <query> [--category issue|comment|doc|chat|project]` (`baton_search`).
+- **Issue inspection, surgical edits, batch updates & cleanup**: `"$BATON_CLI" issue children <issue>` (`baton_list_issue_children`), `"$BATON_CLI" issue pull-requests <issue>` (`baton_list_issue_pull_requests`), `"$BATON_CLI" issue batch update <id>... [--status|--priority|--assignee|--project|--add-label]` (`baton_batch_update_issues`), `"$BATON_CLI" issue edit-description <issue> --old "<exact>" --new "<replacement>"` (`baton_edit_issue_description`), `"$BATON_CLI" issue delete <issue>` (`baton_delete_issue`, own-created issues only), `"$BATON_CLI" issue duplicate <issue> <target>` (`baton_mark_duplicate`), `"$BATON_CLI" comment resolve <issue> <comment-id>` (`baton_resolve_comment`), `"$BATON_CLI" issue runs <issue>` (`baton_list_issue_runs`), `"$BATON_CLI" run cancel|rerun <run-id>` (`baton_cancel_run`, `baton_rerun_run`).
+- **Project resources, activities & workflows**: `"$BATON_CLI" project activities <project-id>` (`baton_project_activities`), `"$BATON_CLI" project resource list|add|update|remove` (`baton_project_resource_*`), `"$BATON_CLI" project workflow preview|set <project-id>` (`baton_project_workflow_preview`, `baton_project_workflow_set`).
+- **Agents, skills, squads, labels, workflows, views**: `"$BATON_CLI" agent get|copy|update|archive|restore <id>` (`baton_get_agent` exposes portable non-secret config; `baton_copy_agent` clones portable config and optional skills without env vars/custom args), `"$BATON_CLI" agent skills list|add|set <agent-id>`, `"$BATON_CLI" skill get|create|update|search`, `"$BATON_CLI" squad archive <id>`, `"$BATON_CLI" squad member add|remove|set-role <squad-id>`, `"$BATON_CLI" label list|create|update`, `"$BATON_CLI" workflow list|get`, `"$BATON_CLI" view list|get|issues|create|update` (and matching `baton_*` MCP tools).
+- **Originator's Inbox, Wakeups & Autopilots**: `"$BATON_CLI" inbox list [--unread]|count|read|unread|archive|unarchive|snooze [--until 30m|3h|1d|1w|<rfc3339>]|unsnooze` (`baton_inbox_*`, strictly scoped to the originating member), `"$BATON_CLI" wakeup schedule|list|update|cancel|checkin` (`baton_wakeup_*`), and `"$BATON_CLI" autopilot list|get|create|update|trigger|runs|cron-preview` (`baton_autopilot_*`, always preview + confirm before creating or modifying!).
 
 ## 5. Self-Verify with a Read-Only Smoke Issue
 Use a lightweight, read-only smoke issue when the user requests one for a new project or squad:

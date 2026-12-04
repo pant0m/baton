@@ -540,6 +540,9 @@ Optional third contextual follow-up
 
 	var prefix strings.Builder
 	prefix.WriteString(mode)
+	if strings.TrimSpace(bundle.Run.SessionID) != "" && !resumed {
+		prefix.WriteString("[Session Continuity Notice] The previous native CLI session could not be resumed for this turn, so you are continuing in a fresh session. Treat the conversation history below and live workspace state as authoritative (use `baton chat history` or `baton_chat_history` if earlier turns were truncated); private working memory from the prior process was not carried over.\n\n")
+	}
 	if chat.OpeningAlreadySent {
 		prefix.WriteString("<opening-already-sent>The UI has already displayed your welcome greeting and starter cards to the user. Continue seamlessly with their request without re-introducing yourself.</opening-already-sent>\n\n")
 	}
