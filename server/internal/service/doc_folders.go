@@ -388,7 +388,7 @@ func (s *DocService) MoveFolder(ctx context.Context, wsID, id uuid.UUID, actor A
 
 // DeleteFolder soft-deletes a folder (human-only) and atomically promotes its
 // direct child folders and documents up to the deleted folder's parent (or root).
-func (s *DocService) DeleteFolder(ctx context.Context, wsID, id uuid.UUID, actor Actor) error {
+func (s *DocService) DeleteFolder(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string) error {
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return err
 	}
@@ -414,6 +414,13 @@ func (s *DocService) DeleteFolder(ctx context.Context, wsID, id uuid.UUID, actor
 		}
 		if err != nil {
 			return fmt.Errorf("lock doc folder for delete: %w", err)
+		}
+		allowed, err := canDeleteDocResource(ctx, q, wsID, folder.CreatedByType, folder.CreatedByID, actor, role)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrDocDeleteForbidden
 		}
 		now := s.now()
 		if err := q.ReparentDocFolderChildren(ctx, db.ReparentDocFolderChildrenParams{

@@ -74,16 +74,111 @@ export function blockAuthors(
     : result;
 }
 
+type AnchorComment = Pick<
+  DocComment,
+  "id" | "parentId" | "anchorQuote" | "anchorPrefix" | "anchorSuffix"
+> & { resolvedAt?: string | null };
+
+interface MatchedAnchor {
+  id: string | null;
+  resolvedAt?: string | null;
+  from: number;
+  to: number;
+}
+
+function matchAnchorRanges(
+  doc: Node,
+  anchors: readonly (AnchorComment | (SelectionAnchor & { id: null; parentId: null; resolvedAt?: null }))[],
+): MatchedAnchor[] {
+  if (!anchors.some((c) => !c.parentId && c.anchorQuote)) return [];
+  let text = "";
+  const positions: number[] = [];
+  let firstBlock = true;
+  doc.descendants((node, pos) => {
+    const value = node.isText
+      ? node.text!
+      : node.isLeaf
+        ? leafText(node)
+        : "";
+    if (node.isTextblock || (node.isBlock && value)) {
+      if (!firstBlock) {
+        text += "\n\n";
+        positions.push(-1, -1);
+      }
+      firstBlock = false;
+    }
+    text += value;
+    // A chip has one ProseMirror position regardless of its label length.
+    for (let i = 0; i < value.length; i++)
+      positions.push(node.isText ? pos + i : pos);
+  });
+
+  const matched: MatchedAnchor[] = [];
+  for (const c of anchors) {
+    if (c.parentId || !c.anchorQuote) continue;
+    let quote = c.anchorQuote;
+    if (!text.includes(quote)) {
+      // Older discussions selected source Markdown, including formatting.
+      if (!encode(doc).includes(quote)) continue;
+      const decoded = decode(quote, doc.type.schema);
+      quote = decoded.textBetween(0, decoded.content.size, "\n\n", leafText);
+      if (!quote || text.indexOf(quote) !== text.lastIndexOf(quote)) continue;
+    }
+    let best = -1,
+      score = -1;
+    for (
+      let i = text.indexOf(quote);
+      i >= 0;
+      i = text.indexOf(quote, i + 1)
+    ) {
+      let weight = 0;
+      for (
+        let j = 1;
+        j <= c.anchorPrefix.length && text[i - j] === c.anchorPrefix.at(-j);
+        j++
+      )
+        weight++;
+      for (
+        let j = 0;
+        j < c.anchorSuffix.length &&
+        text[i + quote.length + j] === c.anchorSuffix[j];
+        j++
+      )
+        weight++;
+      if (weight > score) {
+        score = weight;
+        best = i;
+      }
+    }
+    const from = positions[best],
+      last = positions[best + quote.length - 1];
+    if (from !== undefined && from >= 0 && last !== undefined && last >= from) {
+      matched.push({ id: c.id, resolvedAt: c.resolvedAt, from, to: last + 1 });
+    }
+  }
+  return matched;
+}
+
+/** Returns IDs of all anchored root comments (open or resolved) whose passage still matches `doc`. */
+export function attachedThreadIds(
+  doc: Node,
+  comments: readonly AnchorComment[],
+): Set<string> {
+  const attached = new Set<string>();
+  for (const match of matchAnchorRanges(doc, comments)) {
+    if (match.id) attached.add(match.id);
+  }
+  return attached;
+}
+
 export function decorations(
   doc: Node,
   authors: readonly (Author | undefined)[],
-  comments: readonly Pick<
-    DocComment,
-    "id" | "parentId" | "anchorQuote" | "anchorPrefix" | "anchorSuffix"
-  >[],
+  comments: readonly AnchorComment[],
   avatar: (a: Author, pos: number) => Decoration,
   tooltip: (a: Author) => string,
   draft?: SelectionAnchor,
+  activeThreadId?: string,
 ) {
   const items: Decoration[] = [];
   doc.forEach((node, pos, index) => {
@@ -113,75 +208,27 @@ export function decorations(
         }),
       );
   });
-  const anchors = draft?.anchorQuote ? [...comments, { ...draft, id: null, parentId: null }] : comments;
-  if (anchors.some((c) => !c.parentId && c.anchorQuote)) {
-    let text = "";
-    const positions: number[] = [];
-    let firstBlock = true;
-    doc.descendants((node, pos) => {
-      const value = node.isText
-        ? node.text!
-        : node.isLeaf
-          ? leafText(node)
-          : "";
-      if (node.isTextblock || (node.isBlock && value)) {
-        if (!firstBlock) {
-          text += "\n\n";
-          positions.push(-1, -1);
-        }
-        firstBlock = false;
-      }
-      text += value;
-      // A chip has one ProseMirror position regardless of its label length.
-      for (let i = 0; i < value.length; i++)
-        positions.push(node.isText ? pos + i : pos);
-    });
-    for (const c of anchors) {
-      if (c.parentId || !c.anchorQuote) continue;
-      let quote = c.anchorQuote;
-      if (!text.includes(quote)) {
-        // Older discussions selected source Markdown, including formatting.
-        if (!encode(doc).includes(quote)) continue;
-        const decoded = decode(quote, doc.type.schema);
-        quote = decoded.textBetween(0, decoded.content.size, "\n\n", leafText);
-        if (!quote || text.indexOf(quote) !== text.lastIndexOf(quote)) continue;
-      }
-      let best = -1,
-        score = -1;
-      for (
-        let i = text.indexOf(quote);
-        i >= 0;
-        i = text.indexOf(quote, i + 1)
-      ) {
-        let weight = 0;
-        for (
-          let j = 1;
-          j <= c.anchorPrefix.length && text[i - j] === c.anchorPrefix.at(-j);
-          j++
-        )
-          weight++;
-        for (
-          let j = 0;
-          j < c.anchorSuffix.length &&
-          text[i + quote.length + j] === c.anchorSuffix[j];
-          j++
-        )
-          weight++;
-        if (weight > score) {
-          score = weight;
-          best = i;
-        }
-      }
-      const from = positions[best],
-        last = positions[best + quote.length - 1];
-      if (from !== undefined && from >= 0 && last !== undefined && last >= from)
-        items.push(
-          Decoration.inline(from, last + 1, c.id
-            ? { class: "cursor-pointer bg-warning-surface underline decoration-dotted", "data-thread": c.id }
-            : { class: "bg-warning-surface underline decoration-dotted", "data-thread-draft": "true" },
-          { thread: c.id }),
-        );
-    }
+  const anchors = draft?.anchorQuote ? [...comments, { ...draft, id: null, parentId: null, resolvedAt: null }] : comments;
+  for (const match of matchAnchorRanges(doc, anchors)) {
+    const isActive = Boolean(match.id && activeThreadId && match.id === activeThreadId);
+    // Keep resolved threads quiet in the body unless the reader explicitly activates them.
+    if (match.id && match.resolvedAt && !isActive) continue;
+    items.push(
+      Decoration.inline(
+        match.from,
+        match.to,
+        match.id
+          ? {
+              class: isActive
+                ? "cursor-pointer rounded-xs bg-warning-surface underline decoration-solid ring-1 ring-warning-ink/40"
+                : "cursor-pointer bg-warning-surface underline decoration-dotted",
+              "data-thread": match.id,
+              ...(isActive ? { "data-thread-active": "true" } : {}),
+            }
+          : { class: "bg-warning-surface underline decoration-dotted", "data-thread-draft": "true" },
+        { thread: match.id },
+      ),
+    );
   }
   return DecorationSet.create(doc, items);
 }

@@ -7,7 +7,9 @@ import {
   useDoc,
   useDocRevisions,
   useRollbackDocMutation,
+  type Agent,
   type DocRevision,
+  type Member,
 } from "@baton/core";
 import {
   Avatar,
@@ -28,9 +30,30 @@ import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { buildSimpleLineDiff, docRevisionSummary } from "./doc-dialogs";
+import { DocNotFound } from "./doc-not-found";
 import { DocReadonlyContent } from "./doc-readonly-content";
 
 type PreviewMode = "rendered" | "diff";
+
+function revisionContributorsLabel(
+  revision: DocRevision,
+  members: readonly Member[],
+  membersTruncated: boolean | undefined,
+  agents: readonly Agent[],
+): string {
+  const list = revision.contributors?.length
+    ? revision.contributors
+    : [{ type: revision.authorType, id: revision.authorId }];
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const actor of list) {
+    const key = `${actor.type}:${actor.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    labels.push(actorLabel(actor, members, membersTruncated, agents));
+  }
+  return labels.join(", ");
+}
 
 function RevisionProvenance({ revision, slug }: { revision: DocRevision; slug: string }) {
   const source = revision.source;
@@ -127,14 +150,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
   }, [doc, isCurrent, selected]);
 
   if (notFound) {
-    return (
-      <div className="mx-auto grid max-w-[92rem] justify-items-start gap-3 rounded-panel border border-divider bg-surface p-6">
-        <h1 className="text-title font-semibold tracking-tight">{t("docsNotFound")}</h1>
-        <NavigationLink href={paths.docs(workspace.slug)}>
-          {t("docsBackToIndex")}
-        </NavigationLink>
-      </div>
-    );
+    return <DocNotFound slug={workspace.slug} docId={docId} className="mx-auto max-w-[92rem]" />;
   }
 
   if (!doc) {
@@ -146,12 +162,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
   }
 
   const selectedAuthor = selected
-    ? actorLabel(
-        { type: selected.authorType, id: selected.authorId },
-        members,
-        membersQuery.data?.truncated,
-        agents,
-      )
+    ? revisionContributorsLabel(selected, members, membersQuery.data?.truncated, agents)
     : "";
 
   return (
@@ -198,8 +209,8 @@ export function DocHistoryPage({ docId }: { docId: string }) {
               {revisions.map((rev) => {
                 const revIsCurrent = rev.revision === doc.revision;
                 const revSelected = selected?.revision === rev.revision;
-                const authorName = actorLabel(
-                  { type: rev.authorType, id: rev.authorId },
+                const authorName = revisionContributorsLabel(
+                  rev,
                   members,
                   membersQuery.data?.truncated,
                   agents,
@@ -314,6 +325,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                     {!isCurrent && !doc.archivedAt && (
                       <Button
                         size="sm"
+                        className="shrink-0"
                         loading={rollbackDoc.isPending}
                         onClick={() => {
                           rollbackDoc.reset();
@@ -337,9 +349,15 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                 <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                   {previewMode === "rendered" ? (
                     <article className="mx-auto max-w-3xl">
-                      <h1 className="mb-4 text-title font-semibold tracking-tight text-ink">
+                      <h1 className="mb-2 min-w-0 text-title font-semibold tracking-tight text-ink wrap-anywhere">
                         {selected.title}
                       </h1>
+                      {selected.source && (
+                        <div className="mb-4">
+                          <RevisionProvenance revision={selected} slug={workspace.slug} />
+                        </div>
+                      )}
+                      {!selected.source && <div className="mb-2" />}
                       <DocReadonlyContent
                         content={selected.content}
                         slug={workspace.slug}

@@ -1,4 +1,4 @@
-import { paths } from "@baton/core";
+import { paths, writeDocDrafts } from "@baton/core";
 import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -6,7 +6,7 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { formatDateTimeShort, t } from "../i18n";
 import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { AppShell } from "../layout/app-shell";
-import { activeAgent, fill, workspace } from "../test-support";
+import { activeAgent, fill, me, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
 import { docRevisionSummary } from "./doc-dialogs";
 import DocDiscussionPanel from "./doc-discussion-panel";
@@ -333,9 +333,10 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   // Move dialog prevents selecting self (doc-root) or descendant (doc-child), allowing peer (doc-peer)
   fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
   const moveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
-  const parentSelect = within(moveDialog).getByLabelText(t("docMoveParentLabel")) as HTMLSelectElement;
-  const optionValues = Array.from(parentSelect.options).map((opt) => opt.value);
-  expect(optionValues).toEqual(["", "doc-peer"]);
+  const moveList = within(moveDialog).getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
+  expect((within(moveList).getByRole("option", { name: "System Architecture" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(moveList).getByRole("option", { name: "Realtime Protocol" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(moveList).getByRole("option", { name: "Release Playbook" }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(within(moveDialog).getByRole("button", { name: t("cancel") }));
 
   const editor = (screen.getByLabelText(t("docContentLabel")) as HTMLElement & { editor: Editor }).editor;
@@ -845,4 +846,72 @@ test("archived document page is read-only, shows archived badge and restore acti
       }),
     { timeout: 3500 },
   );
+});
+
+test("a missing document exposes the local draft kept for this reader", async () => {
+  localStorage.clear();
+  const copy = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+  const docId = "doc-missing-draft";
+  writeDocDrafts(localStorage, [workspace.id, me.user.id, docId].join("/"), "tab-1", [
+    { revision: 3, title: "Recovered title", content: "Local body" },
+  ]);
+
+  mountIssues(<DocsPage selectedDocId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [] });
+      if (url.pathname === "/api/doc-folders") return Response.json({ folders: [] });
+      if (url.pathname === `/api/docs/${docId}`) {
+        return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 });
+      }
+      return undefined;
+    },
+  });
+
+  expect(await screen.findByRole("heading", { name: t("docsNotFound") })).toBeTruthy();
+  expect(screen.getByText(t("docNotFoundDraftHeading"))).toBeTruthy();
+  const draftField = screen.getByLabelText(t("docNotFoundDraftHeading")) as HTMLTextAreaElement;
+  expect(draftField.readOnly).toBe(true);
+  expect(draftField.value).toBe("Recovered title\n\nLocal body");
+
+  fireEvent.click(screen.getByRole("button", { name: t("docCopyLocalDraft") }));
+  await waitFor(() => expect(copy).toHaveBeenCalledWith("Recovered title\n\nLocal body"));
+  localStorage.clear();
+});
+
+test("an autosave 404 transitions an open document to missing while preserving its local draft", async () => {
+  localStorage.clear();
+  const docId = "doc-vanished";
+  let deleted = false;
+  const doc = { ...makeDocSummary(docId, "Living Spec"), content: "Original body", block_authors: [] };
+
+  mountIssues(<DocsPage selectedDocId={docId} />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: deleted ? [] : [doc] });
+      if (url.pathname === "/api/doc-folders") return Response.json({ folders: [] });
+      if (url.pathname === `/api/docs/${docId}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${docId}/discussion-runs`) return Response.json({ runs: [] });
+      if (url.pathname === `/api/docs/${docId}/revisions`) return Response.json({ revisions: [] });
+      if (url.pathname === `/api/docs/${docId}`) {
+        if (method === "PATCH") {
+          deleted = true;
+          return Response.json({ error: { code: "not_found", message: "deleted" } }, { status: 404 });
+        }
+        if (deleted) {
+          return Response.json({ error: { code: "not_found", message: "deleted" } }, { status: 404 });
+        }
+        return Response.json(doc);
+      }
+      return undefined;
+    },
+  });
+
+  await screen.findByDisplayValue("Living Spec");
+  fill(t("docTitleLabel"), "Edited Right Before Delete");
+
+  expect(await screen.findByRole("heading", { name: t("docsNotFound") }, { timeout: 4000 })).toBeTruthy();
+  const draftField = (await screen.findByLabelText(t("docNotFoundDraftHeading"))) as HTMLTextAreaElement;
+  expect(draftField.value).toContain("Edited Right Before Delete");
+  expect(draftField.value).toContain("Original body");
+  localStorage.clear();
 });

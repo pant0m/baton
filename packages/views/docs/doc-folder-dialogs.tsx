@@ -1,13 +1,9 @@
 "use client";
 
 import {
-  collectDescendantDocIds,
-  collectDescendantFolderIds,
   useCreateDocFolderMutation,
   useDeleteDocFolderMutation,
   useDeleteDocMutation,
-  useMoveDocFolderMutation,
-  useMoveDocMutation,
   useUpdateDocFolderMutation,
   useUpdateDocMutation,
   type DocFolder,
@@ -22,11 +18,12 @@ import {
   Input,
   Select,
 } from "@baton/ui";
-import { useMemo, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
+import { DocMoveDialog } from "./doc-move-dialog";
 
 export type DocSidebarDialogState =
   | { kind: "rename-doc"; doc: DocSummary }
@@ -96,101 +93,6 @@ function RenameDocModal({
           </Button>
           <Button type="submit" loading={updateDoc.isPending}>
             {t("docsDocRenameSubmit")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-function MoveDocAnywhereModal({
-  doc,
-  folders,
-  allDocs,
-  onClose,
-}: {
-  doc: DocSummary;
-  folders: readonly DocFolder[];
-  allDocs: readonly DocSummary[];
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const moveDoc = useMoveDocMutation(api, workspace.id);
-
-  const initialTarget = doc.parentId
-    ? `doc:${doc.parentId}`
-    : doc.folderId
-      ? `folder:${doc.folderId}`
-      : "root";
-  const [target, setTarget] = useState(initialTarget);
-
-  const blockedDocIds = useMemo(
-    () => collectDescendantDocIds(allDocs, doc.id),
-    [allDocs, doc.id],
-  );
-  const docCandidates = useMemo(
-    () => allDocs.filter((item) => !item.archivedAt && !blockedDocIds.has(item.id)),
-    [allDocs, blockedDocIds],
-  );
-
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    moveDoc.reset();
-    let input: { parentId: string | null; folderId: string | null };
-    if (target.startsWith("folder:")) {
-      input = { parentId: null, folderId: target.slice("folder:".length) };
-    } else if (target.startsWith("doc:")) {
-      input = { parentId: target.slice("doc:".length), folderId: null };
-    } else {
-      input = { parentId: null, folderId: null };
-    }
-    void moveDoc.mutateAsync({ id: doc.id, input }).then(onClose).catch(() => undefined);
-  }
-
-  return (
-    <Dialog title={t("docMoveDialogTitle")} onClose={onClose} size="md">
-      <form className="grid gap-3.5" onSubmit={handleSubmit}>
-        {moveDoc.isError && (
-          <Callout tone="warning" role="alert">
-            {errorMessage(moveDoc.error)}
-          </Callout>
-        )}
-        <Field label={t("docsDocMoveDestinationLabel")} hint={t("docMoveCycleHint")}>
-          {(props) => (
-            <Select
-              {...props}
-              value={target}
-              onChange={(event) => setTarget(event.currentTarget.value)}
-            >
-              <option value="root">{t("docsFolderRootOption")}</option>
-              {folders.length > 0 && (
-                <optgroup label={t("docsDocMoveFoldersGroup")}>
-                  {folders.map((folder) => (
-                    <option key={folder.id} value={`folder:${folder.id}`}>
-                      {folder.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {docCandidates.length > 0 && (
-                <optgroup label={t("docsDocMoveDocsGroup")}>
-                  {docCandidates.map((candidate) => (
-                    <option key={candidate.id} value={`doc:${candidate.id}`}>
-                      {candidate.title}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </Select>
-          )}
-        </Field>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          <Button type="submit" loading={moveDoc.isPending}>
-            {t("docMoveSubmit")}
           </Button>
         </div>
       </form>
@@ -340,74 +242,6 @@ function RenameFolderModal({
   );
 }
 
-function MoveFolderModal({
-  folder,
-  folders,
-  onClose,
-}: {
-  folder: DocFolder;
-  folders: readonly DocFolder[];
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const moveFolder = useMoveDocFolderMutation(api, workspace.id);
-  const [parentId, setParentId] = useState(folder.parentId ?? "");
-
-  const blocked = useMemo(
-    () => collectDescendantFolderIds(folders, folder.id),
-    [folders, folder.id],
-  );
-  const candidates = useMemo(
-    () => folders.filter((item) => !blocked.has(item.id)),
-    [folders, blocked],
-  );
-
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    moveFolder.reset();
-    void moveFolder.mutateAsync(
-      { id: folder.id, input: { parentId: parentId || null } },
-    ).then(onClose).catch(() => undefined);
-  }
-
-  return (
-    <Dialog title={t("docsFolderMoveDialogTitle")} onClose={onClose} size="md">
-      <form className="grid gap-3.5" onSubmit={handleSubmit}>
-        {moveFolder.isError && (
-          <Callout tone="warning" role="alert">
-            {errorMessage(moveFolder.error)}
-          </Callout>
-        )}
-        <Field label={t("docsFolderParentLabel")} hint={t("docsFolderMoveCycleHint")}>
-          {(props) => (
-            <Select
-              {...props}
-              value={parentId}
-              onChange={(event) => setParentId(event.currentTarget.value)}
-            >
-              <option value="">{t("docsFolderRootOption")}</option>
-              {candidates.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          <Button type="submit" loading={moveFolder.isPending}>
-            {t("docMoveSubmit")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
 export default function DocFolderDialogs({
   dialog,
   folders,
@@ -431,8 +265,8 @@ export default function DocFolderDialogs({
       return <RenameDocModal doc={dialog.doc} onClose={onClose} />;
     case "move-doc":
       return (
-        <MoveDocAnywhereModal
-          doc={dialog.doc}
+        <DocMoveDialog
+          target={{ kind: "doc", doc: dialog.doc }}
           folders={folders}
           allDocs={allDocs}
           onClose={onClose}
@@ -467,7 +301,14 @@ export default function DocFolderDialogs({
     case "rename-folder":
       return <RenameFolderModal folder={dialog.folder} onClose={onClose} />;
     case "move-folder":
-      return <MoveFolderModal folder={dialog.folder} folders={folders} onClose={onClose} />;
+      return (
+        <DocMoveDialog
+          target={{ kind: "folder", folder: dialog.folder }}
+          folders={folders}
+          allDocs={allDocs}
+          onClose={onClose}
+        />
+      );
     case "delete-folder":
       return (
         <ConfirmDialog
@@ -476,11 +317,9 @@ export default function DocFolderDialogs({
           pending={deleteFolder.isPending}
           error={deleteFolder.isError ? errorMessage(deleteFolder.error) : undefined}
           onClose={onClose}
-          onConfirm={() =>
-            deleteFolder.mutate(dialog.folder.id, {
-              onSuccess: () => onClose(),
-            })
-          }
+          onConfirm={() => {
+            void deleteFolder.mutateAsync(dialog.folder.id).then(onClose).catch(() => undefined);
+          }}
         >
           {t("docsFolderDeleteConfirmBody", { name: dialog.folder.name })}
         </ConfirmDialog>

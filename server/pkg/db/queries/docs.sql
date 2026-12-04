@@ -244,8 +244,22 @@ UPDATE doc_comments SET chat_id = @chat_id,run_id = @run_id WHERE workspace_id =
 -- name: DeleteDocThreadReplies :exec
 DELETE FROM doc_comments WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND parent_id = @root_id::uuid;
 
+-- name: LockDocThreadChats :many
+SELECT * FROM chats
+WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND doc_thread_id IS NOT NULL
+AND (sqlc.narg(root_id)::uuid IS NULL OR doc_thread_id = sqlc.narg(root_id)::uuid)
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: LockActiveRunsByChats :many
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND chat_id = ANY(@chat_ids::uuid[])
+AND status IN ('queued', 'claimed', 'running')
+ORDER BY id ASC
+FOR UPDATE;
+
 -- name: UnlinkDocThreadChats :exec
-UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = @workspace_id AND doc_id = @doc_id
+UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND doc_thread_id IS NOT NULL
 AND (sqlc.narg(root_id)::uuid IS NULL OR doc_thread_id=sqlc.narg(root_id)::uuid);
 
 -- name: LatestDocThreadAgent :one

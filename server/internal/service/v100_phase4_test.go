@@ -100,7 +100,7 @@ func TestV100Phase4SearchHybridCJKAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create archived doc: %v", err)
 	}
-	if err := docs.Delete(ownerCtx, f.ws, archivedDoc.ID, f.actor); err != nil {
+	if err := docs.Delete(ownerCtx, f.ws, archivedDoc.ID, f.actor, service.RoleOwner); err != nil {
 		t.Fatalf("archive doc: %v", err)
 	}
 

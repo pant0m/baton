@@ -56,3 +56,10 @@ export function writeDocDrafts(storage: Storage, key: string, owner: string, dra
   if (chars > maxCharacters) throw new Error("Document draft storage full");
   storage.setItem(name, data);
 }
+
+/** Removes all locally persisted draft records for a deleted document. */
+export function clearDocDrafts(storage: Storage, key: string): void {
+  for (const name of entries(storage, prefix + key + "/")) {
+    storage.removeItem(name);
+  }
+}

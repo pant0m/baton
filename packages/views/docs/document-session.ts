@@ -26,6 +26,20 @@ export class DocumentSession<T extends Revision> {
     this.retained.splice(index, 1);
     this.changed();
   }
+  discardAll() {
+    clearTimeout(this.timer);
+    this.suspended = true;
+    this.pending = false;
+    this.livePending = false;
+    this.draft = this.base;
+    this.retained = [];
+    this.restored = [];
+    this.latest = undefined;
+    this.error = undefined;
+    this.closedLive = undefined;
+    this.rejectedLive = false;
+    this.status = "saved";
+  }
   suspend() {
     this.suspended = true;
     clearTimeout(this.timer);

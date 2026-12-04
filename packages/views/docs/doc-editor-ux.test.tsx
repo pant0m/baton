@@ -487,3 +487,307 @@ test("comment panel provides open/resolved tabs with counts and renders live in-
     expect(within(inspector).queryByText(t("docThreadAgentRunning"))).toBeNull();
   });
 });
+
+test("the document title wraps, flattens pasted newlines, and exits on Enter", async () => {
+  mountDoc("doc-title-wrap", "Body");
+  const titleEl = (await screen.findByLabelText(t("docTitleLabel"))) as HTMLTextAreaElement;
+  expect(titleEl.tagName).toBe("TEXTAREA");
+  expect(titleEl.parentElement?.getAttribute("data-replicated-value")).toBe("UX Doc");
+
+  titleEl.focus();
+  expect(document.activeElement).toBe(titleEl);
+
+  // Pasted multiline text flattens newlines into spaces and updates the grid mirror.
+  fireEvent.change(titleEl, { target: { value: "First line\r\nSecond line\nThird" } });
+  expect(titleEl.value).toBe("First line Second line Third");
+  expect(titleEl.parentElement?.getAttribute("data-replicated-value")).toBe("First line Second line Third");
+
+  // IME composition Enter does not blur.
+  fireEvent.compositionStart(titleEl);
+  fireEvent.keyDown(titleEl, { key: "Enter", isComposing: true });
+  expect(document.activeElement).toBe(titleEl);
+  fireEvent.compositionEnd(titleEl);
+
+  // Plain Enter blurs the title field.
+  fireEvent.keyDown(titleEl, { key: "Enter" });
+  expect(document.activeElement).not.toBe(titleEl);
+
+  // Escape also blurs the title field.
+  titleEl.focus();
+  expect(document.activeElement).toBe(titleEl);
+  fireEvent.keyDown(titleEl, { key: "Escape" });
+  expect(document.activeElement).not.toBe(titleEl);
+});
+
+test("slash menu hides on no match, matches Chinese keywords, and unwraps blocks cleanly", async () => {
+  mountDoc("doc-slash-ergo", "> Quoted");
+  const el = await screen.findByLabelText(t("docContentLabel"));
+  const ed = (el as HTMLElement & { editor: Editor }).editor;
+
+  // Unmatched query hides the listbox completely.
+  act(() => {
+    ed.view.focus();
+    ed.commands.setContent("<p>/zzzzzz</p>");
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1);
+  });
+  expect(screen.queryByRole("listbox", { name: t("docInsertBlock") })).toBeNull();
+
+  // Chinese alias matches task list and hovering updates aria-selected.
+  act(() => {
+    ed.commands.setContent("<p>/待办</p>");
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1);
+  });
+  const listbox = await screen.findByRole("listbox", { name: t("docInsertBlock") });
+  expect(within(listbox).getByRole("option", { name: t("docBlockTasks") })).toBeTruthy();
+
+  // Inside a blockquote, slash conversion clears the blockquote wrapper cleanly.
+  act(() => {
+    ed.commands.setContent("<blockquote><p>/h2</p></blockquote>");
+    ed.commands.setTextSelection(ed.state.doc.content.size - 2);
+  });
+  const quoteList = await screen.findByRole("listbox", { name: t("docInsertBlock") });
+  const h2Opt = within(quoteList).getByRole("option", { name: t("docBlockHeading") });
+  fireEvent.mouseEnter(h2Opt);
+  expect(h2Opt.getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(h2Opt);
+  expect(ed.state.doc.child(0).type.name).toBe("heading");
+  expect(ed.state.doc.child(0).attrs.level).toBe(2);
+});
+
+test("selection toolbar suppresses whitespace selections, limits code blocks to Comment, and displays H4 honestly", async () => {
+  mountDoc("doc-sel-ergo", "Hello   world\n\n```ts\nconst x = 1\n```\n\n#### Deep Section");
+  const el = await screen.findByLabelText(t("docContentLabel"));
+  const ed = (el as HTMLElement & { editor: Editor }).editor;
+
+  // 1. Whitespace-only selection ("   " between Hello and world) suppresses the toolbar.
+  act(() => {
+    ed.view.focus();
+    ed.commands.setTextSelection({ from: 6, to: 9 });
+  });
+  expect(screen.queryByRole("toolbar", { name: t("docSelectionToolbar") })).toBeNull();
+
+  // 2. Selection inside a code block shows ONLY the Comment button.
+  let codeStart = 0;
+  ed.state.doc.descendants((node, pos) => {
+    if (node.type.name === "codeBlock" && codeStart === 0) codeStart = pos + 1;
+  });
+  act(() => {
+    ed.commands.setTextSelection({ from: codeStart, to: codeStart + 5 });
+  });
+  const codeToolbar = await screen.findByRole("toolbar", { name: t("docSelectionToolbar") });
+  expect(within(codeToolbar).getByRole("button", { name: t("docSelectionComment") })).toBeTruthy();
+  expect(within(codeToolbar).queryByRole("button", { name: t("docFormatBold") })).toBeNull();
+  expect(within(codeToolbar).queryByRole("button", { name: t("docFormatBlockType") })).toBeNull();
+
+  // 3. Selection inside H4 displays "H4" in the block-type switcher, and Comment collapses selection.
+  let h4Start = 0;
+  ed.state.doc.descendants((node, pos) => {
+    if (node.type.name === "heading" && node.attrs.level === 4 && h4Start === 0) h4Start = pos + 1;
+  });
+  act(() => {
+    ed.commands.setTextSelection({ from: h4Start, to: h4Start + 4 });
+  });
+  const h4Toolbar = await screen.findByRole("toolbar", { name: t("docSelectionToolbar") });
+  expect(within(h4Toolbar).getByRole("button", { name: t("docFormatBlockType") }).textContent).toContain("H4");
+  fireEvent.click(within(h4Toolbar).getByRole("button", { name: t("docSelectionComment") }));
+  expect(ed.state.selection.empty).toBe(true);
+});
+
+test("block handle hides turn-into on dividers, marks current block, reuses empty paragraph on +, and closes on outside pointerdown", async () => {
+  mountDoc("doc-handle-ergo", "## Heading Two\n\n---\n\nTail");
+  const el = await screen.findByLabelText(t("docContentLabel"));
+  const ed = (el as HTMLElement & { editor: Editor }).editor;
+
+  // Insert an explicit empty paragraph at index 2 for testing + reuse.
+  act(() => {
+    const emptyP = ed.state.schema.nodes.paragraph!.create();
+    const pos = ed.state.doc.child(0).nodeSize + ed.state.doc.child(1).nodeSize;
+    ed.view.dispatch(ed.state.tr.insert(pos, emptyP));
+  });
+
+  const wrapper = el.parentElement!.parentElement!;
+  wrapper.getBoundingClientRect = () =>
+    ({ top: 0, left: 0, bottom: 240, right: 600, width: 600, height: 240, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+  const assignRects = () => {
+    Array.from(el.children).forEach((child, index) => {
+      child.getBoundingClientRect = () =>
+        ({
+          top: index * 40,
+          bottom: (index + 1) * 40,
+          left: 0,
+          right: 600,
+          width: 600,
+          height: 40,
+          x: 0,
+          y: index * 40,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    });
+  };
+  assignRects();
+
+  // 1. Heading 2 block marks Heading 2 with aria-current="true" and outside pointerdown closes the menu.
+  fireEvent.mouseMove(wrapper, { clientY: 20 });
+  fireEvent.click(await screen.findByRole("button", { name: t("docBlockHandle") }));
+  const h2Menu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
+  expect(within(h2Menu).getByRole("menuitem", { name: t("docBlockHeading") }).getAttribute("aria-current")).toBe("true");
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("menu", { name: t("docBlockMenuLabel") })).toBeNull();
+
+  // 2. Horizontal rule (block 1) hides Turn into section.
+  fireEvent.mouseMove(wrapper, { clientY: 60 });
+  fireEvent.click(screen.getByRole("button", { name: t("docBlockHandle") }));
+  const hrMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
+  expect(within(hrMenu).queryByText(t("docBlockTurnInto"))).toBeNull();
+  expect(within(hrMenu).getByRole("menuitem", { name: t("docBlockDuplicate") })).toBeTruthy();
+  expect(within(hrMenu).getByRole("menuitem", { name: t("docBlockDelete") })).toBeTruthy();
+  fireEvent.pointerDown(document.body);
+
+  // 3. Clicking + on the already-empty paragraph (block 2) opens slash menu in place without inserting another paragraph.
+  const countBefore = ed.state.doc.childCount;
+  fireEvent.mouseMove(wrapper, { clientY: 100 });
+  fireEvent.click(screen.getByRole("button", { name: t("docBlockAddBelow") }));
+  expect(ed.state.doc.childCount).toBe(countBefore);
+  expect(await screen.findByRole("listbox", { name: t("docInsertBlock") })).toBeTruthy();
+
+  // 4. Typing hides the hover handle.
+  fireEvent.mouseMove(wrapper, { clientY: 20 });
+  expect(screen.getByRole("button", { name: t("docBlockHandle") })).toBeTruthy();
+  fireEvent.keyDown(el, { key: "a" });
+  expect(screen.queryByRole("button", { name: t("docBlockHandle") })).toBeNull();
+});
+
+test("sidebar outline normalizes heading indentation and tracks the active section on scroll", async () => {
+  mountDoc(
+    "doc-outline-active",
+    "## Overview\n\nAlpha\n\n### Details\n\nBeta\n\n## Rollout\n\nGamma",
+  );
+  await screen.findByLabelText(t("docContentLabel"));
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+
+  const overviewBtn = within(inspector).getByRole("button", { name: /Overview/ });
+  const detailsBtn = within(inspector).getByRole("button", { name: /Details/ });
+  const rolloutBtn = within(inspector).getByRole("button", { name: /Rollout/ });
+
+  // Minimum level is H2, so H2 is flush at 0.5rem and H3 is indented one step (1.25rem).
+  expect(overviewBtn.style.paddingLeft).toBe("0.5rem");
+  expect(detailsBtn.style.paddingLeft).toBe("1.25rem");
+  expect(overviewBtn.getAttribute("aria-current")).toBe("location");
+
+  // Simulate scrolling down so Rollout crosses the active viewport threshold.
+  const overviewEl = document.getElementById("doc-heading-overview")!;
+  const detailsEl = document.getElementById("doc-heading-details")!;
+  const rolloutEl = document.getElementById("doc-heading-rollout")!;
+  overviewEl.getBoundingClientRect = () => ({ top: -400, bottom: -370, height: 30 } as DOMRect);
+  detailsEl.getBoundingClientRect = () => ({ top: -200, bottom: -170, height: 30 } as DOMRect);
+  rolloutEl.getBoundingClientRect = () => ({ top: 40, bottom: 70, height: 30 } as DOMRect);
+
+  fireEvent.scroll(window);
+  await waitFor(() => {
+    expect(rolloutBtn.getAttribute("aria-current")).toBe("location");
+    expect(overviewBtn.getAttribute("aria-current")).toBeNull();
+  });
+});
+
+test("discussions sync active body highlight, hide inactive resolved highlights, show resolved-by info, and switch to open on reopen", async () => {
+  const id = "doc-discussion-sync";
+  let comments = [
+    {
+      id: "t-open",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "Alpha quote",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Open note",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: null as string | null,
+      resolved_by: null as string | null,
+      chat_id: null,
+      run_id: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    {
+      id: "t-closed",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "Beta quote",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Resolved note",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: timestamp as string | null,
+      resolved_by: "alice" as string | null,
+      chat_id: null,
+      run_id: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+
+  mountDoc(id, "Alpha quote and Beta quote plus Plain text.", (url, method, body) => {
+    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") {
+      return Response.json({ comments });
+    }
+    if (url.pathname.startsWith(`/api/docs/${id}/comments/`) && method === "PATCH") {
+      const commentId = url.pathname.split("/").at(-1)!;
+      const patch = body as { resolved?: boolean };
+      comments = comments.map((item) =>
+        item.id === commentId
+          ? { ...item, resolved_at: patch.resolved ? timestamp : null, resolved_by: patch.resolved ? "alice" : null }
+          : item,
+      );
+      return Response.json(comments.find((item) => item.id === commentId));
+    }
+    return undefined;
+  });
+
+  const bodyEl = await screen.findByLabelText(t("docContentLabel"));
+
+  // Initially only the open quote is highlighted; resolved quote is hidden.
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-open"]')).toBeTruthy();
+    expect(bodyEl.querySelector('[data-thread="t-closed"]')).toBeNull();
+  });
+
+  // Clicking the open highlight activates the thread both in the editor and in the panel.
+  fireEvent.click(bodyEl.querySelector('[data-thread="t-open"]')!);
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-open"][data-thread-active="true"]')).toBeTruthy();
+    expect(document.getElementById("thread-t-open")?.getAttribute("data-active")).toBe("true");
+  });
+
+  // Clicking outside any highlight inside the document body clears the active highlight.
+  fireEvent.click(bodyEl);
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread-active="true"]')).toBeNull();
+    expect(document.getElementById("thread-t-open")?.getAttribute("data-active")).toBeNull();
+  });
+
+  // Switch to Resolved tab -> shows resolved-by metadata and clicking Jump to passage reveals the resolved highlight.
+  const tablist = within(inspector).getByRole("tablist", { name: t("docCommentsFilterLabel") });
+  const openTab = within(tablist).getByRole("tab", { name: new RegExp(t("docThreadOpen")) });
+  const resolvedTab = within(tablist).getByRole("tab", { name: new RegExp(t("docCommentResolved")) });
+  fireEvent.click(resolvedTab);
+
+  const resolvedCard = document.getElementById("thread-t-closed")!;
+  expect(resolvedCard.textContent).toContain("Alice");
+  fireEvent.click(within(resolvedCard).getByRole("button", { name: t("docJumpToPassage") }));
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-closed"][data-thread-active="true"]')).toBeTruthy();
+  });
+
+  // Reopening switches directly to the Open tab and activates the reopened thread.
+  fireEvent.click(within(resolvedCard).getByRole("button", { name: t("docCommentReopenAction") }));
+  await waitFor(() => {
+    expect(openTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("thread-t-closed")?.getAttribute("data-active")).toBe("true");
+    expect(bodyEl.querySelector('[data-thread="t-closed"][data-thread-active="true"]')).toBeTruthy();
+  });
+});

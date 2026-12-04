@@ -455,9 +455,11 @@ pnpm test:e2e       # Run Playwright E2E suite standalone
 - [Security Policy](SECURITY.md)
 - Licensed under the [Apache License 2.0](LICENSE).
 
-### Document discussions
+### Knowledge base & document discussions
 
-Select text and choose **Comment** to open a draft in the discussion sidebar. The selected passage stays highlighted, and clicking a saved highlight opens its thread. Use Enter or Cmd/Ctrl+Enter to send, Shift+Enter for a line break, and Esc to cancel. The document header shows the number of unresolved threads. Resolve and reopen threads from the sidebar.
+Organize workspace docs in nested folders via drag-and-drop, right-click context menus, inline folder quick-add, and a unified hierarchical move dialog. Document titles wrap across lines, local drafts remain recoverable on missing/revoked documents, the sidebar outline tracks the active heading as you scroll, and version history shows all grouped contributors alongside clickable provenance links. Deleting documents or folders requires a signed-in browser session by the creator, the creator of the authoring agent, or a workspace admin/owner; deleting a document or root comment cancels any active discussion runs in the same transaction and clears the reader's local draft for deleted documents.
+
+Select text and choose **Comment** to open a draft in the discussion sidebar. Open threads and the currently active thread stay highlighted in the body, clicking a highlight focuses its thread, and clicking outside clears the active highlight. Use Enter or Cmd/Ctrl+Enter to send, Shift+Enter for a line break, and Esc to cancel. The document header shows the number of unresolved threads; resolved threads display who resolved them and reopen directly into the open tab.
 
 Mention an agent in a discussion to ask it to edit the document. Baton posts its final reply in the same thread. The agent, including the Chief of Staff, can read issue data during this run. Issue creation and updates require a separate work context. Document readers can see the latest step, elapsed time, and full run log. The member who started the run can stop it.
 

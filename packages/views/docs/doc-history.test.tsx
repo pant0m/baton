@@ -1,9 +1,9 @@
-import { paths } from "@baton/core";
+import { paths, writeDocDrafts } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { mountIssues, project } from "../issues/issue-test-support";
-import { activeAgent, workspace } from "../test-support";
+import { activeAgent, me, workspace } from "../test-support";
 import { DocHistoryPage } from "./doc-history-page";
 import { DocsPage } from "./docs-page";
 
@@ -173,4 +173,92 @@ test("document ⋯ menu opens the full-page version history route", async () => 
   fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
   fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
   expect(navigation.push).toHaveBeenCalledWith(`${paths.doc(workspace.slug, docId)}/history`);
+});
+
+test("version history 404 screen also surfaces any local draft for the missing document", async () => {
+  localStorage.clear();
+  const docId = "doc-hist-missing";
+  writeDocDrafts(localStorage, [workspace.id, me.user.id, docId].join("/"), "tab-hist", [
+    { revision: 2, title: "Lost History Doc", content: "Unsaved history body" },
+  ]);
+
+  mountIssues(<DocHistoryPage docId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === `/api/docs/${docId}` || url.pathname === `/api/docs/${docId}/revisions`) {
+        return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 });
+      }
+      return undefined;
+    },
+  });
+
+  expect(await screen.findByRole("heading", { name: t("docsNotFound") })).toBeTruthy();
+  const draftField = screen.getByLabelText(t("docNotFoundDraftHeading")) as HTMLTextAreaElement;
+  expect(draftField.value).toBe("Lost History Doc\n\nUnsaved history body");
+  localStorage.clear();
+});
+
+test("version history shows all grouped contributors and renders clickable provenance in the preview pane", async () => {
+  const docId = "doc-hist-multi";
+  const currentDoc = {
+    id: docId,
+    workspace_id: workspace.id,
+    project_id: project.id,
+    parent_id: null,
+    title: "Shared Spec",
+    icon: "",
+    position: 0,
+    revision: 3,
+    created_by_type: "member",
+    created_by_id: "alice",
+    updated_by_type: "agent",
+    updated_by_id: activeAgent.id,
+    archived_at: null,
+    created_at: timestamp,
+    updated_at: timestamp,
+    content: "# Shared Spec\n\nBody.",
+    block_authors: [],
+  };
+  const revisions = [
+    {
+      id: "rev-3",
+      workspace_id: workspace.id,
+      doc_id: docId,
+      revision: 3,
+      group_revision: 2,
+      title: "Shared Spec With VeryLongUnbrokenHeadingSegment",
+      content: "# Shared Spec\n\nBody.",
+      summary: "Joint edit",
+      author_type: "agent",
+      author_id: activeAgent.id,
+      contributors: [
+        { type: "member", id: "alice" },
+        { type: "agent", id: activeAgent.id },
+      ],
+      source: {
+        kind: "issue",
+        id: "issue-42",
+        label: "ENG-42",
+      },
+      created_at: timestamp,
+    },
+  ];
+
+  mountIssues(<DocHistoryPage docId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === `/api/docs/${docId}`) return Response.json(currentDoc);
+      if (url.pathname === `/api/docs/${docId}/revisions`) return Response.json({ revisions });
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      return undefined;
+    },
+  });
+
+  const listPane = await screen.findByRole("complementary", { name: t("docHistoryListLabel") });
+  expect(within(listPane).getByText("Alice, Dispatch Bot")).toBeTruthy();
+
+  const previewPane = screen.getByRole("region", { name: t("docHistoryPreviewLabel") });
+  expect(within(previewPane).getByText("Alice, Dispatch Bot")).toBeTruthy();
+  const sourceLink = within(previewPane).getByRole("link", {
+    name: t("docHistorySourceIssue", { label: "ENG-42" }),
+  });
+  expect(sourceLink.getAttribute("href")).toBe(paths.issue(workspace.slug, "issue-42"));
 });

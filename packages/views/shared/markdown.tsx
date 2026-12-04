@@ -1,7 +1,7 @@
 import {
   workKeys, type IssueDetail, type Project, createDocHeadingSlugger, useDocReference, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
 } from "@baton/core";
-import { CheckIcon, CopyIcon, useCopy } from "@baton/ui";
+import { CheckIcon, CopyIcon, Icon, useCopy } from "@baton/ui";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -184,11 +184,31 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
 function DocumentChip({ id, slug }: { id: string; slug: string }) {
   const workspace = useWorkspace();
   const reference = useDocReference(useApi(), workspace.id, id);
+  const icon = (
+    <Icon className="size-3.5 shrink-0 opacity-75">
+      <path d="M7 3.5h6.5L18 8v12.5H7z" />
+      <path d="M13.5 3.5V8H18" />
+    </Icon>
+  );
   if (reference.data?.status !== "visible") {
     const label = reference.data?.status === "deleted" ? "docRefDeleted" : reference.isPending ? "mentionDoc" : "docRefHidden";
-    return <span className="rounded-control bg-surface px-1.5 text-muted" data-mention-kind="doc">{t(label)}</span>;
+    return (
+      <span className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 rounded-control bg-surface px-1.5 align-middle text-muted" data-mention-kind="doc">
+        {icon}
+        <span className="truncate">{t(label)}</span>
+      </span>
+    );
   }
-  return <NavigationLink href={paths.doc(slug, id)} data-mention-kind="doc" className="rounded-control bg-info-surface px-1.5 no-underline!">{reference.data.title}</NavigationLink>;
+  return (
+    <NavigationLink
+      href={paths.doc(slug, id)}
+      data-mention-kind="doc"
+      className="inline-flex max-w-[min(18rem,100%)] items-center gap-1 rounded-control bg-info-surface px-1.5 align-middle no-underline!"
+    >
+      {icon}
+      <span className="truncate">{reference.data.title}</span>
+    </NavigationLink>
+  );
 }
 
 type ReferenceKind = "issue" | "project" | "workflow";

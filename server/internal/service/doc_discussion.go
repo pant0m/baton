@@ -189,3 +189,84 @@ func finishDocDiscussion(ctx context.Context, q *db.Queries, chat db.Chat, run d
 	items, err := notifyDocThread(ctx, q, c)
 	return c, items, err
 }
+
+type cancelledDiscussionRun struct {
+	run      db.Run
+	audience *uuid.UUID
+	inputs   []db.RunInput
+}
+
+// cancelDocThreadRunsTx locks linked doc-thread chats (rank 5) in ID order,
+// unlinks them from the deleted document or thread, then locks and cancels any
+// unfinished discussion runs (rank 13) and terminalizes their pending inputs (rank 14).
+func cancelDocThreadRunsTx(ctx context.Context, q *db.Queries, wsID, docID uuid.UUID, rootID *uuid.UUID, now time.Time) ([]cancelledDiscussionRun, error) {
+	chats, err := q.LockDocThreadChats(ctx, db.LockDocThreadChatsParams{
+		WorkspaceID: wsID,
+		DocID:       pgconv.UUID(docID),
+		RootID:      pgconv.UUIDPtr(rootID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("lock doc thread chats: %w", err)
+	}
+	if len(chats) == 0 {
+		return nil, nil
+	}
+	if err := q.UnlinkDocThreadChats(ctx, db.UnlinkDocThreadChatsParams{
+		WorkspaceID: wsID,
+		DocID:       pgconv.UUID(docID),
+		RootID:      pgconv.UUIDPtr(rootID),
+	}); err != nil {
+		return nil, fmt.Errorf("unlink doc thread chats: %w", err)
+	}
+	chatIDs := make([]uuid.UUID, 0, len(chats))
+	audiences := make(map[uuid.UUID]*uuid.UUID, len(chats))
+	for _, chat := range chats {
+		chatIDs = append(chatIDs, chat.ID)
+		audiences[chat.ID] = chatAudience(chat)
+	}
+	runs, err := q.LockActiveRunsByChats(ctx, db.LockActiveRunsByChatsParams{
+		WorkspaceID: wsID,
+		ChatIds:     chatIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("lock active doc discussion runs: %w", err)
+	}
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	cancelled := make([]cancelledDiscussionRun, 0, len(runs))
+	for _, run := range runs {
+		saved, err := cancelRunTx(ctx, q, run, now)
+		if err != nil {
+			return nil, err
+		}
+		cancelled = append(cancelled, cancelledDiscussionRun{
+			run:      saved,
+			audience: audiences[saved.ChatID.Bytes],
+		})
+	}
+	for i := range cancelled {
+		status := "failed"
+		if cancelled[i].run.Steerable {
+			status = "uncertain"
+		}
+		inputs, err := terminalizeRunInputs(ctx, q, cancelled[i].run, status, "run_cancelled", now)
+		if err != nil {
+			return nil, err
+		}
+		cancelled[i].inputs = inputs
+	}
+	return cancelled, nil
+}
+
+func (s *DocService) publishCancelledDiscussionRuns(actor Actor, cancelled []cancelledDiscussionRun) {
+	if s.Chats == nil || s.Chats.Runs == nil {
+		return
+	}
+	for _, item := range cancelled {
+		s.Chats.Runs.publishCancelled(actor, item.run, item.audience)
+		for _, input := range item.inputs {
+			s.Chats.Runs.publishRunInput(actor, item.run, input, item.audience)
+		}
+	}
+}

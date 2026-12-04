@@ -147,6 +147,7 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		notFoundError(service.ErrDocFolderNotFound),
 		notFoundError(service.ErrDocCommentNotFound),
 		forbiddenError(service.ErrDocCommentForbidden),
+		forbiddenError(service.ErrDocDeleteForbidden),
 		forbiddenError(service.ErrRunForbidden),
 		conflictError(service.ErrDocArchived, "doc_archived"),
 		conflictError(service.ErrDocInUse, "doc_in_use"),
@@ -323,6 +324,10 @@ func (h *Handler) moveDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
+	if middleware.AuthMethodFrom(r.Context()) != "cookie" {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
 	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
 	if !ok {
 		return
@@ -332,8 +337,8 @@ func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "delete doc", err)
 		return
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.docs.Delete(r.Context(), ws.ID, id, actor); err != nil {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.docs.Delete(r.Context(), ws.ID, id, actor, member.Role); err != nil {
 		h.writeDocError(w, "delete doc", err)
 		return
 	}
@@ -683,6 +688,10 @@ func (h *Handler) moveDocFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteDocFolder(w http.ResponseWriter, r *http.Request) {
+	if middleware.AuthMethodFrom(r.Context()) != "cookie" {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
 	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
 	if !ok {
 		return
@@ -692,8 +701,8 @@ func (h *Handler) deleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "delete doc folder", err)
 		return
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.docs.DeleteFolder(r.Context(), ws.ID, id, actor); err != nil {
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.docs.DeleteFolder(r.Context(), ws.ID, id, actor, member.Role); err != nil {
 		h.writeDocError(w, "delete doc folder", err)
 		return
 	}

@@ -1,6 +1,8 @@
 "use client";
 import {
   ApiError,
+  canDeleteDocResource,
+  clearDocDrafts,
   membersQueryOptions,
   paths,
   useCreateDocMutation,
@@ -14,12 +16,14 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
-import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
+import { DocNotFound } from "./doc-not-found";
+import { purgeDocSession } from "./doc-session-registry";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
 
 const DocumentWorkspace = lazy(() => import("./document-workspace"));
@@ -93,6 +97,13 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   }, []);
 
   function handleDeletedDoc(deletedId: string) {
+    const draftKey = [workspace.id, account, deletedId].join("/");
+    purgeDocSession(draftKey);
+    try {
+      clearDocDrafts(localStorage, draftKey);
+    } catch {
+      // Storage may be unavailable; deletion has already succeeded on the server.
+    }
     if (deletedId === effectiveDocId) {
       setLocalSelectedId(undefined);
       push(paths.docs(workspace.slug));
@@ -122,6 +133,8 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         onRenameDoc={(doc) => setDialog({ kind: "rename-doc", doc })}
         onMoveDoc={(doc) => setDialog({ kind: "move-doc", doc })}
         onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
+        canDeleteDoc={(doc) => canDeleteDocResource(doc, account, workspace.role, agents)}
+        canDeleteFolder={(folder) => canDeleteDocResource(folder, account, workspace.role, agents)}
       />
 
       <div className="min-w-0">
@@ -147,10 +160,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
             />
           )
         ) : detailNotFound ? (
-          <div className="grid justify-items-start gap-3 rounded-panel border border-divider bg-surface p-6">
-            <h1 className="text-title font-semibold tracking-tight">{t("docsNotFound")}</h1>
-            <NavigationLink href={paths.docs(workspace.slug)}>{t("docsBackToIndex")}</NavigationLink>
-          </div>
+          <DocNotFound slug={workspace.slug} docId={effectiveDocId} />
         ) : !detailQuery.data ? (
           <LoadFeedback queries={[detailQuery]} />
         ) : (

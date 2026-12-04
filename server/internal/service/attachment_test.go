@@ -495,7 +495,7 @@ func TestDocumentAttachmentLifetime(t *testing.T) {
 			case "last reference":
 				reader := createWorkspaceUser(t, f.q, "reader@example.test")
 				testutil.AddWorkspaceMember(t, f.pool, f.ws, reader, service.RoleMember)
-				if err = docs.Delete(ctx, f.ws, d.ID, f.actor); err != nil {
+				if err = docs.Delete(ctx, f.ws, d.ID, f.actor, service.RoleOwner); err != nil {
 					t.Fatal(err)
 				}
 				_, file, err := attachments.OpenDownload(ctx, reader, a.ID)

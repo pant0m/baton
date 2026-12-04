@@ -22,6 +22,7 @@ import { Markdown } from "../shared/markdown";
 import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { escapeMentionLabel } from "../shared/unified-composer-popover";
 import {
+  attachedThreadIds,
   blockAuthors,
   bodyInfo,
   decorations,
@@ -37,9 +38,12 @@ import {
   convertTopLevelBlock,
   deleteTopLevelBlock,
   duplicateTopLevelBlock,
-  insertParagraphBelowBlock,
+  getTopLevelBlockKind,
+  insertOrFocusBlockForSlash,
+  isTurnableTopLevelBlock,
   moveTopLevelBlock,
   topLevelBlockElements,
+  topLevelBlockOffset,
 } from "./doc-block-handle";
 import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
@@ -58,9 +62,11 @@ type Props = {
   members: readonly Member[];
   agents: readonly Agent[];
   comments?: readonly DocComment[];
+  activeThreadId?: string;
   draftAnchor?: SelectionAnchor;
   onInfo: (info: BodyInfo) => void;
   onThread: (id: string) => void;
+  onClearThread?: () => void;
   onComment: (quote: SelectionAnchor) => void;
 };
 type Trigger = {
@@ -72,9 +78,8 @@ type Trigger = {
   kind: "comment" | "mention" | "block";
 };
 const key = new PluginKey<DecorationSet>("document-margin");
-function editorInfo(editor: Editor): BodyInfo {
-  const highlights = key.getState(editor.state)?.find(undefined, undefined, spec => Boolean(spec.thread)) ?? [];
-  return { ...bodyInfo(editor.state.doc), attached: new Set(highlights.map(h => String(h.spec.thread))) };
+function editorInfo(editor: Editor, comments: readonly DocComment[]): BodyInfo {
+  return { ...bodyInfo(editor.state.doc), attached: attachedThreadIds(editor.state.doc, comments) };
 }
 export function RichBody(props: Props) {
   const api = useApi(),
@@ -96,6 +101,8 @@ export function RichBody(props: Props) {
     hasAuthorAvatars: boolean;
   } | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const blockMenuOpenRef = useRef(false);
+  blockMenuOpenRef.current = blockMenuOpen;
   const draggingBlock = useRef<number | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
     gapIndex: number;
@@ -209,7 +216,15 @@ export function RichBody(props: Props) {
             updated_at: saved.updatedAt,
           })
         : [];
-      return decorations(doc, authors, p.comments ?? [], avatar, tooltip, p.draftAnchor);
+      return decorations(
+        doc,
+        authors,
+        p.comments ?? [],
+        avatar,
+        tooltip,
+        p.draftAnchor,
+        p.activeThreadId,
+      );
     };
     function updateTrigger(ed: Editor) {
       if (latest.current.readOnly) {
@@ -233,6 +248,10 @@ export function RichBody(props: Props) {
       }
       const value =
         from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
+      if (from !== to && value.trim() === "") {
+        setTrigger(undefined);
+        return;
+      }
       let left = 0,
         top = 0;
       const isSelection = from !== to;
@@ -432,7 +451,17 @@ export function RichBody(props: Props) {
         },
         handleKeyDown: (view, event) => {
           if (view.composing || event.isComposing) return false;
-          return menuKey(event.key);
+          if (menuKey(event.key)) return true;
+          if (
+            !blockMenuOpenRef.current &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete" || event.key === "Enter")
+          ) {
+            setHoveredBlock(null);
+          }
+          return false;
         },
         handleScrollToSelection: () =>
           typeof Range.prototype.getClientRects !== "function",
@@ -470,7 +499,7 @@ export function RichBody(props: Props) {
       onUpdate: ({ editor }) => {
         shown.current = encode(editor.state.doc);
         if (!bound.current) session.edit({ content: shown.current });
-        latest.current.onInfo(editorInfo(editor));
+        latest.current.onInfo(editorInfo(editor, latest.current.comments ?? []));
         updateTrigger(editor);
       },
     });
@@ -581,7 +610,7 @@ export function RichBody(props: Props) {
       .setMeta("addToHistory", false)
       .setContent(initial, { emitUpdate: false })
       .run();
-    latest.current.onInfo(editorInfo(ed));
+    latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     const renew = () =>
@@ -623,7 +652,7 @@ export function RichBody(props: Props) {
                   emitUpdate: false,
                 })
                 .run();
-              latest.current.onInfo(editorInfo(ed));
+              latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected" || reason === "archived")
@@ -670,18 +699,19 @@ export function RichBody(props: Props) {
       return;
     shown.current = content;
     refreshBody(ed, content);
-    latest.current.onInfo(editorInfo(ed));
+    latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
   }, [props.session.draft.content]);
   useEffect(() => {
     const ed = editor.current;
     if (ed && !ed.view.composing) {
       ed.view.dispatch(ed.state.tr.setMeta(key, true));
-      latest.current.onInfo(editorInfo(ed));
+      latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
     }
   }, [
     props.authors,
     props.session.base,
     props.comments,
+    props.activeThreadId,
     props.draftAnchor,
     props.members,
     props.agents,
@@ -759,6 +789,8 @@ export function RichBody(props: Props) {
   }
 
   const ed = editor.current;
+  const hoveredBlockNode =
+    ed && hoveredBlock ? topLevelBlockOffset(ed.state.doc, hoveredBlock.index)?.node : undefined;
   return (
     <div
       ref={wrapper}
@@ -789,22 +821,28 @@ export function RichBody(props: Props) {
         }
       }}
     >
-      {!props.readOnly && hoveredBlock && ed && (
+      {!props.readOnly && hoveredBlock && ed && hoveredBlockNode && (
         <DocBlockHandle
           blockIndex={hoveredBlock.index}
           top={hoveredBlock.top}
           hasAuthorAvatars={hoveredBlock.hasAuthorAvatars}
+          turnable={isTurnableTopLevelBlock(hoveredBlockNode)}
+          currentKind={getTopLevelBlockKind(hoveredBlockNode)}
           menuOpen={blockMenuOpen}
           onAddBelow={() => {
             setBlockMenuOpen(false);
-            const cursorPos = insertParagraphBelowBlock(ed, hoveredBlock.index);
+            const isAlreadyEmptyParagraph =
+              hoveredBlockNode.type.name === "paragraph" &&
+              hoveredBlockNode.childCount === 0 &&
+              hoveredBlockNode.textContent.length === 0;
+            const cursorPos = insertOrFocusBlockForSlash(ed, hoveredBlock.index);
             if (cursorPos !== null) {
               setActive(0);
               setTrigger({
                 from: cursorPos,
                 to: cursorPos,
                 left: 0,
-                top: hoveredBlock.top + 32,
+                top: isAlreadyEmptyParagraph ? hoveredBlock.top + 24 : hoveredBlock.top + 32,
                 value: "",
                 kind: "block",
               });
@@ -850,6 +888,7 @@ export function RichBody(props: Props) {
             .closest("[data-thread]")
             ?.getAttribute("data-thread");
           if (thread) props.onThread(thread);
+          else if (props.activeThreadId) props.onClearThread?.();
         }}
         className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
@@ -887,6 +926,7 @@ export function RichBody(props: Props) {
                 props.onComment(
                   selectionAnchor(ed.state.doc, trigger.from, trigger.to),
                 );
+                ed.commands.setTextSelection(trigger.to);
                 setTrigger(undefined);
               }}
             />
@@ -927,6 +967,7 @@ export function RichBody(props: Props) {
           ) : (
             <BlockMenu
               active={active}
+              onHover={setActive}
               editor={ed}
               {...trigger}
               term={trigger.value}

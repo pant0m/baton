@@ -341,7 +341,7 @@ func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
 	if err != nil || pinned.Content != "pinned" {
 		t.Fatalf("permanent pin lost: %q, %v", pinned.Content, err)
 	}
-	if err = docs.Delete(ctx, f.ws, d.ID, f.actor); !errors.Is(err, service.ErrDocInUse) {
+	if err = docs.Delete(ctx, f.ws, d.ID, f.actor, service.RoleOwner); !errors.Is(err, service.ErrDocInUse) {
 		t.Fatal("pinned history would be deleted", err)
 	}
 }
