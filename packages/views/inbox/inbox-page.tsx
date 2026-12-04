@@ -2,6 +2,7 @@
 
 import {
   inboxQueryOptions,
+  myReviewsQuery,
   paths,
   useArchiveInboxItemMutation,
   useMarkAllInboxReadMutation,
@@ -18,6 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
@@ -27,6 +29,10 @@ import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortc
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 
 const InboxTriagePanel = lazy(() => import("./inbox-triage-panel"));
+
+const MyReviewsPage = lazy(() =>
+  import("../issues/my-reviews-page").then(({ MyReviewsPage }) => ({ default: MyReviewsPage })),
+);
 
 const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc: MessageKey }> = {
   inbox: {
@@ -93,13 +99,23 @@ function inboxItemTarget(slug: string, item: InboxItem) {
 export function InboxPage() {
   const api = useApi();
   const workspace = useWorkspace();
-  const { push } = useNavigation();
-  const [tab, setTab] = useState<InboxTab>("inbox");
-  const [selection, setSelection] = useState<{ id: string; index: number }>();
+  const { me } = useAuth();
+  const { pathname, search, push, replace } = useNavigation();
+  const requestedTab = new URLSearchParams(search).get("tab");
+  const showingReviews = requestedTab === "reviews";
+  const tab = requestedTab === "snoozed" || requestedTab === "archived" ? requestedTab : "inbox";
+  const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   const root = useRef<HTMLElement>(null);
   const selectionButtons = useRef(new Map<string, HTMLButtonElement>());
 
+  if (selection && (showingReviews || selection.tab !== tab)) {
+    setSelection(undefined);
+    setSnoozeRequest(0);
+  }
+
+  const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
+  const reviewsCount = reviews.data?.reviews.length ?? 0;
   const query = useQuery(inboxQueryOptions(api, workspace.id, tab));
   const markRead = useMarkInboxReadMutation(api, workspace.id);
   const markUnread = useMarkInboxUnreadMutation(api, workspace.id);
@@ -172,7 +188,7 @@ export function InboxPage() {
 
   function select(item: InboxItem, nextIndex: number) {
     setSnoozeRequest(0);
-    setSelection({ id: item.id, index: nextIndex });
+    setSelection({ id: item.id, index: nextIndex, tab });
   }
 
   function closePreview() {
@@ -216,12 +232,13 @@ export function InboxPage() {
   });
 
   useEffect(() => {
+    if (showingReviews) return;
     function handle(event: KeyboardEvent) {
       onShortcut(event);
     }
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, []);
+  }, [showingReviews]);
 
   return (
     <section ref={root} className={`mx-auto grid w-full min-w-0 gap-5 ${selected ? "max-w-6xl" : "max-w-5xl"}`}>
@@ -229,13 +246,13 @@ export function InboxPage() {
         <div className="grid min-w-0 gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-title font-semibold tracking-tight text-ink">{t("inboxTitle")}</h1>
-            {unreadCount > 0 && (
+            {!showingReviews && unreadCount > 0 && (
               <Badge tone="info">{t("inboxUnreadBadge", { count: unreadCount })}</Badge>
             )}
           </div>
           <p className="text-control text-muted">{t("inboxIntro")}</p>
         </div>
-        {unreadCount > 0 && (
+        {!showingReviews && unreadCount > 0 && (
           <Button
             variant="secondary"
             size="sm"
@@ -252,68 +269,79 @@ export function InboxPage() {
 
       <SegmentedControl
         label={t("inboxTabsLabel")}
-        value={tab}
+        value={showingReviews ? "reviews" : tab}
         onChange={value => {
-          setTab(value);
+          const params = new URLSearchParams(search);
+          if (value === "inbox") params.delete("tab");
+          else params.set("tab", value);
+          const suffix = params.toString();
+          replace(suffix ? `${pathname}?${suffix}` : pathname);
           setSelection(undefined);
           setSnoozeRequest(0);
         }}
-        className="justify-self-start"
-        options={(["inbox", "snoozed", "archived"] as const).map((key) => ({
-          value: key,
-          label: t(tabMeta[key].label),
-          count: key === "inbox" && unreadCount > 0 ? unreadCount : undefined,
-        }))}
+        className="max-w-full justify-self-start"
+        options={[
+          { value: "inbox", label: t(tabMeta.inbox.label), count: unreadCount || undefined },
+          { value: "reviews", label: t("myReviews"), count: reviewsCount || undefined },
+          { value: "snoozed", label: t(tabMeta.snoozed.label) },
+          { value: "archived", label: t(tabMeta.archived.label) },
+        ]}
       />
 
-      <LoadFeedback queries={[query]} />
+      {showingReviews ? (
+        <Suspense fallback={<LoadFeedback pending queries={[]} />}>
+          <MyReviewsPage embedded />
+        </Suspense>
+      ) : <>
+        <LoadFeedback queries={[query]} />
 
-      {actionError && (
-        <Callout tone="warning" role="alert">
-          {errorMessage(actionError)}
-        </Callout>
-      )}
+        {actionError && (
+          <Callout tone="warning" role="alert">
+            {errorMessage(actionError)}
+          </Callout>
+        )}
 
-      {items && items.length === 0 && (
-        <EmptyState
-          icon={<InboxIcon />}
-          title={t(copy.emptyTitle)}
-          description={t(copy.emptyDesc)}
-        />
-      )}
+        {items && items.length === 0 && (
+          <EmptyState
+            icon={<InboxIcon />}
+            title={t(copy.emptyTitle)}
+            description={t(copy.emptyDesc)}
+          />
+        )}
 
-      {items && items.length > 0 && (
-        <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
-          {selected && <div className="min-w-0 lg:order-last lg:sticky lg:top-4">
-            <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
-              <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} onClose={closePreview}
-                onOpen={() => openItem(selected)}>
-                <InboxActions key={selected.id} {...actions(selected)} inPreview snoozeRequest={snoozeRequest} />
-              </InboxTriagePanel>
-            </Suspense>
-          </div>}
-          <ul aria-label={t(copy.label)}
-            className="divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
-          {items.map((item, itemIndex) => (
-            <InboxRow
-              key={item.id}
-              item={item}
-              actions={actions(item)}
-              target={inboxItemTarget(workspace.slug, item)}
-              split={Boolean(selected)}
-              selected={selected?.id === item.id}
-              onSelect={() => selected?.id === item.id ? closePreview() : select(item, itemIndex)}
-              onOpen={() => openItem(item)}
-              register={element => {
-                if (element) selectionButtons.current.set(item.id, element);
-                else selectionButtons.current.delete(item.id);
-              }}
-            />
-          ))}
-          </ul>
-        </div>
-      )}
-      <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
+        {items && items.length > 0 && (
+          <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
+            {selected && <div className="min-w-0 lg:order-last lg:sticky lg:top-4">
+              <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
+                <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} onClose={closePreview}
+                  onOpen={() => openItem(selected)}>
+                  <InboxActions key={selected.id} {...actions(selected)} inPreview snoozeRequest={snoozeRequest} />
+                </InboxTriagePanel>
+              </Suspense>
+            </div>}
+            <ul aria-label={t(copy.label)}
+              className="divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
+            {items.map((item, itemIndex) => (
+              <InboxRow
+                key={item.id}
+                item={item}
+                actions={actions(item)}
+                target={inboxItemTarget(workspace.slug, item)}
+                split={Boolean(selected)}
+                selected={selected?.id === item.id}
+                onSelect={() => selected?.id === item.id ? closePreview() : select(item, itemIndex)}
+                onOpen={() => openItem(item)}
+                register={element => {
+                  if (element) selectionButtons.current.set(item.id, element);
+                  else selectionButtons.current.delete(item.id);
+                }}
+              />
+            ))}
+            </ul>
+          </div>
+        )}
+        <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
+      </>}
     </section>
   );
 }

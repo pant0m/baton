@@ -1,5 +1,7 @@
 import { createApiClient, paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { NavigationProvider, useNavigation } from "../platform/navigation";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -50,11 +52,23 @@ function wireItem(overrides: Partial<{
   };
 }
 
+function InboxRoute() {
+  const navigation = useNavigation();
+  const [search, setSearch] = useState(navigation.search);
+  return <NavigationProvider navigation={{ ...navigation, search, replace: href => {
+    navigation.replace(href);
+    setSearch(new URL(href, "https://baton.test").search);
+  } }}>
+    <InboxPage />
+  </NavigationProvider>;
+}
+
 function mountInbox(tabs: {
   inbox?: ReturnType<typeof wireItem>[];
   snoozed?: ReturnType<typeof wireItem>[];
   archived?: ReturnType<typeof wireItem>[];
   unreadCount?: number;
+  search?: string;
   respond?: (path: string, method: string, body: unknown) => Response | undefined;
 } = {}) {
   const requests: { path: string; method: string; body: unknown }[] = [];
@@ -71,6 +85,7 @@ function mountInbox(tabs: {
     requests.push({ path: url.pathname + url.search, method, body });
     const custom = tabs.respond?.(url.pathname, method, body);
     if (custom) return custom;
+    if (url.pathname === "/api/reviews/mine") return Response.json({ reviews: [] });
     if (url.pathname === "/api/inbox" && method === "GET") {
       const tab = (url.searchParams.get("tab") ?? "inbox") as "inbox" | "snoozed" | "archived";
       return Response.json({ items: state[tab], unread_count: state.unreadCount });
@@ -84,8 +99,8 @@ function mountInbox(tabs: {
   return {
     requests,
     ...setup(
-      <AuthGuard><WorkspaceGuard slug={workspace.slug}><InboxPage /></WorkspaceGuard></AuthGuard>,
-      { api, cachedMe: me, navigation: { pathname: paths.inbox(workspace.slug) } },
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}><InboxRoute /></WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: me, navigation: { pathname: paths.inbox(workspace.slug), search: tabs.search ?? "" } },
     ),
   };
 }
@@ -227,4 +242,33 @@ test("shows empty states on empty snoozed and archived tabs", async () => {
 
   fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
   expect(await screen.findByText(t("inboxEmptyArchivedTitle"))).toBeTruthy();
+});
+
+test("a reviews deep link shows the counted review queue and disables notification triage", async () => {
+  const { requests, navigation } = mountInbox({
+    search: "?source=menu&tab=reviews",
+    inbox: [wireItem()],
+    respond: path => path === "/api/reviews/mine" ? Response.json({ reviews: [
+      { id: "pending", issue_id: "issue-42", identifier: "BAT-42", title: "Approve release", round_no: 1 },
+    ] }) : undefined,
+  });
+  const tabs = within(await screen.findByRole("group", { name: t("inboxTabsLabel") }));
+  const reviews = tabs.getByRole("button", { name: t("myReviews"), pressed: true });
+  expect(await within(reviews).findByText("1")).toBeTruthy();
+  expect((await screen.findByRole("link", { name: "Approve release" })).getAttribute("href"))
+    .toBe(paths.issue(workspace.slug, "BAT-42"));
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  expect(screen.queryByText(t("inboxShortcuts"))).toBeNull();
+  expect(screen.queryByRole("button", { name: t("inboxMarkAllRead") })).toBeNull();
+  for (const key of ["j", "h", "u", "e", "Enter"]) fireEvent.keyDown(window, { key });
+  expect(screen.queryByRole("region", { name: t("inboxPreview") })).toBeNull();
+  expect(navigation.push).not.toHaveBeenCalled();
+  expect(requests.some(r => r.method === "POST")).toBe(false);
+
+  fireEvent.click(tabs.getByRole("button", { name: t("inboxTabInbox") }));
+  expect(await screen.findByText("Ship unified inbox")).toBeTruthy();
+  expect(navigation.replace).toHaveBeenLastCalledWith(paths.inbox(workspace.slug) + "?source=menu");
+  fireEvent.click(reviews);
+  expect(await screen.findByRole("link", { name: "Approve release" })).toBeTruthy();
+  expect(navigation.replace).toHaveBeenLastCalledWith(paths.inbox(workspace.slug) + "?source=menu&tab=reviews");
 });

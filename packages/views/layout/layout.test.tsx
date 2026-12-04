@@ -112,14 +112,11 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   );
   expect(await screen.findByText(workspace.name)).toBeTruthy();
   expect(screen.getByText(me.user.name)).toBeTruthy();
-  expect(screen.getByRole("link", { name: t("projects") }).getAttribute("href")).toBe("/acme-inc/projects");
-  expect(screen.getAllByRole("link")[0]?.getAttribute("href")).toBe("/acme-inc/issues");
-  expect(screen.getAllByRole("link")[1]?.getAttribute("href")).toBe("/acme-inc/inbox");
-  expect(screen.getAllByRole("link")[2]?.getAttribute("href")).toBe("/acme-inc/my-issues");
-  expect(screen.getByRole("link", { name: t("inboxTitle") }).getAttribute("href")).toBe("/acme-inc/inbox");
-  expect(screen.getByRole("link", { name: t("myIssues") }).getAttribute("href")).toBe("/acme-inc/my-issues");
-  expect(screen.getByRole("link", { name: t("navWorkforce") }).getAttribute("href")).toBe("/acme-inc/agents");
-  expect(screen.getByRole("link", { name: t("settings") }).getAttribute("href")).toBe("/acme-inc/settings");
+  const links = within(screen.getByRole("navigation", { name: t("workspaceNav") })).getAllByRole("link");
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/acme-inc/inbox", "/acme-inc/issues", "/acme-inc/projects", "/acme-inc/docs",
+    "/acme-inc/chats", "/acme-inc/agents", "/acme-inc/dashboard", "/acme-inc/settings",
+  ]);
   expect(screen.queryByRole("link", { name: t("tokens") })).toBeNull();
   expect(screen.queryByRole("link", { name: t("statuses") })).toBeNull();
   expect(screen.queryByRole("link", { name: t("workflows") })).toBeNull();
@@ -204,8 +201,9 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("title")).toBeNull();
 });
 
-test("collapsed sidebar keeps visible indicator dots for both inbox unread items and pending reviews", async () => {
+test("inbox is active on the reviews route and combines unread and pending counts in both sidebar sizes", async () => {
   mountShell(undefined, {
+    navigation: { pathname: paths.myReviews(workspace.slug) },
     api: {
       listPins: vi.fn().mockResolvedValue({ pins: [] }),
       listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
@@ -216,18 +214,57 @@ test("collapsed sidebar keeps visible indicator dots for both inbox unread items
   });
 
   const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
-  await waitFor(() => {
-    expect(within(nav).getByText("4")).toBeTruthy();
-    expect(within(nav).getByText("1")).toBeTruthy();
-  });
-
+  const inbox = await within(nav).findByRole("link", { name: new RegExp(t("inboxTitle")) });
+  expect(await within(inbox).findByText("5")).toBeTruthy();
+  expect(inbox.getAttribute("aria-current")).toBe("page");
+  expect(inbox.getAttribute("title")).toContain(t("myReviewsPendingCount", { count: 1 }));
+  expect(within(nav).queryByRole("link", { name: t("myReviews") })).toBeNull();
   click(t("collapseSidebar"));
-  const inboxDot = nav.querySelector('[data-collapsed-indicator="inbox"]');
-  const reviewsDot = nav.querySelector('[data-collapsed-indicator="myReviews"]');
-  expect(inboxDot).toBeTruthy();
-  expect(reviewsDot).toBeTruthy();
-  expect(inboxDot?.className).not.toContain("sr-only");
-  expect(reviewsDot?.className).not.toContain("sr-only");
+  expect(inbox.querySelector('[data-collapsed-indicator="inbox"]')).toBeTruthy();
+  expect(inbox.textContent).toContain(t("myReviewsPendingCount", { count: 1 }));
+});
+
+test("views and projects disclose their links independently and pinned views stay visible", async () => {
+  mountShell(undefined, { api: { listIssueViews: vi.fn().mockResolvedValue({ views: [
+    { id: "v1", name: "Pinned bugs", pinned: true }, { id: "v2", name: "Other bugs", pinned: false },
+  ] }) } });
+  const nav = within(await screen.findByRole("navigation", { name: t("workspaceNav") }));
+  const views = nav.getByRole("button", { name: t("navViewsSection"), expanded: false });
+  const projects = nav.getByRole("button", { name: t("navToggleProjects"), expanded: false });
+  const entries = [
+    [t("myIssues"), paths.myIssues(workspace.slug)],
+    [t("navRunningIssues"), paths.issuesPreset(workspace.slug, "running")],
+    [t("navSubscribedIssues"), paths.issuesPreset(workspace.slug, "subscribed")],
+    [t("navAllViews"), paths.views(workspace.slug)],
+  ] as const;
+  for (const [name] of entries) expect(nav.queryByRole("link", { name })).toBeNull();
+  expect(await nav.findByRole("link", { name: "Pinned bugs" })).toBeTruthy();
+  expect(nav.queryByRole("link", { name: "Other bugs" })).toBeNull();
+  fireEvent.click(views);
+  expect(views.getAttribute("aria-expanded")).toBe("true");
+  for (const [name, href] of entries) expect(nav.getByRole("link", { name }).getAttribute("href")).toBe(href);
+  expect(nav.queryByRole("link", { name: t("navNoProjectIssues") })).toBeNull();
+  fireEvent.click(projects);
+  expect(nav.getByRole("link", { name: t("navNoProjectIssues") }).getAttribute("href"))
+    .toBe(paths.issuesPreset(workspace.slug, "unassigned_project"));
+  fireEvent.click(views);
+  expect(nav.getByRole("link", { name: "Pinned bugs" })).toBeTruthy();
+  fireEvent.click(projects);
+  expect(nav.queryByRole("link", { name: t("navNoProjectIssues") })).toBeNull();
+});
+
+test("G R and the command palette still navigate to the standalone reviews route", async () => {
+  const { navigation } = mountShell();
+  await screen.findByText("content");
+  fireEvent.keyDown(window, { key: "g" });
+  fireEvent.keyDown(window, { key: "r" });
+  expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.myReviews(workspace.slug));
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = within(await screen.findByRole("dialog", { name: t("commandPaletteLabel") }));
+  fireEvent.change(dialog.getByRole("combobox"), { target: { value: t("myReviews") } });
+  fireEvent.click(dialog.getByRole("option", { name: t("myReviews") }));
+  expect(navigation.push).toHaveBeenCalledTimes(2);
+  expect(navigation.push).toHaveBeenLastCalledWith(paths.myReviews(workspace.slug));
 });
 
 test("chat unread and launcher running counts follow workspace chat events", async () => {

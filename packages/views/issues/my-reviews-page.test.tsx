@@ -10,7 +10,7 @@ import { MyReviewsPage } from "./my-reviews-page";
 
 const time = "2026-11-30T10:30:00Z";
 
-function mountMyReviews(respond: (path: string) => Response | undefined) {
+function mountMyReviews(respond: (path: string) => Response | undefined, embedded = false) {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
     const url = new URL(String(input));
     const custom = respond(url.pathname);
@@ -35,7 +35,7 @@ function mountMyReviews(respond: (path: string) => Response | undefined) {
   });
   const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
   return setup(
-    <AuthGuard><WorkspaceGuard slug={workspace.slug}><MyReviewsPage /></WorkspaceGuard></AuthGuard>,
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}><MyReviewsPage embedded={embedded} /></WorkspaceGuard></AuthGuard>,
     { api, cachedMe: me, navigation: { pathname: paths.myReviews(workspace.slug) } },
   );
 }
@@ -114,4 +114,11 @@ test("MyReviewsPage renders EmptyState when there are no pending reviews", async
 
   expect(await screen.findByText(t("myReviewsEmptyTitle"))).toBeTruthy();
   expect(screen.getByText(t("reviewEmpty"))).toBeTruthy();
+});
+
+test("embedded reviews render the same empty state without standalone page chrome", async () => {
+  mountMyReviews(path => path === "/api/reviews/mine" ? Response.json({ reviews: [] }) : undefined, true);
+  expect(await screen.findByText(t("myReviewsEmptyTitle"))).toBeTruthy();
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(screen.queryByText(t("myReviewsIntro"))).toBeNull();
 });
