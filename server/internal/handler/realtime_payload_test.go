@@ -57,6 +57,7 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventChatDeleted:             {value: id, private: true},
 		service.EventChatMessageChanged:      {value: db.ChatMessage{ID: id, ChatID: id}, private: true},
 		service.EventChatViewChanged:         {anyValue: true, private: true},
+		service.EventChatPinnedAgentsChanged: {anyValue: true, private: true},
 		service.EventRunEventCreated:         {value: service.RunEventCreated{RunID: id, Seq: 1}},
 		service.EventPinChanged:              {anyValue: true},
 		service.EventIssuePositionsChanged:   {value: "todo"},
@@ -229,7 +230,7 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 	}
 	slices.Sort(privateTypes)
 	want := []string{
-		service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged, service.EventChatViewChanged,
+		service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged, service.EventChatViewChanged, service.EventChatPinnedAgentsChanged,
 		service.EventDocChanged, service.EventDocDeleted, service.EventDocCommentChanged,
 		service.EventRunChanged, service.EventRunEventCreated, service.EventRunInputChanged,
 		service.EventWakeupChanged,

@@ -41,6 +41,7 @@ const (
 	EventChatDeleted             = "chat:deleted"
 	EventChatMessageChanged      = "chat_message:changed"
 	EventChatViewChanged         = "chat_view:changed"
+	EventChatPinnedAgentsChanged = "chat_pinned_agents:changed"
 	EventRunEventCreated         = "run_event:created"
 	EventPinChanged              = "pin:changed"
 	EventIssuePositionsChanged   = "issue_positions:changed"
@@ -162,6 +163,10 @@ func (s eventSource) publishPin(wsID, userID uuid.UUID) {
 	if s.publisher != nil {
 		s.publisher.Publish(Event{Type: EventPinChanged, WorkspaceID: wsID, Actor: Actor{Type: ActorMember, ID: userID}, UserID: &userID})
 	}
+}
+
+func (s eventSource) publishChatPinnedAgents(wsID, userID uuid.UUID) {
+	s.publishScoped(wsID, Actor{Type: ActorMember, ID: userID}, &userID, EventChatPinnedAgentsChanged, nil)
 }
 
 func (s eventSource) publishInboxHints(actor Actor, hints *InboxHints) {

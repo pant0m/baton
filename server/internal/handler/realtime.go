@@ -283,7 +283,7 @@ func (p realtimePublisher) publishWire(event service.Event) {
 // panics on a mismatched Value: every assertion is checked and reported as an
 // error, so Publish logs and drops the event instead of recovering.
 func realtimePayload(event service.Event) (any, error) {
-	if event.Type == service.EventChatViewChanged && event.UserID == nil {
+	if (event.Type == service.EventChatViewChanged || event.Type == service.EventChatPinnedAgentsChanged) && event.UserID == nil {
 		return nil, fmt.Errorf("chat view event %q missing user", event.Type)
 	}
 	if (event.Type == service.EventDocChanged || event.Type == service.EventDocDeleted || event.Type == service.EventDocCommentChanged) && event.UserID == nil {
@@ -358,7 +358,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })
 	case service.EventIssuePositionsChanged:
 		return mapRealtimeValue(event, func(key string) map[string]string { return map[string]string{"status_key": key} })
-	case service.EventDocAccessChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged, service.EventChatViewChanged:
+	case service.EventDocAccessChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged, service.EventChatViewChanged, service.EventChatPinnedAgentsChanged:
 		// These only tell clients to refetch; any Value is ignored.
 		return struct{}{}, nil
 	default:

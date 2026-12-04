@@ -51,6 +51,9 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 		if err := q.DeleteProjectSubscribersByUser(ctx, db.DeleteProjectSubscribersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
 			return fmt.Errorf("delete removed member's project subscriptions: %w", err)
 		}
+		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return fmt.Errorf("delete removed member's pinned chat agents: %w", err)
+		}
 		// The workspace serializes owner and type-default writes with member cleanup.
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
