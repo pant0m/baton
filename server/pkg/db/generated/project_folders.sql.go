@@ -88,31 +88,6 @@ func (q *Queries) DeleteProjectFolder(ctx context.Context, arg DeleteProjectFold
 	return result.RowsAffected(), nil
 }
 
-const getProjectFolder = `-- name: GetProjectFolder :one
-SELECT id, workspace_id, name, position, created_by, created_at, updated_at FROM project_folders
-WHERE workspace_id = $1 AND id = $2
-`
-
-type GetProjectFolderParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ID          uuid.UUID `json:"id"`
-}
-
-func (q *Queries) GetProjectFolder(ctx context.Context, arg GetProjectFolderParams) (ProjectFolder, error) {
-	row := q.db.QueryRow(ctx, getProjectFolder, arg.WorkspaceID, arg.ID)
-	var i ProjectFolder
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Name,
-		&i.Position,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const listProjectFolders = `-- name: ListProjectFolders :many
 SELECT id, workspace_id, name, position, created_by, created_at, updated_at FROM project_folders
 WHERE workspace_id = $1

@@ -940,9 +940,8 @@ func (h *Handler) manageIssueSubscriber(w http.ResponseWriter, r *http.Request, 
 	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
 		return
 	}
-	targetUserID, err := uuid.Parse(chi.URLParam(r, "user_id"))
-	if err != nil {
-		writeValidationError(w, "user_id", "expected a UUID")
+	targetUserID, ok := readValidatedID(w, r, "user_id", "expected a UUID")
+	if !ok {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())

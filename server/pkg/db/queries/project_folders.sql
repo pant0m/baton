@@ -3,10 +3,6 @@ SELECT * FROM project_folders
 WHERE workspace_id = @workspace_id
 ORDER BY position ASC, created_at ASC, id ASC;
 
--- name: GetProjectFolder :one
-SELECT * FROM project_folders
-WHERE workspace_id = @workspace_id AND id = @id;
-
 -- name: LockProjectFolderForShare :one
 SELECT * FROM project_folders
 WHERE workspace_id = @workspace_id AND id = @id
