@@ -5,7 +5,7 @@ import {
   projectsQueryOptions, savedIssueViewsQueryOptions,
 } from "@baton/core";
 import {
-  Avatar, BadgeRibbonIcon, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
+  Avatar, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, InboxIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy, UserIcon,
 } from "@baton/ui";
@@ -66,17 +66,15 @@ function DocsBookIcon() {
 }
 
 const workNavItems: readonly NavItem[] = [
+  { key: "inbox", href: paths.inbox, matchPaths: [paths.inbox, paths.myReviews], label: t("inboxTitle"), icon: InboxIcon },
   { key: "issues", href: paths.issues, label: t("issues"), icon: ChecklistIcon },
-  { key: "inbox", href: paths.inbox, label: t("inboxTitle"), icon: InboxIcon },
-  { key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: UserIcon },
-  { key: "myReviews", href: paths.myReviews, label: t("myReviews"), icon: BadgeRibbonIcon },
 ];
 
 const projectsNavItem: NavItem = {
   key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon,
 };
 
-const secondaryNavItems: readonly NavItem[] = [
+const workspaceNavItems: readonly NavItem[] = [
   { key: "docs", href: paths.docs, label: t("navDocs"), icon: DocsBookIcon },
   { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
   {
@@ -86,8 +84,15 @@ const secondaryNavItems: readonly NavItem[] = [
     label: t("navWorkforce"),
     icon: TeamIcon,
   },
-  { key: "dashboard", href: paths.dashboard, label: t("navDashboard"), icon: BarChartIcon },
 ];
+
+const dashboardNavItem: NavItem = {
+  key: "dashboard", href: paths.dashboard, label: t("navDashboard"), icon: BarChartIcon,
+};
+
+const myIssuesNavItem: NavItem = {
+  key: "myIssues", href: paths.myIssues, label: t("myIssues"), icon: UserIcon,
+};
 
 const settingsNavItem: NavItem = {
   key: "settings",
@@ -149,6 +154,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
   const [projectsExpanded, setProjectsExpanded] = useState(false);
+  const [viewsExpanded, setViewsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
   const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
@@ -160,13 +166,16 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const pinnedViews = (viewsQuery.data?.views ?? []).filter(v => v.pinned);
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
-    const badgeCount = key === "inbox" ? inboxUnreadCount : key === "myReviews" ? reviewsPendingCount : key === "chats" ? unreadChatCount : 0;
-    const collapsedIndicatorLabel =
-      key === "inbox" ? t("inboxUnreadIndicator") : key === "myReviews" ? t("myReviewsPendingIndicator") : key === "chats" ? t("chatUnreadCountUnit") : undefined;
+    const badgeCount = key === "inbox" ? inboxUnreadCount + reviewsPendingCount : key === "chats" ? unreadChatCount : 0;
+    const hasPendingReviews = key === "inbox" && reviewsPendingCount > 0;
+    const badgeDescription = hasPendingReviews
+      ? t("inboxUnreadAndReviews", { unread: inboxUnreadCount, reviews: reviewsPendingCount })
+      : key === "inbox" ? t("inboxUnreadBadge", { count: inboxUnreadCount }) : `${badgeCount} ${t("chatUnreadCountUnit")}`;
+    const title = hasPendingReviews ? `${label} · ${badgeDescription}` : collapsed ? label : undefined;
     return (
       <NavigationLink key={key} ref={isSettings ? settingsLink : undefined} href={href(workspace.slug)}
         matchPaths={matchPaths?.map(fn => fn(workspace.slug))}
-        variant="nav" match="section" title={collapsed ? label : undefined}>
+        variant="nav" match="section" title={title}>
         <span className={`flex items-center gap-2.5 ${collapsed ? "justify-center" : ""}`}>
           <span className="relative inline-flex shrink-0">
             <Glyph />
@@ -175,21 +184,21 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                 data-collapsed-indicator={key}
                 aria-hidden="true"
                 className={`absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-chrome ${
-                  key === "myReviews" ? "bg-warning-ink" : "bg-action"
+                  hasPendingReviews ? "bg-warning-ink" : "bg-action"
                 }`}
               />
             )}
           </span>
           <span className={collapsed ? "sr-only" : undefined}>{label}</span>
           {badgeCount > 0 && (
-            <span className={collapsed
-              ? "sr-only"
-              : `ml-auto rounded-full px-1.5 py-0.5 text-dense leading-none font-medium tabular-nums ${
-                key === "myReviews" ? "bg-warning-surface text-warning-ink" : "bg-info-surface text-info-ink"
-              }`}
-            >
-              {collapsed && collapsedIndicatorLabel ? `${badgeCount} ${collapsedIndicatorLabel}` : badgeCount}
-            </span>
+            <>
+              <span className="sr-only">{badgeDescription}</span>
+              {!collapsed && <span aria-hidden="true"
+                className={`ml-auto rounded-full px-1.5 py-0.5 text-dense leading-none font-medium tabular-nums ${
+                  hasPendingReviews ? "bg-warning-surface text-warning-ink" : "bg-info-surface text-info-ink"
+                }`}
+              >{badgeCount}</span>}
+            </>
           )}
         </span>
       </NavigationLink>
@@ -207,47 +216,6 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
             </span>
           )}
           {workNavItems.map(item => renderLink(item))}
-        </div>
-
-        {!collapsed && (
-          <div className="mb-3 grid gap-0.5">
-            <span className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-muted/80">
-              {t("navViewsSection")}
-            </span>
-            <NavigationLink href={paths.issuesPreset(workspace.slug, "running")} variant="nav" match="exact">
-              <span className="flex items-center gap-2 text-control">
-                <StatusDot tone="busy" />
-                <span className="truncate">{t("navRunningIssues")}</span>
-              </span>
-            </NavigationLink>
-            <NavigationLink href={paths.issuesPreset(workspace.slug, "subscribed")} variant="nav" match="exact">
-              <span className="flex items-center gap-2 text-control">
-                <span aria-hidden="true" className="text-muted">★</span>
-                <span className="truncate">{t("navSubscribedIssues")}</span>
-              </span>
-            </NavigationLink>
-            {pinnedViews.map(view => (
-              <NavigationLink
-                key={view.id}
-                href={`${paths.issues(workspace.slug)}?view=${encodeURIComponent(view.id)}`}
-                variant="nav"
-                match="exact"
-              >
-                <span className="flex items-center gap-2 text-control">
-                  <span aria-hidden="true" className="text-warning-ink">★</span>
-                  <span className="truncate">{view.name}</span>
-                </span>
-              </NavigationLink>
-            ))}
-            <NavigationLink href={paths.views(workspace.slug)} variant="nav" match="section">
-              <span className="flex items-center gap-2 text-control text-muted">
-                <span className="truncate">{t("navAllViews")}</span>
-              </span>
-            </NavigationLink>
-          </div>
-        )}
-
-        <div className="mb-3 grid gap-0.5">
           {collapsed ? (
             renderLink(projectsNavItem)
           ) : (
@@ -278,11 +246,11 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                   <PlusIcon />
                 </button>
               </div>
-              <div className="grid gap-0.5 pl-2">
+              {projectsExpanded && <div className="grid gap-0.5 pl-2">
                 <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
                   <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
                 </NavigationLink>
-                {projectsExpanded && sidebarProjects.map(proj => (
+                {sidebarProjects.map(proj => (
                   <NavigationLink key={proj.id} href={paths.project(workspace.slug, proj.id)} variant="nav" match="exact">
                     <span className="flex min-w-0 items-center gap-1.5 text-caption">
                       {proj.icon && <span aria-hidden="true" className="shrink-0">{proj.icon}</span>}
@@ -290,12 +258,57 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                     </span>
                   </NavigationLink>
                 ))}
-              </div>
+              </div>}
             </>
           )}
+          {workspaceNavItems.map(item => renderLink(item))}
         </div>
 
-        <div className="mb-5 grid gap-0.5">{secondaryNavItems.map(item => renderLink(item))}</div>
+        {!collapsed && (
+          <div className="mb-3 grid gap-0.5">
+            <button type="button" aria-expanded={viewsExpanded} onClick={() => setViewsExpanded(open => !open)}
+              className="flex min-h-7 cursor-pointer items-center gap-1.5 rounded-control px-2.5 text-caption font-medium text-muted hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-action">
+              <Icon className={`size-3 transition-transform ${viewsExpanded ? "" : "-rotate-90"}`}>
+                <path d="m6 9 6 6 6-6" />
+              </Icon>
+              {t("navViewsSection")}
+            </button>
+            {viewsExpanded && <>
+              {renderLink(myIssuesNavItem)}
+              <NavigationLink href={paths.issuesPreset(workspace.slug, "running")} variant="nav" match="exact">
+                <span className="flex items-center gap-2 text-control">
+                  <StatusDot tone="busy" />
+                  <span className="truncate">{t("navRunningIssues")}</span>
+                </span>
+              </NavigationLink>
+              <NavigationLink href={paths.issuesPreset(workspace.slug, "subscribed")} variant="nav" match="exact">
+                <span className="flex items-center gap-2 text-control">
+                  <span aria-hidden="true" className="text-muted">★</span>
+                  <span className="truncate">{t("navSubscribedIssues")}</span>
+                </span>
+              </NavigationLink>
+            </>}
+            {pinnedViews.map(view => (
+              <NavigationLink
+                key={view.id}
+                href={`${paths.issues(workspace.slug)}?view=${encodeURIComponent(view.id)}`}
+                variant="nav"
+                match="exact"
+              >
+                <span className="flex items-center gap-2 text-control">
+                  <span aria-hidden="true" className="text-warning-ink">★</span>
+                  <span className="truncate">{view.name}</span>
+                </span>
+              </NavigationLink>
+            ))}
+            {viewsExpanded && <NavigationLink href={paths.views(workspace.slug)} variant="nav" match="section">
+              <span className="flex items-center gap-2 text-control text-muted">
+                <span className="truncate">{t("navAllViews")}</span>
+              </span>
+            </NavigationLink>}
+          </div>
+        )}
+
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
         <div className="mt-auto grid gap-0.5 border-t border-divider pt-2">
           {Boolean(dismissed[workspace.id]) && (
@@ -313,6 +326,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
               <span className={collapsed ? "sr-only" : "truncate"}>{t("guideReopen")}</span>
             </button>
           )}
+          {renderLink(dashboardNavItem)}
           {renderLink(settingsNavItem, true)}
         </div>
       </nav>

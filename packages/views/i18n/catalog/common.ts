@@ -308,7 +308,7 @@ export const commonMessages = {
   inboxRelativeHours: "{count} 小时前",
   inboxRelativeDays: "{count} 天前",
   inboxUnreadIndicator: "有未读消息",
-  myReviewsPendingIndicator: "有待审核任务",
+  inboxUnreadAndReviews: "{unread} 条未读 · {reviews} 项待审核",
   chatSynthesisOpen: "提炼结论建单",
   chatSynthesisDialogTitle: "多轮对话提炼与原子建单",
   chatSynthesisTurnsLabel: "选择参与提炼的对话轮次",
