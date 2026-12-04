@@ -655,5 +655,9 @@ func (h *Handler) writeChatManagementError(w http.ResponseWriter, action string,
 		forbiddenError(service.ErrChatForbidden).write(w, err)
 		return
 	}
+	if errors.Is(err, service.ErrProjectArchived) {
+		conflictError(service.ErrProjectArchived, "project_archived").write(w, err)
+		return
+	}
 	h.collaborationError(w, action, err)
 }

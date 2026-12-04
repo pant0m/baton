@@ -74,11 +74,15 @@ func (s *ChatService) DelegateIssueCreation(ctx context.Context, wsID, userID uu
 }
 
 func validateDelegatedProject(ctx context.Context, q *db.Queries, wsID, projectID uuid.UUID) error {
-	if _, err := visibleProject(ctx, q, wsID, projectID); err != nil {
+	project, err := visibleProject(ctx, q, wsID, projectID)
+	if err != nil {
 		if errors.Is(err, ErrProjectNotFound) {
 			return ErrValidation{Field: "project_id", Message: "project must be accessible in this workspace"}
 		}
 		return fmt.Errorf("validate delegated issue project: %w", err)
+	}
+	if project.ArchivedAt.Valid {
+		return ErrProjectArchived
 	}
 	return nil
 }

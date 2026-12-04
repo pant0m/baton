@@ -156,52 +156,12 @@ func (s *InboxService) publishInboxChanged(wsID, userID uuid.UUID, actor Actor) 
 }
 
 func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemInput) (db.InboxItem, error) {
-	if in.WorkspaceID == uuid.Nil || in.UserID == uuid.Nil {
-		return db.InboxItem{}, ErrValidation{Field: "user_id", Message: "workspace_id and user_id are required"}
+	params, err := inboxItemParams(ctx, s.q, in, s.now())
+	if err != nil {
+		return db.InboxItem{}, err
 	}
-	kind := strings.TrimSpace(in.Kind)
-	if kind == "" {
-		return db.InboxItem{}, ErrValidation{Field: "kind", Message: "kind is required"}
-	}
-	if in.IssueIdentifier != "" {
-		preference, err := memberInterfaceLanguage(ctx, s.q, in.WorkspaceID, in.UserID)
-		if err != nil {
-			return db.InboxItem{}, err
-		}
-		in.Title = inboxIssueTitle(preference, kind, in.IssueIdentifier, in.Title)
-		if kind == "run_failed" {
-			in.Body = localizedRunFailure(preference, in.Body)
-		}
-	}
-	title := truncateInboxText(in.Title, 200)
-	if title == "" {
-		title = kind
-	}
-	body := truncateInboxText(NeutralDocMentions(in.Body), 500)
-	actorType := strings.TrimSpace(in.ActorType)
-	if actorType == "" {
-		actorType = "system"
-	}
-	details := []byte("{}")
-	if len(in.Details) > 0 {
-		if encoded, err := json.Marshal(in.Details); err == nil {
-			details = encoded
-		}
-	}
-	params := db.CreateInboxItemParams{
-		WorkspaceID: in.WorkspaceID,
-		UserID:      in.UserID,
-		IssueID:     pgconv.UUIDPtr(in.IssueID),
-		Kind:        kind,
-		Title:       title,
-		Body:        body,
-		ActorType:   actorType,
-		ActorID:     pgconv.UUIDPtr(in.ActorID),
-		Details:     details,
-		CreatedAt:   s.now(),
-	}
+	kind := params.Kind
 	var row db.InboxItem
-	var err error
 	if in.IssueID != nil && (in.DeliveryCommentID != nil || in.DeliveryRunID != nil) && s.pool != nil {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.q.WithTx(tx)
@@ -237,10 +197,58 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	}
 	var actor Actor
 	if in.ActorID != nil {
-		actor = Actor{Type: actorType, ID: *in.ActorID}
+		actor = Actor{Type: params.ActorType, ID: *in.ActorID}
 	}
 	s.publishInboxChanged(in.WorkspaceID, in.UserID, actor)
 	return row, nil
+}
+
+// inboxItemParams localizes and bounds an inbox item for its recipient.
+func inboxItemParams(ctx context.Context, q *db.Queries, in CreateInboxItemInput, now time.Time) (db.CreateInboxItemParams, error) {
+	if in.WorkspaceID == uuid.Nil || in.UserID == uuid.Nil {
+		return db.CreateInboxItemParams{}, ErrValidation{Field: "user_id", Message: "workspace_id and user_id are required"}
+	}
+	kind := strings.TrimSpace(in.Kind)
+	if kind == "" {
+		return db.CreateInboxItemParams{}, ErrValidation{Field: "kind", Message: "kind is required"}
+	}
+	if in.IssueIdentifier != "" {
+		preference, err := memberInterfaceLanguage(ctx, q, in.WorkspaceID, in.UserID)
+		if err != nil {
+			return db.CreateInboxItemParams{}, err
+		}
+		in.Title = inboxIssueTitle(preference, kind, in.IssueIdentifier, in.Title)
+		if kind == "run_failed" {
+			in.Body = localizedRunFailure(preference, in.Body)
+		}
+	}
+	title := truncateInboxText(in.Title, 200)
+	if title == "" {
+		title = kind
+	}
+	body := truncateInboxText(NeutralDocMentions(in.Body), 500)
+	actorType := strings.TrimSpace(in.ActorType)
+	if actorType == "" {
+		actorType = "system"
+	}
+	details := []byte("{}")
+	if len(in.Details) > 0 {
+		if encoded, err := json.Marshal(in.Details); err == nil {
+			details = encoded
+		}
+	}
+	return db.CreateInboxItemParams{
+		WorkspaceID: in.WorkspaceID,
+		UserID:      in.UserID,
+		IssueID:     pgconv.UUIDPtr(in.IssueID),
+		Kind:        kind,
+		Title:       title,
+		Body:        body,
+		ActorType:   actorType,
+		ActorID:     pgconv.UUIDPtr(in.ActorID),
+		Details:     details,
+		CreatedAt:   now,
+	}, nil
 }
 
 // NotifyBestEffort creates an inbox item without failing the caller's operation.

@@ -274,6 +274,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	var receiptAudience *uuid.UUID
 	var replayed bool
 	var blockerIDs []uuid.UUID
+	ctx, inboxHints := WithInboxHints(ctx)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -342,6 +343,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			if in.ProjectID == nil {
 				row.ProjectID = parent.ProjectID
 			}
+		}
+		if err := ensureProjectAcceptsIssues(ctx, q, wsID, row.ProjectID); err != nil {
+			return err
 		}
 		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.TriggerUserID != uuid.Nil && run.TriggerUserRole != "" {
 			owner := pgconv.UUID(run.TriggerUserID)
@@ -483,6 +487,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		s.publish(wsID, actor, EventIssueCreated, issue)
 		s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, blockerIDs)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
+		s.publishInboxHints(actor, inboxHints)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}
@@ -670,7 +675,9 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	var submittedReview *db.IssueReview
+	ctx, inboxHints := WithInboxHints(ctx)
 	update := func(tx pgx.Tx, lockWorkspace bool) error {
+		inboxHints.reset()
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -866,6 +873,9 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		cancelled = trigger.cancelled
 		handoffActor = trigger.handoff
 		change := IssueActivityContext{Handoff: trigger.handoff, AttachmentsChanged: attachmentsChanged, AddedLabelIDs: addedLabelIDs}
+		if reviewReviewerID != nil {
+			change.SkipProjectInbox = []uuid.UUID{*reviewReviewerID}
+		}
 		if changed && movesProject && in.StatusKey == nil {
 			change.StatusReason = IssueActivityReasonProjectMove
 		}
@@ -898,6 +908,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if activities {
 			s.publish(wsID, actor, EventActivityCreated, issue.ID)
 		}
+		s.publishInboxHints(actor, inboxHints)
 		if attachmentsChanged {
 			s.publish(wsID, actor, EventIssueAttachmentsChanged, issue.ID)
 		}

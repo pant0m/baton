@@ -255,15 +255,12 @@ func autoSubscribeIssueUpdate(ctx context.Context, q *db.Queries, before, after 
 	return nil
 }
 
-// An agent that moves an issue to blocked cannot go on without a person, so the people responsible
-// for the issue hear about it. Every other status change stays on the issue.
-func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, issue Issue, beforeStatus string, actor Actor, excluded ...uuid.UUID) {
-	if s.Inbox == nil || actor.Type != ActorAgent || issue.StatusKey != blockedStatusKey || beforeStatus == blockedStatusKey {
-		return
-	}
+// blockedInboxRecipients returns the members who receive an issue_blocked inbox
+// item when an agent moves row into blocked.
+func blockedInboxRecipients(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue db.Issue) map[uuid.UUID]bool {
 	recipients := make(map[uuid.UUID]bool)
 	addMember := func(id uuid.UUID) bool {
-		member, err := isIssueMember(ctx, s.queries, wsID, id)
+		member, err := isIssueMember(ctx, q, wsID, id)
 		if err != nil || !member {
 			return false
 		}
@@ -274,14 +271,14 @@ func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, i
 		addMember(issue.AssigneeID.Bytes)
 	}
 	// The person who started the work: the creator of this issue or of the nearest ancestor a person created.
-	for row, depth := issue.Issue, 0; depth < 32; depth++ {
+	for row, depth := issue, 0; depth < 32; depth++ {
 		if row.CreatorType == ActorMember && row.CreatorID != uuid.Nil && addMember(row.CreatorID) {
 			break
 		}
 		if !row.ParentID.Valid {
 			break
 		}
-		parent, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ParentID.Bytes})
+		parent, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ParentID.Bytes})
 		if err != nil {
 			break
 		}
@@ -290,6 +287,16 @@ func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, i
 	if len(recipients) == 0 && issue.OwnerID.Valid {
 		addMember(issue.OwnerID.Bytes)
 	}
+	return recipients
+}
+
+// An agent that moves an issue to blocked cannot go on without a person, so the people responsible
+// for the issue hear about it. Every other status change stays on the issue.
+func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, issue Issue, beforeStatus string, actor Actor, excluded ...uuid.UUID) {
+	if s.Inbox == nil || actor.Type != ActorAgent || issue.StatusKey != blockedStatusKey || beforeStatus == blockedStatusKey {
+		return
+	}
+	recipients := blockedInboxRecipients(ctx, s.queries, wsID, issue.Issue)
 	for _, id := range excluded {
 		delete(recipients, id)
 	}

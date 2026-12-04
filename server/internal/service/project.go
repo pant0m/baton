@@ -337,6 +337,11 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 	}
 	var project Project
 	var changed, accessChanged bool
+	var notified []uuid.UUID
+	changeActor, actorErr := ActorFromContext(ctx)
+	if actorErr != nil {
+		changeActor = Actor{Type: ActorMember, ID: actor}
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := lockProject(ctx, q, wsID, id)
@@ -381,6 +386,15 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if err != nil {
 			return fmt.Errorf("update project: %w", err)
 		}
+		if updated.Status != before.Status {
+			notified, err = notifyProjectSubscribersTx(ctx, q, updated, changeActor, CreateInboxItemInput{
+				Kind: ProjectInboxStatusChanged, Title: updated.Name,
+				Details: map[string]any{"from": before.Status, "to": updated.Status},
+			}, nil, now)
+			if err != nil {
+				return err
+			}
+		}
 		if updated.Visibility == ProjectVisibilityPrivate {
 			if before.Visibility != ProjectVisibilityPrivate {
 				if err := seedPrivateProjectLeadsTx(ctx, q, updated, actor, now); err != nil {
@@ -408,6 +422,7 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 	}
 	if changed {
 		s.publishByContext(ctx, wsID, EventProjectUpdated, project)
+		s.publishInboxRecipients(wsID, changeActor, notified)
 	}
 	if accessChanged {
 		s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
@@ -474,6 +489,12 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		}
 		if err := q.DeleteProjectMembersByProject(ctx, db.DeleteProjectMembersByProjectParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
 			return fmt.Errorf("delete project members: %w", err)
+		}
+		if err := q.DeleteProjectSubscribersByProject(ctx, db.DeleteProjectSubscribersByProjectParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
+			return fmt.Errorf("delete project subscribers: %w", err)
+		}
+		if err := q.DeleteProjectActivitiesByProject(ctx, db.DeleteProjectActivitiesByProjectParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
+			return fmt.Errorf("delete project activities: %w", err)
 		}
 		if err := q.DeleteProjectResources(ctx, db.DeleteProjectResourcesParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
 			return fmt.Errorf("delete project's resources: %w", err)

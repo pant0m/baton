@@ -34,6 +34,7 @@ type IssueActivityContext struct {
 	AttachmentsChanged bool
 	SourceRunID        uuid.UUID
 	AddedLabelIDs      []uuid.UUID
+	SkipProjectInbox   []uuid.UUID
 }
 
 type IssueActivityChange struct {
@@ -125,7 +126,10 @@ func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, befo
 	if principal, ok := RunPrincipalFrom(ctx); ok && change.RunID == nil && principal.IssueID == after.ID {
 		change.RunID = &principal.RunID
 	}
-	return recordIssueActivitySet(ctx, q, actor, []uuid.UUID{after.ID}, before, after, change)
+	if err := recordIssueActivitySet(ctx, q, actor, []uuid.UUID{after.ID}, before, after, change); err != nil {
+		return err
+	}
+	return notifyProjectIssueSubscribersTx(ctx, q, actor, before, after, change)
 }
 
 // Bulk detaches share the same before and after values for the detached field.
@@ -282,6 +286,8 @@ type ProjectActivity struct {
 	db.IssueActivity
 	IssueIdentifier string
 	IssueTitle      string
+	// ProjectLevel rows (archive, restore) have no issue.
+	ProjectLevel bool
 }
 
 func (s *IssueService) ProjectActivities(ctx context.Context, wsID, projectID uuid.UUID) ([]ProjectActivity, bool, error) {
@@ -304,17 +310,23 @@ func (s *IssueService) ProjectActivities(ctx context.Context, wsID, projectID uu
 		if err != nil {
 			return fmt.Errorf("list project activities: %w", err)
 		}
-		truncated = len(rows) > issueActivitiesLimit
-		if truncated {
-			rows = rows[:issueActivitiesLimit]
+		out, err = projectActivityEntries(ctx, q, wsID, projectID, issueActivitiesLimit+1)
+		if err != nil {
+			return err
 		}
-		out = make([]ProjectActivity, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, ProjectActivity{
 				IssueActivity:   row.IssueActivity,
 				IssueIdentifier: FormatIssueIdentifier(workspace.IssuePrefix, row.IssueNumber),
 				IssueTitle:      row.IssueTitle,
 			})
+		}
+		slices.SortStableFunc(out, func(a, b ProjectActivity) int {
+			return b.CreatedAt.Compare(a.CreatedAt)
+		})
+		truncated = len(out) > issueActivitiesLimit
+		if truncated {
+			out = out[:issueActivitiesLimit]
 		}
 		return nil
 	})

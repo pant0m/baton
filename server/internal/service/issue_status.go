@@ -101,6 +101,11 @@ func (s *IssueService) issueUpdateStatus(ctx context.Context, tx pgx.Tx, q *db.Q
 		projectID = *in.ProjectID
 	}
 	movesProject := projectID != row.ProjectID
+	if movesProject {
+		if err := ensureProjectAcceptsIssues(ctx, q, row.WorkspaceID, projectID); err != nil {
+			return "", Step{}, false, err
+		}
+	}
 	if in.StatusKey != nil {
 		target = *in.StatusKey
 		if err := s.lockIssueStatus(ctx, tx, row.WorkspaceID, target); err != nil {

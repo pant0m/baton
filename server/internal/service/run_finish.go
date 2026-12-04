@@ -326,6 +326,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var rebalanced bool
 	var changedPeerAsks []db.PeerAsk
 	var wakePeerAskers bool
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var chat db.Chat
@@ -764,7 +765,14 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if err != nil {
 				return fmt.Errorf("move issue after run failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID}); err != nil {
+			var failSkip []uuid.UUID
+			if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
+				failSkip = append(failSkip, row.TriggeredByID)
+			}
+			if root.ID != uuid.Nil && root.CreatorType == ActorMember && root.CreatorID != uuid.Nil {
+				failSkip = append(failSkip, root.CreatorID)
+			}
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID, SkipProjectInbox: failSkip}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)
@@ -810,6 +818,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
 	}
+	s.publishInboxHints(actor, inboxHints)
 	if discussionReply.ID != uuid.Nil {
 		s.publish(wsID, actor, EventDocCommentChanged, DocCommentChanged{ID: discussionReply.ID, DocID: discussionReply.DocID})
 		for _, item := range discussionInbox {
@@ -922,6 +931,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	var wakePeerAskers bool
 	var moved *Issue
 	var rebalanced bool
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var chat db.Chat
@@ -1120,7 +1130,14 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if err != nil {
 				return fmt.Errorf("move issue after stranded failover failure: %w", err)
 			}
-			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID}); err != nil {
+			var failSkip []uuid.UUID
+			if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
+				failSkip = append(failSkip, row.TriggeredByID)
+			}
+			if root.ID != uuid.Nil && root.CreatorType == ActorMember && root.CreatorID != uuid.Nil {
+				failSkip = append(failSkip, root.CreatorID)
+			}
+			if err := RecordIssueActivities(ctx, q, actor, &issue, updated, IssueActivityContext{StatusReason: IssueActivityReasonRunFailed, RunID: &row.ID, SourceRunID: row.ID, SkipProjectInbox: failSkip}); err != nil {
 				return err
 			}
 			workspace, err := issueWorkspace(ctx, q, wsID)
@@ -1151,6 +1168,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 	if err != nil {
 		return protocol.FinishRunResponse{}, err
 	}
+	s.publishInboxHints(actor, inboxHints)
 	if finished.ID != uuid.Nil {
 		s.reconcileParent(ctx, wsID, parentID, actor)
 		s.publishRun(actor, finished, audience)

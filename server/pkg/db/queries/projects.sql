@@ -5,6 +5,7 @@ SELECT (SELECT count(*) FROM issues i WHERE i.workspace_id = @workspace_id AND i
 -- name: ListProjects :many
 SELECT p.id, p.workspace_id, p.name, p.icon, p.status, p.priority, p.visibility, p.lead_type, p.lead_id,
     p.start_date, p.target_date, p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
+    p.archived_at, p.archived_by,
     (SELECT count(*) FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id)::bigint AS member_count
 FROM projects p
 WHERE p.workspace_id = @workspace_id
@@ -41,6 +42,16 @@ UPDATE projects SET name = @name, icon = @icon, description = @description,
     status = @status, priority = @priority, visibility = @visibility, lead_type = @lead_type, lead_id = @lead_id,
     start_date = @start_date, target_date = @target_date, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: ArchiveProject :one
+UPDATE projects SET archived_at = @archived_at, archived_by = @archived_by, updated_at = @archived_at
+WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NULL
+RETURNING *;
+
+-- name: RestoreProject :one
+UPDATE projects SET archived_at = NULL, archived_by = NULL, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NOT NULL
 RETURNING *;
 
 -- name: DeleteProject :exec

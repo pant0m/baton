@@ -985,5 +985,6 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		conflictError(service.ErrDependencyCycle, "dependency_cycle"),
 		conflictError(service.ErrDependencyExists, "dependency_exists"),
 		conflictError(service.ErrParentCycle, "parent_cycle"),
+		conflictError(service.ErrProjectArchived, "project_archived"),
 	)
 }

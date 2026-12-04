@@ -50,6 +50,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var handoffActor *Actor
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	var submittedReview *db.IssueReview
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -268,7 +269,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 			cancelled = trigger.cancelled
 			handoffActor = trigger.handoff
-			if err := RecordIssueActivities(ctx, q, actor, &previous, row, IssueActivityContext{Handoff: trigger.handoff}); err != nil {
+			change := IssueActivityContext{Handoff: trigger.handoff}
+			if reviewReviewerID != nil {
+				change.SkipProjectInbox = []uuid.UUID{*reviewReviewerID}
+			}
+			if err := RecordIssueActivities(ctx, q, actor, &previous, row, change); err != nil {
 				return err
 			}
 		}
@@ -303,6 +308,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if statusChanged || submittedReview != nil {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
 		}
+		s.publishInboxHints(actor, inboxHints)
 		if statusChanged {
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{result.Issue.ID})
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, result.Issue)

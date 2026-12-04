@@ -89,3 +89,8 @@ SELECT * FROM autopilot_runs
 WHERE workspace_id = @workspace_id AND autopilot_id = @autopilot_id
 ORDER BY created_at DESC, id DESC
 LIMIT @page_size;
+
+-- name: PauseProjectAutopilots :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND project_id = @project_id::uuid AND enabled
+RETURNING id;

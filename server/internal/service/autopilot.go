@@ -756,6 +756,9 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	if err != nil {
 		return AutopilotView{}, err
 	}
+	if err := ensureProjectAcceptsIssues(ctx, s.q, wsID, projID); err != nil {
+		return AutopilotView{}, err
+	}
 	row, err := s.q.CreateAutopilot(ctx, db.CreateAutopilotParams{
 		WorkspaceID:              wsID,
 		Name:                     name,
@@ -849,6 +852,12 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	)
 	if err != nil {
 		return AutopilotView{}, err
+	}
+	// Resuming or retargeting automation into an archived project would only produce failed runs.
+	if projID != cur.ProjectID || enabled && !cur.Enabled {
+		if err := ensureProjectAcceptsIssues(ctx, s.q, wsID, projID); err != nil {
+			return AutopilotView{}, err
+		}
 	}
 	updated, err := s.q.UpdateAutopilot(ctx, db.UpdateAutopilotParams{
 		Name:                     name,

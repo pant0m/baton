@@ -34,6 +34,7 @@ func (s *RunService) maybeAdvanceIssueOnRunStart(ctx context.Context, wsID uuid.
 
 	var moved *Issue
 	var rebalanced bool
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
@@ -164,6 +165,7 @@ func (s *RunService) maybeAdvanceIssueOnRunStart(ctx context.Context, wsID uuid.
 	if moved != nil {
 		s.publish(wsID, actor, EventIssueUpdated, *moved)
 		s.publish(wsID, actor, EventActivityCreated, moved.ID)
+		s.publishInboxHints(actor, inboxHints)
 		if rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, "in_progress")
 		}
