@@ -923,7 +923,7 @@ func (q *Queries) LockChat(ctx context.Context, arg LockChatParams) (Chat, error
 }
 
 const lockChatForRunStop = `-- name: LockChatForRunStop :one
-SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id FROM chats
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id, title_is_automatic FROM chats
 WHERE chats.workspace_id = $1 AND chats.id = $2
     AND (
         chats.doc_id IS NULL AND (chats.visibility = 'workspace' OR chats.owner_user_id = $3)
@@ -961,6 +961,7 @@ func (q *Queries) LockChatForRunStop(ctx context.Context, arg LockChatForRunStop
 		&i.DocThreadID,
 		&i.IssueCreation,
 		&i.IssueCreationProjectID,
+		&i.TitleIsAutomatic,
 	)
 	return i, err
 }
