@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
 import { openSettings, settingsDialog } from "./support/settings";
+import { expectIssueLayout } from "./support/work";
 
 test("first run creates a workspace, logs out, and returns to it on login", async ({ page }) => {
   const workspace = account();
@@ -15,7 +16,7 @@ test("first run creates a workspace, logs out, and returns to it on login", asyn
   await expect(page).toHaveURL("/login");
   await verifyEmail(page, workspace.email);
   await expect(page).toHaveURL(`${workspacePath}/issues`);
-  await expect(page.getByRole("button", { name: t("issueBoardView"), exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expectIssueLayout(page, "issueBoardView");
 
   await page.getByRole("button", { name: t("logout") }).click();
   await expect(page).toHaveURL("/login");

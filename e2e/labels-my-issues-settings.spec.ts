@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t, type MessageKey } from "../packages/views/i18n";
 import { webUrl } from "./support/ports";
-import { chooseIssueProperty, column, createIssue, issueLink, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, createIssue, expectIssueLayout, issueLink, switchIssueLayout, workspace, write } from "./support/work";
 
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const sidebar = (page: Page) => page.getByRole("navigation", { name: t("workspaceNav"), exact: true });
@@ -76,8 +76,8 @@ test("colorful labels flow from settings onto board, list, filters and the issue
   const todo = column(page, t("statusTodo"));
   await expect(card(todo, labeled.id).getByText("高优缺陷", { exact: true })).toBeVisible();
   await expect(card(todo, plain.id).locator("[data-label-chip]")).toHaveCount(0);
-  await button(page, t("issueListView")).click();
-  await expect(button(page, t("issueListView"))).toHaveAttribute("aria-pressed", "true");
+  await switchIssueLayout(page, "issueListView");
+  await expectIssueLayout(page, "issueListView");
   await expect(card(page, labeled.id).getByText("高优缺陷", { exact: true })).toBeVisible();
   await expect(card(page, plain.id).locator("[data-label-chip]")).toHaveCount(0);
 

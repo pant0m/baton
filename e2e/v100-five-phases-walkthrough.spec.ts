@@ -7,7 +7,7 @@ import { account, signUp } from "./support/browser";
 import { releasePi, withDaemon, withMultiCLIDaemon } from "./support/daemon";
 import { joinAsMember } from "./support/member";
 import { openSettings } from "./support/settings";
-import { createIssue, workspace, write } from "./support/work";
+import { createIssue, switchIssueLayout, workspace, write } from "./support/work";
 
 async function apiWrite<T>(
   page: Page,
@@ -534,13 +534,11 @@ test("Phase 3 UI Walkthrough (Modules 8-13): Rich Media (Mermaid + HTML Sandbox)
     // Module 10: Issue List Multi-Select + Shift-Click + Batch Action Toolbar!
     // Have Bob go to Issues List first to see Unread blue dots (`[data-unread-dot]`)!
     await bobPage.goto(`/${owner.slug}/issues`);
-    const viewGroupBob = bobPage.getByRole("group", { name: t("issueViewChoice") });
-    await viewGroupBob.getByRole("button", { name: t("issueListView"), exact: true }).click();
+    await switchIssueLayout(bobPage, "issueListView");
     await expect(bobPage.locator("[data-unread-dot]").first()).toBeVisible();
 
     await page.goto(`/${owner.slug}/issues`);
-    const viewGroup = page.getByRole("group", { name: t("issueViewChoice") });
-    await viewGroup.getByRole("button", { name: t("issueListView"), exact: true }).click();
+    await switchIssueLayout(page, "issueListView");
 
     const cbA = page.getByRole("checkbox", { name: t("batchSelectIssue", { identifier: issueA.identifier }), exact: true });
     const cbB = page.getByRole("checkbox", { name: t("batchSelectIssue", { identifier: issueB.identifier }), exact: true });
@@ -556,15 +554,15 @@ test("Phase 3 UI Walkthrough (Modules 8-13): Rich Media (Mermaid + HTML Sandbox)
     await batchToolbar.getByLabel(t("batchActionPriority")).selectOption("high");
     await expect(batchToolbar).toBeHidden();
 
-    // Module 11: Switch to Gantt View (`看板 | 泳道 | 列表 | 甘特`), verify timeline bars + SVG dependency arrow + Save View!
-    await viewGroup.getByRole("button", { name: t("issueGanttView"), exact: true }).click();
+    // Module 11: Switch to Gantt View via Display popover, verify timeline bars + SVG dependency arrow!
+    await switchIssueLayout(page, "issueGanttView");
     await expect(page.locator(`[data-gantt-bar="${issueA.identifier}"]`)).toBeVisible();
     await expect(page.locator(`[data-gantt-bar="${issueB.identifier}"]`)).toBeVisible();
     await expect(page.locator("[data-gantt-dependencies] path").first()).toBeVisible();
     await shot(page, "08_phase3_gantt_timeline_and_dependencies.png");
 
     // Module 12: Trigger Issue Peek Drawer & #IDENTIFIER Hover Preview Card!
-    await viewGroup.getByRole("button", { name: t("issueBoardView"), exact: true }).click();
+    await switchIssueLayout(page, "issueBoardView");
     await page.getByRole("button", { name: t("issuePeekAction", { identifier: issueA.identifier }), exact: true }).click();
     const peekDrawer = page.getByRole("complementary", { name: t("issuePeekDrawerLabel") });
     await expect(peekDrawer).toBeVisible();

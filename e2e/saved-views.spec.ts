@@ -3,13 +3,12 @@ import { t } from "../packages/views/i18n";
 import { verifyEmail } from "./support/browser";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
-import { issueLink, workspace, write } from "./support/work";
+import { expectIssueLayout, issueLink, switchIssueLayout, workspace, write } from "./support/work";
 
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const viewMenu = (page: Page, name?: string, state: "viewMenuActive" | "viewMenuModified" = "viewMenuActive") =>
   button(page, name === undefined ? t("viewMenu") : t(state, { name }));
 const highPriorityPillLabel = `${t("issueFilterFacetPriority")}: ${t("issuePriorityHigh")}`;
-const listView = (page: Page) => button(page, t("issueListView"));
 
 function responseTo(page: Page, method: string, pathname: string | RegExp) {
   return page.waitForResponse(response => {
@@ -32,7 +31,7 @@ async function saveView(page: Page, name: string, saveItem: "viewSave" | "viewSa
 
 async function expectHighPriorityList(page: Page) {
   await expect(page.locator("[data-active-filter-pills]").getByText(highPriorityPillLabel, { exact: true })).toBeVisible();
-  await expect(listView(page)).toHaveAttribute("aria-pressed", "true");
+  await expectIssueLayout(page, "issueListView");
   await expect(issueLink(page, "登录页报错")).toBeVisible();
   await expect(issueLink(page, "整理发布说明")).toBeHidden();
 }
@@ -56,7 +55,7 @@ test("a saved view restores its conditions, is shared by link, and stops opening
   await button(filterMenu, t("issueFilterFacetPriority")).click();
   await button(filterMenu, t("issuePriorityHigh")).click();
   await page.keyboard.press("Escape");
-  await listView(page).click();
+  await switchIssueLayout(page, "issueListView");
   await expect(issueLink(page, "整理发布说明")).toBeHidden();
 
   // Save, with the name conflict shown on the field.
