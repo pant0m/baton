@@ -418,6 +418,26 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
+			Name:        "baton_project_archive",
+			Description: "Archive a project (requires originator to be owner/admin, creator, or project lead). Pauses active autopilots scoped to the project.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_restore",
+			Description: "Restore an archived project (requires originator to be owner/admin, creator, or project lead). Does not resume paused autopilots.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "baton_label_list",
 			Description: "List workspace labels.",
 			InputSchema: map[string]any{
@@ -1014,6 +1034,10 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callProjectCreate(ctx, raw), true
 	case "baton_project_update":
 		return s.callProjectUpdate(ctx, raw), true
+	case "baton_project_archive":
+		return s.callProjectArchiveAction(ctx, raw, "archive"), true
+	case "baton_project_restore":
+		return s.callProjectArchiveAction(ctx, raw, "restore"), true
 	case "baton_label_list":
 		return s.callSimpleList(ctx, raw, "/api/labels"), true
 	case "baton_label_create":
@@ -1519,6 +1543,20 @@ func (s *mcpStdioServer) callProjectUpdate(ctx context.Context, raw json.RawMess
 	delete(args, "project_id")
 	delete(args, "workspace")
 	return s.callWorkspaceJSON(ctx, ws, http.MethodPatch, "/api/projects/"+url.PathEscape(strings.TrimSpace(id)), args)
+}
+
+func (s *mcpStdioServer) callProjectArchiveAction(ctx context.Context, raw json.RawMessage, suffix string) mcpCallToolResult {
+	var args struct {
+		ProjectID string `json:"project_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.ProjectID) == "" {
+		return toolErrorResult(usageError("project_id is required"))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, projectPath(strings.TrimSpace(args.ProjectID))+"/"+suffix, nil)
 }
 
 func (s *mcpStdioServer) callLabelCreate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
