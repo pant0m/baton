@@ -6,6 +6,9 @@ export const issueTypePath = (id: string) => `${issueTypesPath}/${encodeURICompo
 export const issueViewPath = (id: string) => `/api/issue-views/${encodeURIComponent(id)}`;
 export const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
 export const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
+export const projectProgressPath = (id: string) => `${projectPath(id)}/progress`;
+export const projectFoldersPath = "/api/project-folders";
+export const projectFolderPath = (id: string) => `${projectFoldersPath}/${encodeURIComponent(id)}`;
 export const resourcesPath = (id: string) => `${projectPath(id)}/resources`;
 export const issuePath = (id: string) => `/api/issues/${encodeURIComponent(id)}`;
 export const commentPath = (id: string) => `/api/comments/${encodeURIComponent(id)}`;

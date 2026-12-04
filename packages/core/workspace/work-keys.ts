@@ -95,6 +95,8 @@ export const workPrefixes = {
   projectMembers: (wsId: string) => work(wsId, "project-members"),
   projectActivities: (wsId: string) => work(wsId, "project-activities"),
   projectSubscription: (wsId: string) => work(wsId, "project-subscription"),
+  projectProgress: (wsId: string) => work(wsId, "project-progress"),
+  projectFolders: (wsId: string) => work(wsId, "project-folders"),
 };
 
 export const workKeys = {
@@ -210,6 +212,8 @@ export const workKeys = {
   projectMembers: (wsId: string, projectId: string) => [...workPrefixes.projectMembers(wsId), projectId] as const,
   projectActivities: (wsId: string, projectId: string) => [...workPrefixes.projectActivities(wsId), projectId] as const,
   projectSubscription: (wsId: string, projectId: string) => [...workPrefixes.projectSubscription(wsId), projectId] as const,
+  projectProgress: (wsId: string, projectId: string) => [...workPrefixes.projectProgress(wsId), projectId] as const,
+  projectFolders: workPrefixes.projectFolders,
 };
 
 // Key inspectors. Cache predicates read key segments through these instead of positional indexes.

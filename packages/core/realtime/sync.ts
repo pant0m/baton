@@ -108,6 +108,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   const includeProjects = () => {
     include(workKeys.projects(wsId));
     include(workPrefixes.project(wsId), false);
+    include(workPrefixes.projectProgress(wsId), false);
   };
   const includeWorkflows = () => {
     include(workKeys.workflows(wsId));
@@ -217,6 +218,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workPrefixes.projectMembers(wsId), false);
         }
         include(workKeys.projects(wsId));
+        include(workPrefixes.projectProgress(wsId), false);
         include(workKeys.workspaceRepositories(wsId));
         include(workKeys.pins(wsId));
         break;
@@ -233,6 +235,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         } else include(workPrefixes.project(wsId), false);
         includeIssueFamilies();
         include(workKeys.projects(wsId));
+        include(workPrefixes.projectProgress(wsId), false);
         include(workKeys.workspaceRepositories(wsId));
         allLists = true;
         include(workKeys.pins(wsId));
@@ -245,6 +248,16 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         if (parsed.success) include(workKeys.projectResources(wsId, parsed.data.project_id));
         else include(workPrefixes.projectResources(wsId), false);
         include(workKeys.workspaceRepositories(wsId));
+        break;
+      }
+      case "project_folder:changed": {
+        include(workKeys.projectFolders(wsId));
+        include(workKeys.projects(wsId));
+        include(workPrefixes.project(wsId), false);
+        break;
+      }
+      case "quick_action:changed": {
+        include(workKeys.quickActions(wsId));
         break;
       }
       case "label:changed":

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
 
+export const QuickActionVisibilitySchema = z.enum(["workspace", "private"]);
+
 export const QuickActionSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
@@ -10,6 +12,7 @@ export const QuickActionSchema = z.object({
   target_agent_id: z.string().nullish().transform((value) => value ?? null),
   target_squad_id: z.string().nullish().transform((value) => value ?? null),
   target_status_key: z.string().nullish().transform((value) => value ?? ""),
+  visibility: z.string().nullish().transform((value): QuickActionVisibility => (value === "private" ? "private" : "workspace")),
   use_count: z.number().int().nonnegative().optional().default(0),
   created_by: z.string().nullish().transform((value) => value ?? ""),
   created_at: timestamp,
@@ -60,6 +63,7 @@ export function parseQuickActionResponse(data: unknown): QuickAction {
   return QuickActionSchema.parse(data);
 }
 
+export type QuickActionVisibility = z.infer<typeof QuickActionVisibilitySchema>;
 export type QuickAction = z.infer<typeof QuickActionSchema>;
 export type QuickActionList = z.infer<typeof QuickActionListSchema>;
 export type RunQuickActionResult = z.infer<typeof RunQuickActionResultSchema>;
@@ -71,6 +75,7 @@ export interface CreateQuickActionInput {
   targetAgentId?: string | null;
   targetSquadId?: string | null;
   targetStatusKey?: string;
+  visibility?: QuickActionVisibility;
 }
 
 export interface UpdateQuickActionInput {
@@ -80,6 +85,7 @@ export interface UpdateQuickActionInput {
   targetAgentId?: string | null;
   targetSquadId?: string | null;
   targetStatusKey?: string;
+  visibility?: QuickActionVisibility;
 }
 
 export interface RunQuickActionInput {
@@ -95,6 +101,7 @@ export function createQuickActionBody(input: CreateQuickActionInput) {
     ...(input.targetAgentId !== undefined ? { target_agent_id: input.targetAgentId } : {}),
     ...(input.targetSquadId !== undefined ? { target_squad_id: input.targetSquadId } : {}),
     ...(input.targetStatusKey !== undefined ? { target_status_key: input.targetStatusKey } : {}),
+    ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
   };
 }
 
@@ -106,5 +113,6 @@ export function updateQuickActionBody(input: UpdateQuickActionInput) {
     ...(input.targetAgentId !== undefined ? { target_agent_id: input.targetAgentId } : {}),
     ...(input.targetSquadId !== undefined ? { target_squad_id: input.targetSquadId } : {}),
     ...(input.targetStatusKey !== undefined ? { target_status_key: input.targetStatusKey } : {}),
+    ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
   };
 }

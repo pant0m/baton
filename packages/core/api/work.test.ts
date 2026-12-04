@@ -58,7 +58,7 @@ test("project schema maps fields and handles unfamiliar status, priority and lea
   })).toEqual({
     id: "project", name: "Baton", icon: "", description: "", status: "unknown", priority: "unknown",
     lead: { type: "unknown", id: "lead" }, startDate: "2026-11-27", targetDate: null, workflowId: "workflow",
-    visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
+    folderId: null, visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
     archivedAt: null, archivedBy: null, progress: project.progress,
   });
 });

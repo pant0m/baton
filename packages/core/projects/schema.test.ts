@@ -2,7 +2,16 @@
 import { expect, test } from "vitest";
 import { ProjectActivityListSchema } from "../activities/schema";
 import { InboxItemSchema } from "../inbox/schema";
-import { ProjectArchiveResultSchema, ProjectListItemSchema, ProjectSchema, ProjectSubscriptionSchema } from "./schema";
+import {
+  projectBody,
+  ProjectArchiveResultSchema,
+  ProjectFolderListSchema,
+  ProjectFolderSchema,
+  ProjectListItemSchema,
+  ProjectProgressTrendSchema,
+  ProjectSchema,
+  ProjectSubscriptionSchema,
+} from "./schema";
 
 const baseProject = {
   id: "proj-1",
@@ -122,5 +131,54 @@ test("InboxItemSchema preserves project notification details", () => {
     project_name: "Platform",
     from: "planned",
     to: "in_progress",
+  });
+});
+
+test("ProjectSchema defaults absent folder_id to null and parses populated folder_id", () => {
+  const legacy = ProjectSchema.parse({ ...baseProject, description: "" });
+  expect(legacy.folderId).toBeNull();
+
+  const withFolder = ProjectListItemSchema.parse({ ...baseProject, folder_id: "folder-1" });
+  expect(withFolder.folderId).toBe("folder-1");
+
+  expect(projectBody({ folderId: "folder-1" })).toMatchObject({ folder_id: "folder-1" });
+  expect(projectBody({ folderId: null })).toMatchObject({ folder_id: null });
+});
+
+test("ProjectProgressTrendSchema parses points and defaults missing fields safely", () => {
+  expect(ProjectProgressTrendSchema.parse({})).toEqual({
+    points: [],
+    forecastCompletionDate: null,
+    weeklyCompletionRate: null,
+  });
+  expect(ProjectProgressTrendSchema.parse({
+    points: [{ week_start: "2026-06-01", scope: 8, completed: 3 }],
+    forecast_completion_date: "2026-07-01",
+    weekly_completion_rate: 2.5,
+  })).toEqual({
+    points: [{ weekStart: "2026-06-01", scope: 8, completed: 3 }],
+    forecastCompletionDate: "2026-07-01",
+    weeklyCompletionRate: 2.5,
+  });
+});
+
+test("ProjectFolderSchema and ProjectFolderListSchema handle defaults", () => {
+  expect(ProjectFolderListSchema.parse({ folders: null })).toEqual({ folders: [] });
+  expect(ProjectFolderSchema.parse({
+    id: "f-1",
+    workspace_id: "ws-1",
+    name: "Core",
+    position: 2,
+    created_by: "user-1",
+    created_at: "2026-06-01T10:00:00Z",
+    updated_at: "2026-06-01T10:00:00Z",
+  })).toEqual({
+    id: "f-1",
+    workspaceId: "ws-1",
+    name: "Core",
+    position: 2,
+    createdBy: "user-1",
+    createdAt: "2026-06-01T10:00:00Z",
+    updatedAt: "2026-06-01T10:00:00Z",
   });
 });

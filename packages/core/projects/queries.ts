@@ -35,6 +35,20 @@ export function projectSubscriptionQueryOptions(api: ApiClient, wsId: string, pr
   });
 }
 
+export function projectProgressQueryOptions(api: ApiClient, wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: workKeys.projectProgress(wsId, projectId),
+    queryFn: ({ signal }) => api.getProjectProgress(projectId, { workspaceId: wsId, signal }),
+  });
+}
+
+export function projectFoldersQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.projectFolders(wsId),
+    queryFn: ({ signal }) => api.listProjectFolders({ workspaceId: wsId, signal }),
+  });
+}
+
 export function useProjectMembers(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
   return useQuery({
     ...projectMembersQueryOptions(api, wsId, projectId),
@@ -45,6 +59,20 @@ export function useProjectMembers(api: ApiClient, wsId: string, projectId: strin
 export function useProjectSubscription(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
   return useQuery({
     ...projectSubscriptionQueryOptions(api, wsId, projectId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
+export function useProjectProgress(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...projectProgressQueryOptions(api, wsId, projectId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
+export function useProjectFolders(api: ApiClient, wsId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...projectFoldersQueryOptions(api, wsId),
     ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
   });
 }

@@ -104,6 +104,8 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   projectMembers: ["project-1"],
   projectActivities: ["project-1"],
   projectSubscription: ["project-1"],
+  projectProgress: ["project-1"],
+  projectFolders: [],
 };
 
 const buildKey = (name: keyof typeof workKeys, wsId = ws) =>
