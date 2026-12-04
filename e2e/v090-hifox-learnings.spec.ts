@@ -196,9 +196,9 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     });
 
     await page.reload();
-    await expect(page.getByRole("link", { name: "结算回调 502 突增止损" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Safari 优惠券弹窗偶发白屏" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "调研多活网关幂等去重方案" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "结算回调 502 突增止损", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Safari 优惠券弹窗偶发白屏", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "调研多活网关幂等去重方案", exact: true })).toBeVisible();
     await expect(page.locator('[data-issue-type="incident"]')).toContainText("线上工单");
     await expect(page.locator('[data-issue-type="bug"]')).toContainText("缺陷");
     await expect(page.locator('[data-issue-type="research"]')).toContainText("调研");
@@ -210,15 +210,15 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     await filterMenu.getByRole("button", { name: t("issueTypeFieldLabel"), exact: true }).click();
     await filterMenu.getByRole("button", { name: "缺陷", exact: true }).click();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("link", { name: "Safari 优惠券弹窗偶发白屏" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "结算回调 502 突增止损" })).toBeHidden();
+    await expect(page.getByRole("link", { name: "Safari 优惠券弹窗偶发白屏", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "结算回调 502 突增止损", exact: true })).toBeHidden();
     await page.getByRole("button", { name: t("issueClearFilters") }).click();
-    await expect(page.getByRole("link", { name: "结算回调 502 突增止损" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "结算回调 502 突增止损", exact: true })).toBeVisible();
 
     // =========================================================================
     // 3. Issue Detail: Owner vs Executor + Summon Collaboration + Run Receipt
     // =========================================================================
-    await page.getByRole("link", { name: "结算回调 502 突增止损" }).click();
+    await page.getByRole("link", { name: "结算回调 502 突增止损", exact: true }).click();
     const ownerSelect = page.getByRole("button", { name: t("issueOwnerLabel"), exact: true });
     await expect(ownerSelect).toBeVisible();
     await chooseIssueProperty(page, "issueOwnerLabel", `${bob.name} ${bob.email}`);
