@@ -141,114 +141,117 @@ export type SettingsSectionKey =
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
 
-/** Where a section sits in the navigation: "basics" opens the list and "system" closes it, both without a heading. */
-export type SettingsGroup = "basics" | "issues" | "agents" | "connections" | "access" | "system";
-
-export type SettingsSection = {
+export type SettingsSection = (
+  | { tier: "core"; group: "basics" | "workspace" }
+  | { tier: "advanced" }
+) & {
   key: SettingsSectionKey;
-  group: SettingsGroup;
   href: (slug: string) => string;
   labelKey: MessageKey;
-  /** Extra search terms for the command palette, besides the label. */
+  /** Search terms shared by the settings sidebar and command palette. */
   keywords: string;
   icon: () => ReactNode;
   render: (view: SettingsView) => ReactNode;
 };
 
 const settingsKeywords = `settings ${t("settingsKeywords")}`;
+const issueKeywords = `${t("settingsGroupIssues")} ${settingsKeywords}`;
+const agentKeywords = `${t("settingsGroupAgents")} ${settingsKeywords}`;
+const connectionKeywords = `${t("settingsGroupConnections")} ${settingsKeywords}`;
+const accessKeywords = `${t("settingsGroupAccess")} ${settingsKeywords}`;
 
 /**
  * The single list of settings sections. It drives the dialog's navigation and content and the command palette's
- * settings entries; the order here is the order everywhere.
+ * settings entries. The sidebar groups entries while preserving their relative order within each group.
  */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
-    key: "general", group: "basics", href: paths.settingsGeneral, labelKey: "settingsGeneral", icon: SlidersIcon,
+    key: "general", tier: "core", group: "basics", href: paths.settingsGeneral, labelKey: "settingsGeneral", icon: SlidersIcon,
     keywords: `general workspace name ${t("settingsGeneralKeywords")} ${settingsKeywords}`, render: () => <GeneralSettingsPage />,
   },
   {
-    key: "profile", group: "basics", href: paths.settingsProfile, labelKey: "settingsProfile", icon: UserIcon,
+    key: "profile", tier: "core", group: "basics", href: paths.settingsProfile, labelKey: "settingsProfile", icon: UserIcon,
     keywords: `profile account name ${t("settingsProfileKeywords")} ${settingsKeywords}`, render: () => <ProfileSettingsPage />,
   },
   {
-    key: "appearance", group: "basics", href: paths.settingsAppearance, labelKey: "appearance", icon: PaletteIcon,
+    key: "appearance", tier: "core", group: "basics", href: paths.settingsAppearance, labelKey: "appearance", icon: PaletteIcon,
     keywords: `appearance theme ${settingsKeywords}`, render: () => <AppearancePage />,
   },
   {
-    key: "notifications", group: "basics", href: paths.settingsNotifications, labelKey: "settingsNotifications", icon: BellIcon,
+    key: "notifications", tier: "core", group: "basics", href: paths.settingsNotifications, labelKey: "settingsNotifications", icon: BellIcon,
     keywords: `notifications alerts desktop mentions ${t("settingsNotificationsKeywords")} ${settingsKeywords}`, render: () => <NotificationsSettingsPage />,
   },
   {
-    key: "statuses", group: "issues", href: paths.settingsStatuses, labelKey: "statuses", icon: StatusListIcon,
-    keywords: `statuses ${settingsKeywords}`, render: () => <StatusesPage />,
+    key: "statuses", tier: "core", group: "workspace", href: paths.settingsStatuses, labelKey: "statuses", icon: StatusListIcon,
+    keywords: `statuses ${issueKeywords}`, render: () => <StatusesPage />,
   },
   {
-    key: "labels", group: "issues", href: paths.settingsLabels, labelKey: "labels", icon: TagIcon,
-    keywords: `labels tags ${settingsKeywords}`, render: () => <LabelsSettingsPage />,
+    key: "labels", tier: "advanced", href: paths.settingsLabels, labelKey: "labels", icon: TagIcon,
+    keywords: `labels tags ${issueKeywords}`, render: () => <LabelsSettingsPage />,
   },
   {
-    key: "issueTypes", group: "issues", href: paths.settingsIssueTypes, labelKey: "issueTypeCfgNav", icon: IssueTypesIcon,
-    keywords: `issue types templates custom fields bug research ${t("issueTypeCfgKeywords")} ${settingsKeywords}`,
+    key: "issueTypes", tier: "advanced", href: paths.settingsIssueTypes, labelKey: "issueTypeCfgNav", icon: IssueTypesIcon,
+    keywords: `issue types templates custom fields bug research ${t("issueTypeCfgKeywords")} ${issueKeywords}`,
     render: () => <IssueTypesPage />,
   },
   {
-    key: "workflows", group: "issues", href: paths.settingsWorkflows, labelKey: "workflows", icon: FlowchartIcon,
-    keywords: `workflows ${settingsKeywords}`,
+    key: "workflows", tier: "core", group: "workspace", href: paths.settingsWorkflows, labelKey: "workflows", icon: FlowchartIcon,
+    keywords: `workflows ${issueKeywords}`,
     render: ({ workflow }) => {
       if (workflow === "new") return <WorkflowEditor key="new" />;
       return workflow ? <WorkflowEditor key={workflow.id} id={workflow.id} /> : <WorkflowsPage />;
     },
   },
   {
-    key: "plugins", group: "agents", href: paths.settingsPlugins, labelKey: "settingsPlugins", icon: PluginPackageIcon,
-    keywords: `plugins harness templates hooks skills ${t("settingsPluginsKeywords")} ${settingsKeywords}`, render: () => <PluginsSettingsPage />,
+    key: "plugins", tier: "advanced", href: paths.settingsPlugins, labelKey: "settingsPlugins", icon: PluginPackageIcon,
+    keywords: `plugins harness templates hooks skills ${t("settingsPluginsKeywords")} ${agentKeywords}`, render: () => <PluginsSettingsPage />,
   },
   {
-    key: "mcpSettings", group: "agents", href: paths.mcpSettings, labelKey: "mcpSettings", icon: ConnectorIcon,
-    keywords: `mcp servers connectors ${settingsKeywords}`, render: () => <MCPSettingsPage />,
+    key: "mcpSettings", tier: "core", group: "workspace", href: paths.mcpSettings, labelKey: "mcpSettings", icon: ConnectorIcon,
+    keywords: `mcp servers connectors ${agentKeywords}`, render: () => <MCPSettingsPage />,
   },
   {
-    key: "quickActions", group: "agents", href: paths.settingsQuickActions, labelKey: "settingsQuickActions", icon: QuickBoltIcon,
-    keywords: `quick actions prompts shortcuts macros ${t("settingsQuickActionsKeywords")} ${settingsKeywords}`, render: () => <QuickActionsSettingsPage />,
+    key: "quickActions", tier: "advanced", href: paths.settingsQuickActions, labelKey: "settingsQuickActions", icon: QuickBoltIcon,
+    keywords: `quick actions prompts shortcuts macros ${t("settingsQuickActionsKeywords")} ${agentKeywords}`, render: () => <QuickActionsSettingsPage />,
   },
   {
-    key: "autopilots", group: "agents", href: paths.settingsAutopilots, labelKey: "settingsAutopilots", icon: AutopilotClockIcon,
-    keywords: `autopilots cron schedule webhook automation ${t("settingsAutopilotsKeywords")} ${settingsKeywords}`, render: () => <AutopilotsPage />,
+    key: "autopilots", tier: "advanced", href: paths.settingsAutopilots, labelKey: "settingsAutopilots", icon: AutopilotClockIcon,
+    keywords: `autopilots cron schedule webhook automation ${t("settingsAutopilotsKeywords")} ${agentKeywords}`, render: () => <AutopilotsPage />,
   },
   {
-    key: "code", group: "connections", href: paths.settingsCode, labelKey: "settingsCode", icon: CodeBranchIcon,
-    keywords: `code git github repository pr pull request ${t("settingsCodeKeywords")} ${settingsKeywords}`, render: () => <CodeSettingsPage />,
+    key: "code", tier: "core", group: "workspace", href: paths.settingsCode, labelKey: "settingsCode", icon: CodeBranchIcon,
+    keywords: `code git github repository pr pull request ${t("settingsCodeKeywords")} ${connectionKeywords}`, render: () => <CodeSettingsPage />,
   },
   {
-    key: "webhooks", group: "connections", href: paths.settingsWebhooks, labelKey: "settingsWebhooks", icon: SpeechIcon,
-    keywords: `webhooks bots slack feishu telegram weixin im ${t("settingsWebhooksKeywords")} ${settingsKeywords}`, render: () => <WebhooksPage />,
+    key: "webhooks", tier: "advanced", href: paths.settingsWebhooks, labelKey: "settingsWebhooks", icon: SpeechIcon,
+    keywords: `webhooks bots slack feishu telegram weixin im ${t("settingsWebhooksKeywords")} ${connectionKeywords}`, render: () => <WebhooksPage />,
   },
   {
-    key: "tokens", group: "connections", href: paths.settingsTokens, labelKey: "tokens", icon: KeyIcon,
-    keywords: `tokens api keys ${settingsKeywords}`, render: () => <TokensPage />,
+    key: "tokens", tier: "advanced", href: paths.settingsTokens, labelKey: "tokens", icon: KeyIcon,
+    keywords: `tokens api keys ${connectionKeywords}`, render: () => <TokensPage />,
   },
   {
-    key: "members", group: "access", href: paths.settingsMembers, labelKey: "settingsNavMembers", icon: TeamIcon,
-    keywords: `members team invites roles ${t("settingsMembersKeywords")} ${settingsKeywords}`, render: () => <MembersSettingsPage />,
+    key: "members", tier: "core", group: "workspace", href: paths.settingsMembers, labelKey: "settingsNavMembers", icon: TeamIcon,
+    keywords: `members team invites roles ${t("settingsMembersKeywords")} ${accessKeywords}`, render: () => <MembersSettingsPage />,
   },
   {
     key: "security",
-    group: "access",
+    tier: "advanced",
     href: (slug: string) => `/${slug}/settings/security`,
     labelKey: "settingsSecurity",
     icon: ShieldLockIcon,
-    keywords: `security encryption dek kms key rotation secrets redaction ${t("settingsSecurityKeywords")} ${settingsKeywords}`,
+    keywords: `security encryption dek kms key rotation secrets redaction ${t("settingsSecurityKeywords")} ${accessKeywords}`,
     render: () => <SecuritySettingsPage />,
   },
   {
-    key: "usage", group: "system", href: paths.settingsUsage, labelKey: "usage", icon: BarChartIcon,
+    key: "usage", tier: "core", group: "workspace", href: paths.settingsUsage, labelKey: "usage", icon: BarChartIcon,
     keywords: `usage analytics cost ${settingsKeywords}`, render: () => <UsagePage />,
   },
 ];
 
 export const DESKTOP_SETTINGS_SECTION: SettingsSection = {
   key: "desktop",
-  group: "system",
+  tier: "advanced",
   href: paths.settingsDesktop,
   labelKey: "settingsDesktop",
   icon: TerminalIcon,

@@ -121,7 +121,7 @@ describe("Desktop settings sections & dialog", () => {
     expect(getSettingsSections(true).map(section => section.labelKey)).toContain("settingsDesktop");
 
     const desktopPath = paths.settingsDesktop(workspace.slug);
-    expect(settingsViewOf(workspace.slug, desktopPath, false)).toEqual({ section: "statuses" });
+    expect(settingsViewOf(workspace.slug, desktopPath, false)).toEqual({ section: "general" });
     expect(settingsViewOf(workspace.slug, desktopPath, true)).toEqual({ section: "desktop" });
   });
 
@@ -141,16 +141,14 @@ describe("Desktop settings sections & dialog", () => {
       {
         cachedMe: me,
         navigation: { pathname: paths.settingsDesktop(workspace.slug) },
-        api: {
-          listStatuses: vi.fn().mockResolvedValue({ statuses: [] }),
-        },
       },
     );
 
     const webDialog = await screen.findByRole("dialog", { name: t("settings") });
     const webNav = within(webDialog).getAllByRole("navigation", { name: t("settingsNav") })[0]!;
+    fireEvent.click(within(webNav).getByRole("button", { name: t("settingsGroupAdvanced") }));
     expect(within(webNav).queryByRole("link", { name: "桌面客户端" })).toBeNull();
-    expect(within(webNav).getByRole("link", { name: t("statuses") }).getAttribute("aria-current")).toBe("page");
+    expect(within(webNav).getByRole("link", { name: t("settingsGeneral") }).getAttribute("aria-current")).toBe("page");
     webRender.unmount();
 
     setup(

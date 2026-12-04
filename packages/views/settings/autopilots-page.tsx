@@ -231,7 +231,7 @@ export function AutopilotsPage() {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1.5">
           <h1 className="text-title font-semibold tracking-tight">{t("settingsAutopilots")}</h1>
-          <p className="text-[13.5px] text-muted">{t("autopilotsIntro")}</p>
+          <p className="text-[13.5px] text-muted">{t("autopilotsScopeHint")}</p>
         </div>
         {canManage && (
           <Button onClick={() => setCreateOpen(true)}>
