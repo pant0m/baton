@@ -56,6 +56,19 @@ function mountFeature(children: ReactNode, override?: NonNullable<Parameters<typ
   });
 }
 
+async function openProperty(name: string) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  fireEvent.click(button);
+  return within(await screen.findByRole("menu", { name }));
+}
+
+async function chooseIssueType(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: t("issueAddProperty") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueTypeFieldLabel") }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+}
+
 test("summoning an agent creates its own chat and run while preserving the issue assignment", async () => {
   const assignedMember = { type: "member", id: "bob" };
   const summon = {
@@ -79,6 +92,7 @@ test("summoning an agent creates its own chat and run while preserving the issue
       details: { summon_id: summon.id, chat_id: summon.chat_id, run_id: summon.initial_run_id, target_type: "agent", target_id: activeAgent.id },
     }] : [] });
   });
+  fireEvent.click(await screen.findByRole("button", { name: t("summonSectionHeading") }));
   const section = within(await screen.findByRole("region", { name: t("summonSectionHeading") }));
   fireEvent.click(section.getByRole("button", { name: t("summonOpenButton") }));
   const dialog = within(screen.getByRole("dialog", { name: t("summonOpenButton") }));
@@ -101,8 +115,8 @@ test("summoning an agent creates its own chat and run while preserving the issue
   const activity = await screen.findByRole("link", { name: t("summonActivity", { actor: "Alice", target: activeAgent.name }) });
   expect(activity.getAttribute("href")).toBe(paths.chat(workspace.slug, summon.chat_id));
   expect(screen.queryByRole("dialog", { name: t("summonOpenButton") })).toBeNull();
-  expect(screen.getByLabelText(t("issueAssignee"))).toHaveProperty("value", "member:bob");
-  expect(screen.getByLabelText(t("issueOwnerLabel"))).toHaveProperty("value", "alice");
+  expect(screen.getByRole("button", { name: t("issueAssignee") }).textContent).toBe("Bob");
+  expect(screen.getByRole("button", { name: t("issueOwnerLabel") }).textContent).toBe("Alice");
   expect(writes).toEqual([{
     path: `${issuePath}/summon`, method: "POST", body: { target: assignee, prompt: summon.prompt_preview },
   }]);
@@ -149,6 +163,7 @@ test("squad summons offer active leaders and keep each conversation link in the 
       })),
     });
   });
+  fireEvent.click(await screen.findByRole("button", { name: t("summonSectionHeading") }));
   const heading = t("summonOpenButton");
   await screen.findByRole("button", { name: heading });
   click(heading);
@@ -176,17 +191,21 @@ test("the sidebar edits responsibility, issue type and custom fields and shows t
       ] }],
     });
   });
-  const owner = await screen.findByRole("combobox", { name: t("issueOwnerLabel") });
-  await within(owner).findByRole("option", { name: "Bob · bob@example.test" });
-  fireEvent.change(owner, { target: { value: "bob" } });
+  const owner = await screen.findByRole("button", { name: t("issueOwnerLabel") });
+  const owners = await openProperty(t("issueOwnerLabel"));
+  fireEvent.click(await owners.findByRole("menuitemradio", { name: "Bob bob@example.test" }));
   await waitFor(() => expect(owner).toHaveProperty("disabled", false));
-  expect(owner).toHaveProperty("value", "bob");
-  const status = screen.getByLabelText(t("issueStatus"));
-  expect(within(status).getByRole("option", { name: "Review" })).toBeTruthy();
-  fill(t("issueTypeFieldLabel"), "bug");
+  expect(owner.textContent).toBe("Bob");
+  const before = await openProperty(t("issueStatus"));
+  expect(before.getByRole("menuitemradio", { name: "Review" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+  await chooseIssueType(bug.name);
   const environment = await screen.findByRole("textbox", { name: environmentField.name });
-  expect(screen.getByText(t("workflowSourceIssueType", { name: bug.name }))).toBeTruthy();
-  expect(within(status).queryByRole("option", { name: "Review" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: t("handoffSwimlaneHeading") }));
+  expect(await screen.findByText(t("workflowSourceIssueType", { name: bug.name }))).toBeTruthy();
+  const after = await openProperty(t("issueStatus"));
+  expect(after.queryByRole("menuitemradio", { name: "Review" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
 
   fireEvent.change(environment, { target: { value: "macOS / Chrome" } });
   fireEvent.blur(environment);
@@ -195,7 +214,7 @@ test("the sidebar edits responsibility, issue type and custom fields and shows t
   fireEvent.blur(steps);
   fill("Severity", "High");
   await waitFor(() => expect(screen.getByLabelText("Severity")).toHaveProperty("disabled", false));
-  fireEvent.change(owner, { target: { value: "" } });
+  fireEvent.click((await openProperty(t("issueOwnerLabel"))).getByRole("menuitemradio", { name: t("issueOwnerUnset") }));
   await waitFor(() => expect(owner).toHaveProperty("disabled", false));
   expect(writes.map(entry => entry.body)).toEqual([
     { owner_id: "bob" }, { issue_type_key: "bug" },
@@ -220,8 +239,7 @@ test("a type requiring new field data saves the type and its required fields tog
       builtinIssueTypes[0], { ...bug, fields: [{ ...environmentField, required: true }] },
     ] });
   });
-  await screen.findByRole("combobox", { name: t("issueTypeFieldLabel") });
-  fill(t("issueTypeFieldLabel"), "bug");
+  await chooseIssueType(bug.name);
   const dialog = within(screen.getByRole("dialog", { name: t("issueTypeFieldChangeHeading", { name: bug.name }) }));
   const save = dialog.getByRole("button", { name: t("save") });
   expect(save).toHaveProperty("disabled", true);
@@ -511,13 +529,13 @@ test("projectless issue with a type-bound workflow triggers handoff confirm and 
 
   // Review panel matches approved round against resolved.workflowId ("wf-typed") even with project_id: null, hiding the submit button.
   const reviewSection = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  fireEvent.click(reviewSection.getByRole("button", { name: t("issueReviewHistory") }));
   expect(await reviewSection.findByText(new RegExp(t("reviewApproved"), "u"))).toBeTruthy();
   expect(reviewSection.queryByRole("button", { name: t("reviewSubmit") })).toBeNull();
 
   // Moving status to "done" on this projectless typed issue prompts handoff confirmation to Bob.
-  const statusSelect = screen.getByLabelText(t("issueStatus"));
-  await within(statusSelect).findByRole("option", { name: t("statusDone") });
-  fireEvent.change(statusSelect, { target: { value: "done" } });
+  const status = await openProperty(t("issueStatus"));
+  fireEvent.click(await status.findByRole("menuitemradio", { name: t("statusDone") }));
   const handoffDialog = within(await screen.findByRole("dialog"));
   expect(handoffDialog.getByText(t("issueHandoffMove", { member: "Bob", status: t("statusDone") }))).toBeTruthy();
   fireEvent.click(handoffDialog.getByRole("button", { name: t("issueConfirmMove") }));

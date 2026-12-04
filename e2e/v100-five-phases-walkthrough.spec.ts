@@ -308,6 +308,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     });
 
     await page.goto(`/${owner.slug}/issues/${delivIssue.identifier}`);
+    await page.getByRole("button", { name: t("deliverablesHeading"), exact: true }).click();
     const delivSection = page.getByRole("region", { name: t("deliverablesHeading") });
     await expect(delivSection).toBeVisible();
 
@@ -522,7 +523,8 @@ test("Phase 3 UI Walkthrough (Modules 8-13): Rich Media (Mermaid + HTML Sandbox)
     // Open issueDup and mark it as duplicate of issueA -> auto-cancels issueDup and shows duplicate banner + hover card!
     await page.goto(`/${owner.slug}/issues/${issueDup.identifier}`);
     const dupSection = page.getByRole("region", { name: t("issueDuplicateHeading") });
-    await dupSection.getByRole("button", { name: t("issueMarkDuplicateButton"), exact: true }).click();
+    await page.getByRole("button", { name: t("issueAddRelation"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("issueRelationDuplicate"), exact: true }).click();
     await dupSection.getByLabel(t("issueDuplicateInputLabel")).fill(`#${issueA.identifier}`);
     await dupSection.getByRole("button", { name: t("issueDuplicateConfirm"), exact: true }).click();
     await expect(page.locator(`[data-duplicate-banner="${issueA.identifier}"]`)).toBeVisible();

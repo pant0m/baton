@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { t } from "../../packages/views/i18n";
+import { t, type MessageKey } from "../../packages/views/i18n";
 import { account, signUp } from "./browser";
 
 export async function workspace(page: Page) {
@@ -40,6 +40,20 @@ export async function createIssue(page: Page, title: string,
   await expect(dialog).toBeHidden();
   await expect(issueLink(page, title)).toBeVisible();
   return await response.json() as { id: string; identifier: string; labels: { name: string }[] };
+}
+
+export async function chooseIssueProperty(root: Page | Locator, property: MessageKey, option: string | RegExp) {
+  const name = t(property);
+  const trigger = root.getByRole("button", { name, exact: true });
+  const add = root.getByRole("button", { name: t("issueAddProperty"), exact: true });
+  await expect(trigger.or(add).first()).toBeVisible();
+  if (!(await trigger.isVisible())) {
+    await add.click();
+    await root.getByRole("menuitem", { name, exact: true }).click();
+  }
+  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  const menu = root.getByRole("menu", { name, exact: true });
+  await menu.getByRole(property === "labels" ? "menuitemcheckbox" : "menuitemradio", { name: option, exact: true }).click();
 }
 
 export function issueLink(root: Page | Locator, title: string) {

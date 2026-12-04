@@ -367,12 +367,14 @@ export function IssueReviewPanel({
   members,
   agents,
   apiBase = "",
+  embedded = false,
 }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
   agents?: readonly Agent[];
   apiBase?: string;
+  embedded?: boolean;
 }) {
   const api = useApi();
   const effectiveApiBase = apiBase || api.baseUrl || "";
@@ -477,8 +479,9 @@ export function IssueReviewPanel({
   }
   if (!gates.length && !rounds.length) return null;
   return (
-    <section className="grid gap-3 rounded-panel border border-divider p-4" aria-label={t("reviewTitle")}>
-      <h2 className="text-heading font-semibold">{t("reviewTitle")}</h2>
+    <section className={embedded ? "grid gap-3 rounded-control bg-surface p-3" : "grid gap-3 rounded-panel border border-divider p-4"}
+      aria-label={embedded ? undefined : t("reviewTitle")}>
+      {!embedded && <h2 className="text-heading font-semibold">{t("reviewTitle")}</h2>}
       <LoadFeedback queries={[history]} />
       {error && (
         <Callout role="alert" tone="warning">

@@ -248,6 +248,7 @@ test("v0.8.0 end-to-end: failover routing, run compare, inline review diff & lin
     review_summary: "已完成核心改动并上传 Diff，请审核。",
   });
   await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
+  await page.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
   await expect(page.getByText(t("reviewDiffTitle"))).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("runIsolatedVerification")).toBeVisible();
   await page.getByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 42 }) }).click();

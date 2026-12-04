@@ -2,6 +2,17 @@ import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
 import { createIssueViewStore } from "./view-store";
 
+test("issue section choices persist separately by member, workspace and section", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  store.getState().setIssueSectionOpen("summon", true);
+  store.getState().setIssueSectionOpen("deliverables", true);
+  store.getState().setIssueSectionOpen("summon", false);
+  expect(createIssueViewStore(storage, "one", "owner").getState().expandedIssueSections).toEqual(["deliverables"]);
+  expect(createIssueViewStore(storage, "one", "other").getState().expandedIssueSections).toEqual([]);
+  expect(createIssueViewStore(storage, "two", "owner").getState().expandedIssueSections).toEqual([]);
+});
+
 test("restores board filters only within the same workspace, member and project", () => {
   const storage = createMemoryStorage();
   const store = createIssueViewStore(storage, "one", "owner");

@@ -2,7 +2,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
-import { column, startDrag, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, startDrag, workspace, write } from "./support/work";
 
 async function reviewProject(page: Page, workspaceId: string, reviewerId: string, beforeReview = ["todo", "in_progress"]) {
   const flow = await write(page, "POST", "/api/workflows", workspaceId, {
@@ -157,6 +157,7 @@ test("a second member receives a frozen delivery, returns it and approves the re
     const detail = `/${ws.slug}/issues/${identifier}`;
     await page.goto(detail);
     const ownerPanel = page.getByRole("region", { name: t("reviewTitle") });
+    await ownerPanel.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     await ownerPanel.getByLabel(t("reviewDelivery")).fill("1.0% severe errors. Hold.");
     await ownerPanel.getByRole("button", { name: t("reviewSubmit"), exact: true }).click();
     await expect(ownerPanel.getByText(t("reviewPending"), { exact: false }).first()).toBeVisible();
@@ -166,12 +167,14 @@ test("a second member receives a frozen delivery, returns it and approves the re
     await expect(reviewerPage.getByText(identifier, { exact: true })).toBeVisible();
     await reviewerPage.getByRole("link", { name: "Gray release" }).click();
     let panel = reviewerPage.getByRole("region", { name: t("reviewTitle") });
+    await expect(panel.getByText(t("issueReviewAssignedToYou"), { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     await expect(panel.getByText("0.8%", { exact: true })).toBeVisible();
     await panel.getByLabel(t("reviewReason")).fill("Explain uncertainty.");
     await panel.getByRole("button", { name: t("reviewReturn"), exact: true }).click();
     await expect(panel.getByText(/第 1 轮 · 已退回/u)).toBeVisible();
     await page.reload();
-    await page.getByLabel(t("issueStatus"), { exact: true }).selectOption("in_review");
+    await chooseIssueProperty(page, "issueStatus", t("statusInReview"));
     const submit = page.getByRole("dialog", { name: t("reviewSubmit") });
     await expect(submit.getByRole("button", { name: t("reviewSubmit") })).toBeDisabled();
     await submit.getByLabel(t("reviewDelivery")).fill("Cause unknown. Recomputed against 1.2%.");
@@ -179,6 +182,7 @@ test("a second member receives a frozen delivery, returns it and approves the re
     await expect(submit).toBeHidden();
     await reviewerPage.reload();
     panel = reviewerPage.getByRole("region", { name: t("reviewTitle") });
+    await panel.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     await expect(panel.getByText(/第 2 轮 · 待审核/u)).toBeVisible();
     await expect(panel.getByRole("paragraph").filter({ hasText: /^1\.2%$/u })).toBeVisible();
     await panel.getByRole("button", { name: t("reviewApprove"), exact: true }).click();
@@ -221,6 +225,7 @@ test("dragging to a review gate explicitly freezes the selected delivery even af
     await expect(column(page, t("statusInReview")).getByRole("link", { name: "Report totals" })).toBeVisible();
     await checker.goto(`/${ws.slug}/issues/${task.identifier}`);
     const panel = checker.getByRole("region", { name: t("reviewTitle") });
+    await panel.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     await expect(panel.getByText("Published totals, revision one", { exact: true })).toBeVisible();
     await expect(panel.getByText("What about EU?", { exact: true })).toHaveCount(0);
     await expect(panel.getByRole("link", { name: /查看原评论/u })).toHaveAttribute("href", "#comment-" + comment.id);
@@ -267,40 +272,41 @@ test("project transfers check completed placements and offer delivery when the d
   try {
     const reviewerPage = await other.newPage();
     const reviewer = await joinAsMember(reviewerPage, ws);
-    const projectId = await reviewProject(page, ws.id, reviewer.id, ["todo"]);
+    await reviewProject(page, ws.id, reviewer.id, ["todo"]);
     const finishedResponse = await write(page, "POST", "/api/issues", ws.id, { title: "Previous release", status_key: "done" });
     const finished = await finishedResponse.json() as { identifier: string };
     await page.goto(`/${ws.slug}/issues/${finished.identifier}`);
-    const projectSelect = page.getByLabel(t("projects"), { exact: true });
-    await projectSelect.selectOption(projectId);
+    const projectSelect = page.getByRole("button", { name: t("projects"), exact: true });
+    await chooseIssueProperty(page, "projects", "Release");
     await expect(page.getByText(t("reviewFinishedTransfer"))).toBeVisible();
-    await expect(projectSelect).toHaveValue("");
+    await expect(projectSelect).toHaveText(t("issueNoProject"));
 
     const created = await write(page, "POST", "/api/issues", ws.id, { title: "Transfer the release report", status_key: "in_progress" });
     const task = await created.json() as { id: string; identifier: string };
     await page.goto(`/${ws.slug}/issues/${task.identifier}`);
-    await projectSelect.selectOption(projectId);
+    await chooseIssueProperty(page, "projects", "Release");
     const dialog = page.getByRole("dialog", { name: t("reviewSubmit") });
     const submit = dialog.getByRole("button", { name: t("reviewSubmit"), exact: true });
     await expect(dialog.getByText(/移入项目「Release」/u)).toBeVisible();
     await expect(submit).toBeDisabled();
     await dialog.getByRole("button", { name: t("cancel"), exact: true }).click();
-    await expect(projectSelect).toHaveValue("");
+    await expect(projectSelect).toHaveCount(0);
     const original = await page.request.get(`/api/issues/${task.id}`, { headers: { "X-Workspace-ID": ws.id } });
     expect(await original.json()).toMatchObject({ project_id: null, status_key: "in_progress" });
     const historyUrl = `/api/issues/${task.id}/reviews`;
     const history = await page.request.get(historyUrl, { headers: { "X-Workspace-ID": ws.id } });
     expect(await history.json()).toMatchObject({ reviews: [] });
 
-    await projectSelect.selectOption(projectId);
+    await chooseIssueProperty(page, "projects", "Release");
     await dialog.getByLabel(t("reviewDelivery")).fill("Release totals reconciled for handoff.");
     await submit.click();
     await expect(dialog).toBeHidden();
-    await expect(projectSelect).toHaveValue(projectId);
-    await expect(page.getByLabel(t("issueStatus"), { exact: true })).toHaveValue("in_review");
+    await expect(projectSelect).toHaveText("Release");
+    await expect(page.getByRole("button", { name: t("issueStatus"), exact: true })).toHaveText(t("statusInReview"));
     await reviewerPage.goto(`/${ws.slug}/reviews`);
     await expect(reviewerPage.getByText(task.identifier, { exact: true })).toBeVisible();
     await reviewerPage.getByRole("link", { name: "Transfer the release report" }).click();
+    await reviewerPage.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     await expect(reviewerPage.getByRole("region", { name: t("reviewTitle") })
       .getByText("Release totals reconciled for handoff.", { exact: true })).toBeVisible();
     const result = await reviewerPage.request.get(historyUrl, { headers: { "X-Workspace-ID": ws.id } });

@@ -322,23 +322,17 @@ test("IssueSidebar assigns active squads, displays squad badge, and shows archiv
       lookupFeedback={null} apiBase="" save={save} />,
   );
 
-  const picker = screen.getByLabelText(t("issueAssignee"));
-  const archivedOption = within(picker).getByRole("option", {
-    name: t("squadArchivedName", { name: archivedSquad.name }),
-  });
-  expect(archivedOption).toHaveProperty("selected", true);
-  expect(archivedOption).toHaveProperty("disabled", true);
-  expect(within(picker).queryByRole("option", {
-    name: t("squadOptionLabel", { name: inactiveLeaderSquad.name }),
-  })).toBeNull();
+  const picker = screen.getByRole("button", { name: t("issueAssignee") });
+  expect(picker.textContent).toContain(t("squadArchivedName", { name: archivedSquad.name }));
   expect(screen.getByText(archivedSquad.name)).toBeTruthy();
-
-  const squadGroup = within(picker).getByRole("group", { name: t("actorSquads") });
-  expect(within(squadGroup).getByRole("option", {
-    name: t("squadOptionLabel", { name: activeSquad.name }),
-  })).toBeTruthy();
-
-  fireEvent.change(picker, { target: { value: `squad:${activeSquad.id}` } });
+  fireEvent.click(picker);
+  const menu = within(await screen.findByRole("menu", { name: t("issueAssignee") }));
+  const archivedOption = menu.getByRole("menuitemradio", { name: t("squadArchivedName", { name: archivedSquad.name }) });
+  expect(archivedOption.getAttribute("aria-checked")).toBe("true");
+  expect(archivedOption).toHaveProperty("disabled", true);
+  expect(menu.queryByRole("menuitemradio", { name: t("squadOptionLabel", { name: inactiveLeaderSquad.name }) })).toBeNull();
+  expect(menu.getByText(t("actorSquads"))).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitemradio", { name: t("squadOptionLabel", { name: activeSquad.name }) }));
   const dialog = await screen.findByRole("dialog", {
     name: t("issueAssignStarts", { name: t("squadOptionLabel", { name: activeSquad.name }) }),
   });

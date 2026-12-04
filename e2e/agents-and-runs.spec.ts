@@ -8,14 +8,14 @@ import { signalGroup } from "./support/env";
 import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
-import { column, createIssue, issueLink, workspace } from "./support/work";
+import { chooseIssueProperty, column, createIssue, issueLink, workspace } from "./support/work";
 
 type Run = { id: string; status: string; attempt: number; retry_of_run_id: string | null; failure_kind: string | null };
 type ButtonKey = MessageKey;
 const button = (root: Page | Locator, key: ButtonKey) => root.getByRole("button", { name: t(key), exact: true });
 const dialog = (page: Page, key: ButtonKey) => page.getByRole("dialog", { name: t(key), exact: true });
 const field = (root: Page | Locator, key: ButtonKey) => root.getByLabel(t(key), { exact: true });
-const status = (page: Page) => field(page, "issueStatus");
+const status = (page: Page) => button(page, "issueStatus");
 const agentName = "Release reviewer";
 const skillName = "release-check";
 const mcpName = "release_service";
@@ -204,10 +204,10 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const activity = issuePage.getByRole("region", { name: t("issueActivityHeading"), exact: true });
       await expect(activity).toBeVisible();
       await expect(activity.getByRole("link", { name: t("runViewLogs"), exact: true })).toHaveCount(0);
-      await status(issuePage).selectOption("in_progress");
+      await chooseIssueProperty(issuePage, "issueStatus", t("statusInProgress"));
       await issuePage.getByRole("dialog", { name: t("issueBacklogStartTitle"), exact: true })
         .getByRole("button", { name: t("issueBacklogDefer"), exact: true }).click();
-      await expect(status(issuePage)).toHaveValue("in_progress");
+      await expect(status(issuePage)).toHaveText(t("statusInProgress"));
       await expect(button(issuePage, "issueStartDeferred")).toBeVisible();
       expect(await issueRuns(page, owner.id, issue.id)).toEqual([]);
       await expect(issuePage.getByRole("button", { name: `${agentName} · ${t("commentRecipientStart")}`, exact: true })).toBeVisible();
@@ -258,13 +258,12 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(field(thread, "issueReplyBody")).toBeVisible();
       await expect(thread.getByText(/条动态$/u)).toBeVisible();
       await expect(runList.getByRole("listitem").filter({ hasText: brief })).toContainText(t("runCompleted"));
-      await expect(status(issuePage)).toHaveValue("in_review");
+      await expect(status(issuePage)).toHaveText(t("statusInReview"));
       await expect(issueLink(column(page, t("statusInReview")), title)).toBeVisible();
       expect(navigations).toEqual([]);
 
       const { user } = await (await page.request.get("/api/me")).json() as { user: { id: string; name: string } };
-      const reviewer = `member:${user.id}`;
-      await expect(field(issuePage, "issueAssignee")).toHaveValue(reviewer);
+      await expect(button(issuePage, "issueAssignee")).toHaveText(user.name);
       const filterAssignee = async (name: string) => {
         await page.getByRole("button", { name: new RegExp(`^${t("issueFilterButton")}(?: |$)`, "u") }).click();
         const menu = dialog(page, "issueFilterButton");
@@ -318,12 +317,12 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
     await test.step("Retry a transient failure once and roll back the issue to todo", async () => {
       const issue = await openRunIssue("[e2e:retry] Retry a transient failure");
       const first = await waitForRun(page, owner.id, issue.id, 1, "running");
-      await expect(status(page)).toHaveValue("in_progress");
+      await expect(status(page)).toHaveText(t("statusInProgress"));
       await releasePi(daemon, first.id, "finish");
       expect(await waitForRun(page, owner.id, issue.id, 1, "failed")).toMatchObject({ failure_kind: "transient" });
       const second = await waitForRun(page, owner.id, issue.id, 2, "running");
       expect(second.retry_of_run_id).toBe(first.id);
-      await expect(status(page)).toHaveValue("in_progress");
+      await expect(status(page)).toHaveText(t("statusInProgress"));
       await releasePi(daemon, second.id, "finish");
       expect(await waitForRun(page, owner.id, issue.id, 2, "failed")).toMatchObject({ failure_kind: "transient" });
       const activity = page.getByRole("region", { name: t("issueActivityHeading"), exact: true });
@@ -331,7 +330,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
         const row = activity.getByRole("listitem").filter({ hasText: t("runAttempt", { number: attempt }) });
         await expect(row.getByText(t("runFailed"), { exact: true })).toBeVisible();
       }
-      await expect(status(page)).toHaveValue("todo");
+      await expect(status(page)).toHaveText(t("statusTodo"));
       await expect(page.getByText(t("runFailedRollback", { to: t("statusTodo") }), { exact: true })).toBeVisible();
       expect(await issueRuns(page, owner.id, issue.id)).toHaveLength(2);
     });
@@ -355,7 +354,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
 
       await page.goto(`/${owner.slug}/issues/${queued.identifier}`);
       const archivedName = t("agentArchivedName", { name: agentName });
-      await expect(field(page, "issueAssignee").locator("option:checked")).toHaveText(archivedName);
+      await expect(button(page, "issueAssignee")).toHaveText(archivedName);
       await expect(page.getByRole("region", { name: t("issueActivityHeading"), exact: true })
         .getByText(archivedName, { exact: true })).toBeVisible();
       await page.goto(boardPath);

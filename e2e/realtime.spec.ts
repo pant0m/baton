@@ -4,7 +4,7 @@ import { controlStack } from "./support/control";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
-import { column, comment, createIssue, issueLink, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, comment, createIssue, issueLink, workspace, write } from "./support/work";
 
 test("a workspace member sees the owner’s issue, move and comment live and can reply", async ({ page, browser }) => {
   const writer = await observeRealtime(page);
@@ -24,7 +24,7 @@ test("a workspace member sees the owner’s issue, move and comment live and can
     await createIssue(page, "Live issue");
     await expect(issueLink(column(reader, t("statusTodo")), "Live issue")).toBeVisible();
     await issueLink(page, "Live issue").click();
-    await page.getByLabel(t("issueStatus"), { exact: true }).selectOption("in_progress");
+    await chooseIssueProperty(page, "issueStatus", t("statusInProgress"));
     const moved = issueLink(column(reader, t("statusInProgress")), "Live issue");
     await expect(moved).toBeVisible();
     await comment(page, "Existing owner comment");

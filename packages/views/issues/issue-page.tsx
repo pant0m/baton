@@ -7,7 +7,7 @@ import {
   adoptIssueText, invalidateIssueActivities, primeIssueDetail,
   type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, buttonClassName } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useWorkspaceAgents } from "../shared/actor-options";
@@ -19,17 +19,19 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import { DescriptionEditor } from "./description-editor";
-import { issueCreationText } from "./issue-display";
+import { IssueTime, issueCreationText } from "./issue-display";
+import { useIssueReviewActivity } from "./issue-review-activity";
+import { RememberedIssueSection } from "./issue-section";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssueTitle } from "./issue-title";
+import { IssueSubscriptionToggle } from "./issue-wakeups-section";
 import { SubIssues } from "./sub-issues";
-import { IssueSummonSection } from "./issue-summon-section";
-import { IssueStatusHandoffSwimlane } from "./issue-handoff-swimlane";
-import { IssueDeliverablesSection } from "./issue-deliverables-section";
-import { IssueReviewPanel } from "./issue-reviews";
 import { Timeline } from "./timeline";
 
 const IssueRunHeader = lazy(() => import("./issue-run-header"));
+const IssueSummonSection = lazy(() => import("./issue-summon-section").then(module => ({ default: module.IssueSummonSection })));
+const IssueHandoffSection = lazy(() => import("./issue-handoff-section"));
+const IssueDeliverablesSection = lazy(() => import("./issue-deliverables-section").then(module => ({ default: module.IssueDeliverablesSection })));
 
 function IssueActions({ issue, onDeleting, onDeleted }: {
   issue: IssueDetail; onDeleting: (value: boolean) => void; onDeleted: () => void;
@@ -48,6 +50,9 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
     (issue.creator.type === "member" && issue.creator.id === me.user.id);
   return <div className="grid justify-items-end gap-2">
     <div className="flex flex-wrap justify-end gap-2">
+      <a href="#issue-properties" className={`${buttonClassName({ variant: "ghost", size: "sm" })} @4xl:hidden`}>
+        {t("issueFields")}
+      </a>
       <Button variant="secondary" size="sm" disabled={!pins.data} loading={createPin.isPending || deletePin.isPending}
         onClick={() => {
           createPin.reset();
@@ -99,6 +104,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     agents,
     projects: projects.data?.projects ?? [],
   };
+  const review = useIssueReviewActivity(issue, references, apiBase);
   const update = useUpdateIssueMutation(api, id);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -142,40 +148,44 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
       </div>
       <IssueActions issue={issue} onDeleting={onDeleting} onDeleted={onDeleted} />
     </header>
-    <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_18.5rem] @4xl:grid-rows-[auto_1fr]">
-      <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 shadow-(--shadow-card) sm:p-6">
-        {issue.duplicateOfId && (
-          <div className="flex flex-wrap items-center gap-2 rounded-control border border-warning-ink/30 bg-warning-surface/70 px-3 py-2 text-caption">
-            <Badge tone="warning">
-              {t("issueDuplicateBanner", {
-                identifier: issue.duplicateOfIdentifier ?? issue.duplicateOfId,
-              })}
-            </Badge>
+    <div className="grid gap-7 @4xl:grid-cols-[minmax(0,1fr)_18.5rem]">
+      <div className="grid min-w-0 content-start gap-6">
+        <div className="grid min-w-0 content-start gap-6 rounded-panel border border-divider/80 bg-surface p-5 sm:p-6">
+          <div className="grid gap-1">
+            <IssueTitle issue={issue} save={save} discard={discard} />
+            <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption text-muted wrap-anywhere">
+              <span>{issueCreationText(issue, members.data?.members, references.membersTruncated, agents)}</span>
+              <span className="inline-flex items-baseline gap-1">
+                <span aria-hidden="true">·</span> {t("issueCreatedAt")} <IssueTime value={issue.createdAt} />
+              </span>
+            </p>
           </div>
-        )}
-        <div className="grid gap-1">
-          <IssueTitle issue={issue} save={save} discard={discard} />
-          <p className="text-caption text-muted wrap-anywhere">
-            {issueCreationText(issue, members.data?.members, references.membersTruncated, agents)}
-          </p>
+          <DescriptionEditor issue={issue} members={references.members} membersTruncated={references.membersTruncated} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
+            save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
+              const current = overwrite ? await refetch() : cached;
+              const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
+              return { description, revision: overwrite ? current.revision : revision,
+                descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
+            })} />
+          <SubIssues issue={issue} {...references} />
         </div>
-        <DescriptionEditor issue={issue} members={references.members} membersTruncated={references.membersTruncated} membersReady={!!members.data} apiBase={apiBase} refetch={refetch}
-          save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
-            const current = overwrite ? await refetch() : cached;
-            const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
-            return { description, revision: overwrite ? current.revision : revision,
-              descriptionAttachmentIds: [...new Set([...retained, ...uploaded])] };
-          })} />
-        <SubIssues issue={issue} {...references} />
-        <IssueSummonSection issue={issue} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
-        <IssueStatusHandoffSwimlane issue={issue} {...references} />
-        <IssueDeliverablesSection issue={issue} apiBase={apiBase} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
-        <IssueReviewPanel key={issue.id} issue={issue} statuses={references.statuses} members={references.members} agents={agents} apiBase={apiBase} />
+        <Timeline issueId={issue.id} assignee={issue.assignee} waitReason={issue.waitReason} apiBase={apiBase} membersReady={!!members.data}
+          review={review} subscription={<IssueSubscriptionToggle issue={issue} />} {...references} />
+        <div className="grid divide-y divide-divider border-y border-divider">
+          <RememberedIssueSection name="summon" label={t("summonSectionHeading")}>
+            <IssueSummonSection issue={issue} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
+          </RememberedIssueSection>
+          <RememberedIssueSection name="handoff" label={t("handoffSwimlaneHeading")}>
+            <IssueHandoffSection issue={issue} {...references} />
+          </RememberedIssueSection>
+          <RememberedIssueSection name="deliverables" label={t("deliverablesHeading")}>
+            <IssueDeliverablesSection issue={issue} apiBase={apiBase} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
+          </RememberedIssueSection>
+        </div>
       </div>
       <IssueSidebar issue={issue} {...references} save={save} apiBase={apiBase}
         membersReady={!!members.data} projectsReady={!!projects.data}
         lookupFeedback={<LoadFeedback queries={[statuses, members, projects, ...(agentQuery.isError ? [agentQuery] : [])]} />} />
-      <Timeline issueId={issue.id} assignee={issue.assignee} waitReason={issue.waitReason} apiBase={apiBase} membersReady={!!members.data} {...references} />
     </div>
   </div>;
 }

@@ -436,8 +436,10 @@ test("IssuePage renders IssueDeliverablesSection and IssueReviewPanel displays f
     },
   });
 
+  fireEvent.click(await screen.findByRole("button", { name: t("deliverablesHeading") }));
   expect(await screen.findByRole("region", { name: t("deliverablesHeading") })).toBeTruthy();
   const reviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  fireEvent.click(reviewRegion.getByRole("button", { name: t("issueReviewHistory") }));
   expect(await reviewRegion.findByText(t("reviewFrozenDeliverables"))).toBeTruthy();
   const frozenDownload = reviewRegion.getByRole("link", {
     name: t("reviewFrozenDeliverableDownload", { version: 2 }),
