@@ -14,7 +14,7 @@ export type WorkPage = WorkPageRef & { name: string; identifier?: string };
 
 const noVisits: readonly WorkPageRef[] = [];
 
-function workPageFromPath(pathname: string, slug: string): WorkPageRef | undefined {
+export function workPageFromPath(pathname: string, slug: string): WorkPageRef | undefined {
   const [root, workspace, section, segment, ...rest] = pathname.replace(/\/$/u, "").split("/");
   if (root !== "" || workspace !== slug || !segment || rest.length) return;
   const type = section === "issues" ? "issue" : section === "projects" ? "project" : undefined;
