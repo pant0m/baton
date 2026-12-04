@@ -147,11 +147,12 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
           cancelLabel={t("cancel")} pending={confirmation.isPending}
           error={confirmation.isError ? errorMessage(confirmation.error) : undefined}
           onClose={() => { confirmation.reset(); close(); }} onConfirm={() => {
-            if (action.kind === "delete") remove.mutate(skill.id, { onSuccess: () => {
-              close();
-              navigation.push(paths.skills(workspace.slug));
-            } });
-            else if (action.kind === "refresh") refresh.mutate(skill.id, { onSuccess: close });
+            if (action.kind === "delete") {
+              void remove.mutateAsync(skill.id).then(() => {
+                close();
+                navigation.push(paths.skills(workspace.slug));
+              }).catch(() => undefined);
+            } else if (action.kind === "refresh") refresh.mutate(skill.id, { onSuccess: close });
             else removeFile.mutate({ id: skill.id, path: action.file.relPath }, { onSuccess: close });
           }}>
           <p className="text-muted">{action.kind === "delete" ? t("skillDeleteWarning") :

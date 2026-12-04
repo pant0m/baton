@@ -1315,12 +1315,10 @@ function SkillsSettingsSection({
               pending={pending}
               onBind={(skillId, onSuccess) => {
                 unbind.reset();
-                bind.mutate({ agentId, skillId, enabled: true }, {
-                  onSuccess: () => {
-                    onSuccess();
-                    setAdding(false);
-                  },
-                });
+                void bind.mutateAsync({ agentId, skillId, enabled: true }).then(() => {
+                  onSuccess();
+                  setAdding(false);
+                }).catch(() => undefined);
               }}
             />
           </div>

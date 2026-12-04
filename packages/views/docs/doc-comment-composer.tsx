@@ -17,6 +17,5 @@ export function DocCommentComposer({ docId, members, parentId, anchor, onSubmitt
     onCancel={onClose} autoFocus error={create.isError ? errorMessage(create.error) : undefined}
     onSubmit={body => create.mutateAsync(
       { docId, input: { body: body.trim(), parentId, ...(anchor?.anchorQuote ? anchor : {}) } },
-      { onSuccess: onSubmitted },
-    ).catch(() => undefined)} />;
+    ).then(onSubmitted).catch(() => undefined)} />;
 }

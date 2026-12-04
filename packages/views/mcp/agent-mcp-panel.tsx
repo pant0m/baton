@@ -58,7 +58,7 @@ function SharedMCPAssignments({ agentId, canManage }: { agentId: string; canMana
       {canManage && rows && options && <BindingPicker options={options} label={t("agentAssignMCP")}
         emptyLabel={t("agentSharedMCPUnavailable")} pending={pending} onBind={(mcpServerId, onSuccess) => {
           unbind.reset();
-          bind.mutate({ agentId, mcpServerId, enabled: true }, { onSuccess });
+          void bind.mutateAsync({ agentId, mcpServerId, enabled: true }).then(onSuccess).catch(() => undefined);
         }} />}
     </section>
   );

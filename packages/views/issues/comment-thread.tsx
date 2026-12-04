@@ -335,7 +335,9 @@ function LiveComment({
       {action === "reply" && <NewComment {...context} replyToId={comment.id} close={close} />}
       {action === "delete" && <ConfirmDialog title={t("issueConfirmDeleteComment")} cancelLabel={t("cancel")}
         pending={remove.isPending} error={remove.isError ? errorMessage(remove.error) : undefined} onClose={close}
-        onConfirm={() => remove.mutate({ issueId: context.issueId, id: comment.id }, { onSuccess: close })}>
+        onConfirm={() => {
+          void remove.mutateAsync({ issueId: context.issueId, id: comment.id }).then(close).catch(() => undefined);
+        }}>
         <p className="text-muted">{t("issueDeleteCommentWarning")}</p>
       </ConfirmDialog>}
     </>}

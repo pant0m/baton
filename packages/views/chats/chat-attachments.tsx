@@ -31,7 +31,7 @@ export function useChatDraftUploads(workspaceId: string, chatId: string, restore
         uploads.remove(row.key);
         return;
       }
-      deletion.mutate(row.attachment.id, { onSuccess: () => uploads.remove(row.key) });
+      void deletion.mutateAsync(row.attachment.id).then(() => uploads.remove(row.key)).catch(() => undefined);
     },
   };
 }

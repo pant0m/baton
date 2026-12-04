@@ -268,8 +268,8 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     loading: false,
   });
 
-  const ackMutateRef = useRef(ackRecovery.mutate);
-  ackMutateRef.current = ackRecovery.mutate;
+  const ackMutateAsyncRef = useRef(ackRecovery.mutateAsync);
+  ackMutateAsyncRef.current = ackRecovery.mutateAsync;
   const mountedRef = useRef(true);
   const ackStateRef = useRef(new Map<string, { status: "in_flight" | "acked" | "failed"; attempts: number }>());
 
@@ -353,28 +353,25 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
       if (mountedRef.current) {
         setAckError(current => (current?.runId === runId ? null : current));
       }
-      ackMutateRef.current(
-        { chatId, runId },
-        {
-          onSuccess: () => {
-            ackStateRef.current.set(key, { status: "acked", attempts: attempt });
-            if (mountedRef.current) {
-              setAckError(current => (current?.runId === runId ? null : current));
-            }
-          },
-          onError: error => {
-            if (!manual && attempt < MAX_AUTO_ACK_ATTEMPTS && isTransientAckError(error) && mountedRef.current) {
-              ackStateRef.current.set(key, { status: "in_flight", attempts: attempt + 1 });
-              queueMicrotask(() => {
-                if (mountedRef.current) runAttempt(attempt + 1);
-              });
-              return;
-            }
-            ackStateRef.current.set(key, { status: "failed", attempts: attempt });
-            if (mountedRef.current) {
-              setAckError({ runId, message: chatErrorMessage(error) });
-            }
-          },
+      void ackMutateAsyncRef.current({ chatId, runId }).then(
+        () => {
+          ackStateRef.current.set(key, { status: "acked", attempts: attempt });
+          if (mountedRef.current) {
+            setAckError(current => (current?.runId === runId ? null : current));
+          }
+        },
+        error => {
+          if (!manual && attempt < MAX_AUTO_ACK_ATTEMPTS && isTransientAckError(error) && mountedRef.current) {
+            ackStateRef.current.set(key, { status: "in_flight", attempts: attempt + 1 });
+            queueMicrotask(() => {
+              if (mountedRef.current) runAttempt(attempt + 1);
+            });
+            return;
+          }
+          ackStateRef.current.set(key, { status: "failed", attempts: attempt });
+          if (mountedRef.current) {
+            setAckError({ runId, message: chatErrorMessage(error) });
+          }
         },
       );
     };
@@ -604,17 +601,15 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const latestTurnMessage = orderedMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
   const unreadMessageId = detail?.unreadMessageId;
   const showingUnreadReply = Boolean(unreadMessageId && orderedMessages.some(message => message.id === unreadMessageId));
-  const { mutate: markChatRead } = useMarkChatRead(api, workspace.id);
+  const { mutateAsync: markChatRead } = useMarkChatRead(api, workspace.id);
   const markedReply = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!unreadMessageId || !showingUnreadReply || scrolledUp) return;
     const markVisibleReply = () => {
       if (document.hidden || markedReply.current === unreadMessageId) return;
       markedReply.current = unreadMessageId;
-      markChatRead({ chatId: id, messageId: unreadMessageId }, {
-        onError: () => {
-          if (markedReply.current === unreadMessageId) markedReply.current = undefined;
-        },
+      void markChatRead({ chatId: id, messageId: unreadMessageId }).catch(() => {
+        if (markedReply.current === unreadMessageId) markedReply.current = undefined;
       });
     };
     markVisibleReply();

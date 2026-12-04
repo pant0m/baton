@@ -72,16 +72,14 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   function handleConfirmDelete() {
     setDeletingId(id);
-    deleteChat.mutate(id, {
-      onError: () => {
-        setDeletingId(current => (current === id ? undefined : current));
-      },
-      onSuccess: () => {
+    void deleteChat.mutateAsync(id).then(
+      () => {
         setConfirmingDelete(false);
         draftStore.getState().clearDraft({ purge: true });
         push(paths.chats(workspace.slug));
       },
-    });
+      () => setDeletingId(current => (current === id ? undefined : current)),
+    );
   }
 
   const headerError = archiveChat.isError

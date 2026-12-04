@@ -150,12 +150,9 @@ export function ChatSynthesisDialog({
       return;
     }
     setActionError(undefined);
-    synthesize.mutate(
-      { chatId, input: { messageIds } },
-      {
-        onSuccess: draft => applyDraft(draft),
-        onError: cause => setActionError(errorMessage(cause)),
-      },
+    void synthesize.mutateAsync({ chatId, input: { messageIds } }).then(
+      applyDraft,
+      cause => setActionError(errorMessage(cause)),
     );
   }
 

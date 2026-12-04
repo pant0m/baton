@@ -286,34 +286,27 @@ export function ReviewDiffPanel({
     if (!draftAnchor || createComment.isPending) return;
     const trimmed = draftBody.trim();
     if (!trimmed) return;
-    createComment.mutate(
-      {
-        issueId,
-        reviewId,
-        input: {
-          filePath: draftAnchor.filePath,
-          lineSide: draftAnchor.lineSide,
-          lineNumber: draftAnchor.lineNumber,
-          codeSnippet: draftAnchor.codeSnippet,
-          body: trimmed,
-        },
+    void createComment.mutateAsync({
+      issueId,
+      reviewId,
+      input: {
+        filePath: draftAnchor.filePath,
+        lineSide: draftAnchor.lineSide,
+        lineNumber: draftAnchor.lineNumber,
+        codeSnippet: draftAnchor.codeSnippet,
+        body: trimmed,
       },
-      {
-        onSuccess: () => {
-          setDraftBody("");
-          setDraftAnchor(null);
-        },
-      },
-    );
+    }).then(() => {
+      setDraftBody("");
+      setDraftAnchor(null);
+    }).catch(() => undefined);
   }
 
   function handleDeleteComment(commentId: string) {
     if (deleteComment.isPending) return;
     setDeletingCommentId(commentId);
-    deleteComment.mutate(
-      { issueId, reviewId, commentId },
-      { onSettled: () => setDeletingCommentId(undefined) },
-    );
+    void deleteComment.mutateAsync({ issueId, reviewId, commentId })
+      .catch(() => undefined).finally(() => setDeletingCommentId(undefined));
   }
 
   const renderedCommentIds = new Set<string>();

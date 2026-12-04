@@ -44,10 +44,10 @@ export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   const notFound = query.error instanceof ApiError && query.error.status === 404;
   function confirmDelete(acknowledgement?: ProjectContents) {
     setDeletingId(id);
-    remove.mutate({ id, acknowledgement }, {
-      onError: () => setDeletingId(current => current === id ? undefined : current),
-      onSuccess: () => push(paths.projects(workspace.slug)),
-    });
+    void remove.mutateAsync({ id, acknowledgement }).then(
+      () => push(paths.projects(workspace.slug)),
+      () => setDeletingId(current => current === id ? undefined : current),
+    );
   }
 
   return (

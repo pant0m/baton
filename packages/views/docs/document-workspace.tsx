@@ -674,7 +674,9 @@ export default function DocumentWorkspace({
           pending={remove.isPending}
           error={remove.isError ? errorMessage(remove.error) : undefined}
           onClose={() => setDeleting(false)}
-          onConfirm={() => remove.mutate(doc.id, { onSuccess: onDeletedDoc })}
+          onConfirm={() => {
+            void remove.mutateAsync(doc.id).then(onDeletedDoc).catch(() => undefined);
+          }}
         >
           {t("docDeleteConfirmBody", { title: updated.title })}
         </ConfirmDialog>

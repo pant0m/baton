@@ -9,6 +9,7 @@ import { AppShell } from "../layout/app-shell";
 import { activeAgent, fill, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
 import { docRevisionSummary } from "./doc-dialogs";
+import DocDiscussionPanel from "./doc-discussion-panel";
 import { Markdown } from "../shared/markdown";
 
 const timestamp = "2026-12-01T10:00:00Z";
@@ -60,6 +61,37 @@ function makeDocSummary(
     ...overrides,
   };
 }
+
+test("a document reply reports an unavailable agent after switching discussion tabs", async () => {
+  const root = {
+    id: "root-comment", doc_id: "doc-1", workspace_id: workspace.id, body: "Review the draft",
+    author_type: "member", author_id: "alice", created_at: timestamp, updated_at: timestamp,
+  };
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const { writes } = mountIssues(
+    <DocDiscussionPanel docId={root.doc_id} slug={workspace.slug} members={[]} onStartDraft={() => {}} onEndDraft={() => {}} />,
+    { respond: (url, method) => {
+      if (url.pathname === "/api/docs/doc-1/comments") return method === "POST" ? pending : Response.json({ comments: [root] });
+      if (url.pathname === "/api/docs/doc-1/discussion-runs") return Response.json({ runs: [] });
+    } },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: t("docCommentReply") }));
+  const editor = screen.getByRole("textbox", { name: t("docCommentBodyLabel") });
+  const body = "Please take a look";
+  fireEvent.change(editor, { target: { value: body } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/docs/doc-1/comments", method: "POST", body: { body, parent_id: root.id },
+  }));
+  fireEvent.click(screen.getByRole("tab", { name: new RegExp(t("docCommentResolved"), "u") }));
+  expect(screen.queryByRole("textbox", { name: t("docCommentBodyLabel") })).toBeNull();
+
+  finish(Response.json({
+    ...root, id: "reply", parent_id: root.id, body, unavailable_agents: [activeAgent.id],
+  }, { status: 201 }));
+  expect(await screen.findByText(t("docCommentAgentUnavailable"))).toBeTruthy();
+});
 
 test("app shell exposes Docs navigation, G then D chord shortcut, keyboard help entry, and command palette page", async () => {
   const { navigation } = mountIssues(<AppShell>content</AppShell>, {

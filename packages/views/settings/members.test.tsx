@@ -1,9 +1,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
+import { TeamMembersPage } from "../team/team-members-page";
 import { failure, mountSettings } from "./settings-test-support";
 import { MembersSettingsPage } from "./members-settings-page";
-import { workspace } from "../test-support";
+import { me, workspace } from "../test-support";
 
 const now = "2026-11-28T00:00:00Z";
 const futureExpiry = "2099-12-31T00:00:00Z";
@@ -115,9 +116,17 @@ test("owners manage member roles, remove members, create invites with copyable l
   await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());
 });
 
-test("regular members view the member list in read-only mode and can leave the workspace", async () => {
-  const { writes, navigation } = mountSettings(<MembersSettingsPage />, (path, method) => {
+test.each([
+  ["settings", MembersSettingsPage],
+  ["team", TeamMembersPage],
+] as const)("leaving the workspace from %s redirects after the membership refresh unmounts the page", async (_, MembersPage) => {
+  let left = false;
+  let finishMembers!: (response: Response) => void;
+  const remainingMembers = new Promise<Response>(resolve => { finishMembers = resolve; });
+  const { writes, navigation } = mountSettings(<MembersPage />, (path, method) => {
+    if (path === "/api/me" && left) return Response.json({ user: me.user, workspaces: [] });
     if (path === "/api/members" && method === "GET") {
+      if (left) return remainingMembers;
       return Response.json({
         members: [
           { user_id: "owner-1", name: "Owner", email: "owner@example.test", role: "owner", created_at: now },
@@ -126,6 +135,7 @@ test("regular members view the member list in read-only mode and can leave the w
       });
     }
     if (path === "/api/members/alice" && method === "DELETE") {
+      left = true;
       return new Response(null, { status: 204 });
     }
     return failure("not_found", 404);
@@ -141,6 +151,9 @@ test("regular members view the member list in read-only mode and can leave the w
   const confirm = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
   fireEvent.click(within(confirm).getByRole("button", { name: t("memberConfirmLeaveWorkspace") }));
 
-  await waitFor(() => expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]));
-  expect(navigation.replace).toHaveBeenCalledWith("/onboarding");
+  await screen.findByText(t("workspaceNotFound"));
+  expect(screen.queryByRole("dialog", { name: t("memberConfirmLeaveWorkspace") })).toBeNull();
+  finishMembers(failure("not_found", 404));
+  expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]);
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/onboarding"));
 });

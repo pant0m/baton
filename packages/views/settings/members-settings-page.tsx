@@ -338,15 +338,13 @@ export function MembersSettingsPage() {
               setRemoving(undefined);
             }}
             onConfirm={() => {
-              removeMember.mutate(removing.userId, {
-                onSuccess: () => {
-                  setRemoving(undefined);
-                  if (leavingSelf) {
-                    const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
-                    replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
-                  }
-                },
-              });
+              void removeMember.mutateAsync(removing.userId).then(() => {
+                setRemoving(undefined);
+                if (leavingSelf) {
+                  const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
+                  replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
+                }
+              }).catch(() => undefined);
             }}
           >
             <p className="text-muted">

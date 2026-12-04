@@ -42,10 +42,9 @@ export function ChatAgentStartCards({
 
   function start(agentId: string) {
     const trimmedTitle = title?.trim();
-    createChat.mutate(
+    void createChat.mutateAsync(
       { agent_id: agentId, ...(trimmedTitle ? { title: trimmedTitle } : {}) },
-      { onSuccess: onCreated },
-    );
+    ).then(onCreated).catch(() => undefined);
   }
 
   return (

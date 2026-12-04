@@ -96,7 +96,9 @@ export function ChatListRow({ chat, agent, agentName, runtimeOnline, canManage }
           onKeyDown={event => { if (event.key === "Escape" && !rename.isPending) closeRename(); }}
           onSubmit={event => {
             event.preventDefault();
-            if (titleDraft.trim()) rename.mutate({ id: chat.id, input: { title: titleDraft.trim() } }, { onSuccess: closeRename });
+            const title = titleDraft.trim();
+            if (!title) return;
+            void rename.mutateAsync({ id: chat.id, input: { title } }).then(closeRename).catch(() => undefined);
           }}>
           <Input autoFocus aria-label={t("chatTitleLabel")} value={titleDraft} disabled={rename.isPending} className="h-8 min-w-0 flex-1"
             onChange={event => setTitleDraft(event.currentTarget.value)} />

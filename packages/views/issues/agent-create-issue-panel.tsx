@@ -36,13 +36,13 @@ export default function AgentCreateIssuePanel({
     event.preventDefault();
     if (!ready || delegate.isPending) return;
     onPendingChange(true);
-    delegate.mutate({ agentId, projectId: fixedProject?.id ?? (projectId || undefined), prompt: prompt.trim() }, {
-      onSuccess: ({ chatId }) => {
+    void delegate.mutateAsync({ agentId, projectId: fixedProject?.id ?? (projectId || undefined), prompt: prompt.trim() })
+      .then(({ chatId }) => {
         onClose();
         push(paths.chat(slug, chatId));
-      },
-      onSettled: () => onPendingChange(false),
-    });
+      })
+      .catch(() => undefined)
+      .finally(() => onPendingChange(false));
   }}>
     <DialogBody>
       {feedback}

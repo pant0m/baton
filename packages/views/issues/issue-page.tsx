@@ -72,12 +72,7 @@ function IssueActions({ issue, onDeleting, onDeleted }: {
     {canDelete && confirm && <ConfirmDialog title={t("issueConfirmDelete")} cancelLabel={t("cancel")} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined} onClose={() => setConfirm(false)} onConfirm={() => {
         onDeleting(true);
-        remove.mutate(issue.id, {
-          onError: () => onDeleting(false),
-          onSuccess: () => {
-            onDeleted();
-          },
-        });
+        void remove.mutateAsync(issue.id).then(onDeleted, () => onDeleting(false));
       }}>
       <p className="text-muted">{t("issueDeleteWarning")}</p>
     </ConfirmDialog>}
