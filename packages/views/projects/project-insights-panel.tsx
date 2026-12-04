@@ -48,9 +48,14 @@ export function ProjectInsightsPanel({
     enabled: !deleting,
     retry: false,
   });
+  const issues = useMemo(
+    () => issuesQuery.data?.pages.flatMap(page => page.issues) ?? [],
+    [issuesQuery.data?.pages],
+  );
+  const hasIssues = !deleting && issues.length > 0;
   const statusesQuery = useQuery({
     ...statusesQueryOptions(api, workspace.id),
-    enabled: !deleting,
+    enabled: hasIssues,
     retry: false,
   });
   const activitiesQuery = useQuery({
@@ -58,13 +63,8 @@ export function ProjectInsightsPanel({
     enabled: !deleting && showRecentActivity,
     retry: false,
   });
-  const agents = useWorkspaceAgents(!deleting).data?.agents;
-  const squads = useWorkspaceSquads(!deleting).data?.squads;
-
-  const issues = useMemo(
-    () => issuesQuery.data?.pages.flatMap(page => page.issues) ?? [],
-    [issuesQuery.data?.pages],
-  );
+  const agents = useWorkspaceAgents(hasIssues).data?.agents;
+  const squads = useWorkspaceSquads(hasIssues).data?.squads;
   const statusCategory = useMemo(
     () => new Map((statusesQuery.data?.statuses ?? []).map(status => [status.key, status.category])),
     [statusesQuery.data?.statuses],
