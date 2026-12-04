@@ -1,8 +1,10 @@
 import {
   IssueDateWindowSchema, createApiClient, createMemoryStorage, issueDateWindowMs, type StorageAdapter,
 } from "@baton/core";
+import { fireEvent, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
+import { t, type MessageKey } from "../i18n";
 import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import type { NavigationAdapter } from "../platform/navigation";
@@ -15,6 +17,18 @@ beforeAll(() => {
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
   });
 });
+
+export async function toggleFilter(facet: MessageKey, option: string) {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${t("issueFilterButton")}(?: |$)`, "u") }));
+  const menu = await screen.findByRole("dialog", { name: t("issueFilterButton") });
+  fireEvent.change(within(menu).getByRole("searchbox"), { target: { value: option } });
+  fireEvent.click(await within(menu).findByRole("button", { name: `${t(facet)} · ${option}` }));
+  fireEvent.keyDown(menu, { key: "Escape" });
+}
+
+export function filterPill(facet: MessageKey, option: string) {
+  return screen.queryByRole("button", { name: t("issueFilterPillRemove", { label: `${t(facet)}: ${option}` }) });
+}
 
 const date = "2026-11-27T00:00:00Z";
 const alice = { type: "member", id: "alice" };

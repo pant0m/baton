@@ -8,7 +8,7 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssuesPage } from "./issues-page";
-import { issue, labelSummary, mountIssues, project } from "./issue-test-support";
+import { issue, labelSummary, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
 
 test("recent assignee chips and optgroup rank picks by frequency then recency, filter inactive actors, and work outside IssueViewProvider", async () => {
   const botTwo = { ...activeAgent, id: "bot-two", name: "Review Bot" };
@@ -197,19 +197,14 @@ test("createdWindow and updatedWindow filters narrow board issues, clear cleanly
   expect(screen.getByRole("link", { name: "Created days ago" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Twenty days old" })).toBeTruthy();
 
-  const clearButton = screen.getByRole("button", { name: t("issueClearFilters") }) as HTMLButtonElement;
-  expect(clearButton.disabled).toBe(true);
-
-  const createdSelect = screen.getByLabelText(t("createdWindowFilterLabel")) as HTMLSelectElement;
-  const updatedSelect = screen.getByLabelText(t("updatedWindowFilterLabel")) as HTMLSelectElement;
-
-  fireEvent.change(createdSelect, { target: { value: "7d" } });
+  expect(screen.queryByRole("button", { name: t("issueClearFilters") })).toBeNull();
+  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
   await waitFor(() => expect(reads.some(url => url.searchParams.get("created_window") === "7d")).toBe(true));
   await waitFor(() => expect(screen.queryByRole("link", { name: "Twenty days old" })).toBeNull());
   expect(screen.getByRole("link", { name: "Created days ago" })).toBeTruthy();
-  expect(clearButton.disabled).toBe(false);
+  expect(screen.getByRole("button", { name: t("issueClearFilters") })).toBeTruthy();
 
-  fireEvent.change(updatedSelect, { target: { value: "24h" } });
+  await toggleFilter("updatedWindowFilterLabel", t("dateWindow24h"));
   await waitFor(() => expect(reads.some(url =>
     url.searchParams.get("created_window") === "7d" && url.searchParams.get("updated_window") === "24h",
   )).toBe(true));
@@ -238,14 +233,14 @@ test("createdWindow and updatedWindow filters narrow board issues, clear cleanly
   // Clear filters -> all 3 issues return and controls reset.
   click(t("issueClearFilters"));
   expect(await screen.findByRole("link", { name: "Twenty days old" })).toBeTruthy();
-  expect(createdSelect.value).toBe("");
-  expect(updatedSelect.value).toBe("");
+  expect(filterPill("createdWindowFilterLabel", t("dateWindow7d"))).toBeNull();
+  expect(filterPill("updatedWindowFilterLabel", t("dateWindow24h"))).toBeNull();
 
   // Re-apply the saved view -> both window filters restore!
   fireEvent.click(screen.getByRole("button", { name: t("viewMenuModified", { name: "Recent Triage" }) }));
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Recent Triage" }));
-  await waitFor(() => expect(createdSelect.value).toBe("7d"));
-  expect(updatedSelect.value).toBe("24h");
+  await waitFor(() => expect(filterPill("createdWindowFilterLabel", t("dateWindow7d"))).toBeTruthy());
+  expect(filterPill("updatedWindowFilterLabel", t("dateWindow24h"))).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("link", { name: "Twenty days old" })).toBeNull());
 });
 

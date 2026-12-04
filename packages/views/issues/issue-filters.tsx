@@ -1,16 +1,20 @@
 "use client";
 
 import {
-  ISSUE_DATE_WINDOWS, decodeActorKey, encodeActorKey, isActorKeyOfKind,
-  type Agent, type IssueDateWindow, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
+  decodeActorKey,
+  type Agent, type IssueType, type IssueViewFilters, type LabelSummary, type Member, type ProjectListItem, type Squad,
 } from "@baton/core";
-import { Button, Field, Input, Menu, Select } from "@baton/ui";
-import { lazy, Suspense, useState } from "react";
+import { Button, Field, Input } from "@baton/ui";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useWorkspaceSquads } from "../shared/actor-options";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { actorLabel } from "./issue-display";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import {
+  AGENT_STATUS_LABELS, ASSIGNEE_TYPE_LABELS, DATE_WINDOW_LABELS, DUE_LABELS,
+  PROJECT_STATUS_LABELS, READ_STATE_LABELS, RELATION_LABELS, issueFilterChoices,
+} from "./issue-filter-facets";
+import { issuePriorityLabel } from "./issue-priority";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const IssueFilterMenu = lazy(() =>
@@ -19,18 +23,6 @@ const IssueFilterMenu = lazy(() =>
 const IssueAdvancedFilter = lazy(() =>
   import("./issue-advanced-filter").then(({ IssueAdvancedFilter }) => ({ default: IssueAdvancedFilter })),
 );
-
-const dateWindowLabels = {
-  "24h": "dateWindow24h",
-  "7d": "dateWindow7d",
-  "30d": "dateWindow30d",
-  "90d": "dateWindow90d",
-} as const satisfies Record<IssueDateWindow, MessageKey>;
-
-// Compact 28px controls keep the whole filter strip on one calm line at desktop widths.
-const selectBox = "min-w-[6.75rem] max-w-[11rem] flex-1 sm:flex-none";
-const compactSelect = "h-7! py-0! text-control";
-const stripTrigger = "min-h-7! border px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
 
 export function IssueFilters({
   filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, issueTypes: issueTypesProp, statusKeys, statusName, onChange,
@@ -47,6 +39,7 @@ export function IssueFilters({
   statusName: (key: string) => string;
   onChange: (filters: IssueViewFilters) => void;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const squadQuery = useWorkspaceSquads(squadsProp === undefined);
@@ -55,134 +48,80 @@ export function IssueFilters({
   const labels = labelsProp ?? labelQuery.data?.labels ?? [];
   const issueTypesQuery = useWorkspaceIssueTypes(issueTypesProp === undefined);
   const issueTypes = issueTypesProp ?? issueTypesQuery.data?.issueTypes ?? [];
-  const missingLabelFilter = filters.labelId !== undefined && !labels.some(label => label.id === filters.labelId);
-  const missingTypeFilter = Boolean(filters.typeKey) && issueTypes.length > 0 && !issueTypes.some(item => item.key === filters.typeKey);
-  const selected = filters.statusKey ?? [];
-  const hasFilters = Boolean(
-    selected.length || filters.q || filters.assignee || filters.priority || filters.labelId || filters.typeKey ||
-    filters.createdWindow || filters.updatedWindow || (!projectId && filters.projectId) ||
-    filters.assigneeType || filters.agentStatus || filters.readState || filters.subscribed !== undefined ||
-    filters.relation || filters.projectStatus || filters.due || filters.creator ||
-    (filters.filterRules && filters.filterRules.conditions.length > 0),
-  );
-  const missingSquadFilter = isActorKeyOfKind(filters.assignee, "squad") &&
-    !squads?.some(squad => encodeActorKey("squad", squad.id) === filters.assignee);
+  const pills: { key: string; label: string; onRemove: () => void }[] = [];
 
-  const extraPills: { key: string; label: string; onRemove: () => void }[] = [];
-  if (filters.assigneeType) {
-    const map = {
-      member: t("issueAssigneeTypeMember"),
-      agent: t("issueAssigneeTypeAgent"),
-      squad: t("issueAssigneeTypeSquad"),
-      unassigned: t("issueAssigneeTypeUnassigned"),
-    };
-    extraPills.push({
-      key: "assigneeType",
-      label: `${t("issueFilterFacetAssigneeType")}: ${map[filters.assigneeType]}`,
-      onRemove: () => onChange({ ...filters, assigneeType: undefined }),
+  function addPill(key: keyof IssueViewFilters, label: string, value: string) {
+    pills.push({ key, label: `${label}: ${value}`, onRemove: () => onChange({ ...filters, [key]: undefined }) });
+  }
+
+  function addChoices<T extends string>(
+    facet: MessageKey, choices: { values: ReadonlySet<T>; toggle: (value: T) => void },
+    name: (value: T) => string,
+  ) {
+    for (const value of choices.values) {
+      pills.push({ key: `${facet}:${value}`, label: `${t(facet)}: ${name(value)}`, onRemove: () => choices.toggle(value) });
+    }
+  }
+
+  const choices = issueFilterChoices(filters, onChange);
+  const projectName = (id: string) => id === "none" ? t("issueNoProject")
+    : projects.find(project => project.id === id)?.name ?? t("issueFilterProjectUnavailable");
+  const labelName = (id: string) => labels.find(label => label.id === id)?.name ?? t("labelUnavailable");
+  const actorName = (key: string) => actorLabel(decodeActorKey(key), members, false, agents, squads ?? []);
+
+  const statuses = filters.statusKey ?? [];
+  for (const key of new Set(statuses)) {
+    pills.push({
+      key: `status:${key}`, label: `${t("issueFilterFacetStatus")}: ${statusName(key)}`,
+      onRemove: () => onChange({ ...filters, statusKey: statuses.filter(status => status !== key) }),
     });
   }
-  if (filters.agentStatus) {
-    const map = {
-      running: t("issueAgentStatusRunning"),
-      waiting: t("issueAgentStatusWaiting"),
-      failed: t("issueAgentStatusFailed"),
-      idle: t("issueAgentStatusIdle"),
-    };
-    extraPills.push({
-      key: "agentStatus",
-      label: `${t("issueFilterFacetAgentStatus")}: ${map[filters.agentStatus]}`,
-      onRemove: () => onChange({ ...filters, agentStatus: undefined }),
-    });
-  }
-  if (filters.readState) {
-    extraPills.push({
-      key: "readState",
-      label: `${t("issueFilterFacetReadState")}: ${t(filters.readState === "unread" ? "issueReadStateUnread" : "issueReadStateRead")}`,
-      onRemove: () => onChange({ ...filters, readState: undefined }),
-    });
-  }
-  if (filters.subscribed) {
-    extraPills.push({
-      key: "subscribed",
-      label: t("issueSubscribedOnly"),
-      onRemove: () => onChange({ ...filters, subscribed: undefined }),
-    });
-  }
-  if (filters.relation) {
-    const map = {
-      blocking: t("issueRelationBlocking"),
-      blocked: t("issueRelationBlocked"),
-      has_subtasks: t("issueRelationHasSubtasks"),
-      duplicate: t("issueFilterRelationDuplicate"),
-    };
-    extraPills.push({
-      key: "relation",
-      label: `${t("issueFilterFacetRelation")}: ${map[filters.relation]}`,
-      onRemove: () => onChange({ ...filters, relation: undefined }),
-    });
-  }
-  if (filters.projectStatus) {
-    const map = {
-      planned: t("projectPlanned"),
-      in_progress: t("projectInProgress"),
-      paused: t("projectPaused"),
-      completed: t("projectCompleted"),
-      cancelled: t("projectCancelled"),
-    };
-    extraPills.push({
-      key: "projectStatus",
-      label: `${t("issueFilterFacetProjectStatus")}: ${map[filters.projectStatus]}`,
-      onRemove: () => onChange({ ...filters, projectStatus: undefined }),
-    });
-  }
-  if (filters.due) {
-    const map = {
-      overdue: t("issueDueOverdue"),
-      today: t("issueDueToday"),
-      week: t("issueDueWeek"),
-      none: t("issueDueNone"),
-    };
-    extraPills.push({
-      key: "due",
-      label: `${t("issueFilterFacetDue")}: ${map[filters.due]}`,
-      onRemove: () => onChange({ ...filters, due: undefined }),
-    });
-  }
-  if (filters.creator) {
-    const actor = decodeActorKey(filters.creator);
-    const label = actor ? actorLabel(actor, members, false, agents) : filters.creator;
-    extraPills.push({
-      key: "creator",
-      label: `${t("issueFilterFacetCreator")}: ${label}`,
-      onRemove: () => onChange({ ...filters, creator: undefined }),
-    });
-  }
-  if (filters.filterRules && filters.filterRules.conditions.length > 0) {
-    extraPills.push({
-      key: "filterRules",
-      label: t("issueAdvancedFilterPill", { count: filters.filterRules.conditions.length }),
-      onRemove: () => onChange({ ...filters, filterRules: undefined }),
-    });
-  }
+  if (!projectId) addChoices("issueFilterFacetProject", choices.project, projectName);
+  addChoices("issueFilterFacetAssignee", choices.assignee, actorName);
+  addChoices("issueFilterFacetPriority", choices.priority, issuePriorityLabel);
+  addChoices("issueFilterFacetLabel", choices.label, labelName);
+  if (filters.typeKey) addPill("typeKey", t("issueTypeFieldLabel"),
+    issueTypes.find(type => type.key === filters.typeKey)?.name ?? t("typeFilterUnavailable"));
+  if (filters.createdWindow) addPill("createdWindow", t("createdWindowFilterLabel"), t(DATE_WINDOW_LABELS[filters.createdWindow]));
+  if (filters.updatedWindow) addPill("updatedWindow", t("updatedWindowFilterLabel"), t(DATE_WINDOW_LABELS[filters.updatedWindow]));
+  if (filters.assigneeType) addPill("assigneeType", t("issueFilterFacetAssigneeType"), t(ASSIGNEE_TYPE_LABELS[filters.assigneeType]));
+  if (filters.agentStatus) addPill("agentStatus", t("issueFilterFacetAgentStatus"), t(AGENT_STATUS_LABELS[filters.agentStatus]));
+  if (filters.readState) addPill("readState", t("issueFilterFacetReadState"), t(READ_STATE_LABELS[filters.readState]));
+  if (filters.subscribed !== undefined) pills.push({
+    key: "subscribed", label: t(filters.subscribed ? "issueSubscribedOnly" : "issueUnsubscribedOnly"),
+    onRemove: () => onChange({ ...filters, subscribed: undefined }),
+  });
+  if (filters.relation) addPill("relation", t("issueFilterFacetRelation"), t(RELATION_LABELS[filters.relation]));
+  if (filters.projectStatus) addPill("projectStatus", t("issueFilterFacetProjectStatus"), t(PROJECT_STATUS_LABELS[filters.projectStatus]));
+  if (filters.due) addPill("due", t("issueFilterFacetDue"), t(DUE_LABELS[filters.due]));
+  addChoices("issueFilterFacetCreator", choices.creator, actorName);
+  if (filters.filterRules?.conditions.length) pills.push({
+    key: "filterRules", label: t("issueAdvancedFilterPill", { count: filters.filterRules.conditions.length }),
+    onRemove: () => onChange({ ...filters, filterRules: undefined }),
+  });
+  const hasFilters = pills.length > 0 || Boolean(filters.q);
 
   return (
     <>
       <div className="relative shrink-0">
         <Button
+          ref={triggerRef}
           variant="secondary"
           size="sm"
           aria-expanded={filterMenuOpen}
           aria-haspopup="dialog"
-          className={`h-7! min-h-7! px-2.5! ${extraPills.length > 0 ? "border-action bg-info-surface/60 text-info-ink" : ""}`}
+          className={`h-7! min-h-7! px-2.5! ${pills.length > 0 ? "border-action bg-info-surface/60 text-info-ink" : ""}`}
           onClick={() => setFilterMenuOpen(open => !open)}
         >
           {t("issueFilterButton")}
-          {extraPills.length > 0 ? ` (${extraPills.length})` : ""}
+          {pills.length > 0 ? ` (${pills.length})` : ""}
         </Button>
         {filterMenuOpen && (
           <Suspense fallback={null}>
             <IssueFilterMenu
+              choices={choices}
+              triggerRef={triggerRef}
+              issueTypes={issueTypes}
               filters={filters}
               projectId={projectId}
               projects={projects}
@@ -202,84 +141,14 @@ export function IssueFilters({
       <div className="min-w-40 flex-1 sm:w-52 sm:flex-none"><Field label={t("issueSearch")} hideLabel>{props => <Input {...props} type="search"
         className="h-7!" placeholder={t("issueSearch")} value={filters.q ?? ""}
         onChange={event => onChange({ ...filters, q: event.currentTarget.value })} />}</Field></div>
-      {!projectId && <div className={selectBox}><Field label={t("projects")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("projects")} value={filters.projectId ?? ""}
-        onChange={event => onChange({ ...filters, projectId: event.currentTarget.value || undefined })}>
-        <option value="">{t("issueAnyProject")}</option>
-        <option value="none">{t("issueNoProject")}</option>
-        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </Select>}</Field></div>}
-      <div className={selectBox}><Field label={t("issueAssignee")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("issueAssignee")} value={filters.assignee ?? ""}
-        onChange={event => {
-          const value = event.currentTarget.value;
-          const actor = decodeActorKey(value);
-          const assignee = value === "none" ? value : actor ? encodeActorKey(actor.type, actor.id) : undefined;
-          onChange({ ...filters, assignee });
-        }}>
-        <option value="">{t("issueAnyAssignee")}</option>
-        <option value="none">{t("issueUnassigned")}</option>
-        {missingSquadFilter && <option value={filters.assignee} disabled>{t("squadUnavailable")}</option>}
-        {members.length > 0 && <optgroup label={t("actorMembers")}>
-          {members.map(member => <option key={member.userId} value={encodeActorKey("member", member.userId)}>{member.name}</option>)}
-        </optgroup>}
-        {!!agents?.length && <optgroup label={t("agents")}>
-          {agents.map(agent => <option key={agent.id} value={encodeActorKey("agent", agent.id)}>
-            {agent.archivedAt === null ? agent.name : t("agentArchivedName", { name: agent.name })}
-          </option>)}
-        </optgroup>}
-        {!!squads?.length && <optgroup label={t("actorSquads")}>
-          {squads.map(squad => <option key={squad.id} value={encodeActorKey("squad", squad.id)}>
-            {squad.archivedAt === null
-              ? t("squadOptionLabel", { name: squad.name })
-              : t("squadArchivedName", { name: squad.name })}
-          </option>)}
-        </optgroup>}
-      </Select>}</Field></div>
-      <div className={selectBox}><Field label={t("issuePriority")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("issuePriority")} value={filters.priority ?? ""}
-        onChange={event => onChange({ ...filters, priority: priorities.find(priority => priority === event.currentTarget.value) })}>
-        <option value="">{t("issueAnyPriority")}</option>
-        {priorities.map(priority => <option key={priority} value={priority}>{issuePriorityLabel(priority)}</option>)}
-      </Select>}</Field></div>
-      <div className={selectBox}><Field label={t("labelFilter")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("labelFilter")} value={filters.labelId ?? ""}
-        onChange={event => onChange({ ...filters, labelId: event.currentTarget.value || undefined })}>
-        <option value="">{t("labelAny")}</option>
-        {missingLabelFilter && <option value={filters.labelId} disabled>{t("labelUnavailable")}</option>}
-        {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}
-      </Select>}</Field></div>
-      <div className={selectBox}><Field label={t("typeFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("typeFilterLabel")} value={filters.typeKey ?? ""}
-        onChange={event => onChange({ ...filters, typeKey: event.currentTarget.value || undefined })}>
-        <option value="">{t("typeFilterAny")}</option>
-        {missingTypeFilter && <option value={filters.typeKey} disabled>{t("typeFilterUnavailable")}</option>}
-        {issueTypes.map(item => <option key={item.key} value={item.key}>{item.name}</option>)}
-      </Select>}</Field></div>
-      <div className={selectBox}><Field label={t("createdWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("createdWindowFilterLabel")} value={filters.createdWindow ?? ""}
-        onChange={event => onChange({ ...filters, createdWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
-        <option value="">{t("createdWindowAny")}</option>
-        {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
-      </Select>}</Field></div>
-      <div className={selectBox}><Field label={t("updatedWindowFilterLabel")} hideLabel>{props => <Select {...props} className={compactSelect} title={t("updatedWindowFilterLabel")} value={filters.updatedWindow ?? ""}
-        onChange={event => onChange({ ...filters, updatedWindow: ISSUE_DATE_WINDOWS.find(win => win === event.currentTarget.value) })}>
-        <option value="">{t("updatedWindowAny")}</option>
-        {ISSUE_DATE_WINDOWS.map(win => <option key={win} value={win}>{t(dateWindowLabels[win])}</option>)}
-      </Select>}</Field></div>
-      <Menu label={t("issueStatusFilter") + (selected.length > 0 ? ` (${selected.length})` : "")}
-        triggerClassName={`${stripTrigger} ${selected.length > 0 ? "border-border-strong bg-surface-subtle!" : "border-divider bg-surface!"}`}
-        items={statusKeys.map(key => ({
-          id: key, label: statusName(key), checked: selected.includes(key),
-          onSelect: () => onChange({ ...filters, statusKey: selected.includes(key)
-            ? selected.filter(item => item !== key) : [...selected, key] }),
-        }))} />
-      <Button variant="ghost" size="sm" className="sm:ms-auto" disabled={!hasFilters} onClick={() => onChange({})}>
-        {t("issueClearFilters")}
-      </Button>
-
-      {extraPills.length > 0 && (
-        <div data-active-filter-pills="" className="flex w-full flex-wrap items-center gap-1.5 border-t border-divider/60 pt-2">
-          {extraPills.map(pill => (
+      {pills.length > 0 && (
+        <div data-active-filter-pills="" className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {pills.map(pill => (
             <span
               key={pill.key}
-              className="inline-flex items-center gap-1 rounded-full border border-action/30 bg-info-surface/70 px-2.5 py-0.5 text-dense font-medium text-info-ink"
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-action/30 bg-info-surface/70 px-2.5 py-0.5 text-dense font-medium text-info-ink"
             >
-              <span>{pill.label}</span>
+              <span className="truncate" title={pill.label}>{pill.label}</span>
               <button
                 type="button"
                 aria-label={t("issueFilterPillRemove", { label: pill.label })}
@@ -291,6 +160,12 @@ export function IssueFilters({
             </span>
           ))}
         </div>
+      )}
+
+      {hasFilters && (
+        <Button variant="ghost" size="sm" className="sm:ms-auto" onClick={() => onChange({})}>
+          {t("issueClearFilters")}
+        </Button>
       )}
 
       {advancedOpen && (

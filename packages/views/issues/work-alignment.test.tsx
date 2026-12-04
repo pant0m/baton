@@ -1,10 +1,12 @@
-import { createMemoryStorage } from "@baton/core";
+import { createMemoryStorage, type IssueViewFilters } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { click } from "../test-support";
 import { IssuesPage } from "./issues-page";
-import { issue, mountIssues } from "./issue-test-support";
+import { IssueFilters } from "./issue-filters";
+import { builtinIssueTypes, filterPill, issue, mountIssues, project, toggleFilter } from "./issue-test-support";
 
 test("display popover switches to table view, toggles sort/subtasks/card properties, and table supports search and hierarchy", async () => {
   const storage = createMemoryStorage();
@@ -72,6 +74,73 @@ test("searchable filter menu sets multi-dimensional filters with removable pills
   await waitFor(() => {
     expect(reads.some(url => url.pathname === "/api/issues" && url.searchParams.has("filter_rules"))).toBe(true);
   });
+  click(t("issueFilterPillRemove", { label: t("issueAdvancedFilterPill", { count: 1 }) }));
+  expect(filterPill("issueFilterFacetAgentStatus", t("issueAgentStatusRunning"))).toBeTruthy();
+});
+
+test("each board filter can be applied from search and removed independently while the title query stays active", async () => {
+  mountIssues(<IssuesPage />);
+  await screen.findByRole("region", { name: t("statusTodo") });
+  const query = screen.getByRole("searchbox", { name: t("issueSearch") });
+  fireEvent.change(query, { target: { value: "investigate" } });
+  const choices: [MessageKey, string][] = [
+    ["issueFilterFacetStatus", t("statusTodo")],
+    ["issueFilterFacetStatus", t("statusDone")],
+    ["issueFilterFacetProject", project.name],
+    ["issueFilterFacetAssignee", "Alice"],
+    ["issueFilterFacetPriority", t("issuePriorityHigh")],
+    ["issueFilterFacetLabel", "UI"],
+    ["issueTypeFieldLabel", builtinIssueTypes[1]!.name],
+    ["createdWindowFilterLabel", t("dateWindow7d")],
+    ["updatedWindowFilterLabel", t("dateWindow24h")],
+    ["issueFilterFacetAssigneeType", t("issueAssigneeTypeAgent")],
+    ["issueFilterFacetAgentStatus", t("issueAgentStatusRunning")],
+    ["issueFilterFacetReadState", t("issueReadStateUnread")],
+    ["issueFilterFacetRelation", t("issueRelationBlocking")],
+    ["issueFilterFacetProjectStatus", t("projectPlanned")],
+    ["issueFilterFacetDue", t("issueDueToday")],
+    ["issueFilterFacetCreator", "Alice"],
+  ];
+  for (const [facet, option] of choices) {
+    await toggleFilter(facet, option);
+    expect(filterPill(facet, option)).toBeTruthy();
+  }
+  await toggleFilter("issueFilterFacetSubscribed", t("issueSubscribedOnly"));
+  expect(screen.getByRole("button", { name: `${t("issueFilterButton")} (${choices.length + 1})` })).toBeTruthy();
+  click(t("issueFilterPillRemove", { label: t("issueSubscribedOnly") }));
+  for (const [facet, option] of choices) {
+    fireEvent.click(filterPill(facet, option)!);
+    expect(filterPill(facet, option)).toBeNull();
+  }
+  expect(screen.getByRole("button", { name: t("issueFilterButton") })).toBeTruthy();
+  expect(query).toHaveProperty("value", "investigate");
+  click(t("issueClearFilters"));
+  expect(query).toHaveProperty("value", "");
+  expect(screen.queryByRole("button", { name: t("issueClearFilters") })).toBeNull();
+});
+
+test("saved filters with missing references, multiple values and a false subscription remain individually removable", async () => {
+  function SavedFilters() {
+    const [filters, setFilters] = useState<IssueViewFilters>({
+      labelId: "deleted", typeKey: "deleted", assignee: "squad:deleted", priority: "high", priorities: ["high", "low"], subscribed: false,
+    });
+    return <IssueFilters filters={filters} onChange={setFilters} projects={[]} members={[]} squads={[]}
+      labels={[]} issueTypes={[]} statusKeys={[]} statusName={key => key} />;
+  }
+  mountIssues(<SavedFilters />);
+  await screen.findByRole("button", { name: `${t("issueFilterButton")} (6)` });
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeNull();
+  for (const [facet, value] of [
+    ["issueFilterFacetLabel", "labelUnavailable"], ["issueTypeFieldLabel", "typeFilterUnavailable"],
+    ["issueFilterFacetAssignee", "squadUnavailable"],
+    ["issueFilterFacetPriority", "issuePriorityLow"],
+  ] as const) {
+    fireEvent.click(filterPill(facet, t(value))!);
+    expect(filterPill(facet, t(value))).toBeNull();
+  }
+  click(t("issueFilterPillRemove", { label: t("issueUnsubscribedOnly") }));
+  expect(screen.queryByRole("button", { name: t("issueClearFilters") })).toBeNull();
 });
 
 test("built-in preset URL query applies preset filter and shows preset heading", async () => {

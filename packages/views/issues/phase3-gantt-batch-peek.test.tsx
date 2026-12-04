@@ -12,7 +12,7 @@ import { CommentThread } from "./comment-thread";
 import { getTodayIsoDate } from "./gantt-view";
 import { IssuePage } from "./issue-page";
 import { IssuesPage } from "./issues-page";
-import { failure, issue, labelSummary, mountIssues } from "./issue-test-support";
+import { failure, issue, labelSummary, mountIssues, toggleFilter } from "./issue-test-support";
 
 const date = "2026-12-01T10:00:00Z";
 const future = "2026-12-01T14:00:00Z";
@@ -185,11 +185,11 @@ test("supports List multi-select checkboxes, Shift-click range selection, BatchA
   expect((cb1 as HTMLInputElement).checked).toBe(false);
 
   // Changing filter automatically clears selection.
-  fireEvent.change(screen.getByLabelText(t("createdWindowFilterLabel")), { target: { value: "7d" } });
+  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
   await waitFor(() => expect(screen.queryByRole("toolbar", { name: t("batchToolbarLabel") })).toBeNull());
 
   // Select All + Batch Delete with ConfirmDialog.
-  fireEvent.change(screen.getByLabelText(t("createdWindowFilterLabel")), { target: { value: "" } });
+  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
   const selectAll = await screen.findByRole("checkbox", { name: t("batchSelectAll") });
   fireEvent.click(selectAll);
   const deleteToolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });

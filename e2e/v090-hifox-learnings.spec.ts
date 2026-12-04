@@ -205,7 +205,11 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     await maybeShot(page, "v090_03_board_multi_type_cards.png");
 
     // Filter board by `缺陷` type -> only `Safari 优惠券弹窗偶发白屏` stays visible, then clear filter.
-    await page.getByLabel(t("typeFilterLabel")).selectOption("bug");
+    await page.getByRole("button", { name: t("issueFilterButton"), exact: true }).click();
+    const filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
+    await filterMenu.getByRole("button", { name: t("issueTypeFieldLabel"), exact: true }).click();
+    await filterMenu.getByRole("button", { name: "缺陷", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("link", { name: "Safari 优惠券弹窗偶发白屏" })).toBeVisible();
     await expect(page.getByRole("link", { name: "结算回调 502 突增止损" })).toBeHidden();
     await page.getByRole("button", { name: t("issueClearFilters") }).click();
