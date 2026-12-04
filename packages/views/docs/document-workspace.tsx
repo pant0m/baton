@@ -28,7 +28,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { MoveDocDialog } from "./doc-dialogs";
+import { DocMoveDialog } from "./doc-move-dialog";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocumentConflict, DocumentSession } from "./document-session";
@@ -661,8 +661,9 @@ export default function DocumentWorkspace({
         )}
       </div>
       {move && (
-        <MoveDocDialog
-          doc={doc}
+        <DocMoveDialog
+          target={{ kind: "doc", doc }}
+          folders={folders ?? []}
           allDocs={allDocs}
           onClose={() => setMove(false)}
         />

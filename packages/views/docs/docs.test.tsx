@@ -333,9 +333,10 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   // Move dialog prevents selecting self (doc-root) or descendant (doc-child), allowing peer (doc-peer)
   fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
   const moveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
-  const parentSelect = within(moveDialog).getByLabelText(t("docMoveParentLabel")) as HTMLSelectElement;
-  const optionValues = Array.from(parentSelect.options).map((opt) => opt.value);
-  expect(optionValues).toEqual(["", "doc-peer"]);
+  const moveList = within(moveDialog).getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
+  expect((within(moveList).getByRole("option", { name: "System Architecture" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(moveList).getByRole("option", { name: "Realtime Protocol" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(moveList).getByRole("option", { name: "Release Playbook" }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(within(moveDialog).getByRole("button", { name: t("cancel") }));
 
   const editor = (screen.getByLabelText(t("docContentLabel")) as HTMLElement & { editor: Editor }).editor;

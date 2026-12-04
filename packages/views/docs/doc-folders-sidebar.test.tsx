@@ -240,13 +240,30 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
   fireEvent.click(within(sidebar).getByRole("button", { name: t("docsDocActions", { title: "Team Handbook" }) }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("docsMoveEllipsis") }));
   const moveDocDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
-  fireEvent.change(within(moveDocDialog).getByLabelText(t("docsDocMoveDestinationLabel")), {
-    target: { value: "folder:f-eng" },
-  });
+  const moveListbox = within(moveDocDialog).getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
+  // Current location is marked and confirm starts disabled until another target is chosen.
+  expect(within(moveListbox).getByRole("option", { name: new RegExp(t("docsFolderRootOption")) }).textContent).toContain(
+    t("docMoveCurrentBadge"),
+  );
+  expect((within(moveDocDialog).getByRole("button", { name: t("docMoveSubmit") }) as HTMLButtonElement).disabled).toBe(true);
+  // Self is disabled to prevent cycles.
+  expect((within(moveListbox).getByRole("option", { name: "Team Handbook" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(within(moveListbox).getByRole("option", { name: "Engineering" }));
   fireEvent.click(within(moveDocDialog).getByRole("button", { name: t("docMoveSubmit") }));
   await waitFor(() =>
     expect(writes.some((w) => w.path === "/api/docs/doc-2/move" && (w.body as { folder_id?: string }).folder_id === "f-eng")).toBe(true),
   );
+
+  // Document page ⋯ menu Move dialog also exposes folders in hierarchical order.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
+  const pageMoveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
+  const pageMoveList = within(pageMoveDialog).getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
+  expect(within(pageMoveList).getByRole("option", { name: "Engineering" })).toBeTruthy();
+  expect(within(pageMoveList).getByRole("option", { name: new RegExp("API") }).textContent).toContain(
+    t("docMoveCurrentBadge"),
+  );
+  fireEvent.click(within(pageMoveDialog).getByRole("button", { name: t("cancel") }));
 
   // 6. Full-text sidebar search finds body-only content ("quorum") via /api/search?category=doc and restores tree when cleared.
   const searchInput = within(sidebar).getByRole("searchbox", { name: t("docsSearchPlaceholder") });

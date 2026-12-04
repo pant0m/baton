@@ -358,17 +358,17 @@ test("discussions jump to the selected repeat and to unique legacy markdown quot
 
 test("move dialog can immediately return a document to the root", async ({ page }) => {
   const { doc, ws } = await openDoc(page, "moving");
-  const target = await write(page, "POST", "/api/docs", ws.id, {title: "Project notes"});
-  const id = (await target.json()).id;
-  for (const parent of [id, ""]) {
+  await write(page, "POST", "/api/docs", ws.id, { title: "Project notes" });
+  for (const targetLabel of ["Project notes", t("docsFolderRootOption")]) {
     await page.getByRole("button", { name: t("docMore") }).click();
     await page.getByRole("button", { name: t("docMoveAction") }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByLabel(t("docMoveParentLabel")).selectOption(parent);
-    await dialog.getByRole("button", {name: t("docMoveSubmit")}).click();
+    const listbox = dialog.getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
+    await listbox.getByRole("option", { name: targetLabel, exact: true }).click();
+    await dialog.getByRole("button", { name: t("docMoveSubmit") }).click();
     await expect(dialog).toBeHidden();
     const link = page.getByRole("complementary", { name: t("docsSidebarLabel") }).locator('a[href$="/' + doc.id + '"]');
-    await expect(link.locator("..")).toHaveCSS("padding-left", parent ? "12px" : "0px");
+    await expect(link.locator("..")).toHaveCSS("padding-left", targetLabel === "Project notes" ? "12px" : "0px");
   }
 });
 

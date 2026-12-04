@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  collectDescendantDocIds,
   useCreateDocMutation,
-  useMoveDocMutation,
   type DocDetail,
   type DocRevision,
   type DocSummary,
@@ -153,78 +151,6 @@ export function CreateDocDialog({
             </Button>
             <Button type="submit" loading={createDoc.isPending}>
               {t("docCreateSubmit")}
-            </Button>
-          </div>
-        </fieldset>
-      </form>
-    </Dialog>
-  );
-}
-
-export function MoveDocDialog({
-  doc,
-  allDocs,
-  onClose,
-}: {
-  doc: DocSummary;
-  allDocs: readonly DocSummary[];
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const moveDoc = useMoveDocMutation(api, workspace.id);
-  const [targetParentId, setTargetParentId] = useState<string>(doc.parentId ?? "");
-
-  const excludedIds = useMemo(() => collectDescendantDocIds(allDocs, doc.id), [allDocs, doc.id]);
-  const eligibleParents = useMemo(
-    () => allDocs.filter((candidate) => !excludedIds.has(candidate.id) && candidate.archivedAt === null),
-    [allDocs, excludedIds],
-  );
-
-  return (
-    <Dialog title={t("docMoveDialogTitle")} busy={moveDoc.isPending} onClose={onClose}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          const nextParentId = targetParentId || null;
-          if (nextParentId === doc.parentId) {
-            onClose();
-            return;
-          }
-          moveDoc.mutate(
-            { id: doc.id, input: { parentId: nextParentId } },
-            { onSuccess: () => onClose() },
-          );
-        }}
-      >
-        <fieldset disabled={moveDoc.isPending} className="grid min-w-0 gap-4">
-          <Field label={t("docMoveParentLabel")} hint={t("docMoveCycleHint")}>
-            {(control) => (
-              <Select
-                {...control}
-                value={targetParentId}
-                onChange={(event) => setTargetParentId(event.currentTarget.value)}
-              >
-                <option value="">{t("docMoveRootOption")}</option>
-                {eligibleParents.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.icon ? `${candidate.icon} ${candidate.title}` : candidate.title}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          {moveDoc.isError && (
-            <Callout tone="warning" role="alert">
-              {errorMessage(moveDoc.error)}
-            </Callout>
-          )}
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={onClose}>
-              {t("cancel")}
-            </Button>
-            <Button type="submit" loading={moveDoc.isPending}>
-              {t("docMoveSubmit")}
             </Button>
           </div>
         </fieldset>
