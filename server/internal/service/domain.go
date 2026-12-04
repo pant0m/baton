@@ -29,6 +29,8 @@ const (
 	// ActorSquad is never a principal: a squad acts through its leader agent,
 	// so it is only valid where work is assigned or routed.
 	ActorSquad = "squad"
+	// ActorAutopilot attributes automated chat prompts posted by run-only autopilots.
+	ActorAutopilot = "autopilot"
 )
 
 // Squad run roles: the part an agent plays in a squad run (runs.squad_role and

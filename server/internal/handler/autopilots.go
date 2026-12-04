@@ -77,20 +77,21 @@ func (h *Handler) getAutopilot(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name                     string                      `json:"name"`
-		Description              string                      `json:"description"`
-		TriggerKind              string                      `json:"trigger_kind"`
-		Enabled                  *bool                       `json:"enabled"`
-		CronExpression           string                      `json:"cron_expression"`
-		Timezone                 string                      `json:"timezone"`
-		PayloadFilterPath        string                      `json:"payload_filter_path"`
-		PayloadFilterValue       string                      `json:"payload_filter_value"`
+		Name                     string                       `json:"name"`
+		Description              string                       `json:"description"`
+		ExecutionMode            string                       `json:"execution_mode"`
+		TriggerKind              string                       `json:"trigger_kind"`
+		Enabled                  *bool                        `json:"enabled"`
+		CronExpression           string                       `json:"cron_expression"`
+		Timezone                 string                       `json:"timezone"`
+		PayloadFilterPath        string                       `json:"payload_filter_path"`
+		PayloadFilterValue       string                       `json:"payload_filter_value"`
 		Conditions               *service.AutopilotConditions `json:"conditions"`
-		ProjectID                *uuid.UUID                  `json:"project_id"`
-		AssigneeType             string                      `json:"assignee_type"`
-		AssigneeID               *uuid.UUID                  `json:"assignee_id"`
-		IssueTitleTemplate       string                      `json:"issue_title_template"`
-		IssueDescriptionTemplate string                      `json:"issue_description_template"`
+		ProjectID                *uuid.UUID                   `json:"project_id"`
+		AssigneeType             string                       `json:"assignee_type"`
+		AssigneeID               *uuid.UUID                   `json:"assignee_id"`
+		IssueTitleTemplate       string                       `json:"issue_title_template"`
+		IssueDescriptionTemplate string                       `json:"issue_description_template"`
 	}
 	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
 		return
@@ -104,6 +105,7 @@ func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 	created, err := h.autopilots.Create(r.Context(), ws.ID, userID, service.CreateAutopilotInput{
 		Name:                     in.Name,
 		Description:              in.Description,
+		ExecutionMode:            in.ExecutionMode,
 		TriggerKind:              in.TriggerKind,
 		Enabled:                  in.Enabled,
 		CronExpression:           in.CronExpression,
@@ -132,6 +134,7 @@ func (h *Handler) updateAutopilot(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Name                     *string                      `json:"name"`
 		Description              *string                      `json:"description"`
+		ExecutionMode            *string                      `json:"execution_mode"`
 		TriggerKind              *string                      `json:"trigger_kind"`
 		Enabled                  *bool                        `json:"enabled"`
 		CronExpression           *string                      `json:"cron_expression"`
@@ -151,6 +154,7 @@ func (h *Handler) updateAutopilot(w http.ResponseWriter, r *http.Request) {
 	in := service.UpdateAutopilotInput{
 		Name:                     payload.Name,
 		Description:              payload.Description,
+		ExecutionMode:            payload.ExecutionMode,
 		TriggerKind:              payload.TriggerKind,
 		Enabled:                  payload.Enabled,
 		CronExpression:           payload.CronExpression,
@@ -297,11 +301,15 @@ func (h *Handler) handleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		Status          string                   `json:"status"`
 		IssueID         *uuid.UUID               `json:"issue_id,omitempty"`
 		IssueIdentifier string                   `json:"issue_identifier,omitempty"`
+		ChatID          *uuid.UUID               `json:"chat_id,omitempty"`
+		RunID           *uuid.UUID               `json:"run_id,omitempty"`
 		Run             service.AutopilotRunView `json:"run"`
 	}{
 		Status:          run.Status,
 		IssueID:         run.IssueID,
 		IssueIdentifier: run.IssueIdentifier,
+		ChatID:          run.ChatID,
+		RunID:           run.RunID,
 		Run:             run,
 	})
 }

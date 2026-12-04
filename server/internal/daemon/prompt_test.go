@@ -1071,3 +1071,16 @@ func TestChatPromptIncludesAttachmentDownloadForFreshAndResumedRuns(t *testing.T
 		}
 	}
 }
+
+func TestChatPromptIncludesAutopilotModeInstructions(t *testing.T) {
+	got := buildChatPrompt(&protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "chat", TriggerKind: "autopilot"},
+		Chat: &protocol.ChatExecutionSnapshot{
+			Title:       "Nightly Digest",
+			TriggerBody: "Summarize merged PRs.",
+		},
+	}, false)
+	if !strings.Contains(got, "triggered automatically by a workspace autopilot") || !strings.Contains(got, "Summarize merged PRs.") {
+		t.Fatalf("autopilot chat prompt missing expected guidance:\n%s", got)
+	}
+}

@@ -999,15 +999,21 @@ type chatTriggerContext struct {
 	TurnSeq          int64      `json:"turn_seq"`
 	SkillSlug        string     `json:"skill_slug,omitempty"`
 	ContextProjectID *uuid.UUID `json:"context_project_id,omitempty"`
+	AutopilotID      *uuid.UUID `json:"autopilot_id,omitempty"`
+	AutopilotName    string     `json:"autopilot_name,omitempty"`
 }
 
 func enqueueChatMessage(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time, skillSlug string, contextProjectID *uuid.UUID, triggeredBy Actor) (db.Run, error) {
-	payload, err := json.Marshal(chatTriggerContext{
+	return enqueueChatMessageWithContext(ctx, q, chat, agent, msg, kind, now, chatTriggerContext{
 		UserMessageID:    msg.ID,
 		TurnSeq:          msg.TurnSeq,
 		SkillSlug:        skillSlug,
 		ContextProjectID: contextProjectID,
-	})
+	}, triggeredBy)
+}
+
+func enqueueChatMessageWithContext(ctx context.Context, q *db.Queries, chat db.Chat, agent db.Agent, msg db.ChatMessage, kind string, now time.Time, triggerCtx chatTriggerContext, triggeredBy Actor) (db.Run, error) {
+	payload, err := json.Marshal(triggerCtx)
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -1128,6 +1134,9 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 		if action != "" && run.Status != "queued" {
 			return ErrBusyRunStateChanged
 		}
+		if action == "edit" && run.TriggerKind == "autopilot" {
+			return ErrValidation{Field: "queued_action", Message: "automated autopilot messages cannot be edited"}
+		}
 		now := s.now()
 		queuedInputs, err := q.ListRunInputs(ctx, db.ListRunInputsParams{WorkspaceID: ws, RunID: runID})
 		if err != nil {
@@ -1205,9 +1214,12 @@ func (s *ChatService) StopRun(ctx context.Context, ws, userID, id, runID uuid.UU
 			parts = append(parts, draft.Body)
 		}
 		for _, msg := range messages {
-			if msg.Body != "" {
+			if msg.Body != "" && msg.AuthorType != ActorAutopilot {
 				parts = append(parts, NeutralDocMentions(msg.Body))
 			}
+		}
+		if len(parts) == 0 && len(out.RestoredAttachments) == 0 {
+			return nil
 		}
 		restored := strings.Join(parts, "\n\n")
 		out.RestoredDraft = &restored

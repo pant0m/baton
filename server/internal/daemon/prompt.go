@@ -454,6 +454,9 @@ func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {
 	if chat.Visibility == "workspace" {
 		instructions += "\nThis is a shared workspace topic visible to all team members; address speakers clearly and avoid echoing private secrets."
 	}
+	if bundle.Run.TriggerKind == "autopilot" {
+		instructions += "\nThis turn was triggered automatically by a workspace autopilot. Complete the prompt directly and write a concise final report for the user in this chat."
+	}
 	return instructions
 }
 
