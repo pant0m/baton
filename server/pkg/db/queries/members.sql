@@ -4,9 +4,8 @@ VALUES ($1, $2, $3)
 RETURNING *;
 
 -- name: GetMember :one
-SELECT * FROM members
-WHERE workspace_id = $1
-  AND user_id = $2;
+SELECT m.* FROM members m JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.workspace_id = $1 AND m.user_id = $2;
 
 -- name: GetDeliveryFallbackOwner :one
 SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
@@ -20,10 +19,13 @@ WHERE m.workspace_id = @workspace_id
 ORDER BY lower(u.name), m.user_id
 LIMIT sqlc.arg(limit_rows);
 
+-- name: LockWorkspaceMemberForUpdate :one
+SELECT * FROM members WHERE workspace_id = @workspace_id AND user_id = @user_id FOR UPDATE;
+
 -- name: LockWorkspaceMembersForUpdate :many
 SELECT * FROM members
 WHERE workspace_id = $1
-ORDER BY user_id ASC
+ORDER BY id ASC
 FOR UPDATE;
 
 -- name: UpdateMemberRole :one

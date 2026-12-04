@@ -16,7 +16,7 @@ import (
 const consumeDaemonSetupToken = `-- name: ConsumeDaemonSetupToken :one
 UPDATE daemon_setup_tokens
 SET used_at = $1
-WHERE token_hash = $2
+WHERE token_hash = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = daemon_setup_tokens.workspace_id AND deleted_at IS NULL)
     AND used_at IS NULL
     AND expires_at > $1
 RETURNING id, workspace_id, user_id, token_hash, token_prefix, expires_at, used_at, created_at
@@ -86,7 +86,7 @@ func (q *Queries) CreateDaemonSetupToken(ctx context.Context, arg CreateDaemonSe
 
 const getDaemonSetupTokenByHash = `-- name: GetDaemonSetupTokenByHash :one
 SELECT id, workspace_id, user_id, token_hash, token_prefix, expires_at, used_at, created_at FROM daemon_setup_tokens
-WHERE token_hash = $1
+WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = daemon_setup_tokens.workspace_id AND deleted_at IS NULL)
 `
 
 func (q *Queries) GetDaemonSetupTokenByHash(ctx context.Context, tokenHash string) (DaemonSetupToken, error) {

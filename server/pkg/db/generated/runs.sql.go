@@ -144,7 +144,7 @@ func (q *Queries) CheckChatClaimDelivery(ctx context.Context, arg CheckChatClaim
 
 const checkRunTokenForWrite = `-- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2
+    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
         AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $4::timestamptz
 )
 `
@@ -175,7 +175,7 @@ UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
         WHEN runs.issue_id IS NOT NULL THEN COALESCE((SELECT i.activity_seq FROM issues i WHERE i.workspace_id = $1 AND i.id = runs.issue_id), 0)
         ELSE 0
     END
-WHERE runs.workspace_id = $1 AND runs.id = $2
+WHERE runs.workspace_id = $1 AND runs.id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = runs.workspace_id AND deleted_at IS NULL)
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note
 `
 
@@ -763,7 +763,7 @@ func (q *Queries) ExtendRunTokensExpiry(ctx context.Context, arg ExtendRunTokens
 
 const findActiveRunTokenInternal = `-- name: FindActiveRunTokenInternal :one
 SELECT t.id, t.workspace_id, t.run_id, t.agent_id, t.issue_id, t.token_hash, t.expires_at, t.revoked_at, t.created_at, t.chat_id, t.scope FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
-WHERE t.token_hash = $1 AND t.expires_at > $2::timestamptz AND t.revoked_at IS NULL
+WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = t.workspace_id AND deleted_at IS NULL) AND t.token_hash = $1 AND t.expires_at > $2::timestamptz AND t.revoked_at IS NULL
     AND t.agent_id = r.agent_id AND t.issue_id IS NOT DISTINCT FROM r.issue_id
     AND t.chat_id IS NOT DISTINCT FROM r.chat_id AND r.status IN ('claimed', 'running')
 `
@@ -1481,7 +1481,7 @@ const listClaimCandidates = `-- name: ListClaimCandidates :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-    WHERE r.workspace_id = $1 AND r.status = 'queued'
+    WHERE r.workspace_id = $1 AND r.status = 'queued' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = r.workspace_id AND deleted_at IS NULL)
         AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= $4::timestamptz OR NOT EXISTS (
             SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
                 AND prior.id = r.retry_of_run_id AND prior.failure_message = $5::text
@@ -2046,7 +2046,7 @@ WITH parent AS (
         COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
         last_failed.deliveries AS failed_deliveries, last_failed.created_at AS failed_at,
         COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
-    FROM issues i JOIN workspaces w ON w.id=i.workspace_id
+    FROM issues i JOIN workspaces w ON w.id=i.workspace_id AND w.deleted_at IS NULL
     JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
     LEFT JOIN squads sq ON sq.workspace_id=i.workspace_id AND i.assignee_type='squad' AND sq.id=i.assignee_id AND sq.archived_at IS NULL
     JOIN agents a ON a.workspace_id=i.workspace_id AND a.archived_at IS NULL

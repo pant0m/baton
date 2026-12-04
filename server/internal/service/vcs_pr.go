@@ -711,6 +711,9 @@ func (s *VCSPRService) HandleWebhook(ctx context.Context, slug string, headers h
 			MergedAt:     mergedAt,
 			CreatedAt:    now,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return VCSWebhookResult{}, ErrWorkspaceNotFound
+		}
 		if err != nil {
 			return VCSWebhookResult{}, fmt.Errorf("upsert webhook pull request: %w", err)
 		}

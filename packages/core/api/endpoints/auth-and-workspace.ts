@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   parseWorkspaceCodeSettingsResponse, updateWorkspaceCodeSettingsBody, WorkspaceRepositoryListSchema,
 } from "../../code-settings/schema";
@@ -29,6 +30,7 @@ import {
   workspaceCodeSettingsPath, workspaceRepositoriesPath,
 } from "./paths";
 
+const deleteWorkspaceResponseSchema = z.object({ deleted: z.literal(true) });
 const updateNameResponseSchema = MeSchema.pick({ user: true });
 
 /** Sign-in, the signed-in account, workspaces, access tokens, and workspace members. */
@@ -126,6 +128,13 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     updateWorkspace({ name }) {
       return request("/api/workspace", { method: "PATCH", body: { name } }, (data) => WorkspaceSchema.parse(data));
+    },
+    deleteWorkspace(confirmSlug, scope = {}) {
+      return request(
+        "/api/workspace",
+        { ...scope, method: "DELETE", body: { confirm_slug: confirmSlug } },
+        (data) => deleteWorkspaceResponseSchema.parse(data),
+      );
     },
     getWorkspaceCodeSettings(scope = {}) {
       return request(

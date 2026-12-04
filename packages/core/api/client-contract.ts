@@ -145,6 +145,7 @@ export interface ApiClient {
   revokeOtherSessions(): Promise<RevokeOtherSessionsResult>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
   updateWorkspace(input: UpdateWorkspaceInput): Promise<Workspace>;
+  deleteWorkspace(confirmSlug: string, scope?: RequestScope): Promise<{ deleted: true }>;
   getWorkspaceCodeSettings(scope?: RequestScope): Promise<WorkspaceCodeSettings>;
   updateWorkspaceCodeSettings(input: UpdateWorkspaceCodeSettingsInput, scope?: WriteScope): Promise<WorkspaceCodeSettings>;
   listWorkspaceRepositories(scope?: RequestScope): Promise<WorkspaceRepositoryList>;

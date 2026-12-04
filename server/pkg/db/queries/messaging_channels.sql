@@ -35,7 +35,7 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListConnectedWeixinChannels :many
 SELECT * FROM agent_messaging_channels
-WHERE provider = 'weixin' AND status = 'connected'
+WHERE provider = 'weixin' AND status = 'connected' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = agent_messaging_channels.workspace_id AND deleted_at IS NULL)
 ORDER BY created_at ASC, id ASC;
 
 -- name: UpdateMessagingChannelUpdatesBuf :exec
@@ -100,11 +100,15 @@ RETURNING *;
 
 -- name: GetMessagingChannelByWebhookToken :one
 SELECT * FROM agent_messaging_channels
-WHERE webhook_token = @webhook_token AND webhook_token <> '';
+WHERE webhook_token = @webhook_token AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = agent_messaging_channels.workspace_id AND deleted_at IS NULL);
 
 -- name: InsertIMInboundDedup :execrows
 INSERT INTO im_inbound_dedup (channel_id, event_key, created_at)
-VALUES (@channel_id, @event_key, @created_at)
+SELECT c.id, @event_key, @created_at
+FROM agent_messaging_channels c
+JOIN workspaces w ON w.id = c.workspace_id AND w.deleted_at IS NULL
+WHERE c.id = @channel_id
+FOR SHARE OF w
 ON CONFLICT (channel_id, event_key) DO NOTHING;
 
 -- name: GetIMThreadSession :one
@@ -113,7 +117,9 @@ WHERE channel_id = @channel_id AND external_thread_key = @external_thread_key;
 
 -- name: UpsertIMThreadSession :one
 INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, chat_id, updated_at)
-VALUES (@workspace_id, @channel_id, @external_thread_key, @chat_id, @updated_at)
+SELECT w.id, @channel_id, @external_thread_key, @chat_id, @updated_at
+FROM workspaces w WHERE w.id = @workspace_id AND w.deleted_at IS NULL
+FOR SHARE OF w
 ON CONFLICT (channel_id, external_thread_key) DO UPDATE
 SET chat_id = excluded.chat_id, updated_at = excluded.updated_at
 RETURNING *;

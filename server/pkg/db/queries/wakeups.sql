@@ -45,7 +45,8 @@ SELECT * FROM wakeups WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: LockWakeupForUpdate :one
 SELECT * FROM wakeups
-WHERE workspace_id = @workspace_id AND id = @id
+WHERE wakeups.workspace_id = @workspace_id AND wakeups.id = @id
+    AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = wakeups.workspace_id AND deleted_at IS NULL)
 FOR UPDATE;
 
 -- name: UpdateWakeup :one
@@ -65,7 +66,7 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListWakeupCandidates :many
 SELECT w.* FROM workspaces ws JOIN wakeups w ON w.workspace_id = ws.id
-WHERE w.status = 'pending' AND (w.fire_at <= @now OR w.next_fire_at <= @now OR (w.kind = 'condition' AND w.condition_type <> 'periodic'))
+WHERE ws.deleted_at IS NULL AND w.status = 'pending' AND (w.fire_at <= @now OR w.next_fire_at <= @now OR (w.kind = 'condition' AND w.condition_type <> 'periodic'))
 ORDER BY w.fire_at ASC, w.id ASC;
 
 -- name: MarkWakeupFired :one

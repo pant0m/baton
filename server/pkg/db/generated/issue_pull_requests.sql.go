@@ -230,10 +230,11 @@ const upsertIssuePullRequest = `-- name: UpsertIssuePullRequest :one
 INSERT INTO issue_pull_requests (
     workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch,
     state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $15, $16, $16
 )
+SELECT w.id, $1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13, $14, $15, $15
+FROM workspaces w WHERE w.id = $16 AND w.deleted_at IS NULL
+FOR SHARE OF w
 ON CONFLICT (workspace_id, issue_id, url) DO UPDATE SET
     provider = EXCLUDED.provider,
     repo_full_name = CASE WHEN EXCLUDED.repo_full_name <> '' THEN EXCLUDED.repo_full_name ELSE issue_pull_requests.repo_full_name END,
@@ -251,7 +252,6 @@ RETURNING id, workspace_id, issue_id, provider, repo_full_name, number, title, u
 `
 
 type UpsertIssuePullRequestParams struct {
-	WorkspaceID  uuid.UUID          `json:"workspace_id"`
 	IssueID      uuid.UUID          `json:"issue_id"`
 	Provider     string             `json:"provider"`
 	RepoFullName string             `json:"repo_full_name"`
@@ -267,11 +267,11 @@ type UpsertIssuePullRequestParams struct {
 	LinkSource   string             `json:"link_source"`
 	MergedAt     pgtype.Timestamptz `json:"merged_at"`
 	CreatedAt    time.Time          `json:"created_at"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
 }
 
 func (q *Queries) UpsertIssuePullRequest(ctx context.Context, arg UpsertIssuePullRequestParams) (IssuePullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertIssuePullRequest,
-		arg.WorkspaceID,
 		arg.IssueID,
 		arg.Provider,
 		arg.RepoFullName,
@@ -287,6 +287,7 @@ func (q *Queries) UpsertIssuePullRequest(ctx context.Context, arg UpsertIssuePul
 		arg.LinkSource,
 		arg.MergedAt,
 		arg.CreatedAt,
+		arg.WorkspaceID,
 	)
 	var i IssuePullRequest
 	err := row.Scan(

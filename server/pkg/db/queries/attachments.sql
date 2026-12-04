@@ -36,6 +36,7 @@ WITH document_refs AS (
 )
 SELECT a.* FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = @user_id::uuid
+JOIN workspaces w ON w.id = a.workspace_id AND w.deleted_at IS NULL
 WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
   AND (sqlc.narg(run_workspace_id)::uuid IS NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id))

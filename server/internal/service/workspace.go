@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -60,18 +61,23 @@ type UpdateWorkspaceCodeSettingsInput struct {
 
 type WorkspaceService struct {
 	eventSource
-	pool                  *pgxpool.Pool
-	queries               *db.Queries
-	now                   func() time.Time
-	statuses              *StatusService
-	githubOAuthConfigured bool
-	jwtSecret             []byte
-	Runs                  *RunService
-	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
+	pool                   *pgxpool.Pool
+	queries                *db.Queries
+	now                    func() time.Time
+	statuses               *StatusService
+	githubOAuthConfigured  bool
+	jwtSecret              []byte
+	Runs                   *RunService
+	OnMemberRemoved        func(workspaceID, userID uuid.UUID)
+	OnWorkspaceDeleted     func(workspaceID uuid.UUID)
+	OnWorkspaceFilesQueued func()
+
+	writesMu sync.Mutex
+	writes   map[uuid.UUID]int
 }
 
 func NewWorkspaceService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time) *WorkspaceService {
-	return &WorkspaceService{pool: pool, queries: queries, now: now, statuses: NewStatusService(pool, queries, now, StatusUsage{})}
+	return &WorkspaceService{pool: pool, queries: queries, now: now, writes: make(map[uuid.UUID]int), statuses: NewStatusService(pool, queries, now, StatusUsage{})}
 }
 
 func (s *WorkspaceService) SetGitHubOAuthConfigured(configured bool) {
@@ -240,6 +246,9 @@ func (s *WorkspaceService) GetForMember(ctx context.Context, workspaceID, userID
 		return db.Workspace{}, db.Member{}, fmt.Errorf("load workspace membership: %w", err)
 	}
 	workspace, err := s.queries.GetWorkspaceByID(ctx, workspaceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Workspace{}, db.Member{}, ErrNotMember
+	}
 	if err != nil {
 		return db.Workspace{}, db.Member{}, fmt.Errorf("load workspace: %w", err)
 	}

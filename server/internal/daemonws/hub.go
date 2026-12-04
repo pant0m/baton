@@ -109,6 +109,12 @@ func (h *Hub) DisconnectSuperseded(runtimeID uuid.UUID, generation int64) {
 	h.DisconnectRuntime(runtimeID, generation-1)
 }
 
+func (h *Hub) DisconnectWorkspace(workspaceID uuid.UUID) {
+	h.disconnect(func(c *Connection) bool {
+		return c.target.WorkspaceID == workspaceID
+	})
+}
+
 func (h *Hub) DisconnectWorkspaceUser(workspaceID, userID uuid.UUID) {
 	h.disconnect(func(c *Connection) bool {
 		return c.target.WorkspaceID == workspaceID && c.target.OwnerUserID == userID

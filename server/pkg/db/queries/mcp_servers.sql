@@ -55,7 +55,8 @@ INSERT INTO mcp_oauth_states (
 RETURNING *;
 
 -- name: LockMCPOAuthState :one
-SELECT * FROM mcp_oauth_states WHERE state = $1 FOR UPDATE;
+SELECT s.* FROM mcp_oauth_states s JOIN workspaces w ON w.id = s.workspace_id AND w.deleted_at IS NULL
+WHERE s.state = $1 FOR UPDATE OF s;
 
 -- name: ConsumeMCPOAuthState :one
 DELETE FROM mcp_oauth_states WHERE state = $1 RETURNING *;

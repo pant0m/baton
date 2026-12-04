@@ -213,6 +213,12 @@ func (s *WorkspaceService) AcceptInvite(ctx context.Context, plain string, user 
 		if _, err := q.LockWorkspaceMembersForUpdate(ctx, found.WorkspaceID); err != nil {
 			return err
 		}
+		if _, err := q.LockActiveWorkspaceForShare(ctx, found.WorkspaceID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInviteNotFound
+			}
+			return fmt.Errorf("lock invite workspace: %w", err)
+		}
 		invite, err := q.LockWorkspaceInviteByTokenHash(ctx, auth.HashAccessToken(plain))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInviteNotFound

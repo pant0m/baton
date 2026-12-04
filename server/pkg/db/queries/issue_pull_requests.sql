@@ -11,10 +11,11 @@ WHERE workspace_id = $1 AND issue_id = $2 AND url = $3;
 INSERT INTO issue_pull_requests (
     workspace_id, issue_id, provider, repo_full_name, number, title, url, head_branch,
     state, ci_status, additions, deletions, changed_files, link_source, merged_at, created_at, updated_at
-) VALUES (
-    @workspace_id, @issue_id, @provider, @repo_full_name, @number, @title, @url, @head_branch,
-    @state, @ci_status, @additions, @deletions, @changed_files, @link_source, @merged_at, @created_at, @created_at
 )
+SELECT w.id, @issue_id, @provider, @repo_full_name, @number, @title, @url, @head_branch,
+    @state, @ci_status, @additions, @deletions, @changed_files, @link_source, @merged_at, @created_at, @created_at
+FROM workspaces w WHERE w.id = @workspace_id AND w.deleted_at IS NULL
+FOR SHARE OF w
 ON CONFLICT (workspace_id, issue_id, url) DO UPDATE SET
     provider = EXCLUDED.provider,
     repo_full_name = CASE WHEN EXCLUDED.repo_full_name <> '' THEN EXCLUDED.repo_full_name ELSE issue_pull_requests.repo_full_name END,

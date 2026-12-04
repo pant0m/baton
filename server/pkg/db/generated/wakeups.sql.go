@@ -848,7 +848,7 @@ func (q *Queries) ListQueuedWakeupRunIDs(ctx context.Context, arg ListQueuedWake
 
 const listWakeupCandidates = `-- name: ListWakeupCandidates :many
 SELECT w.id, w.workspace_id, w.issue_id, w.chat_id, w.agent_id, w.created_by_type, w.created_by_id, w.prompt, w.fire_at, w.status, w.fired_run_id, w.failure_reason, w.created_at, w.updated_at, w.kind, w.condition_type, w.watched_issue_id, w.watched_issue_identifier, w.watched_issue_title, w.watched_statuses, w.watched_pr_states, w.watched_run_id, w.watched_member_id, w.created_run_id, w.creator_user_id, w.fired_reason, w.observed, w.mode, w.max_fires, w.fire_count, w.deadline_action, w.next_fire_at, w.interval_minutes, w.daily_time, w.time_zone, w.watched_assignee_type, w.watched_assignee_id, w.watched_label_id, w.watched_agent_id, w.watched_outcomes, w.event_at, w.event_id, w.matched_keys, w.last_checkin_at, w.last_checkin_note FROM workspaces ws JOIN wakeups w ON w.workspace_id = ws.id
-WHERE w.status = 'pending' AND (w.fire_at <= $1 OR w.next_fire_at <= $1 OR (w.kind = 'condition' AND w.condition_type <> 'periodic'))
+WHERE ws.deleted_at IS NULL AND w.status = 'pending' AND (w.fire_at <= $1 OR w.next_fire_at <= $1 OR (w.kind = 'condition' AND w.condition_type <> 'periodic'))
 ORDER BY w.fire_at ASC, w.id ASC
 `
 
@@ -920,7 +920,8 @@ func (q *Queries) ListWakeupCandidates(ctx context.Context, now time.Time) ([]Wa
 
 const lockWakeupForUpdate = `-- name: LockWakeupForUpdate :one
 SELECT id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed, mode, max_fires, fire_count, deadline_action, next_fire_at, interval_minutes, daily_time, time_zone, watched_assignee_type, watched_assignee_id, watched_label_id, watched_agent_id, watched_outcomes, event_at, event_id, matched_keys, last_checkin_at, last_checkin_note FROM wakeups
-WHERE workspace_id = $1 AND id = $2
+WHERE wakeups.workspace_id = $1 AND wakeups.id = $2
+    AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = wakeups.workspace_id AND deleted_at IS NULL)
 FOR UPDATE
 `
 

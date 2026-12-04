@@ -9,11 +9,11 @@ WHERE workspace_id = $1 AND id = $2;
 
 -- name: GetAutopilotByWebhookToken :one
 SELECT * FROM autopilots
-WHERE webhook_token = $1 AND webhook_token <> '';
+WHERE webhook_token = $1 AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL);
 
 -- name: ListEnabledEventAutopilots :many
 SELECT * FROM autopilots
-WHERE workspace_id = $1 AND enabled AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
+WHERE workspace_id = $1 AND enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL) AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
 ORDER BY created_at ASC, id ASC;
 
 -- name: CreateAutopilot :one
@@ -49,7 +49,7 @@ DELETE FROM autopilot_runs WHERE workspace_id = $1 AND autopilot_id = $2;
 
 -- name: ListDueAutopilots :many
 SELECT * FROM autopilots
-WHERE enabled
+WHERE enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at IS NOT NULL
     AND next_run_at <= $1
@@ -59,7 +59,8 @@ LIMIT 50;
 -- name: ClaimDueAutopilot :one
 UPDATE autopilots
 SET next_run_at = @next_run_at, updated_at = @updated_at
-WHERE id = @id
+WHERE autopilots.id = @id
+    AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
     AND enabled
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at = @expected_next_run_at
@@ -75,11 +76,12 @@ INSERT INTO autopilot_runs (
     workspace_id, autopilot_id, source, trigger_source, status,
     issue_id, issue_identifier, source_issue_id, source_comment_id,
     error_message, created_at
-) VALUES (
-    @workspace_id, @autopilot_id, @source, @trigger_source, @status,
+)
+SELECT w.id, @autopilot_id, @source, @trigger_source, @status,
     @issue_id, @issue_identifier, @source_issue_id, @source_comment_id,
     @error_message, @created_at
-)
+FROM workspaces w WHERE w.id = @workspace_id AND w.deleted_at IS NULL
+FOR SHARE OF w
 RETURNING *;
 
 -- name: ListAutopilotRuns :many

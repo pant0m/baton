@@ -32,6 +32,7 @@ SELECT d.project_id, (d.archived_at IS NOT NULL)::boolean AS archived, d.revisio
                 '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS epoch
 FROM docs d
 LEFT JOIN doc_collab_states s ON s.workspace_id = d.workspace_id AND s.doc_id = d.id
+JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
 WHERE d.workspace_id = $1 AND d.id = $2
 `
 

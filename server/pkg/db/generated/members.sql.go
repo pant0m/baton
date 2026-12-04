@@ -68,9 +68,8 @@ func (q *Queries) GetDeliveryFallbackOwner(ctx context.Context, workspaceID uuid
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, workspace_id, user_id, role, created_at FROM members
-WHERE workspace_id = $1
-  AND user_id = $2
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at FROM members m JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.workspace_id = $1 AND m.user_id = $2
 `
 
 type GetMemberParams struct {
@@ -159,10 +158,32 @@ func (q *Queries) LockPinMember(ctx context.Context, arg LockPinMemberParams) (u
 	return user_id, err
 }
 
+const lockWorkspaceMemberForUpdate = `-- name: LockWorkspaceMemberForUpdate :one
+SELECT id, workspace_id, user_id, role, created_at FROM members WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE
+`
+
+type LockWorkspaceMemberForUpdateParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) LockWorkspaceMemberForUpdate(ctx context.Context, arg LockWorkspaceMemberForUpdateParams) (Member, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceMemberForUpdate, arg.WorkspaceID, arg.UserID)
+	var i Member
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.UserID,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lockWorkspaceMembersForUpdate = `-- name: LockWorkspaceMembersForUpdate :many
 SELECT id, workspace_id, user_id, role, created_at FROM members
 WHERE workspace_id = $1
-ORDER BY user_id ASC
+ORDER BY id ASC
 FOR UPDATE
 `
 

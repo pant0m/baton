@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
 
 type ButtonProps = ComponentProps<"button"> & {
@@ -12,6 +12,7 @@ type ButtonProps = ComponentProps<"button"> & {
 const variantClassNames: Record<ButtonVariant, string> = {
   primary: "bg-action text-on-action shadow-xs enabled:hover:bg-action-hover",
   secondary: "border border-divider bg-surface text-ink shadow-xs enabled:hover:border-border-strong enabled:hover:bg-surface-subtle",
+  danger: "border border-danger-ink/20 bg-danger-surface text-danger-ink enabled:hover:border-danger-ink/60",
   ghost: "bg-transparent text-muted enabled:hover:bg-surface-subtle enabled:hover:text-ink",
 };
 

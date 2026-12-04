@@ -782,6 +782,15 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 	var eff wakeupFireEffect
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockActiveWorkspaceForShare(ctx, candidate.WorkspaceID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				if manual != nil {
+					return ErrWakeupNotFound
+				}
+				return nil
+			}
+			return fmt.Errorf("lock wakeup workspace: %w", err)
+		}
 		dest, failure := lockWakeupDestination(ctx, q, candidate)
 		if manual != nil {
 			if err := checkWakeupEditor(ctx, q, candidate, dest, *manual); err != nil {

@@ -1300,13 +1300,15 @@ type WorkflowStep struct {
 }
 
 type Workspace struct {
-	ID           uuid.UUID `json:"id"`
-	Name         string    `json:"name"`
-	Slug         string    `json:"slug"`
-	IssuePrefix  string    `json:"issue_prefix"`
-	CreatedAt    time.Time `json:"created_at"`
-	IssueCounter int32     `json:"issue_counter"`
-	CodeSettings []byte    `json:"code_settings"`
+	ID           uuid.UUID          `json:"id"`
+	Name         string             `json:"name"`
+	Slug         string             `json:"slug"`
+	IssuePrefix  string             `json:"issue_prefix"`
+	CreatedAt    time.Time          `json:"created_at"`
+	IssueCounter int32              `json:"issue_counter"`
+	CodeSettings []byte             `json:"code_settings"`
+	DeletedAt    pgtype.Timestamptz `json:"deleted_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
 type WorkspaceInvite struct {

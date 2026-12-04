@@ -27,6 +27,7 @@ WHERE workspace_id = @workspace_id AND id = @id;
 -- name: GetDownloadableIssueDeliverable :one
 SELECT d.* FROM issue_deliverables d
 JOIN members m ON m.workspace_id = d.workspace_id AND m.user_id = @user_id
+JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
 WHERE d.id = @id;
 
 -- name: GetIssueDeliverableBySlot :one

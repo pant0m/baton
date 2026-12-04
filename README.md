@@ -150,6 +150,12 @@ Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets
 
 ---
 
+### Delete a workspace
+
+Workspace owners can open **Settings → General → Delete workspace** and type the workspace slug to confirm permanent deletion. Members and agents lose access immediately, connected daemons stop active runs, and the slug is available for reuse. The server clears workspace data and uploaded files in the background. After confirmation, Baton opens another joined workspace, or onboarding if there are none.
+
+When rolling back migration 079, allow the running server to finish purging any deleted workspaces first.
+
 ## Installing `baton` CLI & Connecting Execution Machines
 
 ### 1. Install `baton`
