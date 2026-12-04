@@ -29,6 +29,15 @@ type issueRow struct {
 	Title       string
 	Description string
 	WaitingOn   []issueDependencyRow `json:"waiting_on"`
+	Duplicates  []struct {
+		Identifier string `json:"identifier"`
+		Title      string `json:"title"`
+		StatusKey  string `json:"status_key"`
+	} `json:"duplicates"`
+	Reactions []struct {
+		Emoji string `json:"emoji"`
+		Count int    `json:"count"`
+	} `json:"reactions"`
 }
 
 type apiPerson struct {
@@ -72,8 +81,34 @@ func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool)
 			if len(identifiers) == 1 {
 				prerequisite = "prerequisite"
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "\nWaiting on %d %s: %s\n", len(identifiers), prerequisite, strings.Join(identifiers, ", "))
-			return err
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nWaiting on %d %s: %s\n", len(identifiers), prerequisite, strings.Join(identifiers, ", ")); err != nil {
+				return err
+			}
+		}
+		if showDescription && len(rows[0].Duplicates) > 0 {
+			var labels []string
+			for _, dup := range rows[0].Duplicates {
+				label := tableText(dup.Identifier)
+				if dup.StatusKey != "" {
+					label += " (" + tableText(dup.StatusKey) + ")"
+				}
+				if dup.Title != "" {
+					label += " " + tableText(dup.Title)
+				}
+				labels = append(labels, label)
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nMarked as duplicate of this (%d): %s\n", len(labels), strings.Join(labels, ", ")); err != nil {
+				return err
+			}
+		}
+		if showDescription && len(rows[0].Reactions) > 0 {
+			var parts []string
+			for _, r := range rows[0].Reactions {
+				parts = append(parts, fmt.Sprintf("%s %d", tableText(r.Emoji), r.Count))
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nReactions: %s\n", strings.Join(parts, ", ")); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -178,9 +213,158 @@ func issueDuplicateCommand(deps Deps) *cobra.Command {
 	return cmd
 }
 
+func issueReactCommand(deps Deps) *cobra.Command {
+	var remove bool
+	cmd := &cobra.Command{
+		Use:   "react <id|identifier> <emoji>",
+		Short: "Toggle or remove an emoji reaction on an issue",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			emoji := strings.TrimSpace(args[1])
+			if emoji == "" {
+				return usageError("emoji must be non-empty")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if remove {
+				if err := client.Do(cmd.Context(), http.MethodDelete, issuePath(args[0])+"/reactions/"+url.PathEscape(emoji), nil, &raw); err != nil {
+					return err
+				}
+			} else {
+				if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/reactions", map[string]any{"emoji": emoji}, &raw); err != nil {
+					return err
+				}
+			}
+			if jsonOutput(cmd) {
+				return printJSON(cmd, client, raw)
+			}
+			var res struct {
+				Reactions []struct {
+					Emoji string `json:"emoji"`
+					Count int    `json:"count"`
+				} `json:"reactions"`
+			}
+			if err := json.Unmarshal(raw, &res); err != nil {
+				return err
+			}
+			if len(res.Reactions) == 0 {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No reactions")
+				return err
+			}
+			var parts []string
+			for _, r := range res.Reactions {
+				parts = append(parts, fmt.Sprintf("%s %d", tableText(r.Emoji), r.Count))
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", strings.Join(parts, ", "))
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&remove, "remove", false, "Remove reaction instead of toggling")
+	return cmd
+}
+
+func resolveSubscriberUserID(cmd *cobra.Command, client *Client, value string) (string, error) {
+	v := strings.TrimSpace(value)
+	if v == "me" {
+		if client.runAuthenticated() {
+			return "", authError("subscriber 'me' requires a personal login")
+		}
+		me, err := client.me(cmd.Context())
+		if err != nil {
+			return "", err
+		}
+		id, err := uuid.Parse(me.User.ID)
+		if err != nil {
+			return "", errors.New("the API profile has no valid user ID")
+		}
+		return id.String(), nil
+	}
+	id, err := uuid.Parse(v)
+	if err != nil || id == uuid.Nil {
+		return "", usageError("user-id must be 'me' or a valid UUID")
+	}
+	return id.String(), nil
+}
+
+func issueSubscribersCommand(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "subscribers",
+		Aliases: []string{"subscriber"},
+		Short:   "List or manage subscribers on an issue",
+	}
+	listCmd := &cobra.Command{
+		Use:   "list <id|identifier>",
+		Short: "List subscribers of an issue",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var issue struct {
+				SubscriberIDs []string `json:"subscriber_ids"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, issuePath(args[0]), nil, &issue); err != nil {
+				return err
+			}
+			if issue.SubscriberIDs == nil {
+				issue.SubscriberIDs = []string{}
+			}
+			if jsonOutput(cmd) {
+				raw, _ := json.Marshal(map[string]any{"subscriber_ids": issue.SubscriberIDs})
+				return printJSON(cmd, client, raw)
+			}
+			names := client.actorNames(cmd.Context())
+			return printTable(cmd, []string{"USER_ID", "NAME"}, issue.SubscriberIDs, func(id string) []string {
+				return []string{id, names.label(&apiPerson{Type: "member", ID: id})}
+			})
+		},
+	}
+	manage := func(use, short, method string) *cobra.Command {
+		return &cobra.Command{
+			Use:   use,
+			Short: short,
+			Args:  cobra.ExactArgs(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				client, err := workspaceClient(cmd, deps)
+				if err != nil {
+					return err
+				}
+				userID, err := resolveSubscriberUserID(cmd, client, args[1])
+				if err != nil {
+					return err
+				}
+				var raw json.RawMessage
+				if err := client.Do(cmd.Context(), method, issuePath(args[0])+"/subscribers/"+url.PathEscape(userID), nil, &raw); err != nil {
+					return err
+				}
+				if jsonOutput(cmd) {
+					return printJSON(cmd, client, raw)
+				}
+				action := "Subscribed"
+				if method == http.MethodDelete {
+					action = "Unsubscribed"
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s on %s\n", action, terminalText(userID), terminalText(args[0]))
+				return err
+			},
+		}
+	}
+	cmd.AddCommand(
+		listCmd,
+		manage("add <id|identifier> <user-id|me>", "Subscribe a workspace member to an issue", http.MethodPut),
+		manage("remove <id|identifier> <user-id|me>", "Unsubscribe a workspace member from an issue", http.MethodDelete),
+	)
+	return cmd
+}
+
 func issueRunsCommand(deps Deps) *cobra.Command {
 	var status string
 	var limit int
+	var includeDescendants bool
 	cmd := &cobra.Command{
 		Use:   "runs <id|identifier>",
 		Short: "List runs for an issue",
@@ -195,6 +379,9 @@ func issueRunsCommand(deps Deps) *cobra.Command {
 					return usageError("--limit must be between 1 and 200")
 				}
 				q.Set("limit", fmt.Sprintf("%d", limit))
+			}
+			if includeDescendants {
+				q.Set("include_descendants", "true")
 			}
 			path := issuePath(args[0]) + "/runs"
 			if enc := q.Encode(); enc != "" {
@@ -211,12 +398,16 @@ func issueRunsCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printCollection(cmd, client, res.Runs, func(rows []runRow) error {
+				if includeDescendants {
+					return printTable(cmd, runDescendantColumns, rows, func(r runRow) []string { return r.cellsWithIssue() })
+				}
 				return printTable(cmd, runColumns, rows, func(r runRow) []string { return r.cells() })
 			})
 		},
 	}
 	cmd.Flags().StringVar(&status, "status", "", "Filter by run status")
 	cmd.Flags().IntVar(&limit, "limit", 0, "Maximum runs to return (1 to 200)")
+	cmd.Flags().BoolVar(&includeDescendants, "include-descendants", false, "Include runs of sub-issues")
 	return cmd
 }
 
@@ -404,7 +595,7 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueRunsCommand(deps), issueChildrenCommand(deps), issuePullRequestsCommand(deps), issueBatchCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueReactCommand(deps), issueSubscribersCommand(deps), issueRunsCommand(deps), issueChildrenCommand(deps), issuePullRequestsCommand(deps), issueBatchCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),

@@ -15,17 +15,23 @@ import (
 )
 
 var runColumns = []string{"ID", "STATUS", "TRIGGER", "AGENT_ID", "CREATED_AT"}
+var runDescendantColumns = []string{"ISSUE", "ID", "STATUS", "TRIGGER", "AGENT_ID", "CREATED_AT"}
 
 type runRow struct {
-	ID          string    `json:"id"`
-	Status      string    `json:"status"`
-	TriggerKind string    `json:"trigger_kind"`
-	AgentID     string    `json:"agent_id"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	Status          string    `json:"status"`
+	TriggerKind     string    `json:"trigger_kind"`
+	AgentID         string    `json:"agent_id"`
+	IssueIdentifier string    `json:"issue_identifier"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 func (r runRow) cells() []string {
 	return []string{r.ID, r.Status, r.TriggerKind, r.AgentID, r.CreatedAt.UTC().Format(time.RFC3339)}
+}
+
+func (r runRow) cellsWithIssue() []string {
+	return []string{r.IssueIdentifier, r.ID, r.Status, r.TriggerKind, r.AgentID, r.CreatedAt.UTC().Format(time.RFC3339)}
 }
 
 func runCommand(deps Deps) *cobra.Command {
