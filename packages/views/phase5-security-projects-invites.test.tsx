@@ -172,11 +172,13 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
   expect(within(secretRow).getByText(t("projectVisibilityPrivateBadge"))).toBeTruthy();
   expect(within(openRow).queryByText(t("projectVisibilityPrivateBadge"))).toBeNull();
 
-  // Create a new private project via ProjectForm visibility selector.
+  // Create a new private project via ProjectForm visibility chip.
   fireEvent.click(screen.getByRole("button", { name: t("projectCreate") }));
   const createDialog = await screen.findByRole("dialog", { name: t("projectCreate") });
-  fireEvent.change(within(createDialog).getByLabelText(t("projectName")), { target: { value: "Stealth Core" } });
-  fireEvent.change(within(createDialog).getByLabelText(t("projectVisibilityLabel")), { target: { value: "private" } });
+  fireEvent.change(within(createDialog).getByLabelText(t("projectCreateTitle")), { target: { value: "Stealth Core" } });
+  fireEvent.click(within(createDialog).getByRole("button", { name: t("projectVisibilityLabel") }));
+  fireEvent.click(within(within(createDialog).getByRole("menu", { name: t("projectVisibilityLabel") }))
+    .getByRole("menuitemradio", { name: t("projectVisibilityPrivateOption") }));
   fireEvent.click(within(createDialog).getByRole("button", { name: t("projectCreateSubmit") }));
 
   await waitFor(() => expect(createProject).toHaveBeenCalledWith(expect.objectContaining({

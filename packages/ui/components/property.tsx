@@ -50,3 +50,41 @@ export function PropertyPicker({ label, value, display, decoration, options, onS
       }))} />
   </PropertyRow>;
 }
+
+/** Compact inline property chip backed by `Menu`, for dense creation and toolbar strips. */
+export function PropertyChip({ label, value, display, decoration, options, onSelect, search, disabled, loading, align = "start" }: {
+  label: string;
+  value: string | readonly string[];
+  display: string;
+  decoration?: ReactNode;
+  options: readonly PropertyOption[];
+  onSelect: (id: string) => void;
+  search?: { label: string; empty: string };
+  disabled?: boolean;
+  loading?: boolean;
+  align?: "start" | "end";
+}) {
+  return (
+    <Menu
+      label={label}
+      description={display}
+      search={search}
+      align={align}
+      loading={loading}
+      disabled={disabled}
+      triggerClassName="max-w-full min-h-7! border border-divider bg-surface! px-2! py-0.5! text-caption text-ink! shadow-xs enabled:hover:border-border-strong enabled:hover:bg-surface-subtle!"
+      panelClassName="w-60 max-w-[calc(100vw-1rem)]"
+      icon={
+        <span className="flex min-w-0 items-center gap-1.5" title={display}>
+          {decoration}
+          <span className="truncate">{display}</span>
+        </span>
+      }
+      items={options.map(option => ({
+        ...option,
+        ...(typeof value === "string" ? { selected: value === option.id } : { checked: value.includes(option.id) }),
+        onSelect: () => onSelect(option.id),
+      }))}
+    />
+  );
+}

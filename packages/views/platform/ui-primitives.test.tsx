@@ -1,5 +1,6 @@
 import {
-  CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, TableBody, TableCell, TableHead, TableHeaderCell, TableRow,
+  CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, IconPicker, PropertyChip, TableBody, TableCell, TableHead,
+  TableHeaderCell, TableRow,
 } from "@baton/ui";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -89,4 +90,53 @@ test("useModalDialog ignores Escape and reopens native closes while busy", () =>
   rerender(<Dialog title="Saving" onClose={onClose}>Body</Dialog>);
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("IconPicker selects a preset, supports custom input and clearing, and closes on Escape", () => {
+  const onChange = vi.fn();
+  const { rerender } = render(
+    <IconPicker label="Icon" value="" presets={["🚀", "💡"]} customLabel="Custom icon" clearLabel="No icon" onChange={onChange} />,
+  );
+  const trigger = screen.getByRole("button", { name: "Icon" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "🚀" }));
+  expect(onChange).toHaveBeenCalledWith("🚀");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+  rerender(
+    <IconPicker label="Icon" value="🚀" presets={["🚀", "💡"]} customLabel="Custom icon" clearLabel="No icon" onChange={onChange} />,
+  );
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByLabelText("Custom icon"), { target: { value: "A" } });
+  expect(onChange).toHaveBeenCalledWith("A");
+  fireEvent.keyDown(screen.getByLabelText("Custom icon"), { key: "Escape" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(trigger);
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "No icon" }));
+  expect(onChange).toHaveBeenCalledWith("");
+});
+
+test("PropertyChip opens a single-select menu and reports selection", () => {
+  const onSelect = vi.fn();
+  render(
+    <PropertyChip
+      label="Priority"
+      value="none"
+      display="No priority"
+      options={[{ id: "none", label: "No priority" }, { id: "high", label: "High" }]}
+      onSelect={onSelect}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Priority" });
+  expect(button.textContent).toBe("No priority");
+  fireEvent.click(button);
+  fireEvent.click(within(screen.getByRole("menu", { name: "Priority" })).getByRole("menuitemradio", { name: "High" }));
+  expect(onSelect).toHaveBeenCalledWith("high");
 });

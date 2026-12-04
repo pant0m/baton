@@ -16,16 +16,19 @@ import { chooseIssueProperty, column, comment, createIssue, editDescription, iss
 async function createProject(page: Page, name: string) {
   await page.getByRole("link", { name: t("projects"), exact: true }).click();
   await page.getByRole("button", { name: t("projectCreate"), exact: true }).click();
-  const form = page.getByRole("dialog");
-  await form.getByLabel(t("projectName"), { exact: true }).fill(name);
-  const workflow = form.getByLabel(t("projectWorkflowLabel"), { exact: true });
-  const workflowId = await workflow.inputValue();
-  expect(workflowId).not.toBe("");
-  await expect(workflow.locator('option[value=""]')).toHaveCount(0);
+  const form = page.getByRole("dialog", { name: t("projectCreate"), exact: true });
+  await form.getByLabel(t("projectCreateTitle"), { exact: true }).fill(name);
+  const workflowButton = form.getByRole("button", { name: t("projectWorkflowLabel"), exact: true });
+  await expect(workflowButton).not.toHaveText("");
+  await workflowButton.click();
+  const workflowMenu = form.getByRole("menu", { name: t("projectWorkflowLabel"), exact: true });
+  await expect(workflowMenu.getByRole("menuitemradio", { checked: true })).toHaveCount(1);
+  await page.keyboard.press("Escape");
   const created = page.waitForResponse(response =>
     new URL(response.url()).pathname === "/api/projects" && response.request().method() === "POST");
   await form.getByRole("button", { name: t("projectCreateSubmit"), exact: true }).click();
-  expect((await created).request().postDataJSON()).toMatchObject({ workflow_id: workflowId });
+  const body = (await created).request().postDataJSON() as { workflow_id?: string };
+  expect(body.workflow_id).toBeTruthy();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
 }
 

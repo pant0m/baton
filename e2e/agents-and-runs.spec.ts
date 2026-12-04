@@ -28,7 +28,7 @@ async function bindProject(page: Page, slug: string, daemon: TestDaemon) {
 
   await page.getByRole("link", { name: t("projects"), exact: true }).click();
   await button(page, "projectCreate").click();
-  await field(page.getByRole("dialog"), "projectName").fill("Release project");
+  await field(page.getByRole("dialog"), "projectCreateTitle").fill("Release project");
   await button(page.getByRole("dialog"), "projectCreateSubmit").click();
   await expect(page.getByRole("heading", { name: "Release project", exact: true })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;

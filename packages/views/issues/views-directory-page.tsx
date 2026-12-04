@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ApiError,
   paths,
   savedIssueViewSnapshot,
   savedIssueViewsQueryOptions,
@@ -22,24 +23,45 @@ import {
   DialogFooter,
   DialogForm,
   Field,
+  IconButton,
   Input,
+  Menu,
+  MoreHorizontalIcon,
+  PlusIcon,
   Select,
+  StarIcon,
   TableBody,
   TableCell,
   TableHead,
   TableHeaderCell,
   TableRow,
+  useCopy,
+  type MenuItem,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { errorMessage } from "../shared/error-message";
+import { describeError, errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
 import { issuePriorityLabel, priorities } from "./issue-priority";
+
+type Notice = { tone: "info" | "warning"; text: string };
+
+function writeError(cause: unknown): string {
+  if (validationField(cause)?.startsWith("filters")) return t("viewFiltersRejected");
+  return describeError(cause, { issue_view_limit: "viewLimit" });
+}
+
+function viewNameError(cause: unknown): { name?: string; submit?: string } {
+  if (cause instanceof ApiError && cause.code === "issue_view_name_taken") return { name: t("viewNameTaken") };
+  if (validationField(cause) === "name") return { name: t("viewNameInvalid") };
+  return { submit: writeError(cause) };
+}
 
 function summarizeFilters(view: SavedIssueView): string {
   const parts: string[] = [];
@@ -49,47 +71,25 @@ function summarizeFilters(view: SavedIssueView): string {
   if (f.priorities?.length) parts.push(`${t("issuePriority")}: ${f.priorities.map(issuePriorityLabel).join("/")}`);
   if (f.statusKey?.length) parts.push(`${t("issueStatus")}: ${f.statusKey.length}`);
   if (f.agentStatus) {
-    const map = {
-      running: t("issueAgentStatusRunning"),
-      waiting: t("issueAgentStatusWaiting"),
-      failed: t("issueAgentStatusFailed"),
-      idle: t("issueAgentStatusIdle"),
-    };
+    const map = { running: t("issueAgentStatusRunning"), waiting: t("issueAgentStatusWaiting"), failed: t("issueAgentStatusFailed"), idle: t("issueAgentStatusIdle") };
     parts.push(`${t("issueFilterFacetAgentStatus")}: ${map[f.agentStatus]}`);
   }
   if (f.assigneeType) {
-    const map = {
-      member: t("issueAssigneeTypeMember"),
-      agent: t("issueAssigneeTypeAgent"),
-      squad: t("issueAssigneeTypeSquad"),
-      unassigned: t("issueAssigneeTypeUnassigned"),
-    };
+    const map = { member: t("issueAssigneeTypeMember"), agent: t("issueAssigneeTypeAgent"), squad: t("issueAssigneeTypeSquad"), unassigned: t("issueAssigneeTypeUnassigned") };
     parts.push(`${t("issueFilterFacetAssigneeType")}: ${map[f.assigneeType]}`);
   }
   if (f.subscribed) parts.push(t("issueSubscribedOnly"));
   if (f.readState) parts.push(t(f.readState === "unread" ? "issueReadStateUnread" : "issueReadStateRead"));
   if (f.due) {
-    const map = {
-      overdue: t("issueDueOverdue"),
-      today: t("issueDueToday"),
-      week: t("issueDueWeek"),
-      none: t("issueDueNone"),
-    };
+    const map = { overdue: t("issueDueOverdue"), today: t("issueDueToday"), week: t("issueDueWeek"), none: t("issueDueNone") };
     parts.push(`${t("issueFilterFacetDue")}: ${map[f.due]}`);
   }
   if (f.relation) {
-    const map = {
-      blocking: t("issueRelationBlocking"),
-      blocked: t("issueRelationBlocked"),
-      has_subtasks: t("issueRelationHasSubtasks"),
-      duplicate: t("issueFilterRelationDuplicate"),
-    };
+    const map = { blocking: t("issueRelationBlocking"), blocked: t("issueRelationBlocked"), has_subtasks: t("issueRelationHasSubtasks"), duplicate: t("issueFilterRelationDuplicate") };
     parts.push(map[f.relation]);
   }
   if (f.projectId === "none") parts.push(t("issueNoProject"));
-  if (f.filterRules && f.filterRules.conditions.length > 0) {
-    parts.push(t("issueAdvancedFilterPill", { count: f.filterRules.conditions.length }));
-  }
+  if (f.filterRules && f.filterRules.conditions.length > 0) parts.push(t("issueAdvancedFilterPill", { count: f.filterRules.conditions.length }));
   return parts.length > 0 ? parts.join(" · ") : t("viewsFilterSummaryEmpty");
 }
 
@@ -98,15 +98,16 @@ export function ViewsDirectoryPage() {
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
   const { push } = useNavigation();
+  const publicUrl = usePublicServerUrl();
+  const { copy } = useCopy(null);
   const viewsQuery = useQuery(savedIssueViewsQueryOptions(api, wsId, undefined, { includeCounts: true }));
   const createView = useCreateSavedIssueViewMutation(api, wsId);
   const updateView = useUpdateSavedIssueViewMutation(api, wsId);
   const deleteView = useDeleteSavedIssueViewMutation(api, wsId);
-
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<SavedIssueView | null>(null);
-  const [actionError, setActionError] = useState<string>();
-
+  const [renaming, setRenaming] = useState<SavedIssueView | null>(null);
+  const [notice, setNotice] = useState<Notice>();
   const savedViews = viewsQuery.data?.views ?? [];
 
   const builtInViews = [
@@ -117,58 +118,92 @@ export function ViewsDirectoryPage() {
     { key: "unassigned_project", name: t("issuePresetUnassignedProject"), summary: t("issueNoProject"), href: paths.issuesPreset(slug, "unassigned_project") },
   ];
 
+  function showError(cause: unknown) {
+    setNotice({ tone: "warning", text: writeError(cause) });
+  }
+
   async function togglePin(view: SavedIssueView) {
-    setActionError(undefined);
+    setNotice(undefined);
     try {
-      await updateView.mutateAsync({
-        id: view.id,
-        input: { snapshot: savedIssueViewSnapshot(view, { pinned: !view.pinned }) },
-      });
+      await updateView.mutateAsync({ id: view.id, input: { snapshot: savedIssueViewSnapshot(view, { pinned: !view.pinned }) } });
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      showError(cause);
+    }
+  }
+
+  async function toggleShared(view: SavedIssueView) {
+    setNotice(undefined);
+    try {
+      await updateView.mutateAsync({ id: view.id, input: { shared: !view.shared } });
+    } catch (cause) {
+      showError(cause);
     }
   }
 
   async function duplicateView(view: SavedIssueView) {
-    setActionError(undefined);
+    setNotice(undefined);
     const suffix = t("viewsDuplicateSuffix");
     const base = view.name.slice(0, Math.max(1, 60 - suffix.length));
     try {
-      await createView.mutateAsync({
-        name: `${base}${suffix}`,
-        shared: false,
-        snapshot: savedIssueViewSnapshot(view, { pinned: false }),
-      });
+      await createView.mutateAsync({ name: `${base}${suffix}`, shared: false, snapshot: savedIssueViewSnapshot(view, { pinned: false }) });
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      showError(cause);
     }
+  }
+
+  async function copyViewLink(view: SavedIssueView) {
+    const url = `${publicUrl}${paths.issues(slug)}?view=${encodeURIComponent(view.id)}`;
+    if (await copy(url)) {
+      setNotice({ tone: "info", text: t(view.shared ? "viewLinkCopied" : "viewLinkCopiedPrivate", { name: view.name }) });
+    } else {
+      setNotice({ tone: "warning", text: t("viewLinkCopyFailed", { url }) });
+    }
+  }
+
+  function rowMenu(view: SavedIssueView): readonly MenuItem[] {
+    return [
+      ...(view.mine ? [
+        { id: "rename", label: t("viewRename"), onSelect: () => setRenaming(view) },
+        { id: "share", label: t("viewShare"), checked: view.shared, disabled: updateView.isPending, onSelect: () => { void toggleShared(view); } },
+      ] : []),
+      { id: "copy", label: t("viewCopyLink"), disabled: !publicUrl, onSelect: () => { void copyViewLink(view); } },
+      { id: "duplicate", label: t("viewsDuplicate"), disabled: createView.isPending, onSelect: () => { void duplicateView(view); } },
+      ...(view.mine ? [{ id: "delete", label: t("viewDelete"), onSelect: () => setDeleting(view) }] : []),
+    ];
   }
 
   return (
     <TasksShell activeSection="views">
-    <section className="mx-auto grid max-w-5xl gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-title font-semibold tracking-tight">{t("viewsDirectoryTitle")}</h1>
-        <Button onClick={() => setCreating(true)}>+ {t("viewsNewButton")}</Button>
-      </header>
-
-      <LoadFeedback queries={[viewsQuery]} />
-      {actionError && (
-        <Callout tone="warning" role="alert">
-          <div className="flex items-center justify-between gap-2">
-            <span>{actionError}</span>
-            <Button variant="ghost" size="sm" onClick={() => setActionError(undefined)}>{t("close")}</Button>
-          </div>
-        </Callout>
-      )}
-
-      <div className="grid gap-2.5">
-        <h2 className="text-heading font-semibold text-ink">{t("viewsBuiltInSection")}</h2>
+      <section className="mx-auto grid max-w-5xl gap-5">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-title font-semibold tracking-tight">{t("viewsDirectoryTitle")}</h1>
+          <IconButton
+            variant="secondary"
+            aria-label={t("viewsNewButton")}
+            title={t("viewsNewButton")}
+            onClick={() => setCreating(true)}
+          >
+            <PlusIcon />
+          </IconButton>
+        </header>
+        <LoadFeedback queries={[viewsQuery]} />
+        {notice && (
+          <Callout tone={notice.tone} role={notice.tone === "warning" ? "alert" : "status"}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 wrap-anywhere">{notice.text}</p>
+              <Button variant="ghost" size="sm" onClick={() => setNotice(undefined)}>{t("close")}</Button>
+            </div>
+          </Callout>
+        )}
         <DataTable>
           <TableHead>
             <TableHeaderCell>{t("viewsColName")}</TableHeaderCell>
+            <TableHeaderCell>{t("viewsColLocation")}</TableHeaderCell>
             <TableHeaderCell>{t("viewsColFilterSummary")}</TableHeaderCell>
             <TableHeaderCell>{t("viewsColScope")}</TableHeaderCell>
+            <TableHeaderCell>{t("viewsColOwner")}</TableHeaderCell>
+            <TableHeaderCell aria-label={t("viewsColPin")} className="w-10" />
+            <TableHeaderCell aria-label={t("viewsColActions")} className="w-10" />
           </TableHead>
           <TableBody>
             {builtInViews.map(item => (
@@ -176,119 +211,155 @@ export function ViewsDirectoryPage() {
                 <TableHeaderCell scope="row">
                   <NavigationLink variant="title" href={item.href}>{item.name}</NavigationLink>
                 </TableHeaderCell>
-                <TableCell className="text-caption text-muted">{item.summary}</TableCell>
-                <TableCell><Badge tone="info">{t("viewsScopeBuiltIn")}</Badge></TableCell>
+                <TableCell className="whitespace-nowrap">{t("viewsLocationTasks")}</TableCell>
+                <TableCell className="text-caption text-muted wrap-anywhere">{item.summary}</TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge tone="neutral">{t("viewsScopeBuiltIn")}</Badge>
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-muted">{t("viewsOwnerBuiltIn")}</TableCell>
+                <TableCell />
+                <TableCell />
               </TableRow>
             ))}
+            {savedViews.map(view => (
+              <TableRow key={view.id}>
+                <TableHeaderCell scope="row" className="wrap-anywhere">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <NavigationLink variant="title" href={`${paths.issues(slug)}?view=${encodeURIComponent(view.id)}`}>
+                      {view.name}
+                    </NavigationLink>
+                    {view.issueCount !== undefined && (
+                      <span className="text-caption tabular-nums text-muted">
+                        {t("viewsIssueCount", { count: view.issueCount })}
+                      </span>
+                    )}
+                  </div>
+                </TableHeaderCell>
+                <TableCell className="whitespace-nowrap">{t("viewsLocationTasks")}</TableCell>
+                <TableCell className="text-caption text-muted wrap-anywhere">{summarizeFilters(view)}</TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge tone={view.shared ? "info" : "neutral"}>
+                    {t(view.shared ? "viewsScopeWorkspace" : "viewsScopePersonal")}
+                  </Badge>
+                </TableCell>
+                <TableCell className="wrap-anywhere">{view.owner.name}</TableCell>
+                <TableCell align="end">
+                  {view.mine && (
+                    <IconButton
+                      size="sm"
+                      aria-label={t(view.pinned ? "viewsUnpinToggle" : "viewsPinToggle")}
+                      aria-pressed={Boolean(view.pinned)}
+                      title={t(view.pinned ? "viewsUnpinToggle" : "viewsPinToggle")}
+                      disabled={updateView.isPending}
+                      onClick={() => { void togglePin(view); }}
+                      className={view.pinned ? "text-warning-ink!" : "text-muted/60 hover:text-ink"}
+                    >
+                      <StarIcon filled={Boolean(view.pinned)} />
+                    </IconButton>
+                  )}
+                </TableCell>
+                <TableCell align="end">
+                  <Menu
+                    align="end"
+                    label={t("viewsRowActions", { name: view.name })}
+                    icon={<MoreHorizontalIcon />}
+                    panelClassName="w-48"
+                    items={rowMenu(view)}
+                  />
+                </TableCell>
+              </TableRow>
+            ))}
+            {!viewsQuery.isPending && savedViews.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={7} className="py-6 text-center text-control text-muted">
+                  {t("viewsSavedEmpty")}
+                </TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </DataTable>
-      </div>
 
-      <div className="grid gap-2.5">
-        <h2 className="text-heading font-semibold text-ink">{t("viewsSavedSection")}</h2>
-        {savedViews.length === 0 ? (
-          <p className="rounded-panel border border-dashed border-divider px-4 py-8 text-center text-control text-muted">
-            {t("viewsSavedEmpty")}
-          </p>
-        ) : (
-          <DataTable>
-            <TableHead>
-              <TableHeaderCell>{t("viewsColName")}</TableHeaderCell>
-              <TableHeaderCell>{t("viewsColFilterSummary")}</TableHeaderCell>
-              <TableHeaderCell>{t("viewsColScope")}</TableHeaderCell>
-              <TableHeaderCell>{t("viewsColCount")}</TableHeaderCell>
-              <TableHeaderCell>{t("viewsColActions")}</TableHeaderCell>
-            </TableHead>
-            <TableBody>
-              {savedViews.map(view => (
-                <TableRow key={view.id}>
-                  <TableHeaderCell scope="row" className="wrap-anywhere">
-                    <div className="flex items-center gap-2">
-                      {view.mine && (
-                        <button
-                          type="button"
-                          aria-label={t(view.pinned ? "viewsUnpinToggle" : "viewsPinToggle")}
-                          title={t(view.pinned ? "viewsUnpinToggle" : "viewsPinToggle")}
-                          aria-pressed={Boolean(view.pinned)}
-                          disabled={updateView.isPending}
-                          onClick={() => { void togglePin(view); }}
-                          className={`cursor-pointer text-sm leading-none transition-colors ${view.pinned ? "text-warning-ink" : "text-muted/50 hover:text-ink"}`}
-                        >
-                          {view.pinned ? "★" : "☆"}
-                        </button>
-                      )}
-                      <NavigationLink
-                        variant="title"
-                        href={`${paths.issues(slug)}?view=${encodeURIComponent(view.id)}`}
-                      >
-                        {view.name}
-                      </NavigationLink>
-                    </div>
-                  </TableHeaderCell>
-                  <TableCell className="text-caption text-muted wrap-anywhere">{summarizeFilters(view)}</TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <Badge tone={view.shared ? "info" : "neutral"}>
-                      {t(view.shared ? "viewsScopeWorkspace" : "viewsScopePersonal")}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap font-mono text-caption tabular-nums text-muted">
-                    {view.issueCount !== undefined ? view.issueCount : "—"}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={createView.isPending}
-                        onClick={() => { void duplicateView(view); }}
-                      >
-                        {t("viewsDuplicate")}
-                      </Button>
-                      {view.mine && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-danger-ink! hover:bg-danger-surface!"
-                          onClick={() => setDeleting(view)}
-                        >
-                          {t("viewDeleteTitle")}
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </DataTable>
+        {creating && (
+          <NewViewDialog
+            onClose={() => setCreating(false)}
+            onCreated={created => {
+              setCreating(false);
+              push(`${paths.issues(slug)}?view=${encodeURIComponent(created.id)}`);
+            }}
+          />
         )}
-      </div>
-
-      {creating && (
-        <NewViewDialog
-          onClose={() => setCreating(false)}
-          onCreated={created => {
-            setCreating(false);
-            push(`${paths.issues(slug)}?view=${encodeURIComponent(created.id)}`);
-          }}
-        />
-      )}
-
-      {deleting && (
-        <ConfirmDialog
-          title={t("viewDeleteTitle")}
-          cancelLabel={t("cancel")}
-          pending={deleteView.isPending}
-          error={deleteView.isError ? errorMessage(deleteView.error) : undefined}
-          onClose={() => { deleteView.reset(); setDeleting(null); }}
-          onConfirm={() => {
-            deleteView.mutate(deleting.id, { onSuccess: () => setDeleting(null) });
-          }}
-        >
-          <p>{t("viewDeleteConfirm", { name: deleting.name })}</p>
-        </ConfirmDialog>
-      )}
-    </section>
+        {renaming && <RenameViewDialog view={renaming} onClose={() => setRenaming(null)} />}
+        {deleting && (
+          <ConfirmDialog
+            title={t("viewDeleteTitle")}
+            cancelLabel={t("cancel")}
+            pending={deleteView.isPending}
+            error={deleteView.isError ? errorMessage(deleteView.error) : undefined}
+            onClose={() => { deleteView.reset(); setDeleting(null); }}
+            onConfirm={() => {
+              void deleteView.mutateAsync(deleting.id).then(() => setDeleting(null)).catch(() => undefined);
+            }}
+          >
+            <p>{t("viewDeleteConfirm", { name: deleting.name })}</p>
+          </ConfirmDialog>
+        )}
+      </section>
     </TasksShell>
+  );
+}
+
+function RenameViewDialog({ view, onClose }: { view: SavedIssueView; onClose: () => void }) {
+  const api = useApi();
+  const { id: wsId } = useWorkspace();
+  const update = useUpdateSavedIssueViewMutation(api, wsId);
+  const [name, setName] = useState(view.name);
+  const [errors, setErrors] = useState<{ name?: string; submit?: string }>({});
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const next = name.trim();
+    if (!next) {
+      setErrors({ name: t("viewNameRequired") });
+      return;
+    }
+    setErrors({});
+    try {
+      await update.mutateAsync({ id: view.id, input: { name: next } });
+      onClose();
+    } catch (cause) {
+      setErrors(viewNameError(cause));
+    }
+  }
+
+  return (
+    <Dialog title={t("viewRenameTitle")} onClose={onClose} busy={update.isPending}>
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <fieldset disabled={update.isPending} className="grid min-w-0 gap-4">
+            <Field label={t("viewName")} error={errors.name} hint={t("viewNameHint")}>
+              {props => (
+                <Input
+                  {...props}
+                  autoFocus
+                  required
+                  maxLength={60}
+                  value={name}
+                  onChange={event => {
+                    setName(event.currentTarget.value);
+                    setErrors({});
+                  }}
+                />
+              )}
+            </Field>
+          </fieldset>
+        </DialogBody>
+        {errors.submit && <Callout tone="warning" role="alert">{errors.submit}</Callout>}
+        <DialogFooter>
+          <Button variant="ghost" disabled={update.isPending} onClick={onClose}>{t("cancel")}</Button>
+          <Button type="submit" loading={update.isPending}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogForm>
+    </Dialog>
   );
 }
 
@@ -307,16 +378,16 @@ function NewViewDialog({
   const [priority, setPriority] = useState<string>("");
   const [shared, setShared] = useState(false);
   const [pinned, setPinned] = useState(true);
-  const [error, setError] = useState<string>();
+  const [errors, setErrors] = useState<{ name?: string; submit?: string }>({});
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setError(t("viewNameRequired"));
+      setErrors({ name: t("viewNameRequired") });
       return;
     }
-    setError(undefined);
+    setErrors({});
     try {
       const selectedPriority = priorities.find(p => p === priority);
       const saved = await create.mutateAsync({
@@ -334,7 +405,7 @@ function NewViewDialog({
       });
       onCreated(saved);
     } catch (cause) {
-      setError(errorMessage(cause));
+      setErrors(viewNameError(cause));
     }
   }
 
@@ -343,7 +414,7 @@ function NewViewDialog({
       <DialogForm noValidate onSubmit={event => { void submit(event); }}>
         <DialogBody>
           <fieldset disabled={create.isPending} className="grid min-w-0 gap-4">
-            <Field label={t("viewName")} error={error} hint={t("viewNameHint")}>
+            <Field label={t("viewName")} error={errors.name} hint={t("viewNameHint")}>
               {props => (
                 <Input
                   {...props}
@@ -351,7 +422,10 @@ function NewViewDialog({
                   required
                   maxLength={60}
                   value={name}
-                  onChange={event => { setName(event.currentTarget.value); setError(undefined); }}
+                  onChange={event => {
+                    setName(event.currentTarget.value);
+                    setErrors({});
+                  }}
                 />
               )}
             </Field>
@@ -384,6 +458,7 @@ function NewViewDialog({
             </label>
           </fieldset>
         </DialogBody>
+        {errors.submit && <Callout tone="warning" role="alert">{errors.submit}</Callout>}
         <DialogFooter>
           <Button variant="ghost" disabled={create.isPending} onClick={onClose}>{t("cancel")}</Button>
           <Button type="submit" loading={create.isPending}>{t("save")}</Button>
