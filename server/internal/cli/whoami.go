@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -16,8 +17,12 @@ func whoamiCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s <%s>\nWorkspace: %s\n",
-				tableText(me.User.Name), tableText(me.User.Email), tableText(workspaceName(me, cfg.WorkspaceID)))
+			tz := "not set"
+			if me.User.Timezone != nil && strings.TrimSpace(*me.User.Timezone) != "" {
+				tz = *me.User.Timezone
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s <%s>\nWorkspace: %s\nTimezone: %s\n",
+				tableText(me.User.Name), tableText(me.User.Email), tableText(workspaceName(me, cfg.WorkspaceID)), tableText(tz))
 			return err
 		},
 	}
