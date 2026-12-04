@@ -27,7 +27,7 @@ const members = [
   { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" },
 ];
 
-function mountChats(node: React.ReactNode, respond: (url: URL, method: string, body: unknown) => Response | undefined) {
+function mountChats(node: React.ReactNode, respond: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined) {
   const requests: { url: string; method: string; body: unknown }[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = new URL(String(input));
@@ -92,6 +92,31 @@ test("chat list filters by visibility, displays shared badge, and NewChatDialog 
     method: "POST",
     body: { agent_id: agent.id, visibility: "workspace" },
   }));
+});
+
+test("a chat created from the quick picker opens after the picker is dismissed", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const { requests, navigation } = mountChats(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, (url, method) => {
+    if (url.pathname === "/api/chats") return method === "POST" ? pending : Response.json({ chats: [], next_cursor: null });
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: t("chatNew") }));
+  const picker = screen.getByRole("dialog", { name: t("chatQuickPickerLabel") });
+  fireEvent.click(await within(picker).findByRole("button", { name: agent.name }));
+  await waitFor(() => expect(requests).toContainEqual({
+    url: "/api/chats", method: "POST", body: { agent_id: agent.id },
+  }));
+  fireEvent.keyDown(picker, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: t("chatQuickPickerLabel") })).toBeNull();
+  expect(navigation.push).not.toHaveBeenCalled();
+
+  finish(Response.json({ chat: {
+    id: "chat-created", workspace_id: workspace.id, owner_user_id: "alice", agent_id: agent.id,
+    title: "New chat", visibility: "private", auto_mode: false, next_turn_seq: 1, archived_at: null,
+    created_at: time, updated_at: time,
+  } }, { status: 201 }));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-created")));
 });
 
 test("shared chat shows teammate names, AUTO pill toggles auto_mode, and stream tools collapse cleanly", async () => {

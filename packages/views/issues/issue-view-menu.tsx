@@ -357,7 +357,12 @@ function DeleteViewDialog({ view, onClose, onDeleted }: {
   return (
     <ConfirmDialog title={t("viewDeleteTitle")} cancelLabel={t("cancel")} onClose={onClose} pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined}
-      onConfirm={() => remove.mutate(view.id, { onSuccess: () => { onDeleted(view); onClose(); } })}>
+      onConfirm={() => {
+        void remove.mutateAsync(view.id).then(() => {
+          onDeleted(view);
+          onClose();
+        }).catch(() => undefined);
+      }}>
       <p>{t("viewDeleteConfirm", { name: view.name })}</p>
     </ConfirmDialog>
   );

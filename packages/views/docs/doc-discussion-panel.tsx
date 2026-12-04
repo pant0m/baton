@@ -162,7 +162,10 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
               onStopped={() => void runsQuery.refetch()} />)}
             {replyTo && threadComments.some(c => c.id === replyTo) && <DocCommentComposer key={replyTo}
               docId={docId} members={members} parentId={replyTo}
-              onClose={() => setReplyTo(undefined)} onSubmitted={comment => { setReplyTo(undefined); saved(comment); }}
+              onClose={() => setReplyTo(undefined)} onSubmitted={comment => {
+                setReplyTo(current => current === replyTo ? undefined : current);
+                saved(comment);
+              }}
             />}
           </li>;
         })}

@@ -59,16 +59,13 @@ function RenameDocModal({
     }
     setTitleError(undefined);
     updateDoc.reset();
-    updateDoc.mutate(
-      {
-        id: doc.id,
-        input: {
-          expectedRevision: doc.revision,
-          title: trimmed,
-        },
+    void updateDoc.mutateAsync({
+      id: doc.id,
+      input: {
+        expectedRevision: doc.revision,
+        title: trimmed,
       },
-      { onSuccess: () => onClose() },
-    );
+    }).then(onClose).catch(() => undefined);
   }
 
   return (
@@ -148,7 +145,7 @@ function MoveDocAnywhereModal({
     } else {
       input = { parentId: null, folderId: null };
     }
-    moveDoc.mutate({ id: doc.id, input }, { onSuccess: () => onClose() });
+    void moveDoc.mutateAsync({ id: doc.id, input }).then(onClose).catch(() => undefined);
   }
 
   return (
@@ -226,13 +223,10 @@ function CreateFolderModal({
     }
     setNameError(undefined);
     createFolder.reset();
-    createFolder.mutate(
-      {
-        name: trimmed,
-        parentId: parentId || null,
-      },
-      { onSuccess: () => onClose() },
-    );
+    void createFolder.mutateAsync({
+      name: trimmed,
+      parentId: parentId || null,
+    }).then(onClose).catch(() => undefined);
   }
 
   return (
@@ -308,10 +302,7 @@ function RenameFolderModal({
     }
     setNameError(undefined);
     updateFolder.reset();
-    updateFolder.mutate(
-      { id: folder.id, input: { name: trimmed } },
-      { onSuccess: () => onClose() },
-    );
+    void updateFolder.mutateAsync({ id: folder.id, input: { name: trimmed } }).then(onClose).catch(() => undefined);
   }
 
   return (
@@ -375,10 +366,9 @@ function MoveFolderModal({
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     moveFolder.reset();
-    moveFolder.mutate(
+    void moveFolder.mutateAsync(
       { id: folder.id, input: { parentId: parentId || null } },
-      { onSuccess: () => onClose() },
-    );
+    ).then(onClose).catch(() => undefined);
   }
 
   return (
@@ -456,14 +446,12 @@ export default function DocFolderDialogs({
           pending={deleteDoc.isPending}
           error={deleteDoc.isError ? errorMessage(deleteDoc.error) : undefined}
           onClose={onClose}
-          onConfirm={() =>
-            deleteDoc.mutate(dialog.doc.id, {
-              onSuccess: () => {
-                onClose();
-                onDeletedDoc(dialog.doc.id);
-              },
-            })
-          }
+          onConfirm={() => {
+            void deleteDoc.mutateAsync(dialog.doc.id).then(() => {
+              onClose();
+              onDeletedDoc(dialog.doc.id);
+            }).catch(() => undefined);
+          }}
         >
           {t("docDeleteConfirmBody", { title: dialog.doc.title })}
         </ConfirmDialog>

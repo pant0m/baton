@@ -76,21 +76,16 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   function handleCreateDoc(target?: { folderId?: string | null; parentId?: string | null }) {
     if (createDoc.isPending) return;
     createDoc.reset();
-    createDoc.mutate(
-      {
-        title: t("docUntitled"),
-        content: "",
-        folderId: target?.parentId ? null : (target?.folderId ?? null),
-        parentId: target?.parentId ?? null,
-        projectId: null,
-      },
-      {
-        onSuccess: (created) => {
-          setJustCreatedDocId(created.id);
-          navigateToDoc(created.id);
-        },
-      },
-    );
+    void createDoc.mutateAsync({
+      title: t("docUntitled"),
+      content: "",
+      folderId: target?.parentId ? null : (target?.folderId ?? null),
+      parentId: target?.parentId ?? null,
+      projectId: null,
+    }).then(created => {
+      setJustCreatedDocId(created.id);
+      navigateToDoc(created.id);
+    }).catch(() => undefined);
   }
 
   const clearAutoFocusTitle = useCallback(() => {
@@ -186,7 +181,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
             folders={folders}
             allDocs={allDocs}
             onDeletedDoc={handleDeletedDoc}
-            onClose={() => setDialog(null)}
+            onClose={() => setDialog(current => current === dialog ? null : current)}
           />
         </Suspense>
       )}

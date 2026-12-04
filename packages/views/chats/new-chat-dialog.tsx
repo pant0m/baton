@@ -45,19 +45,14 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
     if (!selectedExecutor.canProceed) return;
     setValidationError(undefined);
     const trimmedTitle = title.trim();
-    createChat.mutate(
-      {
-        agent_id: resolvedAgentId,
-        ...(trimmedTitle ? { title: trimmedTitle } : {}),
-        ...(visibility === "workspace" ? { visibility } : {}),
-      },
-      {
-        onSuccess: created => {
-          onClose();
-          push(paths.chat(workspace.slug, created.id));
-        },
-      },
-    );
+    void createChat.mutateAsync({
+      agent_id: resolvedAgentId,
+      ...(trimmedTitle ? { title: trimmedTitle } : {}),
+      ...(visibility === "workspace" ? { visibility } : {}),
+    }).then(created => {
+      onClose();
+      push(paths.chat(workspace.slug, created.id));
+    }).catch(() => undefined);
   }
 
   return (

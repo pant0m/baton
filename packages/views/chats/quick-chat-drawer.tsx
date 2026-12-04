@@ -67,14 +67,11 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
     }
     if (chiefAutoStartRef.current) return;
     chiefAutoStartRef.current = true;
-    createChiefChat.mutate(
-      { agent_id: chief.id },
-      {
-        onSuccess: created => selectChat(created.id),
-        onError: () => {
-          chiefAutoStartRef.current = false;
-          clearTargetChief();
-        },
+    void createChiefChat.mutateAsync({ agent_id: chief.id }).then(
+      created => selectChat(created.id),
+      () => {
+        chiefAutoStartRef.current = false;
+        clearTargetChief();
       },
     );
   }, [
@@ -202,10 +199,9 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
       return;
     }
     const trimmedTitle = title.trim();
-    createChat.mutate(
+    void createChat.mutateAsync(
       { agent_id: chiefOfStaff.id, ...(trimmedTitle ? { title: trimmedTitle } : {}) },
-      { onSuccess: onCreated },
-    );
+    ).then(onCreated).catch(() => undefined);
   }
 
   return (

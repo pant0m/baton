@@ -84,15 +84,10 @@ function QuickNewChatPopover({
 
   function startWithAgent(agentId: string) {
     if (createChat.isPending) return;
-    createChat.mutate(
-      { agent_id: agentId },
-      {
-        onSuccess: created => {
-          onClose();
-          push(paths.chat(workspace.slug, created.id));
-        },
-      },
-    );
+    void createChat.mutateAsync({ agent_id: agentId }).then(created => {
+      onClose();
+      push(paths.chat(workspace.slug, created.id));
+    }).catch(() => undefined);
   }
 
   return (

@@ -1,7 +1,9 @@
+import { AgentSchema, paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
+import AgentCreateIssuePanel from "./agent-create-issue-panel";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { IssueBoard, IssuesPage } from "./issues-page";
 import { builtinIssueTypes, failure, issue, membersWithoutHandler, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
@@ -142,6 +144,37 @@ test.each([true, false])("delegation picks the online chief only when available 
   expect(writes).toEqual([{ path: "/api/issues/delegate", method: "POST", body: {
     agent_id: chiefOnline ? chief.id : activeAgent.id, project_id: project.id, prompt: "Plan the rollout",
   } }]);
+});
+
+test.each(["success", "failure"] as const)("delegation releases its parent after unmount on %s", async result => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const onPendingChange = vi.fn();
+  const onClose = vi.fn();
+  const { writes, navigation, unmount } = mountIssues(
+    <AgentCreateIssuePanel agents={[AgentSchema.parse(activeAgent)]} workload={new Map()} projects={[]} feedback={null}
+      onClose={onClose} onPendingChange={onPendingChange} />,
+    { respond: (url, method) => url.pathname === "/api/issues/delegate" && method === "POST" ? pending : undefined },
+  );
+  await screen.findByLabelText(t("issueCreateAgentPrompt"));
+  fill(t("issueCreateAgentPrompt"), "Plan the rollout");
+  click(t("issueCreateAgentSubmit"));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/issues/delegate", method: "POST", body: { agent_id: activeAgent.id, prompt: "Plan the rollout" },
+  }));
+  unmount();
+  expect(onPendingChange.mock.calls).toEqual([[true]]);
+
+  finish(result === "success"
+    ? Response.json({ chat_id: "delegated-chat", run_id: "delegated-run" }, { status: 201 })
+    : failure("unexpected", 500));
+  await waitFor(() => expect(onPendingChange.mock.calls).toEqual([[true], [false]]));
+  if (result === "success") {
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "delegated-chat"));
+  } else {
+    expect(navigation.push).not.toHaveBeenCalled();
+  }
 });
 
 test("create groups assignees and sends an active agent without offering archived agents", async () => {

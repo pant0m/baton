@@ -396,21 +396,16 @@ export function DocHistoryPage({ docId }: { docId: string }) {
             setConfirmRestore(false);
           }}
           onConfirm={() => {
-            rollbackDoc.mutate(
-              {
-                id: doc.id,
-                input: {
-                  targetRevision: selected.revision,
-                  expectedRevision: doc.revision,
-                },
+            void rollbackDoc.mutateAsync({
+              id: doc.id,
+              input: {
+                targetRevision: selected.revision,
+                expectedRevision: doc.revision,
               },
-              {
-                onSuccess: () => {
-                  setConfirmRestore(false);
-                  push(paths.doc(workspace.slug, doc.id));
-                },
-              },
-            );
+            }).then(() => {
+              setConfirmRestore(false);
+              push(paths.doc(workspace.slug, doc.id));
+            }).catch(() => undefined);
           }}
         >
           {t("docRollbackConfirmBody", { revision: selected.revision })}

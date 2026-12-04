@@ -41,7 +41,7 @@ export function IssueDuplicateRelation({ issue, editing, onClose }: {
     {editing && !canonical && <form className="grid gap-2" onSubmit={event => {
       event.preventDefault();
       if (!target || change.isPending) return;
-      change.mutate({ id: issue.id, duplicateOf: target }, { onSuccess: close });
+      void change.mutateAsync({ id: issue.id, duplicateOf: target }).then(close).catch(() => undefined);
     }}>
       <Field label={t("issueDuplicateInputLabel")}>
         {props => <Input {...props} autoFocus placeholder={t("issueDuplicateInputPlaceholder")} value={draft}

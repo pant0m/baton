@@ -81,13 +81,13 @@ export function AgentRuntimePopover({ agentId, runtimeId, runtime, runtimes }: {
       close();
       return;
     }
-    updateAgent.mutate({
+    void updateAgent.mutateAsync({
       id: agentId,
       input: { runtimeId: next.id, ...(next.cliKind !== runtime?.cliKind ? { model: "" } : {}) },
-    }, { onSuccess: () => {
+    }).then(() => {
       if (root.current?.contains(document.activeElement)) close();
       else setOpen(false);
-    } });
+    }).catch(() => undefined);
   }
 
   return (

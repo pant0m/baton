@@ -193,7 +193,9 @@ export function RunRetryButton({ run, onRetried }: { run: Run; onRetried?: (retr
       variant="secondary"
       size="sm"
       loading={retry.isPending}
-      onClick={() => retry.mutate(run.id, { onSuccess: retried => onRetried?.(retried) })}
+      onClick={() => {
+        void retry.mutateAsync(run.id).then(onRetried).catch(() => undefined);
+      }}
     >
       {t("runRetry")}
     </Button>

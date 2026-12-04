@@ -38,10 +38,9 @@ export function DocThreadRunStatus({ run, slug, agents, onStopped }: {
         <span className="text-caption text-muted tabular-nums" aria-label={t("runDuration")}>
           <RunDuration {...run} live startedAt={run.startedAt ?? run.claimedAt ?? run.createdAt} />
         </span>
-        {canStop && <Button variant="ghost" size="sm" loading={stop.isPending} onClick={() => stop.mutate(
-          { chatId, runId: run.id },
-          { onSettled: onStopped },
-        )}>{t("runStop")}</Button>}
+        {canStop && <Button variant="ghost" size="sm" loading={stop.isPending} onClick={() => {
+          void stop.mutateAsync({ chatId, runId: run.id }).then(onStopped, onStopped);
+        }}>{t("runStop")}</Button>}
         <NavigationLink href={logsHref} className="text-caption text-info-ink">
           {t("docThreadViewRunLogs")}
         </NavigationLink>
