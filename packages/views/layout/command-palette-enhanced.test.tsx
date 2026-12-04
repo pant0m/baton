@@ -197,7 +197,7 @@ test("scope prefixes (> # @) restrict results and search covers members, views, 
   expect(navigation.push).toHaveBeenCalledWith(paths.workspace("beta-labs"));
 });
 
-test("issue route context exposes sub-pages, quick actions, and single-key shortcuts without touching IssuePage", async () => {
+test("issue route context exposes sub-pages for quick actions and priority", async () => {
   const task1 = issue(1, "todo", { title: "Harden webhook signature" });
   const { writes } = mountPaletteShell({
     issues: [task1],
@@ -211,14 +211,8 @@ test("issue route context exposes sub-pages, quick actions, and single-key short
     },
   });
 
-  await screen.findByText("content");
-  // Wait for current issue to resolve, then press Q to jump directly into Quick Action sub-page.
-  await waitFor(() => {
-    fireEvent.keyDown(window, { key: "q" });
-    expect(screen.getByRole("dialog", { name: t("commandPaletteLabel") })).toBeTruthy();
-  });
-
-  const dialog = screen.getByRole("dialog", { name: t("commandPaletteLabel") });
+  const dialog = await openPalette();
+  fireEvent.click(await within(dialog).findByRole("option", { name: t("commandIssueRunQuickAction") }));
   const qaOption = await within(dialog).findByRole("option", { name: /Security Audit/u });
   fireEvent.click(qaOption);
 
@@ -230,9 +224,8 @@ test("issue route context exposes sub-pages, quick actions, and single-key short
     });
   });
 
-  // Press P on issue detail to set priority via sub-page.
-  fireEvent.keyDown(window, { key: "p" });
-  const priorityDialog = await screen.findByRole("dialog", { name: t("commandPaletteLabel") });
+  const priorityDialog = await openPalette();
+  fireEvent.click(await within(priorityDialog).findByRole("option", { name: t("commandIssueSetPriority") }));
   fireEvent.click(within(priorityDialog).getByRole("option", { name: t("issuePriorityUrgent") }));
   await waitFor(() => {
     expect(writes).toContainEqual({

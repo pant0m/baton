@@ -22,7 +22,7 @@ import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
-import { useRecordWorkPageVisit, workPageFromPath } from "../platform/current-work-page";
+import { useRecordWorkPageVisit } from "../platform/current-work-page";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
@@ -37,7 +37,6 @@ import { useWorkspace } from "../platform/workspace-guard";
 const QuickChatDrawer = lazy(() =>
   import("../chats/quick-chat-drawer").then(({ QuickChatDrawer }) => ({ default: QuickChatDrawer })),
 );
-import type { CommandPaletteSubpage } from "./command-palette";
 const CommandPalette = lazy(() =>
   import("./command-palette").then(({ CommandPalette }) => ({ default: CommandPalette })),
 );
@@ -489,7 +488,6 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteInitialPage, setPaletteInitialPage] = useState<CommandPaletteSubpage | undefined>();
   const [createOpen, setCreateOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null);
@@ -614,39 +612,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       // The drawer is modal too; it must not steal focus back once the palette opens.
       restoreMenuFocus.current = false;
       setDrawerOpen(false);
-      setPaletteInitialPage(undefined);
       setPaletteOpen(open => !open);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  // Single-key triage and quick-action shortcuts on issue detail routes (/slug/issues/:ref).
-  const onIssueDetailRoute = workPageFromPath(pathname, workspace.slug)?.type === "issue";
-  useEffect(() => {
-    if (!onIssueDetailRoute) return;
-    const issueShortcutPages: Readonly<Record<string, CommandPaletteSubpage>> = {
-      s: "issue-status",
-      a: "issue-assignee",
-      p: "issue-priority",
-      l: "issue-labels",
-      m: "issue-project",
-      q: "issue-quick-action",
-    };
-    function onKeyDown(event: KeyboardEvent) {
-      if (shouldIgnorePageShortcut(event) || isGlobalChordPending()) return;
-      const key = event.key.toLowerCase();
-      const targetPage = Object.hasOwn(issueShortcutPages, key) ? issueShortcutPages[key] : undefined;
-      if (!targetPage) return;
-      event.preventDefault();
-      restoreMenuFocus.current = false;
-      setDrawerOpen(false);
-      setPaletteInitialPage(targetPage);
-      setPaletteOpen(true);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onIssueDetailRoute]);
 
   const onChatsRoute = matchesSection(pathname, paths.chats(workspace.slug));
   const toggleQuickChat = quickChat?.toggleDrawer;
@@ -669,7 +639,6 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   function openPalette() {
     restoreMenuFocus.current = false;
     setDrawerOpen(false);
-    setPaletteInitialPage(undefined);
     setPaletteOpen(true);
   }
 
@@ -829,15 +798,8 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} runningCount={chatSummary?.runningCount ?? 0} />)}
       {paletteOpen && (
         <Suspense fallback={<OverlayLoading />}>
-          <CommandPalette
-            initialPage={paletteInitialPage}
-            onClose={() => {
-              setPaletteOpen(false);
-              setPaletteInitialPage(undefined);
-            }}
-            onCreateIssue={openCreate}
-            onOpenQuickChat={quickChat ? openQuickChat : undefined}
-          />
+          <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}
+            onOpenQuickChat={quickChat ? openQuickChat : undefined} />
         </Suspense>
       )}
       {createOpen && (

@@ -388,8 +388,6 @@ export const commonMessages = {
   shortcutIssueStatus: "修改状态",
   shortcutIssueAssignee: "指派执行者",
   shortcutIssuePriority: "修改优先级",
-  shortcutIssueQuickAction: "执行快捷操作",
-  shortcutIssueMoveProject: "移动到项目",
   shortcutIssueClearFocus: "取消聚焦",
   shortcutIssuePeek: "快速预览任务抽屉",
   shortcutsGroupIssueDetail: "任务详情",

@@ -389,8 +389,6 @@ export const commonMessagesEn = {
   shortcutIssueStatus: "Change status",
   shortcutIssueAssignee: "Change assignee",
   shortcutIssuePriority: "Change priority",
-  shortcutIssueQuickAction: "Run quick action",
-  shortcutIssueMoveProject: "Move to project",
   shortcutIssueClearFocus: "Clear focus",
   shortcutIssuePeek: "Preview issue in drawer",
   shortcutsGroupIssueDetail: "Issue detail",

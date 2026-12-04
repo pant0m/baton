@@ -80,8 +80,6 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
     { id: "triage-assignee", label: t("shortcutIssueAssignee"), keys: ["A"] },
     { id: "triage-priority", label: t("shortcutIssuePriority"), keys: ["P"] },
     { id: "triage-labels", label: t("labelEdit"), keys: ["L"] },
-    { id: "triage-move-project", label: t("shortcutIssueMoveProject"), keys: ["M"] },
-    { id: "triage-quick-action", label: t("shortcutIssueQuickAction"), keys: ["Q"] },
     { id: "triage-escape", label: t("shortcutIssueClearFocus"), keys: ["Esc"] },
   ];
 
