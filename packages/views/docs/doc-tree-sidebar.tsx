@@ -9,18 +9,15 @@ import {
   type DocSummary,
   type DocTreeNode,
   type MatchRange,
-  type ProjectListItem,
 } from "@baton/core";
 import {
   Badge,
-  Checkbox,
   Icon,
   Input,
   Menu,
   MoreHorizontalIcon,
   PlusIcon,
   SearchIcon,
-  Select,
   useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -101,6 +98,7 @@ function HighlightedSnippet({ text, ranges }: { text: string; ranges: readonly M
 }
 
 interface SidebarActionCallbacks {
+  creatingDoc?: boolean;
   onCreateDocInFolder: (folderId: string) => void;
   onCreateSubfolder: (parentId: string) => void;
   onRenameFolder: (folder: DocFolder) => void;
@@ -194,7 +192,7 @@ function DocBranch({
                   {
                     id: "subdoc",
                     label: t("docsNewSubdoc"),
-                    disabled: Boolean(node.doc.archivedAt),
+                    disabled: Boolean(node.doc.archivedAt) || Boolean(actions.creatingDoc),
                     onSelect: () => actions.onCreateSubdoc(node.doc.id),
                   },
                   {
@@ -303,6 +301,7 @@ function FolderBranch({
                   {
                     id: "new-doc",
                     label: t("docsNewDoc"),
+                    disabled: Boolean(actions.creatingDoc),
                     onSelect: () => actions.onCreateDocInFolder(node.folder.id),
                   },
                   {
@@ -367,11 +366,10 @@ export function DocTreeSidebar({
   slug,
   folders = [],
   docs,
-  projects,
   activeDocId,
-  projectFilter,
+  archivedCount = 0,
   includeArchived,
-  onChangeProjectFilter,
+  creatingDoc = false,
   onChangeIncludeArchived,
   onSelectDoc,
   onCreateRootDoc,
@@ -389,11 +387,10 @@ export function DocTreeSidebar({
   slug: string;
   folders?: readonly DocFolder[];
   docs: readonly DocSummary[];
-  projects: readonly ProjectListItem[];
   activeDocId?: string;
-  projectFilter: string;
+  archivedCount?: number;
   includeArchived: boolean;
-  onChangeProjectFilter: (projectId: string) => void;
+  creatingDoc?: boolean;
   onChangeIncludeArchived: (include: boolean) => void;
   onSelectDoc: (docId: string) => void;
   onCreateRootDoc: () => void;
@@ -444,7 +441,6 @@ export function DocTreeSidebar({
 
   const mergedSearchResults = useMemo(() => {
     if (!trimmedQuery) return [];
-    const visibleDocIds = new Set(docs.map((d) => d.id));
     const seen = new Set<string>();
     const results: Array<{
       docId: string;
@@ -457,7 +453,6 @@ export function DocTreeSidebar({
 
     for (const item of serverSearchQuery.data?.results ?? []) {
       const docId = item.docId ?? item.id;
-      if (projectFilter && !visibleDocIds.has(docId)) continue;
       if (seen.has(docId)) continue;
       seen.add(docId);
       const localDoc = docs.find((d) => d.id === docId);
@@ -484,7 +479,7 @@ export function DocTreeSidebar({
       });
     }
     return results;
-  }, [docs, instantTitleMatches, projectFilter, serverSearchQuery.data?.results, trimmedQuery]);
+  }, [docs, instantTitleMatches, serverSearchQuery.data?.results, trimmedQuery]);
 
   const knowledgeTree = useMemo(
     () => buildDocKnowledgeTree(folders, docs),
@@ -500,13 +495,32 @@ export function DocTreeSidebar({
     });
   }
 
+  function expandNode(key: string) {
+    setCollapsedIds((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }
+
   const rowActions: SidebarActionCallbacks = {
-    onCreateDocInFolder,
-    onCreateSubfolder: (parentId) => onCreateFolder(parentId),
+    creatingDoc,
+    onCreateDocInFolder: (folderId) => {
+      expandNode(`folder:${folderId}`);
+      onCreateDocInFolder(folderId);
+    },
+    onCreateSubfolder: (parentId) => {
+      expandNode(`folder:${parentId}`);
+      onCreateFolder(parentId);
+    },
     onRenameFolder,
     onMoveFolder,
     onDeleteFolder,
-    onCreateSubdoc,
+    onCreateSubdoc: (parentDocId) => {
+      expandNode(`doc:${parentDocId}`);
+      onCreateSubdoc(parentDocId);
+    },
     onRenameDoc,
     onMoveDoc,
     onCopyDocLink: (docId) => {
@@ -537,6 +551,7 @@ export function DocTreeSidebar({
             {
               id: "new-doc",
               label: t("docsNewDoc"),
+              disabled: creatingDoc,
               onSelect: () => onCreateRootDoc(),
             },
             {
@@ -548,47 +563,21 @@ export function DocTreeSidebar({
         />
       </div>
 
-      <div className="grid gap-2">
-        <div className="relative">
-          <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
-            <SearchIcon />
-          </span>
-          <Input
-            type="search"
-            aria-label={t("docsSearchPlaceholder")}
-            placeholder={t("docsSearchPlaceholder")}
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.currentTarget.value)}
-            className="h-8 pl-8 text-caption"
-          />
-        </div>
-
-        {projects.length > 0 && (
-          <Select
-            aria-label={t("docProjectLabel")}
-            value={projectFilter}
-            onChange={(event) => onChangeProjectFilter(event.currentTarget.value)}
-            className="h-8 text-caption"
-          >
-            <option value="">{t("docsProjectFilterAny")}</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </Select>
-        )}
-
-        <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-muted">
-          <Checkbox
-            checked={includeArchived}
-            onChange={(event) => onChangeIncludeArchived(event.currentTarget.checked)}
-          />
-          <span>{t("docsShowArchived")}</span>
-        </label>
+      <div className="relative">
+        <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted">
+          <SearchIcon />
+        </span>
+        <Input
+          type="search"
+          aria-label={t("docsSearchPlaceholder")}
+          placeholder={t("docsSearchPlaceholder")}
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.currentTarget.value)}
+          className="h-8 pl-8 text-caption"
+        />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto border-t border-divider pt-2">
+      <div className="min-h-0 flex-1 overflow-y-auto pt-0.5">
         {trimmedQuery ? (
           <div className="grid gap-1.5">
             {serverSearchQuery.isFetching && (
@@ -665,6 +654,21 @@ export function DocTreeSidebar({
           <p className="px-2 py-4 text-center text-caption text-muted">{t("docsSelectPrompt")}</p>
         )}
       </div>
+
+      {(archivedCount > 0 || includeArchived) && (
+        <div className="border-t border-divider pt-2">
+          <button
+            type="button"
+            aria-pressed={includeArchived}
+            onClick={() => onChangeIncludeArchived(!includeArchived)}
+            className="w-full cursor-pointer rounded-control px-2 py-1 text-left text-caption text-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+          >
+            {includeArchived
+              ? t("docsHideArchived")
+              : t("docsShowArchivedCount", { count: archivedCount })}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

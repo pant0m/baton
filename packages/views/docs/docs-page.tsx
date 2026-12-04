@@ -3,20 +3,21 @@ import {
   ApiError,
   membersQueryOptions,
   paths,
-  projectsQueryOptions,
+  useCreateDocMutation,
   useDoc,
   useDocFolders,
   useDocs,
 } from "@baton/core";
-import { EmptyState } from "@baton/ui";
+import { Button, Callout, EmptyState } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
+import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
@@ -29,10 +30,11 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const account = useAuth().me.user.id;
   const workspace = useWorkspace();
   const { push, search } = useNavigation();
+  const createDoc = useCreateDocMutation(api, workspace.id);
 
-  const [projectFilter, setProjectFilter] = useState("");
   const [includeArchived, setIncludeArchived] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | undefined>(selectedDocId);
+  const [justCreatedDocId, setJustCreatedDocId] = useState<string | null>(null);
   const threadId = new URLSearchParams(search).get("thread");
   const [dialog, setDialog] = useState<DocSidebarDialogState | null>(null);
 
@@ -43,19 +45,17 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   }, [selectedDocId]);
 
   const docsQuery = useDocs(api, workspace.id, {
-    ...(projectFilter ? { projectId: projectFilter } : {}),
     ...(includeArchived ? { includeArchived: true } : {}),
   });
   const allDocsQuery = useDocs(api, workspace.id, { includeArchived: true });
   const foldersQuery = useDocFolders(api, workspace.id);
-  const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const agentsQuery = useWorkspaceAgents();
 
   const visibleDocs = docsQuery.data?.docs ?? [];
   const allDocs = allDocsQuery.data?.docs ?? visibleDocs;
+  const archivedCount = allDocs.filter((doc) => Boolean(doc.archivedAt)).length;
   const folders = foldersQuery.data?.folders ?? [];
-  const projects = projectsQuery.data?.projects ?? [];
   const members = membersQuery.data?.members ?? [];
   const agents = agentsQuery.data?.agents ?? [];
 
@@ -72,6 +72,30 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
     push(paths.doc(workspace.slug, docId));
   }
 
+  function handleCreateDoc(target?: { folderId?: string | null; parentId?: string | null }) {
+    if (createDoc.isPending) return;
+    createDoc.reset();
+    createDoc.mutate(
+      {
+        title: t("docUntitled"),
+        content: "",
+        folderId: target?.parentId ? null : (target?.folderId ?? null),
+        parentId: target?.parentId ?? null,
+        projectId: null,
+      },
+      {
+        onSuccess: (created) => {
+          setJustCreatedDocId(created.id);
+          navigateToDoc(created.id);
+        },
+      },
+    );
+  }
+
+  const clearAutoFocusTitle = useCallback(() => {
+    setJustCreatedDocId(null);
+  }, []);
+
   function handleDeletedDoc(deletedId: string) {
     if (deletedId === effectiveDocId) {
       setLocalSelectedId(undefined);
@@ -86,32 +110,43 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         slug={workspace.slug}
         folders={folders}
         docs={visibleDocs}
-        projects={projects}
         activeDocId={effectiveDocId}
-        projectFilter={projectFilter}
+        archivedCount={archivedCount}
         includeArchived={includeArchived}
-        onChangeProjectFilter={setProjectFilter}
+        creatingDoc={createDoc.isPending}
         onChangeIncludeArchived={setIncludeArchived}
         onSelectDoc={navigateToDoc}
-        onCreateRootDoc={() => setDialog({ kind: "create-doc" })}
+        onCreateRootDoc={() => handleCreateDoc()}
         onCreateFolder={(parentId) => setDialog({ kind: "create-folder", parentId })}
-        onCreateDocInFolder={(folderId) => setDialog({ kind: "create-doc", folderId })}
+        onCreateDocInFolder={(folderId) => handleCreateDoc({ folderId })}
         onRenameFolder={(folder) => setDialog({ kind: "rename-folder", folder })}
         onMoveFolder={(folder) => setDialog({ kind: "move-folder", folder })}
         onDeleteFolder={(folder) => setDialog({ kind: "delete-folder", folder })}
-        onCreateSubdoc={(parentId) => setDialog({ kind: "create-doc", parentId })}
+        onCreateSubdoc={(parentId) => handleCreateDoc({ parentId })}
         onRenameDoc={(doc) => setDialog({ kind: "rename-doc", doc })}
         onMoveDoc={(doc) => setDialog({ kind: "move-doc", doc })}
         onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
       />
 
       <div className="min-w-0">
+        {createDoc.isError && (
+          <div className="mb-3">
+            <Callout tone="warning" role="alert">
+              {errorMessage(createDoc.error)}
+            </Callout>
+          </div>
+        )}
         <LoadFeedback queries={[docsQuery]} />
         {!effectiveDocId ? (
           docsQuery.isSuccess && (
             <EmptyState
               title={t("docsEmptyTitle")}
               description={t("docsEmptyBody")}
+              action={
+                <Button size="sm" loading={createDoc.isPending} onClick={() => handleCreateDoc()}>
+                  {t("docsNewDoc")}
+                </Button>
+              }
               className="py-16"
             />
           )
@@ -134,6 +169,8 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
               members={members}
               membersTruncated={membersQuery.data?.truncated}
               agents={agents}
+              autoFocusTitle={justCreatedDocId === detailQuery.data.id}
+              onTitleAutoFocused={clearAutoFocusTitle}
               onAccessCheck={() => void detailQuery.refetch()}
               onDeletedDoc={() => handleDeletedDoc(detailQuery.data.id)}
             />
@@ -147,12 +184,6 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
             dialog={dialog}
             folders={folders}
             allDocs={allDocs}
-            projects={projects}
-            defaultProjectId={projectFilter || null}
-            onCreatedDoc={(created) => {
-              setDialog(null);
-              navigateToDoc(created.id);
-            }}
             onDeletedDoc={handleDeletedDoc}
             onClose={() => setDialog(null)}
           />

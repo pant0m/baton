@@ -262,4 +262,117 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
   const breadcrumb = screen.getByRole("link", { name: t("navDocs") }).closest("nav");
   expect(breadcrumb?.textContent).toContain("Engineering");
   expect(breadcrumb?.textContent).toContain("API");
+
+  // 7. Sidebar omits the project filter dropdown and hides the archived toggle when no docs are archived.
+  expect(within(sidebar).queryByLabelText(t("docProjectLabel"))).toBeNull();
+  expect(within(sidebar).queryByText(t("docsShowArchived"))).toBeNull();
+  expect(within(sidebar).queryByRole("button", { name: /显示已归档/ })).toBeNull();
+});
+
+test("creating root, folder, and child docs creates immediately without a modal and focuses the title", async () => {
+  const folders = [makeFolder("f-ops", "Operations")];
+  let docs = [
+    makeDoc("doc-1", "Existing Guide"),
+    makeDoc("doc-archived", "Legacy Note", { archived_at: timestamp }),
+  ];
+  const docBodies: Record<string, string> = {
+    "doc-1": "# Existing\n\nBody.",
+    "doc-archived": "# Legacy\n\nArchived body.",
+  };
+
+  const { navigation, writes } = mountIssues(<DocsPage />, {
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/doc-folders" && method === "GET") {
+        return Response.json({ folders });
+      }
+      if (url.pathname === "/api/docs" && method === "GET") {
+        const includeArchived = url.searchParams.get("include_archived") === "true";
+        return Response.json({
+          docs: includeArchived ? docs : docs.filter((d) => !d.archived_at),
+        });
+      }
+      if (url.pathname === "/api/docs" && method === "POST") {
+        const input = body as {
+          title: string;
+          folder_id?: string | null;
+          parent_id?: string | null;
+          project_id?: string | null;
+          content?: string;
+        };
+        const id = `doc-${docs.length + 1}`;
+        const created = makeDoc(id, input.title, {
+          folder_id: input.folder_id ?? null,
+          parent_id: input.parent_id ?? null,
+          project_id: input.project_id ?? null,
+        });
+        docs = [...docs, created];
+        docBodies[id] = input.content ?? "";
+        return Response.json({ ...created, content: docBodies[id], block_authors: [] }, { status: 201 });
+      }
+      if (url.pathname.startsWith("/api/docs/") && method === "GET" && !url.pathname.includes("/revisions") && !url.pathname.includes("/comments")) {
+        const id = url.pathname.split("/")[3]!;
+        const found = docs.find((d) => d.id === id);
+        if (!found) return new Response("not found", { status: 404 });
+        return Response.json({ ...found, content: docBodies[id] ?? "", block_authors: [] });
+      }
+      if (url.pathname.endsWith("/comments")) return Response.json({ comments: [] });
+      if (url.pathname.endsWith("/revisions")) return Response.json({ revisions: [] });
+      return undefined;
+    },
+  });
+
+  const sidebar = await screen.findByRole("complementary", { name: t("docsSidebarLabel") });
+  await within(sidebar).findByText("Existing Guide");
+
+  // Archived footer toggle appears only when archived docs exist and reveals archived entries on click.
+  expect(within(sidebar).queryByText("Legacy Note")).toBeNull();
+  const archivedToggle = within(sidebar).getByRole("button", {
+    name: t("docsShowArchivedCount", { count: 1 }),
+  });
+  fireEvent.click(archivedToggle);
+  expect(await within(sidebar).findByText("Legacy Note")).toBeTruthy();
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsHideArchived") }));
+  await waitFor(() => expect(within(sidebar).queryByText("Legacy Note")).toBeNull());
+
+  // 1. Top + -> 新建文档 creates immediately without opening a dialog and focuses title.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsCreateMenu") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsNewDoc") }));
+  expect(screen.queryByRole("dialog", { name: t("docCreateDialogTitle") })).toBeNull();
+  await waitFor(() =>
+    expect(writes.filter((w) => w.path === "/api/docs").at(-1)).toEqual({
+      path: "/api/docs",
+      method: "POST",
+      body: { title: t("docUntitled"), content: "", folder_id: null, parent_id: null, project_id: null },
+    }),
+  );
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/docs/doc-3`));
+  await waitFor(() => {
+    const titleInput = screen.getByLabelText(t("docTitleLabel")) as HTMLInputElement;
+    expect(titleInput.value).toBe(t("docUntitled"));
+    expect(document.activeElement).toBe(titleInput);
+  });
+
+  // 2. Folder row "..." -> 新建文档 creates inside the folder with project_id: null.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsFolderActions", { name: "Operations" }) }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsNewDoc") }));
+  await waitFor(() =>
+    expect(writes.filter((w) => w.path === "/api/docs").at(-1)).toEqual({
+      path: "/api/docs",
+      method: "POST",
+      body: { title: t("docUntitled"), content: "", folder_id: "f-ops", parent_id: null, project_id: null },
+    }),
+  );
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/docs/doc-4`));
+
+  // 3. Doc row "..." -> 新建子文档 creates as a child doc with folder_id: null.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsDocActions", { title: "Existing Guide" }) }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("docsNewSubdoc") }));
+  await waitFor(() =>
+    expect(writes.filter((w) => w.path === "/api/docs").at(-1)).toEqual({
+      path: "/api/docs",
+      method: "POST",
+      body: { title: t("docUntitled"), content: "", folder_id: null, parent_id: "doc-1", project_id: null },
+    }),
+  );
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/docs/doc-5`));
 });

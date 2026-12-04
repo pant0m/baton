@@ -186,18 +186,27 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await sidebar.getByRole("link", { name: t("navDocs"), exact: true }).click();
     await expect(page).toHaveURL(`/${owner.slug}/docs`);
 
-    // Create Root Doc through CreateDocDialog UI (via sidebar + menu).
+    // Create Root Doc directly via sidebar + menu (instant creation, no modal).
     await page.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
     await page.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
-    const createDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
-    await createDialog.getByLabel(t("docTitleLabel")).fill("Baton 1.0 系统架构白皮书");
-    await createDialog.getByLabel(t("docIconLabel")).fill("📘");
-    await createDialog.getByLabel(t("docContentLabel")).fill(
-      "# 核心架构总览\n\n采用单 Go 二进制 + PostgreSQL + Next.js 纯净架构。\n\n## 安全与隔离设计\n\n全量凭证采用 AES-256-GCM 信封加密落盘。\n\n## 守护进程与协议栈\n\n内置 34 款 CLI 引擎与通用 ACP 协议层。",
-    );
-    await createDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
-    await expect(createDialog).toBeHidden();
-    await expect(page.getByLabel(t("docTitleLabel"), {exact:true})).toHaveValue("Baton 1.0 系统架构白皮书");
+    const titleInput = page.getByLabel(t("docTitleLabel"), { exact: true });
+    await expect(titleInput).toHaveValue(t("docUntitled"));
+    await titleInput.fill("Baton 1.0 系统架构白皮书");
+    const editor = page.getByLabel(t("docContentLabel"));
+    await editor.click();
+    await page.keyboard.type("# 核心架构总览");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("采用单 Go 二进制 + PostgreSQL + Next.js 纯净架构。");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("## 安全与隔离设计");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("全量凭证采用 AES-256-GCM 信封加密落盘。");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("## 守护进程与协议栈");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("内置 34 款 CLI 引擎与通用 ACP 协议层。");
+    await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+    await expect(titleInput).toHaveValue("Baton 1.0 系统架构白皮书");
 
     // Verify right-hand Outline TOC rendered headings!
     const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
@@ -210,14 +219,14 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await expect(inspector).toBeVisible();
 
     // Edit doc to revision v2 AND verify optimistic-lock conflict banner when concurrent edit happens!
-    const editor = page.getByLabel(t("docContentLabel"));
     await editor.getByText(/纯净架构/u).click();
     await page.keyboard.press("End");
     await page.keyboard.insertText("Owner 修改");
     const docId = new URL(page.url()).pathname.split("/").at(-1)!;
     // Simulate concurrent update from Bob so Owner hits 409 revision_conflict!
+    const currentDoc = await apiGet<{ revision: number }>(bobPage, owner.id, `/api/docs/${docId}`);
     await apiWrite(bobPage, "PATCH", owner.id, `/api/docs/${docId}`, {
-      expected_revision: 1,
+      expected_revision: currentDoc.revision,
       content: "# 核心架构总览\n\n采用单 Go 二进制 + PostgreSQL + Next.js 纯净架构（Bob 并发补充了高可用章节）。\n\n## 安全与隔离设计\n\n全量凭证采用 AES-256-GCM 信封加密落盘。",
       summary: "Bob 补充高可用说明",
     });
@@ -232,15 +241,17 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.keyboard.insertText("Owner 与 Bob 补充");
     await expect(page.getByText(t("docSaved"), {exact:true})).toBeVisible();
 
-    await page.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
-    await page.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
-    const subDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
-    await subDialog.getByLabel(t("docMoveParentLabel")).selectOption(docId);
-    await subDialog.getByLabel(t("docTitleLabel")).fill("ACP 协议规范细则");
-    await subDialog.getByLabel(t("docContentLabel")).fill("# ACP 协议握手\n\n支持 stdio JSON-RPC 2.0 双向帧通信。");
-    await subDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
-    await expect(subDialog).toBeHidden();
-    await expect(page.getByLabel(t("docTitleLabel"), {exact:true})).toHaveValue("ACP 协议规范细则");
+    const docSidebar = page.getByRole("complementary", { name: t("docsSidebarLabel") });
+    await docSidebar.getByRole("button", { name: t("docsDocActions", { title: "Baton 1.0 系统架构白皮书" }) }).click();
+    await page.getByRole("menuitem", { name: t("docsNewSubdoc"), exact: true }).click();
+    await expect(titleInput).toHaveValue(t("docUntitled"));
+    await titleInput.fill("ACP 协议规范细则");
+    await editor.click();
+    await page.keyboard.type("# ACP 协议握手");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("支持 stdio JSON-RPC 2.0 双向帧通信。");
+    await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
+    await expect(titleInput).toHaveValue("ACP 协议规范细则");
     // Default placeholder icon string ("doc") must NOT leak into tree/header text!
     await expect(page.getByText(/^doc\s+ACP/u)).toHaveCount(0);
 

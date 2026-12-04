@@ -19,7 +19,7 @@ import {
   type Agent,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -165,6 +165,8 @@ export default function DocumentWorkspace({
   members,
   membersTruncated,
   agents,
+  autoFocusTitle,
+  onTitleAutoFocused,
   onAccessCheck,
   onDeletedDoc,
 }: {
@@ -176,9 +178,12 @@ export default function DocumentWorkspace({
   members: readonly Member[];
   membersTruncated?: boolean;
   agents: readonly Agent[];
+  autoFocusTitle?: boolean;
+  onTitleAutoFocused?: () => void;
   onAccessCheck: () => void;
   onDeletedDoc: () => void;
 }) {
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const api = useApi();
   const ws = useWorkspace();
   const { push } = useNavigation();
@@ -273,6 +278,14 @@ export default function DocumentWorkspace({
     if (isArchived) session.suspend();
     else session.resume();
   }, [isArchived, session]);
+  useEffect(() => {
+    if (!autoFocusTitle || isArchived) return;
+    const input = titleInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+    onTitleAutoFocused?.();
+  }, [autoFocusTitle, isArchived, onTitleAutoFocused]);
   const [presence, setPresence] = useState<Presence>({
     mode: "solo",
     visitors: [],
@@ -516,6 +529,7 @@ export default function DocumentWorkspace({
           )}
           <div className="flex flex-wrap items-center gap-2.5">
             <input
+              ref={titleInputRef}
               aria-label={t("docTitleLabel")}
               readOnly={isArchived}
               className="min-w-0 flex-1 bg-transparent text-title font-semibold tracking-tight outline-none"

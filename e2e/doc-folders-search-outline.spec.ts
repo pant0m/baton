@@ -28,16 +28,23 @@ test("knowledge base folders, sidebar row menus, full-text search, and toggleabl
   await expect(subFolderDialog).toBeHidden();
   await expect(sidebar.getByText("Storage", { exact: true })).toBeVisible();
 
-  // 3. Create a document inside Storage via folder row "..." menu (with only 2 headings).
+  // 3. Create a document inside Storage via folder row "..." menu (instant create, no dialog).
   await sidebar.getByRole("button", { name: t("docsFolderActions", { name: "Storage" }) }).click();
   await page.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
-  const docDialog = page.getByRole("dialog", { name: t("docCreateDialogTitle") });
-  await docDialog.getByLabel(t("docTitleLabel")).fill("WAL Replication Guide");
-  await docDialog.getByLabel(t("docContentLabel")).fill(
-    "# Architecture\n\nUses unique-wal-checksum-token for durability.\n\n## Failover\n\nAutomatic standby promotion.",
-  );
-  await docDialog.getByRole("button", { name: t("docCreateSubmit"), exact: true }).click();
-  await expect(docDialog).toBeHidden();
+  await expect(page.getByRole("dialog", { name: t("docCreateDialogTitle") })).toHaveCount(0);
+  const titleInput = page.getByLabel(t("docTitleLabel"), { exact: true });
+  await expect(titleInput).toHaveValue(t("docUntitled"));
+  await titleInput.fill("WAL Replication Guide");
+  const editor = page.getByLabel(t("docContentLabel"), { exact: true });
+  await editor.click();
+  await page.keyboard.type("# Architecture");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Uses unique-wal-checksum-token for durability.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Failover");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Automatic standby promotion.");
+  await expect(page.getByText(t("docSaved"), { exact: true })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "WAL Replication Guide" })).toBeVisible();
 
   // 4. Toggleable Outline works even with 2 headings AND on < xl viewport!

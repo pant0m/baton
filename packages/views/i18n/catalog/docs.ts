@@ -36,9 +36,11 @@ export const docMessages = {
 
   docsSidebarLabel: "文档目录树",
   docsSearchPlaceholder: "搜索知识库文档…",
-  docsProjectFilterAny: "所有项目文档",
   docsShowArchived: "显示已归档",
+  docsShowArchivedCount: "显示已归档（{count}）",
+  docsHideArchived: "隐藏已归档",
   docsNewDoc: "新建文档",
+  docUntitled: "未命名文档",
   docsTreeExpand: "展开「{title}」子目录",
   docsTreeCollapse: "折叠「{title}」子目录",
   docsEmptyTitle: "工作区尚无知识库文档",

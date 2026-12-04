@@ -4,17 +4,14 @@ import {
   collectDescendantDocIds,
   collectDescendantFolderIds,
   useCreateDocFolderMutation,
-  useCreateDocMutation,
   useDeleteDocFolderMutation,
   useDeleteDocMutation,
   useMoveDocFolderMutation,
   useMoveDocMutation,
   useUpdateDocFolderMutation,
   useUpdateDocMutation,
-  type DocDetail,
   type DocFolder,
   type DocSummary,
-  type ProjectListItem,
 } from "@baton/core";
 import {
   Button,
@@ -24,7 +21,6 @@ import {
   Field,
   Input,
   Select,
-  Textarea,
 } from "@baton/ui";
 import { useMemo, useState, type FormEvent } from "react";
 import { t } from "../i18n";
@@ -33,7 +29,6 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
 export type DocSidebarDialogState =
-  | { kind: "create-doc"; folderId?: string | null; parentId?: string | null }
   | { kind: "rename-doc"; doc: DocSummary }
   | { kind: "move-doc"; doc: DocSummary }
   | { kind: "delete-doc"; doc: DocSummary }
@@ -41,182 +36,6 @@ export type DocSidebarDialogState =
   | { kind: "rename-folder"; folder: DocFolder }
   | { kind: "move-folder"; folder: DocFolder }
   | { kind: "delete-folder"; folder: DocFolder };
-
-function CreateDocModal({
-  docs,
-  folders,
-  projects,
-  defaultFolderId,
-  defaultParentId,
-  defaultProjectId,
-  onCreated,
-  onClose,
-}: {
-  docs: readonly DocSummary[];
-  folders: readonly DocFolder[];
-  projects: readonly ProjectListItem[];
-  defaultFolderId?: string | null;
-  defaultParentId?: string | null;
-  defaultProjectId?: string | null;
-  onCreated: (doc: DocDetail) => void;
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const workspace = useWorkspace();
-  const createDoc = useCreateDocMutation(api, workspace.id);
-
-  const [title, setTitle] = useState("");
-  const [icon, setIcon] = useState("");
-  const [folderId, setFolderId] = useState(defaultParentId ? "" : (defaultFolderId ?? ""));
-  const [parentId, setParentId] = useState(defaultParentId ?? "");
-  const [projectId, setProjectId] = useState(defaultProjectId ?? "");
-  const [content, setContent] = useState("");
-  const [titleError, setTitleError] = useState<string>();
-
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed) {
-      setTitleError(t("docTitleRequired"));
-      return;
-    }
-    setTitleError(undefined);
-    createDoc.reset();
-    createDoc.mutate(
-      {
-        title: trimmed,
-        content,
-        ...(icon.trim() ? { icon: icon.trim() } : {}),
-        parentId: parentId || null,
-        folderId: parentId ? null : (folderId || null),
-        projectId: projectId || null,
-      },
-      { onSuccess: onCreated },
-    );
-  }
-
-  return (
-    <Dialog title={t("docCreateDialogTitle")} onClose={onClose} size="lg">
-      <form className="grid gap-3.5" onSubmit={handleSubmit} noValidate>
-        {createDoc.isError && (
-          <Callout tone="warning" role="alert">
-            {errorMessage(createDoc.error)}
-          </Callout>
-        )}
-
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
-          <Field label={t("docTitleLabel")} error={titleError}>
-            {(props) => (
-              <Input
-                {...props}
-                autoFocus
-                value={title}
-                placeholder={t("docTitlePlaceholder")}
-                onChange={(event) => {
-                  setTitle(event.currentTarget.value);
-                  if (titleError) setTitleError(undefined);
-                }}
-              />
-            )}
-          </Field>
-
-          <Field label={t("docIconLabel")}>
-            {(props) => (
-              <Input
-                {...props}
-                value={icon}
-                placeholder={t("docIconPlaceholder")}
-                onChange={(event) => setIcon(event.currentTarget.value)}
-              />
-            )}
-          </Field>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={t("docsFolderParentLabel")}>
-            {(props) => (
-              <Select
-                {...props}
-                value={folderId}
-                onChange={(event) => {
-                  const next = event.currentTarget.value;
-                  setFolderId(next);
-                  if (next) setParentId("");
-                }}
-              >
-                <option value="">{t("docsFolderRootOption")}</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>
-                    {folder.name}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-
-          <Field label={t("docMoveParentLabel")}>
-            {(props) => (
-              <Select
-                {...props}
-                value={parentId}
-                onChange={(event) => {
-                  const next = event.currentTarget.value;
-                  setParentId(next);
-                  if (next) setFolderId("");
-                }}
-              >
-                <option value="">{t("docMoveRootOption")}</option>
-                {docs.filter((doc) => !doc.archivedAt).map((doc) => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.title}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </div>
-
-        <Field label={t("docProjectLabel")}>
-          {(props) => (
-            <Select
-              {...props}
-              value={projectId}
-              onChange={(event) => setProjectId(event.currentTarget.value)}
-            >
-              <option value="">{t("docProjectNone")}</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-
-        <Field label={t("docContentLabel")}>
-          {(props) => (
-            <Textarea
-              {...props}
-              rows={7}
-              value={content}
-              placeholder={t("docContentPlaceholder")}
-              onChange={(event) => setContent(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-
-        <div className="flex justify-end gap-2 pt-1">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t("cancel")}
-          </Button>
-          <Button type="submit" loading={createDoc.isPending}>
-            {t("docCreateSubmit")}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
 
 function RenameDocModal({
   doc,
@@ -603,18 +422,12 @@ export default function DocFolderDialogs({
   dialog,
   folders,
   allDocs,
-  projects,
-  defaultProjectId,
-  onCreatedDoc,
   onDeletedDoc,
   onClose,
 }: {
   dialog: DocSidebarDialogState;
   folders: readonly DocFolder[];
   allDocs: readonly DocSummary[];
-  projects: readonly ProjectListItem[];
-  defaultProjectId?: string | null;
-  onCreatedDoc: (doc: DocDetail) => void;
   onDeletedDoc: (docId: string) => void;
   onClose: () => void;
 }) {
@@ -624,19 +437,6 @@ export default function DocFolderDialogs({
   const deleteFolder = useDeleteDocFolderMutation(api, workspace.id);
 
   switch (dialog.kind) {
-    case "create-doc":
-      return (
-        <CreateDocModal
-          docs={allDocs}
-          folders={folders}
-          projects={projects}
-          defaultFolderId={dialog.folderId}
-          defaultParentId={dialog.parentId}
-          defaultProjectId={defaultProjectId}
-          onCreated={onCreatedDoc}
-          onClose={onClose}
-        />
-      );
     case "rename-doc":
       return <RenameDocModal doc={dialog.doc} onClose={onClose} />;
     case "move-doc":
