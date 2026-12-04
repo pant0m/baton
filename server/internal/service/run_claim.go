@@ -1264,10 +1264,11 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 	}
 	out.Chat = &protocol.ChatExecutionSnapshot{
 		ID: id, Title: chat.Title, Visibility: chat.Visibility, AutoMode: chat.AutoMode,
-		SuggestFollowUps: !chat.DocID.Valid, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body),
-		IssueCreation: chat.IssueCreation && run.TriggeredByType == ActorMember && run.TriggeredByID == chat.OwnerUserID && chat.AgentID == run.AgentID,
+		DocumentDiscussion: chat.DocID.Valid,
+		SuggestFollowUps:   !chat.DocID.Valid, TurnSeq: msg.TurnSeq, TriggerMessageID: msg.ID, TriggerBody: NeutralDocMentions(msg.Body),
+		IssueCreation: chat.IssueCreation && !chat.DocID.Valid && run.TriggeredByType == ActorMember && run.TriggeredByID == chat.OwnerUserID && chat.AgentID == run.AgentID,
 	}
-	if chat.IssueCreation {
+	if chat.IssueCreation || chat.DocID.Valid {
 		out.Agent.IsChiefOfStaff = false
 	}
 	viewer, err := docRunViewer(ctx, q, run)

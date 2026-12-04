@@ -237,7 +237,7 @@ func docUpdateCommand(deps Deps) *cobra.Command {
 			if !cmd.Flags().Changed("expected-revision") || expectedRevision < 1 {
 				return usageError("--expected-revision must be a positive integer")
 			}
-			content, err := readTextSource(cmd, "content", args[1:], false)
+			content, err := readDocumentWriteSource(cmd, "content", args[1:], false)
 			if err != nil {
 				return err
 			}
@@ -301,4 +301,14 @@ func docUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&summary, "summary", "", "Revision change summary")
 	cmd.Flags().BoolVar(&archived, "archived", false, "Archive or unarchive the document")
 	return cmd
+}
+
+func readDocumentWriteSource(cmd *cobra.Command, field string, args []string, required bool) (*string, error) {
+	value, err := readTextSource(cmd, field, args, required)
+	// Shell arguments preserve a typed backslash-n. File, stdin and MCP inputs
+	// preserve literal Markdown without guessing which escapes the writer meant.
+	if err == nil && value != nil && cmd.Flags().Changed(field) && hasRunTokenContext() && strings.Contains(*value, `\n`) {
+		return nil, usageErrorf("use actual line breaks or --%s-file for multiline Markdown or literal backslash-n", field)
+	}
+	return value, err
 }

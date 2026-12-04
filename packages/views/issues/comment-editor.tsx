@@ -324,10 +324,17 @@ export function CommentEditor({
             }}
             onBlur={() => setMention(undefined)}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !open) {
+              if (event.nativeEvent.isComposing || composing.current) return;
+              const discussion = comment === "discussion";
+              const shortcut = (event.metaKey || event.ctrlKey) && (discussion || !open);
+              if (event.key === "Enter" && (shortcut || discussion && !open && !event.shiftKey && !event.altKey)) {
                 event.preventDefault();
-                submitForm();
+                if (!event.repeat) submitForm();
+                return;
+              }
+              if (discussion && event.key === "Escape" && !open && !pending) {
+                event.preventDefault();
+                onCancel?.();
                 return;
               }
               if (!mention) return;
@@ -338,7 +345,7 @@ export function CommentEditor({
                 event.preventDefault();
                 const direction = event.key === "ArrowDown" ? 1 : -1;
                 setActive((activeIndex + direction + suggestions.length) % suggestions.length);
-              } else if (open && event.key === "Enter") {
+              } else if (open && event.key === "Enter" && (!discussion || !event.shiftKey && !event.altKey)) {
                 event.preventDefault();
                 const option = suggestions[activeIndex];
                 if (option) selectMention(option);

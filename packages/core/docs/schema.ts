@@ -1,5 +1,14 @@
 import { z } from "zod";
 import { timestamp, withUnknown } from "../api/work-fields";
+import { RunSchema } from "../runs/schema";
+
+export const DocDiscussionRunsSchema = z.object({
+  runs: z.array(z.object({ thread_id: z.string(), run: RunSchema }).transform(({ thread_id, run }) => ({
+    threadId: thread_id,
+    run,
+  }))).nullish().transform(runs => runs ?? []),
+});
+export type DocDiscussionRuns = z.infer<typeof DocDiscussionRunsSchema>;
 
 export const DocActorTypeSchema = withUnknown(["member", "agent", "squad"]);
 export type DocActorType = z.infer<typeof DocActorTypeSchema>;

@@ -435,6 +435,14 @@ make check
 - [安全策略](SECURITY.md)
 - [Apache-2.0 许可证](LICENSE)
 
+### 文档讨论
+
+选中正文后点「评论」，即可在右侧讨论栏看到带原文引用的草稿。原文会持续高亮，点击已保存的高亮可打开对应讨论。按 Enter 或 Cmd/Ctrl+Enter 发送，Shift+Enter 换行，Esc 取消。文档标题栏显示未解决的数量，可以在讨论栏解决或重新打开讨论。
+
+在讨论里 @ 智能体即可请它编辑文档，最终回复由接力发回原讨论。这类运行只能读取任务数据，接力官也遵循这一规则。能查看文档的成员可以看到当前步骤、运行时长和完整日志，发起运行的成员可以停止运行。
+
+智能体通过 `baton doc edit --new-file` 或 `baton doc update --content-file` 传入多行 Markdown，保留实际换行和原文中的反斜杠。MCP 工具直接接受 Markdown 字符串。
+
 ### 实时文档协作服务的升级
 
 升级前备份 PostgreSQL 和协同状态卷。运行迁移后，Go 服务负责正文和历史，单个 Node 服务负责实时会话。运行 `openssl rand -hex 32` 生成随机密钥；密钥短于 32 字节时 Go 使用单人模式。把同一份密钥写入部署环境的 `BATON_COLLAB_SECRET`，配置 `BATON_COLLAB_URL=http://collab:8081`、`BATON_COLLAB_INTERNAL_ADDR=0.0.0.0:8082`，然后执行：

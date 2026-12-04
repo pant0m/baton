@@ -3,7 +3,7 @@ import { Avatar, Button, TerminalIcon } from "@baton/ui";
 import { t } from "../i18n";
 import { RunDuration, RunRetryButton, RunStopButton, RunWaitReasonText } from "../runs/run-display";
 import { agentName } from "../shared/actor-options";
-import { RunLiveActivity } from "./run-live-activity";
+import { RunLiveActivity } from "../shared/run-live-activity";
 
 export default function CommentRunActivity({ run, agents, onOpenFullLog, retry }: {
   run: Run; agents?: readonly Agent[]; onOpenFullLog: () => void; retry: boolean;

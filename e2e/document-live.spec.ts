@@ -57,6 +57,22 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
           headers: { "X-Workspace-ID": ws.id },
         })
       ).json();
+    const paragraphs = (p: Page) =>
+      body(p)
+        .locator(":scope > p")
+        .evaluateAll((nodes) =>
+          nodes
+            .map((node) => {
+              const copy = node.cloneNode(true) as HTMLElement;
+              copy
+                .querySelectorAll(
+                  ".ProseMirror-yjs-cursor,[data-author-avatar]",
+                )
+                .forEach((decoration) => decoration.remove());
+              return copy.textContent;
+            })
+            .join("\n\n"),
+        );
     const me = (await (await page.request.get("/api/me")).json()).user;
     await expect(
       page.locator('[data-visitor="' + me.id + '"]'),
@@ -98,8 +114,9 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
       me.name,
     );
     await append(page, 1, "-local");
+    await expect.poll(() => paragraphs(peer)).toBe("First alpha\n\nSecond beta-local");
     await append(peer, 1, "-peer");
-    await expect(body(page)).toContainText("-local-peer");
+    await expect.poll(() => paragraphs(page)).toBe("First alpha\n\nSecond beta-local-peer");
     await page.keyboard.press("ControlOrMeta+z");
     await expect
       .poll(async () => (await read()).content)
@@ -111,22 +128,6 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
     ).toHaveValue("Renamed");
     expect((await read()).content).toBe("First alpha\n\nSecond beta-peer");
     await Promise.all([append(page, 0, "-A"), append(peer, 0, "-B")]);
-    const paragraphs = (p: Page) =>
-      body(p)
-        .locator(":scope > p")
-        .evaluateAll((nodes) =>
-          nodes
-            .map((node) => {
-              const copy = node.cloneNode(true) as HTMLElement;
-              copy
-                .querySelectorAll(
-                  ".ProseMirror-yjs-cursor,[data-author-avatar]",
-                )
-                .forEach((decoration) => decoration.remove());
-              return copy.textContent;
-            })
-            .join("\n\n"),
-        );
     await expect
       .poll(async () => {
         const saved: string = (await read()).content;
@@ -500,24 +501,34 @@ test("an agent patch preserves the cursor and pending typing and records its own
   await page.goto(d.route);
   await expect(live(page)).toBeVisible();
   await append(page, 0, " typing");
+  await body(page).evaluate(el => {
+    const observer = new MutationObserver(() => {
+      if (el.textContent?.includes("Agent patch\\n")) el.setAttribute("data-escaped-line-break-seen", "true");
+    });
+    observer.observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  const replacement = "Agent patch\n\n1. Prepare\n2. Open\n3. Review\n\nExample: `\\n`";
   const edit = await page.request.post(d.path + "/edit", {
     headers: { ...headers, Authorization: "Bearer " + run_token },
-    data: { old: "Second", new: "Agent patch" },
+    data: { old: "Second", new: replacement },
   });
   expect(edit.ok()).toBe(true);
   await expect(
     page.locator('[data-visitor="' + actor.id + '"]'),
   ).toHaveAttribute("title", "DocReviewer");
   await expect(body(page)).toContainText("Agent patch");
+  await expect(body(page).locator("ol > li")).toHaveText(["Prepare", "Open", "Review"]);
+  await expect(body(page).locator("code")).toHaveText("\\n");
+  await expect(body(page)).not.toHaveAttribute("data-escaped-line-break-seen");
   await page.keyboard.insertText(" here");
   await expect
     .poll(async () => (await d.read()).content)
-    .toBe("First typing here\n\nAgent patch");
+    .toBe("First typing here\n\n" + replacement);
   const history = await page.request.get(d.path + "/revisions/3", {
     headers: { "X-Workspace-ID": d.ws.id },
   });
   expect(await history.json()).toMatchObject({
-    content: "First typing\n\nAgent patch",
+    content: "First typing\n\n" + replacement,
   });
   await expect(page.locator('[data-visitor="' + actor.id + '"]')).toBeHidden();
 });
@@ -563,10 +574,13 @@ test("discussion anchors, block and mention menus and image paste reach a second
     await peer.getByRole("button", { name: t("docMore") }).click();
     await body(page).getByText("bold", { exact: true }).dblclick();
     await page.getByRole("button", { name: t("docSelectionComment") }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel(t("docCommentBodyLabel")).fill("Discuss");
-    await dialog.getByRole("button", { name: t("docCommentSubmit") }).click();
+    const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
+    const draft = inspector.getByRole("group", { name: t("docCommentPopoverTitle") });
+    await expect(draft.locator("blockquote")).toHaveText("bold");
+    await draft.getByPlaceholder(t("docCommentBodyLabel")).fill("Discuss");
+    await draft.getByRole("button", { name: t("docCommentSubmit") }).click();
     await expect(body(peer).locator("[data-thread]")).toHaveText("bold");
+    await page.getByRole("button", { name: t("close"), exact: true }).click();
     await body(page).getByText("Last", { exact: true }).click();
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");

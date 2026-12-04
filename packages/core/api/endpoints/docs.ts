@@ -5,6 +5,7 @@ import {
   createDocFolderBody,
   DeleteDocResultSchema,
   DocCommentListSchema,
+  DocDiscussionRunsSchema,
   DocFolderListSchema,
   DocFolderSchema,
   DocListSchema,
@@ -121,6 +122,9 @@ export function docEndpoints({ request, requestText }: RequestContext) {
         scope,
         (data) => DocCommentListSchema.parse(data),
       );
+    },
+    listDocDiscussionRuns(id, scope = {}) {
+      return request(() => docPath(id) + "/discussion-runs", scope, data => DocDiscussionRunsSchema.parse(data));
     },
     createDocComment(id, input, scope = {}) {
       return request(

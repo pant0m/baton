@@ -428,6 +428,14 @@ pnpm test:e2e       # Run Playwright E2E suite standalone
 - [Security Policy](SECURITY.md)
 - Licensed under the [Apache License 2.0](LICENSE).
 
+### Document discussions
+
+Select text and choose **Comment** to open a draft in the discussion sidebar. The selected passage stays highlighted, and clicking a saved highlight opens its thread. Use Enter or Cmd/Ctrl+Enter to send, Shift+Enter for a line break, and Esc to cancel. The document header shows the number of unresolved threads. Resolve and reopen threads from the sidebar.
+
+Mention an agent in a discussion to ask it to edit the document. Baton posts its final reply in the same thread. The agent, including the Chief of Staff, can read issue data during this run. Issue creation and updates require a separate work context. Document readers can see the latest step, elapsed time, and full run log. The member who started the run can stop it.
+
+Agent CLI commands accept multiline Markdown from `baton doc edit --new-file` or `baton doc update --content-file`. These inputs preserve both line breaks and intentional backslashes. MCP tools accept the Markdown as a string.
+
 ### Optional live document service
 
 For local development, put `BATON_COLLAB_URL=http://127.0.0.1:8081`, a shared `BATON_COLLAB_SECRET`, and `BATON_COLLAB_INTERNAL_URL=http://127.0.0.1:8082` in the root `.env`. Start Go with these settings and run `make collab-dev` in a second terminal.

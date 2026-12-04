@@ -1,7 +1,7 @@
 import type { LogStep } from "@baton/core";
 import { StatusDot } from "@baton/ui";
 import { t } from "../i18n";
-import { formatStepDuration } from "../runs/run-display";
+import { formatStepDuration } from "./run-timing";
 import { describeVisibleStep, formatActionLine, StepKindChip, stepKey, type VisibleStepCategory } from "./run-live-step";
 
 function StepStatusIndicator({ step, category }: { step: LogStep; category: VisibleStepCategory }) {

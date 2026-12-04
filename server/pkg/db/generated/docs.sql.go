@@ -727,6 +727,98 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 	return items, nil
 }
 
+const listDocDiscussionRuns = `-- name: ListDocDiscussionRuns :many
+SELECT chats.doc_thread_id, runs.id, runs.workspace_id, runs.issue_id, runs.agent_id, runs.runtime_id, runs.trigger_kind, runs.triggered_by_type, runs.triggered_by_id, runs.status, runs.attempt, runs.retry_of_run_id, runs.generation, runs.failure_kind, runs.failure_message, runs.session_id, runs.claimed_at, runs.started_at, runs.finished_at, runs.last_heartbeat_at, runs.created_at, runs.updated_at, runs.acked_seq, runs.chat_id, runs.chat_turn_seq, runs.squad_id, runs.is_guest, runs.workflow_step, runs.trigger_context, runs.run_mode, runs.steerable, runs.branch_name, runs.leftover_ref, runs.context_receipt, runs.first_delivery_at, runs.delivery_tracking_enabled, runs.directory_wait_blocker_id, runs.pr_url, runs.verification_results, runs.route_index, runs.routed_from_run_id, runs.route_reason, runs.effective_model, runs.effective_thinking_level, runs.context_seq, runs.continuation_summary, runs.continuation_fresh_session, runs.continuation_hop, runs.wakeup_id, runs.silent_checkin_at, runs.silent_checkin_note
+FROM doc_comments root
+JOIN chats ON chats.workspace_id = root.workspace_id AND chats.doc_id = root.doc_id AND chats.doc_thread_id = root.id
+JOIN runs ON runs.workspace_id = chats.workspace_id AND runs.chat_id = chats.id
+WHERE root.workspace_id = $1 AND root.doc_id = $2 AND root.parent_id IS NULL
+    AND runs.status IN ('queued', 'claimed', 'running')
+ORDER BY runs.created_at, runs.id
+`
+
+type ListDocDiscussionRunsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+type ListDocDiscussionRunsRow struct {
+	DocThreadID pgtype.UUID `json:"doc_thread_id"`
+	Run         Run         `json:"run"`
+}
+
+func (q *Queries) ListDocDiscussionRuns(ctx context.Context, arg ListDocDiscussionRunsParams) ([]ListDocDiscussionRunsRow, error) {
+	rows, err := q.db.Query(ctx, listDocDiscussionRuns, arg.WorkspaceID, arg.DocID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDocDiscussionRunsRow{}
+	for rows.Next() {
+		var i ListDocDiscussionRunsRow
+		if err := rows.Scan(
+			&i.DocThreadID,
+			&i.Run.ID,
+			&i.Run.WorkspaceID,
+			&i.Run.IssueID,
+			&i.Run.AgentID,
+			&i.Run.RuntimeID,
+			&i.Run.TriggerKind,
+			&i.Run.TriggeredByType,
+			&i.Run.TriggeredByID,
+			&i.Run.Status,
+			&i.Run.Attempt,
+			&i.Run.RetryOfRunID,
+			&i.Run.Generation,
+			&i.Run.FailureKind,
+			&i.Run.FailureMessage,
+			&i.Run.SessionID,
+			&i.Run.ClaimedAt,
+			&i.Run.StartedAt,
+			&i.Run.FinishedAt,
+			&i.Run.LastHeartbeatAt,
+			&i.Run.CreatedAt,
+			&i.Run.UpdatedAt,
+			&i.Run.AckedSeq,
+			&i.Run.ChatID,
+			&i.Run.ChatTurnSeq,
+			&i.Run.SquadID,
+			&i.Run.IsGuest,
+			&i.Run.WorkflowStep,
+			&i.Run.TriggerContext,
+			&i.Run.RunMode,
+			&i.Run.Steerable,
+			&i.Run.BranchName,
+			&i.Run.LeftoverRef,
+			&i.Run.ContextReceipt,
+			&i.Run.FirstDeliveryAt,
+			&i.Run.DeliveryTrackingEnabled,
+			&i.Run.DirectoryWaitBlockerID,
+			&i.Run.PrUrl,
+			&i.Run.VerificationResults,
+			&i.Run.RouteIndex,
+			&i.Run.RoutedFromRunID,
+			&i.Run.RouteReason,
+			&i.Run.EffectiveModel,
+			&i.Run.EffectiveThinkingLevel,
+			&i.Run.ContextSeq,
+			&i.Run.ContinuationSummary,
+			&i.Run.ContinuationFreshSession,
+			&i.Run.ContinuationHop,
+			&i.Run.WakeupID,
+			&i.Run.SilentCheckinAt,
+			&i.Run.SilentCheckinNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocHistoryGroups = `-- name: ListDocHistoryGroups :many
 SELECT r.id, r.workspace_id, r.doc_id, r.revision, r.title, r.content, r.summary, r.author_type, r.author_id, r.created_at, r.block_authors, r.run_id, r.source, r.group_revision, r.group_started_at, r.deliverable_pinned, r.contributors FROM doc_revisions r
 WHERE r.workspace_id = $1 AND r.doc_id = $2

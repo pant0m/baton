@@ -891,6 +891,11 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				return err
 			}
 		}
+		if run, ok := RunPrincipalFrom(ctx); ok && run.IsDocDiscussion {
+			if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
+		}
 		icon := current.Icon
 		if newIcon != nil {
 			icon = *newIcon

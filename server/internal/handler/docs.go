@@ -89,9 +89,35 @@ func (h *Handler) docRoutes(actor chi.Router) {
 	actor.Get("/api/docs/{id}/revisions", h.listDocRevisions)
 	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/rollback", h.rollbackDoc)
 	actor.Get("/api/docs/{id}/comments", h.listDocComments)
+	actor.Get("/api/docs/{id}/discussion-runs", h.listDocDiscussionRuns)
 	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/comments", h.createDocComment)
 	actor.With(denyOrdinaryChatRunDocWrites).Patch("/api/docs/{id}/comments/{commentId}", h.updateDocComment)
 	actor.With(denyOrdinaryChatRunDocWrites).Delete("/api/docs/{id}/comments/{commentId}", h.deleteDocComment)
+}
+
+func (h *Handler) listDocDiscussionRuns(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	runs, err := h.docs.ListDiscussionRuns(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeDocError(w, "list document discussion runs", err)
+		return
+	}
+	type discussionRun struct {
+		ThreadID uuid.UUID   `json:"thread_id"`
+		Run      runResponse `json:"run"`
+	}
+	out := make([]discussionRun, 0, len(runs))
+	for _, row := range runs {
+		out = append(out, discussionRun{ThreadID: row.DocThreadID.Bytes, Run: toRunResponse(row.Run)})
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, struct {
+		Runs []discussionRun `json:"runs"`
+	}{Runs: out})
 }
 
 func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error) {

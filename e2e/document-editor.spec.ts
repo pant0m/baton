@@ -210,29 +210,37 @@ test("rich previews, workspace chips, image paste and drop survive save and relo
 test("selection comments highlight rich text and detach after deletion", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
   const { body } = await openDoc(page, "First **bold** text\n\nLast");
   await body.getByText("bold", { exact: true }).dblclick();
   await page
     .getByRole("button", { name: t("docSelectionComment"), exact: true })
     .click();
-  const dialog = page.getByRole("dialog", {
+  const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
+  const draft = inspector.getByRole("group", {
     name: t("docCommentPopoverTitle"),
   });
-  await expect(dialog.getByLabel(t("docCommentQuoteLabel"))).toHaveValue(
-    "bold",
-  );
-  await dialog.getByLabel(t("docCommentBodyLabel")).fill("Discuss wording");
-  await dialog.getByRole("button", { name: t("docCommentSubmit") }).click();
-  await expect(dialog).toBeHidden();
+  await expect(draft.locator("blockquote")).toHaveText("bold");
+  await expect(body.locator("[data-thread-draft]")).toHaveText("bold");
+  const composer = draft.getByPlaceholder(t("docCommentBodyLabel"));
+  await expect(composer).toBeFocused();
+  await composer.fill("Discuss wording");
+  await composer.press("Enter");
+  await expect(draft).toBeHidden();
   const mark = body.locator("[data-thread]");
   await expect(mark).toHaveText("bold");
-  await page
-    .getByRole("button", { name: new RegExp(t("docTabComments")) })
-    .click();
+  const header = page.getByRole("button", { name: t("docTabComments") + " 1", exact: true });
+  await expect(header).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: t("close"), exact: true }).click();
+  await expect(header).toHaveAttribute("aria-expanded", "false");
   await mark.click();
-  await expect(
-    page.getByText("Discuss wording", { exact: true }),
-  ).toBeVisible();
+  await expect(inspector.getByText("Discuss wording", { exact: true })).toBeVisible();
+  await inspector.getByRole("button", { name: t("docCommentReply"), exact: true }).click();
+  const reply = inspector.getByPlaceholder(t("docCommentBodyLabel"));
+  await reply.fill("Agreed");
+  await reply.press("ControlOrMeta+Enter");
+  await expect(inspector.getByText("Agreed", { exact: true })).toBeVisible();
+  await expect(header).toBeVisible();
   await mark.dblclick();
   await page.keyboard.press("Backspace");
   await expect(mark).toHaveCount(0);
@@ -341,8 +349,9 @@ test("discussions jump to the selected repeat and to unique legacy markdown quot
       original.call(this, options);
     };
   });
-  const jump = page.getByText("Selected repeat", {exact: true}).locator("xpath=ancestor::li[1]")
-    .getByRole("button", {name: /跳转到原文|Jump to passage/u}).first();
+  const thread = await body.locator("[data-thread]").filter({ hasText: "repeat" }).getAttribute("data-thread");
+  const jump = page.locator(`[id="thread-${thread}"]`)
+    .getByRole("button", {name: /跳转到原文|Jump to passage/u});
   await jump.click();
   await expect(page.locator("html")).toHaveAttribute("data-jumped-to", "second repeat there");
 });

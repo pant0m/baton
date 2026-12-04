@@ -119,12 +119,22 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		if err != nil {
 			return RunPrincipal{}, fmt.Errorf("verify run token chat: %w", err)
 		}
-		delegatedChat = chat.IssueCreation
+		delegatedChat = chat.IssueCreation && !chat.DocID.Valid
 		issueCreation = delegatedChat && triggerUserID != uuid.Nil && chat.OwnerUserID == triggerUserID && chat.AgentID == row.AgentID
 		if issueCreation {
 			issueCreationProjectID = chat.IssueCreationProjectID.Bytes
 		}
-		if chat.DocID.Valid && chat.DocThreadID.Valid {
+		if chat.DocID.Valid {
+			if !chat.DocThreadID.Valid || triggerUserID == uuid.Nil {
+				return RunPrincipal{}, ErrInvalidRunToken
+			}
+			_, err := s.queries.GetChat(ctx, db.GetChatParams{WorkspaceID: row.WorkspaceID, ID: chat.ID, OwnerUserID: triggerUserID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return RunPrincipal{}, ErrInvalidRunToken
+			}
+			if err != nil {
+				return RunPrincipal{}, fmt.Errorf("verify run token discussion access: %w", err)
+			}
 			isDocDiscussion = true
 			docID = chat.DocID.Bytes
 			docThreadID = chat.DocThreadID.Bytes
@@ -133,7 +143,7 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
 		WorkspaceID: row.WorkspaceID, SquadID: squadID, WakeupID: run.WakeupID.Bytes, DocID: docID, DocThreadID: docThreadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat && !isDocDiscussion, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil
 }

@@ -240,6 +240,9 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
       if (url.pathname === "/api/docs/doc-root/comments" && method === "GET") {
         return Response.json({ comments });
       }
+      if (url.pathname === "/api/docs/doc-root/discussion-runs") {
+        return Response.json({ runs: [] });
+      }
       if (url.pathname === "/api/docs/doc-root/comments" && method === "POST") {
         const input = body as { body: string; anchor_quote?: string; mention_agent_id?: string };
         const created = {
@@ -303,18 +306,22 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   expect(optionValues).toEqual(["", "doc-peer"]);
   fireEvent.click(within(moveDialog).getByRole("button", { name: t("cancel") }));
 
-  // Inline comment popover with anchor quote + @Agent wake -> creates comment and switches to Comments tab
-  fireEvent.click(screen.getByRole("button", {name:new RegExp(t("docTabComments"))}));
-  fireEvent.click(screen.getByRole("button", { name: t("docAddCommentAction") }));
-  const popover = await screen.findByRole("dialog", { name: t("docCommentPopoverTitle") });
-  fireEvent.change(within(popover).getByLabelText(t("docCommentQuoteLabel")), {
-    target: { value: "Typed contracts govern all layers." },
+  const editor = (screen.getByLabelText(t("docContentLabel")) as HTMLElement & { editor: Editor }).editor;
+  act(() => {
+    editor.view.focus();
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Typed contracts govern all layers.") {
+        editor.commands.setTextSelection({ from: pos, to: pos + node.nodeSize });
+      }
+    });
   });
-  fireEvent.change(within(popover).getByLabelText(t("docCommentBodyLabel")), {
+  fireEvent.click(await screen.findByRole("button", { name: t("docSelectionComment") }));
+  const draft = await within(inspector).findByRole("group", { name: t("docCommentPopoverTitle") });
+  fireEvent.change(within(draft).getByLabelText(t("docCommentBodyLabel")), {
     target: { value: "Expand examples @Disp" },
   });
-  fireEvent.click(await within(popover).findByRole("option", { name: /Dispatch Bot/u }));
-  fireEvent.click(within(popover).getByRole("button", { name: t("docCommentSubmit") }));
+  fireEvent.click(await within(draft).findByRole("option", { name: /Dispatch Bot/u }));
+  fireEvent.keyDown(within(draft).getByLabelText(t("docCommentBodyLabel")), { key: "Enter", metaKey: true });
 
   await waitFor(() =>
     expect(writes.at(-1)).toEqual({

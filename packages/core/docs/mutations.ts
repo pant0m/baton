@@ -90,7 +90,7 @@ export function useCreateDocCommentMutation(api: ApiClient, wsId: string) {
       api.createDocComment(docId, input, { workspaceId: wsId }),
     onSuccess: async (comment, { docId }) => {
       await Promise.all([
-        invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, docId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, docId) }),
         ...(comment.chatId
           ? [invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId), exact: false })]
           : []),
@@ -118,7 +118,7 @@ export function useDeleteDocCommentMutation(api: ApiClient, wsId: string) {
     mutationFn: ({ docId, commentId }: { docId: string; commentId: string }) =>
       api.deleteDocComment(docId, commentId, { workspaceId: wsId }),
     onSuccess: async (_, { docId }) => {
-      await invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, docId), exact: true });
+      await invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, docId) });
     },
   });
 }

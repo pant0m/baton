@@ -24,7 +24,7 @@ import { NewComment } from "./comment-thread";
 import { IssueCommentRunThread } from "./issue-comment-run-thread";
 import { actorLabel, IssueTime } from "./issue-display";
 
-const RunLiveActivity = lazy(() => import("./run-live-activity").then(module => ({ default: module.RunLiveActivity })));
+const RunLiveActivity = lazy(() => import("../shared/run-live-activity").then(module => ({ default: module.RunLiveActivity })));
 
 type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
 

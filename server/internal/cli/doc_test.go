@@ -232,3 +232,45 @@ func TestDocEditCLIWireAndOldServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentDocumentWritesRequireActualLineBreaksInInlineFlags(t *testing.T) {
+	testHome(t)
+	const id = "99999999-1111-2222-3333-444444444444"
+	const markdown = "Opening day\n\n1. Prepare\n2. Open\n\nExample: `\\n`"
+	var written []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ New, Content string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		written = append(written, body.New+body.Content)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"revision":3}`)
+	}))
+	defer srv.Close()
+	t.Setenv("BATON_RUN_TOKEN", "bat_run_"+strings.Repeat("1", 40))
+	t.Setenv("BATON_API_URL", srv.URL)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	file := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(file, []byte(markdown), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args  []string
+		field string
+	}{
+		{[]string{"doc", "edit", id, "--old", "quote"}, "new"},
+		{[]string{"doc", "update", id, "--expected-revision", "2"}, "content"},
+	} {
+		_, err := runCLI(t.Context(), Deps{}, "", append(tc.args, "--"+tc.field, `Opening day\n\n1. Prepare\n2. Open`)...)
+		if err == nil || !strings.Contains(err.Error(), "--"+tc.field+"-file") {
+			t.Fatalf("--%s accepted escaped line breaks: %v", tc.field, err)
+		}
+		if _, err = runCLI(t.Context(), Deps{}, "", append(tc.args, "--"+tc.field+"-file", file)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(written) != 2 || written[0] != markdown || written[1] != markdown {
+		t.Fatalf("expected two byte-preserving file writes: %q", written)
+	}
+}

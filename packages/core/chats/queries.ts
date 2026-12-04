@@ -92,7 +92,7 @@ export async function drainChatRunEvents(
 
 export function chatRunEventsQueryOptions(api: ApiClient, wsId: string, chatId: string, runId: string) {
   const queryKey = workKeys.chatRunEvents(wsId, chatId, runId);
-  return queryOptions({
+  return queryOptions<RunEventPage>({
     queryKey,
     async queryFn({ client, signal }) {
       let merged = client.getQueryData<RunEventPage>(queryKey) ?? { events: [], hasMore: false, nextAfterSeq: 0 };

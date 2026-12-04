@@ -10,7 +10,6 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 export type Author = NonNullable<DocDetail["block_authors"]>[number];
 export type BodyInfo = {
   outline: { text: string; level: number; line: number; slug: string }[];
-  text: string;
   attached?: ReadonlySet<string>;
 };
 function leafText(node: Node): string {
@@ -30,10 +29,7 @@ export function bodyInfo(doc: Node): BodyInfo {
         level: node.attrs.level,
       });
   });
-  return {
-    outline,
-    text: doc.textBetween(0, doc.content.size, "\n\n", leafText),
-  };
+  return { outline };
 }
 
 export type SelectionAnchor = {
@@ -87,6 +83,7 @@ export function decorations(
   >[],
   avatar: (a: Author, pos: number) => Decoration,
   tooltip: (a: Author) => string,
+  draft?: SelectionAnchor,
 ) {
   const items: Decoration[] = [];
   doc.forEach((node, pos, index) => {
@@ -116,7 +113,8 @@ export function decorations(
         }),
       );
   });
-  if (comments.some((c) => !c.parentId && c.anchorQuote)) {
+  const anchors = draft?.anchorQuote ? [...comments, { ...draft, id: null, parentId: null }] : comments;
+  if (anchors.some((c) => !c.parentId && c.anchorQuote)) {
     let text = "";
     const positions: number[] = [];
     let firstBlock = true;
@@ -138,13 +136,14 @@ export function decorations(
       for (let i = 0; i < value.length; i++)
         positions.push(node.isText ? pos + i : pos);
     });
-    for (const c of comments) {
+    for (const c of anchors) {
       if (c.parentId || !c.anchorQuote) continue;
       let quote = c.anchorQuote;
       if (!text.includes(quote)) {
         // Older discussions selected source Markdown, including formatting.
         if (!encode(doc).includes(quote)) continue;
-        quote = bodyInfo(decode(quote, doc.type.schema)).text;
+        const decoded = decode(quote, doc.type.schema);
+        quote = decoded.textBetween(0, decoded.content.size, "\n\n", leafText);
         if (!quote || text.indexOf(quote) !== text.lastIndexOf(quote)) continue;
       }
       let best = -1,
@@ -177,10 +176,10 @@ export function decorations(
         last = positions[best + quote.length - 1];
       if (from !== undefined && from >= 0 && last !== undefined && last >= from)
         items.push(
-          Decoration.inline(from, last + 1, {
-            class: "bg-warning-surface underline decoration-dotted",
-            "data-thread": c.id,
-          }, { thread: c.id }),
+          Decoration.inline(from, last + 1, c.id
+            ? { class: "cursor-pointer bg-warning-surface underline decoration-dotted", "data-thread": c.id }
+            : { class: "bg-warning-surface underline decoration-dotted", "data-thread-draft": "true" },
+          { thread: c.id }),
         );
     }
   }

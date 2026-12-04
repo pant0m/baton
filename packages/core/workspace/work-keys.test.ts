@@ -87,6 +87,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   docFolders: [],
   docRevisions: ["doc-1"],
   docComments: ["doc-1"],
+  docDiscussionRuns: ["doc-1"],
   inbox: ["inbox"],
   plugins: [],
   pluginCatalog: [],

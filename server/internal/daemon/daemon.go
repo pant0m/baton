@@ -1451,9 +1451,12 @@ func safePreparationFailureCode(kind string) string {
 const maxContextAckSkills = 1000
 
 func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) string {
-	instructions := strings.TrimSpace(bundle.Agent.Instructions + "\nA mention://doc/<id> link points to a workspace document. Read its current Markdown with baton doc get <id>. Use baton doc edit for a local change and baton doc update with the revision you read for a full rewrite. If the document command is missing, upgrade the Baton CLI.")
+	instructions := strings.TrimSpace(bundle.Agent.Instructions + "\nA mention://doc/<id> link points to a workspace document. Read its current Markdown with baton doc get <id>. Use baton doc edit for a local change and baton doc update with the revision you read for a full rewrite. For multiline Markdown, use --new-file or --content-file with actual line breaks, or send the Markdown string directly to the corresponding MCP tool. If the document command is missing, upgrade the Baton CLI.")
 	if scope != "chat" {
 		return instructions
+	}
+	if bundle.Chat != nil && bundle.Chat.DocumentDiscussion {
+		return instructions + "\nThis run was requested in a document discussion. Read the document and thread identified in the request, make the requested edit directly in the document, and describe the result in your final reply. Baton posts that reply to the same discussion. Keep issue and project data read-only."
 	}
 	chatType := "private chat"
 	if bundle.Chat != nil && bundle.Chat.Visibility == "workspace" {

@@ -1,19 +1,20 @@
 "use client";
 
-import { assembleRunLog, runEventsQueryOptions, type Run } from "@baton/core";
+import { assembleRunLog, chatRunEventsQueryOptions, runEventsQueryOptions, type Run } from "@baton/core";
 import { Button, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useMemo, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
-import { isActiveRun } from "../runs/run-display";
+import { isActiveRun } from "./run-timing";
 import { describeVisibleStep, formatActionLine, isVisibleStep, StepKindChip } from "./run-live-step";
 
 const RunLiveSteps = lazy(() => import("./run-live-steps"));
 
-export function RunLiveActivity({ run, onOpenFullLog, thread }: {
+export function RunLiveActivity({ run, chatId, onOpenFullLog, thread }: {
   run: Pick<Run, "id" | "status">;
+  chatId?: string;
   onOpenFullLog: () => void;
   thread?: { agent: ReactNode; actions: ReactNode };
 }) {
@@ -23,9 +24,9 @@ export function RunLiveActivity({ run, onOpenFullLog, thread }: {
   const [expanded, setExpanded] = useState(false);
   const isRunning = run.status === "running";
   const eventsQuery = useQuery({
-    ...runEventsQueryOptions(api, workspaceId, run.id),
+    ...(chatId ? chatRunEventsQueryOptions(api, workspaceId, chatId, run.id) : runEventsQueryOptions(api, workspaceId, run.id)),
     enabled: isRunning,
-    refetchInterval: isRunning ? 4_000 : false,
+    refetchInterval: isRunning ? (chatId ? 2_000 : 4_000) : false,
   });
 
   const visibleSteps = useMemo(() => assembleRunLog(eventsQuery.data?.events ?? []).filter(isVisibleStep), [eventsQuery.data?.events]);
