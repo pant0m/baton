@@ -18,16 +18,20 @@ const agentsPath = "/api/agents"
 var agentColumns = []string{"ID", "NAME", "RUNTIME", "MODEL", "STATUS"}
 
 type agentRow struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	Description    string  `json:"description"`
-	Instructions   string  `json:"instructions"`
-	RuntimeID      *string `json:"runtime_id"`
-	Model          string  `json:"model"`
-	ThinkingLevel  string  `json:"thinking_level"`
-	MaxConcurrency int     `json:"max_concurrency"`
-	ArchivedAt     *string `json:"archived_at"`
-	Visibility     string  `json:"visibility"`
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	Description          string `json:"description"`
+	Instructions         string `json:"instructions"`
+	RuntimeID            *string `json:"runtime_id"`
+	Model                string `json:"model"`
+	ThinkingLevel        string `json:"thinking_level"`
+	MaxConcurrency       int    `json:"max_concurrency"`
+	ArchivedAt           *string `json:"archived_at"`
+	Visibility           string `json:"visibility"`
+	ConversationStarters []struct {
+		Label  string `json:"label"`
+		Prompt string `json:"prompt"`
+	} `json:"conversation_starters"`
 }
 
 func (row agentRow) status() string {
@@ -65,6 +69,7 @@ func agentCommand(deps Deps) *cobra.Command {
 		agentListCommand(deps),
 		agentGetCommand(deps),
 		agentCreateCommand(deps),
+		agentCopyCommand(deps),
 		agentUpdateCommand(deps),
 		agentArchiveCommand(deps),
 		agentRestoreCommand(deps),
@@ -252,6 +257,152 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace or private)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
+	return cmd
+}
+
+func copyAgent(ctx context.Context, client *Client, sourceID string, overrides map[string]any, includeSkills bool) (json.RawMessage, error) {
+	var src agentRow
+	if err := client.Do(ctx, http.MethodGet, agentPath(sourceID), nil, &src); err != nil {
+		return nil, err
+	}
+	payload := map[string]any{}
+	if src.Description != "" {
+		payload["description"] = src.Description
+	}
+	if src.Instructions != "" {
+		payload["instructions"] = src.Instructions
+	}
+	if src.RuntimeID != nil && *src.RuntimeID != "" {
+		payload["runtime_id"] = *src.RuntimeID
+	}
+	if src.Model != "" {
+		payload["model"] = src.Model
+	}
+	if src.ThinkingLevel != "" {
+		payload["thinking_level"] = src.ThinkingLevel
+	}
+	if src.MaxConcurrency > 0 {
+		payload["max_concurrency"] = src.MaxConcurrency
+	}
+	if src.Visibility != "" {
+		payload["visibility"] = src.Visibility
+	}
+	if len(src.ConversationStarters) > 0 {
+		payload["conversation_starters"] = src.ConversationStarters
+	}
+	for k, v := range overrides {
+		payload[k] = v
+	}
+	var createdRaw json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, agentsPath, payload, &createdRaw); err != nil {
+		return nil, err
+	}
+	if includeSkills {
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(createdRaw, &created); err == nil && created.ID != "" {
+			var srcSkills struct {
+				Skills []struct {
+					SkillID string `json:"skill_id"`
+					Enabled bool   `json:"enabled"`
+				} `json:"skills"`
+			}
+			if err := client.Do(ctx, http.MethodGet, agentPath(sourceID)+"/skills", nil, &srcSkills); err != nil {
+				return nil, err
+			}
+			target := make(map[string]struct{}, len(srcSkills.Skills))
+			for _, sk := range srcSkills.Skills {
+				if sk.Enabled && sk.SkillID != "" {
+					target[sk.SkillID] = struct{}{}
+				}
+			}
+			if len(target) > 0 {
+				if _, err := setAgentSkills(ctx, client, created.ID, target); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return createdRaw, nil
+}
+
+func agentCopyCommand(deps Deps) *cobra.Command {
+	var (
+		name           string
+		description    string
+		runtimeID      string
+		model          string
+		thinkingLevel  string
+		maxConcurrency int
+		visibility     string
+		copySkills     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "copy <source-id> --name <name>",
+		Short: "Copy an existing agent's portable configuration (excluding env vars and custom args)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			instructions, err := readTextSource(cmd, "instructions", nil, false)
+			if err != nil {
+				return err
+			}
+			overrides := map[string]any{"name": name}
+			if cmd.Flags().Changed("visibility") {
+				if err := validateAgentVisibilityFlag(visibility); err != nil {
+					return err
+				}
+				overrides["visibility"] = visibility
+			}
+			if cmd.Flags().Changed("description") {
+				overrides["description"] = description
+			}
+			if instructions != nil {
+				overrides["instructions"] = *instructions
+			}
+			if cmd.Flags().Changed("runtime") {
+				rt, err := parseRuntimeIDFlag(runtimeID)
+				if err != nil {
+					return err
+				}
+				overrides["runtime_id"] = rt
+			}
+			if cmd.Flags().Changed("model") {
+				overrides["model"] = model
+			}
+			if cmd.Flags().Changed("thinking-level") {
+				overrides["thinking_level"] = thinkingLevel
+			}
+			if cmd.Flags().Changed("max-concurrency") {
+				if maxConcurrency < 1 {
+					return usageError("--max-concurrency must be at least 1")
+				}
+				overrides["max_concurrency"] = maxConcurrency
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			raw, err := copyAgent(cmd.Context(), client, args[0], overrides, copySkills)
+			if err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []agentRow) error {
+				return printAgentRows(cmd, client, rows, false)
+			})
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "New agent name")
+	_ = cmd.MarkFlagRequired("name")
+	cmd.Flags().StringVar(&description, "description", "", "Override description")
+	cmd.Flags().String("instructions", "", "Override system instructions")
+	cmd.Flags().String("instructions-file", "", "Read override system instructions from a file")
+	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Override runtime UUID or none")
+	cmd.Flags().StringVar(&model, "model", "", "Override model identifier")
+	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Override thinking level")
+	cmd.Flags().StringVar(&visibility, "visibility", "", "Override visibility (workspace or private)")
+	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Override maximum concurrent runs")
+	cmd.Flags().BoolVar(&copySkills, "copy-skills", true, "Copy enabled skill bindings from the source agent")
 	return cmd
 }
 

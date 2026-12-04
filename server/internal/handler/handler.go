@@ -407,6 +407,7 @@ func (h *Handler) Routes() http.Handler {
 	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
 	// to; they tolerate fields added by a newer CLI. Browser-only routes stay
 	// strict.
+	actor.With(requireUserOrChiefOfStaff).Get("/api/workspace", h.getWorkspace)
 	actor.Get("/api/search", h.searchWorkspace)
 	actor.Get("/api/members", h.listMembers)
 	actor.Get("/api/squads", h.listSquads)
@@ -445,8 +446,12 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/projects/{id}", h.getProject)
 	actor.Get("/api/projects/{id}/activities", h.listProjectActivities)
 	actor.With(requireUserOrChiefOfStaff).Patch("/api/projects/{id}", h.updateProject)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
+	actor.With(requireUserOrChiefOfStaff).Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/projects/{id}/resources", h.listProjectResources)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects/{id}/resources", h.addProjectResource)
+	actor.With(requireUserOrChiefOfStaff).Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
+	actor.With(requireUserOrChiefOfStaff).Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 	actor.Get("/api/issue-types", h.listIssueTypes)
 	actor.Get("/api/issues/{issue}/summons", h.listIssueSummons)
 	actor.Get("/api/issues", h.listIssues)
@@ -511,7 +516,6 @@ func (h *Handler) Routes() http.Handler {
 		protected.Get("/api/mcp/oauth/callback", h.callbackMCPOAuth)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
-			scoped.Get("/api/workspace", h.getWorkspace)
 			scoped.Delete("/api/workspace", h.deleteWorkspace)
 			scoped.Get("/api/workspace/code-settings", h.getWorkspaceCodeSettings)
 			scoped.Get("/api/workspace/repositories", h.listWorkspaceRepositories)
@@ -537,14 +541,10 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/issue-views/{id}", h.deleteIssueView)
 			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
-			scoped.Get("/api/projects/{id}/workflow-preview", h.previewProjectWorkflow)
-			scoped.Put("/api/projects/{id}/workflow", h.switchProjectWorkflow)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
 			scoped.Get("/api/projects/{id}/members", h.listProjectMembers)
 			scoped.Post("/api/projects/{id}/members", h.addProjectMember)
 			scoped.Delete("/api/projects/{id}/members/{user_id}", h.removeProjectMember)
-			scoped.Patch("/api/projects/{id}/resources/{rid}", h.updateProjectResource)
-			scoped.Delete("/api/projects/{id}/resources/{rid}", h.removeProjectResource)
 			scoped.Post("/api/issues/{issue}/subscribe", h.subscribeIssue)
 			scoped.Post("/api/issues/{issue}/read", h.markIssueRead)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)

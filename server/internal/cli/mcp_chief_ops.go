@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -544,9 +545,10 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"tab":       map[string]any{"type": "string", "enum": []string{"inbox", "snoozed", "archived", "all"}},
-					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
-					"workspace": wsProp,
+					"tab":         map[string]any{"type": "string", "enum": []string{"inbox", "snoozed", "archived", "all"}},
+					"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+					"unread_only": map[string]any{"type": "boolean", "description": "When true, return only unread inbox items."},
+					"workspace":   wsProp,
 				},
 				"additionalProperties": false,
 			},
@@ -602,7 +604,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_snooze",
-			Description: "Snooze one of the originating member's inbox items until an RFC3339 timestamp.",
+			Description: "Snooze one of the originating member's inbox items until an RFC3339 timestamp or relative duration (e.g. 30m, 3h, 1d, 1w).",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id", "until"},
@@ -652,6 +654,8 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"enabled":                    map[string]any{"type": "boolean"},
 					"cron_expression":            map[string]any{"type": "string"},
 					"timezone":                   map[string]any{"type": "string"},
+					"payload_filter_path":        map[string]any{"type": "string"},
+					"payload_filter_value":       map[string]any{"type": "string"},
 					"project_id":                 map[string]any{"type": "string"},
 					"assignee_type":              map[string]any{"type": "string", "enum": []string{"agent", "squad", "member"}},
 					"assignee_id":                map[string]any{"type": "string"},
@@ -675,6 +679,8 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"enabled":                    map[string]any{"type": "boolean"},
 					"cron_expression":            map[string]any{"type": "string"},
 					"timezone":                   map[string]any{"type": "string"},
+					"payload_filter_path":        map[string]any{"type": "string"},
+					"payload_filter_value":       map[string]any{"type": "string"},
 					"project_id":                 map[string]any{"type": []string{"string", "null"}},
 					"assignee_type":              map[string]any{"type": "string"},
 					"assignee_id":                map[string]any{"type": []string{"string", "null"}},
@@ -705,6 +711,225 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name:        "baton_autopilot_cron_preview",
+			Description: "Validate a 5-field cron expression and preview its next 5 firing times in an IANA timezone.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"expr"},
+				"properties": map[string]any{
+					"expr":      map[string]any{"type": "string", "description": "5-field cron expression."},
+					"timezone":  map[string]any{"type": "string", "description": "IANA timezone (e.g. Asia/Shanghai)."},
+					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_get_workspace",
+			Description: "Get current workspace metadata (id, name, slug, issue_prefix) and caller/originator role.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_members",
+			Description: "List workspace members with user_id, name, and role.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_search",
+			Description: "Search across workspace issues, comments, docs, chats, and projects.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"query"},
+				"properties": map[string]any{
+					"query":     map[string]any{"type": "string"},
+					"category":  map[string]any{"type": "string", "enum": []string{"all", "issue", "comment", "doc", "chat", "project"}},
+					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_issue_children",
+			Description: "List direct child sub-issues of an issue.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"issue"},
+				"properties":           map[string]any{"issue": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_list_issue_pull_requests",
+			Description: "List pull requests linked to an issue.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"issue"},
+				"properties":           map[string]any{"issue": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_batch_update_issues",
+			Description: "Batch-update status, priority, assignee, project, or labels across up to 100 issues (accepts identifiers or UUIDs).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issues"},
+				"properties": map[string]any{
+					"issues":         map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "string"}},
+					"status_key":     map[string]any{"type": "string"},
+					"priority":       map[string]any{"type": "string"},
+					"assignee_type":  map[string]any{"type": "string", "enum": []string{"member", "agent", "squad"}},
+					"assignee_id":    map[string]any{"type": "string"},
+					"clear_assignee": map[string]any{"type": "boolean"},
+					"project_id":     map[string]any{"type": "string"},
+					"clear_project":  map[string]any{"type": "boolean"},
+					"add_label_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"workspace":      wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_copy_agent",
+			Description: "Copy an existing agent's portable non-secret configuration (and optionally its bound skills) into a new agent (admin or admin-originated Chief).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"source_agent_id", "name"},
+				"properties": map[string]any{
+					"source_agent_id": map[string]any{"type": "string"},
+					"name":            map[string]any{"type": "string"},
+					"description":     map[string]any{"type": "string"},
+					"instructions":    map[string]any{"type": "string"},
+					"runtime_id":      map[string]any{"type": "string"},
+					"model":           map[string]any{"type": "string"},
+					"thinking_level":  map[string]any{"type": "string"},
+					"max_concurrency": map[string]any{"type": "integer", "minimum": 1},
+					"visibility":      map[string]any{"type": "string", "enum": []string{"workspace", "private"}},
+					"copy_skills":     map[string]any{"type": "boolean", "description": "Defaults to true."},
+					"workspace":       wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_activities",
+			Description: "List recent issue activities within a project.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_resource_list",
+			Description: "List repositories and local directories attached to a project.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_resource_add",
+			Description: "Attach a repository or local directory resource to a project.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"project_id", "kind", "ref"},
+				"properties": map[string]any{
+					"project_id": map[string]any{"type": "string"},
+					"kind":       map[string]any{"type": "string", "enum": []string{"repository", "local_directory"}},
+					"label":      map[string]any{"type": "string"},
+					"ref":        map[string]any{"type": "object"},
+					"workspace":  wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_resource_update",
+			Description: "Update a project resource's label, position, or mutable ref fields.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"project_id", "resource_id"},
+				"properties": map[string]any{
+					"project_id":  map[string]any{"type": "string"},
+					"resource_id": map[string]any{"type": "string"},
+					"label":       map[string]any{"type": "string"},
+					"position":    map[string]any{"type": "integer", "minimum": 0},
+					"ref":         map[string]any{"type": "object"},
+					"workspace":   wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_resource_remove",
+			Description: "Detach a resource from a project.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id", "resource_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "resource_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_workflow_preview",
+			Description: "Preview status remapping required to switch a project's workflow.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"project_id"},
+				"properties": map[string]any{
+					"project_id":  map[string]any{"type": "string"},
+					"workflow_id": map[string]any{"type": []string{"string", "null"}, "description": "Target workflow UUID, or null/omitted for default workflow."},
+					"workspace":   wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_workflow_set",
+			Description: "Switch a project's workflow (with optional status remap map).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"project_id"},
+				"properties": map[string]any{
+					"project_id":  map[string]any{"type": "string"},
+					"workflow_id": map[string]any{"type": []string{"string", "null"}, "description": "Target workflow UUID, or null/omitted for default workflow."},
+					"remap":       map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+					"workspace":   wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_wakeup_update",
+			Description: "Reschedule, edit prompt, or immediately trigger a pending wakeup.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"wakeup_id"},
+				"properties": map[string]any{
+					"wakeup_id":     map[string]any{"type": "string"},
+					"prompt":        map[string]any{"type": "string"},
+					"delay_minutes": map[string]any{"type": "integer", "minimum": 1},
+					"fire_at":       map[string]any{"type": "string"},
+					"wake_now":      map[string]any{"type": "boolean"},
+					"workspace":     wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -719,8 +944,9 @@ func isChiefOpsMCPTool(name string) bool {
 
 func isChiefOpsReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_chat_history", "baton_wakeup_checkin", "baton_list_issue_runs",
-		"baton_get_agent", "baton_project_list", "baton_project_get",
+	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs",
+		"baton_list_issue_children", "baton_list_issue_pull_requests", "baton_list_members", "baton_search",
+		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_activities",
 		"baton_label_list", "baton_workflow_list", "baton_workflow_get":
 		return true
 	default:
@@ -836,6 +1062,38 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callAutopilotTrigger(ctx, raw), true
 	case "baton_autopilot_runs":
 		return s.callAutopilotRuns(ctx, raw), true
+	case "baton_autopilot_cron_preview":
+		return s.callAutopilotCronPreview(ctx, raw), true
+	case "baton_get_workspace":
+		return s.callSimpleList(ctx, raw, "/api/workspace"), true
+	case "baton_list_members":
+		return s.callSimpleList(ctx, raw, "/api/members"), true
+	case "baton_search":
+		return s.callWorkspaceSearch(ctx, raw), true
+	case "baton_list_issue_children":
+		return s.callIssueSubResource(ctx, raw, "/children"), true
+	case "baton_list_issue_pull_requests":
+		return s.callIssueSubResource(ctx, raw, "/pull-requests"), true
+	case "baton_batch_update_issues":
+		return s.callBatchUpdateIssues(ctx, raw), true
+	case "baton_copy_agent":
+		return s.callCopyAgent(ctx, raw), true
+	case "baton_project_activities":
+		return s.callProjectSubResourceGet(ctx, raw, "/activities"), true
+	case "baton_project_resource_list":
+		return s.callProjectSubResourceGet(ctx, raw, "/resources"), true
+	case "baton_project_resource_add":
+		return s.callProjectResourceAdd(ctx, raw), true
+	case "baton_project_resource_update":
+		return s.callProjectResourceUpdate(ctx, raw), true
+	case "baton_project_resource_remove":
+		return s.callProjectResourceRemove(ctx, raw), true
+	case "baton_project_workflow_preview":
+		return s.callProjectWorkflowPreview(ctx, raw), true
+	case "baton_project_workflow_set":
+		return s.callProjectWorkflowSet(ctx, raw), true
+	case "baton_wakeup_update":
+		return s.callWakeupUpdate(ctx, raw), true
 	default:
 		return mcpCallToolResult{}, false
 	}
@@ -1359,9 +1617,10 @@ func (s *mcpStdioServer) callViewUpdate(ctx context.Context, raw json.RawMessage
 
 func (s *mcpStdioServer) callInboxList(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Tab       string `json:"tab"`
-		Limit     int    `json:"limit"`
-		Workspace string `json:"workspace"`
+		Tab        string `json:"tab"`
+		Limit      int    `json:"limit"`
+		UnreadOnly bool   `json:"unread_only"`
+		Workspace  string `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1372,12 +1631,29 @@ func (s *mcpStdioServer) callInboxList(ctx context.Context, raw json.RawMessage)
 	}
 	if args.Limit > 0 {
 		q.Set("limit", strconv.Itoa(args.Limit))
+	} else if args.UnreadOnly {
+		q.Set("limit", "200")
 	}
 	path := "/api/inbox"
 	if enc := q.Encode(); enc != "" {
 		path += "?" + enc
 	}
-	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	var res json.RawMessage
+	if err := client.Do(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return toolErrorResult(err)
+	}
+	if args.UnreadOnly {
+		filtered, err := filterUnreadInboxJSON(res)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		res = filtered
+	}
+	return toolSuccessResult(res)
 }
 
 func (s *mcpStdioServer) callInboxItemAction(ctx context.Context, raw json.RawMessage, suffix string) mcpCallToolResult {
@@ -1406,7 +1682,15 @@ func (s *mcpStdioServer) callInboxSnooze(ctx context.Context, raw json.RawMessag
 	if strings.TrimSpace(args.ItemID) == "" || strings.TrimSpace(args.Until) == "" {
 		return toolErrorResult(usageError("item_id and until are required"))
 	}
-	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, "/api/inbox/"+url.PathEscape(strings.TrimSpace(args.ItemID))+"/snooze", map[string]any{"until": strings.TrimSpace(args.Until)})
+	now := time.Now
+	if s.deps.Now != nil {
+		now = s.deps.Now
+	}
+	untilRFC3339, err := parseSnoozeUntil(args.Until, now())
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, "/api/inbox/"+url.PathEscape(strings.TrimSpace(args.ItemID))+"/snooze", map[string]any{"until": untilRFC3339})
 }
 
 func (s *mcpStdioServer) callAutopilotCreate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
@@ -1465,4 +1749,352 @@ func (s *mcpStdioServer) callAutopilotRuns(ctx context.Context, raw json.RawMess
 		path += "?limit=" + strconv.Itoa(args.Limit)
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+}
+
+func (s *mcpStdioServer) callAutopilotCronPreview(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Expr      string `json:"expr"`
+		Timezone  string `json:"timezone"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Expr) == "" {
+		return toolErrorResult(usageError("expr is required"))
+	}
+	q := url.Values{}
+	q.Set("expr", strings.TrimSpace(args.Expr))
+	if strings.TrimSpace(args.Timezone) != "" {
+		q.Set("tz", strings.TrimSpace(args.Timezone))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, "/api/autopilots/cron-preview?"+q.Encode(), nil)
+}
+
+func (s *mcpStdioServer) callWorkspaceSearch(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Query     string `json:"query"`
+		Category  string `json:"category"`
+		Limit     int    `json:"limit"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Query) == "" {
+		return toolErrorResult(usageError("query is required"))
+	}
+	q := url.Values{}
+	q.Set("q", strings.TrimSpace(args.Query))
+	if strings.TrimSpace(args.Category) != "" {
+		q.Set("category", strings.TrimSpace(args.Category))
+	}
+	if args.Limit > 0 {
+		q.Set("limit", strconv.Itoa(args.Limit))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, "/api/search?"+q.Encode(), nil)
+}
+
+func (s *mcpStdioServer) callIssueSubResource(ctx context.Context, raw json.RawMessage, suffix string) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Issue) == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, issuePath(strings.TrimSpace(args.Issue))+suffix, nil)
+}
+
+func (s *mcpStdioServer) callBatchUpdateIssues(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issues        []string `json:"issues"`
+		StatusKey     *string  `json:"status_key"`
+		Priority      *string  `json:"priority"`
+		AssigneeType  *string  `json:"assignee_type"`
+		AssigneeID    *string  `json:"assignee_id"`
+		ClearAssignee bool     `json:"clear_assignee"`
+		ProjectID     *string  `json:"project_id"`
+		ClearProject  bool     `json:"clear_project"`
+		AddLabelIDs   []string `json:"add_label_ids"`
+		Workspace     string   `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if len(args.Issues) < 1 || len(args.Issues) > 100 {
+		return toolErrorResult(usageError("issues must contain 1 to 100 identifiers or UUIDs"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	ids, err := resolveIssueUUIDs(ctx, client, args.Issues)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	payload := map[string]any{
+		"action":    "update",
+		"issue_ids": ids,
+	}
+	if args.StatusKey != nil {
+		payload["status_key"] = *args.StatusKey
+	}
+	if args.Priority != nil {
+		payload["priority"] = *args.Priority
+	}
+	if args.ClearAssignee {
+		payload["clear_assignee"] = true
+	} else if args.AssigneeType != nil || args.AssigneeID != nil {
+		if args.AssigneeType != nil {
+			payload["assignee_type"] = *args.AssigneeType
+		}
+		if args.AssigneeID != nil {
+			payload["assignee_id"] = *args.AssigneeID
+		}
+	}
+	if args.ClearProject {
+		payload["clear_project"] = true
+	} else if args.ProjectID != nil {
+		payload["project_id"] = *args.ProjectID
+	}
+	if len(args.AddLabelIDs) > 0 {
+		payload["add_label_ids"] = args.AddLabelIDs
+	}
+	var out json.RawMessage
+	if err := client.Do(ctx, http.MethodPost, issuesPath+"/batch", payload, &out); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(out)
+}
+
+func (s *mcpStdioServer) callCopyAgent(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		SourceAgentID  string  `json:"source_agent_id"`
+		Name           string  `json:"name"`
+		Description    *string `json:"description"`
+		Instructions   *string `json:"instructions"`
+		RuntimeID      *string `json:"runtime_id"`
+		Model          *string `json:"model"`
+		ThinkingLevel  *string `json:"thinking_level"`
+		MaxConcurrency *int    `json:"max_concurrency"`
+		Visibility     *string `json:"visibility"`
+		CopySkills     *bool   `json:"copy_skills"`
+		Workspace      string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.SourceAgentID) == "" || strings.TrimSpace(args.Name) == "" {
+		return toolErrorResult(usageError("source_agent_id and name are required"))
+	}
+	overrides := map[string]any{"name": args.Name}
+	if args.Visibility != nil {
+		if err := validateAgentVisibilityFlag(*args.Visibility); err != nil {
+			return toolErrorResult(usageError("visibility must be workspace or private"))
+		}
+		overrides["visibility"] = *args.Visibility
+	}
+	for field, value := range map[string]*string{
+		"description": args.Description, "instructions": args.Instructions, "model": args.Model, "thinking_level": args.ThinkingLevel,
+	} {
+		if value != nil {
+			overrides[field] = *value
+		}
+	}
+	if args.RuntimeID != nil {
+		rt, err := parseRuntimeIDFlag(*args.RuntimeID)
+		if err != nil {
+			return toolErrorResult(usageError("runtime_id must be a runtime UUID or none"))
+		}
+		overrides["runtime_id"] = rt
+	}
+	if args.MaxConcurrency != nil {
+		if *args.MaxConcurrency < 1 {
+			return toolErrorResult(usageError("max_concurrency must be at least 1"))
+		}
+		overrides["max_concurrency"] = *args.MaxConcurrency
+	}
+	includeSkills := true
+	if args.CopySkills != nil {
+		includeSkills = *args.CopySkills
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	out, err := copyAgent(ctx, client, strings.TrimSpace(args.SourceAgentID), overrides, includeSkills)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(out)
+}
+
+func (s *mcpStdioServer) callProjectSubResourceGet(ctx context.Context, raw json.RawMessage, suffix string) mcpCallToolResult {
+	var args struct {
+		ProjectID string `json:"project_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.ProjectID) == "" {
+		return toolErrorResult(usageError("project_id is required"))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, projectPath(strings.TrimSpace(args.ProjectID))+suffix, nil)
+}
+
+func (s *mcpStdioServer) callProjectResourceAdd(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	projectID, _ := args["project_id"].(string)
+	ws, _ := args["workspace"].(string)
+	if strings.TrimSpace(projectID) == "" {
+		return toolErrorResult(usageError("project_id is required"))
+	}
+	delete(args, "project_id")
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPost, projectPath(strings.TrimSpace(projectID))+"/resources", args)
+}
+
+func (s *mcpStdioServer) callProjectResourceUpdate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	projectID, _ := args["project_id"].(string)
+	resourceID, _ := args["resource_id"].(string)
+	ws, _ := args["workspace"].(string)
+	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(resourceID) == "" {
+		return toolErrorResult(usageError("project_id and resource_id are required"))
+	}
+	delete(args, "project_id")
+	delete(args, "resource_id")
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPatch, projectPath(strings.TrimSpace(projectID))+"/resources/"+url.PathEscape(strings.TrimSpace(resourceID)), args)
+}
+
+func (s *mcpStdioServer) callProjectResourceRemove(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		ProjectID  string `json:"project_id"`
+		ResourceID string `json:"resource_id"`
+		Workspace  string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.ProjectID) == "" || strings.TrimSpace(args.ResourceID) == "" {
+		return toolErrorResult(usageError("project_id and resource_id are required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if err := client.Do(ctx, http.MethodDelete, projectPath(strings.TrimSpace(args.ProjectID))+"/resources/"+url.PathEscape(strings.TrimSpace(args.ResourceID)), nil, nil); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]any{"removed": true, "project_id": args.ProjectID, "resource_id": args.ResourceID})
+}
+
+func (s *mcpStdioServer) callProjectWorkflowPreview(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		ProjectID  string  `json:"project_id"`
+		WorkflowID *string `json:"workflow_id"`
+		Workspace  string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.ProjectID) == "" {
+		return toolErrorResult(usageError("project_id is required"))
+	}
+	path := projectPath(strings.TrimSpace(args.ProjectID)) + "/workflow-preview"
+	if args.WorkflowID != nil && strings.TrimSpace(*args.WorkflowID) != "" {
+		wfID, err := parseProjectWorkflowRef(*args.WorkflowID)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		if wfID != nil {
+			path += "?workflow_id=" + url.QueryEscape(*wfID)
+		}
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+}
+
+func (s *mcpStdioServer) callProjectWorkflowSet(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		ProjectID  string            `json:"project_id"`
+		WorkflowID *string           `json:"workflow_id"`
+		Remap      map[string]string `json:"remap"`
+		Workspace  string            `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.ProjectID) == "" {
+		return toolErrorResult(usageError("project_id is required"))
+	}
+	var wfID *string
+	if args.WorkflowID != nil && strings.TrimSpace(*args.WorkflowID) != "" {
+		parsed, err := parseProjectWorkflowRef(*args.WorkflowID)
+		if err != nil {
+			return toolErrorResult(err)
+		}
+		wfID = parsed
+	}
+	payload := map[string]any{"workflow_id": wfID}
+	if len(args.Remap) > 0 {
+		payload["remap"] = args.Remap
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPut, projectPath(strings.TrimSpace(args.ProjectID))+"/workflow", payload)
+}
+
+func (s *mcpStdioServer) callWakeupUpdate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		WakeupID     string  `json:"wakeup_id"`
+		Prompt       *string `json:"prompt"`
+		DelayMinutes *int    `json:"delay_minutes"`
+		FireAt       *string `json:"fire_at"`
+		WakeNow      *bool   `json:"wake_now"`
+		Workspace    string  `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	id, err := uuid.Parse(strings.TrimSpace(args.WakeupID))
+	if err != nil || id == uuid.Nil {
+		return toolErrorResult(usageError("wakeup_id must be a valid UUID"))
+	}
+	payload := map[string]any{}
+	if args.Prompt != nil {
+		if strings.TrimSpace(*args.Prompt) == "" {
+			return toolErrorResult(usageError("prompt must be non-empty"))
+		}
+		payload["prompt"] = *args.Prompt
+	}
+	if args.DelayMinutes != nil {
+		if *args.DelayMinutes <= 0 {
+			return toolErrorResult(usageError("delay_minutes must be a positive integer"))
+		}
+		payload["delay_minutes"] = *args.DelayMinutes
+	}
+	if args.FireAt != nil {
+		parsedTime, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(*args.FireAt))
+		if parseErr != nil {
+			return toolErrorResult(usageError("fire_at must be a valid RFC3339 timestamp"))
+		}
+		payload["fire_at"] = parsedTime.UTC().Format(time.RFC3339Nano)
+	}
+	if args.WakeNow != nil {
+		payload["wake_now"] = *args.WakeNow
+	}
+	if len(payload) == 0 {
+		return toolErrorResult(usageError("provide at least one of prompt, delay_minutes, fire_at, or wake_now"))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPatch, "/api/wakeups/"+url.PathEscape(id.String()), payload)
 }

@@ -135,7 +135,11 @@ func (s *ProjectService) AddResource(ctx context.Context, wsID, projectID, actor
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Serialize position assignment and resource writes with deletion of the parent.
-		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
+		proj, err := lockProject(ctx, q, wsID, projectID)
+		if err != nil {
+			return err
+		}
+		if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
 			return err
 		}
 		if in.Kind == "local_directory" {
@@ -204,7 +208,11 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
+		proj, err := lockProject(ctx, q, wsID, projectID)
+		if err != nil {
+			return err
+		}
+		if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
 			return err
 		}
 		row, err := q.GetProjectResource(ctx, db.GetProjectResourceParams{WorkspaceID: wsID, ProjectID: projectID, ID: id})
@@ -281,7 +289,11 @@ func (s *ProjectService) UpdateResource(ctx context.Context, wsID, projectID, id
 func (s *ProjectService) RemoveResource(ctx context.Context, wsID, projectID, id uuid.UUID) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := lockProject(ctx, q, wsID, projectID); err != nil {
+		proj, err := lockProject(ctx, q, wsID, projectID)
+		if err != nil {
+			return err
+		}
+		if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
 			return err
 		}
 		count, err := q.RemoveProjectResource(ctx, db.RemoveProjectResourceParams{WorkspaceID: wsID, ProjectID: projectID, ID: id})

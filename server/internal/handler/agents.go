@@ -184,6 +184,37 @@ type agentDisplay struct {
 	ArchivedAt     *time.Time `json:"archived_at"`
 }
 
+// chiefAgentDetail exposes portable non-secret configuration to Chief of Staff
+// runs (so Chief can inspect or copy an agent) while still withholding env vars,
+// custom CLI args, and fallback routing internals.
+type chiefAgentDetail struct {
+	agentDisplay
+	Instructions         string                        `json:"instructions"`
+	BuiltinInstructions  string                        `json:"builtin_instructions,omitempty"`
+	Model                string                        `json:"model"`
+	ThinkingLevel        string                        `json:"thinking_level"`
+	MaxConcurrency       int32                         `json:"max_concurrency"`
+	Visibility           string                        `json:"visibility"`
+	ConversationStarters []service.ConversationStarter `json:"conversation_starters"`
+}
+
+func displayChiefAgentDetail(agent service.AgentResponse, runtimeOnline bool) chiefAgentDetail {
+	starters := agent.ConversationStarters
+	if starters == nil {
+		starters = []service.ConversationStarter{}
+	}
+	return chiefAgentDetail{
+		agentDisplay:         displayAgent(agent, true, runtimeOnline),
+		Instructions:         agent.Instructions,
+		BuiltinInstructions:  agent.BuiltinInstructions,
+		Model:                agent.Model,
+		ThinkingLevel:        agent.ThinkingLevel,
+		MaxConcurrency:       agent.MaxConcurrency,
+		Visibility:           agent.Visibility,
+		ConversationStarters: starters,
+	}
+}
+
 func displayAgent(agent service.AgentResponse, includeRuntime, runtimeOnline bool) agentDisplay {
 	d := agentDisplay{
 		ID: agent.ID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
@@ -255,7 +286,11 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 			h.internalError(w, "get agent runtime status", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, displayAgent(agent, runPrincipal.IsChiefOfStaff, online))
+		if runPrincipal.IsChiefOfStaff {
+			writeJSON(w, http.StatusOK, displayChiefAgentDetail(agent, online))
+			return
+		}
+		writeJSON(w, http.StatusOK, displayAgent(agent, false, online))
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)

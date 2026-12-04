@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,10 +220,191 @@ func issueRunsCommand(deps Deps) *cobra.Command {
 	return cmd
 }
 
+type pullRequestRow struct {
+	ID         string `json:"id"`
+	Provider   string `json:"provider"`
+	Repository string `json:"repository"`
+	Number     int    `json:"number"`
+	State      string `json:"state"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+}
+
+func (r pullRequestRow) cells() []string {
+	num := ""
+	if r.Number > 0 {
+		num = fmt.Sprintf("#%d", r.Number)
+	}
+	return []string{r.ID, r.State, r.Repository + num, r.Title, r.URL}
+}
+
+func issueChildrenCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "children <id|identifier>",
+		Short: "List direct child sub-issues of an issue",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Issues json.RawMessage `json:"issues"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, issuePath(args[0])+"/children", nil, &res); err != nil {
+				return err
+			}
+			return printCollection(cmd, client, res.Issues, func(rows []issueRow) error {
+				return printIssueTable(cmd, rows, client.actorNames(cmd.Context()))
+			})
+		},
+	}
+}
+
+func issuePullRequestsCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:     "pull-requests <id|identifier>",
+		Aliases: []string{"prs"},
+		Short:   "List pull requests linked to an issue",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				PullRequests json.RawMessage `json:"pull_requests"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, issuePath(args[0])+"/pull-requests", nil, &res); err != nil {
+				return err
+			}
+			return printCollection(cmd, client, res.PullRequests, tablePrinter[pullRequestRow](cmd, []string{"ID", "STATE", "PR", "TITLE", "URL"}))
+		},
+	}
+}
+
+func resolveIssueUUIDs(ctx context.Context, client *Client, refs []string) ([]string, error) {
+	ids := make([]string, 0, len(refs))
+	for _, raw := range refs {
+		ref := strings.TrimSpace(raw)
+		if ref == "" {
+			return nil, usageError("issue reference must be non-empty")
+		}
+		if parsed, err := uuid.Parse(ref); err == nil && parsed != uuid.Nil {
+			ids = append(ids, parsed.String())
+			continue
+		}
+		var item struct {
+			ID uuid.UUID `json:"id"`
+		}
+		if err := client.Do(ctx, http.MethodGet, issuePath(ref), nil, &item); err != nil {
+			return nil, fmt.Errorf("resolve issue %s: %w", ref, err)
+		}
+		if item.ID == uuid.Nil {
+			return nil, fmt.Errorf("issue %s returned no UUID", ref)
+		}
+		ids = append(ids, item.ID.String())
+	}
+	return ids, nil
+}
+
+func issueBatchCommand(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{Use: "batch", Short: "Batch operations on multiple issues"}
+	var (
+		statusKey string
+		priority  string
+		assignee  string
+		project   string
+		addLabels []string
+	)
+	updateCmd := &cobra.Command{
+		Use:   "update <id|identifier>...",
+		Short: "Batch-update status, priority, assignee, project, or labels across up to 100 issues",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 100 {
+				return usageError("at most 100 issues may be updated in one batch")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{"action": "update"}
+			changed := false
+			if cmd.Flags().Changed("status") {
+				payload["status_key"] = statusKey
+				changed = true
+			}
+			if cmd.Flags().Changed("priority") {
+				payload["priority"] = priority
+				changed = true
+			}
+			if cmd.Flags().Changed("assignee") {
+				person, err := resolveAssignee(cmd, client, assignee)
+				if err != nil {
+					return err
+				}
+				if person == nil {
+					payload["clear_assignee"] = true
+				} else {
+					payload["assignee_type"] = person.Type
+					payload["assignee_id"] = person.ID
+				}
+				changed = true
+			}
+			if cmd.Flags().Changed("project") {
+				p := strings.TrimSpace(project)
+				if p == "" || p == "none" {
+					payload["clear_project"] = true
+				} else {
+					parsed, err := uuid.Parse(p)
+					if err != nil || parsed == uuid.Nil {
+						return usageError("--project must be a project UUID or none")
+					}
+					payload["project_id"] = parsed.String()
+				}
+				changed = true
+			}
+			if len(addLabels) > 0 {
+				labelUUIDs := make([]string, 0, len(addLabels))
+				for _, raw := range addLabels {
+					id, err := uuid.Parse(strings.TrimSpace(raw))
+					if err != nil || id == uuid.Nil {
+						return usageError("--add-label must be a valid label UUID")
+					}
+					labelUUIDs = append(labelUUIDs, id.String())
+				}
+				payload["add_label_ids"] = labelUUIDs
+				changed = true
+			}
+			if !changed {
+				return usageError("provide at least one update flag (--status, --priority, --assignee, --project, or --add-label)")
+			}
+			ids, err := resolveIssueUUIDs(cmd.Context(), client, args)
+			if err != nil {
+				return err
+			}
+			payload["issue_ids"] = ids
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, issuesPath+"/batch", payload, &raw); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, raw)
+		},
+	}
+	updateCmd.Flags().StringVar(&statusKey, "status", "", "Target workflow status key")
+	updateCmd.Flags().StringVar(&priority, "priority", "", "Target priority (urgent, high, medium, low, none)")
+	updateCmd.Flags().StringVar(&assignee, "assignee", "", "Set assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
+	updateCmd.Flags().StringVar(&project, "project", "", "Project UUID or none")
+	updateCmd.Flags().StringArrayVar(&addLabels, "add-label", nil, "Label UUID to attach (repeatable)")
+	cmd.AddCommand(updateCmd)
+	return cmd
+}
+
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueRunsCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueRunsCommand(deps), issueChildrenCommand(deps), issuePullRequestsCommand(deps), issueBatchCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),
