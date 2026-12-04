@@ -12,7 +12,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, CopyButton, Callout, Checkbox, Field, Textarea, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -213,6 +213,10 @@ export function ReviewDiffPanel({
   const [selectedFilePath, setSelectedFilePath] = useState<string>();
   const [draftAnchor, setDraftAnchor] = useState<DraftAnchor | null>(null);
   const [draftBody, setDraftBody] = useState("");
+  // The saved comment can show up through realtime before the save resolves; by then the
+  // reviewer may already be writing on another line, and that draft must stay open.
+  const currentDraftAnchor = useRef(draftAnchor);
+  currentDraftAnchor.current = draftAnchor;
   const [deletingCommentId, setDeletingCommentId] = useState<string>();
 
   const diff = diffQuery.data?.diff ?? null;
@@ -286,6 +290,7 @@ export function ReviewDiffPanel({
     if (!draftAnchor || createComment.isPending) return;
     const trimmed = draftBody.trim();
     if (!trimmed) return;
+    const submitted = draftAnchor;
     void createComment.mutateAsync({
       issueId,
       reviewId,
@@ -297,6 +302,7 @@ export function ReviewDiffPanel({
         body: trimmed,
       },
     }).then(() => {
+      if (currentDraftAnchor.current !== submitted) return;
       setDraftBody("");
       setDraftAnchor(null);
     }).catch(() => undefined);

@@ -879,3 +879,40 @@ test("IssueReviewPanel shows the return reason as written and renders line comme
   expect(within(panel).getAllByText("这里需要先过滤空白字符再判断长度。").length).toBeGreaterThanOrEqual(2);
   expect(within(panel).queryByText(/Inline Code Review Comments/u)).toBeNull();
 });
+
+test("ReviewDiffPanel keeps a draft opened on another line while an earlier comment is still saving", async () => {
+  let releaseCreate: (() => void) | undefined;
+  mountIssues(
+    <ReviewDiffPanel issueId={issueId} reviewId={reviewId} canComment isPendingReview currentUserId="alice" canAdmin={false} />,
+    {
+      respond: (url, method) => {
+        if (url.pathname === diffEndpoint && method === "GET") {
+          return Response.json({ review_id: reviewId, run_id: "run-diff-1", diff: sampleDiff, line_comments: [] });
+        }
+        if (url.pathname === commentsEndpoint && method === "POST") {
+          return new Promise<Response>(resolve => {
+            releaseCreate = () => resolve(Response.json({ line_comment: {
+              id: "lc-first", issue_id: issueId, review_id: reviewId, run_id: "run-diff-1",
+              file_path: "src/auth.ts", line_side: "new", line_number: 12, end_line_number: null,
+              code_snippet: "", body: "First note.", author_type: "member", author_id: "alice",
+              author_name: "Alice", resolved_at: null, created_at: timestamp,
+            } }, { status: 201 }));
+          });
+        }
+      },
+    },
+  );
+
+  const region = within(await screen.findByRole("region", { name: t("reviewDiffTitle") }));
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 12 }) }));
+  fireEvent.change(region.getByLabelText(t("reviewDiffCommentLabel")), { target: { value: "First note." } });
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffCommentSubmit") }));
+  await waitFor(() => expect(releaseCreate).toBeDefined());
+
+  fireEvent.click(region.getByRole("button", { name: t("reviewDiffAddCommentOnLine", { line: 13 }) }));
+  fireEvent.change(region.getByLabelText(t("reviewDiffCommentLabel")), { target: { value: "Second note." } });
+  releaseCreate!();
+
+  await waitFor(() => expect(region.getByRole("button", { name: t("reviewDiffCommentSubmit") })).toHaveProperty("disabled", false));
+  expect(region.getByLabelText(t("reviewDiffCommentLabel"))).toHaveProperty("value", "Second note.");
+});
