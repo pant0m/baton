@@ -57,6 +57,12 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM quick_actions a
     WHERE a.workspace_id = @workspace_id::uuid AND a.target_agent_id = @agent_id::uuid
+        AND (
+            a.visibility = 'workspace'
+            OR a.created_by <> (
+                SELECT ag.created_by FROM agents ag WHERE ag.workspace_id = @workspace_id::uuid AND ag.id = @agent_id::uuid
+            )
+        )
     UNION ALL
     SELECT 1 FROM autopilots a
     WHERE a.workspace_id = @workspace_id::uuid AND a.assignee_type = 'agent' AND a.assignee_id = @agent_id::uuid

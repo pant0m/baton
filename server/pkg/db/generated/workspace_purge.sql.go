@@ -578,6 +578,24 @@ func (q *Queries) PurgeWorkspaceProjectActivityDetails(ctx context.Context, work
 	return count, err
 }
 
+const purgeWorkspaceProjectFolders = `-- name: PurgeWorkspaceProjectFolders :one
+WITH removed AS (
+    DELETE FROM project_folders WHERE project_folders.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM project_folders WHERE project_folders.workspace_id = $1
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM removed
+`
+
+func (q *Queries) PurgeWorkspaceProjectFolders(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, purgeWorkspaceProjectFolders, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const purgeWorkspaceProjectWorkflowDetails = `-- name: PurgeWorkspaceProjectWorkflowDetails :one
 WITH removed_workflow_steps AS (
     DELETE FROM workflow_steps WHERE workflow_steps.workspace_id = $1 AND ctid IN (

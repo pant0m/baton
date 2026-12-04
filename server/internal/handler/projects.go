@@ -34,6 +34,7 @@ type projectListItem struct {
 	StartDate   *string                 `json:"start_date"`
 	TargetDate  *string                 `json:"target_date"`
 	WorkflowID  uuid.UUID               `json:"workflow_id"`
+	FolderID    *uuid.UUID              `json:"folder_id"`
 	Creator     projectPerson           `json:"creator"`
 	CreatedAt   time.Time               `json:"created_at"`
 	UpdatedAt   time.Time               `json:"updated_at"`
@@ -77,7 +78,7 @@ func toProjectResponse(row service.Project) projectResponse {
 		ListProjectsRow: db.ListProjectsRow{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Icon: row.Icon,
 			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
-			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: row.WorkflowID,
+			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: row.WorkflowID, FolderID: row.FolderID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			ArchivedAt: row.ArchivedAt, ArchivedBy: row.ArchivedBy,
 			MemberCount: row.MemberCount,
@@ -97,6 +98,7 @@ func toProjectListItem(row service.ProjectListItem) projectListItem {
 		Visibility: visibility, MemberCount: row.MemberCount,
 		StartDate: projectDateString(row.StartDate), TargetDate: projectDateString(row.TargetDate),
 		WorkflowID: row.WorkflowID,
+		FolderID:   pgconv.PtrUUID(row.FolderID),
 		Progress:   projectProgressResponse(row.Progress),
 		Creator:    projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		ArchivedAt: pgconv.PtrTimestamptz(row.ArchivedAt), ArchivedBy: pgconv.PtrUUID(row.ArchivedBy),
@@ -137,6 +139,7 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 		StartDate   json.RawMessage `json:"start_date"`
 		TargetDate  json.RawMessage `json:"target_date"`
 		WorkflowID  json.RawMessage `json:"workflow_id"`
+		FolderID    json.RawMessage `json:"folder_id"`
 	}
 	// Allow the 100,000-character description even when every rune is JSON escaped.
 	if !h.decodeJSONLimit(w, r, &payload, 2<<20, func(err error) {
@@ -155,11 +158,25 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 			return service.ProjectInput{}, false
 		}
 	}
+	var folderID *uuid.UUID
+	setFolder := payload.FolderID != nil
+	if setFolder {
+		if string(payload.FolderID) != "null" {
+			var parsed uuid.UUID
+			if err := json.Unmarshal(payload.FolderID, &parsed); err != nil || parsed == uuid.Nil {
+				writeValidationError(w, "folder_id", "folder_id must be a UUID or null")
+				return service.ProjectInput{}, false
+			}
+			folderID = &parsed
+		}
+	}
 	in := service.ProjectInput{
 		Name: payload.Name, Icon: payload.Icon, Description: payload.Description, Status: payload.Status, Priority: payload.Priority,
 		Visibility: payload.Visibility,
 		SetLead:    payload.Lead != nil,
 		WorkflowID: workflowID,
+		FolderID:   folderID,
+		SetFolder:  setFolder,
 	}
 	if in.SetLead {
 		var lead *projectPerson
@@ -235,6 +252,21 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toProjectResponse(project))
+}
+
+func (h *Handler) getProjectProgress(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
+	trend, err := h.projects.Progress(r.Context(), workspace.ID, id)
+	if err != nil {
+		h.writeProjectError(w, "get project progress", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, trend)
 }
 
 type projectActivityResponse struct {
@@ -680,7 +712,9 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 		notFoundError(service.ErrProjectNotFound),
 		notFoundError(service.ErrProjectMemberNotFound),
 		notFoundError(service.ErrProjectResourceNotFound),
+		notFoundError(service.ErrProjectFolderNotFound),
 		forbiddenError(service.ErrProjectForbidden),
+		forbiddenError(service.ErrProjectFolderForbidden),
 		forbiddenError(service.ErrProjectArchiveForbidden),
 		forbiddenError(service.ErrProjectDeleteForbidden),
 		forbiddenError(service.ErrProjectLeadForbidden),

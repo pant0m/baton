@@ -16,12 +16,12 @@ import (
 const createQuickAction = `-- name: CreateQuickAction :one
 INSERT INTO quick_actions (
     workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key,
-    created_by, created_at, updated_at
+    visibility, created_by, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $9
+    $8, $9, $10, $10
 )
-RETURNING id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at
+RETURNING id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility
 `
 
 type CreateQuickActionParams struct {
@@ -32,6 +32,7 @@ type CreateQuickActionParams struct {
 	TargetAgentID   pgtype.UUID `json:"target_agent_id"`
 	TargetSquadID   pgtype.UUID `json:"target_squad_id"`
 	TargetStatusKey string      `json:"target_status_key"`
+	Visibility      string      `json:"visibility"`
 	CreatedBy       uuid.UUID   `json:"created_by"`
 	CreatedAt       time.Time   `json:"created_at"`
 }
@@ -45,6 +46,7 @@ func (q *Queries) CreateQuickAction(ctx context.Context, arg CreateQuickActionPa
 		arg.TargetAgentID,
 		arg.TargetSquadID,
 		arg.TargetStatusKey,
+		arg.Visibility,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -62,6 +64,7 @@ func (q *Queries) CreateQuickAction(ctx context.Context, arg CreateQuickActionPa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -85,7 +88,7 @@ func (q *Queries) DeleteQuickAction(ctx context.Context, arg DeleteQuickActionPa
 }
 
 const getQuickAction = `-- name: GetQuickAction :one
-SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at FROM quick_actions
+SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility FROM quick_actions
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -110,6 +113,7 @@ func (q *Queries) GetQuickAction(ctx context.Context, arg GetQuickActionParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }
@@ -132,13 +136,22 @@ func (q *Queries) IncrementQuickActionUseCount(ctx context.Context, arg Incremen
 }
 
 const listQuickActions = `-- name: ListQuickActions :many
-SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at FROM quick_actions
+SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility FROM quick_actions
 WHERE workspace_id = $1
+    AND (
+        visibility = 'workspace'
+        OR ($2::uuid IS NOT NULL AND created_by = $2::uuid)
+    )
 ORDER BY created_at ASC, id ASC
 `
 
-func (q *Queries) ListQuickActions(ctx context.Context, workspaceID uuid.UUID) ([]QuickAction, error) {
-	rows, err := q.db.Query(ctx, listQuickActions, workspaceID)
+type ListQuickActionsParams struct {
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	ViewerUserID pgtype.UUID `json:"viewer_user_id"`
+}
+
+func (q *Queries) ListQuickActions(ctx context.Context, arg ListQuickActionsParams) ([]QuickAction, error) {
+	rows, err := q.db.Query(ctx, listQuickActions, arg.WorkspaceID, arg.ViewerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +172,7 @@ func (q *Queries) ListQuickActions(ctx context.Context, workspaceID uuid.UUID) (
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Visibility,
 		); err != nil {
 			return nil, err
 		}
@@ -174,9 +188,9 @@ const updateQuickAction = `-- name: UpdateQuickAction :one
 UPDATE quick_actions
 SET name = $1, description = $2, prompt = $3,
     target_agent_id = $4, target_squad_id = $5,
-    target_status_key = $6, updated_at = $7
-WHERE workspace_id = $8 AND id = $9
-RETURNING id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at
+    target_status_key = $6, visibility = $7, updated_at = $8
+WHERE workspace_id = $9 AND id = $10
+RETURNING id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility
 `
 
 type UpdateQuickActionParams struct {
@@ -186,6 +200,7 @@ type UpdateQuickActionParams struct {
 	TargetAgentID   pgtype.UUID `json:"target_agent_id"`
 	TargetSquadID   pgtype.UUID `json:"target_squad_id"`
 	TargetStatusKey string      `json:"target_status_key"`
+	Visibility      string      `json:"visibility"`
 	UpdatedAt       time.Time   `json:"updated_at"`
 	WorkspaceID     uuid.UUID   `json:"workspace_id"`
 	ID              uuid.UUID   `json:"id"`
@@ -199,6 +214,7 @@ func (q *Queries) UpdateQuickAction(ctx context.Context, arg UpdateQuickActionPa
 		arg.TargetAgentID,
 		arg.TargetSquadID,
 		arg.TargetStatusKey,
+		arg.Visibility,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -217,6 +233,7 @@ func (q *Queries) UpdateQuickAction(ctx context.Context, arg UpdateQuickActionPa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
 	)
 	return i, err
 }

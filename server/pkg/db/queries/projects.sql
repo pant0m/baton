@@ -4,7 +4,7 @@ SELECT (SELECT count(*) FROM issues i WHERE i.workspace_id = @workspace_id AND i
 
 -- name: ListProjects :many
 SELECT p.id, p.workspace_id, p.name, p.icon, p.status, p.priority, p.visibility, p.lead_type, p.lead_id,
-    p.start_date, p.target_date, p.workflow_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
+    p.start_date, p.target_date, p.workflow_id, p.folder_id, p.creator_type, p.creator_id, p.created_at, p.updated_at,
     p.archived_at, p.archived_by,
     (SELECT count(*) FROM project_members pm WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id)::bigint AS member_count
 FROM projects p
@@ -30,17 +30,17 @@ SELECT * FROM projects WHERE workspace_id = $1 AND id = $2 FOR UPDATE;
 -- name: CreateProject :one
 INSERT INTO projects (
     workspace_id, name, icon, description, status, priority, visibility, lead_type, lead_id,
-    start_date, target_date, workflow_id, creator_type, creator_id, created_at, updated_at
+    start_date, target_date, workflow_id, folder_id, creator_type, creator_id, created_at, updated_at
 ) VALUES (
     @workspace_id, @name, @icon, @description, @status, @priority, @visibility, @lead_type, @lead_id,
-    @start_date, @target_date, @workflow_id, @creator_type, @creator_id, @created_at, @created_at
+    @start_date, @target_date, @workflow_id, @folder_id, @creator_type, @creator_id, @created_at, @created_at
 )
 RETURNING *;
 
 -- name: UpdateProject :one
 UPDATE projects SET name = @name, icon = @icon, description = @description,
     status = @status, priority = @priority, visibility = @visibility, lead_type = @lead_type, lead_id = @lead_id,
-    start_date = @start_date, target_date = @target_date, updated_at = @updated_at
+    start_date = @start_date, target_date = @target_date, folder_id = @folder_id, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 

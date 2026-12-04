@@ -67,6 +67,8 @@ const (
 	EventMessagingChannelChanged = "messaging_channel:changed"
 	EventAutopilotChanged        = "autopilot:changed"
 	EventPeerAskChanged          = "peer_ask:changed"
+	EventQuickActionChanged      = "quick_action:changed"
+	EventProjectFolderChanged    = "project_folder:changed"
 )
 
 type PeerAskChanged struct {

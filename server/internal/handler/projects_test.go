@@ -656,8 +656,8 @@ func TestProjectResponseShape(t *testing.T) {
 	f := newProjectFixture(t)
 	_, fields := f.create(t, `{"name":"A"}`)
 	assertWorkflowKeys(t, fields, "id", "name", "icon", "description", "status", "priority", "visibility", "member_count", "lead",
-		"start_date", "target_date", "workflow_id", "creator", "created_at", "updated_at", "archived_at", "archived_by", "progress")
-	for _, key := range []string{"lead", "start_date", "target_date", "archived_at", "archived_by"} {
+		"start_date", "target_date", "workflow_id", "folder_id", "creator", "created_at", "updated_at", "archived_at", "archived_by", "progress")
+	for _, key := range []string{"lead", "start_date", "target_date", "folder_id", "archived_at", "archived_by"} {
 		if string(fields[key]) != "null" {
 			t.Errorf("%s = %s", key, fields[key])
 		}

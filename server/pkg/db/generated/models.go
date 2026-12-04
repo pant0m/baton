@@ -867,6 +867,7 @@ type Project struct {
 	Visibility  string             `json:"visibility"`
 	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
 	ArchivedBy  pgtype.UUID        `json:"archived_by"`
+	FolderID    pgtype.UUID        `json:"folder_id"`
 }
 
 type ProjectActivity struct {
@@ -879,6 +880,16 @@ type ProjectActivity struct {
 	Action      string    `json:"action"`
 	Details     []byte    `json:"details"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type ProjectFolder struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Name        string    `json:"name"`
+	Position    int32     `json:"position"`
+	CreatedBy   uuid.UUID `json:"created_by"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type ProjectMember struct {
@@ -924,6 +935,7 @@ type QuickAction struct {
 	CreatedBy       uuid.UUID   `json:"created_by"`
 	CreatedAt       time.Time   `json:"created_at"`
 	UpdatedAt       time.Time   `json:"updated_at"`
+	Visibility      string      `json:"visibility"`
 }
 
 type ReviewLineComment struct {
