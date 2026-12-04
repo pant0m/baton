@@ -1,25 +1,28 @@
 "use client";
 
-import { ApiError, membersQueryOptions, paths, projectQueryOptions, useDeleteProjectMutation,
-  useUpdateProjectMutation, workflowsQueryOptions, type Project, type ProjectContents } from "@baton/core";
-import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useId, useState, type ReactNode } from "react";
-import { errorMessage } from "../shared/error-message";
-import { t, useLanguage } from "../i18n";
-import { useAuth } from "../platform/auth-context";
-import { useWorkspace } from "../platform/workspace-guard";
-import { useApi } from "../platform/api-context";
-import { NavigationLink, useNavigation } from "../platform/navigation";
-import { LoadFeedback } from "../shared/load-feedback";
 import {
-  ProjectDate, ProjectIcon, projectLeadLabel, projectPriorityLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
-} from "./project-display";
+  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, useCreatePinMutation,
+  useDeletePinMutation, useDeleteProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
+  type Project, type ProjectContents,
+} from "@baton/core";
+import { Badge, Button, ConfirmDialog, FlowchartIcon, Icon, Menu, MoreHorizontalIcon, useCopy } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from "react";
+import { t, useLanguage } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
+import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { LoadFeedback } from "../shared/load-feedback";
+import { ProjectIcon } from "./project-display";
 import { ProjectForm } from "./project-form";
+import { ProjectInsightsPanel } from "./project-insights-panel";
 import { getProjectVisibility, ProjectMembersDialog } from "./project-members-dialog";
+import { ProjectOverviewTab } from "./project-overview-tab";
+import { ProjectPropertiesPanel } from "./project-properties-panel";
 import { ResourcesPanel } from "./resources-panel";
-import { ProjectWorkflowSwitch } from "./workflow-switch-dialog";
-import { findMember } from "../shared/actor-directory";
 
 const ProjectDocsTab = lazy(() =>
   import("./project-docs-tab").then(({ ProjectDocsTab }) => ({ default: ProjectDocsTab })),
@@ -29,6 +32,12 @@ const ProjectActivityTab = lazy(() =>
 );
 
 type ProjectTab = "tasks" | "overview" | "docs" | "activity";
+
+function parseProjectTab(search: string): ProjectTab | null {
+  const value = new URLSearchParams(search).get("tab");
+  if (value === "tasks" || value === "overview" || value === "docs" || value === "activity") return value;
+  return null;
+}
 
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
   useLanguage();
@@ -77,28 +86,66 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();
+  const publicUrl = usePublicServerUrl();
+  const { copy } = useCopy(null);
+  const { pathname, search, replace } = useNavigation();
+
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
+  const pinsQuery = useQuery({ ...pinsQueryOptions(api, workspace.id), enabled: !deleting, retry: false });
   const update = useUpdateProjectMutation(api, workspace.id);
+  const createPin = useCreatePinMutation(api, workspace.id);
+  const deletePin = useDeletePinMutation(api, workspace.id);
+
   const [dialog, setDialog] = useState<"edit" | "delete" | "members">();
-  const [activeTab, setActiveTab] = useState<ProjectTab>("tasks");
+  const [activeTab, setActiveTab] = useState<ProjectTab>(() => parseProjectTab(search) ?? "tasks");
+  const [actionNotice, setActionNotice] = useState<string>();
   // Component state on purpose: the panel reopens on the next visit.
   const [detailsOpen, setDetailsOpen] = useState(true);
-  const progressHeading = useId();
   const detailsId = useId();
+
+  useEffect(() => {
+    const parsed = parseProjectTab(search);
+    if (parsed && parsed !== activeTab) setActiveTab(parsed);
+  }, [activeTab, search]);
+
+  function selectTab(next: ProjectTab) {
+    setActiveTab(next);
+    const params = new URLSearchParams(search);
+    if (next === "tasks") params.delete("tab");
+    else params.set("tab", next);
+    const nextSearch = params.toString();
+    replace(nextSearch ? `${pathname}?${nextSearch}` : pathname);
+  }
+
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
   const canSwitch = canAdminister || (project.lead?.type === "member" && project.lead.id === me.user.id);
   const canDelete = canAdminister || (project.creator.type === "member" && project.creator.id === me.user.id);
   const canChangeLead = canSwitch || canDelete;
-  const { done, total, cancelled, percent } = project.progress;
   const close = () => setDialog(undefined);
-  const leadMember = project.lead?.type === "member" && members.data
-    ? findMember(members.data.members, project.lead?.id) : undefined;
   const activeWorkflow = workflows.data?.workflows.find(workflow => workflow.id === project.workflowId);
 
   const details = remove.variables?.id === project.id && remove.error instanceof ApiError ? remove.error.details : undefined;
   const retained = details && "tasks" in details ? details : undefined;
   const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
+  const pinned = (pinsQuery.data?.pins ?? []).some(pin => pin.itemType === "project" && pin.itemId === project.id);
+
+  function copyProjectUrl(markdown = false) {
+    const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
+    const url = `${base}${paths.project(workspace.slug, project.id)}`;
+    const text = markdown ? `[${project.name}](${url})` : url;
+    void copy(text).then(ok => {
+      if (ok) setActionNotice(t(markdown ? "projectMarkdownCopied" : "projectLinkCopied"));
+    });
+  }
+
+  function togglePin() {
+    if (pinned) {
+      void deletePin.mutateAsync({ itemType: "project", itemId: project.id }).catch(() => {});
+    } else {
+      void createPin.mutateAsync({ itemType: "project", itemId: project.id }).catch(() => {});
+    }
+  }
 
   return (
     <>
@@ -128,7 +175,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             </NavigationLink>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("members")}>
             {t("projectManageAccess")}
           </Button>
@@ -139,9 +186,48 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             aria-controls={detailsOpen ? detailsId : undefined} onClick={() => setDetailsOpen(open => !open)}>
             {t("projectDetails")}
           </Button>
+          <Menu
+            label={t("projectRowActions")}
+            icon={<MoreHorizontalIcon />}
+            triggerClassName="size-8! border border-divider bg-surface! px-0! text-muted hover:border-border-strong hover:text-ink"
+            panelClassName="end-0 w-48"
+            items={[
+              {
+                id: "pin",
+                label: t(pinned ? "projectActionUnpin" : "projectActionPin"),
+                onSelect: togglePin,
+              },
+              {
+                id: "copy-link",
+                label: t("projectActionCopyLink"),
+                separatorBefore: true,
+                onSelect: () => copyProjectUrl(false),
+              },
+              {
+                id: "copy-markdown",
+                label: t("projectActionCopyMarkdown"),
+                onSelect: () => copyProjectUrl(true),
+              },
+              {
+                id: "open-new-tab",
+                label: t("openInNewTab"),
+                separatorBefore: true,
+                onSelect: () => {
+                  window.open(paths.project(workspace.slug, project.id), "_blank", "noopener,noreferrer");
+                },
+              },
+            ]}
+          />
         </div>
       </header>
+
+      {actionNotice && (
+        <p role="status" className="justify-self-start rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-xs">
+          {actionNotice}
+        </p>
+      )}
       <LoadFeedback queries={[members]} />
+
       <div role="tablist" aria-label={project.name} className="flex flex-wrap items-center gap-1 border-b border-divider pb-1">
         {([
           ["tasks", "projectTabTasks"],
@@ -156,118 +242,85 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               type="button"
               role="tab"
               aria-selected={selected}
-              onClick={() => setActiveTab(tabKey)}
-              className={`cursor-pointer rounded-control px-3 py-1.5 text-control font-medium transition-colors ${
+              onClick={() => selectTab(tabKey)}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-control px-3 py-1.5 text-control font-medium transition-colors ${
                 selected
                   ? "bg-surface-subtle text-ink shadow-xs ring-1 ring-divider"
                   : "text-muted hover:bg-surface-subtle/60 hover:text-ink"
               }`}
             >
-              {t(labelKey)}
+              <span>{t(labelKey)}</span>
+              {tabKey === "tasks" && project.progress.total > 0 && (
+                <span aria-hidden="true" className="rounded-full bg-surface px-1.5 py-0.25 text-dense tabular-nums text-muted ring-1 ring-divider/70">
+                  {project.progress.total}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {activeTab === "tasks" && (
-        <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
-          <div className="min-w-0">{!deleting && board}</div>
-          {detailsOpen && <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
-            <div className="grid gap-3.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-              {project.description && <p className="text-[13.5px] whitespace-pre-wrap wrap-anywhere">{project.description}</p>}
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-                <div><dt className="text-caption text-muted">{t("projectStatus")}</dt>
-                  <dd><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
-                <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd>{projectPriorityLabel(project.priority)}</dd></div>
-                {members.data && <div className="col-span-2">
-                  <dt className="text-caption text-muted">{t("projectLead")}</dt>
-                  <dd className="flex min-w-0 items-center gap-2 wrap-anywhere">
-                    {leadMember && <Avatar name={leadMember.name} kind="member" size="xs" avatar={leadMember.avatar} seed={leadMember.userId} />}
-                    <span className="min-w-0">{projectLeadLabel(project.lead, members.data.members, members.data.truncated)}</span>
-                  </dd>
-                </div>}
-                <div><dt className="text-caption text-muted">{t("projectStartDate")}</dt><dd><ProjectDate value={project.startDate} /></dd></div>
-                <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd><ProjectDate value={project.targetDate} /></dd></div>
-                {!canSwitch && activeWorkflow && (
-                  <div className="col-span-2">
-                    <dt className="text-caption text-muted">{t("workflows")}</dt>
-                    <dd className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
-                      <NavigationLink variant="inline" href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
-                        {activeWorkflow.name}
-                      </NavigationLink>
-                      {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-              {canSwitch && <ProjectWorkflowSwitch project={project} />}
-            </div>
-            <section aria-labelledby={progressHeading}
-              className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
-                <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
-              </div>
-              <ProjectProgressBar project={project} />
-              <dl className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">
-                {([
-                  ["projectDoneCount", done], ["projectTotalCount", total], ["projectCancelledCountLabel", cancelled],
-                ] as const).map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-caption text-muted">{t(label)}</dt>
-                    <dd className="font-medium">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-            <ResourcesPanel projectId={project.id} deleting={deleting} />
-          </aside>}
+      <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
+        <div className="min-w-0">
+          {activeTab === "tasks" && !deleting && board}
+
+          {activeTab === "overview" && (
+            <ProjectOverviewTab
+              project={project}
+              deleting={deleting}
+              showStatsSummary={!detailsOpen}
+              onUpdate={input => update.mutateAsync({ id: project.id, input })}
+            />
+          )}
+
+          {activeTab === "docs" && (
+            <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+              <ProjectDocsTab projectId={project.id} />
+            </Suspense>
+          )}
+
+          {activeTab === "activity" && (
+            <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+              <ProjectActivityTab
+                projectId={project.id}
+                members={members.data?.members}
+                membersTruncated={members.data?.truncated}
+              />
+            </Suspense>
+          )}
         </div>
-      )}
 
-      {activeTab === "overview" && (
-        <div data-project-overview-tab="" className="grid max-w-4xl gap-5">
-          <section className="grid gap-2.5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-            <h2 className="text-heading font-semibold">{t("projectOverviewDescription")}</h2>
-            {project.description ? (
-              <p className="text-[14px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-ink">{project.description}</p>
-            ) : (
-              <p className="text-control text-muted">{t("projectOverviewNoDescription")}</p>
-            )}
-          </section>
-          <section className="grid gap-3.5 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-heading font-semibold">{t("projectOverviewStats")}</h2>
-              <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
-            </div>
-            <ProjectProgressBar project={project} />
-            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <div><dt className="text-caption text-muted">{t("projectStatus")}</dt><dd className="mt-1"><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></dd></div>
-              <div><dt className="text-caption text-muted">{t("projectPriority")}</dt><dd className="mt-1 font-medium">{projectPriorityLabel(project.priority)}</dd></div>
-              <div><dt className="text-caption text-muted">{t("projectDoneCount")}</dt><dd className="mt-1 font-medium tabular-nums">{done} / {total}</dd></div>
-              <div><dt className="text-caption text-muted">{t("projectTargetDate")}</dt><dd className="mt-1 tabular-nums"><ProjectDate value={project.targetDate} /></dd></div>
-            </dl>
-            {canSwitch && <ProjectWorkflowSwitch project={project} />}
-          </section>
-          <ResourcesPanel projectId={project.id} deleting={deleting} />
-        </div>
-      )}
+        {detailsOpen && (
+          <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
+            <ProjectPropertiesPanel
+              project={project}
+              workspaceSlug={workspace.slug}
+              members={members.data?.members}
+              membersTruncated={members.data?.truncated}
+              activeWorkflow={activeWorkflow}
+              canSwitch={canSwitch}
+              canChangeLead={canChangeLead}
+              showDescription={activeTab !== "overview"}
+              pending={update.isPending}
+              onUpdate={input => update.mutateAsync({ id: project.id, input })}
+              onOpenAccess={() => setDialog("members")}
+            />
 
-      {activeTab === "docs" && (
-        <Suspense fallback={<LoadFeedback queries={[]} pending />}>
-          <ProjectDocsTab projectId={project.id} />
-        </Suspense>
-      )}
+            <ProjectInsightsPanel
+              project={project}
+              members={members.data?.members}
+              membersTruncated={members.data?.truncated}
+              deleting={deleting}
+              showRecentActivity={activeTab !== "activity"}
+              onFilterTasks={() => selectTab("tasks")}
+              onViewAllActivity={() => selectTab("activity")}
+            />
 
-      {activeTab === "activity" && (
-        <Suspense fallback={<LoadFeedback queries={[]} pending />}>
-          <ProjectActivityTab
-            projectId={project.id}
-            members={members.data?.members}
-            membersTruncated={members.data?.truncated}
-          />
-        </Suspense>
-      )}
+            {activeTab !== "overview" && <ResourcesPanel projectId={project.id} deleting={deleting} />}
+          </aside>
+        )}
+      </div>
+
       {dialog === "edit" && members.data && <ProjectForm project={project} members={members.data.members}
         membersTruncated={members.data.truncated} canChangeLead={canChangeLead}
         pending={update.isPending} onClose={close} onSave={input => update.mutateAsync({ id: project.id, input })} />}
@@ -280,7 +333,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           onUpdateVisibility={visibility =>
             update.mutateAsync({
               id: project.id,
-              input: { visibility } as unknown as Parameters<typeof update.mutateAsync>[0]["input"],
+              input: { visibility },
             })}
           onClose={close}
         />

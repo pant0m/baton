@@ -123,7 +123,7 @@ test("CommandPalette renders category pills, highlights code-point matchRanges w
     expect(within(filterGroup).getByRole("button", { name: t(key) })).toBeTruthy();
   }
 
-  expect(await screen.findByText("Fix PKCE Redirect")).toBeTruthy();
+  expect(await screen.findByRole("option", { name: /Fix PKCE Redirect/u })).toBeTruthy();
   expect(searchQueries.at(-1)).toEqual({ q: "PKCE", category: null, limit: "24" });
 
   // Verify UTF-8 code-point slicing highlighted "PKCE" inside <mark> even after astral rocket emoji.
@@ -153,7 +153,7 @@ test("CommandPalette renders category pills, highlights code-point matchRanges w
   // Switch category pill to Docs -> queries category=doc and jumps to doc path on Enter.
   fireEvent.click(within(filterGroup).getByRole("button", { name: t("commandSearchCategoryDocs") }));
   await waitFor(() => expect(searchQueries).toContainEqual({ q: "PKCE", category: "doc", limit: "24" }));
-  await waitFor(() => expect(screen.queryByText("Fix PKCE Redirect")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("option", { name: /Fix PKCE Redirect/u })).toBeNull());
   expect(screen.getByText("Auth Spec")).toBeTruthy();
 
   fireEvent.keyDown(input, { key: "Enter" });

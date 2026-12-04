@@ -1,51 +1,114 @@
 "use client";
 
 import {
-  membersQueryOptions, paths, projectsQueryOptions, refreshProjectResources, refreshWorkspaceRepositories,
-  useCreateProjectMutation, workflowsQueryOptions, type Member, type Project,
+  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectsQueryOptions,
+  refreshProjectResources, refreshWorkspaceRepositories, useCreatePinMutation, useCreateProjectMutation,
+  useDeletePinMutation, useDeleteProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
+  type Project, type ProjectContents, type ProjectListItem, type UpdateProjectInput,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, DataTable, EmptyState, Icon, Input, Menu, ProjectBoardIcon, TableBody, TableCell, TableHead, TableHeaderCell,
-  TableRow,
+  Badge, Button, Callout, ConfirmDialog, DataTable, EmptyState, Icon, Input, Menu, ProjectBoardIcon,
+  SegmentedControl, TableBody, TableCell, TableHead, TableHeaderCell, TableRow, useCopy,
+  type MenuItem,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { t, useLanguage } from "../i18n";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatCalendarDate, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { findMember } from "../shared/actor-directory";
 import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { ProjectBoardView } from "./project-board-view";
 import {
-  ProjectDate, ProjectIcon, projectLeadLabel, ProjectProgressBar, projectStatusLabel, projectStatusTones,
+  ProjectDate, ProjectIcon, projectLeadLabel, projectPriorities, projectPriorityLabel,
+  ProjectProgressBar, projectStatuses, projectStatusLabel,
 } from "./project-display";
 import { ProjectForm } from "./project-form";
+import {
+  canChangeProjectLead, canDeleteProject, DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects,
+  isProjectOverdue, projectScopeCounts, sortProjects,
+  type ProjectColumnKey, type ProjectGroupBy, type ProjectLayout, type ProjectScope,
+  type ProjectSortDir, type ProjectSortField,
+} from "./project-list-model";
 import { getProjectVisibility } from "./project-members-dialog";
+import {
+  buildProjectActionItems, ProjectInlineLeadPicker, ProjectInlinePriorityPicker,
+  ProjectInlineStatusPicker, ProjectRowActionsMenu,
+} from "./project-row-menu";
+
+const statusOrder = Object.keys(projectStatuses) as Exclude<Project["status"], "unknown">[];
+const priorityOrder = ["urgent", "high", "medium", "low", "none"] as const satisfies readonly Exclude<Project["priority"], "unknown">[];
+
+const toolbarMenuClass = "min-h-8! border border-divider bg-surface! px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
+
+type ContextMenuState = { project: ProjectListItem; x: number; y: number };
 
 export function ProjectsPage() {
   useLanguage();
   const workspace = useWorkspace();
+  const { me } = useAuth();
   const api = useApi();
   const queryClient = useQueryClient();
+  const publicUrl = usePublicServerUrl();
+  const { copy } = useCopy(null);
   const { push, replace, pathname, search } = useNavigation();
+
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const workflowsQuery = useQuery(workflowsQueryOptions(api, workspace.id));
+  const pinsQuery = useQuery({ ...pinsQueryOptions(api, workspace.id), retry: false });
+
   const create = useCreateProjectMutation(api, workspace.id);
+  const update = useUpdateProjectMutation(api, workspace.id);
+  const remove = useDeleteProjectMutation(api, workspace.id);
+  const createPin = useCreatePinMutation(api, workspace.id);
+  const deletePin = useDeletePinMutation(api, workspace.id);
+
   const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string>();
+  const [deletingProject, setDeletingProject] = useState<ProjectListItem>();
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const contextAnchorRef = useRef<HTMLButtonElement>(null);
+
+  const [scope, setScope] = useState<ProjectScope>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [leadFilter, setLeadFilter] = useState("");
+
+  const [layout, setLayout] = useState<ProjectLayout>("table");
+  const [groupBy, setGroupBy] = useState<ProjectGroupBy>("none");
+  const [sortField, setSortField] = useState<ProjectSortField>("default");
+  const [sortDir, setSortDir] = useState<ProjectSortDir>("asc");
+  const [visibleColumns, setVisibleColumns] = useState<readonly ProjectColumnKey[]>(DEFAULT_PROJECT_COLUMNS);
+
   const [linkingResource, setLinkingResource] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const [resourceLinkError, setResourceLinkError] = useState<{
     projectId: string;
     projectName: string;
     message: string;
   }>();
+
+  const editingProjectQuery = useQuery({
+    ...projectQueryOptions(api, workspace.id, editingId ?? ""),
+    enabled: Boolean(editingId),
+    retry: false,
+  });
+
   const projects = projectsQuery.data?.projects;
   const members = membersQuery.data?.members;
   const workflows = workflowsQuery.data?.workflows;
+
+  const pinnedIds = useMemo(
+    () => new Set((pinsQuery.data?.pins ?? []).filter(pin => pin.itemType === "project").map(pin => pin.itemId)),
+    [pinsQuery.data?.pins],
+  );
 
   useEffect(() => {
     if (!members || !workflows?.length) return;
@@ -58,98 +121,222 @@ export function ProjectsPage() {
     }
   }, [members, pathname, replace, search, workflows]);
 
-  const filteredProjects = projects?.filter(project => {
-    if (statusFilter && project.status !== statusFilter) return false;
-    const needle = searchQuery.trim().toLowerCase();
-    if (needle && !project.name.toLowerCase().includes(needle)) return false;
-    return true;
-  });
+  const scopeCounts = useMemo(() => projectScopeCounts(projects ?? []), [projects]);
+
+  const filteredProjects = useMemo(() => {
+    if (!projects) return undefined;
+    const narrowed = filterProjects(projects, {
+      scope,
+      search: searchQuery,
+      status: statusFilter,
+      priority: priorityFilter,
+      lead: leadFilter,
+    });
+    return sortProjects(narrowed, sortField, sortDir);
+  }, [leadFilter, priorityFilter, projects, scope, searchQuery, sortDir, sortField, statusFilter]);
+
+  const hasActiveFilters = Boolean(searchQuery.trim() || statusFilter || priorityFilter || leadFilter || scope !== "all");
+  const showColumn = (key: ProjectColumnKey) => visibleColumns.includes(key);
+  const toggleColumn = (key: ProjectColumnKey) => {
+    setVisibleColumns(current =>
+      current.includes(key) ? current.filter(item => item !== key) : [...current, key],
+    );
+  };
+
+  function toggleSort(field: Exclude<ProjectSortField, "default">) {
+    if (sortField === field) {
+      setSortDir(current => (current === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDir(field === "updatedAt" || field === "progress" ? "desc" : "asc");
+    }
+  }
+
+  function resetFilters() {
+    setScope("all");
+    setSearchQuery("");
+    setStatusFilter("");
+    setPriorityFilter("");
+    setLeadFilter("");
+  }
+
+  function flashNotice(message: string) {
+    setActionNotice(message);
+  }
+
+  function handleInlineUpdate(project: ProjectListItem, input: UpdateProjectInput) {
+    setActionError(undefined);
+    void update.mutateAsync({ id: project.id, input }).catch(cause => {
+      setActionError(errorMessage(cause));
+    });
+  }
+
+  function handleTogglePin(project: ProjectListItem) {
+    setActionError(undefined);
+    const pinned = pinnedIds.has(project.id);
+    const work = pinned
+      ? deletePin.mutateAsync({ itemType: "project", itemId: project.id })
+      : createPin.mutateAsync({ itemType: "project", itemId: project.id });
+    void work.catch(cause => setActionError(errorMessage(cause)));
+  }
+
+  function handleCopyLink(project: ProjectListItem, markdown = false) {
+    const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
+    const url = `${base}${paths.project(workspace.slug, project.id)}`;
+    const payload = markdown ? `[${project.name}](${url})` : url;
+    void copy(payload).then(ok => {
+      if (ok) flashNotice(t(markdown ? "projectMarkdownCopied" : "projectLinkCopied"));
+    });
+  }
+
+  function handleConfirmDelete(acknowledgement?: ProjectContents) {
+    if (!deletingProject) return;
+    const targetId = deletingProject.id;
+    void remove.mutateAsync({ id: targetId, acknowledgement }).then(
+      () => {
+        setDeletingProject(undefined);
+      },
+      () => {
+        // Error surfaced in ConfirmDialog via remove.error.
+      },
+    );
+  }
+
+  const deleteErrorDetails = deletingProject && remove.variables?.id === deletingProject.id && remove.error instanceof ApiError
+    ? remove.error.details
+    : undefined;
+  const retained = deleteErrorDetails && "tasks" in deleteErrorDetails ? deleteErrorDetails : undefined;
+
+  const leadFilterLabel = !leadFilter
+    ? t("projectFilterAllLeads")
+    : leadFilter === "none"
+      ? `${t("projectLead")}: ${t("projectFilterNoLead")}`
+      : `${t("projectLead")}: ${projectLeadLabel({ type: "member", id: leadFilter.slice("member:".length) }, members ?? [], membersQuery.data?.truncated)}`;
+
+  const displayMenuItems: MenuItem[] = [
+    {
+      id: "group-none", group: t("projectGroupByLabel"), label: t("projectGroupNone"),
+      selected: groupBy === "none", onSelect: () => setGroupBy("none"),
+    },
+    {
+      id: "group-status", group: t("projectGroupByLabel"), label: t("projectStatus"),
+      selected: groupBy === "status", onSelect: () => setGroupBy("status"),
+    },
+    {
+      id: "group-priority", group: t("projectGroupByLabel"), label: t("projectPriority"),
+      selected: groupBy === "priority", onSelect: () => setGroupBy("priority"),
+    },
+    {
+      id: "group-lead", group: t("projectGroupByLabel"), label: t("projectLead"),
+      selected: groupBy === "lead", onSelect: () => setGroupBy("lead"),
+    },
+    {
+      id: "sort-default", group: t("projectSortByLabel"), label: t("projectSortDefault"),
+      selected: sortField === "default", onSelect: () => setSortField("default"),
+    },
+    {
+      id: "sort-name", group: t("projectSortByLabel"), label: t("projectName"),
+      selected: sortField === "name", onSelect: () => toggleSort("name"),
+    },
+    {
+      id: "sort-status", group: t("projectSortByLabel"), label: t("projectStatus"),
+      selected: sortField === "status", onSelect: () => toggleSort("status"),
+    },
+    {
+      id: "sort-priority", group: t("projectSortByLabel"), label: t("projectPriority"),
+      selected: sortField === "priority", onSelect: () => toggleSort("priority"),
+    },
+    {
+      id: "sort-progress", group: t("projectSortByLabel"), label: t("projectProgress"),
+      selected: sortField === "progress", onSelect: () => toggleSort("progress"),
+    },
+    {
+      id: "sort-target", group: t("projectSortByLabel"), label: t("projectTargetDate"),
+      selected: sortField === "targetDate", onSelect: () => toggleSort("targetDate"),
+    },
+    {
+      id: "sort-updated", group: t("projectSortByLabel"), label: t("projectSortUpdated"),
+      selected: sortField === "updatedAt", onSelect: () => toggleSort("updatedAt"),
+    },
+    ...(layout === "table" ? ([
+      {
+        id: "col-priority", group: t("projectColumnsLabel"), label: t("projectPriority"),
+        checked: showColumn("priority"), onSelect: () => toggleColumn("priority"),
+      },
+      {
+        id: "col-lead", group: t("projectColumnsLabel"), label: t("projectLead"),
+        checked: showColumn("lead"), onSelect: () => toggleColumn("lead"),
+      },
+      {
+        id: "col-progress", group: t("projectColumnsLabel"), label: t("projectProgress"),
+        checked: showColumn("progress"), onSelect: () => toggleColumn("progress"),
+      },
+      {
+        id: "col-start", group: t("projectColumnsLabel"), label: t("projectStartDate"),
+        checked: showColumn("startDate"), onSelect: () => toggleColumn("startDate"),
+      },
+      {
+        id: "col-target", group: t("projectColumnsLabel"), label: t("projectTargetDate"),
+        checked: showColumn("targetDate"), onSelect: () => toggleColumn("targetDate"),
+      },
+      {
+        id: "col-updated", group: t("projectColumnsLabel"), label: t("projectUpdatedAt"),
+        checked: showColumn("updatedAt"), onSelect: () => toggleColumn("updatedAt"),
+      },
+    ] satisfies MenuItem[]) : []),
+  ];
+
   const createButton = <Button disabled={!members || !workflows?.length} onClick={() => {
     setResourceLinkError(undefined);
     setCreating(true);
   }}>{t("projectCreate")}</Button>;
 
-  return (
-    <section className="mx-auto grid max-w-5xl gap-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>
-        {projects?.length !== 0 && createButton}
-      </header>
-      <LoadFeedback queries={[projectsQuery, membersQuery, workflowsQuery]} />
-      {resourceLinkError && (
-        <Callout tone="warning" role="alert">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>{t("projectResourceLinkFailed", { name: resourceLinkError.projectName, error: resourceLinkError.message })}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <NavigationLink href={paths.project(workspace.slug, resourceLinkError.projectId)}>
-                {t("projectOpenCreated")}
-              </NavigationLink>
-              <Button variant="ghost" size="sm" onClick={() => setResourceLinkError(undefined)}>
-                {t("close")}
-              </Button>
-            </div>
-          </div>
-        </Callout>
-      )}
-      {projectsQuery.data?.truncated && <p className="text-caption text-muted">{t("projectsTruncated")}</p>}
-      {projects?.length === 0 && (
-        <EmptyState
-          icon={<ProjectBoardIcon />}
-          title={t("projectEmptyTitle")}
-          description={t("projectEmpty")}
-          action={(
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {createButton}
-              <ChiefEmptyAction prompt={t("emptyAskChiefProjectPrompt")} />
-            </div>
-          )}
-        />
-      )}
-      {!!projects?.length && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-48 flex-1 sm:max-w-72">
-            <Input
-              type="search"
-              className="h-8!"
-              aria-label={t("projectSearchPlaceholder")}
-              placeholder={t("projectSearchPlaceholder")}
-              value={searchQuery}
-              onChange={event => setSearchQuery(event.currentTarget.value)}
-            />
-          </div>
-          <Menu
-            label={statusFilter ? `${t("projectStatus")}: ${projectStatusLabel(statusFilter as Project["status"])}` : t("projectFilterAllStatuses")}
-            triggerClassName="min-h-8! border border-divider bg-surface! px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!"
-            panelClassName="end-0 w-40"
-            items={[
-              { id: "all", label: t("projectFilterAllStatuses"), selected: statusFilter === "", onSelect: () => setStatusFilter("") },
-              ...(["planned", "in_progress", "paused", "completed", "cancelled"] as const).map(st => ({
-                id: st,
-                label: projectStatusLabel(st),
-                selected: statusFilter === st,
-                onSelect: () => setStatusFilter(st),
-              })),
-            ]}
-          />
-        </div>
-      )}
-      {!!projects?.length && filteredProjects?.length === 0 && (
-        <EmptyState
-          icon={<ProjectBoardIcon />}
-          title={t("projectFilterEmptyTitle")}
-          description={t("projectFilterEmptyDesc")}
-        />
-      )}
-      {!!filteredProjects?.length && (
-        <DataTable>
-          <TableHead>
-            {(["projectName", "projectStatus", "projectLead", "projectProgress", "projectTargetDate"] as const).map(key => (
-              <TableHeaderCell key={key}>{t(key)}</TableHeaderCell>
-            ))}
-          </TableHead>
-          <TableBody>
-            {filteredProjects.map(project => (
-              <TableRow key={project.id}>
+  const tableGroups = useMemo(() => {
+    if (!filteredProjects?.length || groupBy === "none") return null;
+    return groupProjects(filteredProjects, groupBy, members ?? [], membersQuery.data?.truncated);
+  }, [filteredProjects, groupBy, members, membersQuery.data?.truncated]);
+
+  function renderSortableHeader(field: Exclude<ProjectSortField, "default">, label: string) {
+    const active = sortField === field;
+    return (
+      <TableHeaderCell key={field} aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+        <button
+          type="button"
+          onClick={() => toggleSort(field)}
+          className="inline-flex cursor-pointer items-center gap-1 font-medium text-muted transition-colors hover:text-ink"
+        >
+          <span>{label}</span>
+          {active && <span aria-hidden="true" className="text-[10px]">{sortDir === "asc" ? "↑" : "↓"}</span>}
+        </button>
+      </TableHeaderCell>
+    );
+  }
+
+  function renderTable(rows: readonly ProjectListItem[]) {
+    return (
+      <DataTable>
+        <TableHead>
+          {renderSortableHeader("name", t("projectName"))}
+          {renderSortableHeader("status", t("projectStatus"))}
+          {showColumn("priority") && renderSortableHeader("priority", t("projectPriority"))}
+          {showColumn("lead") && <TableHeaderCell>{t("projectLead")}</TableHeaderCell>}
+          {showColumn("progress") && renderSortableHeader("progress", t("projectProgress"))}
+          {showColumn("startDate") && renderSortableHeader("startDate", t("projectStartDate"))}
+          {showColumn("targetDate") && renderSortableHeader("targetDate", t("projectTargetDate"))}
+          {showColumn("updatedAt") && renderSortableHeader("updatedAt", t("projectUpdatedAt"))}
+          <TableHeaderCell><span className="sr-only">{t("projectRowActions")}</span></TableHeaderCell>
+        </TableHead>
+        <TableBody>
+          {rows.map(project => {
+            const overdue = isProjectOverdue(project);
+            return (
+              <TableRow
+                key={project.id}
+                onContextMenu={event => {
+                  event.preventDefault();
+                  setContextMenu({ project, x: event.clientX, y: event.clientY });
+                }}
+              >
                 <TableHeaderCell scope="row" className="wrap-anywhere">
                   <div className="flex flex-wrap items-center gap-2">
                     <ProjectIcon icon={project.icon} />
@@ -166,25 +353,323 @@ export function ProjectsPage() {
                   </div>
                 </TableHeaderCell>
                 <TableCell className="whitespace-nowrap">
-                  <Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge>
+                  <ProjectInlineStatusPicker
+                    project={project}
+                    onChange={status => handleInlineUpdate(project, { status })}
+                  />
                 </TableCell>
-                <TableCell className="wrap-anywhere">{members ? <ProjectLead lead={project.lead} members={members}
-                  membersTruncated={membersQuery.data?.truncated} /> : null}</TableCell>
-                <TableCell className="text-caption whitespace-nowrap tabular-nums">
-                  <div className="grid gap-1">
-                    <ProjectProgressBar project={project} />
-                    <span>{t("projectProgressValue", project.progress)}</span>
-                    {project.progress.cancelled !== 0 && <span className="text-muted">
-                      {t("projectCancelledCount", { count: project.progress.cancelled })}
-                    </span>}
-                  </div>
+                {showColumn("priority") && (
+                  <TableCell className="whitespace-nowrap">
+                    <ProjectInlinePriorityPicker
+                      project={project}
+                      onChange={priority => handleInlineUpdate(project, { priority })}
+                    />
+                  </TableCell>
+                )}
+                {showColumn("lead") && (
+                  <TableCell className="wrap-anywhere">
+                    {members ? (
+                      <ProjectInlineLeadPicker
+                        project={project}
+                        members={members}
+                        membersTruncated={membersQuery.data?.truncated}
+                        canChangeLead={canChangeProjectLead(project, workspace.role, me.user.id)}
+                        onChange={lead => handleInlineUpdate(project, { lead })}
+                      />
+                    ) : null}
+                  </TableCell>
+                )}
+                {showColumn("progress") && (
+                  <TableCell className="text-caption whitespace-nowrap tabular-nums">
+                    <div className="grid gap-1">
+                      <ProjectProgressBar project={project} />
+                      <span>{t("projectProgressValue", project.progress)}</span>
+                      {project.progress.cancelled !== 0 && (
+                        <span className="text-muted">
+                          {t("projectCancelledCount", { count: project.progress.cancelled })}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+                )}
+                {showColumn("startDate") && (
+                  <TableCell className="whitespace-nowrap tabular-nums text-muted">
+                    <ProjectDate value={project.startDate} />
+                  </TableCell>
+                )}
+                {showColumn("targetDate") && (
+                  <TableCell className={`whitespace-nowrap tabular-nums ${overdue ? "font-medium text-danger-ink" : "text-muted"}`}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <ProjectDate value={project.targetDate} />
+                      {overdue && <Badge tone="danger">{t("projectOverdue")}</Badge>}
+                    </span>
+                  </TableCell>
+                )}
+                {showColumn("updatedAt") && (
+                  <TableCell className="whitespace-nowrap tabular-nums text-muted">
+                    <time dateTime={project.updatedAt}>{formatCalendarDate(project.updatedAt.slice(0, 10))}</time>
+                  </TableCell>
+                )}
+                <TableCell className="w-10 text-right">
+                  <ProjectRowActionsMenu
+                    project={project}
+                    workspaceSlug={workspace.slug}
+                    pinned={pinnedIds.has(project.id)}
+                    canDelete={canDeleteProject(project, workspace.role, me.user.id)}
+                    onUpdate={input => handleInlineUpdate(project, input)}
+                    onTogglePin={() => handleTogglePin(project)}
+                    onCopyLink={() => handleCopyLink(project, false)}
+                    onCopyMarkdown={() => handleCopyLink(project, true)}
+                    onEdit={() => setEditingId(project.id)}
+                    onDelete={() => {
+                      remove.reset();
+                      setDeletingProject(project);
+                    }}
+                  />
                 </TableCell>
-                <TableCell className="whitespace-nowrap tabular-nums text-muted"><ProjectDate value={project.targetDate} /></TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </DataTable>
+            );
+          })}
+        </TableBody>
+      </DataTable>
+    );
+  }
+
+  return (
+    <section className="mx-auto grid max-w-6xl min-w-0 gap-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-title font-semibold tracking-tight">{t("projects")}</h1>
+          {!!projects?.length && (
+            <SegmentedControl
+              label={t("projectScopeLabel")}
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: "all", label: t("projectScopeAll"), count: scopeCounts.all },
+                { value: "active", label: t("projectScopeActive"), count: scopeCounts.active },
+                { value: "closed", label: t("projectScopeClosed"), count: scopeCounts.closed },
+              ]}
+            />
+          )}
+        </div>
+        {projects?.length !== 0 && createButton}
+      </header>
+
+      <LoadFeedback queries={[projectsQuery, membersQuery, workflowsQuery]} />
+
+      {actionNotice && (
+        <p role="status" className="justify-self-start rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-xs">
+          {actionNotice}
+        </p>
       )}
+      {actionError && (
+        <Callout tone="warning" role="alert">{actionError}</Callout>
+      )}
+      {resourceLinkError && (
+        <Callout tone="warning" role="alert">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("projectResourceLinkFailed", { name: resourceLinkError.projectName, error: resourceLinkError.message })}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <NavigationLink href={paths.project(workspace.slug, resourceLinkError.projectId)}>
+                {t("projectOpenCreated")}
+              </NavigationLink>
+              <Button variant="ghost" size="sm" onClick={() => setResourceLinkError(undefined)}>
+                {t("close")}
+              </Button>
+            </div>
+          </div>
+        </Callout>
+      )}
+
+      {projectsQuery.data?.truncated && <p className="text-caption text-muted">{t("projectsTruncated")}</p>}
+
+      {projects?.length === 0 && (
+        <EmptyState
+          icon={<ProjectBoardIcon />}
+          title={t("projectEmptyTitle")}
+          description={t("projectEmpty")}
+          action={(
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {createButton}
+              <ChiefEmptyAction prompt={t("emptyAskChiefProjectPrompt")} />
+            </div>
+          )}
+        />
+      )}
+
+      {!!projects?.length && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-44 flex-1 sm:max-w-64">
+            <Input
+              type="search"
+              className="h-8!"
+              aria-label={t("projectSearchPlaceholder")}
+              placeholder={t("projectSearchPlaceholder")}
+              value={searchQuery}
+              onChange={event => setSearchQuery(event.currentTarget.value)}
+            />
+          </div>
+          <Menu
+            label={statusFilter ? `${t("projectStatus")}: ${projectStatusLabel(statusFilter as Project["status"])}` : t("projectFilterAllStatuses")}
+            triggerClassName={toolbarMenuClass}
+            panelClassName="end-0 w-44"
+            items={[
+              { id: "all", label: t("projectFilterAllStatuses"), selected: statusFilter === "", onSelect: () => setStatusFilter("") },
+              ...statusOrder.map(st => ({
+                id: st,
+                label: projectStatusLabel(st),
+                selected: statusFilter === st,
+                onSelect: () => setStatusFilter(st),
+              })),
+            ]}
+          />
+          <Menu
+            label={priorityFilter ? `${t("projectPriority")}: ${projectPriorityLabel(priorityFilter as Project["priority"])}` : t("projectFilterAllPriorities")}
+            triggerClassName={toolbarMenuClass}
+            panelClassName="end-0 w-44"
+            items={[
+              { id: "all", label: t("projectFilterAllPriorities"), selected: priorityFilter === "", onSelect: () => setPriorityFilter("") },
+              ...priorityOrder.map(pr => ({
+                id: pr,
+                label: t(projectPriorities[pr]),
+                selected: priorityFilter === pr,
+                onSelect: () => setPriorityFilter(pr),
+              })),
+            ]}
+          />
+          {members && (
+            <Menu
+              label={leadFilterLabel}
+              triggerClassName={toolbarMenuClass}
+              panelClassName="end-0 w-48"
+              items={[
+                { id: "all", label: t("projectFilterAllLeads"), selected: leadFilter === "", onSelect: () => setLeadFilter("") },
+                { id: "none", label: t("projectFilterNoLead"), selected: leadFilter === "none", onSelect: () => setLeadFilter("none") },
+                ...members.map(member => {
+                  const key = `member:${member.userId}`;
+                  return {
+                    id: key,
+                    label: member.name,
+                    selected: leadFilter === key,
+                    onSelect: () => setLeadFilter(key),
+                  };
+                }),
+              ]}
+            />
+          )}
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              {t("projectFilterReset")}
+            </Button>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 sm:ms-auto">
+            {sortField !== "default" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={t("projectSortDirection")}
+                title={t("projectSortDirection")}
+                onClick={() => setSortDir(current => (current === "asc" ? "desc" : "asc"))}
+              >
+                {sortDir === "asc" ? "↑" : "↓"}
+              </Button>
+            )}
+            <SegmentedControl
+              label={t("projectLayoutLabel")}
+              value={layout}
+              onChange={setLayout}
+              options={[
+                { value: "table", label: t("projectLayoutTable") },
+                { value: "board", label: t("projectLayoutBoard") },
+              ]}
+            />
+            <Menu
+              label={t("projectDisplayButton")}
+              triggerClassName={toolbarMenuClass}
+              panelClassName="end-0 w-52"
+              items={displayMenuItems}
+            />
+          </div>
+        </div>
+      )}
+
+      {!!projects?.length && filteredProjects?.length === 0 && (
+        <EmptyState
+          icon={<ProjectBoardIcon />}
+          title={t("projectFilterEmptyTitle")}
+          description={t("projectFilterEmptyDesc")}
+          action={hasActiveFilters ? (
+            <Button variant="secondary" size="sm" onClick={resetFilters}>{t("projectFilterReset")}</Button>
+          ) : undefined}
+        />
+      )}
+
+      {!!filteredProjects?.length && layout === "table" && !tableGroups && renderTable(filteredProjects)}
+
+      {!!filteredProjects?.length && layout === "table" && tableGroups && (
+        <div className="grid gap-5">
+          {tableGroups.map(group => (
+            <section key={group.id} aria-label={group.label} className="grid gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-control font-semibold text-ink">{group.label}</h2>
+                <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+                  {group.projects.length}
+                </span>
+              </div>
+              {renderTable(group.projects)}
+            </section>
+          ))}
+        </div>
+      )}
+
+      {!!filteredProjects?.length && layout === "board" && (
+        <ProjectBoardView
+          projects={filteredProjects}
+          groupBy={groupBy}
+          members={members ?? []}
+          membersTruncated={membersQuery.data?.truncated}
+          workspaceSlug={workspace.slug}
+          role={workspace.role}
+          userId={me.user.id}
+          pinnedIds={pinnedIds}
+          onUpdate={handleInlineUpdate}
+          onTogglePin={handleTogglePin}
+          onCopyLink={item => handleCopyLink(item, false)}
+          onCopyMarkdown={item => handleCopyLink(item, true)}
+          onEdit={item => setEditingId(item.id)}
+          onDelete={item => {
+            remove.reset();
+            setDeletingProject(item);
+          }}
+          onContextMenu={(item, x, y) => setContextMenu({ project: item, x, y })}
+        />
+      )}
+
+      <button ref={contextAnchorRef} type="button" tabIndex={-1} aria-hidden="true" className="sr-only" />
+      {contextMenu && contextAnchorRef.current && (
+        <Menu
+          label={t("projectRowActionsNamed", { name: contextMenu.project.name })}
+          anchor={{ trigger: contextAnchorRef.current, point: { x: contextMenu.x, y: contextMenu.y } }}
+          onDismiss={() => setContextMenu(null)}
+          items={buildProjectActionItems({
+            project: contextMenu.project,
+            workspaceSlug: workspace.slug,
+            pinned: pinnedIds.has(contextMenu.project.id),
+            canDelete: canDeleteProject(contextMenu.project, workspace.role, me.user.id),
+            onUpdate: input => handleInlineUpdate(contextMenu.project, input),
+            onTogglePin: () => handleTogglePin(contextMenu.project),
+            onCopyLink: () => handleCopyLink(contextMenu.project, false),
+            onCopyMarkdown: () => handleCopyLink(contextMenu.project, true),
+            onEdit: () => setEditingId(contextMenu.project.id),
+            onDelete: () => {
+              remove.reset();
+              setDeletingProject(contextMenu.project);
+            },
+          })}
+        />
+      )}
+
       {creating && members && workflows && (
         <ProjectForm
           members={members}
@@ -217,22 +702,36 @@ export function ProjectsPage() {
           }}
         />
       )}
-    </section>
-  );
-}
 
-function ProjectLead({ lead, members, membersTruncated }: {
-  lead: Project["lead"];
-  members: readonly Member[];
-  membersTruncated?: boolean;
-}) {
-  const label = projectLeadLabel(lead, members, membersTruncated);
-  const member = lead?.type === "member" ? findMember(members, lead.id) : undefined;
-  if (!member) return label;
-  return (
-    <span className="flex items-center gap-2">
-      <Avatar name={member.name} kind="member" size="xs" avatar={member.avatar} seed={member.userId} />
-      <span className="wrap-anywhere">{label}</span>
-    </span>
+      {editingId && editingProjectQuery.data && members && (
+        <ProjectForm
+          project={editingProjectQuery.data}
+          members={members}
+          membersTruncated={membersQuery.data?.truncated}
+          canChangeLead={canChangeProjectLead(editingProjectQuery.data, workspace.role, me.user.id)}
+          pending={update.isPending}
+          onClose={() => setEditingId(undefined)}
+          onSave={input => update.mutateAsync({ id: editingProjectQuery.data.id, input })}
+        />
+      )}
+
+      {deletingProject && (
+        <ConfirmDialog
+          title={t("projectConfirmDelete")}
+          cancelLabel={t("cancel")}
+          pending={remove.isPending}
+          error={remove.isError && !retained ? errorMessage(remove.error) : undefined}
+          onClose={() => {
+            remove.reset();
+            setDeletingProject(undefined);
+          }}
+          onConfirm={() => handleConfirmDelete(retained)}
+        >
+          <p className="text-muted">
+            {retained ? t("projectDeleteVisibilityWarning", retained) : t("projectDeleteWarning")}
+          </p>
+        </ConfirmDialog>
+      )}
+    </section>
   );
 }

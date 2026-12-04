@@ -196,7 +196,7 @@ test("the palette action and the sidebar quick-create button both open the creat
   });
   const palette = await openWithShortcut();
   const input = search("新建");
-  expect(optionNames(palette)).toEqual([t("issueNew"), t("commandCreateWorkspace")]);
+  expect(optionNames(palette)).toEqual([t("issueNew"), t("projectCreate"), t("commandCreateWorkspace")]);
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: t("commandPaletteLabel") })).toBeNull();
   const create = await screen.findByRole("dialog", { name: t("issueNew") });

@@ -802,6 +802,9 @@ export const settingsMessages = {
   quickActionTargetStatusLabel: "同时流转任务状态（可选）",
   quickActionTargetStatusNone: "保持原状态不变",
   quickActionTargetStatusBadge: "流转至：{status}",
+  quickActionMissingTarget: "目标已归档或不可用",
+  quickActionPromptTemplateUnsupported: "提示词暂不支持 {{…}} 模板占位符，会被原样发送。请改为直接描述或用反引号包裹代码示例。",
+  quickActionPromptMentionUnsupported: "请勿在提示词正文中嵌入 mention:// 提及链接，请改用下方「目标智能体或小队」指定派发对象。",
   // Code Settings VCS Webhook
   codeVcsWebhookTitle: "入站 VCS Webhook 配置",
   codeVcsWebhookIntro: "将下方回调地址配置到 GitHub、GitLab 或 Gitea 仓库的 Pull Request Webhook，即可自动同步 PR 状态与合并流转。",
