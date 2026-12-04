@@ -21,7 +21,7 @@ import type {
 } from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
-  Chat, ChatDetail, ChatListPage, ChatSuggestionList, ChatSummary, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
+  Chat, ChatDetail, ChatListPage, ChatPinnedAgent, ChatPinnedAgentList, ChatSuggestionList, ChatSummary, PublishChatIssueBundleInput, PublishedIssueBundle, SendChatMessageResponse,
   StopChatRunResponse, ChatQueuedAction, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
@@ -277,6 +277,10 @@ export interface ApiClient {
   archiveSquad(id: string): Promise<SquadArchiveResult>;
   listChats(input?: ListChatsInput, scope?: RequestScope): Promise<ChatListPage>;
   getChatSummary(scope?: RequestScope): Promise<ChatSummary>;
+  listChatPinnedAgents(scope?: RequestScope): Promise<ChatPinnedAgentList>;
+  pinChatAgent(agentId: string, scope?: RequestScope): Promise<ChatPinnedAgent>;
+  unpinChatAgent(agentId: string, scope?: RequestScope): Promise<void>;
+  reorderChatPinnedAgents(agentIds: readonly string[], scope?: RequestScope): Promise<ChatPinnedAgentList>;
   createChat(input: CreateChatInput): Promise<Chat>;
   getChat(id: string, input?: GetChatInput, scope?: RequestScope): Promise<ChatDetail>;
   updateChat(id: string, input: UpdateChatInput): Promise<Chat>;

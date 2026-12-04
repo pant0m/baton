@@ -223,4 +223,12 @@ export const chatMessagesEn = {
   chatQuickPickerHeading: "My agents",
   chatQuickPickerNoMatch: "No matching agents.",
   chatQuickPickerAdvanced: "More options…",
+  chatPinnedAgentsLabel: "Pinned chat agents",
+  chatPinnedAgentStart: "Start a new chat with {name}",
+  chatPinAgentTitle: "Pin to chat bar",
+  chatUnpinAgentTitle: "Unpin from chat bar",
+  chatPinnedAgentLimitError: "You can pin up to 8 chat agents. Unpin one first.",
+  chatPinnedAgentsStaleError: "Pinned agents changed. Reorder again.",
+  chatPinnedAgentsReorderHint: "Use Shift+Left or Shift+Right arrow keys to reorder",
+  chatPinnedAgentMoved: "{name} moved to position {position} of {count}",
 } satisfies Record<keyof typeof chatMessages, string>;

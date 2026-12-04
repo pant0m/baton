@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type Mutation, type Query, type QueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { ApiError, parseBusyRunConflict } from "../api/errors";
 import { invalidateWithFreshRead, writeIssue } from "../issues/cache";
@@ -6,6 +6,7 @@ import { workKeys, workPrefixes } from "../workspace/work-keys";
 import type {
   Chat,
   ChatDetail,
+  ChatPinnedAgentList,
   ChatQueuedAction,
   CreateChatInput,
   PublishChatIssueBundleInput,
@@ -55,6 +56,128 @@ export function useSetChatPinned(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ chatId, pinned }: { chatId: string; pinned: boolean }) => api.setChatPinned(chatId, pinned, { workspaceId: wsId }),
     onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId) }),
+  });
+}
+
+export function usePinChatAgent(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  const filters = { queryKey: workKeys.chatPinnedAgents(wsId), exact: true };
+  return useMutation({
+    mutationFn: (agentId: string) => api.pinChatAgent(agentId, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, filters),
+    onError: error => {
+      if (error instanceof ApiError && error.code === "chat_pinned_agent_limit") {
+        void invalidateWithFreshRead(client, filters);
+      }
+    },
+  });
+}
+
+export function useUnpinChatAgent(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  const filters = { queryKey: workKeys.chatPinnedAgents(wsId), exact: true };
+  return useMutation({
+    mutationFn: (agentId: string) => api.unpinChatAgent(agentId, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, filters),
+  });
+}
+
+type PinnedAgentCacheVersion = { query: Query<ChatPinnedAgentList> | undefined; updates: number };
+
+function samePinnedAgentVersion(left: PinnedAgentCacheVersion, right: PinnedAgentCacheVersion) {
+  return left.query === right.query && left.updates === right.updates;
+}
+
+type PinnedAgentReorderQueue = {
+  pending: Set<Mutation>;
+  confirmed: ChatPinnedAgentList | undefined;
+  optimistic: boolean;
+  optimisticWrites: number;
+  version: PinnedAgentCacheVersion;
+};
+
+const trackedPinnedAgentReorders = new WeakSet<Mutation>();
+const pinnedAgentReorders = new WeakMap<QueryClient, Map<string, PinnedAgentReorderQueue>>();
+
+export function useReorderChatPinnedAgents(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  const queryKey = workKeys.chatPinnedAgents(wsId);
+  const filters = { queryKey, exact: true };
+  const mutationKey = [...queryKey, "reorder"];
+  const pendingReorders = () => client.getMutationCache().findAll({ mutationKey, exact: true, status: "pending" });
+  const readVersion = (optimisticWrites: number): PinnedAgentCacheVersion => {
+    const query = client.getQueryCache().find<ChatPinnedAgentList>(filters);
+    return { query, updates: (query?.state.dataUpdateCount ?? 0) - optimisticWrites };
+  };
+  const queues = pinnedAgentReorders.get(client) ?? new Map<string, PinnedAgentReorderQueue>();
+  pinnedAgentReorders.set(client, queues);
+
+  return useMutation({
+    mutationKey,
+    scope: { id: JSON.stringify(mutationKey) },
+    mutationFn: (agentIds: readonly string[]) => api.reorderChatPinnedAgents(agentIds, { workspaceId: wsId }),
+    onMutate: async agentIds => {
+      const mutation = pendingReorders().find(entry => entry.state.variables === agentIds && !trackedPinnedAgentReorders.has(entry));
+      if (!mutation) return;
+      trackedPinnedAgentReorders.add(mutation);
+      await client.cancelQueries(filters);
+      const active = pendingReorders();
+      if (!active.includes(mutation)) return;
+
+      const before = client.getQueryData<ChatPinnedAgentList>(queryKey);
+      const previous = queues.get(wsId);
+      const queue = previous && active.some(entry => previous.pending.has(entry))
+        ? previous
+        : { pending: new Set<Mutation>(), confirmed: before, optimistic: false, optimisticWrites: 0, version: readVersion(0) };
+      const version = readVersion(queue.optimisticWrites);
+      if (!samePinnedAgentVersion(queue.version, version)) {
+        queue.confirmed = before;
+        queue.optimistic = false;
+        queue.version = version;
+      }
+      queues.set(wsId, queue);
+      queue.pending.add(mutation);
+      const context = { queue, mutation, version };
+      if (!before || before.pinnedAgents.length !== agentIds.length || new Set(agentIds).size !== agentIds.length) {
+        return context;
+      }
+      const byAgentId = new Map(before.pinnedAgents.map(pin => [pin.agentId, pin]));
+      const pinnedAgents = agentIds.flatMap((agentId, position) => {
+        const pin = byAgentId.get(agentId);
+        return pin ? [{ ...pin, position }] : [];
+      });
+      if (pinnedAgents.length === agentIds.length) {
+        client.setQueryData<ChatPinnedAgentList>(queryKey, { pinnedAgents });
+        queue.optimistic = true;
+        queue.optimisticWrites++;
+      }
+      return context;
+    },
+    onSuccess: (data, _, context) => {
+      if (!context || !pendingReorders().includes(context.mutation)) return;
+      const { queue, version } = context;
+      if (!samePinnedAgentVersion(version, readVersion(queue.optimisticWrites))) return;
+      queue.confirmed = data;
+      if (queue.pending.size === 1) client.setQueryData(queryKey, data);
+    },
+    onError: (error, _, context) => {
+      if (!context || !pendingReorders().includes(context.mutation)) return;
+      const { queue } = context;
+      if (error instanceof ApiError && error.status === 400 && error.code === "validation" && error.field === "agent_ids") {
+        if (queue.pending.size > 1) void client.invalidateQueries({ ...filters, refetchType: "none" });
+      }
+      if (queue.pending.size === 1 && queue.optimistic && samePinnedAgentVersion(queue.version, readVersion(queue.optimisticWrites))) {
+        client.setQueryData(queryKey, queue.confirmed);
+      }
+    },
+    onSettled: async (_data, _error, _ids, context) => {
+      if (!context) return;
+      const { queue, mutation } = context;
+      queue.pending.delete(mutation);
+      if (queue.pending.size || queues.get(wsId) !== queue) return;
+      queues.delete(wsId);
+      if (pendingReorders().includes(mutation)) await invalidateWithFreshRead(client, filters);
+    },
   });
 }
 

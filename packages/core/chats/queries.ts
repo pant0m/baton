@@ -20,6 +20,14 @@ export function chatSummaryQueryOptions(api: ApiClient, wsId: string) {
   });
 }
 
+export function chatPinnedAgentsQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.chatPinnedAgents(wsId),
+    queryFn: ({ signal }) => api.listChatPinnedAgents({ workspaceId: wsId, signal }),
+    enabled: typeof api.listChatPinnedAgents === "function",
+  });
+}
+
 export function chatsInfiniteQueryOptions(
   api: ApiClient,
   wsId: string,
@@ -164,6 +172,15 @@ export function chatSuggestionsQueryOptions(api: ApiClient, wsId: string, chatId
     queryKey: workKeys.chatSuggestions(wsId, chatId, messageId),
     queryFn: ({ signal }) => api.listChatSuggestions(chatId, { workspaceId: wsId, signal }),
   });
+}
+
+export function useChatPinnedAgents(
+  api: ApiClient,
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  const query = chatPinnedAgentsQueryOptions(api, wsId);
+  return useQuery({ ...query, enabled: (options?.enabled ?? true) && query.enabled });
 }
 
 export function useChatSuggestions(

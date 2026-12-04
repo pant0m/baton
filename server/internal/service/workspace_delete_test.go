@@ -124,6 +124,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	exec("INSERT INTO attachments (workspace_id, uploader_id, id, uploader_type, filename, storage_key, created_at) VALUES ($1,$2,gen_random_uuid(),'member','upload.txt','files/upload',now()), ($3,$2,gen_random_uuid(),'member','other.txt','files/other',now())", ws, owner, other)
 	exec("INSERT INTO attachment_file_deletions (id, workspace_id, storage_key, created_at) VALUES(gen_random_uuid(),$1,'files/previous',now())", ws)
 	exec("INSERT INTO chats (workspace_id, owner_user_id, agent_id, id, title, created_at, updated_at) VALUES ($1,$2,$3,$4,'Chat',now(),now())", ws, owner, agent, chat)
+	exec("INSERT INTO chat_pinned_agents (workspace_id, user_id, agent_id, position, created_at) VALUES ($1,$2,$3,0,now())", ws, owner, agent)
 	exec("INSERT INTO doc_folders (workspace_id, created_by_id, id, name, created_by_type, created_at, updated_at) VALUES ($1,$2,$3,'Folder','member',now(),now())", ws, owner, folder)
 	exec("INSERT INTO docs (workspace_id, created_by_id, updated_by_id, folder_id, title, created_by_type, updated_by_type, created_at, updated_at) VALUES ($1,$2,$2,$3,'Doc','member','member',now(),now())", ws, owner, folder)
 	exec("INSERT INTO labels (workspace_id, name, color) VALUES ($1,'Label','#123456')", ws)

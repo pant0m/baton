@@ -264,6 +264,14 @@ type ChatMessage struct {
 	AssistFollowUps  []byte             `json:"-"`
 }
 
+type ChatPinnedAgent struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	Position    int32     `json:"position"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type ChatUserState struct {
 	WorkspaceID     uuid.UUID          `json:"workspace_id"`
 	ChatID          uuid.UUID          `json:"chat_id"`

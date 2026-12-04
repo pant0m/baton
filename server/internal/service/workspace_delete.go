@@ -122,6 +122,7 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 		{"schedules", q.PurgeWorkspaceSchedules},
 		{"messaging deduplication", q.PurgeWorkspaceIMDedup},
 		{"messaging", q.PurgeWorkspaceMessaging},
+		{"chat pinned agents", q.PurgeWorkspaceChatPinnedAgents},
 	} {
 		for {
 			n, err := purge.run(ctx, wsID)

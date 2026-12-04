@@ -1,9 +1,10 @@
 "use client";
 
-import { paths, useCreateChat, type ChatVisibility } from "@baton/core";
+import { paths, useChatPinnedAgents, useCreateChat, type ChatVisibility } from "@baton/core";
 import { Avatar, Button, Callout, Dialog, Field, Input, StatusDot } from "@baton/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AgentWorkloadBadges, useAgentWorkload } from "../shared/agent-workload";
+import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -20,6 +21,11 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const createChat = useCreateChat(api, workspace.id);
+  const pinnedQuery = useChatPinnedAgents(api, workspace.id);
+  const pinnedIds = useMemo(
+    () => new Set((pinnedQuery.data?.pinnedAgents ?? []).map(pin => pin.agentId)),
+    [pinnedQuery.data],
+  );
   const workload = useAgentWorkload();
   const activeAgents = agents.filter(agent => agent.archivedAt === null);
   const preferredAgent = activeAgents.find(agent =>
@@ -29,6 +35,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   const [title, setTitle] = useState("");
   const [visibility, setVisibility] = useState<ChatVisibility>("private");
   const [validationError, setValidationError] = useState<string>();
+  const [pinError, setPinError] = useState<string>();
 
   // Never swap a preselected agent for another one: a just-created agent can be missing from a stale list.
   const resolvedAgentId = activeAgents.some(agent => agent.id === selectedAgentId)
@@ -78,38 +85,46 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                   const checked = agent.id === resolvedAgentId;
                   const runtime = agent.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
                   return (
-                    <label
+                    <div
                       key={agent.id}
-                      className={`flex cursor-pointer items-start gap-3 rounded-control border p-3 transition-colors ${checked ? "border-action bg-info-surface" : "border-divider bg-surface hover:border-border-strong"}`}
+                      className={`flex items-start gap-2 rounded-control border p-3 transition-colors ${checked ? "border-action bg-info-surface" : "border-divider bg-surface hover:border-border-strong"}`}
                     >
-                      <input
-                        type="radio"
-                        name="new-chat-agent"
-                        value={agent.id}
-                        checked={checked}
-                        disabled={createChat.isPending}
-                        className="mt-2 shrink-0"
-                        onChange={() => {
-                          setSelectedAgentId(agent.id);
-                          setValidationError(undefined);
-                        }}
-                      />
-                      <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
-                        avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-                        badge={online !== null ? <StatusDot tone={online ? "online" : "offline"} /> : undefined} />
-                      <span className="grid min-w-0 flex-1 gap-0.5">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
-                          {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
-                          {online !== null && load?.online !== false && <RuntimeStatus online={online} />}
-                          <AgentWorkloadBadges workload={load} />
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+                        <input
+                          type="radio"
+                          name="new-chat-agent"
+                          value={agent.id}
+                          checked={checked}
+                          disabled={createChat.isPending}
+                          className="mt-2 shrink-0"
+                          onChange={() => {
+                            setSelectedAgentId(agent.id);
+                            setValidationError(undefined);
+                          }}
+                        />
+                        <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
+                          avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
+                          badge={online !== null ? <StatusDot tone={online ? "online" : "offline"} /> : undefined} />
+                        <span className="grid min-w-0 flex-1 gap-0.5">
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span id={`new-chat-agent-${agent.id}`} className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                            {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
+                            {online !== null && load?.online !== false && <RuntimeStatus online={online} />}
+                            <AgentWorkloadBadges workload={load} />
+                          </span>
+                          {agent.description && (
+                            <span className="text-caption text-muted wrap-anywhere">{agent.description}</span>
+                          )}
+                          <span className="text-caption text-muted wrap-anywhere">{executor.badgeText}</span>
                         </span>
-                        {agent.description && (
-                          <span className="text-caption text-muted wrap-anywhere">{agent.description}</span>
-                        )}
-                        <span className="text-caption text-muted wrap-anywhere">{executor.badgeText}</span>
-                      </span>
-                    </label>
+                      </label>
+                      <ChatAgentPinButton
+                        agentId={agent.id}
+                        isPinned={pinnedIds.has(agent.id)}
+                        describedBy={`new-chat-agent-${agent.id}`}
+                        onError={setPinError}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -180,6 +195,9 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
 
         {createChat.isError && (
           <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>
+        )}
+        {pinError && (
+          <Callout tone="warning" role="alert">{pinError}</Callout>
         )}
 
         <div className="flex flex-wrap justify-end gap-2">

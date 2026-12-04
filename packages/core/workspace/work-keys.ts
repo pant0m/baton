@@ -40,6 +40,7 @@ export const workPrefixes = {
   squadActiveGraph: (wsId: string) => work(wsId, "squad-active-graph"),
   chats: (wsId: string) => work(wsId, "chats"),
   chatSummary: (wsId: string) => work(wsId, "chat-summary"),
+  chatPinnedAgents: (wsId: string) => work(wsId, "chat-pinned-agents"),
   chat: (wsId: string) => work(wsId, "chat"),
   chatRunEvents: (wsId: string, chatId?: string) =>
     chatId === undefined ? work(wsId, "chat-run-events") : [...work(wsId, "chat-run-events"), chatId] as const,
@@ -131,6 +132,7 @@ export const workKeys = {
   squadActiveGraph: (wsId: string, id: string) => [...workPrefixes.squadActiveGraph(wsId), id] as const,
   chats: (wsId: string, filters: ListChatsInput = {}) => [...workPrefixes.chats(wsId), normalizeChatListFilters(filters)] as const,
   chatSummary: workPrefixes.chatSummary,
+  chatPinnedAgents: workPrefixes.chatPinnedAgents,
   chatsInfinite: (wsId: string, filters: Omit<ListChatsInput, "cursor"> = {}) =>
     [...workKeys.chats(wsId, filters), "infinite"] as const,
   chat: (wsId: string, id: string, options?: GetChatInput) =>

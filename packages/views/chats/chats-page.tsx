@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  matchesSection, paths, useCreateChat, useInfiniteChats,
+  matchesSection, paths, useChatPinnedAgents, useCreateChat, useInfiniteChats,
   type Agent, type ChatListItem, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
 import {
@@ -15,11 +15,13 @@ import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
+import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
 import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatExecutorData } from "./chat-executor-data";
 import { ChatListRow } from "./chat-list-row";
+import { ChatPinnedAgentsBar } from "./chat-pinned-agents-bar";
 
 const NewChatDialog = lazy(() =>
   import("./new-chat-dialog").then(({ NewChatDialog }) => ({ default: NewChatDialog })),
@@ -46,7 +48,13 @@ function QuickNewChatPopover({
   const workspace = useWorkspace();
   const { push } = useNavigation();
   const createChat = useCreateChat(api, workspace.id);
+  const pinnedQuery = useChatPinnedAgents(api, workspace.id);
+  const pinnedIds = useMemo(
+    () => new Set((pinnedQuery.data?.pinnedAgents ?? []).map(pin => pin.agentId)),
+    [pinnedQuery.data],
+  );
   const [filter, setFilter] = useState("");
+  const [pinError, setPinError] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const orderedAgents = useMemo(() => orderStartableAgents(agents), [agents]);
@@ -137,14 +145,15 @@ function QuickNewChatPopover({
                   ? "offline"
                   : undefined;
               const isStarting = createChat.isPending && createChat.variables?.agent_id === agent.id;
+              const nameId = `quick-picker-agent-${agent.id}`;
               return (
-                <li key={agent.id}>
+                <li key={agent.id} className="flex items-center gap-0.5">
                   <button
                     type="button"
                     disabled={!executor.canProceed || createChat.isPending}
                     title={executor.gateHint ?? agent.description ?? undefined}
                     onClick={() => startWithAgent(agent.id)}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-55"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-subtle focus-visible:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-55"
                   >
                     <Avatar
                       name={agent.name}
@@ -155,13 +164,19 @@ function QuickNewChatPopover({
                       isChiefOfStaff={agent.isChiefOfStaff}
                       badge={dotTone ? <StatusDot tone={dotTone} /> : undefined}
                     />
-                    <span className="min-w-0 flex-1 truncate text-control font-medium text-ink">
+                    <span id={nameId} className="min-w-0 flex-1 truncate text-control font-medium text-ink">
                       {agent.name}
                     </span>
                     {isStarting && (
                       <span aria-hidden="true" className="text-caption text-muted">…</span>
                     )}
                   </button>
+                  <ChatAgentPinButton
+                    agentId={agent.id}
+                    isPinned={pinnedIds.has(agent.id)}
+                    describedBy={nameId}
+                    onError={setPinError}
+                  />
                 </li>
               );
             })}
@@ -171,6 +186,11 @@ function QuickNewChatPopover({
         {createChat.isError && (
           <div className="px-1 pt-1.5">
             <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>
+          </div>
+        )}
+        {pinError && (
+          <div className="px-1 pt-1.5">
+            <Callout tone="warning" role="alert">{pinError}</Callout>
           </div>
         )}
       </div>
@@ -193,6 +213,7 @@ function ChatList({ selected }: { selected: boolean }) {
   const workspace = useWorkspace();
   const api = useApi();
   const { me } = useAuth();
+  const { push } = useNavigation();
   const headingId = useId();
   const pickerAnchorRef = useRef<HTMLDivElement>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -300,6 +321,15 @@ function ChatList({ selected }: { selected: boolean }) {
           <span>{t("chatShowArchived")}</span>
         </label>
         </div>}
+
+      <ChatPinnedAgentsBar
+        agents={agents}
+        runtimes={runtimes}
+        members={members}
+        executorContext={executorContext}
+        onCreated={created => push(paths.chat(workspace.slug, created.id))}
+        className="border-b border-divider px-3 py-2"
+      />
 
       <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-2">
         <LoadFeedback

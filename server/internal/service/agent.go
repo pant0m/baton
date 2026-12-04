@@ -499,6 +499,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		return AgentResponse{}, err
 	}
 	var becamePrivate bool
+	var removedPinUsers []uuid.UUID
 	view, err := s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
@@ -557,6 +558,14 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		if err != nil {
 			return row, agentWriteError("update agent", err)
 		}
+		if becamePrivate {
+			removedPinUsers, err = q.DeleteChatPinnedAgentsByAgentExceptUser(ctx, db.DeleteChatPinnedAgentsByAgentExceptUserParams{
+				WorkspaceID: wsID, AgentID: id, KeepUserID: row.CreatedBy,
+			})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("clear privatized agent's chat pins: %w", err)
+			}
+		}
 		if err := syncAgentSecretsTx(ctx, q, wsID, id, in.EnvVars, s.masterKey, now); err != nil {
 			return db.Agent{}, err
 		}
@@ -577,6 +586,10 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 	if err == nil && becamePrivate {
 		// Existing workspace clients need to discard their formerly public copy.
 		s.publishByContext(ctx, wsID, EventAgentChanged, id)
+		actor, _ := ActorFromContext(ctx)
+		for _, uid := range removedPinUsers {
+			s.publishScoped(wsID, actor, &uid, EventChatPinnedAgentsChanged, nil)
+		}
 	}
 	return view, err
 }
@@ -598,6 +611,7 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	var cancelled []archivedRun
 	var cancelledWakeups []cancelledAgentWakeup
 	var issueTypes []uuid.UUID
+	var removedPinUsers []uuid.UUID
 	var failedPeerAsks []db.PeerAsk
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
@@ -622,6 +636,12 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			return db.Agent{}, agentWriteError("set agent archive state", err)
 		}
 		if archive {
+			removedPinUsers, err = q.DeleteChatPinnedAgentsByAgent(ctx, db.DeleteChatPinnedAgentsByAgentParams{
+				WorkspaceID: wsID, AgentID: id,
+			})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("clear archived agent's chat pins: %w", err)
+			}
 			issueTypes, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
 				WorkspaceID: wsID, ActorType: pgconv.Text(ActorAgent), ActorID: pgconv.UUID(id), UpdatedAt: now,
 			})
@@ -674,6 +694,9 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 		actor, _ := ActorFromContext(ctx)
 		for _, id := range issueTypes {
 			s.publish(wsID, actor, EventIssueTypeChanged, id)
+		}
+		for _, uid := range removedPinUsers {
+			s.publishScoped(wsID, actor, &uid, EventChatPinnedAgentsChanged, nil)
 		}
 		var cancelledIssueIDs []uuid.UUID
 		for _, run := range cancelled {

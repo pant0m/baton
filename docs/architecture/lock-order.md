@@ -21,7 +21,7 @@
 
 - 创建项目按 `workspaces → workflows`（指定文件夹时再 `FOR SHARE` 锁定 `project_folders`）加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
 - 项目文件夹（`project_folders`）的创建按 `workspaces` 加锁，更新按 `workspaces → project_folders` 加锁，删除按 `workspaces → project_folders → projects (id asc)` 加锁并在同一事务内把该文件夹下所有项目的 `folder_id` 清空为 `NULL` 后再删除文件夹。更改项目所属文件夹（`Project.Update` 携带 `folder_id`）按 `workspaces → project_folders (目标非空时 FOR SHARE) → projects` 加锁，使移动项目与删除文件夹串行化。
-- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 后再锁 `workspaces`。
+- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 与 `chat_pinned_agents` 后再锁 `workspaces`。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
 - 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
 - 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
@@ -37,8 +37,8 @@
 - 默认回复所需的来源运行和启动评论输入在锁定任务后、锁定评论根前无锁读取。评论实际投递给智能体时，可在已持有的任务锁下消费手动暂缓。令牌仍在来源运行锁下校验。`Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
 - `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
-- `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
-- `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
+- `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，在同一事务内清理该智能体的 `chat_pinned_agents`，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
+- `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行，并在同一事务内移除除创建者外其他成员对该智能体的 `chat_pinned_agents`。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
 - `Run.Claim` 按 `workspaces (FOR SHARE) → runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
 - 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
 - `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
@@ -57,6 +57,7 @@
 - 创建、增删任务依赖先锁 `workspaces`。依赖编辑在工作区锁内校验权限和依赖图，先锁等待方任务，使用运行令牌写入时最后锁来源 `runs` 行并重新校验令牌。任务删除在同一事务清理两端的依赖。状态变更、删除及解除依赖提交后检查暂缓启动，按等待方任务 ID 升序逐个开启事务，按 `workspaces → issues → squads → agents → runs` 加锁，重新校验条件后消费暂缓标记并入队。运行清扫按同一顺序补做。
 - 删除事务内运行的 `OnIssueDeleted`、`OnProjectDeleted` 钩子只能在同一个事务内执行数据库操作。评论事务内运行的 `CommentHooks.BindAttachments`、`CommentHooks.OnDeleted` 钩子也只能在同一个事务内执行数据库操作。
 - 写入置顶时先锁定请求者在该工作区的成员行（`members`）。创建置顶时，在写入 `pins` 前再用 `FOR SHARE` 锁定唯一一行目标（任务或项目）。已经取得顺序 1–12 中任何行锁的代码路径，不得再锁定 `members` 行。最后才锁定 `pins` 行。删除钩子移除置顶时不锁定 `members` 行。
+- 写入对话置顶智能体（`chat_pinned_agents`）沿用同一规则：先锁请求者的 `members` 行；新增置顶时再用 `FOR SHARE` 锁定目标 `agents` 行校验活跃与可见性，统计上限（8 位）后写入；取消置顶与重排在 `members` 锁内直接操作 `chat_pinned_agents`。归档智能体或将智能体改为私有时在已持有的 `agents` 锁内清理 `chat_pinned_agents`，不回锁 `members`。
 - 创建保存视图（`issue_views`）时先锁定请求者的成员行（`members`），项目页视图随后用 `FOR SHARE` 锁定该项目行，再统计数量并写入。这条路径和置顶一样，不得在已取得顺序 1–12 中任何行锁之后再锁 `members`。更新视图只锁该视图行。项目删除钩子在删除事务内移除该项目的视图，不锁 `members` 行。
 - 文档目录（`doc_folders`）的创建、更新、移动和软删除，以及文档（`docs`）的创建、移动和删除，均先锁 `workspaces` 行。目录删除按 `workspaces → doc_folders → docs` 顺序执行，校验删除权限时无行锁读取创建智能体，在同一事务内将直接子目录和直接归属该目录的文档提升至被删目录的父级（或根目录）后再软删除该目录。文档删除按 `workspaces → docs → chats (id asc) → runs (id asc) → run_inputs (id asc)` 顺序执行：校验权限时无行锁读取创建智能体，提升子文档至父文档（或原目录），锁定并解绑文档讨论对话，取消未完成的讨论运行并终结其待处理输入，随后删除评论、版本、协同状态、附件授权和文档本身，提交后通知执行端。
 - 删除文档根评论按 `docs → chats (id asc) → runs (id asc) → run_inputs (id asc)` 顺序执行，锁定并解绑该评论线程关联的讨论对话，取消未完成的讨论运行并终结其待处理输入，再删除回复和根评论，提交后通知执行端。删除回复评论不触碰讨论对话与运行。
