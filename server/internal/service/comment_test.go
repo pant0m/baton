@@ -132,15 +132,43 @@ func TestReplyMustTargetLiveCommentOfSameIssue(t *testing.T) {
 
 func TestBodyLimits(t *testing.T) {
 	f := newCommentFixture(t)
-	for _, body := range []string{"", " \t\u2003\x00", strings.Repeat("界", 100001)} {
+	for _, body := range []string{"", " \t\u2003\x00", strings.Repeat("界", service.CommentBodyMaxChars+1)} {
 		_, err := f.comments.Create(t.Context(), f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: body})
 		requireCommentValidation(t, err, "body")
 	}
-	want := "  **" + strings.Repeat("界", 99993) + "**\n"
+	want := "  **" + strings.Repeat("界", service.CommentBodyMaxChars-7) + "**\n"
 	row := f.createComment(t, "\x00"+want, nil)
 	if row.Body != want {
 		t.Fatalf("body was not preserved after removing NUL")
 	}
+	long := strings.Repeat("a", service.CommentBodyMaxChars+1)
+	_, err := f.comments.Edit(t.Context(), f.ws, row.ID, f.actor, "member", service.EditCommentInput{Body: long, Revision: &row.Revision})
+	requireCommentValidation(t, err, "body")
+}
+
+func TestEditMayShortenCommentStoredOverLimit(t *testing.T) {
+	f := newCommentFixture(t)
+	row := f.createComment(t, "Short", nil)
+	stored := strings.Repeat("界", service.CommentBodyMaxChars+10)
+	if _, err := f.pool.Exec(t.Context(), "UPDATE comments SET body = $1 WHERE workspace_id = $2 AND id = $3", stored, f.ws, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.comments.Edit(t.Context(), f.ws, row.ID, f.actor, "member", service.EditCommentInput{Body: stored + "!", Revision: &row.Revision})
+	requireCommentValidation(t, err, "body")
+	shorter := stored[:len(stored)-len("界")]
+	edited, err := f.comments.Edit(t.Context(), f.ws, row.ID, f.actor, "member", service.EditCommentInput{Body: shorter, Revision: &row.Revision})
+	if err != nil || edited.Body != shorter {
+		t.Fatalf("shortening an oversized comment: %v", err)
+	}
+}
+
+func TestCheckpointCommentFitsCommentLimit(t *testing.T) {
+	principal := service.RunPrincipal{RunID: uuid.New(), AgentID: uuid.New(), IssueID: uuid.New(), WorkspaceID: uuid.New(), Scope: "issue"}
+	ctx := service.WithRunPrincipal(t.Context(), principal, "")
+	_, err := (&service.RunService{}).CreateCheckpoint(ctx, principal.WorkspaceID, "BAT-1", service.CreateIssueCheckpointInput{
+		Body: strings.Repeat("a", service.CommentBodyMaxChars-5),
+	})
+	requireCommentValidation(t, err, "body")
 }
 
 func TestUnavailableMentionTextIsSaved(t *testing.T) {

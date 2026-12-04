@@ -58,6 +58,8 @@ export const CommentSchema = z.object({
 
 /** Matches the server's per-issue limit on pinned comments. */
 export const COMMENT_PIN_LIMIT = 3;
+/** Matches the server's limit on a comment body, counted in Unicode code points. */
+export const COMMENT_BODY_MAX_CHARS = 65_536;
 
 export const CommentListSchema = z.object({ comments: z.array(CommentSchema) });
 export type Comment = z.infer<typeof CommentSchema>;

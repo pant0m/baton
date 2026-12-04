@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	maxCheckpointBodyBytes = 64 * 1024
-	maxContinuationHops    = 10
+	maxCheckpointBodyBytes  = 64 * 1024
+	maxContinuationHops     = 10
+	checkpointCommentPrefix = "[Checkpoint] "
 )
 
 type CreateIssueCheckpointInput struct {
@@ -48,6 +49,9 @@ func (s *RunService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref s
 	trimmedBody := strings.TrimSpace(strings.ReplaceAll(in.Body, "\x00", ""))
 	if trimmedBody == "" || !utf8.ValidString(trimmedBody) || len(trimmedBody) > maxCheckpointBodyBytes {
 		return IssueCheckpointResult{}, ErrValidation{Field: "body", Message: "body must be 1 to 65536 bytes of valid UTF-8 text"}
+	}
+	if utf8.RuneCountInString(checkpointCommentPrefix+trimmedBody) > CommentBodyMaxChars {
+		return IssueCheckpointResult{}, ErrValidation{Field: "body", Message: fmt.Sprintf("body must fit in a comment of at most %d characters", CommentBodyMaxChars)}
 	}
 	continueRun := true
 	if in.Continue != nil {
@@ -94,7 +98,7 @@ func (s *RunService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref s
 		}
 
 		now := s.now()
-		commentBody := "[Checkpoint] " + trimmedBody
+		commentBody := checkpointCommentPrefix + trimmedBody
 		mentions, mentionsPayload, err := parseCommentMentions(commentBody)
 		if err != nil {
 			return err

@@ -816,6 +816,7 @@ export const issueMessages = {
   commentPinnedBadge: "已置顶",
   commentPinnedBy: "{name} 置顶",
   commentPinnedHeading: "置顶评论",
+  commentBodyTooLong: "评论最多 {limit} 个字符，当前 {count} 个。",
   issueSubscribersHeading: "订阅者",
   issueSubscribersList: "{count} 位订阅者",
   issueQuietRunsSummary: "{count} 次静默完成运行",

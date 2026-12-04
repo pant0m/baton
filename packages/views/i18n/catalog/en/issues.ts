@@ -840,6 +840,7 @@ export const issueMessagesEn = {
   commentPinnedBadge: "Pinned",
   commentPinnedBy: "Pinned by {name}",
   commentPinnedHeading: "Pinned comments",
+  commentBodyTooLong: "Comments can be up to {limit} characters. This one has {count}.",
   issueSubscribersHeading: "Subscribers",
   issueSubscribersList: "{count} [count|subscriber|subscribers]",
   issueQuietRunsSummary: "{count} quiet completed runs",
