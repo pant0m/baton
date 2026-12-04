@@ -4,7 +4,7 @@ import {
   ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectsQueryOptions,
   refreshProjectResources, refreshWorkspaceRepositories, useCreatePinMutation, useCreateProjectMutation,
   useDeletePinMutation, useDeleteProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
-  type Member, type Project, type ProjectContents, type ProjectListItem, type UpdateProjectInput,
+  type Project, type ProjectContents, type ProjectListItem, type UpdateProjectInput,
 } from "@baton/core";
 import {
   Badge, Button, Callout, ConfirmDialog, DataTable, EmptyState, Icon, Input, Menu, ProjectBoardIcon,

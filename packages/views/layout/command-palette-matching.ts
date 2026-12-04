@@ -69,7 +69,7 @@ function keywordMatchesTerm(keywordTokens: readonly string[], term: string): boo
     // Prefix-only matching prevents a single letter from flooding results with unrelated keyword aliases.
     if (term.length >= 2 && token.startsWith(term)) return true;
     // Single-character non-ASCII queries (e.g. a single CJK character) can still match a keyword prefix.
-    if (term.length === 1 && /[^\u0000-\u007f]/u.test(term) && token.startsWith(term)) return true;
+    if (term.length === 1 && (term.codePointAt(0) ?? 0) > 0x7f && token.startsWith(term)) return true;
     return false;
   });
 }

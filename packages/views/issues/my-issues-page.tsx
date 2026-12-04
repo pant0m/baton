@@ -138,7 +138,6 @@ export function MyIssuesPage() {
   // Status categories come from the status library, so the in-progress view waits for it.
   const inProgress = useMemo(
     () => (assigned && statusesQuery.data ? assigned.filter(issue => statusOf(issue.statusKey)?.category === "started") : undefined),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [assigned, statusesQuery.data],
   );
   const allCombined = useMemo(
@@ -183,7 +182,6 @@ export function MyIssuesPage() {
       }
       return b.updatedAt.localeCompare(a.updatedAt);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hideClosed, priorityFilter, rawIssues, searchQuery, sortMode, statuses]);
 
   const groupedByStatus = useMemo(() => {
@@ -202,7 +200,6 @@ export function MyIssuesPage() {
       groups.set(issue.statusKey, entry);
     }
     return [...groups.values()].sort((a, b) => (order.get(a.key) ?? 999) - (order.get(b.key) ?? 999));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupByStatus, statuses, visibleIssues]);
 
   const sourceQueries = scope === "created"

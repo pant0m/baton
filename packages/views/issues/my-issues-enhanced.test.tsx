@@ -19,7 +19,7 @@ const otherUsersAgent = {
 function mountMyIssuesEnhanced(
   rows: ReturnType<typeof issue>[],
   options: {
-    agents?: Array<typeof activeAgent>;
+    agents?: Array<typeof activeAgent | typeof archivedAgent>;
     search?: string;
   } = {},
 ) {

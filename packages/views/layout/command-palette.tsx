@@ -145,7 +145,7 @@ const basePageEntries: readonly PageEntry[] = [
   { key: "inbox", get label() { return t("inboxTitle"); }, get keywords() { return `inbox notifications unread ${t("commandKeywordsInbox")}`; }, href: paths.inbox, icon: InboxIcon },
   { key: "myIssues", get label() { return t("myIssues"); }, get keywords() { return `my issues assigned created ${t("commandKeywordsMyIssues")}`; }, href: paths.myIssues, icon: InboxIcon },
   { key: "myReviews", get label() { return t("myReviews"); }, get keywords() { return `review ${t("commandKeywordsMyReviews")}`; }, href: paths.myReviews, icon: InboxIcon },
-  { key: "views", get label() { return t("navAllViews"); }, keywords: "views saved filters 视图 筛选", href: paths.views, icon: LayersIcon },
+  { key: "views", get label() { return t("navAllViews"); }, get keywords() { return `views saved filters ${t("commandGroupViews")}`; }, href: paths.views, icon: LayersIcon },
   { key: "projects", get label() { return t("projects"); }, keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
   { key: "docs", get label() { return t("navDocs"); }, get keywords() { return `docs documents wiki knowledge base ${t("commandKeywordsDocs")}`; }, href: paths.docs, icon: DocsBookIcon },
   { key: "chats", get label() { return t("navChats"); }, keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
@@ -475,38 +475,38 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       rawContextCommands.push(
         {
           id: "ctx-issue-status", group: "context", label: t("commandIssueChangeStatus"),
-          keywords: "status state move 状态", hasSubpage: true, run: enterSubpage("issue-status"),
+          keywords: "status state move", hasSubpage: true, run: enterSubpage("issue-status"),
         },
         {
           id: "ctx-issue-assignee", group: "context", label: t("commandIssueAssign"),
-          keywords: "assign assignee owner 指派 负责人", hasSubpage: true, run: enterSubpage("issue-assignee"),
+          keywords: "assign assignee owner", hasSubpage: true, run: enterSubpage("issue-assignee"),
         },
         {
           id: "ctx-issue-priority", group: "context", label: t("commandIssueSetPriority"),
-          keywords: "priority urgent high low 优先级", hasSubpage: true, run: enterSubpage("issue-priority"),
+          keywords: "priority urgent high low", hasSubpage: true, run: enterSubpage("issue-priority"),
         },
         {
           id: "ctx-issue-labels", group: "context", label: t("commandIssueEditLabels"),
-          keywords: "label labels tag 标签", hasSubpage: true, run: enterSubpage("issue-labels"),
+          keywords: "label labels tag", hasSubpage: true, run: enterSubpage("issue-labels"),
         },
         {
           id: "ctx-issue-project", group: "context", label: t("commandIssueMoveProject"),
-          keywords: "project move 项目", hasSubpage: true, run: enterSubpage("issue-project"),
+          keywords: "project move", hasSubpage: true, run: enterSubpage("issue-project"),
         },
         {
           id: "ctx-issue-quick-action", group: "context", label: t("commandIssueRunQuickAction"),
-          keywords: "quick action prompt run 快捷操作", icon: BoltIcon, hasSubpage: true, run: enterSubpage("issue-quick-action"),
+          keywords: "quick action prompt run", icon: BoltIcon, hasSubpage: true, run: enterSubpage("issue-quick-action"),
         },
         {
           id: "ctx-issue-subscribe", group: "context",
           label: t(currentIssue.subscribed ? "commandIssueUnsubscribe" : "commandIssueSubscribe"),
-          keywords: "subscribe unsubscribe watch 订阅",
+          keywords: "subscribe unsubscribe watch",
           run: () => { void runWithError(() => setSubscribed.mutateAsync({ id: currentIssue.id, subscribed: !currentIssue.subscribed })); },
         },
         {
           id: "ctx-issue-pin", group: "context",
           label: t(isCurrentIssuePinned ? "commandIssueUnpin" : "commandIssuePin"),
-          keywords: "pin unpin sidebar 置顶",
+          keywords: "pin unpin sidebar",
           run: () => {
             void runWithError(() => isCurrentIssuePinned
               ? deletePin.mutateAsync({ itemType: "issue", itemId: currentIssue.id })
@@ -515,12 +515,12 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         },
         {
           id: "ctx-issue-copy-link", group: "context", label: t("commandIssueCopyLink"),
-          keywords: "copy url link 复制 链接",
+          keywords: "copy url link",
           run: copyAbsoluteUrl(paths.issue(workspace.slug, currentIssue.identifier)),
         },
         {
           id: "ctx-issue-copy-id", group: "context", label: t("commandIssueCopyId"),
-          keywords: "copy id identifier 复制 编号",
+          keywords: "copy id identifier",
           run: () => { void copy(currentIssue.identifier); onClose(); },
         },
       );
@@ -528,16 +528,16 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       rawContextCommands.push(
         {
           id: "ctx-project-status", group: "context", label: t("commandProjectChangeStatus"),
-          keywords: "status state project 状态", hasSubpage: true, run: enterSubpage("project-status"),
+          keywords: "status state project", hasSubpage: true, run: enterSubpage("project-status"),
         },
         {
           id: "ctx-project-new-issue", group: "context", label: t("commandProjectNewIssue"),
-          keywords: "new create issue task 新建 任务", icon: PlusIcon, run: onCreateIssue,
+          keywords: `new create issue task ${t("commandKeywordsCreate")}`, icon: PlusIcon, run: onCreateIssue,
         },
         {
           id: "ctx-project-pin", group: "context",
           label: t(isCurrentProjectPinned ? "commandProjectUnpin" : "commandProjectPin"),
-          keywords: "pin unpin sidebar 置顶",
+          keywords: "pin unpin sidebar",
           run: () => {
             void runWithError(() => isCurrentProjectPinned
               ? deletePin.mutateAsync({ itemType: "project", itemId: currentProject.id })
@@ -546,7 +546,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         },
         {
           id: "ctx-project-copy-link", group: "context", label: t("commandProjectCopyLink"),
-          keywords: "copy url link 复制 链接",
+          keywords: "copy url link",
           run: copyAbsoluteUrl(paths.project(workspace.slug, currentProject.id)),
         },
       );
@@ -578,9 +578,9 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
 
     // 3. Global actions.
     const createKeywords = `new create issue task ${t("commandKeywordsCreate")}`;
-    const createProjectKeywords = `new create project 新建 创建 项目`;
+    const createProjectKeywords = `new create project ${t("projects")}`;
     const quickChatKeywords = `chat quick chat ${t("commandKeywordsQuickChat")}`;
-    const markInboxKeywords = `inbox read clear mark all 收件箱 已读`;
+    const markInboxKeywords = `inbox read clear mark all ${t("commandKeywordsInbox")}`;
     const guideKeywords = `onboarding guide setup start ${t("commandKeywordsGuide")}`;
     const workspaceKeywords = `workspace create add ${t("commandKeywordsWorkspace")}`;
 
@@ -759,7 +759,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         if (!peopleQuery) return { member, score: 10 };
         const nameScore = scoreText(member.name, peopleQuery);
         const emailScore = member.email.toLocaleLowerCase().includes(peopleQuery.toLocaleLowerCase()) ? 40 : 0;
-        const kwScore = scoreRow(member.name, [member.role, "members", "people", "team", "成员"], peopleQuery);
+        const kwScore = scoreRow(member.name, [member.role, "members", "people", "team", t("commandGroupMembers")], peopleQuery);
         return { member, score: Math.max(nameScore, emailScore, kwScore) };
       })
       .filter(entry => entry.score > 0)
@@ -854,12 +854,12 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
 
     // Built-in & saved views.
     const builtinViews: Array<{ id: string; label: string; keywords: string; href: string }> = [
-      { id: "running", label: t("issuePresetRunning"), keywords: "running agent active 运行中", href: paths.issuesPreset(workspace.slug, "running") },
-      { id: "subscribed", label: t("issuePresetSubscribed"), keywords: "subscribed watching following 已订阅", href: paths.issuesPreset(workspace.slug, "subscribed") },
-      { id: "unassigned_project", label: t("issuePresetUnassignedProject"), keywords: "no project unassigned 无项目", href: paths.issuesPreset(workspace.slug, "unassigned_project") },
+      { id: "running", label: t("issuePresetRunning"), keywords: "running agent active", href: paths.issuesPreset(workspace.slug, "running") },
+      { id: "subscribed", label: t("issuePresetSubscribed"), keywords: "subscribed watching following", href: paths.issuesPreset(workspace.slug, "subscribed") },
+      { id: "unassigned_project", label: t("issuePresetUnassignedProject"), keywords: "no project unassigned", href: paths.issuesPreset(workspace.slug, "unassigned_project") },
     ];
     for (const view of builtinViews) {
-      if (scoreRow(view.label, [view.keywords, "views", "视图"], searchText) > 0) {
+      if (scoreRow(view.label, [view.keywords, "views", t("commandGroupViews")], searchText) > 0) {
         commands.push({
           id: `view-builtin-${view.id}`,
           group: "views",
@@ -870,7 +870,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         });
       }
     }
-    for (const view of (viewsQuery.data?.views ?? []).filter(v => scoreRow(v.name, ["views", "视图"], searchText) > 0).slice(0, ENTITY_LIMIT)) {
+    for (const view of (viewsQuery.data?.views ?? []).filter(v => scoreRow(v.name, ["views", t("commandGroupViews")], searchText) > 0).slice(0, ENTITY_LIMIT)) {
       const href = view.projectId ? paths.project(workspace.slug, view.projectId) : paths.issues(workspace.slug);
       commands.push({
         id: `view-saved-${view.id}`,
@@ -899,13 +899,13 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
 
     // Autopilots.
     for (const autopilot of (autopilotsQuery.data?.autopilots ?? [])
-      .filter(item => item.status !== "archived" && matchesAnyTerm(terms, item.title, item.description ?? ""))
+      .filter(item => matchesAnyTerm(terms, item.name, item.description ?? ""))
       .slice(0, ENTITY_LIMIT)) {
       const href = paths.settingsAutopilots(workspace.slug);
       commands.push({
         id: `autopilots-${autopilot.id}`,
         group: "autopilots",
-        label: autopilot.title,
+        label: autopilot.name,
         detail: autopilot.description || undefined,
         icon: BoltIcon,
         href,
@@ -928,7 +928,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       .map(ws => ({
         ws,
         score: Math.max(
-          scoreRow(ws.name, ["switch", "workspace", "切换", "工作区"], searchText),
+          scoreRow(ws.name, ["switch", "workspace", t("commandKeywordsWorkspace")], searchText),
           ws.slug.toLocaleLowerCase().includes(searchText.toLocaleLowerCase()) ? 40 : 0,
         ),
       }))
