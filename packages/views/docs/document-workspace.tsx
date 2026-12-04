@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   adoptDocDetail,
+  canDeleteDocResource,
   readDocDrafts,
   removeDocDraft,
   writeDocDrafts,
@@ -29,6 +30,7 @@ import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { DocMoveDialog } from "./doc-move-dialog";
+import { registerDocSessionPurge } from "./doc-session-registry";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocumentConflict, DocumentSession } from "./document-session";
@@ -263,18 +265,25 @@ export default function DocumentWorkspace({
       if (!sessions.size) window.removeEventListener("beforeunload", guardUnsaved);
     };
     sessions.set(key, session);
+    const unregisterPurge = registerDocSessionPurge(key, () => {
+      session.discardAll();
+      if (sessions.get(key) === session) sessions.delete(key);
+      if (!sessions.size) window.removeEventListener("beforeunload", guardUnsaved);
+    });
     session.subscribe(sync);
     session.resume();
     window.addEventListener("beforeunload", guardUnsaved);
     sync();
     return () => {
       mounted = false;
+      unregisterPurge();
       session.suspend();
       sync();
     };
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
   const isArchived = Boolean(doc.archivedAt);
+  const canDelete = canDeleteDocResource(doc, user.id, ws.role, agents);
   useEffect(() => {
     if (isArchived) session.suspend();
     else session.resume();
@@ -472,13 +481,15 @@ export default function DocumentWorkspace({
                   isArchived ? "docRestoreAction" : "docArchiveAction",
                 )}
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => action(() => setDeleting(true))}
-              >
-                {t("docDeleteAction")}
-              </Button>
+              {canDelete && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => action(() => setDeleting(true))}
+                >
+                  {t("docDeleteAction")}
+                </Button>
+              )}
               <label className="flex items-center gap-2 border-t border-divider p-2">
                 <input
                   type="checkbox"

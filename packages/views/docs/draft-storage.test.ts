@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
-import { readDocDrafts, removeDocDraft, writeDocDrafts } from "@baton/core";
+import { clearDocDrafts, readDocDrafts, removeDocDraft, writeDocDrafts } from "@baton/core";
 
 afterEach(() => localStorage.clear());
 
@@ -25,4 +25,17 @@ it("preserves existing drafts if the shared storage budget is exhausted", () => 
   writeDocDrafts(localStorage, "w/u/a", "tab", [draft]);
   expect(() => writeDocDrafts(localStorage, "w/u/b", "tab", [{ ...draft, content: "x".repeat(4 * 1024 * 1024) }])).toThrow();
   expect(readDocDrafts(localStorage, "w/u/a")).toEqual([draft]);
+});
+
+it("clears all tab drafts for a deleted document without touching other documents", () => {
+  const target = { revision: 1, title: "Delete me", content: "draft" };
+  const sibling = { revision: 1, title: "Keep me", content: "keep" };
+  writeDocDrafts(localStorage, "w/u/doc-del", "tab-1", [target]);
+  writeDocDrafts(localStorage, "w/u/doc-del", "tab-2", [target]);
+  writeDocDrafts(localStorage, "w/u/doc-keep", "tab-1", [sibling]);
+
+  clearDocDrafts(localStorage, "w/u/doc-del");
+
+  expect(readDocDrafts(localStorage, "w/u/doc-del")).toEqual([]);
+  expect(readDocDrafts(localStorage, "w/u/doc-keep")).toEqual([sibling]);
 });

@@ -317,11 +317,9 @@ export default function DocFolderDialogs({
           pending={deleteFolder.isPending}
           error={deleteFolder.isError ? errorMessage(deleteFolder.error) : undefined}
           onClose={onClose}
-          onConfirm={() =>
-            deleteFolder.mutate(dialog.folder.id, {
-              onSuccess: () => onClose(),
-            })
-          }
+          onConfirm={() => {
+            void deleteFolder.mutateAsync(dialog.folder.id).then(onClose).catch(() => undefined);
+          }}
         >
           {t("docsFolderDeleteConfirmBody", { name: dialog.folder.name })}
         </ConfirmDialog>

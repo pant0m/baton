@@ -36,6 +36,7 @@ var (
 	ErrDocNotFound         = errors.New("document not found")
 	ErrDocArchived         = errors.New("document is archived")
 	ErrDocInUse            = errors.New("document is referenced by an issue deliverable")
+	ErrDocDeleteForbidden  = errors.New("only the creator, creator of the authoring agent, or a workspace admin can delete this item")
 	ErrDocCommentNotFound  = errors.New("document comment not found")
 	ErrDocCommentForbidden = errors.New("only the comment author or a workspace admin can modify this comment")
 )
@@ -1066,13 +1067,37 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 	return out, nil
 }
 
-func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor) error {
+func canDeleteDocResource(ctx context.Context, q *db.Queries, wsID uuid.UUID, createdByType string, createdByID uuid.UUID, actor Actor, role string) (bool, error) {
+	if CanAdministerWorkspace(role) {
+		return true, nil
+	}
+	if actor.Type != ActorMember {
+		return false, nil
+	}
+	if createdByType == ActorMember && createdByID == actor.ID {
+		return true, nil
+	}
+	if createdByType == ActorAgent {
+		ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: createdByID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("load authoring agent for delete check: %w", err)
+		}
+		return ag.CreatedBy == actor.ID, nil
+	}
+	return false, nil
+}
+
+func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor, role string) error {
 	if err := checkDocWorkspaceActor(ctx, wsID, actor); err != nil {
 		return err
 	}
 	if actor.Type == ActorAgent {
 		return ErrRunForbidden
 	}
+	var cancelledRuns []cancelledDiscussionRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
@@ -1088,6 +1113,13 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("lock doc for delete: %w", err)
 		}
+		allowed, err := canDeleteDocResource(ctx, q, wsID, doc.CreatedByType, doc.CreatedByID, actor, role)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrDocDeleteForbidden
+		}
 		inUse, err := q.IsDocReferencedByDeliverable(ctx, db.IsDocReferencedByDeliverableParams{
 			WorkspaceID: wsID,
 			DocID:       id,
@@ -1098,16 +1130,18 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if inUse {
 			return ErrDocInUse
 		}
+		now := s.now()
 		if err := q.ReparentDocChildren(ctx, db.ReparentDocChildrenParams{
 			NewParentID: doc.ParentID,
 			NewFolderID: doc.FolderID,
-			UpdatedAt:   s.now(),
+			UpdatedAt:   now,
 			WorkspaceID: wsID,
 			DocID:       id,
 		}); err != nil {
 			return fmt.Errorf("reparent doc children: %w", err)
 		}
-		if err := q.UnlinkDocThreadChats(ctx, db.UnlinkDocThreadChatsParams{WorkspaceID: wsID, DocID: pgconv.UUID(id)}); err != nil {
+		cancelledRuns, err = cancelDocThreadRunsTx(ctx, q, wsID, id, nil, now)
+		if err != nil {
 			return err
 		}
 		if err := q.DeleteDocCommentsByDoc(ctx, db.DeleteDocCommentsByDocParams{
@@ -1139,6 +1173,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 	if err != nil {
 		return err
 	}
+	s.publishCancelledDiscussionRuns(actor, cancelledRuns)
 	s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
 	return nil
 }
@@ -1495,6 +1530,7 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 	if actor.Type == ActorAgent {
 		return ErrRunForbidden
 	}
+	var cancelledRuns []cancelledDiscussionRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := visibleDoc(ctx, q, wsID, docID, true); err != nil {
@@ -1516,7 +1552,8 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 			return ErrDocCommentForbidden
 		}
 		if !existing.ParentID.Valid {
-			if err := q.UnlinkDocThreadChats(ctx, db.UnlinkDocThreadChatsParams{WorkspaceID: wsID, DocID: pgconv.UUID(docID), RootID: pgconv.UUID(commentID)}); err != nil {
+			cancelledRuns, err = cancelDocThreadRunsTx(ctx, q, wsID, docID, &commentID, s.now())
+			if err != nil {
 				return err
 			}
 			if err := q.DeleteDocThreadReplies(ctx, db.DeleteDocThreadRepliesParams{WorkspaceID: wsID, DocID: docID, RootID: commentID}); err != nil {
@@ -1535,6 +1572,7 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 	if err != nil {
 		return err
 	}
+	s.publishCancelledDiscussionRuns(actor, cancelledRuns)
 	s.publish(wsID, actor, EventDocCommentChanged, DocCommentChanged{ID: commentID, DocID: docID})
 	return nil
 }

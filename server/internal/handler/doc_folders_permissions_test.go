@@ -10,6 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/internal/service"
+	"baton/server/internal/testutil"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
 
@@ -275,4 +277,46 @@ func TestDocAndFolderRunTokenPermissionMatrix(t *testing.T) {
 	issueField(t, delDoc, "deleted", "true")
 	delFolder := collaborationFields(t, f.projectFixture, http.MethodDelete, "/api/doc-folders/"+baseFolderID, "", http.StatusOK)
 	issueField(t, delFolder, "deleted", "true")
+}
+
+func TestDocAndFolderDeleteRequiresHumanSessionAndOwnership(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+
+	ownerFolder := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/doc-folders", `{"name":"OwnerFolder"}`, http.StatusCreated)
+	ownerFolderID := fieldID(t, ownerFolder["id"])
+	ownerDoc := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/docs", `{"title":"OwnerDoc","content":"body"}`, http.StatusCreated)
+	ownerDocID := fieldID(t, ownerDoc["id"])
+
+	// Personal access token (even for workspace owner) is forbidden from deleting docs or folders.
+	r, b := f.bearer(t, f.pat, http.MethodDelete, "/api/docs/"+ownerDocID, "", f.ws.String())
+	assertStatusError(t, r, b, http.StatusForbidden, "forbidden", "")
+	r, b = f.bearer(t, f.pat, http.MethodDelete, "/api/doc-folders/"+ownerFolderID, "", f.ws.String())
+	assertStatusError(t, r, b, http.StatusForbidden, "forbidden", "")
+
+	// Regular member cannot delete another member's doc or folder, but can delete their own.
+	memberClient, memberCSRF := loginClientForEmail(t, f.server, "doc-delete-member@example.test")
+	memberUser, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), "doc-delete-member@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.AddWorkspaceMember(t, f.server.Pool, f.ws, memberUser.ID, service.RoleMember)
+
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodDelete, "/api/docs/"+ownerDocID, "")
+	assertStatusError(t, r, b, http.StatusForbidden, "forbidden", "")
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodDelete, "/api/doc-folders/"+ownerFolderID, "")
+	assertStatusError(t, r, b, http.StatusForbidden, "forbidden", "")
+
+	// Member creates and deletes their own doc and folder via signed-in browser session.
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodPost, "/api/doc-folders", `{"name":"MemberFolder"}`)
+	memberFolder := projectFields(t, r, b, http.StatusCreated)
+	memberFolderID := fieldID(t, memberFolder["id"])
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodPost, "/api/docs", `{"title":"MemberDoc","content":"hi"}`)
+	memberDoc := projectFields(t, r, b, http.StatusCreated)
+	memberDocID := fieldID(t, memberDoc["id"])
+
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodDelete, "/api/docs/"+memberDocID, "")
+	projectFields(t, r, b, http.StatusOK)
+	r, b = workspaceResourceRequest(t, memberClient, f.server, f.ws, memberCSRF, http.MethodDelete, "/api/doc-folders/"+memberFolderID, "")
+	projectFields(t, r, b, http.StatusOK)
 }

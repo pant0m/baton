@@ -24,7 +24,7 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = docs.Delete(ctx, f.ws, b.ID, owner); err != nil {
+	if err = docs.Delete(ctx, f.ws, b.ID, owner, service.RoleOwner); err != nil {
 		t.Fatal(err)
 	}
 	a, err = docs.Edit(ctx, f.ws, a.ID, owner, service.EditDocInput{Old: "first", New: "second"})

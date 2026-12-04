@@ -174,7 +174,7 @@ func TestV100Phase2DocsOptimisticConcurrencyTreeDepthAndLifecycle(t *testing.T) 
 	}
 
 	// Deleting subRoot reparents subChild to depth30 so children never orphan.
-	if err := docs.Delete(ctx, f.ws, subRoot.ID, ownerActor); err != nil {
+	if err := docs.Delete(ctx, f.ws, subRoot.ID, ownerActor, service.RoleOwner); err != nil {
 		t.Fatalf("delete subRoot: %v", err)
 	}
 	reparented, err := docs.Get(ctx, f.ws, subChild.ID)
@@ -419,7 +419,7 @@ func TestV100Phase2DeliverablesConcurrencySignoffFreezeAndOrphanProtection(t *te
 	}
 
 	// DocService.Delete must refuse deleting a doc referenced by a deliverable -> ErrDocInUse.
-	if err := docs.Delete(ctx, f.ws, specDoc.ID, ownerActor); !errors.Is(err, service.ErrDocInUse) {
+	if err := docs.Delete(ctx, f.ws, specDoc.ID, ownerActor, service.RoleOwner); !errors.Is(err, service.ErrDocInUse) {
 		t.Fatalf("delete referenced doc = %v, want ErrDocInUse", err)
 	}
 

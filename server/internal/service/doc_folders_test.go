@@ -84,7 +84,7 @@ func TestDocFoldersCRUDCycleDepthAndAtomicDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create child doc: %v", err)
 	}
-	if err := docs.Delete(ctx, f.ws, docInEng.ID, f.actor); err != nil {
+	if err := docs.Delete(ctx, f.ws, docInEng.ID, f.actor, service.RoleOwner); err != nil {
 		t.Fatalf("delete parent doc: %v", err)
 	}
 	promotedChild, err := docs.Get(ctx, f.ws, childDoc.ID)
@@ -113,7 +113,7 @@ func TestDocFoldersCRUDCycleDepthAndAtomicDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create second doc in eng: %v", err)
 	}
-	if err := docs.DeleteFolder(ctx, f.ws, eng.ID, f.actor); err != nil {
+	if err := docs.DeleteFolder(ctx, f.ws, eng.ID, f.actor, service.RoleOwner); err != nil {
 		t.Fatalf("delete eng folder: %v", err)
 	}
 
@@ -132,7 +132,7 @@ func TestDocFoldersCRUDCycleDepthAndAtomicDelete(t *testing.T) {
 		t.Fatalf("doc directly in deleted root folder has folder_id=%v, want nil", afterDirect.FolderID)
 	}
 	// Deleting a soft-deleted folder again returns ErrDocFolderNotFound.
-	if err := docs.DeleteFolder(ctx, f.ws, eng.ID, f.actor); !errors.Is(err, service.ErrDocFolderNotFound) {
+	if err := docs.DeleteFolder(ctx, f.ws, eng.ID, f.actor, service.RoleOwner); !errors.Is(err, service.ErrDocFolderNotFound) {
 		t.Fatalf("delete already deleted folder err = %v, want ErrDocFolderNotFound", err)
 	}
 

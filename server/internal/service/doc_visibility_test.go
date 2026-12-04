@@ -48,7 +48,7 @@ func TestPrivateDocPathsAndAgentDeletion(t *testing.T) {
 			_, e := docs.Rollback(hidden, f.ws, d.ID, outsider, service.RollbackDocInput{TargetRevision: 1, ExpectedRevision: 99})
 			return e
 		},
-		"delete":         func() error { return docs.Delete(hidden, f.ws, d.ID, outsider) },
+		"delete":         func() error { return docs.Delete(hidden, f.ws, d.ID, outsider, service.RoleOwner) },
 		"delete comment": func() error { return docs.DeleteComment(hidden, f.ws, d.ID, c.ID, outsider, service.RoleOwner) },
 		"edit quote": func() error {
 			_, e := docs.Edit(hidden, f.ws, d.ID, outsider, service.EditDocInput{Old: "absent", New: "new"})
@@ -83,7 +83,7 @@ func TestPrivateDocPathsAndAgentDeletion(t *testing.T) {
 	if _, err := docs.Update(run, f.ws, d.ID, agent, service.UpdateDocInput{ExpectedRevision: 1, Archived: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := docs.Delete(run, f.ws, d.ID, agent); !errors.Is(err, service.ErrRunForbidden) {
+	if err := docs.Delete(run, f.ws, d.ID, agent, ""); !errors.Is(err, service.ErrRunForbidden) {
 		t.Fatalf("agent delete: %v", err)
 	}
 }

@@ -1018,6 +1018,90 @@ func (q *Queries) ListWorkspaceDocParents(ctx context.Context, workspaceID uuid.
 	return items, nil
 }
 
+const lockActiveRunsByChats = `-- name: LockActiveRunsByChats :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note FROM runs
+WHERE workspace_id = $1 AND chat_id = ANY($2::uuid[])
+AND status IN ('queued', 'claimed', 'running')
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type LockActiveRunsByChatsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ChatIds     []uuid.UUID `json:"chat_ids"`
+}
+
+func (q *Queries) LockActiveRunsByChats(ctx context.Context, arg LockActiveRunsByChatsParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, lockActiveRunsByChats, arg.WorkspaceID, arg.ChatIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AckedSeq,
+			&i.ChatID,
+			&i.ChatTurnSeq,
+			&i.SquadID,
+			&i.IsGuest,
+			&i.WorkflowStep,
+			&i.TriggerContext,
+			&i.RunMode,
+			&i.Steerable,
+			&i.BranchName,
+			&i.LeftoverRef,
+			&i.ContextReceipt,
+			&i.FirstDeliveryAt,
+			&i.DeliveryTrackingEnabled,
+			&i.DirectoryWaitBlockerID,
+			&i.PrUrl,
+			&i.VerificationResults,
+			&i.RouteIndex,
+			&i.RoutedFromRunID,
+			&i.RouteReason,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.ContextSeq,
+			&i.ContinuationSummary,
+			&i.ContinuationFreshSession,
+			&i.ContinuationHop,
+			&i.WakeupID,
+			&i.SilentCheckinAt,
+			&i.SilentCheckinNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockDocForWrite = `-- name: LockDocForWrite :one
 SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id FROM docs
 WHERE workspace_id = $1 AND id = $2
@@ -1052,6 +1136,58 @@ func (q *Queries) LockDocForWrite(ctx context.Context, arg LockDocForWriteParams
 		&i.FolderID,
 	)
 	return i, err
+}
+
+const lockDocThreadChats = `-- name: LockDocThreadChats :many
+SELECT id, workspace_id, owner_user_id, agent_id, title, next_turn_seq, pending_draft_recovery, archived_at, created_at, updated_at, visibility, auto_mode, doc_id, doc_thread_id, issue_creation, issue_creation_project_id, title_is_automatic FROM chats
+WHERE workspace_id = $1 AND doc_id = $2 AND doc_thread_id IS NOT NULL
+AND ($3::uuid IS NULL OR doc_thread_id = $3::uuid)
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type LockDocThreadChatsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	RootID      pgtype.UUID `json:"root_id"`
+}
+
+func (q *Queries) LockDocThreadChats(ctx context.Context, arg LockDocThreadChatsParams) ([]Chat, error) {
+	rows, err := q.db.Query(ctx, lockDocThreadChats, arg.WorkspaceID, arg.DocID, arg.RootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Chat{}
+	for rows.Next() {
+		var i Chat
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerUserID,
+			&i.AgentID,
+			&i.Title,
+			&i.NextTurnSeq,
+			&i.PendingDraftRecovery,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Visibility,
+			&i.AutoMode,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.IssueCreation,
+			&i.IssueCreationProjectID,
+			&i.TitleIsAutomatic,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const moveDoc = `-- name: MoveDoc :one
@@ -1347,7 +1483,7 @@ func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevision
 }
 
 const unlinkDocThreadChats = `-- name: UnlinkDocThreadChats :exec
-UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = $1 AND doc_id = $2
+UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = $1 AND doc_id = $2 AND doc_thread_id IS NOT NULL
 AND ($3::uuid IS NULL OR doc_thread_id=$3::uuid)
 `
 

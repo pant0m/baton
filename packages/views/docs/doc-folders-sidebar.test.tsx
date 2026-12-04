@@ -1,8 +1,11 @@
+import { clearDocDrafts, createApiClient, readDocDrafts, writeDocDrafts } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { mountIssues } from "../issues/issue-test-support";
-import { workspace } from "../test-support";
+import { WorkspaceGuard } from "../platform/workspace-guard";
+import { AuthGuard } from "../shared/auth-guard";
+import { me, setup, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
 
 beforeAll(() => {
@@ -552,4 +555,157 @@ test("doc tree supports drag-and-drop moves, refuses invalid drops without bubbl
   const prefetchRow = within(sidebar).getByRole("link", { name: "Prefetch Target" }).closest("[data-doc-node]")!;
   fireEvent.mouseEnter(prefetchRow);
   await waitFor(() => expect(prefetched).toContain("doc-3"), { timeout: 1_000 });
+});
+
+test("regular members only see delete on items they or their agents created, and deleting clears local drafts", async () => {
+  localStorage.clear();
+  const memberUser = { ...me.user, id: "bob", name: "Bob", email: "bob@example.test" };
+  const memberMe = {
+    user: memberUser,
+    workspaces: [{ ...workspace, role: "member" as const }],
+  };
+  const folders = [
+    makeFolder("f-bob", "Bob Folder", { created_by_type: "member", created_by_id: "bob" }),
+    makeFolder("f-alice", "Alice Folder", { created_by_type: "member", created_by_id: "alice" }),
+    makeFolder("f-bob-agent", "Bob Agent Folder", { created_by_type: "agent", created_by_id: "agent-bob" }),
+  ];
+  let docs = [
+    makeDoc("doc-alice", "Alice Doc", { created_by_type: "member", created_by_id: "alice" }),
+    makeDoc("doc-bob", "Bob Doc", { created_by_type: "member", created_by_id: "bob" }),
+    makeDoc("doc-bob-agent", "Bob Agent Doc", { created_by_type: "agent", created_by_id: "agent-bob" }),
+    makeDoc("doc-alice-agent", "Alice Agent Doc", { created_by_type: "agent", created_by_id: "agent-alice" }),
+  ];
+  const agents = [
+    {
+      id: "agent-bob",
+      workspace_id: workspace.id,
+      runtime_id: null,
+      name: "Bob Bot",
+      description: "",
+      instructions: "",
+      model: "",
+      thinking_level: "",
+      env_var_keys: [],
+      custom_args: [],
+      max_concurrency: 1,
+      visibility: "workspace",
+      archived_at: null,
+      created_by: "bob",
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    {
+      id: "agent-alice",
+      workspace_id: workspace.id,
+      runtime_id: null,
+      name: "Alice Bot",
+      description: "",
+      instructions: "",
+      model: "",
+      thinking_level: "",
+      env_var_keys: [],
+      custom_args: [],
+      max_concurrency: 1,
+      visibility: "workspace",
+      archived_at: null,
+      created_by: "alice",
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+  const draftKey = [workspace.id, "bob", "doc-bob"].join("/");
+  writeDocDrafts(localStorage, draftKey, "earlier-tab", [{ revision: 1, title: "Bob Draft", content: "Unsaved body" }]);
+
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.pathname === "/api/me") return Response.json(memberMe);
+    if (url.pathname === "/api/doc-folders" && method === "GET") return Response.json({ folders });
+    if (url.pathname === "/api/docs" && method === "GET") return Response.json({ docs });
+    if (url.pathname === "/api/agents" && method === "GET") return Response.json({ agents });
+    if (url.pathname === "/api/members" && method === "GET") {
+      return Response.json({
+        members: [
+          { user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" },
+          { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" },
+        ],
+      });
+    }
+    if (url.pathname.startsWith("/api/docs/") && url.pathname.endsWith("/comments") && method === "GET") {
+      return Response.json({ comments: [] });
+    }
+    if (url.pathname.startsWith("/api/docs/") && url.pathname.endsWith("/discussion-runs") && method === "GET") {
+      return Response.json({ runs: [] });
+    }
+    if (url.pathname.startsWith("/api/docs/") && url.pathname.endsWith("/collab-ticket") && method === "POST") {
+      return Response.json({ error: { code: "not_found", message: "disabled" } }, { status: 404 });
+    }
+    if (url.pathname.startsWith("/api/docs/") && method === "GET") {
+      const id = url.pathname.split("/")[3]!;
+      const doc = docs.find((item) => item.id === id);
+      return doc
+        ? Response.json({ ...doc, content: `Body of ${doc.title}`, block_authors: [] })
+        : Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 });
+    }
+    if (url.pathname === "/api/docs/doc-bob" && method === "DELETE") {
+      docs = docs.filter((item) => item.id !== "doc-bob");
+      return Response.json({ deleted: true });
+    }
+    return Response.json({ error: { code: "unexpected", message: url.pathname } }, { status: 500 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+
+  setup(
+    <AuthGuard>
+      <WorkspaceGuard slug={workspace.slug}>
+        <DocsPage />
+      </WorkspaceGuard>
+    </AuthGuard>,
+    { api, cachedMe: memberMe },
+  );
+
+  const sidebar = await screen.findByRole("complementary", { name: t("docsSidebarLabel") });
+  await screen.findByDisplayValue("Alice Doc");
+
+  // Header ⋯ menu hides Delete on Alice's doc.
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  expect(screen.queryByRole("button", { name: t("docDeleteAction") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+
+  // Sidebar menu hides Delete on Alice's doc, Alice's agent's doc, and Alice's folder.
+  for (const label of [
+    t("docsDocActions", { title: "Alice Doc" }),
+    t("docsDocActions", { title: "Alice Agent Doc" }),
+    t("docsFolderActions", { name: "Alice Folder" }),
+  ]) {
+    fireEvent.click(within(sidebar).getByRole("button", { name: label }));
+    expect(screen.queryByRole("menuitem", { name: t("docDeleteAction") })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  }
+
+  // Sidebar menu shows Delete on Bob's own items and Bob's agent's items.
+  for (const label of [
+    t("docsDocActions", { title: "Bob Doc" }),
+    t("docsDocActions", { title: "Bob Agent Doc" }),
+    t("docsFolderActions", { name: "Bob Folder" }),
+    t("docsFolderActions", { name: "Bob Agent Folder" }),
+  ]) {
+    fireEvent.click(within(sidebar).getByRole("button", { name: label }));
+    expect(screen.getByRole("menuitem", { name: t("docDeleteAction") })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  }
+
+  // Open Bob Doc, introduce an unsaved edit, then delete it from the header menu -> localStorage drafts are cleared.
+  fireEvent.click(within(sidebar).getByRole("link", { name: "Bob Doc" }));
+  const titleInput = await screen.findByDisplayValue("Bob Doc");
+  fireEvent.change(titleInput, { target: { value: "Bob Doc Unsaved" } });
+  expect(readDocDrafts(localStorage, draftKey).length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("docDeleteAction") }));
+  const confirm = await screen.findByRole("dialog", { name: t("docDeleteConfirmTitle") });
+  fireEvent.click(within(confirm).getByRole("button", { name: t("docDeleteConfirmTitle") }));
+
+  await waitFor(() => expect(readDocDrafts(localStorage, draftKey)).toEqual([]));
+  clearDocDrafts(localStorage, draftKey);
 });

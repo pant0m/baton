@@ -1,6 +1,8 @@
 "use client";
 import {
   ApiError,
+  canDeleteDocResource,
+  clearDocDrafts,
   membersQueryOptions,
   paths,
   useCreateDocMutation,
@@ -20,6 +22,7 @@ import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
+import { purgeDocSession } from "./doc-session-registry";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
 
 const DocumentWorkspace = lazy(() => import("./document-workspace"));
@@ -93,6 +96,13 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   }, []);
 
   function handleDeletedDoc(deletedId: string) {
+    const draftKey = [workspace.id, account, deletedId].join("/");
+    purgeDocSession(draftKey);
+    try {
+      clearDocDrafts(localStorage, draftKey);
+    } catch {
+      // Storage may be unavailable; deletion has already succeeded on the server.
+    }
     if (deletedId === effectiveDocId) {
       setLocalSelectedId(undefined);
       push(paths.docs(workspace.slug));
@@ -122,6 +132,8 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         onRenameDoc={(doc) => setDialog({ kind: "rename-doc", doc })}
         onMoveDoc={(doc) => setDialog({ kind: "move-doc", doc })}
         onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
+        canDeleteDoc={(doc) => canDeleteDocResource(doc, account, workspace.role, agents)}
+        canDeleteFolder={(folder) => canDeleteDocResource(folder, account, workspace.role, agents)}
       />
 
       <div className="min-w-0">

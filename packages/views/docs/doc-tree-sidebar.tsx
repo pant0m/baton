@@ -107,6 +107,8 @@ function HighlightedSnippet({ text, ranges }: { text: string; ranges: readonly M
 
 interface SidebarActionCallbacks {
   creatingDoc?: boolean;
+  canDeleteDoc: (doc: DocSummary) => boolean;
+  canDeleteFolder: (folder: DocFolder) => boolean;
   onCreateDocInFolder: (folderId: string) => void;
   onCreateSubfolder: (parentId: string) => void;
   onRenameFolder: (folder: DocFolder) => void;
@@ -150,13 +152,17 @@ function buildDocRowMenuItems(doc: DocSummary, actions: SidebarActionCallbacks):
       label: t("docCopyLink"),
       onSelect: () => actions.onCopyDocLink(doc.id),
     },
-    {
-      id: "delete",
-      label: t("docDeleteAction"),
-      danger: true,
-      separatorBefore: true,
-      onSelect: () => actions.onDeleteDoc(doc),
-    },
+    ...(actions.canDeleteDoc(doc)
+      ? [
+          {
+            id: "delete",
+            label: t("docDeleteAction"),
+            danger: true,
+            separatorBefore: true,
+            onSelect: () => actions.onDeleteDoc(doc),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -183,13 +189,17 @@ function buildFolderRowMenuItems(folder: DocFolder, actions: SidebarActionCallba
       label: t("docsMoveEllipsis"),
       onSelect: () => actions.onMoveFolder(folder),
     },
-    {
-      id: "delete",
-      label: t("docDeleteAction"),
-      danger: true,
-      separatorBefore: true,
-      onSelect: () => actions.onDeleteFolder(folder),
-    },
+    ...(actions.canDeleteFolder(folder)
+      ? [
+          {
+            id: "delete",
+            label: t("docDeleteAction"),
+            danger: true,
+            separatorBefore: true,
+            onSelect: () => actions.onDeleteFolder(folder),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -537,6 +547,8 @@ export function DocTreeSidebar({
   onRenameDoc,
   onMoveDoc,
   onDeleteDoc,
+  canDeleteDoc = () => true,
+  canDeleteFolder = () => true,
 }: {
   workspaceId: string;
   slug: string;
@@ -558,6 +570,8 @@ export function DocTreeSidebar({
   onRenameDoc: (doc: DocSummary) => void;
   onMoveDoc: (doc: DocSummary) => void;
   onDeleteDoc: (doc: DocSummary) => void;
+  canDeleteDoc?: (doc: DocSummary) => boolean;
+  canDeleteFolder?: (folder: DocFolder) => boolean;
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -761,6 +775,8 @@ export function DocTreeSidebar({
 
   const rowActions: SidebarActionCallbacks = {
     creatingDoc,
+    canDeleteDoc,
+    canDeleteFolder,
     onCreateDocInFolder: (folderId) => {
       expandNode(`folder:${folderId}`);
       onCreateDocInFolder(folderId);
