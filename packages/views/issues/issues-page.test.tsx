@@ -3,11 +3,11 @@ import { createMemoryStorage } from "@baton/core";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
-import { activeAgent, archivedAgent, click, fill } from "../test-support";
+import { formatRelativeTime, t } from "../i18n";
+import { activeAgent, archivedAgent, click, fill, me, workspace } from "../test-support";
 import { IssuePage } from "./issue-page";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project, toggleFilter } from "./issue-test-support";
+import { currentLayoutPressed, failure, issue, labelSummary, membersWithoutHandler, mountIssues, project, switchLayout, toggleFilter } from "./issue-test-support";
 
 const todo = () => screen.getByRole("region", { name: t("statusTodo") });
 const done = () => screen.getByRole("region", { name: t("statusDone") });
@@ -15,12 +15,18 @@ const columnNames = () => screen.getAllByRole("region").filter(region => within(
   .map(region => within(region).getByRole("heading").textContent);
 
 const moveButton = (number: number) => screen.getByRole("button", {
-  name: t("issueMove", { name: `ACM-${number}` }),
+  name: t("issueContextMenu", { name: `ACM-${number}` }),
 });
 
-function moves(number: number) {
+async function openCardMenu(number: number) {
   fireEvent.click(moveButton(number));
-  return within(screen.getByRole("menu"));
+  return within(await screen.findByRole("menu", { name: t("issueContextMenu", { name: `ACM-${number}` }) }));
+}
+
+async function moves(number: number) {
+  const menu = await openCardMenu(number);
+  fireEvent.click(menu.getByRole("menuitem", { name: t("issueActionMove") }));
+  return within(await screen.findByRole("menu", { name: t("issueActionMove") }));
 }
 
 async function toggleColumn(name: string) {
@@ -29,6 +35,63 @@ async function toggleColumn(name: string) {
   fireEvent.click(await within(dialog).findByRole("button", { name }));
   fireEvent.keyDown(dialog, { key: "Escape" });
 }
+
+test("default board footer shows the assignee and update time and skips unset priority", async () => {
+  const updated = new Date(Date.now() - 14 * 60 * 60 * 1000).toISOString();
+  mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { updated_at: updated, assignee: { type: "member", id: "alice" } })] });
+  const card = within((await screen.findByRole("link", { name: "Task 1" })).closest("li")!);
+  expect(card.getByText("Alice")).toBeTruthy();
+  expect(card.getByText(`更新于 ${formatRelativeTime(updated)}`).getAttribute("datetime")).toBe(updated);
+  expect(card.queryByText(t("issuePriorityNone"))).toBeNull();
+});
+
+test.each(["board", "list", "table"])("the %s opens the same issue actions from the row and the button", async layout => {
+  const storage = createMemoryStorage();
+  storage.setItem(`baton.issue-view.${workspace.id}.${me.user.id}`, JSON.stringify({ state: { view: layout }, version: 0 }));
+  mountIssues(<IssuesPage />, { storage, issues: [issue(1)] });
+  const link = await screen.findByRole("link", { name: "Task 1" });
+  const row = link.closest(layout === "table" ? "tr" : "li")!;
+  expect(row).toBeTruthy();
+  const trigger = within(row).getByRole("button", { name: "ACM-1 的任务操作" });
+  fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
+  const menu = await screen.findByRole("menu", { name: trigger.getAttribute("aria-label")! });
+  const labels = () => within(menu).getAllByRole("menuitem").map(item => item.textContent);
+  const contextLabels = labels();
+  for (const label of ["重命名任务", "创建子任务", t("issueStatus"), t("issuePriority"), t("issueAssignee"), "关系", "移动", t("issueDelete")]) {
+    expect(within(menu).getByRole("menuitem", { name: label })).toBeTruthy();
+  }
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole("menu");
+  expect(within(reopened).getAllByRole("menuitem").map(item => item.textContent)).toEqual(contextLabels);
+});
+
+test("context menu status changes and deletion wait for confirmation", async () => {
+  const fields = { project_id: project.id };
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo", fields)], handoff: "done",
+    respond: (_url, method) => method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false })
+      : method === "DELETE" ? new Response(null, { status: 204 }) : undefined,
+  });
+  const link = await screen.findByRole("link", { name: "Task 1" });
+  fireEvent.contextMenu(link);
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueStatus") }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: t("statusDone") }));
+  const handoff = await screen.findByRole("dialog");
+  expect(within(handoff).getByText(t("issueHandoffMove", { member: "Alice", status: t("statusDone") }))).toBeTruthy();
+  expect(writes).toEqual([]);
+  fireEvent.click(within(handoff).getByRole("button", { name: t("issueConfirmMove") }));
+  const moved = await within(done()).findByRole("link", { name: "Task 1" });
+  await waitFor(() => expect(writes[0]?.path).toBe("/api/issues/id-1/move"));
+
+  fireEvent.contextMenu(moved);
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueDelete") }));
+  const deletion = await screen.findByRole("dialog", { name: t("issueConfirmDelete") });
+  expect(writes).toHaveLength(1);
+  fireEvent.click(within(deletion).getByRole("button", { name: t("issueConfirmDelete") }));
+  await waitFor(() => expect(writes[1]).toMatchObject({ path: "/api/issues/id-1", method: "DELETE" }));
+});
 
 test("board columns follow Default workflow order and hide cancelled by default", async () => {
   const { reads } = mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { priority: "unrecognized",
@@ -56,9 +119,10 @@ test("fixed project shows populated other statuses, supports moving out and has 
   const menu = await screen.findByRole("dialog", { name: t("issueFilterButton") });
   expect(within(menu).queryByRole("button", { name: t("issueFilterFacetProject") })).toBeNull();
   fireEvent.keyDown(menu, { key: "Escape" });
-  expect(moves(2).queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  expect((await moves(2)).queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu", { name: t("issueActionMove") }), { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("menu", { name: t("issueContextMenu", { name: "ACM-2" }) }), { key: "Escape" });
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
   }]));
@@ -72,8 +136,8 @@ test.each(["board", "list"])("the %s move menu reorders a handoff step without c
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(3, "todo", { project_id: project.id }), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 3" });
-  if (view === "list") click(t("issueListView"));
-  fireEvent.click(moves(3).getByRole("menuitem", { name: t("moveUp", { name: "ACM-3" }) }));
+  if (view === "list") await switchLayout("issueListView");
+  fireEvent.click((await moves(3)).getByRole("menuitem", { name: t("moveUp", { name: "ACM-3" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-3/move", method: "POST", body: { status_key: "todo", before_id: "id-1", after_id: "id-2" },
   }]));
@@ -95,7 +159,7 @@ test.each([false, true])("cross-status moves are refused for the card's own work
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  const menu = moves(1);
+  const menu = await moves(1);
   expect(menu.queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
   const down = menu.getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) });
   if (pending) expect(menu.queryByRole("menuitem", { name: movedTo(t("statusDone")) })).toBeNull();
@@ -113,7 +177,7 @@ test.each([false, true])("refusal rolls back and announces the reason (user move
     respond: (_, method) => method === "POST" ? new Promise<Response>(resolve => { refuse = resolve; }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
   }]));
@@ -137,14 +201,14 @@ test("handoff names the member and target, cancel preserves placement, and confi
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   expect(within(await screen.findByRole("dialog")).getByText(t("issueHandoffMove", {
     member: "Alice", status: t("statusDone"),
   }))).toBeTruthy();
   click(t("cancel"));
   expect(writes).toHaveLength(0);
   expect(within(todo()).getByRole("link", { name: "Task 1" })).toBeTruthy();
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   click(t("issueConfirmMove"));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
@@ -171,18 +235,20 @@ test("filters combine in a debounced API query and clearing restores the full bo
   expect(screen.getByLabelText(t("issueSearch"))).toHaveProperty("value", "");
 });
 
-test("one compact toolbar holds the heading, labelled filters, column choice, view switch and new issue", async () => {
+test("one compact toolbar holds the heading, saved views, search, filters, display and new issue without duplicate layout buttons", async () => {
   mountIssues(<IssuesPage />);
   await screen.findByRole("region", { name: t("statusDone") });
   const toolbar = within(screen.getByRole("group", { name: t("issueToolbar") }));
   expect(toolbar.getByRole("heading", { name: t("issues") })).toBeTruthy();
   expect(toolbar.getByRole("searchbox", { name: t("issueSearch") })).toBeTruthy();
   expect(toolbar.queryByRole("combobox")).toBeNull();
-  for (const name of [t("issueStatusFilter"), t("issueColumns"), t("issueClearFilters")]) {
+  for (const name of [t("issueStatusFilter"), t("issueColumns"), t("issueClearFilters"),
+    t("issueBoardView"), t("issueListView"), t("issueTableView"), t("issueSwimlaneView"), t("issueGanttView")]) {
     expect(toolbar.queryByRole("button", { name })).toBeNull();
   }
-  for (const name of [t("issueFilterButton"), t("issueDisplayButton"), t("viewMenu"),
-    t("issueBoardView"), t("issueListView"), t("issueNew")]) expect(toolbar.getByRole("button", { name })).toBeTruthy();
+  for (const name of [t("issueFilterButton"), t("issueDisplayButton"), t("viewMenu"), t("issueNew")]) {
+    expect(toolbar.getByRole("button", { name })).toBeTruthy();
+  }
 });
 
 test("view choice and shown or hidden columns persist, and the list follows workflow order", async () => {
@@ -193,12 +259,12 @@ test("view choice and shown or hidden columns persist, and the list follows work
   await toggleColumn(t("statusCancelled"));
   expect(await screen.findByRole("region", { name: t("statusCancelled") })).toBeTruthy();
   await toggleColumn(t("statusDone"));
-  click(t("issueListView"));
+  await switchLayout("issueListView");
   first.unmount();
   mountIssues(<IssuesPage />, { storage, issues });
   await screen.findByRole("link", { name: "Task 2" });
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusCancelled")]);
-  expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
+  expect(await currentLayoutPressed("issueListView")).toBe("true");
   expect(screen.queryByRole("button", { name: t("issueDrag", { name: "ACM-1" }) })).toBeNull();
 });
 
@@ -214,7 +280,7 @@ test.each(["board", "list"])("paging uses the next cursor in %s view and a faili
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  if (view === "list") click(t("issueListView"));
+  if (view === "list") await switchLayout("issueListView");
   expect(within(todo()).getByText("1+")).toBeTruthy();
   fireEvent.click(within(todo()).getByRole("button", { name: t("issueLoadMore") }));
   expect(await within(todo()).findByRole("link", { name: "Task 2" })).toBeTruthy();
@@ -232,7 +298,7 @@ test("the move menu can move a card to the top of a legal status hidden by a fil
   await screen.findByRole("link", { name: "Task 1" });
   await toggleFilter("issueFilterFacetStatus", t("statusTodo"));
   expect(screen.queryByRole("region", { name: t("statusDone") })).toBeNull();
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
   }]));
@@ -247,7 +313,7 @@ test("move down restores focus to the reordered card", async () => {
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 3" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) }));
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "todo", before_id: "id-2", after_id: "id-3" },
   }]));
@@ -262,7 +328,7 @@ test("moving into a hidden column from an empty source focuses the source headin
   });
   await screen.findByRole("link", { name: "Task 1" });
   await toggleColumn(t("statusDone"));
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(document.activeElement).toBe(within(todo()).getByRole("heading")));
   expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
@@ -276,7 +342,7 @@ test("a move into a hidden column focuses the previous card when there is no nex
   });
   await screen.findByRole("link", { name: "Task 2" });
   await toggleColumn(t("statusDone"));
-  fireEvent.click(moves(2).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(2)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await screen.findByText(t("issueMoved", { name: "ACM-2", status: t("statusDone") }));
   expect(document.activeElement).toBe(moveButton(1));
 });
@@ -290,7 +356,7 @@ test("a move into a hidden column focuses the display button when the source dis
   const source = await screen.findByRole("region", { name: "Review" });
   expect(within(source).getByRole("link", { name: "Task 1" })).toBeTruthy();
   await toggleColumn(t("statusDone"));
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await screen.findByText(t("issueMoved", { name: "ACM-1", status: t("statusDone") }));
   expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueDisplayButton") }));
@@ -306,6 +372,33 @@ test("Escape closes a menu with no enabled items and keeps focus on its trigger"
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+test("stationary mouse hit-test events do not hijack a keyboard-opened submenu", () => {
+  render(<Menu label="Actions" items={[
+    { id: "first", label: "Relations", submenu: [{ id: "rel-1", label: "Parent", onSelect: () => {} }] },
+    { id: "second", label: "Move", submenu: [{ id: "move-1", label: "Move down", onSelect: () => {} }] },
+  ]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Actions" }));
+  const relations = screen.getByRole("menuitem", { name: "Relations" });
+  const move = screen.getByRole("menuitem", { name: "Move" });
+  move.focus();
+  fireEvent.keyDown(move, { key: "ArrowRight" });
+  expect(screen.getByRole("menu", { name: "Move" })).toBeTruthy();
+
+  // Synthetic pointerenter (such as scroll/layout moving an item under a parked cursor) must not replace the submenu.
+  fireEvent.pointerEnter(relations, { pointerType: "mouse", clientX: 50, clientY: 50 });
+  expect(screen.getByRole("menu", { name: "Move" })).toBeTruthy();
+  expect(screen.queryByRole("menu", { name: "Relations" })).toBeNull();
+
+  // Real mouse movement over Relations opens its submenu, while duplicate coordinates do not steal focus back after keyboard navigation.
+  fireEvent.pointerMove(relations, { pointerType: "mouse", clientX: 51, clientY: 50 });
+  expect(screen.getByRole("menu", { name: "Relations" })).toBeTruthy();
+  move.focus();
+  fireEvent.keyDown(move, { key: "ArrowRight" });
+  expect(screen.getByRole("menu", { name: "Move" })).toBeTruthy();
+  fireEvent.pointerMove(relations, { pointerType: "mouse", clientX: 51, clientY: 50 });
+  expect(screen.getByRole("menu", { name: "Move" })).toBeTruthy();
 });
 
 test("display keeps column toggles open, restores focus on Escape and dismisses on outside click", async () => {
@@ -328,27 +421,81 @@ test("display keeps column toggles open, restores focus on Escape and dismisses 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("menu supports arrow navigation, Home, End, Escape, and outside click", async () => {
+test("menu supports arrow navigation, submenu keyboard navigation, Home, End, Escape, and outside click", async () => {
   mountIssues(<IssuesPage />, { issues: [issue(1), issue(2)] });
   await screen.findByRole("link", { name: "Task 1" });
-  const menu = moves(1);
-  const down = menu.getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) });
-  const last = menu.getByRole("menuitem", { name: t("issueCardQuickDelete") });
-  expect(document.activeElement).toBe(down);
-  fireEvent.keyDown(down, { key: "End" });
+  const menu = await openCardMenu(1);
+  const first = menu.getByRole("menuitem", { name: t("issueActionRename") });
+  const moveSub = menu.getByRole("menuitem", { name: t("issueActionMove") });
+  const last = menu.getByRole("menuitem", { name: t("issueDelete") });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "End" });
   expect(document.activeElement).toBe(last);
   fireEvent.keyDown(last, { key: "ArrowDown" });
-  expect(document.activeElement).toBe(down);
-  fireEvent.keyDown(down, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "ArrowUp" });
   expect(document.activeElement).toBe(last);
   fireEvent.keyDown(last, { key: "Home" });
-  expect(document.activeElement).toBe(down);
-  fireEvent.keyDown(down, { key: "Escape" });
+  expect(document.activeElement).toBe(first);
+  moveSub.focus();
+  fireEvent.keyDown(moveSub, { key: "ArrowRight" });
+  const submenu = await screen.findByRole("menu", { name: t("issueActionMove") });
+  expect(document.activeElement).toBe(within(submenu).getByRole("menuitem", { name: t("moveDown", { name: "ACM-1" }) }));
+  fireEvent.keyDown(submenu, { key: "ArrowLeft" });
+  expect(screen.queryByRole("menu", { name: t("issueActionMove") })).toBeNull();
+  expect(document.activeElement).toBe(moveSub);
+  fireEvent.keyDown(moveSub, { key: "Escape" });
   expect(moveButton(1).getAttribute("aria-expanded")).toBe("false");
   expect(document.activeElement).toBe(moveButton(1));
-  moves(1);
+  await openCardMenu(1);
   fireEvent.pointerDown(screen.getByRole("heading", { name: t("issues") }));
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("context menu supports rename, create subtask, pin toggle, and agent start confirmation", async () => {
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1, "todo")],
+    respond: (url, method) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === "/api/issues/id-1" && method === "PATCH") {
+        return Response.json(issue(1, "todo", { title: "Renamed task" }));
+      }
+      if (url.pathname === "/api/pins" && method === "POST") {
+        return Response.json({ id: "pin-1", item_type: "issue", item_id: "id-1", title: "Renamed task", issue_number: 1, icon: "", position: 0 }, { status: 201 });
+      }
+    },
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+
+  // Rename issue through the context menu dialog.
+  fireEvent.click((await openCardMenu(1)).getByRole("menuitem", { name: t("issueActionRename") }));
+  const renameDialog = await screen.findByRole("dialog", { name: t("issueActionRename") });
+  fireEvent.change(within(renameDialog).getByLabelText(t("issueTitle")), { target: { value: "Renamed task" } });
+  fireEvent.click(within(renameDialog).getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes[0]).toEqual({
+    path: "/api/issues/id-1",
+    method: "PATCH",
+    body: { title: "Renamed task", revision: 1 },
+  }));
+
+  // Pin to sidebar.
+  fireEvent.click((await openCardMenu(1)).getByRole("menuitem", { name: t("issueActionPinToSidebar") }));
+  await waitFor(() => expect(writes[1]).toEqual({
+    path: "/api/pins",
+    method: "POST",
+    body: { item_type: "issue", item_id: "id-1" },
+  }));
+
+  // Assign an active agent routes through the start confirmation dialog.
+  fireEvent.click((await openCardMenu(1)).getByRole("menuitem", { name: t("issueAssignee") }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: activeAgent.name }));
+  const startConfirm = await screen.findByRole("dialog", { name: t("issueAssignStarts", { name: activeAgent.name }) });
+  fireEvent.click(within(startConfirm).getByRole("button", { name: t("cancel") }));
+
+  // Create subtask pre-fills parent identifier in CreateIssueDialog.
+  fireEvent.click((await openCardMenu(1)).getByRole("menuitem", { name: t("issueActionCreateSubtask") }));
+  const createDialog = await screen.findByRole("dialog", { name: t("issueNew") });
+  expect((within(createDialog).getByLabelText(t("issueParent")) as HTMLInputElement).value).toBe("ACM-1");
 });
 
 test.each(["board", "list"])("a departed handler does not interrupt a move in %s view", async view => {
@@ -359,8 +506,8 @@ test.each(["board", "list"])("a departed handler does not interrupt a move in %s
       (method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined),
   });
   await screen.findByRole("link", { name: "Task 1" });
-  if (view === "list") click(t("issueListView"));
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  if (view === "list") await switchLayout("issueListView");
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(writes).toEqual([{
     path: "/api/issues/id-1/move", method: "POST", body: { status_key: "done", before_id: null, after_id: null },
@@ -377,7 +524,7 @@ test("a move before members load names the configured handler and submits once i
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(t("issueHandoffMove", {
     member: t("issueConfiguredHandler"), status: t("statusDone"),
@@ -477,7 +624,7 @@ test.each([
     },
   });
   await screen.findByRole("link", { name: "Task 3" });
-  if (view === "list") click(t("issueListView"));
+  if (view === "list") await switchLayout("issueListView");
   const archived = t("agentArchivedName", { name: archivedAgent.name });
   await toggleFilter("issueFilterFacetAssignee", archived);
   const column = within(todo());
@@ -513,7 +660,7 @@ test("cards show up to three label chips with an overflow count and the label fi
 test("list rows render label chips beside the title", async () => {
   mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { labels: [labelSummary("bug")] })] });
   await screen.findByRole("link", { name: "Task 1" });
-  click(t("issueListView"));
+  await switchLayout("issueListView");
   const row = (await screen.findByRole("link", { name: "Task 1" })).closest("li");
   expect(row?.querySelector("[data-label-chip]")?.textContent).toBe("Bug");
 });
@@ -521,7 +668,7 @@ test("list rows render label chips beside the title", async () => {
 test.each(["board", "list"])("waiting badge appears in the %s layout", async view => {
   mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { waiting_count: 2, has_cancelled_blocker: true })] });
   await screen.findByRole("link", { name: "Task 1" });
-  if (view === "list") fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  if (view === "list") await switchLayout("issueListView");
   expect(await screen.findByText(t("issueWaitingCount", { count: 2 }))).toBeTruthy();
 });
 
@@ -552,7 +699,7 @@ test.each(deliveryMoveCases)("$surface confirms a pending delivery before moving
   });
   if (surface === "board") {
     await screen.findByRole("link", { name: "Task 12" });
-    fireEvent.click(moves(12).getByRole("menuitem", { name: movedTo(t(label)) }));
+    fireEvent.click((await moves(12)).getByRole("menuitem", { name: movedTo(t(label)) }));
   } else {
     const status = await screen.findByRole("button", { name: t("issueStatus") });
     await waitFor(() => expect(status.hasAttribute("disabled")).toBe(false));
@@ -583,7 +730,7 @@ test.each([false, true])("board backlog exit uses one confirmation (member hando
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusTodo")) }));
+  fireEvent.click((await moves(1)).getByRole("menuitem", { name: movedTo(t("statusTodo")) }));
   const prompt = t(handoff ? "issueConfirmMove" : "issueBacklogStartTitle");
   const confirmation = await screen.findByRole("dialog", { name: prompt });
   expect(screen.getAllByRole("dialog")).toEqual([confirmation]);

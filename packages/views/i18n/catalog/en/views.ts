@@ -44,7 +44,6 @@ export const viewMessagesEn = {
   viewUpdated: "Updated “{name}”.",
   viewDeleted: "Deleted “{name}”.",
   viewsDirectoryTitle: "All views",
-  viewsDirectorySubtitle: "Manage built-in views and saved personal or workspace views.",
   viewsBuiltInSection: "Built-in views",
   viewsSavedSection: "Saved views",
   viewsSavedEmpty: "No custom views yet. Save the filters from the issue list as a view, or create one here.",

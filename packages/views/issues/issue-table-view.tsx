@@ -24,6 +24,7 @@ import { findById, findMember } from "../shared/actor-directory";
 import { LoadFeedback } from "../shared/load-feedback";
 import { actorLabel } from "./issue-display";
 import { priorityTones } from "./issue-card";
+import { useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useIssueBatchSelection } from "./issue-list";
 import { useOptionalIssuePeek } from "./issue-peek-context";
 import { issuePriorityLabel } from "./issue-priority";
@@ -53,6 +54,208 @@ function TableColumnSubscriber({ statusKey, filters }: { statusKey: string; filt
   return <LoadFeedback queries={[query]} />;
 }
 
+function IssueTableRow({
+  issue,
+  depth,
+  hasLoadedChildren,
+  hierarchyMode,
+  isCollapsed,
+  onToggleCollapse,
+  activeColumns,
+  slug,
+  statusColor,
+  statusName,
+  members,
+  membersTruncated,
+  agents,
+  projectMap,
+  todayStr,
+}: {
+  issue: Issue;
+  depth: number;
+  hasLoadedChildren: boolean;
+  hierarchyMode: boolean;
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
+  activeColumns: readonly { key: TableColumnKey; label: MessageKey; sortable?: SortColumn }[];
+  slug: string;
+  statusColor: ReadonlyMap<string, string>;
+  statusName: (key: string) => string;
+  members?: readonly Member[];
+  membersTruncated?: boolean;
+  agents?: readonly Agent[];
+  projectMap: ReadonlyMap<string, ProjectListItem>;
+  todayStr: string;
+}) {
+  const batch = useIssueBatchSelection();
+  const peek = useOptionalIssuePeek();
+  const shiftClickRef = useRef(false);
+  const menu = useIssueMenuTrigger(issue);
+
+  const assignee = issue.assignee;
+  const assigneeName = assignee && (assignee.type === "squad" ? t("issueSquadAssignee") :
+    assignee.type === "unknown" ? t("issueUnknownAssignee") : actorLabel(assignee, members, membersTruncated, agents));
+  const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
+  const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
+  const proj = issue.projectId ? projectMap.get(issue.projectId) : undefined;
+  const isOverdue = Boolean(issue.dueDate && issue.dueDate < todayStr);
+  const isSelected = batch?.isSelected(issue.id) ?? false;
+
+  return (
+    <TableRow
+      data-issue-id={issue.id}
+      {...menu.events}
+      className={`group ${isSelected ? "bg-info-surface/25" : ""}`}
+    >
+      {batch && (
+        <TableCell className="w-10">
+          <Checkbox
+            aria-label={t("batchSelectIssue", { identifier: issue.identifier })}
+            checked={isSelected}
+            onClick={event => { shiftClickRef.current = event.shiftKey; }}
+            onChange={() => {
+              const shift = shiftClickRef.current;
+              shiftClickRef.current = false;
+              batch.toggleIssue(issue.id, shift);
+            }}
+          />
+        </TableCell>
+      )}
+      {activeColumns.map(col => {
+        switch (col.key) {
+          case "identifier":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap font-mono text-caption tabular-nums text-muted">
+                {issue.identifier}
+              </TableCell>
+            );
+          case "title":
+            return (
+              <TableHeaderCell key={col.key} scope="row" className="min-w-52 max-w-md">
+                <div
+                  className="flex min-w-0 items-center gap-1.5"
+                  style={depth > 0 ? { paddingInlineStart: `${depth * 1.25}rem` } : undefined}
+                >
+                  {hierarchyMode && hasLoadedChildren && (
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      onClick={onToggleCollapse}
+                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface-subtle hover:text-ink"
+                    >
+                      <Icon className={`size-3 transition-transform ${isCollapsed ? "-rotate-90" : ""}`}>
+                        <path d="m6 9 6 6 6-6" />
+                      </Icon>
+                    </button>
+                  )}
+                  {depth > 0 && <span aria-hidden="true" className="shrink-0 font-mono text-caption text-muted">↳</span>}
+                  <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} className="truncate font-medium">
+                    {issue.title}
+                  </NavigationLink>
+                  {issue.activeRunStatus && (
+                    <Badge tone="info">
+                      {issue.activeRunStatus === "running"
+                        ? t("issueCardRunningBadge", { agent: issue.activeAgentName ?? "" })
+                        : t("issueCardQueuedBadge", { agent: issue.activeAgentName ?? "" })}
+                    </Badge>
+                  )}
+                  {issue.prCount ? (
+                    <Badge tone={issue.prState === "merged" ? "success" : "neutral"}>
+                      {t("issueCardPrBadge", { count: issue.prCount })}
+                    </Badge>
+                  ) : null}
+                </div>
+              </TableHeaderCell>
+            );
+          case "status":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5 text-caption">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block size-2 rounded-full"
+                    style={{ backgroundColor: statusColor.get(issue.statusKey) ?? "var(--color-muted)" }}
+                  />
+                  <span>{statusName(issue.statusKey)}</span>
+                </span>
+              </TableCell>
+            );
+          case "priority":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap">
+                {issue.priority === "none" ? (
+                  <span className="text-caption text-muted/65">{issuePriorityLabel(issue.priority)}</span>
+                ) : (
+                  <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
+                )}
+              </TableCell>
+            );
+          case "assignee":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap">
+                {assignee && assigneeName ? (
+                  <span className="inline-flex items-center gap-1.5 text-caption text-muted">
+                    <Avatar
+                      name={assigneeName}
+                      size="xs"
+                      kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
+                      avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
+                      seed={assignee.id}
+                      isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
+                    />
+                    <span className="max-w-32 truncate">{assigneeName}</span>
+                  </span>
+                ) : (
+                  <span className="text-caption text-muted/60">—</span>
+                )}
+              </TableCell>
+            );
+          case "project":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap text-caption text-muted">
+                {proj ? proj.name : "—"}
+              </TableCell>
+            );
+          case "dueDate":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap font-mono text-caption tabular-nums">
+                {issue.dueDate ? (
+                  <time dateTime={issue.dueDate} className={isOverdue ? "font-medium text-danger-ink" : "text-muted"}>
+                    {formatCalendarDate(issue.dueDate)}
+                  </time>
+                ) : (
+                  <span className="text-muted/60">—</span>
+                )}
+              </TableCell>
+            );
+          case "updatedAt":
+            return (
+              <TableCell key={col.key} className="whitespace-nowrap text-caption text-muted">
+                {formatRelativeTime(issue.updatedAt)}
+              </TableCell>
+            );
+        }
+      })}
+      <TableCell className="w-16">
+        <div className="flex items-center justify-end gap-0.5">
+          {peek && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6! min-h-0! w-6 px-0!"
+              aria-label={t("issuePeekAction", { identifier: issue.identifier })}
+              onClick={() => peek.openPeek(issue.id)}
+            >
+              <Icon className="size-3.5"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16" /></Icon>
+            </Button>
+          )}
+          {menu.button}
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
 export function IssueTableView({
   statusKeys,
   filters,
@@ -77,8 +280,6 @@ export function IssueTableView({
   const client = useQueryClient();
   const cache = client.getQueryCache();
   const batch = useIssueBatchSelection();
-  const peek = useOptionalIssuePeek();
-  const shiftClickRef = useRef(false);
 
   const [tableSearch, setTableSearch] = useState("");
   const [hierarchyMode, setHierarchyMode] = useState(false);
@@ -259,176 +460,34 @@ export function IssueTableView({
                 )}
               </TableHeaderCell>
             ))}
-            <TableHeaderCell className="w-10" />
+            <TableHeaderCell className="w-16" />
           </TableHead>
           <TableBody>
-            {displayedRows.map(({ issue, depth, hasLoadedChildren }) => {
-              const assignee = issue.assignee;
-              const assigneeName = assignee && (assignee.type === "squad" ? t("issueSquadAssignee") :
-                assignee.type === "unknown" ? t("issueUnknownAssignee") : actorLabel(assignee, members, membersTruncated, agents));
-              const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
-              const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
-              const proj = issue.projectId ? projectMap.get(issue.projectId) : undefined;
-              const isOverdue = Boolean(issue.dueDate && issue.dueDate < todayStr);
-              const isSelected = batch?.isSelected(issue.id) ?? false;
-              const isCollapsed = collapsedParents.has(issue.id);
-
-              return (
-                <TableRow
-                  key={issue.id}
-                  data-issue-id={issue.id}
-                  className={isSelected ? "bg-info-surface/25" : undefined}
-                >
-                  {batch && (
-                    <TableCell className="w-10">
-                      <Checkbox
-                        aria-label={t("batchSelectIssue", { identifier: issue.identifier })}
-                        checked={isSelected}
-                        onClick={event => { shiftClickRef.current = event.shiftKey; }}
-                        onChange={() => {
-                          const shift = shiftClickRef.current;
-                          shiftClickRef.current = false;
-                          batch.toggleIssue(issue.id, shift);
-                        }}
-                      />
-                    </TableCell>
-                  )}
-                  {activeColumns.map(col => {
-                    switch (col.key) {
-                      case "identifier":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap font-mono text-caption tabular-nums text-muted">
-                            {issue.identifier}
-                          </TableCell>
-                        );
-                      case "title":
-                        return (
-                          <TableHeaderCell key={col.key} scope="row" className="min-w-52 max-w-md">
-                            <div
-                              className="flex min-w-0 items-center gap-1.5"
-                              style={depth > 0 ? { paddingInlineStart: `${depth * 1.25}rem` } : undefined}
-                            >
-                              {hierarchyMode && hasLoadedChildren && (
-                                <button
-                                  type="button"
-                                  aria-expanded={!isCollapsed}
-                                  onClick={() => setCollapsedParents(prev => {
-                                    const next = new Set(prev);
-                                    if (next.has(issue.id)) next.delete(issue.id);
-                                    else next.add(issue.id);
-                                    return next;
-                                  })}
-                                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface-subtle hover:text-ink"
-                                >
-                                  <Icon className={`size-3 transition-transform ${isCollapsed ? "-rotate-90" : ""}`}>
-                                    <path d="m6 9 6 6 6-6" />
-                                  </Icon>
-                                </button>
-                              )}
-                              {depth > 0 && <span aria-hidden="true" className="shrink-0 font-mono text-caption text-muted">↳</span>}
-                              <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} className="truncate font-medium">
-                                {issue.title}
-                              </NavigationLink>
-                              {issue.activeRunStatus && (
-                                <Badge tone="info">
-                                  {issue.activeRunStatus === "running"
-                                    ? t("issueCardRunningBadge", { agent: issue.activeAgentName ?? "" })
-                                    : t("issueCardQueuedBadge", { agent: issue.activeAgentName ?? "" })}
-                                </Badge>
-                              )}
-                              {issue.prCount ? (
-                                <Badge tone={issue.prState === "merged" ? "success" : "neutral"}>
-                                  {t("issueCardPrBadge", { count: issue.prCount })}
-                                </Badge>
-                              ) : null}
-                            </div>
-                          </TableHeaderCell>
-                        );
-                      case "status":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 text-caption">
-                              <span
-                                aria-hidden="true"
-                                className="inline-block size-2 rounded-full"
-                                style={{ backgroundColor: statusColor.get(issue.statusKey) ?? "var(--color-muted)" }}
-                              />
-                              <span>{statusName(issue.statusKey)}</span>
-                            </span>
-                          </TableCell>
-                        );
-                      case "priority":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap">
-                            {issue.priority === "none" ? (
-                              <span className="text-caption text-muted/65">{issuePriorityLabel(issue.priority)}</span>
-                            ) : (
-                              <Badge tone={priorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
-                            )}
-                          </TableCell>
-                        );
-                      case "assignee":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap">
-                            {assignee && assigneeName ? (
-                              <span className="inline-flex items-center gap-1.5 text-caption text-muted">
-                                <Avatar
-                                  name={assigneeName}
-                                  size="xs"
-                                  kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
-                                  avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
-                                  seed={assignee.id}
-                                  isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
-                                />
-                                <span className="max-w-32 truncate">{assigneeName}</span>
-                              </span>
-                            ) : (
-                              <span className="text-caption text-muted/60">—</span>
-                            )}
-                          </TableCell>
-                        );
-                      case "project":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap text-caption text-muted">
-                            {proj ? proj.name : "—"}
-                          </TableCell>
-                        );
-                      case "dueDate":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap font-mono text-caption tabular-nums">
-                            {issue.dueDate ? (
-                              <time dateTime={issue.dueDate} className={isOverdue ? "font-medium text-danger-ink" : "text-muted"}>
-                                {formatCalendarDate(issue.dueDate)}
-                              </time>
-                            ) : (
-                              <span className="text-muted/60">—</span>
-                            )}
-                          </TableCell>
-                        );
-                      case "updatedAt":
-                        return (
-                          <TableCell key={col.key} className="whitespace-nowrap text-caption text-muted">
-                            {formatRelativeTime(issue.updatedAt)}
-                          </TableCell>
-                        );
-                    }
-                  })}
-                  <TableCell className="w-10">
-                    {peek && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6! min-h-0! w-6 px-0!"
-                        aria-label={t("issuePeekAction", { identifier: issue.identifier })}
-                        onClick={() => peek.openPeek(issue.id)}
-                      >
-                        <Icon className="size-3.5"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16" /></Icon>
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {displayedRows.map(({ issue, depth, hasLoadedChildren }) => (
+              <IssueTableRow
+                key={issue.id}
+                issue={issue}
+                depth={depth}
+                hasLoadedChildren={hasLoadedChildren}
+                hierarchyMode={hierarchyMode}
+                isCollapsed={collapsedParents.has(issue.id)}
+                onToggleCollapse={() => setCollapsedParents(prev => {
+                  const next = new Set(prev);
+                  if (next.has(issue.id)) next.delete(issue.id);
+                  else next.add(issue.id);
+                  return next;
+                })}
+                activeColumns={activeColumns}
+                slug={slug}
+                statusColor={statusColor}
+                statusName={statusName}
+                members={members}
+                membersTruncated={membersTruncated}
+                agents={agents}
+                projectMap={projectMap}
+                todayStr={todayStr}
+              />
+            ))}
           </TableBody>
         </DataTable>
       )}

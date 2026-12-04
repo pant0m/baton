@@ -120,5 +120,4 @@ test("embedded reviews render the same empty state without standalone page chrom
   mountMyReviews(path => path === "/api/reviews/mine" ? Response.json({ reviews: [] }) : undefined, true);
   expect(await screen.findByText(t("myReviewsEmptyTitle"))).toBeTruthy();
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-  expect(screen.queryByText(t("myReviewsIntro"))).toBeNull();
 });

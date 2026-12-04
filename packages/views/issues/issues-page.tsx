@@ -3,10 +3,10 @@
 import {
   boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, paths, projectQueryOptions,
   projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useDeleteIssueMutation, useMoveIssueMutation,
-  useUpdateIssueMutation, workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue,
-  type IssueGroupBy, type IssueList as IssuePage, type ReviewDeliveryInput, type WorkflowStep,
+  useUpdateIssueMutation, workflowsQueryOptions, type ActorInput, type BoardColumnFilters, type CreateIssueInput, type Issue,
+  type IssueGroupBy, type IssueList as IssuePage, type ReviewDeliveryInput, type UpdateIssueInput, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Icon, IconButton, SegmentedControl, useCopy } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Icon, IconButton, useCopy } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
@@ -27,14 +27,16 @@ import { BoardColumn } from "./board-column";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
 import { HandoffConfirm } from "./handoff-confirm";
 import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
+import type { IssueMenuDialog } from "./issue-context-menu";
+import { IssueMenuContext, type IssueMenuRequest } from "./issue-context-menu-trigger";
 import { actorLabel, memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
-import { IssueFilters } from "./issue-filters";
+import { useIssueFilters } from "./issue-filters";
 import { IssuePeekContext } from "./issue-peek-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
-import { useIssueView } from "../shared/issue-view-provider";
+import { useIssueView, useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -58,6 +60,9 @@ const IssuePeekDrawer = lazy(() =>
 );
 const IssueQuickTriageDialog = lazy(() =>
   import("./issue-quick-triage-dialog").then(({ IssueQuickTriageDialog }) => ({ default: IssueQuickTriageDialog })),
+);
+const IssueContextMenuHost = lazy(() =>
+  import("./issue-context-menu").then(({ IssueContextMenuHost }) => ({ default: IssueContextMenuHost })),
 );
 
 type MenuFocus = {
@@ -89,8 +94,8 @@ function parsePreset(search: string): BuiltInPreset | null {
   return null;
 }
 
-// Mirrors the secondary button so the column menu sits flush beside the view switch and primary action.
-const toolbarTrigger = "border border-divider bg-surface! px-2.5! text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
+// Mirrors the compact secondary button so view, filter, and display controls share one bar height.
+const toolbarTrigger = "min-h-7! border border-divider bg-surface! px-2.5! py-0.5! text-caption text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
 
 function useSearchTerm(value: string) {
   const term = value.trim();
@@ -229,13 +234,6 @@ function CustomGroupedView({
   agents,
   projects,
   cardProperties,
-  statusName,
-  destinations,
-  onMove,
-  onQuickPriority,
-  onQuickUnassign,
-  onCopyLink,
-  onQuickDelete,
 }: {
   groupBy: Exclude<IssueGroupBy, "status">;
   list: boolean;
@@ -247,13 +245,6 @@ function CustomGroupedView({
   agents?: readonly import("@baton/core").Agent[];
   projects: readonly import("@baton/core").ProjectListItem[];
   cardProperties: readonly import("@baton/core").CardPropertyKey[];
-  statusName: (key: string) => string;
-  destinations: (issue: Issue) => string[];
-  onMove: (issue: Issue, target: MoveTarget) => void;
-  onQuickPriority: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
-  onQuickUnassign: (issue: Issue) => void;
-  onCopyLink: (issue: Issue) => void;
-  onQuickDelete: (issue: Issue) => void;
 }) {
   const cache = useQueryClient().getQueryCache();
   useSyncExternalStore(
@@ -345,13 +336,6 @@ function CustomGroupedView({
                       agents={agents}
                       projects={projects}
                       cardProperties={cardProperties}
-                      statusName={statusName}
-                      statuses={destinations(issue)}
-                      onMove={target => onMove(issue, target)}
-                      onQuickPriority={onQuickPriority}
-                      onQuickUnassign={onQuickUnassign}
-                      onCopyLink={onCopyLink}
-                      onQuickDelete={onQuickDelete}
                     />
                   ) : (
                     <IssueCard
@@ -363,13 +347,6 @@ function CustomGroupedView({
                       agents={agents}
                       projects={projects}
                       cardProperties={cardProperties}
-                      statusName={statusName}
-                      statuses={destinations(issue)}
-                      onMove={target => onMove(issue, target)}
-                      onQuickPriority={onQuickPriority}
-                      onQuickUnassign={onQuickUnassign}
-                      onCopyLink={onCopyLink}
-                      onQuickDelete={onQuickDelete}
                     />
                   )
                 ))}
@@ -447,6 +424,10 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const [creating, setCreating] = useState<CreateDialogPreset | null>(null);
   const [deletingTarget, setDeletingTarget] = useState<Issue | null>(null);
   const [peekIssueId, setPeekIssueId] = useState<string | null>(null);
+  const menuSeq = useRef(0);
+  const [menuRequest, setMenuRequest] = useState<(IssueMenuRequest & { seq: number }) | null>(null);
+  const [menuDialog, setMenuDialog] = useState<IssueMenuDialog | null>(null);
+  const { recordPick } = useWorkspaceAssigneePicks();
   const [assignError, setAssignError] = useState<string>();
   const [pendingMove, setPendingMove] = useState<PendingMove>();
   const [refusal, setRefusal] = useState<string>();
@@ -770,20 +751,42 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   }, [pendingMemberDeparted, pendingMove, send]);
 
   const onMove = (issue: Issue, target: MoveTarget) => { void send(issue, target); };
-  const onQuickPriority = (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => {
-    void updateIssue.mutateAsync({ id: issue.id, input: { priority } }).catch(cause => setRefusal(errorMessage(cause)));
+  const onUpdateField = (issue: Issue, input: UpdateIssueInput) => {
+    void updateIssue.mutateAsync({ id: issue.id, input }).catch(cause => setRefusal(errorMessage(cause)));
   };
-  const onQuickUnassign = (issue: Issue) => {
-    void updateIssue.mutateAsync({ id: issue.id, input: { assignee: null } }).catch(cause => setRefusal(errorMessage(cause)));
+  const onAssign = (issue: Issue, assignee: ActorInput | null) => {
+    issueStart.confirmAssignment([issue], assignee, statusKey => {
+      if (assignee) recordPick(assignee);
+      void updateIssue.mutateAsync({
+        id: issue.id,
+        input: { assignee, ...(statusKey && { statusKey }) },
+      }).catch(cause => setRefusal(errorMessage(cause)));
+    });
   };
-  const onCopyLink = (issue: Issue) => {
+  const onCreateSubtask = (issue: Issue) => {
+    setCreating({
+      initialParent: issue.identifier,
+      ...(issue.projectId ? { initialProjectId: issue.projectId } : {}),
+    });
+  };
+  const onCopyLink = (issue: Issue, withTitle = false) => {
     const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
     const url = `${base}${paths.issue(slug, issue.identifier)}`;
-    void copy(url).then(ok => {
-      if (ok) setToastNotice(t("issueCardLinkCopied", { identifier: issue.identifier }));
+    const text = withTitle ? `[${issue.identifier} ${issue.title}](${url})` : url;
+    void copy(text).then(ok => {
+      if (ok) setToastNotice(t(withTitle ? "issueCardTitleLinkCopied" : "issueCardLinkCopied", { identifier: issue.identifier }));
     });
   };
   const onQuickDelete = (issue: Issue) => setDeletingTarget(issue);
+  const issueMenuContext = useMemo(() => ({
+    activeId: menuRequest?.anchor.menuId,
+    open: (request: IssueMenuRequest) => {
+      menuSeq.current += 1;
+      setMenuRequest({ ...request, seq: menuSeq.current });
+    },
+    close: () => setMenuRequest(null),
+  }), [menuRequest?.anchor.menuId]);
+  const menuIssue = menuRequest ? findIssueById(menuRequest.issueId) : undefined;
 
   const destinations = (issue: Issue) => {
     const issueSteps = stepsFor(issue);
@@ -805,13 +808,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           agents={agents}
           projects={projects}
           cardProperties={cardProperties}
-          statusName={statusName}
-          destinations={destinations}
-          onMove={onMove}
-          onQuickPriority={onQuickPriority}
-          onQuickUnassign={onQuickUnassign}
-          onCopyLink={onCopyLink}
-          onQuickDelete={onQuickDelete}
         />
       );
     }
@@ -835,12 +831,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         projects={projects}
         cardProperties={cardProperties}
         statusName={statusName}
-        destinations={destinations}
-        onMove={onMove}
-        onQuickPriority={onQuickPriority}
-        onQuickUnassign={onQuickUnassign}
-        onCopyLink={onCopyLink}
-        onQuickDelete={onQuickDelete}
         restoreMenuFocus={restoreMenuFocus}
       />
     );
@@ -870,9 +860,20 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         : activeSavedView
           ? activeSavedView.name
           : t("issues");
+  const issueFilters = useIssueFilters({
+    filters,
+    projectId,
+    projects,
+    members: members ?? [],
+    agents,
+    squads,
+    statusKeys: statuses.map(status => status.key),
+    statusName,
+    onChange: next => setFilters(projectId, next),
+  });
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
-  const surface = <section ref={root} className="grid min-w-0 gap-4">
+  const surface = <section ref={root} className="grid min-w-0 gap-3.5">
     {reviewMove.dialog}
     {showSetupGuide && SetupGuide && (
       <Suspense fallback={<LoadFeedback queries={[]} pending />}>
@@ -891,9 +892,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         />
       </Suspense>
     )}
-    <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+    <header role="group" aria-label={t("issueToolbar")} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Heading className={`min-w-0 font-semibold tracking-tight text-ink ${projectId ? "text-heading" : "text-title"}`}>
             {headingText}
           </Heading>
@@ -917,9 +918,11 @@ function IssueSurface({ projectId }: { projectId?: string }) {
               {t("issuePresetExit")}
             </button>
           )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
           {savedViews.menu}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {issueFilters.searchInput}
+          {issueFilters.filterTrigger}
           <div className="relative">
             <Button
               variant="secondary"
@@ -958,20 +961,10 @@ function IssueSurface({ projectId }: { projectId?: string }) {
               </Suspense>
             )}
           </div>
-          <SegmentedControl label={t("issueViewChoice")} value={view} onChange={setView} options={[
-            { value: "board", label: t("issueBoardView") },
-            { value: "swimlane", label: t("issueSwimlaneView") },
-            { value: "list", label: t("issueListView") },
-            { value: "table", label: t("issueTableView") },
-            { value: "gantt", label: t("issueGanttView") },
-          ]} />
-          <Button onClick={() => setCreating({})}>{t("issueNew")}</Button>
+          <Button size="sm" onClick={() => setCreating({})}>{t("issueNew")}</Button>
         </div>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-panel border border-divider/80 bg-surface p-2 shadow-(--shadow-card)">
-        <IssueFilters filters={filters} projectId={projectId} projects={projects} members={members ?? []} agents={agents}
-          statusKeys={statuses.map(status => status.key)} statusName={statusName} onChange={next => setFilters(projectId, next)} />
-      </div>
+      {issueFilters.activeBar}
     </header>
     <LoadFeedback queries={referenceQueries} />
     {savedViews.feedback}
@@ -993,6 +986,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     {steps && visibleWorkflow.length === 0 && visibleOther.length === 0 &&
       <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">{t("issueNoColumns")}</p>}
     {steps && (
+      <IssueMenuContext.Provider value={issueMenuContext}>
       <IssuePeekContext.Provider value={peekContextValue}>
         <IssueKeyboardFocusContext.Provider value={focusedIssueId}>
           <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
@@ -1058,13 +1052,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                                 cardProperties={cardProperties}
                                 statusName={statusName}
                                 statusColor={statusColor}
-                                destinations={destinations}
-                                onMove={onMove}
                                 onQuickCreate={preset => setCreating(preset)}
-                                onQuickPriority={onQuickPriority}
-                                onQuickUnassign={onQuickUnassign}
-                                onCopyLink={onCopyLink}
-                                onQuickDelete={onQuickDelete}
                                 restoreMenuFocus={restoreMenuFocus}
                               />
                             </Suspense>
@@ -1081,6 +1069,33 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           </IssueFamilyProvider>
         </IssueKeyboardFocusContext.Provider>
       </IssuePeekContext.Provider>
+      </IssueMenuContext.Provider>
+    )}
+    {(menuRequest || menuDialog) && (
+      <Suspense fallback={null}>
+        <IssueContextMenuHost
+          request={menuRequest}
+          issue={menuIssue}
+          dialog={menuDialog}
+          steps={menuIssue ? stepsFor(menuIssue) : null}
+          destinations={menuIssue ? destinations(menuIssue) : []}
+          members={members}
+          membersTruncated={membersTruncated}
+          agents={agents}
+          squads={squads}
+          statusName={statusName}
+          onDismissMenu={() => setMenuRequest(null)}
+          onOpenDialog={next => setMenuDialog(next)}
+          onCloseDialog={() => setMenuDialog(null)}
+          onCreateSubtask={onCreateSubtask}
+          onMove={onMove}
+          onUpdateField={onUpdateField}
+          onAssign={onAssign}
+          onCopyLink={onCopyLink}
+          onDelete={onQuickDelete}
+          onRefusal={setRefusal}
+        />
+      </Suspense>
     )}
     {peekIssueId && (
       <Suspense fallback={<OverlayLoading />}>
@@ -1140,9 +1155,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         error={deleteIssue.isError ? errorMessage(deleteIssue.error) : undefined}
         onClose={() => { deleteIssue.reset(); setDeletingTarget(null); }}
         onConfirm={() => {
-          deleteIssue.mutate(deletingTarget.id, {
-            onSuccess: () => setDeletingTarget(null),
-          });
+          void deleteIssue.mutateAsync(deletingTarget.id).then(() => setDeletingTarget(null), () => undefined);
         }}
       >
         <p>{t("issueDeleteWarning")}</p>

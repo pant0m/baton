@@ -24,9 +24,7 @@ const IssueAdvancedFilter = lazy(() =>
   import("./issue-advanced-filter").then(({ IssueAdvancedFilter }) => ({ default: IssueAdvancedFilter })),
 );
 
-export function IssueFilters({
-  filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, issueTypes: issueTypesProp, statusKeys, statusName, onChange,
-}: {
+export type IssueFiltersProps = {
   filters: IssueViewFilters;
   projectId?: string;
   projects: readonly ProjectListItem[];
@@ -38,7 +36,11 @@ export function IssueFilters({
   statusKeys: readonly string[];
   statusName: (key: string) => string;
   onChange: (filters: IssueViewFilters) => void;
-}) {
+};
+
+export function useIssueFilters({
+  filters, projectId, projects, members, agents, squads: squadsProp, labels: labelsProp, issueTypes: issueTypesProp, statusKeys, statusName, onChange,
+}: IssueFiltersProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -101,46 +103,63 @@ export function IssueFilters({
   });
   const hasFilters = pills.length > 0 || Boolean(filters.q);
 
-  return (
-    <>
-      <div className="relative shrink-0">
-        <Button
-          ref={triggerRef}
-          variant="secondary"
-          size="sm"
-          aria-expanded={filterMenuOpen}
-          aria-haspopup="dialog"
-          className={`h-7! min-h-7! px-2.5! ${pills.length > 0 ? "border-action bg-info-surface/60 text-info-ink" : ""}`}
-          onClick={() => setFilterMenuOpen(open => !open)}
-        >
-          {t("issueFilterButton")}
-          {pills.length > 0 ? ` (${pills.length})` : ""}
-        </Button>
-        {filterMenuOpen && (
-          <Suspense fallback={null}>
-            <IssueFilterMenu
-              choices={choices}
-              triggerRef={triggerRef}
-              issueTypes={issueTypes}
-              filters={filters}
-              projectId={projectId}
-              projects={projects}
-              members={members}
-              agents={agents}
-              squads={squads}
-              labels={labels}
-              statusKeys={statusKeys}
-              statusName={statusName}
-              onChange={onChange}
-              onOpenAdvanced={() => setAdvancedOpen(true)}
-              onClose={() => setFilterMenuOpen(false)}
-            />
-          </Suspense>
+  const filterTrigger = (
+    <div className="relative shrink-0">
+      <Button
+        ref={triggerRef}
+        variant="secondary"
+        size="sm"
+        aria-expanded={filterMenuOpen}
+        aria-haspopup="dialog"
+        className={`min-h-7! px-2.5! ${pills.length > 0 ? "border-action bg-info-surface/60 text-info-ink" : ""}`}
+        onClick={() => setFilterMenuOpen(open => !open)}
+      >
+        {t("issueFilterButton")}
+        {pills.length > 0 ? ` (${pills.length})` : ""}
+      </Button>
+      {filterMenuOpen && (
+        <Suspense fallback={null}>
+          <IssueFilterMenu
+            choices={choices}
+            triggerRef={triggerRef}
+            issueTypes={issueTypes}
+            filters={filters}
+            projectId={projectId}
+            projects={projects}
+            members={members}
+            agents={agents}
+            squads={squads}
+            labels={labels}
+            statusKeys={statusKeys}
+            statusName={statusName}
+            onChange={onChange}
+            onOpenAdvanced={() => setAdvancedOpen(true)}
+            onClose={() => setFilterMenuOpen(false)}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+
+  const searchInput = (
+    <div className="min-w-36 flex-1 sm:w-48 sm:flex-none">
+      <Field label={t("issueSearch")} hideLabel>
+        {props => (
+          <Input
+            {...props}
+            type="search"
+            className="h-7!"
+            placeholder={t("issueSearch")}
+            value={filters.q ?? ""}
+            onChange={event => onChange({ ...filters, q: event.currentTarget.value })}
+          />
         )}
-      </div>
-      <div className="min-w-40 flex-1 sm:w-52 sm:flex-none"><Field label={t("issueSearch")} hideLabel>{props => <Input {...props} type="search"
-        className="h-7!" placeholder={t("issueSearch")} value={filters.q ?? ""}
-        onChange={event => onChange({ ...filters, q: event.currentTarget.value })} />}</Field></div>
+      </Field>
+    </div>
+  );
+
+  const activeBar = (pills.length > 0 || hasFilters || advancedOpen) ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {pills.length > 0 && (
         <div data-active-filter-pills="" className="flex min-w-0 flex-wrap items-center gap-1.5">
           {pills.map(pill => (
@@ -186,6 +205,19 @@ export function IssueFilters({
           </Suspense>
         </div>
       )}
+    </div>
+  ) : null;
+
+  return { filterTrigger, searchInput, activeBar };
+}
+
+export function IssueFilters(props: IssueFiltersProps) {
+  const { filterTrigger, searchInput, activeBar } = useIssueFilters(props);
+  return (
+    <>
+      {filterTrigger}
+      {searchInput}
+      {activeBar}
     </>
   );
 }

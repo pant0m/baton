@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
 import { activeAgent, click, me, setup, workspace } from "../test-support";
-import { issue, mountIssues, project } from "./issue-test-support";
+import { currentLayoutPressed, issue, mountIssues, project, switchLayout } from "./issue-test-support";
 import { IssuePage } from "./issue-page";
 import { IssuesPage } from "./issues-page";
 
@@ -104,7 +104,7 @@ test("swimlane view groups parent and subtasks into one horizontal track, fetche
   });
 
   await screen.findByRole("link", { name: "订单创建接口" });
-  click(t("issueSwimlaneView"));
+  await switchLayout("issueSwimlaneView");
 
   const swimlaneBoard = within(await screen.findByRole("region", { name: t("swimlaneBoardLabel") }));
   // Missing parent ACM-50 is resolved and displayed in the horizontal swimlane header.
@@ -121,7 +121,8 @@ test("swimlane view groups parent and subtasks into one horizontal track, fetche
   expect(within(standaloneLane).getByRole("link", { name: "修改关于页链接" })).toBeTruthy();
 
   // Move ACM-51 from Todo -> Review inside the swimlane via its card menu.
-  click(t("issueMove", { name: "ACM-51" }));
+  click(t("issueContextMenu", { name: "ACM-51" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionMove") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("issueMoveToTop", { status: "Review" }) }));
 
   await waitFor(() => expect(writes.some(w => w.path === `/api/issues/${childTodo.id}/move`)).toBe(true));
@@ -154,7 +155,8 @@ test("swimlane view groups parent and subtasks into one horizontal track, fetche
       }
     },
   });
-  expect((await screen.findByRole("button", { name: t("issueSwimlaneView") })).getAttribute("aria-pressed")).toBe("true");
+  await screen.findByRole("region", { name: t("swimlaneBoardLabel") });
+  expect(await currentLayoutPressed("issueSwimlaneView")).toBe("true");
 });
 
 test("IssuePage renders cross-status role handoff swimlane with forward, return rework, and interactive run detail", async () => {
@@ -444,7 +446,7 @@ test("swimlane resolves 4-level ancestor chains across 3 missing hops, exposes e
   expect(screen.getByRole("region", { name: "Triage" })).toBeTruthy();
 
   // Switch to Swimlane view: 4-level ancestor chain resolves leafBug under parent:id-100 ("四层架构根史诗").
-  click(t("issueSwimlaneView"));
+  await switchLayout("issueSwimlaneView");
   const swimlaneBoard = within(await screen.findByRole("region", { name: t("swimlaneBoardLabel") }));
   expect(await swimlaneBoard.findByRole("link", { name: "四层架构根史诗" })).toBeTruthy();
   const rootLane = container.querySelector<HTMLElement>(`[data-swimlane-id="parent:${rootEpic.id}"]`);
@@ -458,7 +460,8 @@ test("swimlane resolves 4-level ancestor chains across 3 missing hops, exposes e
   expect(within(rootLane!).getByText(t("issuePriorityUrgent"))).toBeTruthy();
 
   // Move leafBug into the type-only "Triage" status via its move menu.
-  click(t("issueMove", { name: "ACM-103" }));
+  click(t("issueContextMenu", { name: "ACM-103" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionMove") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("issueMoveToTop", { status: "Triage" }) }));
   await waitFor(() => expect(writes.some(w => w.path === `/api/issues/${leafBug.id}/move`)).toBe(true));
   const triageCell = rootLane!.querySelector<HTMLElement>(`[data-swimlane-cell="parent:${rootEpic.id}:triage"]`);

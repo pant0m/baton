@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { click, expectFieldError, fill, workspace } from "../test-support";
-import { builtinIssueTypes, issue, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
+import { builtinIssueTypes, currentLayoutPressed, issue, mountIssues, project, filterPill, switchLayout, toggleFilter } from "./issue-test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 
 const time = "2026-11-28T01:00:00Z";
@@ -98,7 +98,7 @@ test("the view menu groups my views and shared views, and choosing one applies l
   fireEvent.click(menu.getByRole("menuitemradio", { name: "Triage" }));
   expect(await active("Triage")).toBeTruthy();
   expect(screen.queryByRole("menu")).toBeNull();
-  expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
+  expect(await currentLayoutPressed("issueListView")).toBe("true");
   expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("link", { name: "Task 2" })).toBeNull());
   expect(await screen.findByRole("link", { name: "Task 1" })).toBeTruthy();
@@ -169,7 +169,7 @@ test("editing filters marks the view as modified, and only 更新视图 changes 
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
   await toggleFilter("issueFilterFacetAssignee", t("issueUnassigned"));
-  click(t("issueBoardView"));
+  await switchLayout("issueBoardView");
   expect(await modified("Triage")).toBeTruthy();
   expect(writes).toEqual([]);
   expect(server.rows()[0]?.filters).toEqual({ priority: "high", status_keys: [], hidden_columns: ["done"] });
@@ -267,7 +267,7 @@ test("the owner can rename, share, copy the link of and delete the selected view
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "DELETE", body: undefined });
   // Deleting the view keeps what is on screen.
   expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
-  expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
+  expect(await currentLayoutPressed("issueListView")).toBe("true");
 });
 
 test("a view link applies the view on the issues page and is then removed from the address", async () => {
@@ -324,7 +324,7 @@ test("a link to a missing or unshared view shows a notice and the page's own fil
   expect(notice.closest("[role=alert]")).toBeTruthy();
   expect(await trigger()).toBeTruthy();
   expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
-  expect(screen.getByRole("button", { name: t("issueBoardView") }).getAttribute("aria-pressed")).toBe("true");
+  expect(await currentLayoutPressed("issueBoardView")).toBe("true");
   expect(await screen.findByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(navigation.replace).toHaveBeenCalledWith("/acme-inc/issues");
   expect(writes).toEqual([]);

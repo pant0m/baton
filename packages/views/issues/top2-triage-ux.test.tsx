@@ -8,7 +8,7 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { IssueSidebar } from "./issue-sidebar";
 import { IssuesPage } from "./issues-page";
-import { issue, labelSummary, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
+import { issue, labelSummary, mountIssues, project, filterPill, switchLayout, toggleFilter } from "./issue-test-support";
 
 test("recent assignee chips and optgroup rank picks by frequency then recency, filter inactive actors, and work outside IssueViewProvider", async () => {
   const botTwo = { ...activeAgent, id: "bot-two", name: "Review Bot" };
@@ -382,17 +382,17 @@ test("supports J/K focus across board/swimlane/list, Enter/Esc/C, and S/A/P/L qu
   expect(firstCard().getAttribute("data-keyboard-focused")).toBeNull();
 
   // Switch to Swimlane and List views -> J still highlights visible card/row!
-  fireEvent.click(screen.getByRole("button", { name: t("issueSwimlaneView") }));
+  await switchLayout("issueSwimlaneView");
   await screen.findByRole("region", { name: t("swimlaneBoardLabel") });
   fireEvent.keyDown(window, { key: "j" });
   expect(firstCard().getAttribute("data-keyboard-focused")).toBe("true");
 
-  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  await switchLayout("issueListView");
   expect(firstCard().getAttribute("data-keyboard-focused")).toBe("true");
   expect(firstCard().className).toContain("ring-action");
 
   // Switch back to Board view; Enter opens focused issue unless an interactive button is focused.
-  fireEvent.click(screen.getByRole("button", { name: t("issueBoardView") }));
+  await switchLayout("issueBoardView");
   const newBtn = screen.getByRole("button", { name: t("issueNew") });
   newBtn.focus();
   fireEvent.keyDown(newBtn, { key: "Enter" });
