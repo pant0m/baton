@@ -171,7 +171,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   },
   {
     key: "profile", tier: "core", group: "basics", href: paths.settingsProfile, labelKey: "settingsProfile", icon: UserIcon,
-    get keywords() { return `profile account name language ${t("settingsProfileKeywords")} ${settingsKeywords()}`; }, render: () => <ProfileSettingsPage />,
+    get keywords() { return `profile account name language timezone ${t("settingsProfileKeywords")} ${settingsKeywords()}`; }, render: () => <ProfileSettingsPage />,
   },
   {
     key: "appearance", tier: "core", group: "basics", href: paths.settingsAppearance, labelKey: "appearance", icon: PaletteIcon,

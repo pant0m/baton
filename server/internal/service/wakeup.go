@@ -320,12 +320,40 @@ func checkWakeupLimits(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue
 	return nil
 }
 
+func defaultWakeupTimeZone(ctx context.Context, q *db.Queries) (string, error) {
+	run, ok := RunPrincipalFrom(ctx)
+	if !ok || !run.IsChiefOfStaff || run.TriggerUserID == uuid.Nil {
+		return "UTC", nil
+	}
+	user, err := q.GetUserByID(ctx, run.TriggerUserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "UTC", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read wakeup default member timezone: %w", err)
+	}
+	if user.Timezone.Valid {
+		if tz := strings.TrimSpace(user.Timezone.String); tz != "" {
+			return tz, nil
+		}
+	}
+	return "UTC", nil
+}
+
 func createWakeup(ctx context.Context, q *db.Queries, p db.CreateWakeupParams, in CreateIssueWakeupInput) (db.Wakeup, error) {
 	p.Summary = strings.Join(strings.Fields(strings.ReplaceAll(in.Summary, "\x00", "")), " ")
 	if !utf8.ValidString(p.Summary) || utf8.RuneCountInString(p.Summary) > maxWakeupSummaryRunes {
 		return db.Wakeup{}, ErrValidation{Field: "summary", Message: "summary must be at most 160 characters"}
 	}
-	if err := prepareWakeupOptions(&p, in); err != nil {
+	defaultZone := "UTC"
+	if in.Condition != nil && in.Condition.Type == "periodic" && in.Condition.DailyTime != "" && in.Condition.TimeZone == "" {
+		var err error
+		defaultZone, err = defaultWakeupTimeZone(ctx, q)
+		if err != nil {
+			return db.Wakeup{}, err
+		}
+	}
+	if err := prepareWakeupOptions(&p, in, defaultZone); err != nil {
 		return db.Wakeup{}, err
 	}
 	if err := prepareWakeup(ctx, q, &p, in.Condition, p.IssueID.Bytes); err != nil {

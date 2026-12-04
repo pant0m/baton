@@ -287,7 +287,7 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
   };
   const bobWorkspace = { ...workspace, role: "member" as const };
   const bobMe = {
-    user: { id: "bob", email: "bob@example.test", name: "Bob", aboutMe: "", avatar: "", interfaceLanguage: null },
+    user: { id: "bob", email: "bob@example.test", name: "Bob", aboutMe: "", avatar: "", interfaceLanguage: null, timezone: null },
     workspaces: [bobWorkspace],
   };
 
@@ -391,4 +391,59 @@ test("empty chat renders custom per-agent conversation_starters when configured"
   expect(within(starters).getAllByRole("button")).toHaveLength(2);
   fireEvent.click(within(starters).getByRole("button", { name: "审阅接口设计" }));
   expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty("value", "请帮我审阅这份 API 设计方案的边界条件。");
+});
+
+test("daily digest starter prefers saved profile timezone over browser timezone", async () => {
+  const chiefAgent = { ...activeAgent, id: "chief-tz", name: "总管", runtime_id: runtime.id, is_chief_of_staff: true };
+  const chat = {
+    id: "chat-chief-tz",
+    workspace_id: workspace.id,
+    owner_user_id: "alice",
+    agent_id: chiefAgent.id,
+    title: "Chief TZ Chat",
+    visibility: "private",
+    auto_mode: false,
+    next_turn_seq: 0,
+    pending_draft_recovery: null,
+    archived_at: null,
+    created_at: time,
+    updated_at: time,
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/chats/chat-chief-tz") {
+      return Response.json({ chat, messages: [], active_run: null, queued_runs: [], run_summaries: [] });
+    }
+    if (url.pathname === "/api/agents") return Response.json({ agents: [chiefAgent] });
+    if (url.pathname === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+    if (url.pathname === "/api/members") return Response.json({ members });
+    return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  const meWithTimezone = {
+    ...me,
+    user: { ...me.user, timezone: "Europe/London" },
+  };
+
+  const origDateTimeFormat = Intl.DateTimeFormat;
+  vi.spyOn(Intl, "DateTimeFormat").mockImplementation((...args) => {
+    const fmt = origDateTimeFormat(...args);
+    return {
+      ...fmt,
+      resolvedOptions: () => ({ ...fmt.resolvedOptions(), timeZone: "America/Los_Angeles" }),
+    } as Intl.DateTimeFormat;
+  });
+  try {
+    setup(
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}><ChatDetailPage id="chat-chief-tz" /></WorkspaceGuard></AuthGuard>,
+      { api, cachedMe: meWithTimezone, navigation: { pathname: paths.chat(workspace.slug, "chat-chief-tz") } },
+    );
+    const starters = await screen.findByRole("group", { name: t("chatChiefStartersLabel", { name: chiefAgent.name }) });
+    fireEvent.click(within(starters).getByRole("button", { name: new RegExp(t("chatChiefStarterDigestTitle"), "u") }));
+    const digestValue = (screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement).value;
+    expect(digestValue).toContain("Europe/London");
+    expect(digestValue).not.toContain("America/Los_Angeles");
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

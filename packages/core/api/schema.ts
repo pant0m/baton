@@ -13,11 +13,17 @@ export const UserSchema = z.object({
   avatar: z.string().nullish(),
   interface_language: z.string().nullish().transform((value): InterfaceLanguage | null =>
     value === "en" || value === "zh-CN" ? value : null),
-}).transform(({ about_me, avatar, interface_language, ...user }) => ({
+  timezone: z.unknown().optional().transform((value): string | null => {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }),
+}).transform(({ about_me, avatar, interface_language, timezone, ...user }) => ({
   ...user,
   aboutMe: about_me ?? "",
   avatar: avatar ?? "",
   interfaceLanguage: interface_language,
+  timezone,
 }));
 
 export const WorkspaceRoleSchema = z.string().transform(

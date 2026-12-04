@@ -47,14 +47,18 @@ describe("response schemas", () => {
       expiresIn: 600, devCode: "123456",
     });
     expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({
-      user: { ...user, aboutMe: "", avatar: "", interfaceLanguage: null }, isNew: true,
+      user: { ...user, aboutMe: "", avatar: "", interfaceLanguage: null, timezone: null }, isNew: true,
     });
     expect(VerifyCodeSchema.parse({
-      user: { ...user, about_me: "Prefer Go", avatar: "preset:animal-fox", interface_language: "en" }, is_new: false,
+      user: { ...user, about_me: "Prefer Go", avatar: "preset:animal-fox", interface_language: "en", timezone: "Asia/Shanghai" }, is_new: false,
     })).toEqual({
-      user: { ...user, aboutMe: "Prefer Go", avatar: "preset:animal-fox", interfaceLanguage: "en" },
+      user: { ...user, aboutMe: "Prefer Go", avatar: "preset:animal-fox", interfaceLanguage: "en", timezone: "Asia/Shanghai" },
       isNew: false,
     });
+    // Older servers or unexpected timezone payloads safely fall back to null.
+    for (const weird of [null, "", "   ", 123, {}]) {
+      expect(VerifyCodeSchema.parse({ user: { ...user, timezone: weird }, is_new: false }).user.timezone).toBeNull();
+    }
   });
 
   test("token schemas return camelCase ISO timestamps and nulls", () => {
@@ -243,6 +247,10 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     { name: user.name }, () => jsonResponse({ user })],
   ["initialize language", (api) => api.updateMe({ interfaceLanguage: "en", interfaceLanguageIfUnset: true }), "PATCH", "/api/me",
     { interface_language: "en", interface_language_if_unset: true }, () => jsonResponse({ user: { ...user, interface_language: "en" } })],
+  ["set timezone", (api) => api.updateMe({ timezone: "Asia/Shanghai" }), "PATCH", "/api/me",
+    { timezone: "Asia/Shanghai" }, () => jsonResponse({ user: { ...user, timezone: "Asia/Shanghai" } })],
+  ["clear timezone", (api) => api.updateMe({ timezone: null }), "PATCH", "/api/me",
+    { timezone: null }, () => jsonResponse({ user: { ...user, timezone: null } })],
   ["createWorkspace", (api) => api.createWorkspace({ name: "Acme", slug: "acme", issuePrefix: "ACM" }),
     "POST", "/api/workspaces", { name: "Acme", slug: "acme", issue_prefix: "ACM" },
     () => jsonResponse(workspace)],

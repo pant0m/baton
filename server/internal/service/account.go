@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/auth"
@@ -21,6 +23,7 @@ import (
 	"baton/server/internal/locale"
 	"baton/server/internal/mailer"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -272,12 +275,26 @@ func (s *AccountService) UpdateAboutMe(ctx context.Context, userID uuid.UUID, ab
 	return user, nil
 }
 
+func validateUserTimezone(raw string) (string, error) {
+	tz := strings.TrimSpace(raw)
+	if tz == "" || strings.EqualFold(tz, "local") || strings.ContainsAny(tz, "\x00\r\n") {
+		return "", ErrValidation{Field: "timezone", Message: "timezone must be a valid IANA timezone"}
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil || loc == nil {
+		return "", ErrValidation{Field: "timezone", Message: "timezone must be a valid IANA timezone"}
+	}
+	return tz, nil
+}
+
 type UpdateProfileInput struct {
 	Name                     *string
 	AboutMe                  *string
 	Avatar                   *string
 	InterfaceLanguage        *string
 	InterfaceLanguageIfUnset bool
+	SetTimezone              bool
+	Timezone                 *string
 }
 
 func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, input UpdateProfileInput) (db.User, error) {
@@ -309,7 +326,15 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, in
 	if language != nil && *language != locale.English && *language != locale.Chinese {
 		return db.User{}, ErrValidation{Field: "interface_language", Message: "interface_language must be en or zh-CN"}
 	}
-	if name == nil && aboutMe == nil && avatar == nil && language == nil {
+	var cleanTimezone pgtype.Text
+	if input.SetTimezone && input.Timezone != nil {
+		tz, err := validateUserTimezone(*input.Timezone)
+		if err != nil {
+			return db.User{}, err
+		}
+		cleanTimezone = pgconv.Text(tz)
+	}
+	if name == nil && aboutMe == nil && avatar == nil && language == nil && !input.SetTimezone {
 		return s.GetUserByID(ctx, userID)
 	}
 	var user db.User
@@ -340,6 +365,12 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, in
 			})
 			if err != nil {
 				return fmt.Errorf("update user interface language: %w", err)
+			}
+		}
+		if input.SetTimezone {
+			user, err = q.UpdateUserTimezone(ctx, db.UpdateUserTimezoneParams{ID: userID, Timezone: cleanTimezone})
+			if err != nil {
+				return fmt.Errorf("update user timezone: %w", err)
 			}
 		}
 		return nil

@@ -250,7 +250,7 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&condition.LabelID, "wait-label", "", "Watched label UUID for issue-label")
 	cmd.Flags().IntVar(&condition.IntervalMinutes, "interval-minutes", 0, "Periodic interval in minutes (1 to 10080)")
 	cmd.Flags().StringVar(&condition.DailyTime, "daily-time", "", "Daily periodic check, HH:mm")
-	cmd.Flags().StringVar(&condition.TimeZone, "time-zone", "", "IANA time zone for a daily check (defaults to UTC)")
+	cmd.Flags().StringVar(&condition.TimeZone, "time-zone", "", "IANA time zone for a daily check (defaults to member's timezone for Chief of Staff runs, otherwise UTC)")
 	cmd.Flags().StringVar(&options.Mode, "mode", "", "Event rule mode: once or repeat")
 	cmd.Flags().IntVar(&maxFires, "max-fires", 0, "Maximum firings for repeat rules (default 20, hard cap 200)")
 	cmd.Flags().StringVar(&options.DeadlineAction, "deadline-action", "", "At the deadline: wake the agent or end quietly")

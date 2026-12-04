@@ -176,9 +176,10 @@ func (c *Client) redact(value string) string {
 
 type profile struct {
 	User struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Email string `json:"email"`
+		ID       string  `json:"id"`
+		Name     string  `json:"name"`
+		Email    string  `json:"email"`
+		Timezone *string `json:"timezone"`
 	} `json:"user"`
 	Workspaces []workspace `json:"workspaces"`
 }

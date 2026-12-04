@@ -71,12 +71,13 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       );
     },
     updateMe(input) {
-      const body: Record<string, string | boolean> = {};
+      const body: Record<string, string | boolean | null> = {};
       if (input.name !== undefined) body.name = input.name;
       if (input.aboutMe !== undefined) body.about_me = input.aboutMe;
       if (input.avatar !== undefined) body.avatar = input.avatar;
       if (input.interfaceLanguage !== undefined) body.interface_language = input.interfaceLanguage;
       if (input.interfaceLanguageIfUnset !== undefined) body.interface_language_if_unset = input.interfaceLanguageIfUnset;
+      if (input.timezone !== undefined) body.timezone = input.timezone;
       return request(
         "/api/me",
         { method: "PATCH", body },
