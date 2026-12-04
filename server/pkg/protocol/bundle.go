@@ -52,8 +52,9 @@ type RegisterResponse struct {
 }
 
 type ClaimRequest struct {
-	RuntimeID  uuid.UUID `json:"runtime_id"`
-	Generation int64     `json:"generation"`
+	RuntimeID    uuid.UUID `json:"runtime_id"`
+	Generation   int64     `json:"generation"`
+	Capabilities []string  `json:"capabilities,omitempty"`
 }
 
 // MaxClaimBundleBytes bounds the encoded JSON body of a successful claim.
@@ -99,6 +100,8 @@ type RunExecutionBundle struct {
 	Project                *ProjectSnapshot       `json:"project"`
 	Agent                  AgentExecutionConfig   `json:"agent"`
 	Skills                 []SkillBundle          `json:"skills"`
+	SkillRefs              []SkillRef             `json:"skill_refs,omitempty"`
+	PlatformInstructions   *PlatformInstructions  `json:"platform_instructions,omitempty"`
 	Plugins                []PluginBundle         `json:"plugins,omitempty"`
 	WorkspaceMCPServers    []MCPServerConfig      `json:"workspace_mcp_servers"`
 	AgentPrivateMCPServers []MCPServerConfig      `json:"agent_private_mcp_servers"`
@@ -234,6 +237,7 @@ type ChatExecutionSnapshot struct {
 	SessionSynced      bool                 `json:"session_synced,omitempty"`
 	ContextItems       []ChatContextItem    `json:"context_items,omitempty"`
 	RequestedSkill     *SkillBundle         `json:"requested_skill,omitempty"`
+	RequestedSkillRef  *SkillRef            `json:"requested_skill_ref,omitempty"`
 }
 
 // SetupContextResponse describes the workspace onboarding state returned to a
@@ -375,6 +379,9 @@ type SkillBundle struct {
 	Description string            `json:"description"`
 	Content     string            `json:"content"`
 	Files       []SkillFileBundle `json:"files"`
+	Source      string            `json:"source,omitempty"`
+	ContentHash string            `json:"content_hash,omitempty"`
+	SizeBytes   int64             `json:"size_bytes,omitempty"`
 }
 
 type SkillFileBundle struct {

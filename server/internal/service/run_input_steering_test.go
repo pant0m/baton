@@ -33,7 +33,7 @@ func (f runFixture) steeredComment(t *testing.T, comments *service.CommentServic
 
 func (f runFixture) pendingInputs(t *testing.T, runID uuid.UUID) []protocol.PendingRunInput {
 	t.Helper()
-	beat, err := f.runs.HeartbeatRun(t.Context(), f.ws, f.owner, runID, protocol.RunHeartbeatRequest(f.claim))
+	beat, err := f.runs.HeartbeatRun(t.Context(), f.ws, f.owner, runID, protocol.RunHeartbeatRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation})
 	if err != nil {
 		t.Fatal(err)
 	}

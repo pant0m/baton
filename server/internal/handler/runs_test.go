@@ -104,7 +104,7 @@ func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
 	resp, body = daemon(daemonPath+"/start", protocol.StartRunRequest{RuntimeID: claim.RuntimeID, Generation: claim.Generation})
 	issueField(t, projectFields(t, resp, body, 200), "status", `"running"`)
 	expectRealtime(t, conn, f.ws, service.EventRunChanged, service.EventIssueUpdated, service.EventActivityCreated)
-	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest(claim))
+	resp, body = daemon(daemonPath+"/heartbeat", protocol.RunHeartbeatRequest{RuntimeID: claim.RuntimeID, Generation: claim.Generation})
 	issueField(t, projectFields(t, resp, body, 200), "cancel_requested", `false`)
 	resp, body = daemon(daemonPath+"/finish", protocol.FinishRunRequest{
 		RuntimeID: runtime.ID, Generation: runtime.Generation, Outcome: "invalid",
