@@ -28,6 +28,7 @@ import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { buildSimpleLineDiff, docRevisionSummary } from "./doc-dialogs";
+import { DocNotFound } from "./doc-not-found";
 import { DocReadonlyContent } from "./doc-readonly-content";
 
 type PreviewMode = "rendered" | "diff";
@@ -127,14 +128,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
   }, [doc, isCurrent, selected]);
 
   if (notFound) {
-    return (
-      <div className="mx-auto grid max-w-[92rem] justify-items-start gap-3 rounded-panel border border-divider bg-surface p-6">
-        <h1 className="text-title font-semibold tracking-tight">{t("docsNotFound")}</h1>
-        <NavigationLink href={paths.docs(workspace.slug)}>
-          {t("docsBackToIndex")}
-        </NavigationLink>
-      </div>
-    );
+    return <DocNotFound slug={workspace.slug} docId={docId} className="mx-auto max-w-[92rem]" />;
   }
 
   if (!doc) {

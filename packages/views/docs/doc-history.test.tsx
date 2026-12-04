@@ -1,9 +1,9 @@
-import { paths } from "@baton/core";
+import { paths, writeDocDrafts } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { mountIssues, project } from "../issues/issue-test-support";
-import { activeAgent, workspace } from "../test-support";
+import { activeAgent, me, workspace } from "../test-support";
 import { DocHistoryPage } from "./doc-history-page";
 import { DocsPage } from "./docs-page";
 
@@ -173,4 +173,26 @@ test("document ⋯ menu opens the full-page version history route", async () => 
   fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
   fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
   expect(navigation.push).toHaveBeenCalledWith(`${paths.doc(workspace.slug, docId)}/history`);
+});
+
+test("version history 404 screen also surfaces any local draft for the missing document", async () => {
+  localStorage.clear();
+  const docId = "doc-hist-missing";
+  writeDocDrafts(localStorage, [workspace.id, me.user.id, docId].join("/"), "tab-hist", [
+    { revision: 2, title: "Lost History Doc", content: "Unsaved history body" },
+  ]);
+
+  mountIssues(<DocHistoryPage docId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === `/api/docs/${docId}` || url.pathname === `/api/docs/${docId}/revisions`) {
+        return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 });
+      }
+      return undefined;
+    },
+  });
+
+  expect(await screen.findByRole("heading", { name: t("docsNotFound") })).toBeTruthy();
+  const draftField = screen.getByLabelText(t("docNotFoundDraftHeading")) as HTMLTextAreaElement;
+  expect(draftField.value).toBe("Lost History Doc\n\nUnsaved history body");
+  localStorage.clear();
 });

@@ -48,6 +48,7 @@ export const docMessages = {
   docsEmptyBody: "点击目录顶部的加号，创建第一篇文档。",
   docsSelectPrompt: "请从左侧目录树选择一篇文档，或新建文档。",
   docsNotFound: "找不到该文档，可能已被删除。",
+  docNotFoundDraftHeading: "本机未保存草稿",
   docsBackToIndex: "返回文档库首页",
   docCreateDialogTitle: "新建文档",
   docTitleLabel: "文档标题",

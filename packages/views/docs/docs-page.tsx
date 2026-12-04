@@ -16,12 +16,13 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
-import { NavigationLink, useNavigation } from "../platform/navigation";
+import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DocSidebarDialogState } from "./doc-folder-dialogs";
+import { DocNotFound } from "./doc-not-found";
 import { purgeDocSession } from "./doc-session-registry";
 import { DocTreeSidebar } from "./doc-tree-sidebar";
 
@@ -159,10 +160,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
             />
           )
         ) : detailNotFound ? (
-          <div className="grid justify-items-start gap-3 rounded-panel border border-divider bg-surface p-6">
-            <h1 className="text-title font-semibold tracking-tight">{t("docsNotFound")}</h1>
-            <NavigationLink href={paths.docs(workspace.slug)}>{t("docsBackToIndex")}</NavigationLink>
-          </div>
+          <DocNotFound slug={workspace.slug} docId={effectiveDocId} />
         ) : !detailQuery.data ? (
           <LoadFeedback queries={[detailQuery]} />
         ) : (

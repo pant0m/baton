@@ -47,6 +47,7 @@ export const docMessagesEn = {
   docsEmptyBody: "Select + above the document tree to create your first doc.",
   docsSelectPrompt: "Select a document in the sidebar or create one.",
   docsNotFound: "This document may have been deleted.",
+  docNotFoundDraftHeading: "Unsaved local draft",
   docsBackToIndex: "Back to docs",
   docCreateDialogTitle: "New document",
   docTitleLabel: "Document title",

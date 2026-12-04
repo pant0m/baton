@@ -487,3 +487,34 @@ test("comment panel provides open/resolved tabs with counts and renders live in-
     expect(within(inspector).queryByText(t("docThreadAgentRunning"))).toBeNull();
   });
 });
+
+test("the document title wraps, flattens pasted newlines, and exits on Enter", async () => {
+  mountDoc("doc-title-wrap", "Body");
+  const titleEl = (await screen.findByLabelText(t("docTitleLabel"))) as HTMLTextAreaElement;
+  expect(titleEl.tagName).toBe("TEXTAREA");
+  expect(titleEl.parentElement?.getAttribute("data-replicated-value")).toBe("UX Doc");
+
+  titleEl.focus();
+  expect(document.activeElement).toBe(titleEl);
+
+  // Pasted multiline text flattens newlines into spaces and updates the grid mirror.
+  fireEvent.change(titleEl, { target: { value: "First line\r\nSecond line\nThird" } });
+  expect(titleEl.value).toBe("First line Second line Third");
+  expect(titleEl.parentElement?.getAttribute("data-replicated-value")).toBe("First line Second line Third");
+
+  // IME composition Enter does not blur.
+  fireEvent.compositionStart(titleEl);
+  fireEvent.keyDown(titleEl, { key: "Enter", isComposing: true });
+  expect(document.activeElement).toBe(titleEl);
+  fireEvent.compositionEnd(titleEl);
+
+  // Plain Enter blurs the title field.
+  fireEvent.keyDown(titleEl, { key: "Enter" });
+  expect(document.activeElement).not.toBe(titleEl);
+
+  // Escape also blurs the title field.
+  titleEl.focus();
+  expect(document.activeElement).toBe(titleEl);
+  fireEvent.keyDown(titleEl, { key: "Escape" });
+  expect(document.activeElement).not.toBe(titleEl);
+});

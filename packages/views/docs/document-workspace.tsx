@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ApiError,
   adoptDocDetail,
   canDeleteDocResource,
   readDocDrafts,
@@ -19,6 +20,7 @@ import {
   type Member,
   type Agent,
 } from "@baton/core";
+import { authorColor } from "@baton/editor";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
@@ -31,6 +33,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { DocMoveDialog } from "./doc-move-dialog";
 import { registerDocSessionPurge } from "./doc-session-registry";
+import { DocTitleInput } from "./doc-title-input";
 import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocumentConflict, DocumentSession } from "./document-session";
@@ -184,7 +187,7 @@ export default function DocumentWorkspace({
   onAccessCheck: () => void;
   onDeletedDoc: () => void;
 }) {
-  const titleInputRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null);
   const inspectorId = useId();
   const api = useApi();
@@ -224,6 +227,9 @@ export default function DocumentWorkspace({
             adoptDocDetail(cache, ws.id, saved);
             return saved;
           } catch (err) {
+            if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+              onAccessCheck();
+            }
             const conflict = parseDocRevisionConflict(err);
             if (conflict)
               throw new DocumentConflict(
@@ -321,6 +327,13 @@ export default function DocumentWorkspace({
   );
   const { copy, status: copyStatus } = useCopy();
   const updated = session.base;
+  const updatedAvatar =
+    updated.updatedByType === "agent"
+      ? agents.find((a) => a.id === updated.updatedById)?.avatar
+      : members.find((m) => m.userId === updated.updatedById)?.avatar;
+  const visibleVisitors = presence.visitors.slice(0, 5);
+  const overflowVisitors = Math.max(0, presence.visitors.length - visibleVisitors.length);
+  const isLiveConnected = session.limitedBodyBytes === undefined && presence.mode === "live";
   const name = (d: DocDetail) =>
     actorLabel(
       { type: d.updatedByType, id: d.updatedById },
@@ -354,14 +367,15 @@ export default function DocumentWorkspace({
             {t("navDocs")}
           </NavigationLink>
           {folderAncestors.map((folder) => (
-            <span key={folder.id} className="truncate">
-              › {folder.name}
+            <span key={folder.id} className="inline-flex min-w-0 items-center gap-1">
+              <span aria-hidden="true">›</span>
+              <span className="max-w-48 truncate">{folder.name}</span>
             </span>
           ))}
           {docAncestors.map((a) => (
-            <span key={a.id}>
-              ›{" "}
-              <NavigationLink href={paths.doc(slug, a.id)}>
+            <span key={a.id} className="inline-flex min-w-0 items-center gap-1">
+              <span aria-hidden="true">›</span>
+              <NavigationLink href={paths.doc(slug, a.id)} className="max-w-48 truncate">
                 {a.title}
               </NavigationLink>
             </span>
@@ -370,11 +384,13 @@ export default function DocumentWorkspace({
         </nav>
         <div className="relative flex items-center gap-2">
           {presence.mode !== "solo" &&
-            presence.visitors.map((visitor) => (
+            visibleVisitors.map((visitor) => (
               <span
                 key={visitor.id}
                 title={visitor.name}
                 data-visitor={visitor.id}
+                className="inline-flex rounded-full"
+                style={{ boxShadow: `0 0 0 2px ${authorColor(visitor.id)}` }}
               >
                 <Avatar
                   kind={visitor.type}
@@ -385,7 +401,19 @@ export default function DocumentWorkspace({
                 />
               </span>
             ))}
-          <span role="status" className="text-muted">
+          {presence.mode !== "solo" && overflowVisitors > 0 && (
+            <span
+              data-visitors-more={overflowVisitors}
+              title={presence.visitors.slice(5).map((visitor) => visitor.name).join(", ")}
+              className="inline-flex size-5 items-center justify-center rounded-full bg-surface-subtle text-dense font-medium text-muted"
+            >
+              +{overflowVisitors}
+            </span>
+          )}
+          <span role="status" className="inline-flex items-center gap-1.5 text-muted">
+            {isLiveConnected && (
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+            )}
             {t(
               session.limitedBodyBytes !== undefined
                 ? "docTooLarge"
@@ -556,12 +584,12 @@ export default function DocumentWorkspace({
               {errorMessage(update.error)}
             </Callout>
           )}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              ref={titleInputRef}
-              aria-label={t("docTitleLabel")}
+          <div className="flex flex-wrap items-start gap-2.5">
+            <DocTitleInput
+              inputRef={titleInputRef}
+              ariaLabel={t("docTitleLabel")}
+              placeholder={t("docTitlePlaceholder")}
               readOnly={isArchived}
-              className="min-w-0 flex-1 bg-transparent text-title font-semibold tracking-tight outline-none"
               value={session.draft.title}
               onCompositionStart={() => {
                 if (!isArchived) session.compose(true);
@@ -569,8 +597,8 @@ export default function DocumentWorkspace({
               onCompositionEnd={() => {
                 if (!isArchived) session.compose(false);
               }}
-              onChange={(e) => {
-                if (!isArchived) session.edit({ title: e.target.value });
+              onChange={(nextTitle) => {
+                if (!isArchived) session.edit({ title: nextTitle });
               }}
             />
             {isArchived && (
@@ -597,12 +625,22 @@ export default function DocumentWorkspace({
           </div>
           <button
             type="button"
-            className="mt-1 mb-6 cursor-pointer text-caption text-muted"
+            title={formatDateTimeShort(updated.updatedAt)}
+            className="mt-1 mb-6 inline-flex cursor-pointer items-center gap-1.5 text-caption text-muted hover:text-ink"
             onClick={() => {
               setQuote(undefined);
               setTab(tab === "history" ? "outline" : "history");
             }}
           >
+            <span aria-hidden="true" className="inline-flex shrink-0">
+              <Avatar
+                kind={updated.updatedByType === "agent" ? "agent" : "member"}
+                seed={updated.updatedById}
+                name={name(updated)}
+                avatar={updatedAvatar}
+                size="xs"
+              />
+            </span>
             {t("docUpdatedMeta", {
               actor: name(updated),
               time: formatRelativeTime(updated.updatedAt),

@@ -6,16 +6,26 @@ import { activeAgent, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
 
 let triggerClose: ((reason: "rejected" | "stale_epoch", content: string) => void) | undefined;
+let publishPresence:
+  | ((presence: {
+      mode: "live" | "solo" | "reconnecting";
+      visitors: Array<{ id: string; type: "member" | "agent"; name: string; avatar?: string }>;
+    }) => void)
+  | undefined;
 
 vi.mock("./live-binding", () => ({
   connectEditor: (options: {
     session: { recordLiveClose: (reason: "rejected" | "stale_epoch", epoch: string, content: string) => void };
     grant: { epoch: string };
-    publish: (presence: { mode: "live" | "solo"; visitors: [] }) => void;
+    publish: (presence: {
+      mode: "live" | "solo" | "reconnecting";
+      visitors: Array<{ id: string; type: "member" | "agent"; name: string; avatar?: string }>;
+    }) => void;
     bound: (active: boolean) => void;
     ended: (reason: string) => void;
   }) => {
     options.bound(true);
+    publishPresence = options.publish;
     options.publish({ mode: "live", visitors: [] });
     triggerClose = (reason, content) => {
       options.session.recordLiveClose(reason, options.grant.epoch, content);
@@ -110,3 +120,66 @@ test.each(["rejected", "stale_epoch"] as const)(
     await waitFor(() => expect(copy).toHaveBeenCalledWith("# Server draft\n\nfrom journal"));
   },
 );
+
+test("live header caps collaborator avatars at five with an overflow indicator", async () => {
+  const docId = "doc-live-visitors";
+  const docRow = {
+    id: docId,
+    workspace_id: workspace.id,
+    project_id: null,
+    parent_id: null,
+    title: "Crowded Live Doc",
+    icon: "doc",
+    position: 0,
+    revision: 1,
+    created_by_type: "member",
+    created_by_id: "alice",
+    updated_by_type: "member",
+    updated_by_id: "alice",
+    archived_at: null,
+    created_at: timestamp,
+    updated_at: timestamp,
+    content: "hello",
+    block_authors: [],
+  };
+
+  mountIssues(<DocsPage selectedDocId={docId} />, {
+    issues: [issue(1)],
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [docRow] });
+      if (url.pathname === "/api/doc-folders") return Response.json({ folders: [] });
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (url.pathname === `/api/docs/${docId}/comments`) return Response.json({ comments: [] });
+      if (url.pathname === `/api/docs/${docId}/revisions`) return Response.json({ revisions: [] });
+      if (url.pathname === `/api/docs/${docId}/collab-ticket` && method === "POST") {
+        return Response.json({
+          enabled: true,
+          epoch,
+          ticket: "eyJ0eXBlIjoibWVtYmVyIiwiaWQiOiJhbGljZSIsIm5hbWUiOiJBbGljZSJ9.sig",
+          expires_at: Math.floor(Date.now() / 1000) + 300,
+        });
+      }
+      if (url.pathname === `/api/docs/${docId}`) return Response.json(docRow);
+      return undefined;
+    },
+  });
+
+  await waitFor(() => expect(publishPresence).toBeDefined());
+  await screen.findByText(t("docLive"));
+
+  const visitors = Array.from({ length: 7 }, (_, i) => ({
+    id: `user-${i + 1}`,
+    type: "member" as const,
+    name: `Reader ${i + 1}`,
+  }));
+  act(() => {
+    publishPresence!({ mode: "live", visitors });
+  });
+
+  await waitFor(() => {
+    expect(document.querySelectorAll("[data-visitor]")).toHaveLength(5);
+    const overflow = document.querySelector("[data-visitors-more]");
+    expect(overflow?.textContent).toBe("+2");
+    expect(overflow?.getAttribute("title")).toBe("Reader 6, Reader 7");
+  });
+});
