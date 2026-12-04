@@ -113,11 +113,11 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if raw, supplied := fields["steer_agent_id"]; supplied {
-		id, ok := readIssueValue[uuid.UUID](w, "steer_agent_id", raw)
+		ref, ok := readIssueValue[string](w, "steer_agent_id", raw)
 		if !ok {
 			return
 		}
-		in.SteerAgentID = id
+		in.SteerAgent = ref
 	}
 	actor, err := service.ActorFromContext(r.Context())
 	if err != nil {

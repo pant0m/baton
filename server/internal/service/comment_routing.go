@@ -73,7 +73,7 @@ func sortUUIDs(ids []uuid.UUID) []uuid.UUID {
 	return ids
 }
 
-func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue db.Issue, parent db.Comment, source db.Run, actor Actor, in CreateCommentInput, out *CreateCommentResult, now time.Time) (commentRoutingEffects, error) {
+func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue db.Issue, parent db.Comment, source db.Run, actor Actor, in CreateCommentInput, steerAgentID *uuid.UUID, out *CreateCommentResult, now time.Time) (commentRoutingEffects, error) {
 	var effects commentRoutingEffects
 	out.TriggeredRuns, out.RunInputs = []db.Run{}, []db.RunInput{}
 	r := commentRoutingContext{issue: issue, comment: out.Comment, actor: actor, source: source}
@@ -92,11 +92,11 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 	}
 	targets := plan.targets
 	actions := in.BusyActions
-	if in.SteerAgentID != nil {
-		if !slices.ContainsFunc(targets, func(target commentTarget) bool { return target.agent == *in.SteerAgentID }) {
+	if steerAgentID != nil {
+		if !slices.ContainsFunc(targets, func(target commentTarget) bool { return target.agent == *steerAgentID }) {
 			return effects, ErrValidation{Field: "steer_agent_id", Message: "the comment must address this agent"}
 		}
-		actions = map[uuid.UUID]BusyRunAction{*in.SteerAgentID: {Action: "queue"}}
+		actions = map[uuid.UUID]BusyRunAction{*steerAgentID: {Action: "queue"}}
 	}
 	candidates, err := r.unfinishedRuns(ctx, q, targets)
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *CommentService) routeComment(ctx context.Context, q *db.Queries, issue 
 				return effects, err
 			}
 			rec.Steerable = target.canSteer(run, len(in.AttachmentIDs) > 0)
-			if rec.Steerable && in.SteerAgentID != nil && target.agent == *in.SteerAgentID {
+			if rec.Steerable && steerAgentID != nil && target.agent == *steerAgentID {
 				actions[target.agent] = BusyRunAction{Action: "steer"}
 			}
 			busy = append(busy, rec)

@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -23,10 +25,10 @@ func TestChiefWorkflowCLI(t *testing.T) {
 			requests: []expectedRequest{{method: "PATCH", path: path, body: `{"description":"Also include 开业","revision":2,"title":"New title"}`, response: testIssue}},
 		},
 		{
-			args: []string{"comment", "add", "ALP-12", "--body", "Also include 开业", "--steer", testAgentID},
+			args: []string{"comment", "add", "ALP-12", "--body", "Also include 开业", "--steer", "文案助手"},
 			want: "Delivery: steered",
 			requests: []expectedRequest{
-				{method: "POST", path: path + "/comments", body: `{"body":"Also include 开业","steer_agent_id":"` + testAgentID + `"}`, response: comment, status: 201},
+				{method: "POST", path: path + "/comments", body: `{"body":"Also include 开业","steer_agent_id":"文案助手"}`, response: comment, status: 201},
 				{method: "GET", path: "/api/agents?include_archived=true", response: `{"agents":[{"id":"` + testAgentID + `","name":"Writer"}]}`},
 			},
 		},
@@ -76,9 +78,9 @@ func TestChiefWorkflowMCP(t *testing.T) {
 		},
 		{
 			name: "baton_add_comment",
-			args: map[string]any{"issue": "ALP-12", "body": "Also include 开业", "steer_agent_id": testAgentID},
+			args: map[string]any{"issue": "ALP-12", "body": "Also include 开业", "steer_agent_id": "文案助手"},
 			request: expectedRequest{method: "POST", path: path + "/comments", status: 201,
-				body: `{"body":"Also include 开业","steer_agent_id":"` + testAgentID + `"}`, response: `{"delivery":"queued"}`},
+				body: `{"body":"Also include 开业","steer_agent_id":"文案助手"}`, response: `{"delivery":"queued"}`},
 			want: `"delivery":"queued"`,
 		},
 		{
@@ -108,6 +110,47 @@ func TestChiefWorkflowMCP(t *testing.T) {
 				t.Fatalf("result = %s, want %s", out, tc.want)
 			}
 		})
+	}
+}
+
+func TestChiefRunSteeringCLIAndMCP(t *testing.T) {
+	testHome(t)
+	token := "bat_run_" + strings.Repeat("c", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("X-Workspace-ID") != workspaceID ||
+			r.Method != http.MethodPost || r.URL.Path != "/api/issues/ALP-12/comments" {
+			t.Errorf("unexpected steering request %s %s", r.Method, r.URL.Path)
+		}
+		var input map[string]string
+		err := json.NewDecoder(r.Body).Decode(&input)
+		ref := input["steer_agent_id"]
+		if err != nil || input["body"] != "Include 开业" || ref != "文案助手" && ref != testAgentID {
+			t.Errorf("unexpected steering input %+v, %v", input, err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"delivery":"queued"}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("BATON_API_URL", server.URL)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	t.Setenv("BATON_RUN_TOKEN", token)
+	t.Setenv("BATON_RUN_SCOPE", "chat")
+	t.Setenv("BATON_IS_CHIEF", "1")
+	out, stderr, err := runIssueCLI(t, "", "comment", "add", "ALP-12", "--body", "Include 开业", "--steer", "文案助手", "--output", "json")
+	if err != nil || stderr != "" || !strings.Contains(out, `"queued"`) {
+		t.Fatalf("steer CLI stdout=%q stderr=%q err=%v", out, stderr, err)
+	}
+	h := startMCPServeHarness(t, Deps{})
+	h.sendLineJSON(t, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+			"name": "baton_add_comment", "arguments": map[string]any{
+				"issue": "ALP-12", "body": "Include 开业", "steer_agent_id": testAgentID,
+			},
+		},
+	})
+	_, result := decodeToolTextJSON(t, h.readLineJSON(t), false)
+	if result["delivery"] != "queued" {
+		t.Fatalf("steer MCP result=%v", result)
 	}
 }
 

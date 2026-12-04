@@ -44,11 +44,7 @@ func commentCommand(deps Deps) *cobra.Command {
 				input["reply_to_id"] = cmd.Flag("reply-to").Value.String()
 			}
 			if cmd.Flags().Changed("steer") {
-				id, err := uuid.Parse(cmd.Flag("steer").Value.String())
-				if err != nil || id == uuid.Nil {
-					return usageError("--steer must be an agent UUID")
-				}
-				input["steer_agent_id"] = id.String()
+				input["steer_agent_id"] = cmd.Flag("steer").Value.String()
 			}
 			if topLevel, _ := cmd.Flags().GetBool("top-level"); topLevel {
 				input["top_level"] = true
@@ -82,7 +78,7 @@ func commentCommand(deps Deps) *cobra.Command {
 	add.Flags().String("body", "", "Comment body")
 	add.Flags().String("body-file", "", "Read the comment from a file")
 	add.Flags().String("reply-to", "", "UUID of the comment to reply to")
-	add.Flags().String("steer", "", "Try to send to the addressed agent's current run (agent UUID). Queue normally if unavailable.")
+	add.Flags().String("steer", "", "Address an agent by name or UUID and steer their current run. Queue if unavailable.")
 	add.Flags().Bool("top-level", false, "Post outside the comment thread that started this run")
 	add.MarkFlagsMutuallyExclusive("reply-to", "top-level")
 	cmd.AddCommand(add, &cobra.Command{

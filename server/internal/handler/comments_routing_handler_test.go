@@ -3,6 +3,7 @@ package handler_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -123,17 +124,31 @@ func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
 	f := newRunAuthFixture(t)
 	run := f.bundle.Run
 	target := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Copywriter","runtime_id":%q}`, run.RuntimeID))
-	other := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Other writer","runtime_id":%q}`, run.RuntimeID))
+	other := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Copywriter Support","runtime_id":%q}`, run.RuntimeID))
+	privateOwner, _ := f.member(t, f.ws, "steer-private-owner@example.com", "admin")
+	hidden := createAgent(t, privateOwner, `{"name":"Copywriter Internal","visibility":"private"}`)
 	path := f.issuePath + "/comments"
 	commentInput := func(recipient, operation, text string) string {
-		return fmt.Sprintf(`{"body":%q,"steer_agent_id":%q,"client_op_id":%q}`, "[@Copywriter](mention://agent/"+target+") "+text, recipient, operation)
+		return fmt.Sprintf(`{"body":%q,"steer_agent_id":%q,"client_op_id":%q}`, text, recipient, operation)
 	}
-	resp, body := f.runRequest(t, "POST", path, commentInput(other, "wrong-recipient", "Wrong recipient"))
+	resp, body := f.runRequest(t, "POST", path, commentInput("Copy", "ambiguous", "Ambiguous recipient"))
 	assertStatusError(t, resp, body, 400, "validation", "steer_agent_id")
+	if !strings.Contains(body, target) || !strings.Contains(body, other) || strings.Contains(body, hidden) || strings.Contains(body, "Internal") {
+		t.Fatalf("ambiguity did not list only visible candidates: %s", body)
+	}
+	for _, recipient := range []string{hidden, "Copywriter Internal", uuid.NewString()} {
+		resp, body = f.runRequest(t, "POST", path, commentInput(recipient, "unavailable", "Unavailable recipient"))
+		assertStatusError(t, resp, body, 400, "validation", "steer_agent_id")
+	}
+	unrelated, _ := f.create(t, `{"title":"Unrelated issue"}`)
+	resp, body = f.runRequest(t, "POST", "/api/issues"+unrelated+"/comments", commentInput("Copywriter", "unrelated", "Wrong issue"))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 
-	resp, body = f.runRequest(t, "POST", path, commentInput(target, "queue", "Initial request"))
+	mention := "[@Copywriter](mention://agent/" + target + ")"
+	resp, body = f.runRequest(t, "POST", path, commentInput("copywriter", "queue", "Initial request"))
 	queued := projectFields(t, resp, body, 201)
 	issueField(t, queued, "delivery", `"queued"`)
+	issueField(t, nestedFields(t, queued["comment"]), "body", jsonString(mention+"\n\nInitial request"))
 	issueField(t, attachmentRows(t, queued["run_inputs"])[0], "kind", `"initial_comment"`)
 
 	resp, body = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: run.RuntimeID, Generation: run.Generation})
@@ -141,9 +156,10 @@ func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
 	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &worker) != nil || worker.Run.AgentID.String() != target {
 		t.Fatalf("claim target = %d %s", resp.StatusCode, body)
 	}
-	resp, body = f.runRequest(t, "POST", path, commentInput(target, "not-ready", "Wait for the next turn"))
+	resp, body = f.runRequest(t, "POST", path, commentInput(target, "not-ready", mention+" Wait for the next turn"))
 	waiting := projectFields(t, resp, body, 201)
 	issueField(t, waiting, "delivery", `"queued"`)
+	issueField(t, nestedFields(t, waiting["comment"]), "body", jsonString(mention+" Wait for the next turn"))
 	issueField(t, attachmentRows(t, waiting["run_inputs"])[0], "kind", `"followup_comment"`)
 
 	daemon := "/api/daemon/runs/" + worker.Run.ID.String()
@@ -152,10 +168,11 @@ func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
 	})
 	issueField(t, projectFields(t, resp, body, 200), "steerable", "true")
 
-	steer := commentInput(target, "steer", "Also include 开业")
+	steer := commentInput(target, "steer", "@Copywriter Also include 开业")
 	resp, body = f.runRequest(t, "POST", path, steer)
 	sent := projectFields(t, resp, body, 201)
 	issueField(t, sent, "delivery", `"steered"`)
+	issueField(t, nestedFields(t, sent["comment"]), "body", jsonString(mention+" Also include 开业"))
 	issueField(t, nestedFields(t, sent["comment"]), "author", fmt.Sprintf(`{"type":"agent","id":%q}`, run.AgentID))
 	input := attachmentRows(t, sent["run_inputs"])[0]
 	issueField(t, input, "run_id", jsonString(worker.Run.ID.String()))
