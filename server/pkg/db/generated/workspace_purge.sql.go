@@ -147,6 +147,24 @@ func (q *Queries) PurgeWorkspaceAttachments(ctx context.Context, arg PurgeWorksp
 	return result.RowsAffected(), nil
 }
 
+const purgeWorkspaceChatPinnedAgents = `-- name: PurgeWorkspaceChatPinnedAgents :one
+WITH removed_chat_pinned_agents AS (
+    DELETE FROM chat_pinned_agents WHERE chat_pinned_agents.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM chat_pinned_agents WHERE chat_pinned_agents.workspace_id = $1
+        ORDER BY user_id, agent_id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM removed_chat_pinned_agents
+`
+
+func (q *Queries) PurgeWorkspaceChatPinnedAgents(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, purgeWorkspaceChatPinnedAgents, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const purgeWorkspaceChats = `-- name: PurgeWorkspaceChats :execrows
 WITH locked AS MATERIALIZED (
     SELECT id FROM chats WHERE chats.workspace_id = $1
