@@ -225,6 +225,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     const docId = new URL(page.url()).pathname.split("/").at(-1)!;
     // Simulate concurrent update from Bob so Owner hits 409 revision_conflict!
     const currentDoc = await apiGet<{ revision: number }>(bobPage, owner.id, `/api/docs/${docId}`);
+    const bobRevision = currentDoc.revision + 1;
     await apiWrite(bobPage, "PATCH", owner.id, `/api/docs/${docId}`, {
       expected_revision: currentDoc.revision,
       content: "# 核心架构总览\n\n采用单 Go 二进制 + PostgreSQL + Next.js 纯净架构（Bob 并发补充了高可用章节）。\n\n## 安全与隔离设计\n\n全量凭证采用 AES-256-GCM 信封加密落盘。",
@@ -278,10 +279,10 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await page.getByRole("button", {name:t("docTabHistory")}).click({timeout: 5000});
     const historyList = page.getByRole("complementary", { name: t("docHistoryListLabel") });
     await expect(historyList).toBeVisible();
-    await historyList.getByRole("button", { name: /v2/u }).click();
+    await historyList.getByRole("button", { name: new RegExp(`v${bobRevision}\\b`, "u") }).click();
     await page.getByRole("button", { name: t("docHistoryRestoreVersionAction"), exact: true }).click();
-    const rollbackDialog = page.getByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: 2 }) });
-    await rollbackDialog.getByRole("button", { name: t("docRollbackConfirmTitle", { revision: 2 }), exact: true }).click();
+    const rollbackDialog = page.getByRole("dialog", { name: t("docRollbackConfirmTitle", { revision: bobRevision }) });
+    await rollbackDialog.getByRole("button", { name: t("docRollbackConfirmTitle", { revision: bobRevision }), exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/${owner.slug}/docs/${docId}$`));
     await expect(page.getByText(/Bob 并发补充了高可用章节/u)).toBeVisible();
 

@@ -113,7 +113,7 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(button(page, t("quickChatLauncherRunning", { count: 1 }))).toBeVisible();
   await releasePi(daemon, runId!, "finish");
   await expect(launcherOf(page)).toBeVisible();
-  await expect(page.getByRole("link", { name: new RegExp(`^${t("navChats")}\\s*1$`, "u") })).toBeVisible();
+  await expect(page.getByRole("link", { name: `${t("navChats")} 1 ${t("chatUnreadCountUnit")}`, exact: true })).toBeVisible();
   await launcherOf(page).click();
   await expect(button(drawer, t("chatStop"))).toBeHidden();
   await expect(drawer.getByRole("article").filter({ hasText: /Streaming the first reply\./u })).toBeVisible();

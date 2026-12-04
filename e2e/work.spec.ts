@@ -53,7 +53,7 @@ async function openBoard(page: Page) {
 test("create a project, add a repository, create issues, and see them on the board", async ({ page }) => {
   await workspace(page);
 
-  await openSettings(page);
+  await openSettings(page, "statuses");
   await expect(page.getByRole("heading", { name: t("statuses"), exact: true })).toBeVisible();
   const started = column(page, t("started"));
   for (const name of ["Ready to ship", "Waiting for release"]) {
@@ -265,7 +265,7 @@ test("a plain member can read the status library and workflows without write con
   try {
     const member = await context.newPage();
     await joinAsMember(member, owner);
-    await openSettings(member);
+    await openSettings(member, "statuses");
     const library = settingsContent(member, "statuses");
     await expect(library.getByText(t("statusInProgress"), { exact: true })).toBeVisible();
     await expect(library.getByRole("button")).toHaveCount(0);
