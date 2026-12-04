@@ -56,6 +56,30 @@ export const DEFAULT_ISSUE_DISPLAY: IssueDisplayOptions = {
   cardProperties: DEFAULT_CARD_PROPERTIES,
 };
 
+const projectListDisplaySchema = z.object({
+  layout: z.enum(["table", "board"]).catch("table"),
+  groupBy: z.enum(["none", "folder", "status", "priority", "lead"]).catch("none"),
+  sortField: z.enum(["default", "name", "status", "priority", "progress", "startDate", "targetDate", "updatedAt"]).catch("default"),
+  sortDir: z.enum(["asc", "desc"]).catch("asc"),
+  columns: z.array(z.enum(["priority", "lead", "progress", "startDate", "targetDate", "updatedAt"]))
+    .transform(columns => [...new Set(columns)])
+    .catch(["priority", "lead", "progress", "targetDate"]),
+});
+
+export type ProjectListDisplay = z.infer<typeof projectListDisplaySchema>;
+
+export const DEFAULT_PROJECT_LIST_DISPLAY: ProjectListDisplay = {
+  layout: "table", groupBy: "none", sortField: "default", sortDir: "asc", columns: ["priority", "lead", "progress", "targetDate"],
+};
+
+function parseProjectListDisplay(raw: unknown): ProjectListDisplay {
+  if (!raw || typeof raw !== "object") return DEFAULT_PROJECT_LIST_DISPLAY;
+  const value = raw as Record<string, unknown>;
+  const columns = Array.isArray(value.columns) && value.columns.every(item => typeof item === "string")
+    ? value.columns.filter(item => projectListDisplaySchema.shape.columns.safeParse([item]).success) : value.columns;
+  return projectListDisplaySchema.parse({ ...DEFAULT_PROJECT_LIST_DISPLAY, ...value, columns: columns ?? DEFAULT_PROJECT_LIST_DISPLAY.columns });
+}
+
 export type IssueViewState = IssueDisplayOptions & {
   view: IssueView;
   hiddenColumns: readonly string[];
@@ -63,6 +87,7 @@ export type IssueViewState = IssueDisplayOptions & {
   collapsedColumnsConfigured: boolean;
   expandedIssueSections: readonly IssueSection[];
   issueDetailSidebarOpen: boolean;
+  projectList: ProjectListDisplay;
   filters: {
     workspace: IssueViewFilters;
     projects: Readonly<Record<string, IssueViewFilters | undefined>>;
@@ -85,6 +110,7 @@ export type IssueViewState = IssueDisplayOptions & {
   setIssueSectionOpen(section: IssueSection, open: boolean): void;
   setIssueDetailSidebarOpen(open: boolean): void;
   toggleIssueDetailSidebar(): void;
+  setProjectListDisplay(patch: Partial<ProjectListDisplay>): void;
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
   /** Shows a saved view on one page. Filters remembered for other pages stay as they are. */
   applyView(projectId: string | undefined, view: AppliedIssueView): void;
@@ -171,6 +197,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     collapsedColumnsConfigured: false,
     expandedIssueSections: [],
     issueDetailSidebarOpen: true,
+    projectList: DEFAULT_PROJECT_LIST_DISPLAY,
     ...DEFAULT_ISSUE_DISPLAY,
     filters: { workspace: {}, projects: {} },
     activeViews: { projects: {} },
@@ -208,6 +235,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     })),
     setIssueDetailSidebarOpen: issueDetailSidebarOpen => set({ issueDetailSidebarOpen }),
     toggleIssueDetailSidebar: () => set(({ issueDetailSidebarOpen }) => ({ issueDetailSidebarOpen: !issueDetailSidebarOpen })),
+    setProjectListDisplay: patch => set(({ projectList }) => ({ projectList: { ...projectList, ...patch } })),
     setFilters: (projectId, next) => set(({ filters }) => ({
       filters: projectId === undefined ? { ...filters, workspace: next } :
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
@@ -244,18 +272,18 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     partialize: ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
-      issueDetailSidebarOpen,
+      issueDetailSidebarOpen, projectList,
     }) => ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
-      issueDetailSidebarOpen,
+      issueDetailSidebarOpen, projectList,
     }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
       const raw = stored as Partial<Record<
         | "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews"
         | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties" | "expandedIssueSections"
-        | "issueDetailSidebarOpen",
+        | "issueDetailSidebarOpen" | "projectList",
         unknown
       >>;
       const parsed = savedFilters.safeParse(raw.filters);
@@ -282,6 +310,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         expandedIssueSections: parsedSections.success ? [...new Set(parsedSections.data)] : current.expandedIssueSections,
         issueDetailSidebarOpen: typeof raw.issueDetailSidebarOpen === "boolean"
           ? raw.issueDetailSidebarOpen : current.issueDetailSidebarOpen,
+        projectList: parseProjectListDisplay(raw.projectList),
         hiddenColumns: Array.isArray(raw.hiddenColumns) && raw.hiddenColumns.every(k => typeof k === "string")
           ? [...new Set(raw.hiddenColumns)] : current.hiddenColumns,
         collapsedColumns: Array.isArray(raw.collapsedColumns) && raw.collapsedColumns.every(k => typeof k === "string")

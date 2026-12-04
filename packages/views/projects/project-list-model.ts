@@ -9,7 +9,6 @@ export type ProjectSortField = "default" | "name" | "status" | "priority" | "pro
 export type ProjectSortDir = "asc" | "desc";
 export type ProjectColumnKey = "priority" | "lead" | "progress" | "startDate" | "targetDate" | "updatedAt";
 
-export const DEFAULT_PROJECT_COLUMNS: readonly ProjectColumnKey[] = ["priority", "lead", "progress", "targetDate"];
 
 export type ProjectFilterState = {
   scope: ProjectScope;

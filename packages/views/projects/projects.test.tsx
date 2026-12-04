@@ -626,3 +626,23 @@ test("an archived project's task board offers no way to create issues", async ()
   });
   expect(quickCreate).toHaveLength(0);
 });
+
+test("the projects list remembers folder grouping when the page is opened again", async () => {
+  const storage = createMemoryStorage();
+  const folder = {
+    id: "folder-1", workspace_id: workspace.id, name: "Events", position: 0, created_by: me.user.id,
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+  };
+  const respond = (path: string) => path === "/api/project-folders" ? Response.json({ folders: [folder] }) : undefined;
+  const page = () => <IssueViewProvider storage={storage}><ProjectsPage /></IssueViewProvider>;
+
+  const first = mountProject(page(), respond);
+  const toggle = await screen.findByRole("button", { name: t("projectGroupFolder") });
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  first.unmount();
+
+  mountProject(page(), respond);
+  expect((await screen.findByRole("button", { name: t("projectGroupFolder") })).getAttribute("aria-pressed")).toBe("true");
+});

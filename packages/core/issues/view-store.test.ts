@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
-import { createIssueViewStore } from "./view-store";
+import { createIssueViewStore, DEFAULT_PROJECT_LIST_DISPLAY } from "./view-store";
 
 test("new card defaults apply to implicit and legacy defaults while explicit selections persist", () => {
   const storage = createMemoryStorage();
@@ -132,4 +132,21 @@ test("issueDetailSidebarOpen defaults to true, persists per workspace/member, an
     state: { issueDetailSidebarOpen: "invalid" }, version: 1,
   }));
   expect(createIssueViewStore(storage, "one", "owner").getState().issueDetailSidebarOpen).toBe(true);
+});
+
+test("project list display choices persist per member and workspace and ignore malformed values", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  expect(store.getState().projectList).toEqual(DEFAULT_PROJECT_LIST_DISPLAY);
+  store.getState().setProjectListDisplay({ layout: "board", groupBy: "folder", sortField: "name", sortDir: "desc", columns: ["lead"] });
+
+  expect(createIssueViewStore(storage, "one", "owner").getState().projectList)
+    .toEqual({ layout: "board", groupBy: "folder", sortField: "name", sortDir: "desc", columns: ["lead"] });
+  expect(createIssueViewStore(storage, "one", "other").getState().projectList).toEqual(DEFAULT_PROJECT_LIST_DISPLAY);
+
+  storage.setItem("baton.issue-view.two.owner", JSON.stringify({
+    state: { projectList: { layout: "grid", groupBy: "folder", sortField: 3, columns: ["lead", "bogus"] } }, version: 1,
+  }));
+  expect(createIssueViewStore(storage, "two", "owner").getState().projectList)
+    .toEqual({ ...DEFAULT_PROJECT_LIST_DISPLAY, groupBy: "folder" });
 });

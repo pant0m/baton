@@ -1,12 +1,13 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
+  ApiError, DEFAULT_PROJECT_LIST_DISPLAY, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
   projectsQueryOptions, refreshProjectResources, refreshWorkspaceRepositories, useArchiveProjectMutation,
   useCreatePinMutation, useCreateProjectFolderMutation, useCreateProjectMutation, useDeletePinMutation,
   useDeleteProjectFolderMutation, useDeleteProjectMutation, useRestoreProjectMutation,
   useUpdateProjectFolderMutation, useUpdateProjectMutation, workflowsQueryOptions,
-  type Project, type ProjectContents, type ProjectFolder, type ProjectListItem, type UpdateProjectInput,
+  type Project, type ProjectContents, type ProjectFolder, type ProjectListDisplay, type ProjectListItem,
+  type UpdateProjectInput,
 } from "@baton/core";
 import {
   Badge, Button, Callout, ConfirmDialog, DataTable, Dialog, DialogBody, DialogFooter, DialogForm,
@@ -24,6 +25,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { errorMessage, validationField } from "../shared/error-message";
+import { useOptionalIssueView } from "../shared/issue-view-provider";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ProjectBoardView } from "./project-board-view";
 import {
@@ -33,7 +35,7 @@ import {
 import { ProjectForm } from "./project-form";
 import {
   canArchiveProject, canChangeProjectLead, canCreateProjectFolder, canDeleteProject, canManageProjectFolder,
-  DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects, isProjectOverdue, projectScopeCounts, sortProjects,
+  filterProjects, groupProjects, isProjectOverdue, projectScopeCounts, sortProjects,
   type ProjectColumnKey, type ProjectGroupBy, type ProjectLayout, type ProjectScope,
   type ProjectSortDir, type ProjectSortField,
 } from "./project-list-model";
@@ -97,11 +99,23 @@ export function ProjectsPage() {
   const [priorityFilter, setPriorityFilter] = useState("");
   const [leadFilter, setLeadFilter] = useState("");
 
-  const [layout, setLayout] = useState<ProjectLayout>("table");
-  const [groupBy, setGroupBy] = useState<ProjectGroupBy>("none");
-  const [sortField, setSortField] = useState<ProjectSortField>("default");
-  const [sortDir, setSortDir] = useState<ProjectSortDir>("asc");
-  const [visibleColumns, setVisibleColumns] = useState<readonly ProjectColumnKey[]>(DEFAULT_PROJECT_COLUMNS);
+  const issueView = useOptionalIssueView(workspace.id);
+  const [localDisplay, setLocalDisplay] = useState<ProjectListDisplay>(DEFAULT_PROJECT_LIST_DISPLAY);
+  const display = issueView?.projectList ?? localDisplay;
+  const setDisplay = (patch: Partial<ProjectListDisplay>) => {
+    if (issueView) issueView.setProjectListDisplay(patch);
+    else setLocalDisplay(current => ({ ...current, ...patch }));
+  };
+  const { layout, groupBy, sortField, sortDir } = display;
+  const visibleColumns: readonly ProjectColumnKey[] = display.columns;
+  const setLayout = (next: ProjectLayout) => setDisplay({ layout: next });
+  const setGroupBy = (next: ProjectGroupBy | ((current: ProjectGroupBy) => ProjectGroupBy)) =>
+    setDisplay({ groupBy: typeof next === "function" ? next(groupBy) : next });
+  const setSortField = (next: ProjectSortField) => setDisplay({ sortField: next });
+  const setSortDir = (next: ProjectSortDir | ((current: ProjectSortDir) => ProjectSortDir)) =>
+    setDisplay({ sortDir: typeof next === "function" ? next(sortDir) : next });
+  const setVisibleColumns = (next: readonly ProjectColumnKey[] | ((current: readonly ProjectColumnKey[]) => readonly ProjectColumnKey[])) =>
+    setDisplay({ columns: [...(typeof next === "function" ? next(visibleColumns) : next)] });
 
   const [linkingResource, setLinkingResource] = useState(false);
   const [actionNotice, setActionNotice] = useState<string>();
