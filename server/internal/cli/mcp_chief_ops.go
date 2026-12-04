@@ -396,6 +396,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"name":        map[string]any{"type": "string"},
 					"description": map[string]any{"type": "string"},
 					"status":      map[string]any{"type": "string"},
+					"folder_id":   map[string]any{"type": []string{"string", "null"}},
 					"workspace":   wsProp,
 				},
 				"additionalProperties": false,
@@ -412,7 +413,138 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"name":        map[string]any{"type": "string"},
 					"description": map[string]any{"type": "string"},
 					"status":      map[string]any{"type": "string"},
+					"folder_id":   map[string]any{"type": []string{"string", "null"}},
 					"workspace":   wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_progress",
+			Description: "Get weekly progress trend (last 26 weeks) and completion forecast for a project.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"project_id"},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_folder_list",
+			Description: "List project folders in the workspace.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_folder_create",
+			Description: "Create a project folder (owner or admin only).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"name"},
+				"properties": map[string]any{
+					"name":      map[string]any{"type": "string"},
+					"position":  map[string]any{"type": "integer", "minimum": 0},
+					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_folder_update",
+			Description: "Rename or reposition a project folder (owner, admin, or folder creator).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"folder_id"},
+				"properties": map[string]any{
+					"folder_id": map[string]any{"type": "string"},
+					"name":      map[string]any{"type": "string"},
+					"position":  map[string]any{"type": "integer", "minimum": 0},
+					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_project_folder_delete",
+			Description: "Delete a project folder and move its projects back to no folder (owner, admin, or folder creator).",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"folder_id"},
+				"properties":           map[string]any{"folder_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_quick_action_list",
+			Description: "List workspace quick actions and the originating member's private quick actions.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_quick_action_create",
+			Description: "Create a quick action. Any member can create visibility='private'; workspace-visible actions require owner/admin.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"name", "prompt"},
+				"properties": map[string]any{
+					"name":              map[string]any{"type": "string"},
+					"description":       map[string]any{"type": "string"},
+					"prompt":            map[string]any{"type": "string"},
+					"target_agent_id":   map[string]any{"type": []string{"string", "null"}},
+					"target_squad_id":   map[string]any{"type": []string{"string", "null"}},
+					"target_status_key": map[string]any{"type": "string"},
+					"visibility":        map[string]any{"type": "string", "enum": []string{"workspace", "private"}},
+					"workspace":         wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_quick_action_update",
+			Description: "Update a quick action. Members can edit their own private actions; workspace-visible actions require owner/admin.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"quick_action_id"},
+				"properties": map[string]any{
+					"quick_action_id":   map[string]any{"type": "string"},
+					"name":              map[string]any{"type": "string"},
+					"description":       map[string]any{"type": "string"},
+					"prompt":            map[string]any{"type": "string"},
+					"target_agent_id":   map[string]any{"type": []string{"string", "null"}},
+					"target_squad_id":   map[string]any{"type": []string{"string", "null"}},
+					"target_status_key": map[string]any{"type": "string"},
+					"visibility":        map[string]any{"type": "string", "enum": []string{"workspace", "private"}},
+					"workspace":         wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_quick_action_delete",
+			Description: "Delete a quick action (creator for private actions, owner/admin for workspace actions).",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"required":             []string{"quick_action_id"},
+				"properties":           map[string]any{"quick_action_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_quick_action_run",
+			Description: "Run an accessible quick action on an issue.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"quick_action_id", "issue"},
+				"properties": map[string]any{
+					"quick_action_id": map[string]any{"type": "string"},
+					"issue":           map[string]any{"type": "string"},
+					"workspace":       wsProp,
 				},
 				"additionalProperties": false,
 			},
@@ -968,7 +1100,8 @@ func isChiefOpsReadOnlyMCPTool(name string) bool {
 	switch name {
 	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs",
 		"baton_list_issue_children", "baton_list_issue_pull_requests", "baton_list_members", "baton_search",
-		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_activities",
+		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_progress",
+		"baton_project_activities", "baton_project_folder_list",
 		"baton_label_list", "baton_workflow_list", "baton_workflow_get":
 		return true
 	default:
@@ -1040,6 +1173,26 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callProjectArchiveAction(ctx, raw, "archive"), true
 	case "baton_project_restore":
 		return s.callProjectArchiveAction(ctx, raw, "restore"), true
+	case "baton_project_progress":
+		return s.callProjectSubResourceGet(ctx, raw, "/progress"), true
+	case "baton_project_folder_list":
+		return s.callSimpleList(ctx, raw, projectFoldersPath), true
+	case "baton_project_folder_create":
+		return s.callProjectFolderCreate(ctx, raw), true
+	case "baton_project_folder_update":
+		return s.callProjectFolderUpdate(ctx, raw), true
+	case "baton_project_folder_delete":
+		return s.callProjectFolderDelete(ctx, raw), true
+	case "baton_quick_action_list":
+		return s.callSimpleList(ctx, raw, quickActionsPath), true
+	case "baton_quick_action_create":
+		return s.callQuickActionCreate(ctx, raw), true
+	case "baton_quick_action_update":
+		return s.callQuickActionUpdate(ctx, raw), true
+	case "baton_quick_action_delete":
+		return s.callQuickActionDelete(ctx, raw), true
+	case "baton_quick_action_run":
+		return s.callQuickActionRun(ctx, raw), true
 	case "baton_label_list":
 		return s.callSimpleList(ctx, raw, "/api/labels"), true
 	case "baton_label_create":
@@ -2137,4 +2290,112 @@ func (s *mcpStdioServer) callWakeupUpdate(ctx context.Context, raw json.RawMessa
 		return toolErrorResult(usageError("provide at least one of prompt, delay_minutes, fire_at, or wake_now"))
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPatch, "/api/wakeups/"+url.PathEscape(id.String()), payload)
+}
+
+func (s *mcpStdioServer) callProjectFolderCreate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ws, _ := args["workspace"].(string)
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPost, projectFoldersPath, args)
+}
+
+func (s *mcpStdioServer) callProjectFolderUpdate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	id, _ := args["folder_id"].(string)
+	if strings.TrimSpace(id) == "" {
+		return toolErrorResult(usageError("folder_id is required"))
+	}
+	ws, _ := args["workspace"].(string)
+	delete(args, "folder_id")
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPatch, projectFolderPath(id), args)
+}
+
+func (s *mcpStdioServer) callProjectFolderDelete(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		FolderID  string `json:"folder_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.FolderID) == "" {
+		return toolErrorResult(usageError("folder_id is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if err := client.Do(ctx, http.MethodDelete, projectFolderPath(args.FolderID), nil, nil); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]any{"deleted": true, "folder_id": args.FolderID})
+}
+
+func (s *mcpStdioServer) callQuickActionCreate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ws, _ := args["workspace"].(string)
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPost, quickActionsPath, args)
+}
+
+func (s *mcpStdioServer) callQuickActionUpdate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args map[string]any
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	id, _ := args["quick_action_id"].(string)
+	if strings.TrimSpace(id) == "" {
+		return toolErrorResult(usageError("quick_action_id is required"))
+	}
+	ws, _ := args["workspace"].(string)
+	delete(args, "quick_action_id")
+	delete(args, "workspace")
+	return s.callWorkspaceJSON(ctx, ws, http.MethodPatch, quickActionPath(id), args)
+}
+
+func (s *mcpStdioServer) callQuickActionDelete(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		QuickActionID string `json:"quick_action_id"`
+		Workspace     string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.QuickActionID) == "" {
+		return toolErrorResult(usageError("quick_action_id is required"))
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if err := client.Do(ctx, http.MethodDelete, quickActionPath(args.QuickActionID), nil, nil); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]any{"deleted": true, "quick_action_id": args.QuickActionID})
+}
+
+func (s *mcpStdioServer) callQuickActionRun(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		QuickActionID string `json:"quick_action_id"`
+		Issue         string `json:"issue"`
+		Workspace     string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.QuickActionID) == "" || strings.TrimSpace(args.Issue) == "" {
+		return toolErrorResult(usageError("quick_action_id and issue are required"))
+	}
+	path := "/api/issues/" + url.PathEscape(strings.TrimSpace(args.Issue)) + "/quick-actions/" + url.PathEscape(strings.TrimSpace(args.QuickActionID)) + "/run"
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, path, nil)
 }

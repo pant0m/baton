@@ -102,7 +102,9 @@ func projectCommand(deps Deps) *cobra.Command {
 		projectRestoreCommand(deps),
 		projectSubscribeCommand(deps),
 		projectUnsubscribeCommand(deps),
+		projectProgressCommand(deps),
 		projectActivitiesCommand(deps),
+		projectFolderCommand(deps),
 		projectResourceCommand(deps),
 		projectWorkflowCommand(deps),
 	)
@@ -182,6 +184,7 @@ func projectCreateCommand(deps Deps) *cobra.Command {
 		priority   string
 		icon       string
 		leadMember string
+		folder     string
 	)
 	cmd := &cobra.Command{
 		Use:   "create --name <name>",
@@ -216,6 +219,13 @@ func projectCreateCommand(deps Deps) *cobra.Command {
 				}
 				input["lead"] = lead
 			}
+			if cmd.Flags().Changed("folder") {
+				folderRef, err := parseProjectFolderRef(folder)
+				if err != nil {
+					return err
+				}
+				input["folder_id"] = folderRef
+			}
 			var raw json.RawMessage
 			if err := client.Do(cmd.Context(), http.MethodPost, projectsPath, input, &raw); err != nil {
 				return err
@@ -231,6 +241,7 @@ func projectCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&priority, "priority", "", "Project priority (none, low, medium, high, urgent)")
 	cmd.Flags().StringVar(&icon, "icon", "", "Project icon")
 	cmd.Flags().StringVar(&leadMember, "lead-member", "", "Project lead member UUID or none")
+	cmd.Flags().StringVar(&folder, "folder", "", "Project folder UUID or none")
 	return cmd
 }
 
@@ -241,6 +252,7 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 		priority   string
 		icon       string
 		leadMember string
+		folder     string
 	)
 	cmd := &cobra.Command{
 		Use:   "update <id>",
@@ -274,6 +286,13 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 				}
 				input["lead"] = lead
 			}
+			if cmd.Flags().Changed("folder") {
+				folderRef, err := parseProjectFolderRef(folder)
+				if err != nil {
+					return err
+				}
+				input["folder_id"] = folderRef
+			}
 			if len(input) == 0 {
 				return usageError("provide at least one field to update")
 			}
@@ -295,6 +314,7 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&priority, "priority", "", "Project priority")
 	cmd.Flags().StringVar(&icon, "icon", "", "Project icon")
 	cmd.Flags().StringVar(&leadMember, "lead-member", "", "Project lead member UUID or none")
+	cmd.Flags().StringVar(&folder, "folder", "", "Project folder UUID or none")
 	return cmd
 }
 
