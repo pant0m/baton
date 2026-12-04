@@ -413,7 +413,7 @@ export function ChatComposer({
   const readOnly = chatArchived || agentArchived;
   const canSend = !readOnly && !executorBlocked;
   const isBusy = activeRun !== null && (activeRun.status === "claimed" || activeRun.status === "running");
-  const isSteerable = activeRun?.status === "running" && activeRun.steerable;
+  const isSteerable = !selectedSkill && activeRun?.status === "running" && activeRun.steerable;
   const selectedMode: ChatBusyAction = isSteerable ? busyPreference : "queue";
   const placeholder = isBusy
     ? t(selectedMode === "steer" ? "chatSteerPlaceholder" : "chatQueuePlaceholder")
@@ -991,7 +991,7 @@ export function ChatComposer({
                   </div>
                 ) : (
                   <p role="status" className="text-caption text-muted">
-                    {t(activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
+                    {t(selectedSkill ? "chatBusySkillQueueHint" : activeRun?.status === "running" ? "chatBusyRunningQueueHint" : "chatBusyStartingHint")}
                   </p>
                 )
               ) : null}

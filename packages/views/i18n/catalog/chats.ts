@@ -145,6 +145,7 @@ export const chatMessages = {
   chatBusyQueue: "这轮结束后再开始",
   chatBusyStartingHint: "正在启动，消息将按顺序排队发送",
   chatBusyRunningQueueHint: "智能体正在回复，新消息将按顺序排队发送",
+  chatBusySkillQueueHint: "带技能的消息将在这轮结束后发送",
   chatSteerPlaceholder: "插话到当前运行…",
   chatQueuePlaceholder: "排队发送（当前回复结束后开始）…",
   chatComposerAttach: "上传图片或文件",

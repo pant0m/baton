@@ -1,4 +1,5 @@
 import type { AgentWorkload } from "@baton/core";
+import { isMarkdownLiteralAt } from "@baton/editor/markdown-source";
 import { Avatar, Badge, StatusDot } from "@baton/ui";
 import { Fragment } from "react";
 import { t, type MessageKey } from "../i18n";
@@ -87,7 +88,8 @@ export function detectComposerTrigger(
     const skillMatch = /(?:^|\s)\/([^\s/]*)$/u.exec(before);
     if (skillMatch) {
       const term = skillMatch[1] ?? "";
-      return { kind: "skill", start: selectionEnd - term.length - 1, end: selectionEnd, term };
+      const start = selectionEnd - term.length - 1;
+      if (!isMarkdownLiteralAt(value, start)) return { kind: "skill", start, end: selectionEnd, term };
     }
   }
   return undefined;

@@ -814,6 +814,9 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		if skillSlug != "" && (!utf8.ValidString(skillSlug) || utf8.RuneCountInString(skillSlug) > 128 || strings.ContainsFunc(skillSlug, unicode.IsControl)) {
 			return ErrValidation{Field: "skill_slug", Message: "expected at most 128 characters without controls"}
 		}
+		if skillSlug != "" && in.BusyAction == "steer" {
+			return ErrValidation{Field: "busy_action", Message: "a selected skill requires a new chat turn"}
+		}
 		if in.ContextProjectID != nil {
 			if *in.ContextProjectID == uuid.Nil {
 				return ErrValidation{Field: "context_project_id", Message: "project must belong to this workspace"}

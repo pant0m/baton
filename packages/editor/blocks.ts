@@ -1,10 +1,8 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import gfm from "remark-gfm";
 import stringify from "remark-stringify";
 import type { Root } from "mdast";
+import { markdownSource } from "./markdown-source";
 
-export const markdown = unified().use(remarkParse).use(gfm).use(stringify);
+export const markdown = markdownSource().use(stringify);
 export function sourceBlocks(source: string, tree: Root): string[] {
   if (!tree.children.length) return source ? [source] : [];
   const starts = [0];
