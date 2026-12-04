@@ -540,6 +540,14 @@ test("slash menu hides on no match, matches Chinese keywords, and unwraps blocks
   const listbox = await screen.findByRole("listbox", { name: t("docInsertBlock") });
   expect(within(listbox).getByRole("option", { name: t("docBlockTasks") })).toBeTruthy();
 
+  // Pinyin syllables and initials match Chinese block items in the live editor.
+  act(() => {
+    ed.commands.setContent("<p>/dm</p>");
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1);
+  });
+  const pinyinList = await screen.findByRole("listbox", { name: t("docInsertBlock") });
+  expect(within(pinyinList).getByRole("option", { name: t("docBlockCode") })).toBeTruthy();
+
   // Inside a blockquote, slash conversion clears the blockquote wrapper cleanly.
   act(() => {
     ed.commands.setContent("<blockquote><p>/h2</p></blockquote>");
