@@ -439,7 +439,9 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
         </Button>
       </div>
       <CommentAnnotationTray issueId={issueId} agents={names.agents} tray={annotationTray} />
-      <NewComment {...context} compact />
+      <div data-main-composer="true">
+        <NewComment {...context} compact />
+      </div>
     </div>
     {inspectedRun && (
       <RunLogModal

@@ -1,0 +1,188 @@
+import {
+  issueQueryOptions, paths, pinsQueryOptions, useCreatePinMutation, useDeleteIssueMutation,
+  useDeletePinMutation, useMarkIssueDuplicateMutation,
+  type IssueDetail, type Status,
+} from "@baton/core";
+import { Badge, Button, ConfirmDialog, Menu, MoreHorizontalIcon, useCopy, type MenuItem } from "@baton/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { t } from "../i18n";
+import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { NavigationLink } from "../platform/navigation";
+import { useWorkspace } from "../platform/workspace-guard";
+import { errorMessage } from "../shared/error-message";
+import { IssueHoverCard } from "../shared/issue-hover-card";
+import { statusLabel } from "../shared/status-label";
+
+export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; statuses: readonly Status[] }) {
+  const api = useApi();
+  const { id, slug } = useWorkspace();
+  const canonicalRef = issue.duplicateOfId ?? "";
+  const canonicalQuery = useQuery({
+    ...issueQueryOptions(api, id, canonicalRef),
+    enabled: Boolean(canonicalRef),
+  });
+  const markDuplicate = useMarkIssueDuplicateMutation(api, id);
+  const canonical = canonicalQuery.data?.identifier ?? issue.duplicateOfIdentifier ?? issue.duplicateOfId;
+  if (!issue.duplicateOfId || !canonical) return null;
+  const canonicalStatus = canonicalQuery.data
+    ? statuses.find(item => item.key === canonicalQuery.data.statusKey) ?? canonicalQuery.data.statusKey
+    : undefined;
+
+  return (
+    <div
+      data-testid="issue-duplicate-banner"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warning-ink/25 bg-warning-surface/70 px-3 py-2 text-caption"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <IssueHoverCard identifier={canonical} slug={slug} statuses={statuses}>
+          <NavigationLink
+            variant="title"
+            href={paths.issue(slug, canonical)}
+            className="inline-flex min-w-0 flex-wrap items-baseline gap-1.5 font-medium text-warning-ink!"
+          >
+            <span>{t("issueDuplicateBanner", { identifier: canonical })}</span>
+            {canonicalQuery.data?.title && (
+              <span className="truncate font-normal text-ink/85">{canonicalQuery.data.title}</span>
+            )}
+          </NavigationLink>
+        </IssueHoverCard>
+        {canonicalStatus && <Badge tone="neutral">{statusLabel(canonicalStatus)}</Badge>}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="min-h-7 px-2 text-caption"
+        loading={markDuplicate.isPending}
+        onClick={() => { void markDuplicate.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}
+      >
+        {t("issueDuplicateClear")}
+      </Button>
+      {markDuplicate.isError && (
+        <p role="alert" className="w-full text-caption text-error">{errorMessage(markDuplicate.error)}</p>
+      )}
+    </div>
+  );
+}
+
+export function IssueActionsMenu({
+  issue,
+  onRename,
+  onCreateSubtask,
+  onCopied,
+  onPinError,
+  onDeleting,
+  onDeleted,
+}: {
+  issue: IssueDetail;
+  onRename: () => void;
+  onCreateSubtask: () => void;
+  onCopied: (message: string) => void;
+  onPinError: (error: unknown) => void;
+  onDeleting?: (value: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const api = useApi();
+  const { id, slug, role } = useWorkspace();
+  const { me } = useAuth();
+  const pins = useQuery(pinsQueryOptions(api, id));
+  const createPin = useCreatePinMutation(api, id);
+  const deletePin = useDeletePinMutation(api, id);
+  const remove = useDeleteIssueMutation(api, id);
+  const { copy: writeClipboard } = useCopy();
+  const [confirm, setConfirm] = useState(false);
+  const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
+  const canDelete = role === "owner" || role === "admin" ||
+    (issue.creator.type === "member" && issue.creator.id === me.user.id);
+
+  function copy(value: string, label: string) {
+    void writeClipboard(value).then(ok => {
+      if (ok) onCopied(label);
+    });
+  }
+
+  function fullIssueUrl() {
+    const href = paths.issue(slug, issue.identifier);
+    return typeof window === "undefined" ? href : `${window.location.origin}${href}`;
+  }
+
+  const items: MenuItem[] = [
+    { id: "rename", label: t("issueActionRename"), onSelect: () => onRename() },
+    { id: "subtask", label: t("issueActionCreateSubtask"), onSelect: () => onCreateSubtask() },
+    {
+      id: "new-tab",
+      label: t("issueActionOpenInNewTab"),
+      onSelect: () => {
+        if (typeof window !== "undefined") {
+          window.open(paths.issue(slug, issue.identifier), "_blank", "noopener,noreferrer");
+        }
+      },
+    },
+    {
+      id: "pin",
+      label: t(pinned ? "issueActionUnpinFromSidebar" : "issueActionPinToSidebar"),
+      separatorBefore: true,
+      disabled: !pins.data || createPin.isPending || deletePin.isPending,
+      onSelect: () => {
+        onPinError(undefined);
+        createPin.reset();
+        deletePin.reset();
+        const mutation = pinned ? deletePin : createPin;
+        void mutation.mutateAsync({ itemType: "issue", itemId: issue.id }).catch(cause => onPinError(cause));
+      },
+    },
+    {
+      id: "copy-link",
+      label: t("issueActionCopyLink"),
+      onSelect: () => copy(fullIssueUrl(), t("issueCardLinkCopied", { identifier: issue.identifier })),
+    },
+    {
+      id: "copy-title-link",
+      label: t("issueActionCopyTitleLink"),
+      onSelect: () => copy(`${issue.identifier} ${issue.title}\n${fullIssueUrl()}`, t("issueCardTitleLinkCopied", { identifier: issue.identifier })),
+    },
+    {
+      id: "copy-id",
+      label: t("issueActionCopyId"),
+      onSelect: () => copy(issue.identifier, t("issueIdCopied", { identifier: issue.identifier })),
+    },
+    ...(canDelete ? [{
+      id: "delete",
+      label: t("issueDelete"),
+      separatorBefore: true,
+      danger: true,
+      onSelect: () => {
+        remove.reset();
+        setConfirm(true);
+      },
+    }] : []),
+  ];
+
+  return (
+    <>
+      <Menu
+        label={t("issueMoreActions")}
+        align="end"
+        items={items}
+        triggerClassName="min-h-8 px-2"
+        icon={<MoreHorizontalIcon />}
+      />
+      {canDelete && confirm && (
+        <ConfirmDialog
+          title={t("issueConfirmDelete")}
+          cancelLabel={t("cancel")}
+          pending={remove.isPending}
+          error={remove.isError ? errorMessage(remove.error) : undefined}
+          onClose={() => setConfirm(false)}
+          onConfirm={() => {
+            onDeleting?.(true);
+            void remove.mutateAsync(issue.id).then(onDeleted, () => onDeleting?.(false));
+          }}
+        >
+          <p className="text-muted">{t("issueDeleteWarning")}</p>
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}

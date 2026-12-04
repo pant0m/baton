@@ -1,12 +1,15 @@
-import { createApiClient, createMemoryStorage } from "@baton/core";
+import { createApiClient, createMemoryStorage, ProjectListItemSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { KeyboardShortcutsDialog } from "../layout/keyboard-shortcuts-dialog";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
 import { IssueViewProvider } from "../shared/issue-view-provider";
 import { activeAgent, me, setup, workspace } from "../test-support";
 import { IssuePage } from "./issue-page";
+import { IssuePeekDrawer } from "./issue-peek-drawer";
 import { failure, issue, project } from "./issue-test-support";
 
 const date = "2026-12-01T10:00:00Z";
@@ -506,4 +509,156 @@ test("comments persist drafts across remount, expose overflow actions and deep-l
   const restored = await screen.findByRole("textbox", { name: t("issueCommentBody") });
   expect((restored as HTMLTextAreaElement).value).toBe("Unsent comment draft");
   secondMount.unmount();
+});
+
+test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/ and documents them in KeyboardShortcutsDialog", async () => {
+  const { writes, unmount } = mountDetail();
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+
+  // S opens quick status dialog
+  fireEvent.keyDown(window, { key: "s" });
+  const statusDialog = await screen.findByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-20" }) });
+  fireEvent.click(within(statusDialog).getByRole("button", { name: t("statusInProgress") }));
+  await waitFor(() => expect(writes.some(w => JSON.stringify(w.body) === JSON.stringify({ status_key: "in_progress" }))).toBe(true));
+
+  // Shift+P opens quick project dialog
+  fireEvent.keyDown(window, { key: "P", shiftKey: true });
+  const projectDialog = await screen.findByRole("dialog", { name: t("issueQuickProjectTitle", { identifier: "ACM-20" }) });
+  fireEvent.click(within(projectDialog).getByRole("button", { name: t("issueNoProject") }));
+  await waitFor(() => expect(writes.some(w => JSON.stringify(w.body) === JSON.stringify({ project_id: null }))).toBe(true));
+
+  // Cmd+/ toggles desktop sidebar
+  expect(screen.getByRole("complementary", { name: t("issueFields") })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "/", metaKey: true });
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: t("issueFields") })).toBeNull());
+  fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+  expect(await screen.findByRole("complementary", { name: t("issueFields") })).toBeTruthy();
+
+  // R focuses the comment composer, and typing 's' inside the composer does NOT open status triage
+  fireEvent.keyDown(window, { key: "r" });
+  const composer = screen.getByRole("textbox", { name: t("issueCommentBody") });
+  expect(document.activeElement).toBe(composer);
+  fireEvent.keyDown(composer, { key: "s" });
+  expect(screen.queryByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-20" }) })).toBeNull();
+  unmount();
+
+  // KeyboardShortcutsDialog documents the Issue detail group
+  setup(<KeyboardShortcutsDialog onClose={() => {}} />, { cachedMe: me });
+  expect(await screen.findByRole("heading", { name: t("shortcutsGroupIssueDetail") })).toBeTruthy();
+  expect(screen.getByText(t("shortcutIssueToggleSidebar"))).toBeTruthy();
+});
+
+test("upgraded side peek drawer supports Prev/Next stepping, wrapping property chips, editable description, sub-issues, comments, and delete-to-next", async () => {
+  let issue1 = { ...issue(31, "todo", { title: "First peek task", description: "Initial spec" }), attachments: [] };
+  const issue2 = { ...issue(32, "in_progress", { title: "Second peek task", description: "Second spec" }), attachments: [] };
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const path = url.pathname;
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (path === "/api/issues/id-31" || path === "/api/issues/ACM-31") {
+      if (method === "PATCH" && body && typeof body === "object") {
+        issue1 = { ...issue1, ...(body as Record<string, unknown>), revision: issue1.revision + 1 };
+      }
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      return Response.json(issue1);
+    }
+    if (path === "/api/issues/id-32" || path === "/api/issues/ACM-32") return Response.json(issue2);
+    if (path === "/api/statuses") {
+      return Response.json({
+        statuses: [
+          { key: "todo", name: "Todo", category: "unstarted", position: 0, color: "#94a3b8", is_builtin: true },
+          { key: "in_progress", name: "In Progress", category: "started", position: 1, color: "#3b82f6", is_builtin: true },
+        ],
+      });
+    }
+    if (path === "/api/workflows") {
+      return Response.json({
+        workflows: [{
+          id: "default", name: "Default", description: "", is_default: true, created_by: null, created_at: date, updated_at: date,
+          steps: ["todo", "in_progress"].map((status_key, position) => ({
+            status_key, position, handler: { type: "none", id: null }, instructions: "",
+            next_status_key: null, back_status_key: null, effective_next_status_key: null,
+          })),
+        }],
+      });
+    }
+    if (path === "/api/members") return Response.json({ members: [{ user_id: aliceId, name: "Alice", email: "alice@example.test", role: "owner" }] });
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/agents/workload") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/labels") return Response.json({ labels: [] });
+    if (path === "/api/issue-types") return Response.json({ issue_types: [] });
+    if (path === "/api/pins") return Response.json({ pins: [] });
+    if (path.endsWith("/children")) return Response.json({ issues: [] });
+    if (path.endsWith("/comments")) return Response.json({ comments: [] });
+    if (path.endsWith("/comments/preview")) return Response.json({ recipients: [] });
+    if (path.endsWith("/activities")) return Response.json({ activities: [] });
+    if (path.endsWith("/runs")) return Response.json({ runs: [], next_cursor: null });
+    if (path.endsWith("/reviews")) return Response.json({ reviews: [] });
+    if (path.endsWith("/wakeups")) return Response.json({ wakeups: [] });
+    if (path === "/api/docs") return Response.json({ docs: [] });
+    return failure("not_found", 404);
+  });
+
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  const statuses = [
+    { key: "todo", name: "Todo", category: "unstarted" as const, position: 0, color: "#94a3b8", isBuiltin: true },
+    { key: "in_progress", name: "In Progress", category: "started" as const, position: 1, color: "#3b82f6", isBuiltin: true },
+  ];
+  const selectedHistory: string[] = [];
+  const onClose = vi.fn();
+
+  function PeekHarness() {
+    const [currentId, setCurrentId] = useState(issue1.id);
+    return (
+      <AuthGuard>
+        <WorkspaceGuard slug={workspace.slug}>
+          <IssueViewProvider storage={createMemoryStorage()}>
+            <IssuePeekDrawer
+              issueRef={currentId}
+              issueIds={[issue1.id, issue2.id]}
+              onSelectIssue={next => {
+                selectedHistory.push(next);
+                setCurrentId(next);
+              }}
+              statuses={statuses}
+              statusName={key => (key === "todo" ? t("statusTodo") : t("statusInProgress"))}
+              projects={[ProjectListItemSchema.parse(project)]}
+              members={[{ userId: aliceId, name: "Alice", email: "alice@example.test", role: "owner", avatar: "" }]}
+              agents={[]}
+              onClose={onClose}
+            />
+          </IssueViewProvider>
+        </WorkspaceGuard>
+      </AuthGuard>
+    );
+  }
+
+  setup(<PeekHarness />, { api, cachedMe: me });
+  const drawer = await screen.findByRole("complementary", { name: t("issuePeekDrawerLabel") });
+  expect(await within(drawer).findByText("First peek task")).toBeTruthy();
+  expect(within(drawer).getByText("1 / 2")).toBeTruthy();
+
+  // Sub-issues and timeline composer are available inside peek drawer
+  expect(within(drawer).getByRole("region", { name: t("issueChildren") })).toBeTruthy();
+  expect(within(drawer).getByRole("textbox", { name: t("issueCommentBody") })).toBeTruthy();
+
+  // Step Next button advances to issue 2
+  fireEvent.click(within(drawer).getByRole("button", { name: t("issuePeekNext") }));
+  expect(await within(drawer).findByText("Second peek task")).toBeTruthy();
+  expect(within(drawer).getByText("2 / 2")).toBeTruthy();
+
+  // Step Prev returns to issue 1
+  fireEvent.click(within(drawer).getByRole("button", { name: t("issuePeekPrev") }));
+  expect(await within(drawer).findByText("First peek task")).toBeTruthy();
+
+  // Deleting issue 1 from peek overflow menu steps to issue 2 instead of closing
+  fireEvent.click(within(drawer).getByRole("button", { name: t("issueMoreActions") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueDelete") }));
+  const confirm = await screen.findByRole("dialog", { name: t("issueConfirmDelete") });
+  fireEvent.click(within(confirm).getByRole("button", { name: t("issueConfirmDelete") }));
+  await waitFor(() => expect(selectedHistory.at(-1)).toBe(issue2.id));
+  expect(onClose).not.toHaveBeenCalled();
 });

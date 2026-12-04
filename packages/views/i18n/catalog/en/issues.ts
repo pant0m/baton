@@ -843,4 +843,10 @@ export const issueMessagesEn = {
   issueNewCommentsCount: "{count} new [count|comment|comments]",
   issueOutlineToggle: "Outline",
   issueOutlineTitle: "Task outline",
+  issuePeekPrev: "Previous issue",
+  issuePeekNext: "Next issue",
+  issueQuickProjectTitle: "Change project for {identifier}",
+  issueQuickDatesTitle: "Set dates for {identifier}",
+  issueQuickActionsDialogTitle: "Run quick action on {identifier}",
+  issueQuickActionsEmpty: "No quick actions configured in this workspace.",
 } satisfies Record<keyof typeof issueMessages, string>;

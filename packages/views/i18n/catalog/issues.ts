@@ -819,4 +819,10 @@ export const issueMessages = {
   issueNewCommentsCount: "{count} 条新评论",
   issueOutlineToggle: "目录",
   issueOutlineTitle: "任务导航",
+  issuePeekPrev: "上一个任务",
+  issuePeekNext: "下一个任务",
+  issueQuickProjectTitle: "更改 {identifier} 的项目",
+  issueQuickDatesTitle: "设置 {identifier} 的日期",
+  issueQuickActionsDialogTitle: "对 {identifier} 执行快捷操作",
+  issueQuickActionsEmpty: "工作区还没有配置快捷操作。",
 } as const;

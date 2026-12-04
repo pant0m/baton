@@ -2,33 +2,30 @@
 
 import {
   ApiError, issueQueryOptions, membersQueryOptions,
-  paths, pinsQueryOptions, projectsQueryOptions, statusesQueryOptions,
-  useCreatePinMutation, useDeleteIssueMutation, useDeletePinMutation, useMarkIssueDuplicateMutation,
+  paths, projectsQueryOptions, statusesQueryOptions,
   useMarkIssueReadMutation, useUpdateIssueMutation,
   adoptIssueText, invalidateIssueActivities, primeIssueDetail,
-  type IssueDetail, type Status, type UpdateIssueInput,
+  type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
 import {
-  Badge, Button, Callout, CollapseSidebarIcon, ColorSwatch, ConfirmDialog, Drawer,
-  ExpandSidebarIcon, IconButton, Menu, MoreHorizontalIcon, useCopy, type MenuItem,
+  Button, Callout, CollapseSidebarIcon, ColorSwatch, Drawer,
+  ExpandSidebarIcon, IconButton,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
-import { IssueHoverCard } from "../shared/issue-hover-card";
 import { useOptionalIssueView } from "../shared/issue-view-provider";
 import { LoadFeedback } from "../shared/load-feedback";
-import { statusLabel } from "../shared/status-label";
 import { CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
 import { DescriptionEditor } from "./description-editor";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
+import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
 import { IssueOutlineToggle } from "./issue-outline-toggle";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
@@ -38,184 +35,14 @@ import { IssueTitle } from "./issue-title";
 import { IssueSubscriptionToggle } from "./issue-wakeups-section";
 import { SubIssues } from "./sub-issues";
 import { Timeline } from "./timeline";
+import { useIssueDetailShortcuts, type IssueDetailDialogMode } from "./use-issue-detail-shortcuts";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const IssueRunHeader = lazy(() => import("./issue-run-header"));
 const IssueSummonSection = lazy(() => import("./issue-summon-section").then(module => ({ default: module.IssueSummonSection })));
 const IssueHandoffSection = lazy(() => import("./issue-handoff-section"));
 const IssueDeliverablesSection = lazy(() => import("./issue-deliverables-section").then(module => ({ default: module.IssueDeliverablesSection })));
-
-function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; statuses: readonly Status[] }) {
-  const api = useApi();
-  const { id, slug } = useWorkspace();
-  const canonicalRef = issue.duplicateOfId ?? "";
-  const canonicalQuery = useQuery({
-    ...issueQueryOptions(api, id, canonicalRef),
-    enabled: Boolean(canonicalRef),
-  });
-  const markDuplicate = useMarkIssueDuplicateMutation(api, id);
-  const canonical = canonicalQuery.data?.identifier ?? issue.duplicateOfIdentifier ?? issue.duplicateOfId;
-  if (!issue.duplicateOfId || !canonical) return null;
-  const canonicalStatus = canonicalQuery.data
-    ? statuses.find(item => item.key === canonicalQuery.data.statusKey) ?? canonicalQuery.data.statusKey
-    : undefined;
-
-  return (
-    <div
-      data-testid="issue-duplicate-banner"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warning-ink/25 bg-warning-surface/70 px-3 py-2 text-caption"
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <IssueHoverCard identifier={canonical} slug={slug} statuses={statuses}>
-          <NavigationLink
-            variant="title"
-            href={paths.issue(slug, canonical)}
-            className="inline-flex min-w-0 flex-wrap items-baseline gap-1.5 font-medium text-warning-ink!"
-          >
-            <span>{t("issueDuplicateBanner", { identifier: canonical })}</span>
-            {canonicalQuery.data?.title && (
-              <span className="truncate font-normal text-ink/85">{canonicalQuery.data.title}</span>
-            )}
-          </NavigationLink>
-        </IssueHoverCard>
-        {canonicalStatus && <Badge tone="neutral">{statusLabel(canonicalStatus)}</Badge>}
-      </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-h-7 px-2 text-caption"
-        loading={markDuplicate.isPending}
-        onClick={() => { void markDuplicate.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}
-      >
-        {t("issueDuplicateClear")}
-      </Button>
-      {markDuplicate.isError && (
-        <p role="alert" className="w-full text-caption text-error">{errorMessage(markDuplicate.error)}</p>
-      )}
-    </div>
-  );
-}
-
-function IssueActionsMenu({
-  issue,
-  onRename,
-  onCreateSubtask,
-  onCopied,
-  onPinError,
-  onDeleting,
-  onDeleted,
-}: {
-  issue: IssueDetail;
-  onRename: () => void;
-  onCreateSubtask: () => void;
-  onCopied: (message: string) => void;
-  onPinError: (error: unknown) => void;
-  onDeleting: (value: boolean) => void;
-  onDeleted: () => void;
-}) {
-  const api = useApi();
-  const { id, slug, role } = useWorkspace();
-  const { me } = useAuth();
-  const pins = useQuery(pinsQueryOptions(api, id));
-  const createPin = useCreatePinMutation(api, id);
-  const deletePin = useDeletePinMutation(api, id);
-  const remove = useDeleteIssueMutation(api, id);
-  const [confirm, setConfirm] = useState(false);
-  const { copy: writeClipboard } = useCopy();
-  const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
-  const canDelete = role === "owner" || role === "admin" ||
-    (issue.creator.type === "member" && issue.creator.id === me.user.id);
-
-  function copy(value: string, label: string) {
-    void writeClipboard(value).then(ok => {
-      if (ok) onCopied(label);
-    });
-  }
-
-  function fullIssueUrl() {
-    const href = paths.issue(slug, issue.identifier);
-    return typeof window === "undefined" ? href : `${window.location.origin}${href}`;
-  }
-
-  const items: MenuItem[] = [
-    { id: "rename", label: t("issueActionRename"), onSelect: () => onRename() },
-    { id: "subtask", label: t("issueActionCreateSubtask"), onSelect: () => onCreateSubtask() },
-    {
-      id: "new-tab",
-      label: t("issueActionOpenInNewTab"),
-      onSelect: () => {
-        if (typeof window !== "undefined") {
-          window.open(paths.issue(slug, issue.identifier), "_blank", "noopener,noreferrer");
-        }
-      },
-    },
-    {
-      id: "pin",
-      label: t(pinned ? "issueActionUnpinFromSidebar" : "issueActionPinToSidebar"),
-      separatorBefore: true,
-      disabled: !pins.data || createPin.isPending || deletePin.isPending,
-      onSelect: () => {
-        onPinError(undefined);
-        createPin.reset();
-        deletePin.reset();
-        const mutation = pinned ? deletePin : createPin;
-        void mutation.mutateAsync({ itemType: "issue", itemId: issue.id }).catch(cause => onPinError(cause));
-      },
-    },
-    {
-      id: "copy-link",
-      label: t("issueActionCopyLink"),
-      onSelect: () => copy(fullIssueUrl(), t("issueCardLinkCopied", { identifier: issue.identifier })),
-    },
-    {
-      id: "copy-title-link",
-      label: t("issueActionCopyTitleLink"),
-      onSelect: () => copy(`${issue.identifier} ${issue.title}\n${fullIssueUrl()}`, t("issueCardTitleLinkCopied", { identifier: issue.identifier })),
-    },
-    {
-      id: "copy-id",
-      label: t("issueActionCopyId"),
-      onSelect: () => copy(issue.identifier, t("issueIdCopied", { identifier: issue.identifier })),
-    },
-    ...(canDelete ? [{
-      id: "delete",
-      label: t("issueDelete"),
-      separatorBefore: true,
-      danger: true,
-      onSelect: () => {
-        remove.reset();
-        setConfirm(true);
-      },
-    }] : []),
-  ];
-
-  return (
-    <>
-      <Menu
-        label={t("issueMoreActions")}
-        align="end"
-        items={items}
-        triggerClassName="min-h-8 px-2"
-        icon={<MoreHorizontalIcon />}
-      />
-      {canDelete && confirm && (
-        <ConfirmDialog
-          title={t("issueConfirmDelete")}
-          cancelLabel={t("cancel")}
-          pending={remove.isPending}
-          error={remove.isError ? errorMessage(remove.error) : undefined}
-          onClose={() => setConfirm(false)}
-          onConfirm={() => {
-            onDeleting(true);
-            void remove.mutateAsync(issue.id).then(onDeleted, () => onDeleting(false));
-          }}
-        >
-          <p className="text-muted">{t("issueDeleteWarning")}</p>
-        </ConfirmDialog>
-      )}
-    </>
-  );
-}
+const IssueDetailQuickDialogs = lazy(() => import("./issue-detail-quick-dialogs").then(module => ({ default: module.IssueDetailQuickDialogs })));
 
 function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   issue: IssueDetail; routeRef: string; apiBase: string;
@@ -224,6 +51,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const cache = useQueryClient();
+  const rootRef = useRef<HTMLDivElement>(null);
   const view = useOptionalIssueView(id);
   const [localSidebarOpen, setLocalSidebarOpen] = useState(true);
   const sidebarOpen = view ? view.issueDetailSidebarOpen : localSidebarOpen;
@@ -232,6 +60,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     else setLocalSidebarOpen(prev => !prev);
   };
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [quickDialog, setQuickDialog] = useState<IssueDetailDialogMode | null>(null);
   const [renameSeq, setRenameSeq] = useState(0);
   const [createChildSeq, setCreateChildSeq] = useState(0);
   const [copiedNotice, setCopiedNotice] = useState<string>();
@@ -242,6 +71,17 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     const timer = window.setTimeout(() => setCopiedNotice(undefined), 2000);
     return () => window.clearTimeout(timer);
   }, [copiedNotice]);
+
+  useIssueDetailShortcuts({
+    onOpenDialog: setQuickDialog,
+    onFocusComposer: () => {
+      const box = rootRef.current?.querySelector<HTMLTextAreaElement>('[data-main-composer="true"] textarea');
+      if (!box) return;
+      box.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      box.focus();
+    },
+    onToggleSidebar: toggleSidebar,
+  });
 
   const annotationTray = useAnnotationTrayState();
   const statuses = useQuery(statusesQueryOptions(api, id));
@@ -294,7 +134,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
 
   return (
     <CommentAnnotationTrayProvider value={annotationTray}>
-      <div className="@container mx-auto grid max-w-7xl gap-5">
+      <div ref={rootRef} className="@container mx-auto grid max-w-7xl gap-5">
         <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-divider/70 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">
             <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
@@ -518,6 +358,23 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               className="border-0 bg-transparent p-0"
             />
           </Drawer>
+        )}
+
+        {quickDialog && (
+          <Suspense fallback={null}>
+            <IssueDetailQuickDialogs
+              key={`${quickDialog}:${issue.id}`}
+              mode={quickDialog}
+              issue={issue}
+              statuses={references.statuses}
+              members={references.members}
+              membersTruncated={references.membersTruncated}
+              agents={agents}
+              projects={references.projects}
+              save={save}
+              onClose={() => setQuickDialog(null)}
+            />
+          </Suspense>
         )}
       </div>
     </CommentAnnotationTrayProvider>

@@ -259,7 +259,9 @@ test("opens IssuePeekDrawer via Space shortcut, auto-marks unread issues read, e
   );
 
   // Quick-edit priority inside IssuePeekDrawer.
-  fireEvent.change(within(drawer).getByLabelText(t("issuePriority")), { target: { value: "urgent" } });
+  fireEvent.click(within(drawer).getByRole("button", { name: t("issuePriority") }));
+  const priorityMenu = await screen.findByRole("menu", { name: t("issuePriority") });
+  fireEvent.click(within(priorityMenu).getByRole("menuitemradio", { name: t("projectPriorityUrgent") }));
   await waitFor(() =>
     expect(writes).toContainEqual({
       path: "/api/issues/id-1",
@@ -677,9 +679,10 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
   fireEvent.click(screen.getByRole("menuitem", { name: t("issueRelationDuplicate") }));
   fill(t("issueDuplicateInputLabel"), "#ACM-2");
   fireEvent.click(screen.getByRole("button", { name: t("issueDuplicateConfirm") }));
-  await screen.findAllByText(t("issueDuplicateBanner", { identifier: "ACM-2" }));
-  fireEvent.click(screen.getByRole("button", { name: t("issueDuplicateClear") }));
-  await waitFor(() => expect(screen.queryByText(t("issueDuplicateBanner", { identifier: "ACM-2" }))).toBeNull());
+  const dupBanner = await screen.findByTestId("issue-duplicate-banner");
+  expect(within(dupBanner).getByText(t("issueDuplicateBanner", { identifier: "ACM-2" }))).toBeTruthy();
+  fireEvent.click(within(dupBanner).getByRole("button", { name: t("issueDuplicateClear") }));
+  await waitFor(() => expect(screen.queryByTestId("issue-duplicate-banner")).toBeNull());
 
   // Schedule, expand, reschedule, and cancel an issue wakeup.
   fireEvent.click(screen.getByRole("button", { name: t("issueWakeupAdd") }));
@@ -794,7 +797,11 @@ test("peek status editing confirms starting an assigned issue from backlog", asy
   fireEvent.keyDown(window, { key: "j" });
   fireEvent.keyDown(window, { key: " ", code: "Space" });
   const drawer = await screen.findByRole("complementary", { name: t("issuePeekDrawerLabel") });
-  fireEvent.change(await within(drawer).findByLabelText(t("issueStatus")), { target: { value: "todo" } });
+  const statusButton = await within(drawer).findByRole("button", { name: t("issueStatus") });
+  await waitFor(() => expect((statusButton as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(statusButton);
+  const statusMenu = await screen.findByRole("menu", { name: t("issueStatus") });
+  fireEvent.click(within(statusMenu).getByRole("menuitemradio", { name: t("statusTodo") }));
   const start = await screen.findByRole("dialog", { name: t("issueBacklogStartTitle") });
   expect(writes).toEqual([]);
   fireEvent.click(within(start).getByRole("button", { name: t("issueBacklogStart") }));
