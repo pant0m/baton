@@ -5,23 +5,65 @@ import (
 	"testing"
 
 	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
 )
 
-func TestChatAutoModePrompts(t *testing.T) {
+func TestChatPlatformInstructionsAndModePrompts(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		chief      bool
-		auto       bool
+		platform   *protocol.PlatformInstructions
 		visibility string
 		wantMode   string
 	}{
-		{"chief autopilot", true, true, "private", "AUTOPILOT (AUTO)"},
-		{"chief confirm first", true, false, "private", "CONFIRM FIRST"},
-		{"shared chief autopilot", true, true, "workspace", "AUTOPILOT (AUTO)"},
-		{"shared chief confirm first", true, false, "workspace", "CONFIRM FIRST"},
-		{"shared non chief", false, true, "workspace", ""},
-		{"private non chief", false, true, "private", ""},
-		{"legacy private non chief", false, false, "", ""},
+		{
+			name:  "chief autopilot from server",
+			chief: true,
+			platform: &protocol.PlatformInstructions{
+				SystemSection:   "You are the workspace Chief of Staff, named 接力官. In this private chat, follow the bundled baton-chief-of-staff skill.",
+				ChatModeSection: "Execution mode: AUTOPILOT (AUTO). Act directly via $BATON_CLI.\nWait for explicit confirmation of the preview before creating or substantially changing an agent or squad.",
+			},
+			visibility: "private",
+			wantMode:   "AUTOPILOT (AUTO)",
+		},
+		{
+			name:  "chief confirm first from server",
+			chief: true,
+			platform: &protocol.PlatformInstructions{
+				SystemSection:   "You are the workspace Chief of Staff, named 接力官. In this shared workspace topic, follow the bundled baton-chief-of-staff skill.",
+				ChatModeSection: "Execution mode: CONFIRM FIRST. Present a concise plan.\nWait for explicit confirmation of the preview before creating or substantially changing an agent or squad.",
+			},
+			visibility: "workspace",
+			wantMode:   "CONFIRM FIRST",
+		},
+		{
+			name:       "new daemon old server chief without platform instructions",
+			chief:      true,
+			platform:   nil,
+			visibility: "private",
+			wantMode:   "",
+		},
+		{
+			name:       "shared non chief",
+			chief:      false,
+			platform:   nil,
+			visibility: "workspace",
+			wantMode:   "",
+		},
+		{
+			name:       "private non chief",
+			chief:      false,
+			platform:   nil,
+			visibility: "private",
+			wantMode:   "",
+		},
+		{
+			name:       "legacy private non chief",
+			chief:      false,
+			platform:   nil,
+			visibility: "",
+			wantMode:   "",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bundle := &protocol.RunExecutionBundle{
@@ -30,10 +72,10 @@ func TestChatAutoModePrompts(t *testing.T) {
 					IsChiefOfStaff: tc.chief,
 					Instructions:   "Keep answers concise.",
 				},
+				PlatformInstructions: tc.platform,
 				Chat: &protocol.ChatExecutionSnapshot{
 					Title:       "Planning",
 					Visibility:  tc.visibility,
-					AutoMode:    tc.auto,
 					TurnSeq:     2,
 					TriggerBody: "Create the project.",
 				},
@@ -42,15 +84,25 @@ func TestChatAutoModePrompts(t *testing.T) {
 			if !strings.HasPrefix(system, bundle.Agent.Instructions+"\n") {
 				t.Fatal("system prompt lost agent instructions")
 			}
-			if tc.chief {
-				if !strings.Contains(system, "workspace Chief of Staff") || strings.Contains(system, "has read-only access") {
-					t.Fatal("chief system prompt has incorrect workspace permissions")
+			if tc.platform != nil {
+				if strings.Count(system, tc.platform.SystemSection) != 1 {
+					t.Fatalf("platform SystemSection missing or duplicated in system prompt:\n%s", system)
 				}
-			} else if !strings.Contains(system, "has read-only access to Baton") || !strings.Contains(system, "propose a draft") {
-				t.Fatal("non-chief system prompt lost the read-only notice")
-			}
-			if tc.visibility != "workspace" && !tc.chief && !strings.Contains(system, "This private chat has read-only access") {
-				t.Fatal("private chat no longer has its original permission notice")
+				if strings.Contains(system, "has read-only access") {
+					t.Fatal("chief system prompt incorrectly includes read-only notice")
+				}
+			} else if tc.chief {
+				// New daemon + old server: no hard-coded chief fallback, and must NOT falsely tell Chief it is read-only.
+				if strings.Contains(system, "has read-only access") || strings.Contains(system, "Follow the bundled baton-chief-of-staff skill") {
+					t.Fatalf("old-server chief prompt had read-only or dangling skill pointer:\n%s", system)
+				}
+			} else {
+				if !strings.Contains(system, "has read-only access to Baton") || !strings.Contains(system, "propose a draft") {
+					t.Fatal("non-chief system prompt lost the read-only notice")
+				}
+				if tc.visibility != "workspace" && !strings.Contains(system, "This private chat has read-only access") {
+					t.Fatal("private chat no longer has its original permission notice")
+				}
 			}
 
 			prompts := map[string]string{"system": system}
@@ -65,41 +117,19 @@ func TestChatAutoModePrompts(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					if tc.wantMode == "" {
 						if strings.Contains(prompt, "Execution mode:") {
-							t.Fatal("non-chief prompt received workspace execution authority")
+							t.Fatalf("unexpected Execution mode in %s prompt:\n%s", name, prompt)
 						}
 					} else {
 						if strings.Count(prompt, "Execution mode: "+tc.wantMode) != 1 {
-							t.Fatal("execution mode is missing or duplicated")
+							t.Fatalf("execution mode missing or duplicated in %s prompt:\n%s", name, prompt)
 						}
-						if !strings.Contains(prompt, "Wait for explicit confirmation of the preview before creating or substantially changing an agent or squad.") {
-							t.Fatal("chief prompt lost the agent and squad preview confirmation")
-						}
-						if tc.auto {
-							for _, want := range []string{"Act directly via $BATON_CLI", "without pausing for an extra confirmation round", "never git push or open external PRs without explicit user approval"} {
-								if !strings.Contains(prompt, want) {
-									t.Errorf("autopilot prompt missing %q", want)
-								}
-							}
-							if strings.Contains(prompt, "Execution mode: CONFIRM FIRST") {
-								t.Fatal("autopilot prompt also requires confirmation")
-							}
-						} else {
-							for _, want := range []string{"Before creating or mutating workspace resources", "or dispatching work", "present a concise plan and wait for the user's confirmation", "unless the user explicitly instructed you to execute immediately"} {
-								if !strings.Contains(prompt, want) {
-									t.Errorf("confirmation prompt missing %q", want)
-								}
-							}
-							if strings.Contains(prompt, "Execution mode: AUTOPILOT") {
-								t.Fatal("confirmation prompt also permits autopilot")
-							}
+						if strings.Count(prompt, "Wait for explicit confirmation of the preview before creating or substantially changing an agent or squad.") != 1 {
+							t.Fatalf("preview confirmation missing or duplicated in %s prompt:\n%s", name, prompt)
 						}
 					}
 					const sharedNotice = "This is a shared workspace topic visible to all team members; address speakers clearly and avoid echoing private secrets."
 					if shared := tc.visibility == "workspace"; strings.Contains(prompt, sharedNotice) != shared {
 						t.Fatal("shared workspace notice does not match chat visibility")
-					}
-					if tc.visibility == "workspace" && strings.Contains(prompt, "private chat") {
-						t.Fatal("shared topic incorrectly described as a private chat")
 					}
 					if name != "system" && strings.Count(prompt, bundle.Chat.TriggerBody) != 1 {
 						t.Fatal("chat prompt lost or duplicated the current message")
@@ -113,10 +143,13 @@ func TestChatAutoModePrompts(t *testing.T) {
 	}
 }
 
-func TestChatAutoModeScopeAndMissingSnapshot(t *testing.T) {
+func TestChatModeScopeAndMissingSnapshot(t *testing.T) {
 	bundle := &protocol.RunExecutionBundle{
 		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true, Instructions: "Original instructions."},
-		Chat:  &protocol.ChatExecutionSnapshot{Visibility: "workspace", AutoMode: true},
+		PlatformInstructions: &protocol.PlatformInstructions{
+			ChatModeSection: "Execution mode: AUTOPILOT (AUTO).",
+		},
+		Chat: &protocol.ChatExecutionSnapshot{Visibility: "workspace", AutoMode: true},
 	}
 	if got := buildRunInstructions(bundle, "issue"); !strings.HasPrefix(got, bundle.Agent.Instructions) || strings.Contains(got, "Execution mode:") {
 		t.Fatalf("chat mode changed issue system prompt: %s", got)
@@ -130,27 +163,28 @@ func TestChatAutoModeScopeAndMissingSnapshot(t *testing.T) {
 	}
 }
 
-func TestChiefChatInstructionsUseAgentName(t *testing.T) {
-	bundle := &protocol.RunExecutionBundle{Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true, Name: "接力官"}}
-	for _, tc := range []struct{ name, want string }{
-		{"接力官", "You are the workspace Chief of Staff, named 接力官."},
-		{"", "You are the workspace Chief of Staff."},
-	} {
-		bundle.Agent.Name = tc.name
-		got := buildRunInstructions(bundle, "chat")
-		if !strings.Contains(got, tc.want) || strings.Contains(got, "领航狐") {
-			t.Errorf("name %q: got %q", tc.name, got)
-		}
-		for _, wantPart := range []string{"originator's own inbox", "batch-update issues", "originator is a workspace admin or owner", "autopilots"} {
-			if !strings.Contains(got, wantPart) {
-				t.Errorf("name %q: Chief chat instructions missing %q in %q", tc.name, wantPart, got)
-			}
-		}
+func TestChatPromptRendersRequestedSkillRef(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{Scope: "chat"},
+		Chat: &protocol.ChatExecutionSnapshot{
+			ID:          uuid.New(),
+			TurnSeq:     1,
+			TriggerBody: "Help plan this release.",
+			RequestedSkillRef: &protocol.SkillRef{
+				ID:          uuid.New(),
+				Name:        "brainstorming",
+				Source:      protocol.SkillSourceWorkspace,
+				ContentHash: strings.Repeat("a", 64),
+				SizeBytes:   100,
+			},
+		},
 	}
-	bundle.Agent = protocol.AgentExecutionConfig{Instructions: "build things"}
-	ordinary := buildRunInstructions(bundle, "chat")
-	if !strings.HasPrefix(ordinary, "build things\n") || strings.Contains(ordinary, "Chief of Staff") || !strings.Contains(ordinary, "You can edit workspace documents") {
-		t.Fatalf("ordinary chat instructions = %q", ordinary)
+	for _, resumed := range []bool{false, true} {
+		bundle.Chat.SessionSynced = resumed
+		got := buildRunPrompt(bundle, resumed)
+		if !strings.Contains(got, "## Requested Skill\nUse skill \"brainstorming\" for this turn.") {
+			t.Fatalf("resumed=%t prompt missing RequestedSkillRef section:\n%s", resumed, got)
+		}
 	}
 }
 

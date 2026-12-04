@@ -1,32 +1,51 @@
 package daemon
 
 import (
-	_ "embed"
-
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 )
 
-//go:embed skills/baton-chief-of-staff/SKILL.md
-var chiefOfStaffSkillContent string
-
-// chiefOfStaffSkillID is a deterministic identifier for the built-in Chief of
-// Staff platform skill so deduplication by skill ID is stable across runs.
-var chiefOfStaffSkillID = uuid.MustParse("00000000-0000-4000-8000-00000000c051")
-
-func chiefOfStaffPlatformSkill() protocol.SkillBundle {
-	return protocol.SkillBundle{
-		ID:          chiefOfStaffSkillID,
-		Name:        "baton-chief-of-staff",
-		Description: "Built-in Baton workflow for the Chief of Staff to inspect runtimes, scaffold projects/agents/squads, and verify setups safely.",
-		Content:     chiefOfStaffSkillContent,
+func stagedSkillSource(source string, id uuid.UUID) string {
+	if source == protocol.SkillSourceBuiltin || id == protocol.ChiefOfStaffSkillID {
+		return "platform"
 	}
+	return "bundle"
 }
 
-// collectRunSkills assembles the deduplicated list of skills to inject for a run:
-// 1. Built-in Chief of Staff platform skill (prepended when Agent.IsChiefOfStaff is true).
-// 2. Skills attached to the run bundle.
-// 3. Chat.RequestedSkill when explicitly requested on a chat turn.
+func hasRunSkillRefs(bundle *protocol.RunExecutionBundle) bool {
+	if bundle == nil {
+		return false
+	}
+	return len(bundle.SkillRefs) > 0 || (bundle.Chat != nil && bundle.Chat.RequestedSkillRef != nil)
+}
+
+func claimHasBuiltinChiefSkill(bundle *protocol.RunExecutionBundle) bool {
+	if bundle == nil {
+		return false
+	}
+	for _, ref := range bundle.SkillRefs {
+		if ref.ID == protocol.ChiefOfStaffSkillID || ref.Source == protocol.SkillSourceBuiltin {
+			return true
+		}
+	}
+	for _, skill := range bundle.Skills {
+		if skill.ID == protocol.ChiefOfStaffSkillID || skill.Source == protocol.SkillSourceBuiltin {
+			return true
+		}
+	}
+	if bundle.Chat != nil {
+		if ref := bundle.Chat.RequestedSkillRef; ref != nil && (ref.ID == protocol.ChiefOfStaffSkillID || ref.Source == protocol.SkillSourceBuiltin) {
+			return true
+		}
+		if skill := bundle.Chat.RequestedSkill; skill != nil && (skill.ID == protocol.ChiefOfStaffSkillID || skill.Source == protocol.SkillSourceBuiltin) {
+			return true
+		}
+	}
+	return false
+}
+
+// collectRunSkills assembles the deduplicated list of inline skills to inject
+// for a run: server-delivered bundle skills followed by Chat.RequestedSkill.
 func collectRunSkills(bundle *protocol.RunExecutionBundle) []protocol.SkillBundle {
 	if bundle == nil {
 		return nil
@@ -42,14 +61,37 @@ func collectRunSkills(bundle *protocol.RunExecutionBundle) []protocol.SkillBundl
 		}
 		out = append(out, skill)
 	}
-	if bundle.Agent.IsChiefOfStaff {
-		add(chiefOfStaffPlatformSkill())
-	}
 	for _, skill := range bundle.Skills {
 		add(skill)
 	}
 	if bundle.Chat != nil && bundle.Chat.RequestedSkill != nil {
 		add(*bundle.Chat.RequestedSkill)
+	}
+	return out
+}
+
+// collectRunSkillRefs assembles the deduplicated list of skill references from
+// a slim skill-bundles-v1 claim: bundle.SkillRefs followed by Chat.RequestedSkillRef.
+func collectRunSkillRefs(bundle *protocol.RunExecutionBundle) []protocol.SkillRef {
+	if bundle == nil {
+		return nil
+	}
+	var out []protocol.SkillRef
+	seen := make(map[uuid.UUID]bool)
+	add := func(ref protocol.SkillRef) {
+		if ref.ID != uuid.Nil {
+			if seen[ref.ID] {
+				return
+			}
+			seen[ref.ID] = true
+		}
+		out = append(out, ref)
+	}
+	for _, ref := range bundle.SkillRefs {
+		add(ref)
+	}
+	if bundle.Chat != nil && bundle.Chat.RequestedSkillRef != nil {
+		add(*bundle.Chat.RequestedSkillRef)
 	}
 	return out
 }

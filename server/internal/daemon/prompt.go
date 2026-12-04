@@ -446,13 +446,10 @@ func chatModeInstructions(bundle *protocol.RunExecutionBundle) string {
 		return ""
 	}
 	var instructions string
-	if bundle.Agent.IsChiefOfStaff {
-		if chat.AutoMode {
-			instructions = "\nExecution mode: AUTOPILOT (AUTO). Act directly via $BATON_CLI to create or update projects and issues and dispatch work without pausing for an extra confirmation round, while still honoring safety guardrails (never git push or open external PRs without explicit user approval)."
-		} else {
-			instructions = "\nExecution mode: CONFIRM FIRST. Before creating or mutating workspace resources or dispatching work, present a concise plan and wait for the user's confirmation unless the user explicitly instructed you to execute immediately. Carry out the approved steps, including scheduled follow-ups, and apply explicit late requirements to work already underway."
+	if bundle.PlatformInstructions != nil {
+		if mode := strings.TrimSpace(bundle.PlatformInstructions.ChatModeSection); mode != "" {
+			instructions = "\n" + mode
 		}
-		instructions += "\nWait for explicit confirmation of the preview before creating or substantially changing an agent or squad."
 	}
 	if chat.Visibility == "workspace" {
 		instructions += "\nThis is a shared workspace topic visible to all team members; address speakers clearly and avoid echoing private secrets."
@@ -581,9 +578,23 @@ Optional third contextual follow-up
 	return appendChatTurnSuffix(prefix.String()+"Conversation history:\n"+boundedHistory+"\n\nCurrent message:\n"+chat.TriggerBody, chat)
 }
 
+func requestedSkillName(chat *protocol.ChatExecutionSnapshot) string {
+	if chat == nil {
+		return ""
+	}
+	if chat.RequestedSkill != nil && strings.TrimSpace(chat.RequestedSkill.Name) != "" {
+		return chat.RequestedSkill.Name
+	}
+	if chat.RequestedSkillRef != nil && strings.TrimSpace(chat.RequestedSkillRef.Name) != "" {
+		return chat.RequestedSkillRef.Name
+	}
+	return ""
+}
+
 func appendChatTurnSuffix(base string, chat *protocol.ChatExecutionSnapshot) string {
 	base = protocol.AppendAttachmentInstructions(base, chat.TriggerAttachments)
-	if len(chat.ContextItems) == 0 && chat.RequestedSkill == nil {
+	skillName := requestedSkillName(chat)
+	if len(chat.ContextItems) == 0 && skillName == "" {
 		return base
 	}
 	var b strings.Builder
@@ -598,13 +609,13 @@ func appendChatTurnSuffix(base string, chat *protocol.ChatExecutionSnapshot) str
 			}
 		}
 	}
-	if chat.RequestedSkill != nil {
+	if skillName != "" {
 		if len(chat.ContextItems) > 0 {
 			b.WriteByte('\n')
 		} else {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "## Requested Skill\nUse skill %q for this turn.\n", chat.RequestedSkill.Name)
+		fmt.Fprintf(&b, "## Requested Skill\nUse skill %q for this turn.\n", skillName)
 	}
 	return b.String()
 }
