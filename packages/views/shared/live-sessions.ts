@@ -231,8 +231,39 @@ export class LiveSession {
     this.handlers = {};
     this.provider.destroy();
     this.document.destroy();
-    if (this.shared) releaseSocket(this.url);
+    if (this.shared) {
+      dropQueuedFrames(sockets.get(this.url)?.socket, this.provider.effectiveName);
+      releaseSocket(this.url);
+    }
   }
+}
+
+/** The room name every Hocuspocus frame starts with (a lib0 varString). */
+export function frameRoom(frame: Uint8Array): string | undefined {
+  let length = 0,
+    shift = 0,
+    i = 0;
+  for (; i < frame.length && i < 5; i++) {
+    length += (frame[i]! & 0x7f) * 2 ** shift;
+    shift += 7;
+    if (frame[i]! < 0x80) break;
+  }
+  if (i >= frame.length || i + 1 + length > frame.length) return;
+  return new TextDecoder().decode(frame.subarray(i + 1, i + 1 + length));
+}
+
+// A shared socket keeps frames sent while it is down and sends them after
+// reconnecting. An ended session's edits must not reach a later session of
+// the same room.
+function dropQueuedFrames(
+  socket: HocuspocusProviderWebsocket | undefined,
+  room: string,
+) {
+  const queued = socket as unknown as { messageQueue?: unknown[] } | undefined;
+  if (!Array.isArray(queued?.messageQueue)) return;
+  queued.messageQueue = queued.messageQueue.filter(
+    (frame) => !(frame instanceof Uint8Array) || frameRoom(frame) !== room,
+  );
 }
 
 const registry = new Map<string, LiveSession>();

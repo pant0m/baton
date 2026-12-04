@@ -299,10 +299,15 @@ test("a renewed epoch retains a disconnected draft", async ({
 }) => {
   let holdEdits = false;
   let connections = 0;
+  // Open docs share one socket, so the renewed epoch joins as a second room
+  // on it rather than on a new connection.
+  const rooms = new Set<string>();
   await page.routeWebSocket("**/api/collab", (client) => {
     const upstream = client.connectToServer();
     const original = ++connections === 1;
     client.onMessage((data) => {
+      // Room names here are shorter than 128 bytes: a one-byte length prefix.
+      if (typeof data !== "string") rooms.add(data.subarray(1, 1 + data[0]!).toString());
       if (!original || !holdEdits) upstream.send(data);
     });
   });
@@ -327,7 +332,7 @@ test("a renewed epoch retains a disconnected draft", async ({
       .poll(async () => (await d.read()).content, { timeout: 15000 })
       .toBe("First initial-unacknowledged after\n\nSecond");
     await expect(live(page)).toBeVisible({ timeout: 15000 });
-    expect(connections).toBeGreaterThan(1);
+    expect(rooms.size).toBeGreaterThan(1);
     await expect(body(peer)).toContainText(" after");
   } finally {
     await context.close();

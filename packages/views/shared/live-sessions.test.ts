@@ -9,6 +9,7 @@ type Options = {
 };
 class MockSocket {
   destroyed = false;
+  messageQueue: unknown[] = [];
   constructor(readonly options: { url: string }) {
     created.sockets.push(this);
   }
@@ -156,4 +157,17 @@ test("a limit refusal frees the slots of left sessions", async () => {
   expect(yieldWarmSessions("visitor_limit")).toBe(true);
   expect([left.ended, open.ended]).toEqual([true, false]);
   expect(yieldWarmSessions("workspace_limit")).toBe(false);
+});
+
+test("an ended session's frames queued on a down socket are not sent later", async () => {
+  const { openLiveSession, frameRoom } = await import("./live-sessions");
+  const frame = (room: string) => new Uint8Array([room.length, ...new TextEncoder().encode(room), 0, 1]);
+  expect(frameRoom(frame("a/epoch-1"))).toBe("a/epoch-1");
+  const a = openLiveSession({ url, scope: scope("a"), grant: grant(), renew });
+  openLiveSession({ url, scope: scope("b"), grant: grant(), renew });
+  const socket = created.sockets[0]!;
+  socket.messageQueue.push(frame("a/epoch-1"), frame("b/epoch-1"), "other");
+  (a.provider as unknown as { effectiveName: string }).effectiveName = "a/epoch-1";
+  a.destroy();
+  expect(socket.messageQueue).toEqual([frame("b/epoch-1"), "other"]);
 });
