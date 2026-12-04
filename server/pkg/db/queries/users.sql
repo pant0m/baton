@@ -36,6 +36,12 @@ SET interface_language = CASE WHEN @if_unset::boolean AND interface_language <> 
 WHERE id = @id
 RETURNING *;
 
+-- name: UpdateUserTimezone :one
+UPDATE users
+SET timezone = $2
+WHERE id = $1
+RETURNING *;
+
 -- name: UpdateUserNotificationPreferences :one
 UPDATE users
 SET notification_preferences = $2

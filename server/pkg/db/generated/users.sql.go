@@ -9,12 +9,13 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, name)
 VALUES ($1, $2)
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type CreateUserParams struct {
@@ -34,12 +35,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, created_at, about_me, avatar, notification_preferences, interface_language FROM users
+SELECT id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone FROM users
 WHERE email = $1
 `
 
@@ -55,12 +57,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, name, created_at, about_me, avatar, notification_preferences, interface_language FROM users
+SELECT id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone FROM users
 WHERE id = $1
 `
 
@@ -76,6 +79,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
@@ -84,7 +88,7 @@ const updateUserAboutMe = `-- name: UpdateUserAboutMe :one
 UPDATE users
 SET about_me = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type UpdateUserAboutMeParams struct {
@@ -104,6 +108,7 @@ func (q *Queries) UpdateUserAboutMe(ctx context.Context, arg UpdateUserAboutMePa
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
@@ -112,7 +117,7 @@ const updateUserAvatar = `-- name: UpdateUserAvatar :one
 UPDATE users
 SET avatar = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type UpdateUserAvatarParams struct {
@@ -132,6 +137,7 @@ func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarPara
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
@@ -141,7 +147,7 @@ UPDATE users
 SET interface_language = CASE WHEN $1::boolean AND interface_language <> ''
     THEN interface_language ELSE $2::text END
 WHERE id = $3
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type UpdateUserInterfaceLanguageParams struct {
@@ -162,6 +168,7 @@ func (q *Queries) UpdateUserInterfaceLanguage(ctx context.Context, arg UpdateUse
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
@@ -170,7 +177,7 @@ const updateUserName = `-- name: UpdateUserName :one
 UPDATE users
 SET name = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type UpdateUserNameParams struct {
@@ -190,6 +197,7 @@ func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) 
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }
@@ -198,7 +206,7 @@ const updateUserNotificationPreferences = `-- name: UpdateUserNotificationPrefer
 UPDATE users
 SET notification_preferences = $2
 WHERE id = $1
-RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
 `
 
 type UpdateUserNotificationPreferencesParams struct {
@@ -218,6 +226,36 @@ func (q *Queries) UpdateUserNotificationPreferences(ctx context.Context, arg Upd
 		&i.Avatar,
 		&i.NotificationPreferences,
 		&i.InterfaceLanguage,
+		&i.Timezone,
+	)
+	return i, err
+}
+
+const updateUserTimezone = `-- name: UpdateUserTimezone :one
+UPDATE users
+SET timezone = $2
+WHERE id = $1
+RETURNING id, email, name, created_at, about_me, avatar, notification_preferences, interface_language, timezone
+`
+
+type UpdateUserTimezoneParams struct {
+	ID       uuid.UUID   `json:"id"`
+	Timezone pgtype.Text `json:"timezone"`
+}
+
+func (q *Queries) UpdateUserTimezone(ctx context.Context, arg UpdateUserTimezoneParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateUserTimezone, arg.ID, arg.Timezone)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+		&i.AboutMe,
+		&i.Avatar,
+		&i.NotificationPreferences,
+		&i.InterfaceLanguage,
+		&i.Timezone,
 	)
 	return i, err
 }

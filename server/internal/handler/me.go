@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -40,12 +41,39 @@ func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, meResponse{User: toUserResponse(user), Workspaces: workspaces})
 }
 
+type invalidTimezoneTypeError struct{}
+
+func (invalidTimezoneTypeError) Error() string {
+	return "timezone must be a valid IANA timezone or null"
+}
+
+type optionalTimezone struct {
+	Set   bool
+	Value *string
+}
+
+func (o *optionalTimezone) UnmarshalJSON(raw []byte) error {
+	o.Set = true
+	trimmed := bytes.TrimSpace(raw)
+	if string(trimmed) == "null" {
+		o.Value = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return invalidTimezoneTypeError{}
+	}
+	o.Value = &s
+	return nil
+}
+
 type updateMeRequest struct {
-	Name                     *string `json:"name"`
-	AboutMe                  *string `json:"about_me"`
-	Avatar                   *string `json:"avatar"`
-	InterfaceLanguage        *string `json:"interface_language"`
-	InterfaceLanguageIfUnset bool    `json:"interface_language_if_unset"`
+	Name                     *string          `json:"name"`
+	AboutMe                  *string          `json:"about_me"`
+	Avatar                   *string          `json:"avatar"`
+	InterfaceLanguage        *string          `json:"interface_language"`
+	InterfaceLanguageIfUnset bool             `json:"interface_language_if_unset"`
+	Timezone                 optionalTimezone `json:"timezone"`
 }
 
 type updateMeResponse struct {
@@ -60,7 +88,12 @@ func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 			writeValidationError(w, "interface_language", "interface_language must be en or zh-CN")
 			return
 		}
-		writeValidationError(w, "name", "expected a JSON object with a name, about_me, avatar, or interface_language")
+		var badTZ invalidTimezoneTypeError
+		if errors.As(err, &badTZ) {
+			writeValidationError(w, "timezone", badTZ.Error())
+			return
+		}
+		writeValidationError(w, "name", "expected a JSON object with a name, about_me, avatar, interface_language, or timezone")
 	}) {
 		return
 	}
@@ -68,14 +101,15 @@ func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, "interface_language", "interface_language is required for initialization")
 		return
 	}
-	if input.Name == nil && input.AboutMe == nil && input.Avatar == nil && input.InterfaceLanguage == nil {
-		writeValidationError(w, "name", "expected a name, about_me, avatar, or interface_language")
+	if input.Name == nil && input.AboutMe == nil && input.Avatar == nil && input.InterfaceLanguage == nil && !input.Timezone.Set {
+		writeValidationError(w, "name", "expected a name, about_me, avatar, interface_language, or timezone")
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
 	updated, err := h.account.UpdateProfile(r.Context(), user.ID, service.UpdateProfileInput{
 		Name: input.Name, AboutMe: input.AboutMe, Avatar: input.Avatar,
 		InterfaceLanguage: input.InterfaceLanguage, InterfaceLanguageIfUnset: input.InterfaceLanguageIfUnset,
+		SetTimezone: input.Timezone.Set, Timezone: input.Timezone.Value,
 	})
 	var validation service.ErrValidation
 	switch {

@@ -1180,14 +1180,15 @@ type SquadMember struct {
 }
 
 type User struct {
-	ID                      uuid.UUID `json:"id"`
-	Email                   string    `json:"email"`
-	Name                    string    `json:"name"`
-	CreatedAt               time.Time `json:"created_at"`
-	AboutMe                 string    `json:"about_me"`
-	Avatar                  string    `json:"avatar"`
-	NotificationPreferences []byte    `json:"notification_preferences"`
-	InterfaceLanguage       string    `json:"interface_language"`
+	ID                      uuid.UUID   `json:"id"`
+	Email                   string      `json:"email"`
+	Name                    string      `json:"name"`
+	CreatedAt               time.Time   `json:"created_at"`
+	AboutMe                 string      `json:"about_me"`
+	Avatar                  string      `json:"avatar"`
+	NotificationPreferences []byte      `json:"notification_preferences"`
+	InterfaceLanguage       string      `json:"interface_language"`
+	Timezone                pgtype.Text `json:"timezone"`
 }
 
 type UserSession struct {

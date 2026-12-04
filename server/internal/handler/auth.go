@@ -15,6 +15,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type userResponse struct {
@@ -24,12 +25,13 @@ type userResponse struct {
 	AboutMe           string    `json:"about_me"`
 	Avatar            string    `json:"avatar"`
 	InterfaceLanguage string    `json:"interface_language,omitempty"`
+	Timezone          *string   `json:"timezone"`
 }
 
 func toUserResponse(user db.User) userResponse {
 	return userResponse{
 		ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe, Avatar: user.Avatar,
-		InterfaceLanguage: user.InterfaceLanguage,
+		InterfaceLanguage: user.InterfaceLanguage, Timezone: pgconv.PtrText(user.Timezone),
 	}
 }
 
