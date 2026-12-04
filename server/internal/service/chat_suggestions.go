@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -18,15 +19,12 @@ import (
 
 type ChatSuggestion struct {
 	ID     string `json:"id"`
-	Label  string `json:"label,omitempty"`
-	Prompt string `json:"prompt,omitempty"`
-	Action string `json:"action,omitempty"`
-	Topic  string `json:"topic,omitempty"`
+	Label  string `json:"label"`
+	Prompt string `json:"prompt"`
 }
 
-func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID, refresh uint64) ([]ChatSuggestion, error) {
+func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) ([]ChatSuggestion, error) {
 	var reply db.ChatMessage
-	var topic string
 
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -55,19 +53,15 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 			return nil
 		}
 
-		msgs, err := q.ListLatestChatTurnMessages(ctx, db.ListLatestChatTurnMessagesParams{
+		reply, err = q.GetLatestChatTurnMessage(ctx, db.GetLatestChatTurnMessageParams{
 			WorkspaceID: wsID,
 			ChatID:      chatID,
 		})
-		if err != nil {
-			return fmt.Errorf("list messages for suggestions: %w", err)
-		}
-		if len(msgs) == 0 || msgs[0].Role != "assistant" {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		reply = msgs[0]
-		if len(msgs) == 2 && msgs[1].TurnSeq == reply.TurnSeq && msgs[1].Role == "user" {
-			topic = summarizeContextText(NeutralDocMentions(msgs[1].Body), 120)
+		if err != nil {
+			return fmt.Errorf("read latest chat turn for suggestions: %w", err)
 		}
 		return nil
 	})
@@ -75,25 +69,11 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 		return nil, err
 	}
 	suggestions := make([]ChatSuggestion, 0, 3)
-	if reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
+	if reply.Role != "assistant" || reply.Status != "committed" || strings.TrimSpace(reply.Body) == "" {
 		return suggestions, nil
 	}
-	alternate := refresh%2 != 0
-	if !alternate && len(reply.FollowUps) > 0 {
-		for i, question := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
-			suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: question, Prompt: question})
-		}
-		return suggestions, nil
-	}
-	if topic == "" {
-		topic = summarizeContextText(NeutralDocMentions(reply.Body), 120)
-	}
-	actions := [3]string{"next_steps", "verify", "risks"}
-	if alternate {
-		actions = [3]string{"summarize", "alternatives", "example"}
-	}
-	for _, action := range actions {
-		suggestions = append(suggestions, ChatSuggestion{ID: action, Action: action, Topic: topic})
+	for i, prompt := range reply.FollowUps[:min(3, len(reply.FollowUps))] {
+		suggestions = append(suggestions, ChatSuggestion{ID: "followup-" + strconv.Itoa(i+1), Label: prompt, Prompt: prompt})
 	}
 	return suggestions, nil
 }

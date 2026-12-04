@@ -360,22 +360,14 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(screen.queryByRole("group", { name: t("chatFollowUpGroupLabel") })).toBeNull();
   });
 
-  it("refreshes the visible suggestions and inserts the new chip's complete prompt", async () => {
-    const listChatSuggestions = vi.fn()
-      .mockResolvedValueOnce({ suggestions: [{ id: "original", label: "Original", prompt: "Original prompt" }] })
-      .mockResolvedValueOnce({ suggestions: [{ id: "verify", action: "verify", topic: "API handlers" }] });
-    currentApi.listChatSuggestions = listChatSuggestions;
+  it("shows authored suggestions without an action to replace them", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      suggestions: [{ id: "original", label: "Original", prompt: "Original prompt" }],
+    });
     renderLiveConversation(createTestQueryClient());
 
     expect(await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Original" }) })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "换一批" }));
-    const pencil = await screen.findByRole("button", { name: t("chatFollowUpEditAria", { label: "如何验证" }) });
-    fireEvent.click(pencil);
-    expect(await screen.findByRole("textbox", { name: t("chatComposerLabel") })).toHaveProperty(
-      "value", expect.stringContaining("API handlers"),
-    );
-    expect(screen.queryByText("Original")).toBeNull();
-    expect(listChatSuggestions).toHaveBeenNthCalledWith(2, "chat-1", expect.objectContaining({ workspaceId: "ws-1", refresh: 1 }));
+    expect(screen.queryByRole("button", { name: "换一批" })).toBeNull();
   });
 
   it("hides follow-up chips while a run is streaming or when latest message is not a completed assistant turn", async () => {

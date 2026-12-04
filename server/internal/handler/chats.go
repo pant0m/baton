@@ -196,21 +196,11 @@ func (h *Handler) getChatSuggestions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values, ok := readCollaborationQuery(w, r, "refresh")
-	if !ok {
+	if _, ok := readCollaborationQuery(w, r); !ok {
 		return
 	}
-	var refresh uint64
-	if raw := values.Get("refresh"); raw != "" {
-		var err error
-		refresh, err = strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			writeValidationError(w, "refresh", "expected a nonnegative refresh number")
-			return
-		}
-	}
 	ws, userID := chatScope(r)
-	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID, refresh)
+	suggestions, err := h.chats.Suggestions(r.Context(), ws, userID, chatID)
 	if err != nil {
 		h.collaborationError(w, "get chat suggestions", err)
 		return

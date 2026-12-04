@@ -285,11 +285,11 @@ func TestBuildChatPromptSuggestFollowUps(t *testing.T) {
 		bundle.Chat.SuggestFollowUps = true
 		got := buildRunPrompt(bundle, resumed)
 		for _, want := range []string{
-			"up to three useful follow-up questions",
-			"from the user's perspective, continuing from this reply",
-			"use Chinese when the user asks in Chinese",
-			"If there is no worthwhile follow-up, omit the block.",
-			"<baton-followups>\nFirst follow-up question\nOptional second follow-up question\nOptional third follow-up question\n</baton-followups>",
+			"append 2–3 short follow-up prompts",
+			"from the user's perspective in the user's language",
+			"ground each prompt in a specific decision or next action from this reply",
+			"Omit the block for greetings, brief acknowledgments, or replies with no useful next action.",
+			"<baton-followups>\nFirst contextual follow-up\nSecond contextual follow-up\nOptional third contextual follow-up\n</baton-followups>",
 			bundle.Chat.TriggerBody,
 		} {
 			if !strings.Contains(got, want) {

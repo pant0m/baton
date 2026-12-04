@@ -11,54 +11,41 @@ import (
 	"github.com/google/uuid"
 )
 
-const listLatestChatTurnMessages = `-- name: ListLatestChatTurnMessages :many
+const getLatestChatTurnMessage = `-- name: GetLatestChatTurnMessage :one
 SELECT id, workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, steered_run_id, client_op_id, withdrawn_at, status, created_at, updated_at, published_issue_id, follow_ups, wakeup_id FROM chat_messages
 WHERE workspace_id = $1 AND chat_id = $2 AND withdrawn_at IS NULL
     AND (steered_run_id IS NULL OR run_id IS NOT NULL)
-ORDER BY turn_seq DESC, (role = 'assistant') DESC, created_at DESC, id DESC LIMIT 2
+ORDER BY turn_seq DESC, (role = 'assistant') DESC, created_at DESC, id DESC LIMIT 1
 `
 
-type ListLatestChatTurnMessagesParams struct {
+type GetLatestChatTurnMessageParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ChatID      uuid.UUID `json:"chat_id"`
 }
 
 // A delivered steer belongs to the turn it interrupted, even with a higher sequence.
-func (q *Queries) ListLatestChatTurnMessages(ctx context.Context, arg ListLatestChatTurnMessagesParams) ([]ChatMessage, error) {
-	rows, err := q.db.Query(ctx, listLatestChatTurnMessages, arg.WorkspaceID, arg.ChatID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ChatMessage{}
-	for rows.Next() {
-		var i ChatMessage
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.ChatID,
-			&i.TurnSeq,
-			&i.Role,
-			&i.AuthorType,
-			&i.AuthorID,
-			&i.Body,
-			&i.RunID,
-			&i.SteeredRunID,
-			&i.ClientOpID,
-			&i.WithdrawnAt,
-			&i.Status,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.PublishedIssueID,
-			&i.FollowUps,
-			&i.WakeupID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) GetLatestChatTurnMessage(ctx context.Context, arg GetLatestChatTurnMessageParams) (ChatMessage, error) {
+	row := q.db.QueryRow(ctx, getLatestChatTurnMessage, arg.WorkspaceID, arg.ChatID)
+	var i ChatMessage
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChatID,
+		&i.TurnSeq,
+		&i.Role,
+		&i.AuthorType,
+		&i.AuthorID,
+		&i.Body,
+		&i.RunID,
+		&i.SteeredRunID,
+		&i.ClientOpID,
+		&i.WithdrawnAt,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PublishedIssueID,
+		&i.FollowUps,
+		&i.WakeupID,
+	)
+	return i, err
 }

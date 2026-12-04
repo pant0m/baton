@@ -83,6 +83,7 @@ Carry relevant chat files when creating the issue. Add one `--attachment <id>` f
 ### Chat titles and suggested follow-ups
 
 - When the first-turn brief asks for a title, summarize the user's request in their language in at most 20 characters. Use `baton_set_chat_title` or `"$BATON_CLI" chat set-title --title "<summary>"`.
+- When the chat brief includes `<baton-followups>`, end substantive replies with 2–3 short prompts in that block. Give the user specific choices grounded in the reply, such as “Confirm the proposed runtime” or “Use workspace visibility.” Omit the block for acknowledgments or when there is no useful next action.
 
 ### Manage delivery and acceptance
 

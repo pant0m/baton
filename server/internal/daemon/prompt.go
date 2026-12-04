@@ -513,11 +513,11 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 `
 	}
 	if chat.SuggestFollowUps {
-		mode += `At the end of your reply, you may append up to three useful follow-up questions. Write them from the user's perspective, continuing from this reply, in the language of the user's question (for example, use Chinese when the user asks in Chinese). If there is no worthwhile follow-up, omit the block. Otherwise, put the block at the very end with one question per line and no bullets or code fences, using this exact format:
+		mode += `After a substantive reply, append 2–3 short follow-up prompts from the user's perspective in the user's language. Use the conversation for context and ground each prompt in a specific decision or next action from this reply, such as "Add the weekend discount" after drafting a café promotion. Omit the block for greetings, brief acknowledgments, or replies with no useful next action. Put the block at the very end with one prompt per line and no bullets or code fences, using this exact format:
 <baton-followups>
-First follow-up question
-Optional second follow-up question
-Optional third follow-up question
+First contextual follow-up
+Second contextual follow-up
+Optional third contextual follow-up
 </baton-followups>
 
 `

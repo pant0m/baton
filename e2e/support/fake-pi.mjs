@@ -157,7 +157,7 @@ async function run(prompt) {
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
       if (prompt.includes("<baton-followups>")) {
-        delta("\n\n<baton-followups>\nWhich changes affect the release date?\nWhat should I verify before release?\n</baton-followups>");
+        delta("\n\n<baton-followups>\nIdentify release blockers\nDraft the release checklist\n</baton-followups>");
       }
     } else {
       throw new Error("Unknown chat prompt");

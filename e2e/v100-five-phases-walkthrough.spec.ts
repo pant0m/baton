@@ -729,12 +729,12 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await releasePi(daemon, chatState.active_run!.id, "finish");
     await expect.poll(async () => (await apiGet<{ active_run: unknown }>(page, owner.id, `/api/chats/${chatId}`)).active_run).toBeNull();
 
-    const firstFollowUp = "Which changes affect the release date?";
+    const firstFollowUp = "Identify release blockers";
     const chipGroup = page.getByRole("group", { name: t("chatFollowUpGroupLabel"), exact: true });
     await expect(chipGroup).toBeVisible();
     await expect(chipGroup.getByRole("button").filter({ hasText: /\S/u })).toHaveText([
       firstFollowUp,
-      "What should I verify before release?",
+      "Draft the release checklist",
     ]);
     await expect(page.getByText(/baton-followups/u)).toBeHidden();
 

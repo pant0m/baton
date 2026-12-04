@@ -470,15 +470,14 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(chatCreateBody), &chatEnv)
 
-	// A reply written with the pre-follow-up columns uses the database default.
-	if _, err := db.New(s.Pool).InsertChatMessage(t.Context(), db.InsertChatMessageParams{
+	const followUp = "检查 PKCE 校验失败时的提示"
+	if _, err := db.New(s.Pool).UpsertAssistantChatMessage(t.Context(), db.UpsertAssistantChatMessageParams{
 		WorkspaceID: ws,
 		ChatID:      chatEnv.Chat.ID,
 		TurnSeq:     1,
-		Role:        "assistant",
-		AuthorType:  "agent",
 		AuthorID:    sugAg.ID,
 		Body:        "## 认证模块改造方案\n1. 增加 PKCE 校验\n```go\nfunc verifyPKCE() {}\n```",
+		FollowUps:   []string{followUp},
 		Status:      "committed",
 		CreatedAt:   s.Clock.Now(),
 	}); err != nil {
@@ -491,14 +490,9 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	var sugPayload struct {
 		Suggestions []service.ChatSuggestion `json:"suggestions"`
 	}
-	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil || len(sugPayload.Suggestions) != 3 {
-		t.Fatalf("expected three suggestions for a legacy reply, got %s (%v)", sugBody, err)
+	want := service.ChatSuggestion{ID: "followup-1", Label: followUp, Prompt: followUp}
+	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil ||
+		len(sugPayload.Suggestions) != 1 || sugPayload.Suggestions[0] != want {
+		t.Fatalf("GET suggestions = %s (%v), want %+v", sugBody, err, want)
 	}
-	sugPath := "/api/chats/" + chatEnv.Chat.ID.String() + "/suggestions"
-	refreshResp, refreshBody := workspaceResourceRequest(t, ownerClient, s, ws, ownerCSRF, http.MethodGet, sugPath+"?refresh=1", "")
-	if refreshResp.StatusCode != http.StatusOK || refreshBody == sugBody {
-		t.Fatalf("refresh suggestions = %d %s", refreshResp.StatusCode, refreshBody)
-	}
-	badRefreshResp, badRefreshBody := workspaceResourceRequest(t, ownerClient, s, ws, ownerCSRF, http.MethodGet, sugPath+"?refresh=-1", "")
-	assertStatusError(t, badRefreshResp, badRefreshBody, 400, "validation", "refresh")
 }
