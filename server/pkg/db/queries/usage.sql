@@ -240,3 +240,61 @@ RETURNING *;
 -- name: DeleteRuntimeModelPricing :execrows
 DELETE FROM runtime_model_pricing
 WHERE workspace_id = @workspace_id AND id = @id;
+
+-- name: UsageByAgentForIssues :many
+WITH matched AS (
+    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.retry_of_run_id, r.started_at, r.finished_at FROM runs r
+    WHERE r.workspace_id = @workspace_id
+        AND r.issue_id = ANY(@issue_ids::uuid[])
+), usage_by_run AS (
+    SELECT
+        u.run_id,
+        COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+        COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+        COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+        COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
+        COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(sum(
+            CASE WHEN rmp.id IS NOT NULL THEN
+                ((u.input_tokens::double precision * rmp.input_per_1m
+                + u.output_tokens::double precision * rmp.output_per_1m
+                + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+                + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+            ELSE u.cost_usd
+            END
+        ), 0)::double precision AS cost_usd,
+        count(
+            CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
+        )::bigint AS cost_reported_rows,
+        count(*)::bigint AS cost_total_rows
+    FROM run_usage u
+    JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    LEFT JOIN runtime_model_pricing rmp
+        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
+    GROUP BY u.run_id
+)
+SELECT
+    COALESCE(m.agent_id, '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS agent_id,
+    (GROUPING(m.agent_id) = 1)::boolean AS is_total,
+    count(*)::bigint AS run_count,
+    (count(*) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
+    (count(*) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
+    (count(*) FILTER (WHERE m.status = 'cancelled'))::bigint AS cancelled_runs,
+    (count(*) FILTER (WHERE m.retry_of_run_id IS NOT NULL))::bigint AS retry_count,
+    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
+    COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows,
+    COALESCE(sum(u.cost_total_rows), 0)::bigint AS cost_total_rows,
+    (count(*) FILTER (WHERE COALESCE(u.cost_reported_rows, 0) = 0))::bigint AS cost_missing_runs
+FROM matched m
+LEFT JOIN usage_by_run u ON u.run_id = m.id
+GROUP BY GROUPING SETS ((m.agent_id), ())
+HAVING GROUPING(m.agent_id) = 0 OR cardinality(@issue_ids::uuid[]) > 0
+ORDER BY is_total DESC, total_tokens DESC, run_count DESC, agent_id ASC;

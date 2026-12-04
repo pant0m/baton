@@ -749,3 +749,69 @@ UPDATE runs
 SET silent_checkin_at = @checked_in_at, silent_checkin_note = @note, updated_at = @checked_in_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
+
+-- name: ListIssueDescendants :many
+WITH RECURSIVE tree AS (
+    SELECT i.id, i.number, i.title, 0 AS depth, ARRAY[i.id] AS path
+    FROM issues i
+    WHERE i.workspace_id = @workspace_id AND i.id = @root_id::uuid
+    UNION ALL
+    SELECT c.id, c.number, c.title, t.depth + 1 AS depth, t.path || c.id
+    FROM issues c
+    JOIN tree t ON c.parent_id = t.id
+    LEFT JOIN projects p ON p.workspace_id = c.workspace_id AND p.id = c.project_id
+    WHERE c.workspace_id = @workspace_id
+      AND t.depth < @max_depth::int
+      AND NOT (c.id = ANY(t.path))
+      AND (
+          NOT @filter_visibility::boolean
+          OR c.project_id IS NULL
+          OR p.visibility IS DISTINCT FROM 'private'
+          OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+          OR (p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid)
+          OR EXISTS (
+              SELECT 1 FROM project_members pm
+              WHERE pm.workspace_id = c.workspace_id
+                AND pm.project_id = c.project_id
+                AND pm.user_id = @viewer_user_id::uuid
+          )
+      )
+)
+SELECT id, number, title, depth
+FROM tree
+ORDER BY depth ASC, number ASC, id ASC
+LIMIT @max_issues::int;
+
+-- name: ListRunsForIssues :many
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = ANY(@issue_ids::uuid[])
+    AND (sqlc.narg(agent_id)::uuid IS NULL OR agent_id = sqlc.narg(agent_id))
+    AND (sqlc.arg(filter_status)::text = '' OR status = sqlc.arg(filter_status))
+    AND (NOT sqlc.arg(has_cursor)::boolean OR (created_at, id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: ListRunUsageSummary :many
+SELECT
+    u.run_id,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(
+        CASE WHEN rmp.id IS NOT NULL THEN
+            ((u.input_tokens::double precision * rmp.input_per_1m
+            + u.output_tokens::double precision * rmp.output_per_1m
+            + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+            + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+        ELSE u.cost_usd
+        END
+    ), 0)::double precision AS cost_usd,
+    count(CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END)::bigint AS cost_reported_rows
+FROM run_usage u
+LEFT JOIN runtime_model_pricing rmp
+    ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
+WHERE u.workspace_id = @workspace_id AND u.run_id = ANY(@run_ids::uuid[])
+GROUP BY u.run_id;
+
+-- name: ListIssueHeadersByIDs :many
+SELECT id, number, title
+FROM issues
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);

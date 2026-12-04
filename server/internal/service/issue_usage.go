@@ -34,6 +34,10 @@ type IssueUsageSummary struct {
 }
 
 func (s *UsageService) IssueSummary(ctx context.Context, wsID uuid.UUID, ref string) (IssueUsageSummary, error) {
+	return s.IssueSummaryWithOptions(ctx, wsID, ref, false)
+}
+
+func (s *UsageService) IssueSummaryWithOptions(ctx context.Context, wsID uuid.UUID, ref string, includeDescendants bool) (IssueUsageSummary, error) {
 	out := IssueUsageSummary{ByAgent: []IssueUsageAgent{}}
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -44,6 +48,36 @@ func (s *UsageService) IssueSummary(ctx context.Context, wsID uuid.UUID, ref str
 		issue, err := LoadIssue(ctx, q, ws, ref)
 		if err != nil {
 			return err
+		}
+		if includeDescendants {
+			descendants, err := listVisibleIssueDescendants(ctx, q, wsID, issue.ID)
+			if err != nil {
+				return err
+			}
+			issueIDs := make([]uuid.UUID, 0, len(descendants))
+			for _, d := range descendants {
+				issueIDs = append(issueIDs, d.ID)
+			}
+			rows, err := q.UsageByAgentForIssues(ctx, db.UsageByAgentForIssuesParams{
+				WorkspaceID: wsID,
+				IssueIds:    issueIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("issue descendant usage by agent: %w", err)
+			}
+			for _, row := range rows {
+				totals := IssueUsageTotals{
+					RunCount: row.RunCount, RetryCount: row.RetryCount, InputTokens: row.InputTokens,
+					OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens,
+					TotalTokens: row.TotalTokens, CostUSD: reportedCost(row.CostUsd, row.CostReportedRows), CostMissingRuns: row.CostMissingRuns,
+				}
+				if row.IsTotal {
+					out.Totals = totals
+				} else {
+					out.ByAgent = append(out.ByAgent, IssueUsageAgent{AgentID: row.AgentID, IssueUsageTotals: totals})
+				}
+			}
+			return nil
 		}
 		rows, err := q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issue.ID)})
 		if err != nil {
