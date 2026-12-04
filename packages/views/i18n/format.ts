@@ -31,6 +31,16 @@ export function formatTimeShort(value: DateInput): string {
   return timeShort.format(toDate(value));
 }
 
+export function formatChatListDate(value: DateInput, today = new Date()): string {
+  const date = toDate(value);
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const day = date.getDate();
+  if (year !== today.getFullYear()) return `${year}/${month + 1}/${day}`;
+  if (month === today.getMonth() && day === today.getDate()) return formatTimeShort(date);
+  return `${month + 1}/${day}`;
+}
+
 /** UTC calendar day with a spelled-out month, e.g. `11月29日`. */
 export function formatUtcMonthDay(value: DateInput): string {
   return utcMonthDay.format(toDate(value));

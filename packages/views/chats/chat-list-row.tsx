@@ -3,8 +3,7 @@
 import { paths, useArchiveChat, useChat, useRestoreChat, useSetChatPinned, useUpdateChat, type Agent, type ChatListItem } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Icon, Input, Menu, StatusDot } from "@baton/ui";
 import { useRef, useState } from "react";
-import { t } from "../i18n";
-import { IssueTime } from "../issues/issue-display";
+import { formatChatListDate, formatDateTime, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -60,7 +59,8 @@ export function ChatListRow({ chat, agent, agentName, runtimeOnline, canManage }
             <NavigationLink variant="title" className="min-w-0 flex-1 truncate text-[13.5px] after:absolute after:inset-0 after:rounded-control" href={href}>
               {title}
             </NavigationLink>
-            <span className="hidden shrink-0 text-caption text-muted sm:block md:hidden lg:block"><IssueTime value={chat.updatedAt} /></span>
+            <time className="relative hidden shrink-0 text-caption text-muted tabular-nums sm:block md:hidden lg:block"
+              dateTime={chat.updatedAt} title={formatDateTime(chat.updatedAt)}>{formatChatListDate(chat.updatedAt)}</time>
           </div>
           <div className="flex min-w-0 items-center gap-2 text-caption text-muted">
             {chat.running

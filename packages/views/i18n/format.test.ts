@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatByteSize, formatCount, formatDateTime, formatDateTimeShort, formatUsd, formatUtcMonthDay, formatUtcShortDate,
+  formatByteSize, formatChatListDate, formatCount, formatDateTime, formatDateTimeShort, formatUsd, formatUtcMonthDay, formatUtcShortDate,
 } from "./format";
 
 describe("locale formatters", () => {
@@ -18,6 +18,14 @@ describe("locale formatters", () => {
     const midnight = new Date("2026-11-29T00:00:00Z");
     expect(formatUtcMonthDay(midnight)).toBe("11月29日");
     expect(formatUtcShortDate(midnight)).toBe("11/29");
+  });
+
+  it("formats chat list timestamps by the viewer's calendar date", () => {
+    const today = new Date(2026, 11, 4, 11);
+    expect(formatChatListDate(new Date(2026, 11, 4, 10, 51), today)).toBe("10:51");
+    expect(formatChatListDate(new Date(2026, 11, 2, 20), today)).toBe("12/2");
+    expect(formatChatListDate(new Date(2025, 11, 2, 20), today)).toBe("2025/12/2");
+    expect(formatChatListDate(new Date(2026, 11, 3, 23, 59), today)).toBe("12/3");
   });
 
   it("groups integer counts and keeps USD costs to four decimals", () => {
