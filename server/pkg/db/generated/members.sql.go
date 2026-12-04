@@ -90,6 +90,38 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Member, e
 	return i, err
 }
 
+const getMemberInterfaceLanguage = `-- name: GetMemberInterfaceLanguage :one
+SELECT u.interface_language
+FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND m.user_id = $2
+`
+
+type GetMemberInterfaceLanguageParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetMemberInterfaceLanguage(ctx context.Context, arg GetMemberInterfaceLanguageParams) (string, error) {
+	row := q.db.QueryRow(ctx, getMemberInterfaceLanguage, arg.WorkspaceID, arg.UserID)
+	var interface_language string
+	err := row.Scan(&interface_language)
+	return interface_language, err
+}
+
+const getWorkspaceInterfaceLanguage = `-- name: GetWorkspaceInterfaceLanguage :one
+SELECT u.interface_language
+FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND m.role = 'owner'
+ORDER BY m.created_at, m.user_id LIMIT 1
+`
+
+func (q *Queries) GetWorkspaceInterfaceLanguage(ctx context.Context, workspaceID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceInterfaceLanguage, workspaceID)
+	var interface_language string
+	err := row.Scan(&interface_language)
+	return interface_language, err
+}
+
 const listWorkspaceMembers = `-- name: ListWorkspaceMembers :many
 SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m

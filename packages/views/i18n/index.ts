@@ -1,72 +1,30 @@
-import { formatDateTimeShort } from "./format";
-import { agentMessages } from "./catalog/agents";
-import { chatMessages } from "./catalog/chats";
-import { collabMessages } from "./catalog/collab";
-import { commonMessages } from "./catalog/common";
-import { docMessages, englishDocMessages } from "./catalog/docs";
-import { englishIssueMessages, issueMessages } from "./catalog/issues";
-import { englishProjectMessages, projectMessages } from "./catalog/projects";
-import { richMediaMessages } from "./catalog/rich-media";
-import { runMessages } from "./catalog/runs";
-import { englishSettingsMessages, settingsMessages } from "./catalog/settings-and-runtimes";
-import { squadMessages } from "./catalog/squads";
-import { usageMessages } from "./catalog/usage";
-import { viewMessages } from "./catalog/views";
-import { voiceAndSuggestionMessages } from "./catalog/voice-and-suggestions";
+import { zh, type MessageKey } from "./catalog/zh";
+import { formatCount, formatDateTimeShort } from "./format";
+import { englishMessage, getLanguage } from "./language";
 
+export { catalogSlices, zh, type CatalogDuplicateKeys, type MessageKey } from "./catalog/zh";
 export * from "./format";
+export { activateLanguage, detectLanguage, getLanguage, loadLanguage } from "./language";
+export { useLanguage } from "./use-language";
 
-/** Domain slices of the zh-CN catalog. Each key must live in exactly one slice. */
-export const catalogSlices = {
-  common: commonMessages,
-  docs: docMessages,
-  issues: issueMessages,
-  projects: projectMessages,
-  richMedia: richMediaMessages,
-  agents: agentMessages,
-  runs: runMessages,
-  settings: settingsMessages,
-  collab: collabMessages,
-  chats: chatMessages,
-  squads: squadMessages,
-  usage: usageMessages,
-  views: viewMessages,
-  voiceAndSuggestions: voiceAndSuggestionMessages,
-} as const;
-
-type Slices = typeof catalogSlices;
-type SliceName = keyof Slices;
-
-/** Keys that appear in more than one slice; a non-empty result fails the assertion below at compile time. */
-type DuplicateKeys = {
-  [A in SliceName]: { [B in Exclude<SliceName, A>]: Extract<keyof Slices[A], keyof Slices[B]> }[Exclude<SliceName, A>]
-}[SliceName];
-
-type AssertNoDuplicateKeys<Duplicates extends never> = Duplicates;
-export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
-
-export const zh: Readonly<typeof commonMessages & typeof docMessages & typeof issueMessages & typeof projectMessages
-  & typeof richMediaMessages & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
-  & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages
-  & typeof voiceAndSuggestionMessages> = Object.freeze({
-  ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...richMediaMessages, ...agentMessages, ...runMessages,
-  ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...usageMessages, ...viewMessages,
-  ...voiceAndSuggestionMessages,
-});
-
-export type MessageKey = keyof typeof zh;
 export type MessageValues = Readonly<Record<string, string | number>>;
 
 /** Replaces `{name}` placeholders; placeholders without a value stay in the output. */
 function interpolate(template: string, values: MessageValues): string {
-  return template.replace(/\{(\w+)\}/gu, (placeholder: string, name: string) =>
-    Object.hasOwn(values, name) ? String(values[name]) : placeholder);
+  return template.replace(/\{(\w+)\}/gu, (placeholder: string, name: string) => {
+    if (!Object.hasOwn(values, name)) return placeholder;
+    const value = values[name]!;
+    return typeof value === "number" ? formatCount(value) : value;
+  });
 }
 
-const english: Partial<Record<MessageKey, string>> = { ...englishDocMessages, ...englishIssueMessages, ...englishProjectMessages, ...englishSettingsMessages };
+const englishPlural = new Intl.PluralRules("en");
 
 export function t(key: MessageKey, values?: MessageValues): string {
-  const template = globalThis.document?.documentElement.lang.startsWith("en") ? english[key] ?? zh[key] : zh[key];
+  const english = getLanguage() === "en" ? englishMessage(key) : undefined;
+  // English templates can inflect a word or phrase with [parameter|one|other].
+  const template = english?.replace(/\[(\w+)\|([^|\]]+)\|([^\]]+)\]/gu,
+    (_match: string, name: string, one: string, other: string) => englishPlural.select(Number(values?.[name])) === "one" ? one : other) ?? zh[key];
   return values ? interpolate(template, values) : template;
 }
 

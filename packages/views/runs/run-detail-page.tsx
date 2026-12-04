@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
-import { formatCount, t } from "../i18n";
+import { formatCount, t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -152,6 +152,7 @@ function RunExportActions({ runId, workspaceId }: { runId: string; workspaceId: 
 }
 
 export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
+  useLanguage();
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
   const { push } = useNavigation();

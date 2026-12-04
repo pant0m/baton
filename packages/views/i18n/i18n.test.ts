@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogSlices, t, zh } from "./index";
+import { englishCatalogSlices } from "./catalog/en";
 
 const repoRoot = join(import.meta.dirname, "../../..");
 const skippedDirs = new Set(["node_modules", ".next", ".turbo", "dist", "coverage", "catalog"]);
@@ -14,6 +15,27 @@ function sources(dir: string): string[] {
     return /\.(?:ts|tsx|mjs)$/u.test(entry.name) ? [readFileSync(path, "utf8")] : [];
   });
 }
+
+describe("English catalog", () => {
+  const placeholders = (message: string) => Array.from(message.matchAll(/\{(\w+)\}/gu), ([, name]) => name).sort();
+
+  it("translates every slice without changing its keys or placeholders", () => {
+    expect(Object.keys(englishCatalogSlices).sort()).toEqual(Object.keys(catalogSlices).sort());
+    for (const [slice, messages] of Object.entries(catalogSlices)) {
+      const english: Record<string, string> = englishCatalogSlices[slice as keyof typeof catalogSlices];
+      expect(Object.keys(english).sort(), slice).toEqual(Object.keys(messages).sort());
+      for (const [key, chinese] of Object.entries(messages)) {
+        const translation = english[key]!;
+        expect(translation.trim(), key).not.toBe("");
+        expect(translation, key).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff01-\uff60]/u);
+        expect(placeholders(translation), key).toEqual(placeholders(chinese));
+        for (const [, parameter] of translation.matchAll(/\[(\w+)\|/gu)) {
+          expect(placeholders(translation), key).toContain(parameter);
+        }
+      }
+    }
+  });
+});
 
 describe("zh-CN catalog", () => {
   it("keeps every key in exactly one catalog slice", () => {

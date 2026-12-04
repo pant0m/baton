@@ -3,7 +3,7 @@
 import { ApiError, meQueryOptions, paths, useLogoutMutation } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { AuthContext } from "../platform/auth-context";
 import { useDesktopBridge } from "../platform/desktop-bridge";
@@ -13,6 +13,7 @@ import { errorMessage } from "./error-message";
 import { RetryCallout } from "./load-feedback";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
+  useLanguage();
   const api = useApi();
   const bridge = useDesktopBridge();
   const me = useQuery(meQueryOptions(api));

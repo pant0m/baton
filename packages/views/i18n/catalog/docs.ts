@@ -189,15 +189,3 @@ export const docMessages = {
   docHistorySourceChat: "来自对话：{label}",
   docHistorySourceIssue: "来自任务：{label}",
 } as const;
-
-export const englishDocMessages = {
-  docHistoryInitialSummary: "Initial version",
-  docHistoryRollbackSummary: "Rollback to v{revision}",
-  docRollbackConfirmTitle: "Confirm rollback to v{revision}",
-  docRollbackConfirmBody: "The document title and content will be replaced with v{revision} as a new revision.",
-  docMentionSearch: "Search mentions",
-  docTooLarge: "Document too large",
-  docJumpToPassage: "Jump to passage",
-  docDiscardDraft: "Discard draft",
-  docDraftStorageFailed: "This device could not store the draft. Copy your unsaved text before closing the page.",
-} as const;

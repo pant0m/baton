@@ -6,7 +6,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, Checkbox, Field, Input, LogoutIcon } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useLastWorkspace } from "../platform/last-workspace";
@@ -23,6 +23,7 @@ const journeyStages = [
 ] as const;
 
 export function OnboardingPage() {
+  useLanguage();
   const { me } = useAuth();
   return <WorkspaceForm key={me.user.id} user={me.user} workspaces={me.workspaces} />;
 }

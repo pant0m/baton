@@ -1277,14 +1277,15 @@ func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uui
 	aid := actor.ID
 	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &iid,
-			Kind:        "run_failed",
-			Title:       fmt.Sprintf("Run failed on %s: %s", identifier, issue.Title),
-			Body:        body,
-			ActorType:   actor.Type,
-			ActorID:     &aid,
+			WorkspaceID:     wsID,
+			UserID:          userID,
+			IssueID:         &iid,
+			Kind:            "run_failed",
+			IssueIdentifier: identifier,
+			Title:           issue.Title,
+			Body:            body,
+			ActorType:       actor.Type,
+			ActorID:         &aid,
 			Details: map[string]any{
 				"run_id":          run.ID,
 				"status":          run.Status,

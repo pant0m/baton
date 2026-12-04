@@ -8,7 +8,7 @@ import { Button, buttonClassName, Callout, Field, Input } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { DesktopServerSwitcher } from "../shared/desktop-server-switcher";
 import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
@@ -33,6 +33,7 @@ function providerLabel(provider: AuthProvider) {
 }
 
 export function LoginPage() {
+  useLanguage();
   const api = useApi();
   const bridge = useDesktopBridge();
   const { search, replace } = useNavigation();

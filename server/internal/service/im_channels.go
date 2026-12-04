@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"baton/server/internal/config"
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -95,12 +96,12 @@ type IMInboundRequest struct {
 }
 
 type IMInboundResponse struct {
-	PlainText  *string
-	Challenge  *string
-	Duplicate  bool
-	Ignored    bool
-	ChatID     *uuid.UUID
-	RunID      *uuid.UUID
+	PlainText *string
+	Challenge *string
+	Duplicate bool
+	Ignored   bool
+	ChatID    *uuid.UUID
+	RunID     *uuid.UUID
 }
 
 type IMChannelService struct {
@@ -1036,17 +1037,17 @@ func (s *IMChannelService) waitForRunReply(
 		}
 	}
 
-	switch terminalRun.Status {
-	case "failed":
-		if msg := strings.TrimSpace(terminalRun.FailureMessage); msg != "" {
-			return "Run failed: " + msg
-		}
-		return "Run failed."
-	case "cancelled":
-		return "Run cancelled."
-	default:
+	if terminalRun.Status == "completed" {
 		return ""
 	}
+	preference, err := memberInterfaceLanguage(ctx, s.queries, wsID, ownerUserID)
+	if err != nil {
+		s.logger.Warn("read messaging notification language", "workspace_id", wsID, "error", err)
+	}
+	if terminalRun.Status == "cancelled" {
+		return locale.Text(preference, "运行已取消。", "Run canceled.")
+	}
+	return localizedRunFailure(preference, PublicRunFailureMessage(terminalRun.Status, terminalRun.FailureKind, terminalRun.FailureMessage))
 }
 
 func (s *IMChannelService) deliverOutboundReply(

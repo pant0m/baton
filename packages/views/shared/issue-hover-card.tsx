@@ -15,7 +15,7 @@ import {
 import { Avatar, Badge, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { t, type MessageKey } from "../i18n";
+import { formatCalendarDate, t, type MessageKey } from "../i18n";
 import { useOptionalApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { findById, findMember } from "./actor-directory";
@@ -191,9 +191,7 @@ function IssueHoverCardBody({
           <>
             <dt className="text-muted">{t("issueDueDate")}</dt>
             <dd className="font-mono text-dense tabular-nums text-ink">
-              {issue.startDate && issue.dueDate
-                ? `${issue.startDate} → ${issue.dueDate}`
-                : (issue.dueDate ?? issue.startDate)}
+              {[issue.startDate, issue.dueDate].flatMap(date => date ? [formatCalendarDate(date)] : []).join(" → ")}
             </dd>
           </>
         )}

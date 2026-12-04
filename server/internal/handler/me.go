@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -40,9 +41,11 @@ func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateMeRequest struct {
-	Name    *string `json:"name"`
-	AboutMe *string `json:"about_me"`
-	Avatar  *string `json:"avatar"`
+	Name                     *string `json:"name"`
+	AboutMe                  *string `json:"about_me"`
+	Avatar                   *string `json:"avatar"`
+	InterfaceLanguage        *string `json:"interface_language"`
+	InterfaceLanguageIfUnset bool    `json:"interface_language_if_unset"`
 }
 
 type updateMeResponse struct {
@@ -51,17 +54,29 @@ type updateMeResponse struct {
 
 func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 	var input updateMeRequest
-	if !h.readJSONLimit(w, r, &input, 128<<10, func() {
-		writeValidationError(w, "name", "expected a JSON object with a name, about_me, or avatar")
+	if !h.decodeJSONLimit(w, r, &input, 128<<10, func(err error) {
+		var invalidType *json.UnmarshalTypeError
+		if errors.As(err, &invalidType) && invalidType.Field == "interface_language" {
+			writeValidationError(w, "interface_language", "interface_language must be en or zh-CN")
+			return
+		}
+		writeValidationError(w, "name", "expected a JSON object with a name, about_me, avatar, or interface_language")
 	}) {
 		return
 	}
-	if input.Name == nil && input.AboutMe == nil && input.Avatar == nil {
-		writeValidationError(w, "name", "expected a name, about_me, or avatar")
+	if input.InterfaceLanguageIfUnset && input.InterfaceLanguage == nil {
+		writeValidationError(w, "interface_language", "interface_language is required for initialization")
+		return
+	}
+	if input.Name == nil && input.AboutMe == nil && input.Avatar == nil && input.InterfaceLanguage == nil {
+		writeValidationError(w, "name", "expected a name, about_me, avatar, or interface_language")
 		return
 	}
 	user, _ := middleware.UserFrom(r.Context())
-	updated, err := h.account.UpdateProfile(r.Context(), user.ID, input.Name, input.AboutMe, input.Avatar)
+	updated, err := h.account.UpdateProfile(r.Context(), user.ID, service.UpdateProfileInput{
+		Name: input.Name, AboutMe: input.AboutMe, Avatar: input.Avatar,
+		InterfaceLanguage: input.InterfaceLanguage, InterfaceLanguageIfUnset: input.InterfaceLanguageIfUnset,
+	})
 	var validation service.ErrValidation
 	switch {
 	case errors.As(err, &validation):

@@ -6,7 +6,7 @@ import { Avatar, Badge, Button, ConfirmDialog, FlowchartIcon, Icon } from "@bato
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -31,6 +31,7 @@ const ProjectActivityTab = lazy(() =>
 type ProjectTab = "tasks" | "overview" | "docs" | "activity";
 
 export function ProjectPage({ id, board }: { id: string; board?: ReactNode }) {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const { push } = useNavigation();
@@ -288,7 +289,6 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
         pending={deleting} error={remove.isError && !retained ? errorMessage(remove.error) : undefined}
         onClose={() => { remove.reset(); close(); }} onConfirm={() => onConfirmDelete(retained)}>
         <p className="text-muted">{retained ? t("projectDeleteVisibilityWarning", retained) : t("projectDeleteWarning")}</p>
-        {retained && <p className="text-muted" lang="en">{t("projectDeleteVisibilityWarningEn", retained)}</p>}
       </ConfirmDialog>}
     </>
   );

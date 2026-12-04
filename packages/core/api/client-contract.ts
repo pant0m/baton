@@ -100,7 +100,7 @@ import type {
   MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
-  AccessToken, AuthProviders, AuthSession, CreatedAccessToken, Me, RevokeOtherSessionsResult, SendCodeResult, User,
+  AccessToken, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
 import type { RequestScope, WriteScope } from "./request";
@@ -124,6 +124,8 @@ export interface UpdateMeInput {
   name?: string;
   aboutMe?: string;
   avatar?: string;
+  interfaceLanguage?: InterfaceLanguage;
+  interfaceLanguageIfUnset?: boolean;
 }
 
 export type RunExportFormat = "html" | "mermaid";

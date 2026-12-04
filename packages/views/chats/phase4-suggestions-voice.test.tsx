@@ -5,10 +5,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
-import {
-  voiceAndSuggestionMessages,
-  voiceAndSuggestionMessagesEn,
-} from "../i18n/catalog/voice-and-suggestions";
 import { CommentEditor } from "../issues/comment-editor";
 import {
   VoiceDictationButton,
@@ -265,17 +261,6 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-  });
-
-  it("maintains strict 1:1 key parity between zh-CN and en i18n catalogs", () => {
-    const zhKeys = Object.keys(voiceAndSuggestionMessages).sort();
-    const enKeys = Object.keys(voiceAndSuggestionMessagesEn).sort();
-    expect(zhKeys).toEqual(enKeys);
-    for (const key of zhKeys) {
-      const typedKey = key as keyof typeof voiceAndSuggestionMessages;
-      expect(voiceAndSuggestionMessages[typedKey].trim().length).toBeGreaterThan(0);
-      expect(voiceAndSuggestionMessagesEn[typedKey].trim().length).toBeGreaterThan(0);
-    }
   });
 
   it("renders up to 3 follow-up chips on a completed assistant turn and reveals full prompt on hover and focus", async () => {

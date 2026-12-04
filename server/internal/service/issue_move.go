@@ -320,15 +320,16 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
 				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: wsID,
-					UserID:      *assignedMemberID,
-					IssueID:     &issueID,
-					Kind:        "issue_assigned",
-					Title:       fmt.Sprintf("Assigned %s: %s", result.Issue.Identifier, result.Issue.Title),
-					Body:        result.Issue.Description,
-					ActorType:   actor.Type,
-					ActorID:     &actorID,
-					Details:     map[string]any{"status_key": result.Issue.StatusKey},
+					WorkspaceID:     wsID,
+					UserID:          *assignedMemberID,
+					IssueID:         &issueID,
+					Kind:            "issue_assigned",
+					IssueIdentifier: result.Issue.Identifier,
+					Title:           result.Issue.Title,
+					Body:            result.Issue.Description,
+					ActorType:       actor.Type,
+					ActorID:         &actorID,
+					Details:         map[string]any{"status_key": result.Issue.StatusKey},
 				})
 			}
 		}

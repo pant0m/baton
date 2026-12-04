@@ -1,6 +1,6 @@
 import type { Actor, Agent, Issue, Member, Squad } from "@baton/core";
 import { Badge } from "@baton/ui";
-import { t } from "../i18n";
+import { formatDateTimeShort, t } from "../i18n";
 import { agentName, isSquadSelectable, squadName } from "../shared/actor-options";
 import { findById, findMember } from "../shared/actor-directory";
 
@@ -63,9 +63,7 @@ export function SquadAssigneeBadge({ squadId, squads, agents }: {
 }
 
 export function IssueTime({ value }: { value: string }) {
-  const date = new Date(value);
-  const pad = (part: number) => String(part).padStart(2, "0");
   return <time className="tabular-nums" dateTime={value} title={value}>
-    {`${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`}
+    {formatDateTimeShort(value)}
   </time>;
 }

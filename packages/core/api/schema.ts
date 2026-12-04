@@ -3,16 +3,21 @@ import { withUnknown } from "./work-fields";
 
 const nullableDateTime = z.iso.datetime({ offset: true }).nullable();
 
+export type InterfaceLanguage = "zh-CN" | "en";
+
 export const UserSchema = z.object({
   id: z.string(),
   email: z.string(),
   name: z.string(),
   about_me: z.string().nullish(),
   avatar: z.string().nullish(),
-}).transform(({ about_me, avatar, ...user }) => ({
+  interface_language: z.string().nullish().transform((value): InterfaceLanguage | null =>
+    value === "en" || value === "zh-CN" ? value : null),
+}).transform(({ about_me, avatar, interface_language, ...user }) => ({
   ...user,
   aboutMe: about_me ?? "",
   avatar: avatar ?? "",
+  interfaceLanguage: interface_language,
 }));
 
 export const WorkspaceRoleSchema = z.string().transform(

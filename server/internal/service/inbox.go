@@ -54,6 +54,7 @@ type CreateInboxItemInput struct {
 	WorkspaceID       uuid.UUID
 	UserID            uuid.UUID
 	IssueID           *uuid.UUID
+	IssueIdentifier   string
 	Kind              string
 	Title             string
 	Body              string
@@ -161,6 +162,16 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	kind := strings.TrimSpace(in.Kind)
 	if kind == "" {
 		return db.InboxItem{}, ErrValidation{Field: "kind", Message: "kind is required"}
+	}
+	if in.IssueIdentifier != "" {
+		preference, err := memberInterfaceLanguage(ctx, s.q, in.WorkspaceID, in.UserID)
+		if err != nil {
+			return db.InboxItem{}, err
+		}
+		in.Title = inboxIssueTitle(preference, kind, in.IssueIdentifier, in.Title)
+		if kind == "run_failed" {
+			in.Body = localizedRunFailure(preference, in.Body)
+		}
 	}
 	title := truncateInboxText(in.Title, 200)
 	if title == "" {

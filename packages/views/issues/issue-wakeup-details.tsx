@@ -1,6 +1,5 @@
 "use client";
 
-import { wakeupEditorCopy } from "../i18n/catalog/issue-wakeup-editor";
 import { paths, useDeleteWakeupMutation, useUpdateWakeupMutation, type UpdateWakeupInput, type Wakeup } from "@baton/core";
 import { Button, Callout, Field, Input, Textarea } from "@baton/ui";
 import { useState } from "react";
@@ -47,24 +46,24 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
 
   return <div className="grid gap-3 border-t border-divider p-3 text-caption">
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 wrap-anywhere">
-      <dt className="text-muted">{wakeupEditorCopy.issueWakeupScope}</dt>
+      <dt className="text-muted">{t("issueWakeupScope")}</dt>
       <dd>{wakeup.condition?.issueIdentifier || t("wakeupThisIssue")}</dd>
-      <dt className="text-muted">{wakeupEditorCopy.issueWakeupAgent}</dt><dd>{agent}</dd>
-      <dt className="text-muted">{wakeupEditorCopy.issueWakeupCreator}</dt><dd>{creator}</dd>
+      <dt className="text-muted">{t("issueWakeupAgent")}</dt><dd>{agent}</dd>
+      <dt className="text-muted">{t("issueWakeupCreator")}</dt><dd>{creator}</dd>
       {wakeup.createdRunId && <>
-        <dt className="text-muted">{wakeupEditorCopy.issueWakeupSourceRun}</dt>
+        <dt className="text-muted">{t("issueWakeupSourceRun")}</dt>
         <dd><NavigationLink href={paths.run(slug, wakeup.createdRunId)}>{t("wakeupOpenFiredRun")}</NavigationLink></dd>
       </>}
-      <dt className="text-muted">{wakeupEditorCopy.issueWakeupCreatedAt}</dt>
+      <dt className="text-muted">{t("issueWakeupCreatedAt")}</dt>
       <dd><time dateTime={wakeup.createdAt}>{formatDateTimeShort(wakeup.createdAt)}</time></dd>
-      <dt className="text-muted">{wakeup.kind === "time" ? t("wakeupCustomTimeLabel") : wakeupEditorCopy.issueWakeupValidity}</dt>
+      <dt className="text-muted">{wakeup.kind === "time" ? t("wakeupCustomTimeLabel") : t("issueWakeupValidity")}</dt>
       <dd><time dateTime={wakeup.fireAt}>{formatDateTimeShort(wakeup.fireAt)}</time></dd>
       {wakeup.kind === "condition" && <>
-        <dt className="text-muted">{wakeupEditorCopy.issueWakeupDeadlineAction}</dt>
-        <dd>{wakeup.deadlineAction === "end" ? wakeupEditorCopy.issueWakeupDeadlineEnd : wakeupEditorCopy.issueWakeupDeadlineWake}</dd>
+        <dt className="text-muted">{t("issueWakeupDeadlineAction")}</dt>
+        <dd>{wakeup.deadlineAction === "end" ? t("issueWakeupDeadlineEnd") : t("issueWakeupDeadlineWake")}</dd>
       </>}
       {pending && wakeup.nextFireAt && Date.parse(wakeup.nextFireAt) < Date.parse(wakeup.fireAt) && <>
-        <dt className="text-muted">{wakeupEditorCopy.issueWakeupNext}</dt>
+        <dt className="text-muted">{t("issueWakeupNext")}</dt>
         <dd><time dateTime={wakeup.nextFireAt}>{formatDateTimeShort(wakeup.nextFireAt)}</time></dd>
       </>}
     </dl>
@@ -74,7 +73,7 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
       const prompt = String(new FormData(event.currentTarget).get("prompt") ?? "").trim();
       if (prompt) void apply({ prompt });
     }}>
-      <Field label={wakeupEditorCopy.issueWakeupInstruction}>
+      <Field label={t("issueWakeupInstruction")}>
         {props => <Textarea {...props} name="prompt" defaultValue={wakeup.prompt} maxLength={10000} rows={3} required autoFocus />}
       </Field>
       <div className="flex flex-wrap gap-1.5">
@@ -82,10 +81,10 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(undefined)}>{t("cancel")}</Button>
       </div>
     </form> : <div className="grid gap-1">
-      <p className="font-medium text-ink">{wakeupEditorCopy.issueWakeupInstruction}</p>
+      <p className="font-medium text-ink">{t("issueWakeupInstruction")}</p>
       <p className="whitespace-pre-wrap wrap-anywhere">{wakeup.prompt}</p>
       {pending && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => setEditing("prompt")}>
-        {wakeupEditorCopy.issueWakeupEditInstruction}
+        {t("issueWakeupEditInstruction")}
       </Button>}
     </div>}
 
@@ -108,13 +107,13 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
     {(update.isError || remove.isError) && <Callout tone="warning" role="alert">{errorMessage(update.error ?? remove.error)}</Callout>}
     {wakeup.firedRunId && <NavigationLink href={paths.run(slug, wakeup.firedRunId)}>{t("wakeupOpenFiredRun")}</NavigationLink>}
     <div className="flex flex-wrap gap-1.5">
-      {pending && <Button size="sm" disabled={busy} onClick={() => void apply({ wakeNow: true })}>{wakeupEditorCopy.issueWakeupNow}</Button>}
+      {pending && <Button size="sm" disabled={busy} onClick={() => void apply({ wakeNow: true })}>{t("issueWakeupNow")}</Button>}
       {failed && <Button size="sm" disabled={busy} onClick={() => void apply({ status: "pending" })}>{t("wakeupRetry")}</Button>}
       {pending && wakeup.kind === "time" && <Button variant="ghost" size="sm" disabled={busy}
         onClick={() => void apply({ fireAt: plusThirtyMinutesIso(wakeup.fireAt) })}>{t("wakeupReschedule30m")}</Button>}
       {(pending || failed) && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing("time")}>{t("wakeupRescheduleCustom")}</Button>}
       {pending && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void apply({ status: "cancelled" })}>{t("wakeupCancel")}</Button>}
-      <Button variant="ghost" className="text-danger-ink" size="sm" disabled={busy} onClick={() => void deleteRule()}>{wakeupEditorCopy.issueWakeupDelete}</Button>
+      <Button variant="ghost" className="text-danger-ink" size="sm" disabled={busy} onClick={() => void deleteRule()}>{t("issueWakeupDelete")}</Button>
     </div>
   </div>;
 }

@@ -538,15 +538,16 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 	}
 	for _, userID := range readers {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &issueID,
-			Kind:        "comment_mention",
-			Title:       fmt.Sprintf("New comment on %s: %s", identifier, issue.Title),
-			Body:        comment.Body,
-			ActorType:   actor.Type,
-			ActorID:     &actorID,
-			Details:     map[string]any{"comment_id": comment.ID},
+			WorkspaceID:     wsID,
+			UserID:          userID,
+			IssueID:         &issueID,
+			Kind:            "comment_mention",
+			IssueIdentifier: identifier,
+			Title:           issue.Title,
+			Body:            comment.Body,
+			ActorType:       actor.Type,
+			ActorID:         &actorID,
+			Details:         map[string]any{"comment_id": comment.ID},
 		})
 	}
 }

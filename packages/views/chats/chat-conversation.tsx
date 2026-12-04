@@ -62,30 +62,30 @@ const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
 // How close to the bottom (px) still counts as following the conversation.
 const STICK_TO_BOTTOM_THRESHOLD = 80;
-const OPENING_SUGGESTIONS = [
+const openingSuggestions = () => [
   t("chatSuggestionOverview"),
   t("chatSuggestionReview"),
   t("chatSuggestionPlan"),
 ];
 
-export const CHIEF_OF_STAFF_STARTERS = [
+const CHIEF_OF_STAFF_STARTERS = [
   {
     id: "setup-board",
-    title: t("chatChiefStarterBoardTitle"),
-    description: t("chatChiefStarterBoardDesc"),
-    prompt: t("chatChiefStarterBoardPrompt"),
+    get title() { return t("chatChiefStarterBoardTitle"); },
+    get description() { return t("chatChiefStarterBoardDesc"); },
+    get prompt() { return t("chatChiefStarterBoardPrompt"); },
   },
   {
     id: "delegate-task",
-    title: t("chatChiefStarterTaskTitle"),
-    description: t("chatChiefStarterTaskDesc"),
-    prompt: t("chatChiefStarterTaskPrompt"),
+    get title() { return t("chatChiefStarterTaskTitle"); },
+    get description() { return t("chatChiefStarterTaskDesc"); },
+    get prompt() { return t("chatChiefStarterTaskPrompt"); },
   },
   {
     id: "daily-digest",
-    title: t("chatChiefStarterDigestTitle"),
-    description: t("chatChiefStarterDigestDesc"),
-    prompt: t("chatChiefStarterDigestPrompt"),
+    get title() { return t("chatChiefStarterDigestTitle"); },
+    get description() { return t("chatChiefStarterDigestDesc"); },
+    get prompt() { return t("chatChiefStarterDigestPrompt"); },
   },
 ] as const;
 
@@ -747,7 +747,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                       ? agent!.conversationStarters.map(starter => ({ title: starter.label, prompt: starter.prompt }))
                       : agent?.isChiefOfStaff
                         ? CHIEF_OF_STAFF_STARTERS
-                        : OPENING_SUGGESTIONS.map(prompt => ({ title: prompt, prompt }))).map((item, idx) => (
+                        : openingSuggestions().map(prompt => ({ title: prompt, prompt }))).map((item, idx) => (
                       <button key={`${idx}:${item.prompt}`} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
                         onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>
                         <span>{item.title}</span>

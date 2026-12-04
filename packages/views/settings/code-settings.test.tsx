@@ -1,7 +1,7 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { activateLanguage, t } from "../i18n";
 import { click, fill, workspace } from "../test-support";
 import { CodeSettingsPage } from "./code-settings-page";
 import { failure, library, mountSettings } from "./settings-test-support";
@@ -178,9 +178,7 @@ test("non-admin members see CodeSettingsPage in read-only mode when GitHub sign-
 });
 
 test("CodeSettingsPage shows the GitHub sign-in label and status in English", async () => {
-  const html = document.documentElement;
-  const originalLanguage = html.lang;
-  html.lang = "en";
+  await activateLanguage("en");
 
   try {
     mountSettings(<CodeSettingsPage />, path => {
@@ -194,7 +192,7 @@ test("CodeSettingsPage shows the GitHub sign-in label and status in English", as
     expect(await screen.findByText("Enabled", { exact: true })).toBeTruthy();
     expect(screen.getByText("GitHub sign-in")).toBeTruthy();
   } finally {
-    html.lang = originalLanguage;
+    await activateLanguage("zh-CN");
   }
 });
 

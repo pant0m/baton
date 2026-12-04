@@ -303,15 +303,16 @@ func (s *IssueService) notifyBlockedInbox(ctx context.Context, wsID uuid.UUID, i
 	actorID := actor.ID
 	for userID := range recipients {
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-			WorkspaceID: wsID,
-			UserID:      userID,
-			IssueID:     &issueID,
-			Kind:        "issue_blocked",
-			Title:       fmt.Sprintf("Needs you on %s: %s", issue.Identifier, issue.Title),
-			Body:        body,
-			ActorType:   actor.Type,
-			ActorID:     &actorID,
-			Details:     map[string]any{"from": beforeStatus, "status_key": issue.StatusKey},
+			WorkspaceID:     wsID,
+			UserID:          userID,
+			IssueID:         &issueID,
+			Kind:            "issue_blocked",
+			IssueIdentifier: issue.Identifier,
+			Title:           issue.Title,
+			Body:            body,
+			ActorType:       actor.Type,
+			ActorID:         &actorID,
+			Details:         map[string]any{"from": beforeStatus, "status_key": issue.StatusKey},
 		})
 	}
 }

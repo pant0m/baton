@@ -11,7 +11,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
-import { t, type MessageKey } from "../i18n";
+import { t, useLanguage, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
@@ -39,16 +39,16 @@ type GroupKey =
   | "skills";
 
 const groupLabels: Record<GroupKey, string> = {
-  actions: t("commandGroupActions"),
-  pages: t("commandGroupPages"),
-  issues: t("commandGroupIssues"),
-  comments: t("commandGroupComments"),
-  docs: t("commandGroupDocs"),
-  chats: t("commandGroupChats"),
-  projects: t("commandGroupProjects"),
-  agents: t("commandGroupAgents"),
-  squads: t("commandGroupSquads"),
-  skills: t("commandGroupSkills"),
+  get actions() { return t("commandGroupActions"); },
+  get pages() { return t("commandGroupPages"); },
+  get issues() { return t("commandGroupIssues"); },
+  get comments() { return t("commandGroupComments"); },
+  get docs() { return t("commandGroupDocs"); },
+  get chats() { return t("commandGroupChats"); },
+  get projects() { return t("commandGroupProjects"); },
+  get agents() { return t("commandGroupAgents"); },
+  get squads() { return t("commandGroupSquads"); },
+  get skills() { return t("commandGroupSkills"); },
 };
 
 const SEARCH_CATEGORIES: readonly { value: SearchCategory; labelKey: MessageKey }[] = [
@@ -95,31 +95,27 @@ function DashboardChartIcon() {
 }
 
 const basePageEntries: readonly PageEntry[] = [
-  { key: "issues", label: t("issues"), keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
-  { key: "dashboard", label: t("navDashboard"), keywords: "dashboard analytics operations metrics overview", href: paths.dashboard, icon: DashboardChartIcon },
-  { key: "inbox", label: t("inboxTitle"), keywords: `inbox notifications unread ${t("commandKeywordsInbox")}`, href: paths.inbox, icon: InboxIcon },
-  { key: "myIssues", label: t("myIssues"), keywords: `my issues assigned created ${t("commandKeywordsMyIssues")}`, href: paths.myIssues, icon: InboxIcon },
-  { key: "myReviews", label: t("myReviews"), keywords: `review ${t("commandKeywordsMyReviews")}`, href: paths.myReviews, icon: InboxIcon },
-  { key: "projects", label: t("projects"), keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
-  { key: "docs", label: t("navDocs"), keywords: `docs documents wiki knowledge base ${t("commandKeywordsDocs")}`, href: paths.docs, icon: DocsBookIcon },
-  { key: "chats", label: t("navChats"), keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
-  { key: "agents", label: t("agents"), keywords: "agents bots", href: paths.agents, icon: BotIcon },
-  { key: "squads", label: t("squads"), keywords: "squads teams", href: paths.squads, icon: TeamIcon },
-  { key: "skills", label: t("skills"), keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
-  { key: "runtimes", label: t("runtimes"), keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
+  { key: "issues", get label() { return t("issues"); }, keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
+  { key: "dashboard", get label() { return t("navDashboard"); }, keywords: "dashboard analytics operations metrics overview", href: paths.dashboard, icon: DashboardChartIcon },
+  { key: "inbox", get label() { return t("inboxTitle"); }, get keywords() { return `inbox notifications unread ${t("commandKeywordsInbox")}`; }, href: paths.inbox, icon: InboxIcon },
+  { key: "myIssues", get label() { return t("myIssues"); }, get keywords() { return `my issues assigned created ${t("commandKeywordsMyIssues")}`; }, href: paths.myIssues, icon: InboxIcon },
+  { key: "myReviews", get label() { return t("myReviews"); }, get keywords() { return `review ${t("commandKeywordsMyReviews")}`; }, href: paths.myReviews, icon: InboxIcon },
+  { key: "projects", get label() { return t("projects"); }, keywords: "projects", href: paths.projects, icon: ProjectBoardIcon },
+  { key: "docs", get label() { return t("navDocs"); }, get keywords() { return `docs documents wiki knowledge base ${t("commandKeywordsDocs")}`; }, href: paths.docs, icon: DocsBookIcon },
+  { key: "chats", get label() { return t("navChats"); }, keywords: "chats conversations messages", href: paths.chats, icon: SpeechIcon },
+  { key: "agents", get label() { return t("agents"); }, keywords: "agents bots", href: paths.agents, icon: BotIcon },
+  { key: "squads", get label() { return t("squads"); }, keywords: "squads teams", href: paths.squads, icon: TeamIcon },
+  { key: "skills", get label() { return t("skills"); }, keywords: "skills", href: paths.skills, icon: BadgeRibbonIcon },
+  { key: "runtimes", get label() { return t("runtimes"); }, keywords: "runtimes machines daemons", href: paths.runtimes, icon: TerminalIcon },
 ];
 
 // Shared terms list every theme; specific ones ("dark", "night") narrow to a single choice.
-const themeKeywords = `theme appearance ${t("commandKeywordsTheme")}`;
+const themeKeywords = () => `theme appearance ${t("commandKeywordsTheme")}`;
 const themeEntries: readonly { value: ThemePreference; label: string; keywords: string; icon: () => ReactNode }[] = [
-  { value: "light", label: t("commandSwitchLight"), keywords: `${themeKeywords} light ${t("commandKeywordsLight")}`, icon: SunIcon },
-  { value: "dark", label: t("commandSwitchDark"), keywords: `${themeKeywords} dark night ${t("commandKeywordsDark")}`, icon: MoonIcon },
-  { value: "system", label: t("commandSwitchSystem"), keywords: `${themeKeywords} system auto ${t("commandKeywordsSystem")}`, icon: MonitorIcon },
+  { value: "light", get label() { return t("commandSwitchLight"); }, get keywords() { return `${themeKeywords()} light ${t("commandKeywordsLight")}`; }, icon: SunIcon },
+  { value: "dark", get label() { return t("commandSwitchDark"); }, get keywords() { return `${themeKeywords()} dark night ${t("commandKeywordsDark")}`; }, icon: MoonIcon },
+  { value: "system", get label() { return t("commandSwitchSystem"); }, get keywords() { return `${themeKeywords()} system auto ${t("commandKeywordsSystem")}`; }, icon: MonitorIcon },
 ];
-const createKeywords = `new create issue task ${t("commandKeywordsCreate")}`;
-const quickChatKeywords = `chat quick chat ${t("commandKeywordsQuickChat")}`;
-const guideKeywords = `onboarding guide setup start ${t("commandKeywordsGuide")}`;
-const workspaceKeywords = `workspace create add ${t("commandKeywordsWorkspace")}`;
 
 /** Highlights UTF-8 code-point ranges in `snippet` with `<mark>` elements (never `dangerouslySetInnerHTML`). */
 export function renderHighlightedSnippet(
@@ -233,6 +229,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
   /** Present only inside the app shell, which owns the quick-chat drawer. */
   onOpenQuickChat?: () => void;
 }) {
+  const language = useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const { push } = useNavigation();
@@ -244,7 +241,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
     ...getSettingsSections(hasDesktop).map(({ key, labelKey, keywords, href, icon }) => ({
       key, label: t(labelKey), keywords, href, icon,
     })),
-  ], [hasDesktop]);
+  ], [hasDesktop, language]);
   const modal = useModalDialog({ onClose });
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -285,6 +282,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat }: {
     push(href);
   };
 
+  const createKeywords = `new create issue task ${t("commandKeywordsCreate")}`;
+  const quickChatKeywords = `chat quick chat ${t("commandKeywordsQuickChat")}`;
+  const guideKeywords = `onboarding guide setup start ${t("commandKeywordsGuide")}`;
+  const workspaceKeywords = `workspace create add ${t("commandKeywordsWorkspace")}`;
   const commands: Command[] = [];
   if (effectiveCategory === "all") {
     if (matches(terms, t("issueNew"), createKeywords)) {

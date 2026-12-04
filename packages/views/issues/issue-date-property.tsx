@@ -1,7 +1,7 @@
 import type { IssueDetail } from "@baton/core";
 import { Button, ChevronsUpDownIcon, Field, Input, PropertyRow } from "@baton/ui";
 import { useId, useRef, useState } from "react";
-import { t } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { errorMessage } from "../shared/error-message";
 import type { IssueSave } from "./issue-property-field";
 
@@ -78,7 +78,7 @@ export function IssueDateProperty({ issue, save, open, onOpenChange }: {
 }) {
   const fields = useId();
   const label = t("issueDates");
-  const value = [issue.startDate, issue.dueDate].filter(Boolean).join(" – ") || t("issueDatesUnset");
+  const value = [issue.startDate, issue.dueDate].flatMap(date => date ? [formatCalendarDate(date)] : []).join(" – ") || t("issueDatesUnset");
   return <PropertyRow label={label} details={open && <div id={fields} className="grid gap-2 ps-1">
     <DateField name="start" issue={issue} save={save} autoFocus />
     <DateField name="due" issue={issue} save={save} />

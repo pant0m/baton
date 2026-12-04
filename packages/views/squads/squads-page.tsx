@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { WorkforceHeader } from "../agents/workforce-header";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { memberName } from "../issues/issue-display";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -30,6 +30,7 @@ function memberBreakdown(squad: Squad): string {
 }
 
 export function SquadsPage() {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const { push } = useNavigation();

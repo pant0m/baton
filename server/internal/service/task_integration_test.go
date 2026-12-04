@@ -273,7 +273,7 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 		}
 	}
 	inbox, err := f.runs.Inbox.List(ctx, f.ws, f.owner, "inbox", 20)
-	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Kind != "run_failed" || !strings.Contains(inbox.Items[0].Body, "authentication") {
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Kind != "run_failed" || inbox.Items[0].Body != "CLI 登录失效或已过期。" {
 		t.Errorf("root creator inbox = %+v, %v", inbox, err)
 	}
 	var count int

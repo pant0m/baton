@@ -157,6 +157,10 @@ Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets
 
 ---
 
+### Interface language
+
+Baton supports Simplified Chinese and English in the web and desktop apps. On first use, Baton chooses English when your preferred browser or system language starts with `en`, and Simplified Chinese otherwise. Change it in **Settings → Profile → Interface language**. The choice is saved to your account and applies immediately.
+
 ### Delete a workspace
 
 Workspace owners can open **Settings → General → Delete workspace** and type the workspace slug to confirm permanent deletion. Members and agents lose access immediately, connected daemons stop active runs, and the slug is available for reuse. The server clears workspace data and uploaded files in the background. After confirmation, Baton opens another joined workspace, or onboarding if there are none.

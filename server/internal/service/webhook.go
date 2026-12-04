@@ -29,6 +29,7 @@ import (
 
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -414,7 +415,12 @@ func (s *WebhookService) Test(ctx context.Context, wsID, id uuid.UUID) (Webhook,
 	if _, err := validateWebhookTargetURL(row.TargetUrl, s.config.AllowPrivateWebhookURLs); err != nil {
 		return Webhook{}, err
 	}
-	updated, err := s.deliverToWebhook(ctx, row, "webhook:test", fmt.Sprintf("Baton test notification for %s", row.Name), map[string]any{
+	preference, err := workspaceInterfaceLanguage(ctx, s.queries, wsID)
+	if err != nil {
+		return Webhook{}, err
+	}
+	summary := fmt.Sprintf(locale.Text(preference, "接力测试通知：%s", "Baton test notification for %s"), row.Name)
+	updated, err := s.deliverToWebhook(ctx, row, "webhook:test", summary, preference, map[string]any{
 		"webhook_id": row.ID,
 		"name":       row.Name,
 		"kind":       row.Kind,
@@ -462,7 +468,14 @@ func (s *WebhookService) dispatchEvent(ctx context.Context, event Event) {
 	if err != nil || len(hooks) == 0 {
 		return
 	}
-	summary, data := summarizeEventForWebhook(event)
+	preference, err := workspaceInterfaceLanguage(ctx, s.queries, event.WorkspaceID)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("read workspace webhook language", "workspace_id", event.WorkspaceID, "error", err)
+		}
+		preference = locale.Chinese
+	}
+	summary, data := summarizeEventForWebhook(event, preference)
 	for _, hook := range hooks {
 		if ctx.Err() != nil {
 			return
@@ -477,21 +490,55 @@ func (s *WebhookService) dispatchEvent(ctx context.Context, event Event) {
 		if _, err := validateWebhookTargetURL(hook.TargetUrl, s.config.AllowPrivateWebhookURLs); err != nil {
 			continue
 		}
-		if _, err := s.deliverToWebhook(ctx, hook, event.Type, summary, data); err != nil && ctx.Err() == nil && s.logger != nil {
+		if _, err := s.deliverToWebhook(ctx, hook, event.Type, summary, preference, data); err != nil && ctx.Err() == nil && s.logger != nil {
 			s.logger.Warn("deliver workspace webhook", "webhook_id", hook.ID, "error", err)
 		}
 	}
 }
 
-func summarizeEventForWebhook(event Event) (string, any) {
+func webhookEventLabel(eventType, preference string) string {
+	switch eventType {
+	case EventIssueCreated:
+		return locale.Text(preference, "新建任务", "Issue created")
+	case EventIssueUpdated:
+		return locale.Text(preference, "任务已更新", "Issue updated")
+	case EventRunChanged:
+		return locale.Text(preference, "运行状态更新", "Run status changed")
+	case "webhook:test":
+		return locale.Text(preference, "测试通知", "Test notification")
+	default:
+		return eventType
+	}
+}
+
+var webhookStatuses = map[string]struct{ chinese, english string }{
+	"backlog":     {"待规划", "Backlog"},
+	"todo":        {"待处理", "To do"},
+	"in_progress": {"处理中", "In progress"},
+	"in_review":   {"审核中", "In review"},
+	"blocked":     {"已阻塞", "Blocked"},
+	"done":        {"已完成", "Done"},
+	"cancelled":   {"已取消", "Canceled"},
+	"queued":      {"排队中", "Queued"},
+	"claimed":     {"已认领", "Claimed"},
+	"running":     {"运行中", "Running"},
+	"completed":   {"已完成", "Completed"},
+	"failed":      {"失败", "Failed"},
+}
+
+func webhookStatusLabel(status, preference string) string {
+	if label, ok := webhookStatuses[status]; ok {
+		return locale.Text(preference, label.chinese, label.english)
+	}
+	return status
+}
+
+func summarizeEventForWebhook(event Event, preference string) (string, any) {
 	switch event.Type {
 	case EventIssueCreated, EventIssueUpdated:
 		if issue, ok := event.Value.(Issue); ok {
-			action := "Issue updated"
-			if event.Type == EventIssueCreated {
-				action = "Issue created"
-			}
-			summary := fmt.Sprintf("[Baton] %s: %s — %s (%s)", action, issue.Identifier, issue.Title, issue.StatusKey)
+			summary := fmt.Sprintf("[%s] %s: %s — %s (%s)", locale.Text(preference, "接力", "Baton"),
+				webhookEventLabel(event.Type, preference), issue.Identifier, issue.Title, webhookStatusLabel(issue.StatusKey, preference))
 			return summary, map[string]any{
 				"id":          issue.ID,
 				"identifier":  issue.Identifier,
@@ -508,14 +555,15 @@ func summarizeEventForWebhook(event Event) (string, any) {
 		}
 	case EventRunChanged:
 		if run, ok := event.Value.(RunChanged); ok {
-			summary := fmt.Sprintf("[Baton] Run %s status: %s", run.ID.String()[:8], run.Status)
+			summary := fmt.Sprintf(locale.Text(preference, "[接力] 运行 %s 的状态：%s", "[Baton] Run %s status: %s"),
+				run.ID.String()[:8], webhookStatusLabel(run.Status, preference))
 			return summary, run
 		}
 	}
-	return fmt.Sprintf("[Baton] %s", event.Type), event.Value
+	return fmt.Sprintf("[%s] %s", locale.Text(preference, "接力", "Baton"), webhookEventLabel(event.Type, preference)), event.Value
 }
 
-func formatWebhookPayload(hook db.WorkspaceWebhook, deliveryID uuid.UUID, eventType, summary string, data any, now time.Time) ([]byte, error) {
+func formatWebhookPayload(hook db.WorkspaceWebhook, deliveryID uuid.UUID, eventType, summary, preference string, data any, now time.Time) ([]byte, error) {
 	switch hook.Kind {
 	case "slack":
 		return json.Marshal(map[string]any{
@@ -525,7 +573,7 @@ func formatWebhookPayload(hook db.WorkspaceWebhook, deliveryID uuid.UUID, eventT
 					"type": "section",
 					"text": map[string]string{
 						"type": "mrkdwn",
-						"text": fmt.Sprintf("*%s*\nEvent: `%s`", summary, eventType),
+						"text": fmt.Sprintf("*%s*\n%s: %s", summary, locale.Text(preference, "事件", "Event"), webhookEventLabel(eventType, preference)),
 					},
 				},
 			},
@@ -537,7 +585,7 @@ func formatWebhookPayload(hook db.WorkspaceWebhook, deliveryID uuid.UUID, eventT
 				"header": map[string]any{
 					"title": map[string]string{
 						"tag":     "plain_text",
-						"content": fmt.Sprintf("Baton · %s", eventType),
+						"content": fmt.Sprintf("%s · %s", locale.Text(preference, "接力", "Baton"), webhookEventLabel(eventType, preference)),
 					},
 				},
 				"elements": []map[string]string{
@@ -577,10 +625,10 @@ func signWebhookBody(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (s *WebhookService) deliverToWebhook(ctx context.Context, hook db.WorkspaceWebhook, eventType, summary string, data any) (db.WorkspaceWebhook, error) {
+func (s *WebhookService) deliverToWebhook(ctx context.Context, hook db.WorkspaceWebhook, eventType, summary, preference string, data any) (db.WorkspaceWebhook, error) {
 	now := s.now()
 	deliveryID := uuid.New()
-	body, err := formatWebhookPayload(hook, deliveryID, eventType, summary, data, now)
+	body, err := formatWebhookPayload(hook, deliveryID, eventType, summary, preference, data, now)
 	if err != nil {
 		return db.WorkspaceWebhook{}, fmt.Errorf("encode webhook payload: %w", err)
 	}

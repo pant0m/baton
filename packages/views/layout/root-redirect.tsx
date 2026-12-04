@@ -2,12 +2,13 @@
 
 import { paths } from "@baton/core";
 import { useEffect } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useLastWorkspace } from "../platform/last-workspace";
 import { useNavigation } from "../platform/navigation";
 import { useAuth } from "../platform/auth-context";
 
 export function RootRedirect() {
+  useLanguage();
   const { me } = useAuth();
   const { replace } = useNavigation();
   const lastWorkspace = useLastWorkspace();

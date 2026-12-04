@@ -32,7 +32,7 @@ func newAccount(t *testing.T, opts ...testutil.Option) (*service.AccountService,
 
 func sendCode(t *testing.T, account *service.AccountService, email string) string {
 	t.Helper()
-	code, err := account.SendCode(t.Context(), email)
+	code, err := account.SendCode(t.Context(), email, "zh-CN")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestSendCodeThrottleSkipsDevCode(t *testing.T) {
 
 func requireRateLimit(t *testing.T, account *service.AccountService, email string, retryAfter time.Duration) {
 	t.Helper()
-	_, err := account.SendCode(t.Context(), email)
+	_, err := account.SendCode(t.Context(), email, "zh-CN")
 	var limited service.ErrRateLimited
 	if !errors.As(err, &limited) || limited.RetryAfter != retryAfter {
 		t.Fatalf("SendCode() error = %v, delay = %v, want ErrRateLimited with delay %v", err, limited.RetryAfter, retryAfter)
@@ -282,7 +282,7 @@ func TestEmailIsCaseInsensitive(t *testing.T) {
 
 func TestSendCodeRejectsNewEmailWhenSignupClosed(t *testing.T) {
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
-	if _, err := account.SendCode(t.Context(), email); !errors.Is(err, service.ErrSignupNotAllowed) {
+	if _, err := account.SendCode(t.Context(), email, "zh-CN"); !errors.Is(err, service.ErrSignupNotAllowed) {
 		t.Fatalf("SendCode() error = %v, want ErrSignupNotAllowed", err)
 	}
 	var exists bool
@@ -338,7 +338,7 @@ func TestConcurrentSendCodeLeavesOneUsableCode(t *testing.T) {
 	for range sends {
 		go func() {
 			<-start
-			_, err := account.SendCode(t.Context(), email)
+			_, err := account.SendCode(t.Context(), email, "zh-CN")
 			results <- err
 		}()
 	}

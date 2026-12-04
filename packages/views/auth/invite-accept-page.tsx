@@ -11,7 +11,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { formatDateTimeShort, t } from "../i18n";
+import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { errorDescriber } from "../shared/error-message";
@@ -33,6 +33,7 @@ interface Phase5PublicInviteFields {
 }
 
 export function InviteAcceptPage({ token }: { token: string }) {
+  useLanguage();
   const api = useApi();
   const { push, replace } = useNavigation();
   const inviteQuery = useQuery(publicInviteQueryOptions(api, token));

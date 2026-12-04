@@ -137,6 +137,9 @@ func TestWebhooksCRUDSSRFOutboundDispatchAndInboundIMBot(t *testing.T) {
 		t.Fatalf("expected 4 synchronous test deliveries, got %d", len(snapshot))
 	}
 	for _, d := range snapshot {
+		if !strings.Contains(string(d.body), "接力测试通知") {
+			t.Fatalf("expected test notification in the default interface language: %s", d.body)
+		}
 		switch d.kind {
 		case "generic":
 			mac := hmac.New(sha256.New, []byte(genericSecret))
@@ -162,6 +165,10 @@ func TestWebhooksCRUDSSRFOutboundDispatchAndInboundIMBot(t *testing.T) {
 	// Drain channel before live inbound bot triggers issue:created.
 	for len(deliveredCh) > 0 {
 		<-deliveredCh
+	}
+	langResp, langBody := authRequest(t, client, srv, http.MethodPatch, "/api/me", `{"interface_language":"en"}`, csrf)
+	if langResp.StatusCode != http.StatusOK {
+		t.Fatalf("set owner's language = %d %s", langResp.StatusCode, langBody)
 	}
 
 	// 3. Inbound Bot Endpoint: invalid token -> 401; create_issue -> 201 + triggers outbound issue:created!
@@ -190,7 +197,7 @@ func TestWebhooksCRUDSSRFOutboundDispatchAndInboundIMBot(t *testing.T) {
 	// Wait for async outbound issue:created delivery!
 	select {
 	case ev := <-deliveredCh:
-		if ev.event != "issue:created" || !strings.Contains(string(ev.body), "From Slack Bot") {
+		if ev.event != "issue:created" || !strings.Contains(string(ev.body), "Issue created:") || !strings.Contains(string(ev.body), "From Slack Bot") {
 			t.Fatalf("unexpected async outbound event: %+v %s", ev, ev.body)
 		}
 	case <-time.After(3 * time.Second):

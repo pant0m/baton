@@ -11,7 +11,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
@@ -387,6 +387,7 @@ export function IssuesPage() {
 }
 
 export function IssueBoard({ projectId }: { projectId?: string }) {
+  useLanguage();
   const workspace = useWorkspace();
   return <IssueSurface key={`${workspace.id}:${projectId ?? ""}`} projectId={projectId} />;
 }

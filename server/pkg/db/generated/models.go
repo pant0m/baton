@@ -1184,6 +1184,7 @@ type User struct {
 	AboutMe                 string    `json:"about_me"`
 	Avatar                  string    `json:"avatar"`
 	NotificationPreferences []byte    `json:"notification_preferences"`
+	InterfaceLanguage       string    `json:"interface_language"`
 }
 
 type UserSession struct {

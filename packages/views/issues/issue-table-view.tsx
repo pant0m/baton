@@ -16,7 +16,7 @@ import {
 } from "@baton/ui";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { formatRelativeTime, t, type MessageKey } from "../i18n";
+import { formatCalendarDate, formatRelativeTime, t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -397,7 +397,9 @@ export function IssueTableView({
                         return (
                           <TableCell key={col.key} className="whitespace-nowrap font-mono text-caption tabular-nums">
                             {issue.dueDate ? (
-                              <span className={isOverdue ? "font-medium text-danger-ink" : "text-muted"}>{issue.dueDate}</span>
+                              <time dateTime={issue.dueDate} className={isOverdue ? "font-medium text-danger-ink" : "text-muted"}>
+                                {formatCalendarDate(issue.dueDate)}
+                              </time>
                             ) : (
                               <span className="text-muted/60">—</span>
                             )}

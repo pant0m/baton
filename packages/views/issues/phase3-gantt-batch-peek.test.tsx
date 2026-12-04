@@ -3,7 +3,7 @@ import { createApiClient, createMemoryStorage } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChatDetailPage } from "../chats/chat-detail-page";
-import { t } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { KeyboardShortcutsDialog } from "../layout/keyboard-shortcuts-dialog";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
@@ -290,7 +290,7 @@ test("opens IssuePeekDrawer via Space shortcut, auto-marks unread issues read, e
 
   const hoverCard = await screen.findByRole("tooltip", { name: t("issueHoverPreviewLabel", { identifier: "ACM-1" }) });
   expect(within(hoverCard).getByText("Parent epic")).toBeTruthy();
-  expect(within(hoverCard).getByText("2026-12-15")).toBeTruthy();
+  expect(within(hoverCard).getByText(formatCalendarDate("2026-12-15"))).toBeTruthy();
   expect(within(hoverCard).getAllByText("Alice")).toHaveLength(2);
 
   // KeyboardShortcutsDialog documents Space peek shortcut.

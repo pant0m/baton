@@ -408,6 +408,10 @@ export const settingsMessages = {
   profileAboutMeHint: "每次运行都会自动提供给为你工作的智能体，例如你的常用技术栈、代码规范、或不要自动 git push 等偏好。",
   profileAboutMePlaceholder: "例如：主用 Go + React TypeScript；优先写简洁可测试的代码；提交代码前请先运行测试，不要自动 git push。",
   profileAboutMeCount: "{count} / {max}",
+  profileLanguage: "界面语言",
+  profileLanguageHint: "此设置在网页端和桌面端共享。",
+  languageSimplifiedChinese: "简体中文",
+  languageEnglish: "English",
   profileWorkspaces: "已加入的工作区",
   profileWorkspacesHint: "你所在的全部工作区和对应的角色。",
   profileCurrentWorkspace: "当前",
@@ -1091,15 +1095,3 @@ export const settingsMessages = {
   modelPricingValidationError: "请填写供应商与模型名称，且各项单价需为不小于 0 的数字。",
   modelPricingSave: "保存单价",
 } as const;
-
-export const englishSettingsMessages = {
-  codeSettingsIntro: "Manage linked repositories and how pull requests update issues.",
-  codeHostingTitle: "Code hosting",
-  codeGithubLoginLabel: "GitHub sign-in",
-  codeGithubLoginEnabled: "Enabled",
-  codeGithubLoginDisabled: "Not enabled on this server",
-  codeHostingHint: "This only shows whether people can sign in to Baton with a GitHub account. A server admin sets it up. Reading and writing code uses the Git credentials on the runtime's machine, and opening pull requests automatically uses GITHUB_TOKEN or GH_TOKEN from the runtime's environment. Neither depends on this setting.",
-  workflowsIntro: "View workflow steps, handoffs, and the projects that use them. Admins can create and edit workflows and delete non-default workflows.",
-  workflowDefaultHandoffScope: "Handoffs apply only to projects and issue types that use this workflow. Issues without a project use its steps and review gates but do not trigger handoffs.",
-  errorDefaultWorkflow: "The default workflow cannot be deleted.",
-} satisfies Partial<Record<keyof typeof settingsMessages, string>>;

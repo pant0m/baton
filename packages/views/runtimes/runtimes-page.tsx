@@ -14,7 +14,7 @@ import { findMember } from "../shared/actor-directory";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -115,6 +115,7 @@ function ChevronRightIcon({ expanded }: { expanded: boolean }) {
 const maxStackedClis = 4;
 
 export function RuntimesPage() {
+  useLanguage();
   const api = useApi();
   const query = useRuntimes();
   const workspace = useWorkspace();

@@ -1,0 +1,26 @@
+import type { usageMessages } from "../usage";
+
+export const usageMessagesEn = {
+  usageTotalDuration: "Total duration",
+  usageDurationRunsCaption: "{count} [count|run|runs]",
+  usageCacheReadHint: "Cache reads {count}",
+  usageDailyMetricCost: "Cost",
+  usageDailyMetricDuration: "Duration",
+  usageTooltipInput: "Input: {count}",
+  usageTooltipOutput: "Output: {count}",
+  usageTooltipCacheRead: "Cache reads: {count}",
+  usageTooltipCacheWrite: "Cache writes: {count}",
+  usageTooltipTotal: "Total: {value}",
+  usageTooltipRuns: "Runs: {value}",
+  usageTooltipTokens: "Tokens: {value}",
+  usageTooltipCost: "Cost: {cost}",
+  usageTooltipDuration: "Duration: {duration}",
+  usageLeaderboardBadge: "Leaderboard",
+  usageLeaderboardSort: "Leaderboard sort",
+  usageSortTokens: "By tokens",
+  usageSortCost: "By cost",
+  usageSortDuration: "By duration",
+  usageSortRuns: "By runs",
+  usageColumnDuration: "Duration",
+  usageMissingCostRuns: "{count} [count|run didn't|runs didn't] report usage",
+} satisfies Record<keyof typeof usageMessages, string>;

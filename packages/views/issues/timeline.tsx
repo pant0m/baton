@@ -7,7 +7,7 @@ import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useRef, useState, type ReactNode } from "react";
 import { agentName, useWorkspaceSquads } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
-import { t } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -107,8 +107,13 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
     case "priority_changed": return t("issueActivityPriority", { actor,
       from: projectPriorityLabel(activity.details.from), to: projectPriorityLabel(activity.details.to) });
     case "title_changed": return t("issueActivityTitle", { actor, ...activity.details });
-    case "start_date_changed": return t("issueActivityStart", { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
-    case "due_date_changed": return t("issueActivityDue", { actor, from: activity.details.from ?? unset, to: activity.details.to ?? unset });
+    case "start_date_changed":
+    case "due_date_changed":
+      return t(activity.action === "start_date_changed" ? "issueActivityStart" : "issueActivityDue", {
+        actor,
+        from: activity.details.from ? formatCalendarDate(activity.details.from) : unset,
+        to: activity.details.to ? formatCalendarDate(activity.details.to) : unset,
+      });
     case "parent_changed": return t("issueActivityParent", { actor,
       from: activity.details.from ? parent(activity.details.from) : unset, to: activity.details.to ? parent(activity.details.to) : unset });
     case "project_changed": return t("issueActivityProject", { actor,

@@ -494,15 +494,16 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			issueID := issue.ID
 			actorID := actor.ID
 			s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-				WorkspaceID: wsID,
-				UserID:      issue.AssigneeID.Bytes,
-				IssueID:     &issueID,
-				Kind:        "issue_assigned",
-				Title:       fmt.Sprintf("Assigned %s: %s", issue.Identifier, issue.Title),
-				Body:        issue.Description,
-				ActorType:   actor.Type,
-				ActorID:     &actorID,
-				Details:     map[string]any{"status_key": issue.StatusKey},
+				WorkspaceID:     wsID,
+				UserID:          issue.AssigneeID.Bytes,
+				IssueID:         &issueID,
+				Kind:            "issue_assigned",
+				IssueIdentifier: issue.Identifier,
+				Title:           issue.Title,
+				Body:            issue.Description,
+				ActorType:       actor.Type,
+				ActorID:         &actorID,
+				Details:         map[string]any{"status_key": issue.StatusKey},
 			})
 		}
 		if s.Inbox != nil && issue.OnBehalfOfUserID.Valid &&
@@ -921,15 +922,16 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			} else if assignedMemberID != nil && !(actor.Type == ActorMember && actor.ID == *assignedMemberID) {
 				alreadyNotified = append(alreadyNotified, *assignedMemberID)
 				s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
-					WorkspaceID: wsID,
-					UserID:      *assignedMemberID,
-					IssueID:     &issueID,
-					Kind:        "issue_assigned",
-					Title:       fmt.Sprintf("Assigned %s: %s", issue.Identifier, issue.Title),
-					Body:        issue.Description,
-					ActorType:   actor.Type,
-					ActorID:     &actorID,
-					Details:     map[string]any{"status_key": issue.StatusKey},
+					WorkspaceID:     wsID,
+					UserID:          *assignedMemberID,
+					IssueID:         &issueID,
+					Kind:            "issue_assigned",
+					IssueIdentifier: issue.Identifier,
+					Title:           issue.Title,
+					Body:            issue.Description,
+					ActorType:       actor.Type,
+					ActorID:         &actorID,
+					Details:         map[string]any{"status_key": issue.StatusKey},
 				})
 			}
 		}

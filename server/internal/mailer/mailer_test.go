@@ -43,7 +43,7 @@ func TestResendSenderDeliversAndHandlesErrors(t *testing.T) {
 		t.Fatal("expected ResendSender, got noop")
 	}
 
-	if err := sender.SendVerificationCode(t.Context(), "alice@example.com", "654321"); err != nil {
+	if err := sender.SendVerificationCode(t.Context(), "alice@example.com", "654321", "en"); err != nil {
 		t.Fatalf("SendVerificationCode via Resend: %v", err)
 	}
 	if gotAuth != "Bearer re_test_key_999" || gotContentType != "application/json" {
@@ -54,7 +54,7 @@ func TestResendSenderDeliversAndHandlesErrors(t *testing.T) {
 	}
 
 	status = http.StatusBadGateway
-	if err := sender.SendVerificationCode(t.Context(), "alice@example.com", "654321"); err == nil || !strings.Contains(err.Error(), "502") {
+	if err := sender.SendVerificationCode(t.Context(), "alice@example.com", "654321", "en"); err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("expected HTTP 502 error, got %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestSMTPSenderDeliversWithAuthAndMessageBody(t *testing.T) {
 		t.Fatal("expected SMTPSender, got noop")
 	}
 
-	if err := sender.SendVerificationCode(t.Context(), "bob@example.com", "112233"); err != nil {
+	if err := sender.SendVerificationCode(t.Context(), "bob@example.com", "112233", "en"); err != nil {
 		t.Fatalf("SendVerificationCode via SMTP: %v", err)
 	}
 	got := <-capturedCh

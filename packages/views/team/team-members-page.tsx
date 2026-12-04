@@ -34,7 +34,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { formatDateTimeShort, t } from "../i18n";
+import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useNavigation } from "../platform/navigation";
@@ -53,6 +53,7 @@ function isPendingInvite(invite: WorkspaceInvite): boolean {
 }
 
 export function TeamMembersPage() {
+  useLanguage();
   const api = useApi();
   const { me } = useAuth();
   const { replace } = useNavigation();

@@ -1,6 +1,5 @@
 "use client";
 
-import { wakeupEditorCopy } from "../i18n/catalog/issue-wakeup-editor";
 import {
   decodeActorKey, DEFAULT_WAKEUP_FIRES, MAX_WAKEUP_FIRES, useCreateIssueWakeupMutation,
   type Agent, type CreateIssueWakeupInput, type IssueDetail, type Member, type Squad, type Status, type WakeupConditionInput,
@@ -110,7 +109,7 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
     if (periodic || kind === "time" && preset === "custom") {
       const deadline = Date.parse(read("time"));
       if (!Number.isFinite(deadline)) {
-        setError(wakeupEditorCopy.issueWakeupDateRequired);
+        setError(t("issueWakeupDateRequired"));
         return;
       }
       input.fireAt = new Date(deadline).toISOString();
@@ -134,73 +133,73 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
   }
 
   return <form onSubmit={event => void submit(event)} className="grid gap-3 rounded-control border border-divider bg-surface-subtle/40 p-3">
-    <Field label={wakeupEditorCopy.issueWakeupWhen}>
+    <Field label={t("issueWakeupWhen")}>
       {props => <Select {...props} value={kind} onChange={event => setKind(event.currentTarget.value)}>
-        <optgroup label={wakeupEditorCopy.issueWakeupTimeGroup}>
-          <option value="time">{wakeupEditorCopy.issueWakeupTime}</option>
-          <option value="periodic">{wakeupEditorCopy.issueWakeupPeriodic}</option>
+        <optgroup label={t("issueWakeupTimeGroup")}>
+          <option value="time">{t("issueWakeupTime")}</option>
+          <option value="periodic">{t("issueWakeupPeriodic")}</option>
         </optgroup>
-        <optgroup label={wakeupEditorCopy.issueWakeupEventGroup}>
-          {eventOptions.map(([value, label]) => <option key={value} value={value}>{wakeupEditorCopy[label]}</option>)}
+        <optgroup label={t("issueWakeupEventGroup")}>
+          {eventOptions.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
         </optgroup>
       </Select>}
     </Field>
     {kind === "time" && <Field label={t("wakeupCustomTimeLabel")}>
       {props => <Select {...props} value={preset} onChange={event => setPreset(event.currentTarget.value)}>
         {WAKEUP_PRESETS.filter(item => item.value !== "custom").map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
-        <option value="tomorrow">{wakeupEditorCopy.issueWakeupTomorrow}</option>
+        <option value="tomorrow">{t("issueWakeupTomorrow")}</option>
         <option value="custom">{t("wakeupCustomTime")}</option>
       </Select>}
     </Field>}
     {periodic && <>
-      <Field label={wakeupEditorCopy.issueWakeupSchedule}>
+      <Field label={t("issueWakeupSchedule")}>
         {props => <Select {...props} name="cadence" value={cadence} onChange={event => setCadence(event.currentTarget.value)}>
-          <option value="hourly">{wakeupEditorCopy.issueWakeupScheduleHourly}</option>
-          <option value="daily">{wakeupEditorCopy.issueWakeupScheduleDaily}</option>
+          <option value="hourly">{t("issueWakeupScheduleHourly")}</option>
+          <option value="daily">{t("issueWakeupScheduleDaily")}</option>
         </Select>}
       </Field>
-      {cadence === "daily" && <Field label={wakeupEditorCopy.issueWakeupDailyTime}>
+      {cadence === "daily" && <Field label={t("issueWakeupDailyTime")}>
         {props => <Input {...props} name="daily" type="time" defaultValue="09:00" required />}
       </Field>}
     </>}
-    {(periodic || kind === "time" && preset === "custom") && <Field label={periodic ? wakeupEditorCopy.issueWakeupPeriodicEnd : t("wakeupCustomTime")}>
+    {(periodic || kind === "time" && preset === "custom") && <Field label={periodic ? t("issueWakeupPeriodicEnd") : t("wakeupCustomTime")}>
       {props => <Input {...props} name="time" type="datetime-local" required />}
     </Field>}
-    {kind === "member_comment" && <Field label={wakeupEditorCopy.issueWakeupCommenter}>
+    {kind === "member_comment" && <Field label={t("issueWakeupCommenter")}>
       {props => <Select {...props} name="commenter">
-        <option value="">{wakeupEditorCopy.issueWakeupEveryone}</option>
+        <option value="">{t("issueWakeupEveryone")}</option>
         {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
       </Select>}
     </Field>}
-    {kind === "other_status" && <Field label={wakeupEditorCopy.issueWakeupOtherIssueLabel}>
-      {props => <Input {...props} name="issue" placeholder={wakeupEditorCopy.issueWakeupOtherIssuePlaceholder} required />}
+    {kind === "other_status" && <Field label={t("issueWakeupOtherIssueLabel")}>
+      {props => <Input {...props} name="issue" placeholder={t("issueWakeupOtherIssuePlaceholder")} required />}
     </Field>}
-    {(kind === "issue_status" || kind === "other_status") && <Field label={wakeupEditorCopy.issueWakeupStatus}>
+    {(kind === "issue_status" || kind === "other_status") && <Field label={t("issueWakeupStatus")}>
       {props => <Select {...props} name="status" defaultValue="" required>
-        <option value="" disabled>{wakeupEditorCopy.issueWakeupStatus}</option>
+        <option value="" disabled>{t("issueWakeupStatus")}</option>
         {statuses.map(status => <option key={status.key} value={status.key}>{statusLabel(status)}</option>)}
       </Select>}
     </Field>}
-    {kind === "issue_assignee" && <Field label={wakeupEditorCopy.issueWakeupAssignee}>
+    {kind === "issue_assignee" && <Field label={t("issueWakeupAssignee")}>
       {props => <Select {...props} name="assignee" defaultValue="" required>
         <option value="" disabled>{t("wakeupSpecifiedAssignee")}</option>
         <ActorOptions members={members} agents={activeAgents} squads={squads} />
       </Select>}
     </Field>}
-    {kind === "issue_label" && <Field label={wakeupEditorCopy.issueWakeupLabel}>
+    {kind === "issue_label" && <Field label={t("issueWakeupLabel")}>
       {props => <Select {...props} name="label" defaultValue="" required>
         <option value="" disabled>{t("wakeupSpecifiedLabel")}</option>
         {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}
       </Select>}
     </Field>}
     {kind === "run_finished" && <>
-      <Field label={wakeupEditorCopy.issueWakeupRunAgent}>
+      <Field label={t("issueWakeupRunAgent")}>
         {props => <Select {...props} name="runAgent">
           <option value="">{t("wakeupAnyAgent")}</option>
           {activeAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
         </Select>}
       </Field>
-      <Field label={wakeupEditorCopy.issueWakeupRunOutcome}>
+      <Field label={t("issueWakeupRunOutcome")}>
         {props => <Select {...props} name="outcome">
           <option value="">{t("wakeupOutcomeAny")}</option>
           <option value="completed">{t("wakeupOutcomeCompleted")}</option>
@@ -209,47 +208,47 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
         </Select>}
       </Field>
     </>}
-    {kind === "pull_request" && <Field label={wakeupEditorCopy.issueWakeupPR}>
+    {kind === "pull_request" && <Field label={t("issueWakeupPR")}>
       {props => <Select {...props} name="pr">
         <option value="merged">{t("wakeupPRMerged")}</option>
         <option value="closed">{t("wakeupPRClosed")}</option>
         <option value="checks_finished">{t("wakeupPRChecksFinished")}</option>
       </Select>}
     </Field>}
-    <Field label={wakeupEditorCopy.issueWakeupAgent} hint={redundant && wakeupEditorCopy.issueWakeupRedundant.replace("{name}", redundant.name)}>
+    <Field label={t("issueWakeupAgent")} hint={redundant && t("issueWakeupRedundant", { name: redundant.name })}>
       {props => <Select {...props} value={agentId} onChange={event => setSelectedAgent(event.currentTarget.value)} required>
-        <option value="" disabled>{wakeupEditorCopy.issueWakeupAgent}</option>
+        <option value="" disabled>{t("issueWakeupAgent")}</option>
         {activeAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
       </Select>}
     </Field>
-    <Field label={wakeupEditorCopy.issueWakeupInstruction} error={error}>
+    <Field label={t("issueWakeupInstruction")} error={error}>
       {props => <Textarea {...props} name="prompt" rows={3} required maxLength={10000} />}
     </Field>
     {eventRule && <>
-      <Field label={wakeupEditorCopy.issueWakeupMode}>
+      <Field label={t("issueWakeupMode")}>
         {props => <Select {...props} value={repeat ? "repeat" : "once"} onChange={event => setRepeat(event.currentTarget.value === "repeat")}>
           <option value="once">{t("issueWakeupOnce")}</option>
-          <option value="repeat">{wakeupEditorCopy.issueWakeupRepeat}</option>
+          <option value="repeat">{t("issueWakeupRepeat")}</option>
         </Select>}
       </Field>
-      <Field label={wakeupEditorCopy.issueWakeupMaxWait}>
+      <Field label={t("issueWakeupMaxWait")}>
         {props => <Select {...props} name="deadline">
-          <option value="1">{wakeupEditorCopy.issueWakeupWait1d}</option>
-          <option value="3">{wakeupEditorCopy.issueWakeupWait3d}</option>
-          <option value="7">{wakeupEditorCopy.issueWakeupWait7d}</option>
+          <option value="1">{t("issueWakeupWait1d")}</option>
+          <option value="3">{t("issueWakeupWait3d")}</option>
+          <option value="7">{t("issueWakeupWait7d")}</option>
         </Select>}
       </Field>
-      <Field label={wakeupEditorCopy.issueWakeupDeadlineAction}>
+      <Field label={t("issueWakeupDeadlineAction")}>
         {props => <Select {...props} name="deadlineAction">
-          <option value="wake">{wakeupEditorCopy.issueWakeupDeadlineWake}</option>
-          <option value="end">{wakeupEditorCopy.issueWakeupDeadlineEnd}</option>
+          <option value="wake">{t("issueWakeupDeadlineWake")}</option>
+          <option value="end">{t("issueWakeupDeadlineEnd")}</option>
         </Select>}
       </Field>
     </>}
-    {(periodic || eventRule && repeat) && <Field label={wakeupEditorCopy.issueWakeupFireCap}>
+    {(periodic || eventRule && repeat) && <Field label={t("issueWakeupFireCap")}>
       {props => <Input {...props} name="cap" type="number" min={1} max={MAX_WAKEUP_FIRES} defaultValue={DEFAULT_WAKEUP_FIRES} required />}
     </Field>}
-    <p className="text-caption text-muted">{wakeupEditorCopy.issueWakeupCreatorFooter}</p>
+    <p className="text-caption text-muted">{t("issueWakeupCreatorFooter")}</p>
     <div className="flex flex-wrap gap-1.5">
       <Button type="submit" size="sm" loading={create.isPending}>{t("wakeupSubmit")}</Button>
       <Button variant="ghost" size="sm" onClick={onClose} disabled={create.isPending}>{t("cancel")}</Button>

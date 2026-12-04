@@ -11,21 +11,26 @@ import (
 	"github.com/google/uuid"
 
 	"baton/server/internal/auth"
+	"baton/server/internal/locale"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
 )
 
 type userResponse struct {
-	ID      uuid.UUID `json:"id"`
-	Email   string    `json:"email"`
-	Name    string    `json:"name"`
-	AboutMe string    `json:"about_me"`
-	Avatar  string    `json:"avatar"`
+	ID                uuid.UUID `json:"id"`
+	Email             string    `json:"email"`
+	Name              string    `json:"name"`
+	AboutMe           string    `json:"about_me"`
+	Avatar            string    `json:"avatar"`
+	InterfaceLanguage string    `json:"interface_language,omitempty"`
 }
 
 func toUserResponse(user db.User) userResponse {
-	return userResponse{ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe, Avatar: user.Avatar}
+	return userResponse{
+		ID: user.ID, Email: user.Email, Name: user.Name, AboutMe: user.AboutMe, Avatar: user.Avatar,
+		InterfaceLanguage: user.InterfaceLanguage,
+	}
 }
 
 type sendCodeRequest struct {
@@ -45,7 +50,7 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	devCode, err := h.account.SendCode(r.Context(), input.Email)
+	devCode, err := h.account.SendCode(r.Context(), input.Email, locale.FromAcceptLanguage(r.Header.Get("Accept-Language")))
 	if err != nil {
 		var validation service.ErrValidation
 		var limited service.ErrRateLimited

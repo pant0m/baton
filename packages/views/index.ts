@@ -10,6 +10,7 @@ export * from "./platform/workspace-guard";
 export * from "./onboarding/onboarding-page";
 export * from "./onboarding/workspace-setup-guide";
 export * from "./platform/api-context";
+export * from "./platform/language-provider";
 export {
   DesktopBridgeProvider,
   useDesktopBridge,

@@ -3,7 +3,7 @@
 import type { RuntimeDailyMetric } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useMemo, useState } from "react";
-import { formatCount, formatUsd, t } from "../i18n";
+import { formatCount, formatUsd, formatUtcMonth, formatUtcMonthDay, t } from "../i18n";
 
 const DAY_MS = 86_400_000;
 const WEEKS = 26;
@@ -19,8 +19,6 @@ interface HeatmapCell {
   level: 0 | 1 | 2 | 3 | 4;
   isFuture: boolean;
 }
-
-const utcMonthFormatter = new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" });
 
 function toIsoDate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -68,7 +66,7 @@ export function ActivityHeatmap({
     let busiest: { date: string; runCount: number } | null = null;
 
     const rawWeeks: Array<Array<Omit<HeatmapCell, "level">>> = [];
-    const headers: Array<{ weekIndex: number; label: string }> = [];
+    const headers: Array<{ weekIndex: number; date: Date }> = [];
     let lastMonthKey = "";
 
     for (let w = 0; w < WEEKS; w++) {
@@ -78,7 +76,7 @@ export function ActivityHeatmap({
       const monthKey = `${mondayDate.getUTCFullYear()}-${mondayDate.getUTCMonth()}`;
       if (monthKey !== lastMonthKey) {
         lastMonthKey = monthKey;
-        headers.push({ weekIndex: w, label: utcMonthFormatter.format(mondayDate) });
+        headers.push({ weekIndex: w, date: mondayDate });
       }
 
       for (let d = 0; d < DAYS_PER_WEEK; d++) {
@@ -128,15 +126,15 @@ export function ActivityHeatmap({
     };
   }, [daily, referenceDate]);
 
-  const monthByWeek = useMemo(() => new Map(monthLabels.map(item => [item.weekIndex, item.label])), [monthLabels]);
+  const monthByWeek = new Map(monthLabels.map(item => [item.weekIndex, formatUtcMonth(item.date)]));
 
   const busiestLabel = busiestDay
-    ? `${busiestDay.date} (${formatCount(busiestDay.runCount)})`
+    ? `${formatUtcMonthDay(busiestDay.date)} (${formatCount(busiestDay.runCount)})`
     : t("runtimeHeatmapNone");
 
   function tooltipText(cell: HeatmapCell): string {
     return t("runtimeHeatmapTooltip", {
-      date: cell.date,
+      date: formatUtcMonthDay(cell.date),
       runs: formatCount(cell.runCount),
       tokens: formatCount(cell.totalTokens),
       cost: formatUsd(cell.costUsd),

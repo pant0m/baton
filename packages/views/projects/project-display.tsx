@@ -1,6 +1,6 @@
 import type { Member, Project, ProjectListItem } from "@baton/core";
 import type { BadgeTone } from "@baton/ui";
-import { t, type MessageKey } from "../i18n";
+import { formatCalendarDate, t, type MessageKey } from "../i18n";
 import { findMember } from "../shared/actor-directory";
 
 type Translation = MessageKey;
@@ -34,7 +34,7 @@ export function projectLeadLabel(lead: Project["lead"], members: readonly Member
 }
 
 export function ProjectDate({ value }: { value: string | null }) {
-  return value ? <time dateTime={value}>{value}</time> : t("projectUnset");
+  return value ? <time dateTime={value}>{formatCalendarDate(value)}</time> : t("projectUnset");
 }
 
 export function ProjectIcon({ icon }: { icon: string }) {
