@@ -72,9 +72,9 @@ VALUES ($1, $2, $3, $4, 'Legacy Autopilot', now(), now())`, chatID, ws, creator,
 
 	// autopilot_runs enforces mutually exclusive issue vs chat/run targets and paired chat_id/run_id.
 	for name, sql := range map[string]string{
-		"chat without run":     `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, chat_id) VALUES ($1, $2, 'manual', 'manual', 'completed', $3)`,
-		"run without chat":     `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, run_id) VALUES ($1, $2, 'manual', 'manual', 'completed', $3)`,
-		"issue with chat/run":  `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, issue_id, chat_id, run_id) VALUES ($1, $2, 'manual', 'manual', 'completed', gen_random_uuid(), $3, $4)`,
+		"chat without run":    `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, chat_id) VALUES ($1, $2, 'manual', 'manual', 'completed', $3)`,
+		"run without chat":    `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, run_id) VALUES ($1, $2, 'manual', 'manual', 'completed', $3)`,
+		"issue with chat/run": `INSERT INTO autopilot_runs (workspace_id, autopilot_id, source, trigger_source, status, issue_id, chat_id, run_id) VALUES ($1, $2, 'manual', 'manual', 'completed', gen_random_uuid(), $3, $4)`,
 	} {
 		var execErr error
 		switch name {

@@ -4,15 +4,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"baton/server/internal/migrations"
-	"baton/server/internal/service"
 	"baton/server/internal/testutil"
-	db "baton/server/pkg/db/generated"
 )
 
 func TestWorkspaceDeletedAtMigrationRoundTrip(t *testing.T) {
@@ -55,8 +52,8 @@ func TestWorkspaceDeletedAtMigrationRoundTrip(t *testing.T) {
 	if _, err := migrations.Down(ctx, pool, through, 1); err == nil || !strings.Contains(err.Error(), "awaiting purge") {
 		t.Fatalf("downgrade while a tombstone exists: %v", err)
 	}
-	svc := service.NewWorkspaceService(pool, db.New(pool), time.Now)
-	if err := svc.PurgeDeletedWorkspace(ctx, first); err != nil {
+	// This schema stops at 079, so clear the tombstone directly: the purge service targets the current schema.
+	if _, err := pool.Exec(ctx, "DELETE FROM workspaces WHERE id = $1", first); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := migrations.Down(ctx, pool, through, 1); err != nil {

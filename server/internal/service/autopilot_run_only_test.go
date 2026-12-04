@@ -26,12 +26,12 @@ func TestRunOnlyAutopilotValidationAndModeSwitching(t *testing.T) {
 
 	// Invalid execution_mode rejected with validation error on execution_mode.
 	_, err := apSvc.Create(ownerCtx, f.ws, f.owner, service.CreateAutopilotInput{
-		Name:          "Bad Mode",
-		ExecutionMode: "bogus",
-		TriggerKind:   "schedule",
+		Name:           "Bad Mode",
+		ExecutionMode:  "bogus",
+		TriggerKind:    "schedule",
 		CronExpression: "0 9 * * *",
-		AssigneeType:  service.ActorAgent,
-		AssigneeID:    &f.agent,
+		AssigneeType:   service.ActorAgent,
+		AssigneeID:     &f.agent,
 	})
 	var valErr service.ErrValidation
 	if !errors.As(err, &valErr) || valErr.Field != "execution_mode" {
