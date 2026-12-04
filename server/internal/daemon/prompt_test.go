@@ -702,6 +702,62 @@ func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
 	}
 }
 
+func TestPromptUserTimezoneIncludedOnFreshAndResumedRuns(t *testing.T) {
+	issueBundle := &protocol.RunExecutionBundle{
+		Run:          protocol.RunDescriptor{Scope: "issue"},
+		UserAboutMe:  "Prefers concise summaries.",
+		UserTimezone: "Asia/Shanghai",
+		Issue: protocol.IssueSnapshot{
+			Identifier:    "BAT-42",
+			Title:         "Schedule digest",
+			Priority:      "medium",
+			StatusKey:     "in_progress",
+			Description:   "Set up daily digest.",
+			SessionSynced: true,
+		},
+	}
+	for _, resumed := range []bool{false, true} {
+		got := buildRunPrompt(issueBundle, resumed)
+		if !strings.Contains(got, "Member timezone: Asia/Shanghai\n") {
+			t.Fatalf("issue prompt (resumed=%v) missing Member timezone:\n%s", resumed, got)
+		}
+	}
+
+	chatID := uuid.New()
+	chatBundle := &protocol.RunExecutionBundle{
+		Run:          protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
+		UserTimezone: "Europe/Berlin",
+		Chat: &protocol.ChatExecutionSnapshot{
+			ID:            chatID,
+			Title:         "Daily Digest",
+			TurnSeq:       2,
+			TriggerBody:   "Remind me tomorrow at 9am.",
+			SessionSynced: true,
+		},
+	}
+	if got := buildRunPrompt(chatBundle, false); !strings.Contains(got, "Member timezone: Europe/Berlin\n") {
+		t.Fatalf("fresh chat prompt missing Member timezone:\n%s", got)
+	}
+	if got := buildRunPrompt(chatBundle, true); !strings.Contains(got, "Member timezone: Europe/Berlin\n") {
+		t.Fatalf("resumed chat prompt (no delta) missing Member timezone:\n%s", got)
+	}
+	chatBundle.Chat.Delta = []protocol.ChatHistoryMessage{
+		{TurnSeq: 1, Role: "user", AuthorName: "Alice", Body: "Earlier message"},
+	}
+	if got := buildRunPrompt(chatBundle, true); !strings.Contains(got, "Member timezone: Europe/Berlin\n") {
+		t.Fatalf("resumed chat prompt (with delta) missing Member timezone:\n%s", got)
+	}
+
+	// Empty timezone must not emit the Member timezone line.
+	issueBundle.UserTimezone = ""
+	chatBundle.UserTimezone = ""
+	if strings.Contains(buildRunPrompt(issueBundle, false), "Member timezone:") ||
+		strings.Contains(buildRunPrompt(chatBundle, false), "Member timezone:") ||
+		strings.Contains(buildRunPrompt(chatBundle, true), "Member timezone:") {
+		t.Fatal("empty UserTimezone emitted Member timezone line")
+	}
+}
+
 func TestV110ChatPromptDeltaSteeredAndUnsyncedFallback(t *testing.T) {
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{

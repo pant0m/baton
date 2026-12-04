@@ -107,6 +107,7 @@ type RunExecutionBundle struct {
 	Inputs                 []RunInputSnapshot     `json:"inputs,omitempty"`
 	Chat                   *ChatExecutionSnapshot `json:"chat,omitempty"`
 	UserAboutMe            string                 `json:"user_about_me,omitempty"`
+	UserTimezone           string                 `json:"user_timezone,omitempty"`
 	ChildFailure           *ChildFailure          `json:"child_failure,omitempty"`
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
 	Verification           *VerificationPolicy    `json:"verification,omitempty"`

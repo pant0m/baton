@@ -165,6 +165,9 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	if bundle.Project != nil && bundle.Project.Name != "" {
 		fmt.Fprintf(&prompt, "Project: %s\n", bundle.Project.Name)
 	}
+	if tz := strings.TrimSpace(bundle.UserTimezone); tz != "" {
+		fmt.Fprintf(&prompt, "Member timezone: %s\n", tz)
+	}
 	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
 	fmt.Fprintf(&prompt, "For a signed delivery, use baton_add_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
 	prompt.WriteString("In comments, copy the teammate's Markdown mention link from the roster: [Name](mention://agent/<uuid>). Plain @Name is ordinary text.\n")
@@ -517,6 +520,10 @@ Optional third contextual follow-up
 
 `
 	}
+	tzLine := ""
+	if tz := strings.TrimSpace(bundle.UserTimezone); tz != "" {
+		tzLine = fmt.Sprintf("Member timezone: %s\n\n", tz)
+	}
 	if resumed && chat.SessionSynced {
 		delta := filterChatMessages(chat.Delta, chat.TurnSeq, chat.TriggerBody)
 		if len(delta) == 0 {
@@ -524,7 +531,7 @@ Optional third contextual follow-up
 			if chat.Title != "" && chat.TriggerBody == "" {
 				base = fmt.Sprintf("Chat: %s\n", chat.Title)
 			}
-			return appendChatTurnSuffix(mode+base, chat)
+			return appendChatTurnSuffix(mode+tzLine+base, chat)
 		}
 		entries := make([]string, 0, len(delta))
 		for _, msg := range delta {
@@ -532,8 +539,8 @@ Optional third contextual follow-up
 		}
 		boundedDelta := formatBoundedEntries(entries, maxPromptInputsBytes, chatHistoryTruncatedNotice)
 		body := fmt.Sprintf(
-			"%s## Intervening Conversation Delta\nOther participants contributed these turns since your last turn in this chat (use baton tools if earlier context is needed):\n%s\n\nCurrent message:\n%s",
-			mode, boundedDelta, chat.TriggerBody,
+			"%s%s## Intervening Conversation Delta\nOther participants contributed these turns since your last turn in this chat (use baton tools if earlier context is needed):\n%s\n\nCurrent message:\n%s",
+			mode, tzLine, boundedDelta, chat.TriggerBody,
 		)
 		return appendChatTurnSuffix(body, chat)
 	}
@@ -548,6 +555,9 @@ Optional third contextual follow-up
 	}
 	if about := strings.TrimSpace(bundle.UserAboutMe); about != "" {
 		fmt.Fprintf(&prefix, "## About the User\n%s\n\n", about)
+	}
+	if tzLine != "" {
+		prefix.WriteString(tzLine)
 	}
 	if chat.Title != "" {
 		fmt.Fprintf(&prefix, "Chat: %s\n\n", chat.Title)

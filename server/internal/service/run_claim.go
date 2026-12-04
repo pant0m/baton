@@ -655,10 +655,13 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			}
 			user, err := q.GetUserByID(ctx, row.TriggeredByID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("read trigger user about_me: %w", err)
+				return fmt.Errorf("read trigger user profile: %w", err)
 			}
 			if err == nil {
 				out.UserAboutMe = strings.TrimSpace(user.AboutMe)
+				if user.Timezone.Valid {
+					out.UserTimezone = strings.TrimSpace(user.Timezone.String)
+				}
 			}
 		}
 		resolvedEnv, err := resolveAgentEnvVarsTx(ctx, q, wsID, agent.ID, agent.EnvVars, s.masterKey)

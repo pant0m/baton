@@ -45,6 +45,7 @@ func TestChiefOfStaffPlatformSkillContentAndFrontmatter(t *testing.T) {
 		`mention://issue/`,
 		`mention://agent/`,
 		`mention://squad/`,
+		`Member timezone`,
 		`git push`,
 	} {
 		if !strings.Contains(skill.Content, want) {

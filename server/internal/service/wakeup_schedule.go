@@ -14,7 +14,7 @@ const (
 	hardWakeupMaxFires    = 200
 )
 
-func prepareWakeupOptions(p *db.CreateWakeupParams, in CreateIssueWakeupInput) error {
+func prepareWakeupOptions(p *db.CreateWakeupParams, in CreateIssueWakeupInput, defaultZone string) error {
 	periodic := in.Condition != nil && in.Condition.Type == "periodic"
 	p.Mode = in.Mode
 	if p.Mode == "" {
@@ -67,7 +67,11 @@ func prepareWakeupOptions(p *db.CreateWakeupParams, in CreateIssueWakeupInput) e
 	}
 	p.IntervalMinutes, p.DailyTime, p.TimeZone = int32(c.IntervalMinutes), c.DailyTime, c.TimeZone
 	if p.DailyTime != "" && p.TimeZone == "" {
-		p.TimeZone = "UTC"
+		if defaultZone != "" {
+			p.TimeZone = defaultZone
+		} else {
+			p.TimeZone = "UTC"
+		}
 	}
 	next, err := nextWakeupSlot(p.Now, time.Time{}, p.IntervalMinutes, p.DailyTime, p.TimeZone)
 	if err != nil {

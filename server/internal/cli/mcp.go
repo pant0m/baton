@@ -1143,7 +1143,7 @@ func batonMCPTools() []mcpToolDefinition {
 							"label_id":         map[string]any{"type": "string", "description": "Label UUID for issue_label."},
 							"interval_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 10080, "description": "Periodic interval. Use this or daily_time."},
 							"daily_time":       map[string]any{"type": "string", "description": "Daily local time in HH:mm."},
-							"time_zone":        map[string]any{"type": "string", "description": "IANA time zone for daily_time. Defaults to UTC."},
+							"time_zone":        map[string]any{"type": "string", "description": "IANA time zone for daily_time. Defaults to the originating member's profile timezone for Chief of Staff runs, otherwise UTC."},
 						},
 					},
 					"mode":            map[string]any{"type": "string", "enum": []string{"once", "repeat"}, "description": "Event wakeups fire once by default. Periodic wakeups repeat."},
