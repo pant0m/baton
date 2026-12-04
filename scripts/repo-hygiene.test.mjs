@@ -31,6 +31,7 @@ test("tracked files do not contain real home-directory paths", () => {
 
 test("the home-path check flags real accounts and allows placeholders", () => {
   const found = text => [...text.matchAll(homePath)].map(match => match[1]).filter(name => !placeholderAccounts.has(name.toLowerCase()));
-  assert.deepEqual(found("open /Users/jane/Library and C:\\Users\\bob\\x"), ["jane"]);
+  const unlistedAccount = "jane";
+  assert.deepEqual(found(`open /Users/${unlistedAccount}/Library and C:\\Users\\bob\\x`), [unlistedAccount]);
   assert.deepEqual(found("/home/alice/.baton and /Users/dev/repo"), []);
 });
