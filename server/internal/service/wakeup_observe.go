@@ -274,8 +274,21 @@ func wakeupFollowupBody(w db.Wakeup, d wakeupDispatch) string {
 	if awaited == "" {
 		awaited = "A scheduled follow-up."
 	}
-	return fmt.Sprintf("[Follow-up Wakeup]\nAwaited: %s\nFired because: %s\nObserved: %s\nScheduled at: %s\n\nRe-verify the current state before reporting. Start by reminding the user what they asked for.\n\nYour earlier instruction:\n%s",
-		awaited, d.reason, d.seen, w.CreatedAt.UTC().Format(time.RFC3339Nano), w.Prompt)
+	var guidance strings.Builder
+	guidance.WriteString("Re-verify the live state before reporting, and start by reminding the user what they asked you to watch.\n")
+	guidance.WriteString("Do not perform irreversible actions without explicit user confirmation in this chat.\n")
+	switch {
+	case d.reason == "deadline":
+		guidance.WriteString("This wait reached its deadline without the condition firing. Report where things currently stand and ask whether to keep waiting or change course; do not check in silently.")
+	case w.ConditionType == "periodic" && w.Mode == "repeat":
+		guidance.WriteString("This is a periodic check. If nothing needs the user's attention, call `baton wakeup checkin --note \"...\"` (or `baton_wakeup_checkin`) and exit quietly so the chat stays uncluttered. If the monitored work is finished, report the result and cancel this wakeup with `baton wakeup cancel " + w.ID.String() + "`.")
+	case w.Mode == "repeat":
+		guidance.WriteString("This is a recurring watch. If the observation needs no user-visible update, call `baton wakeup checkin --note \"...\"` (or `baton_wakeup_checkin`) to stay quiet. Cancel this wakeup (`baton wakeup cancel " + w.ID.String() + "`) once the overall goal is complete.")
+	default:
+		guidance.WriteString("If nothing needs the user's attention, you may call `baton wakeup checkin --note \"...\"` (or `baton_wakeup_checkin`) to avoid chat clutter; otherwise send a concise report.")
+	}
+	return fmt.Sprintf("[Follow-up Wakeup]\nWakeup ID: %s\nAwaited: %s\nFired because: %s\nObserved: %s\nScheduled at: %s\n\n%s\n\nYour earlier instruction:\n%s",
+		w.ID.String(), awaited, d.reason, d.seen, w.CreatedAt.UTC().Format(time.RFC3339Nano), guidance.String(), w.Prompt)
 }
 
 func markWakeupFired(ctx context.Context, q *db.Queries, w db.Wakeup, runID uuid.UUID, d wakeupDispatch, now time.Time) (db.Wakeup, error) {

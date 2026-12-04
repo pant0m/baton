@@ -412,6 +412,8 @@ export const commonMessagesEn = {
   wakeupPRMerged: "Merged",
   wakeupPRClosed: "Close",
   wakeupRetry: "Retry wakeup",
+  wakeupLastCheckin: "Last silent check-in: {note}",
+  wakeupLastCheckinQuiet: "Last silent check-in: nothing to report",
   wakeupStatusUnknown: "Unknown status",
   wakeupPendingSummary: "{count} scheduled [count|wakeup|wakeups]",
   wakeupScheduleButton: "Schedule wakeup",
