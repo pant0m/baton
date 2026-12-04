@@ -66,6 +66,7 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
   - The comment timeline names each agent that received a live steering attempt and shows a read receipt once the runtime confirms it. CLI and MCP callers can request steering with `--steer <agent-uuid>` or `steer_agent_id`. The response reports `steered` or `queued`.
 - **Private Agent Chats, Global Quick-Chat Drawer (`⌘J` / `Ctrl+J`), & Interactive 3-Step Workspace Setup Guide**
   - Start 1:1 creator-private streaming sessions with any agent. Publish a chat message as a tracked issue and carry its files onto the issue.
+  - Markdown previews in chats, comments, and documents support emphasis next to Chinese, Japanese, and Korean punctuation.
   - Scheduled and condition-based follow-ups appear below the assistant reply that created them. The waiting bar above the composer shows the next wakeup and opens the history, where you can schedule, reschedule, cancel, retry, or remove records. Manual scheduling is also available from the chat menu.
   - Idle chats with pending wakeups show a waiting preview. When a wakeup fires, an expandable divider shows the trigger reason and the stored message text.
   - Paste, drop, or use the composer’s plus menu to upload files in the full chat or the Quick-Chat Drawer. Send files on their own after upload finishes. Open image previews and download files from the transcript. Stopping a reply before output or editing a queued message restores its attachments to the sender's draft.
