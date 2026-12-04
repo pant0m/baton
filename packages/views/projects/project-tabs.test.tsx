@@ -86,3 +86,67 @@ test("project detail switches between Tasks, Overview, Docs, and Activity tabs",
   expect(await screen.findByText("ACM-9")).toBeTruthy();
   expect(screen.getByText("Ship tabs")).toBeTruthy();
 });
+
+test("project activity tab formats status changes without uninterpolated placeholders", async () => {
+  mountProject(
+    <ProjectPage id={project.id} board={<div>Atlas board</div>} />,
+    (path, method) => {
+      if (path === projectPath && method === "GET") return Response.json(project);
+      if (path === `${projectPath}/activities` && method === "GET") {
+        return Response.json({
+          activities: [
+            {
+              id: "11111111-1111-4111-8111-111111111112",
+              issue_id: "iss-2",
+              issue_identifier: "ACM-10",
+              issue_title: "Cancel draft",
+              actor: { type: "member", id: "alice" },
+              action: "status_changed",
+              details: { from: "todo", to: "cancelled" },
+              created_at: "2026-11-27T00:00:00Z",
+            },
+            {
+              id: "11111111-1111-4111-8111-111111111113",
+              issue_id: "iss-3",
+              issue_identifier: "ACM-11",
+              issue_title: "Handoff review",
+              actor: { type: "member", id: "alice" },
+              action: "status_changed",
+              details: {
+                from: "todo",
+                to: "in_review",
+                handoff: { type: "member", id: "alice", from: null },
+                reason: "workflow_switch",
+              },
+              created_at: "2026-11-27T00:01:00Z",
+            },
+            {
+              id: "11111111-1111-4111-8111-111111111114",
+              issue_id: "iss-4",
+              issue_identifier: "ACM-12",
+              issue_title: "Auto run start",
+              actor: { type: "member", id: "alice" },
+              action: "status_changed",
+              details: { from: "todo", to: "in_progress", reason: "run_started" },
+              created_at: "2026-11-27T00:02:00Z",
+            },
+          ],
+        });
+      }
+    },
+  );
+
+  await screen.findByText("Atlas board");
+  fireEvent.click(screen.getByRole("tab", { name: t("projectTabActivity") }));
+
+  expect(await screen.findByText("ACM-10")).toBeTruthy();
+  const manualLine = screen.getByText(/Alice 将状态从「待处理」改为「已取消」/);
+  expect(manualLine.textContent).toBe("Alice 将状态从「待处理」改为「已取消」。");
+  expect(manualLine.textContent).not.toContain("{reason}");
+  expect(manualLine.textContent).not.toContain("{handoff}");
+
+  const autoLine = screen.getByText(/因 Alice 切换工作流/);
+  expect(autoLine.textContent).toBe(`因 Alice 切换工作流，状态从「${t("statusTodo")}」变为「${t("statusInReview")}」，交接给 Alice。`);
+
+  expect(screen.getByText(t("runStartedAutoStatus", { to: t("statusInProgress") }))).toBeTruthy();
+});

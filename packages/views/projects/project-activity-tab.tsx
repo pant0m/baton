@@ -13,7 +13,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { findById, findMember } from "../shared/actor-directory";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
-import { statusLabel } from "../shared/status-label";
+import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { projectPriorityLabel } from "./project-display";
 
 function formatActor(
@@ -48,13 +48,25 @@ function describeActivity(
   switch (item.action) {
     case "created":
       return t("issueActivityCreated", { actor });
-    case "status_changed":
-      return t("issueActivityStatus", {
+    case "status_changed": {
+      const { from, to, handoff, reason } = item.details;
+      if (reason === "run_failed") return t("runFailedRollback", { to: statusName(to) });
+      if (reason === "run_started") return t("runStartedAutoStatus", { to: statusName(to) });
+      const reasons = {
+        workflow_switch: "issueStatusFromWorkflowSwitch",
+        workflow_step_removed: "issueStatusFromStepRemoval",
+        project_move: "issueStatusFromProjectMove",
+        unknown: undefined,
+      } as const;
+      const automatic = reason ? reasons[reason] : undefined;
+      return t(automatic ? "issueAutomaticStatusChange" : "issueActivityStatus", {
         actor,
-        from: statusName(item.details.from),
-        to: statusName(item.details.to),
-        handoff: "",
+        from: statusName(from),
+        to: statusName(to),
+        handoff: handoff ? t("issueActivityHandoff", { member: formatActor(handoff, members, membersTruncated, agents) }) : "",
+        reason: automatic ? t(automatic, { actor }) : "",
       });
+    }
     case "priority_changed":
       return t("issueActivityPriority", {
         actor,
@@ -92,7 +104,10 @@ export function ProjectActivityTab({
   const agents = useWorkspaceAgents().data?.agents;
 
   const statuses = statusesQuery.data?.statuses ?? [];
-  const statusName = (key: string) => statusLabel(statuses.find(s => s.key === key) ?? key);
+  const statusName = (key: string) => {
+    const status = statuses.find(s => s.key === key);
+    return status ? statusLabel(status) : statusKeyLabel(key);
+  };
   const items = activitiesQuery.data?.activities ?? [];
 
   return (
