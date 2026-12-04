@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -89,6 +90,31 @@ func toQuickActionView(row db.QuickAction) QuickActionView {
 	}
 }
 
+var (
+	quickActionFencedCodeRe  = regexp.MustCompile("(?s)```[^`]*```")
+	quickActionInlineCodeRe  = regexp.MustCompile("`[^`\r\n]+`")
+	quickActionTemplateVarRe = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
+	quickActionMentionURIRe  = regexp.MustCompile(`(?i)mention://(?:agent|squad|member|all)/`)
+)
+
+func validateQuickActionPrompt(prompt string) error {
+	if quickActionMentionURIRe.MatchString(prompt) {
+		return ErrValidation{
+			Field:   "prompt",
+			Message: "prompt must not embed mention:// links; use target_agent_id or target_squad_id instead",
+		}
+	}
+	stripped := quickActionFencedCodeRe.ReplaceAllString(prompt, "")
+	stripped = quickActionInlineCodeRe.ReplaceAllString(stripped, "")
+	if quickActionTemplateVarRe.MatchString(stripped) {
+		return ErrValidation{
+			Field:   "prompt",
+			Message: "prompt does not support {{...}} template placeholders; remove them or quote code examples in backticks",
+		}
+	}
+	return nil
+}
+
 func validateQuickActionFields(ctx context.Context, q *db.Queries, wsID uuid.UUID, name, desc, prompt string, agentID, squadID pgtype.UUID, statusKey string) (string, string, string, string, error) {
 	cleanName, err := validateDisplayName(name)
 	if err != nil {
@@ -101,6 +127,9 @@ func validateQuickActionFields(ctx context.Context, q *db.Queries, wsID uuid.UUI
 	cleanPrompt := strings.TrimSpace(prompt)
 	if cleanPrompt == "" || utf8.RuneCountInString(cleanPrompt) > 16000 || strings.ContainsRune(cleanPrompt, 0) {
 		return "", "", "", "", ErrValidation{Field: "prompt", Message: "prompt must be 1 to 16000 characters without NUL"}
+	}
+	if err := validateQuickActionPrompt(cleanPrompt); err != nil {
+		return "", "", "", "", err
 	}
 	if agentID.Valid && squadID.Valid {
 		return "", "", "", "", ErrValidation{Field: "target_squad_id", Message: "cannot target both an agent and a squad"}

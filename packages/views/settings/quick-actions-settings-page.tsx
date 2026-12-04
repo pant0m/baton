@@ -35,7 +35,7 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { ActorOptions, agentName, squadName, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
-import { errorMessage } from "../shared/error-message";
+import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 
@@ -45,6 +45,32 @@ function BoltIcon() {
       <path d="M13 2 4.5 13.5h6.5L10 22l9.5-12H13l0-8Z" />
     </Icon>
   );
+}
+
+const FENCED_CODE_RE = /```[\s\S]*?```/gu;
+const INLINE_CODE_RE = /`[^`\r\n]+`/gu;
+const TEMPLATE_VAR_RE = /\{\{[^{}\r\n]+\}\}/u;
+const MENTION_URI_RE = /mention:\/\/(?:agent|squad|member|all)\//iu;
+
+function validateQuickActionPromptText(prompt: string): string | undefined {
+  if (MENTION_URI_RE.test(prompt)) return t("quickActionPromptMentionUnsupported");
+  const stripped = prompt.replace(FENCED_CODE_RE, "").replace(INLINE_CODE_RE, "");
+  if (TEMPLATE_VAR_RE.test(stripped)) return t("quickActionPromptTemplateUnsupported");
+  return undefined;
+}
+
+function isTargetMissing(action: QuickAction, agents?: readonly Agent[], squads?: readonly Squad[]): boolean {
+  if (action.targetAgentId) {
+    if (!agents) return false;
+    const found = agents.find(agent => agent.id === action.targetAgentId);
+    return !found || found.archivedAt !== null;
+  }
+  if (action.targetSquadId) {
+    if (!squads) return false;
+    const found = squads.find(squad => squad.id === action.targetSquadId);
+    return !found || found.archivedAt !== null;
+  }
+  return false;
 }
 
 const statusCategoryOrder: Record<string, number> = {
@@ -131,6 +157,7 @@ export function QuickActionsSettingsPage() {
             const targetStatus = action.targetStatusKey
               ? statusLabel(statusByKey.get(action.targetStatusKey) ?? action.targetStatusKey)
               : null;
+            const missingTarget = isTargetMissing(action, agents, squads);
 
             return (
               <li key={action.id} className="grid gap-2.5 p-4 transition-colors hover:bg-surface-subtle/40 md:px-5">
@@ -139,6 +166,7 @@ export function QuickActionsSettingsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="text-body font-semibold text-ink wrap-anywhere">{action.name}</strong>
                       {targetActorLabel && <Badge tone="info">{targetActorLabel}</Badge>}
+                      {missingTarget && <Badge tone="warning">{t("quickActionMissingTarget")}</Badge>}
                       {targetStatus && (
                         <Badge tone="neutral">{t("quickActionTargetStatusBadge", { status: targetStatus })}</Badge>
                       )}
@@ -258,7 +286,12 @@ function QuickActionFormDialog({
     const trimmedPrompt = prompt.trim();
     const nextErrors: typeof errors = {};
     if (!trimmedName) nextErrors.name = t("quickActionNameRequired");
-    if (!trimmedPrompt) nextErrors.prompt = t("quickActionPromptRequired");
+    if (!trimmedPrompt) {
+      nextErrors.prompt = t("quickActionPromptRequired");
+    } else {
+      const promptIssue = validateQuickActionPromptText(trimmedPrompt);
+      if (promptIssue) nextErrors.prompt = promptIssue;
+    }
     if (nextErrors.name || nextErrors.prompt) {
       setErrors(nextErrors);
       return;
@@ -294,7 +327,10 @@ function QuickActionFormDialog({
       }
       onClose();
     } catch (cause) {
-      setErrors({ general: errorMessage(cause) });
+      const field = validationField(cause);
+      if (field === "name") setErrors({ name: errorMessage(cause) });
+      else if (field === "prompt") setErrors({ prompt: errorMessage(cause) });
+      else setErrors({ general: errorMessage(cause) });
     }
   }
 
