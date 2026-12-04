@@ -47,7 +47,7 @@ describe("DesktopUpdater unsigned macOS handling", () => {
 
     assert.equal(
       isCodeSignatureValidationError(
-        "Code signature at URL file:///Users/pant/Library/Caches/dev.baton.desktop.ShipIt/update.NyfTq0b/Baton.app/ did not pass validation: 代码未能满足指定的代码要求",
+        "Code signature at URL file:///Users/alice/Library/Caches/dev.baton.desktop.ShipIt/update.NyfTq0b/Baton.app/ did not pass validation: 代码未能满足指定的代码要求",
       ),
       true,
     );
@@ -133,7 +133,7 @@ describe("DesktopUpdater unsigned macOS handling", () => {
     fake.emit(
       "error",
       new Error(
-        "Code signature at URL file:///Users/pant/Library/Caches/dev.baton.desktop.ShipIt/update.NyfTq0b/Baton.app/ did not pass validation: 代码未能满足指定的代码要求",
+        "Code signature at URL file:///Users/alice/Library/Caches/dev.baton.desktop.ShipIt/update.NyfTq0b/Baton.app/ did not pass validation: 代码未能满足指定的代码要求",
       ),
     );
 

@@ -23,7 +23,7 @@
     "build": "turbo run build",
     "dev:web": "turbo run dev --filter @baton/web",
     "test:e2e": "playwright test",
-    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs scripts/style-tokens.test.mjs",
+    "test:lint-rules": "node --test scripts/eslint-boundaries.test.mjs scripts/style-tokens.test.mjs scripts/repo-hygiene.test.mjs",
     "test:fake-clis": "node --test e2e/support/fake-cli-kit.smoke.mjs"
   },
   "devDependencies": {

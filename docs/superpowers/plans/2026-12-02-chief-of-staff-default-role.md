@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Work on branch `feat/chief-of-staff-role` (already created from `main`) in `/Users/pant/Desktop/00测试/Baton-arch-governance`. Commit after each task. Never push, never merge, never touch other branches or the sibling directory `Baton-desktop-fixes`.
+- Work on branch `feat/chief-of-staff-role` (already created from `main`) in its own worktree. Commit after each task. Never push, never merge, and never touch other branches or sibling worktrees.
 - No SQL migration, no new table, no change to existing agent rows.
 - Instructions delivered to agents that are not the chief of staff must stay byte-identical.
 - The name is inserted by plain string replacement of the literal `{name}`, exactly once per occurrence in the source text; never `fmt`/`text/template` on user-supplied names.
