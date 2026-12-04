@@ -5,7 +5,7 @@ import {
   type Agent, type DocComment, type Member,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout } from "@baton/ui";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -43,6 +43,12 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
   const [filter, setFilter] = useState<"open" | "resolved">("open");
   const [replyTo, setReplyTo] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
+  const skipPanelScrollRef = useRef<string | undefined>(undefined);
+
+  function selectFromPanel(id: string) {
+    skipPanelScrollRef.current = id;
+    onSelectThread?.(id);
+  }
 
   const comments = commentsQuery.data?.comments ?? [];
   const openRoots = comments.filter(c => !c.parentId && !c.resolvedAt);
@@ -55,9 +61,12 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
     if (targetId) setFilter(targetFilter);
   }, [thread, targetId, targetFilter]);
   useEffect(() => {
-    if (targetId && filter === targetFilter) {
-      document.getElementById(`thread-${targetId}`)?.scrollIntoView?.({ block: "nearest" });
+    if (!targetId || filter !== targetFilter) return;
+    if (skipPanelScrollRef.current === targetId) {
+      skipPanelScrollRef.current = undefined;
+      return;
     }
+    document.getElementById(`thread-${targetId}`)?.scrollIntoView?.({ block: "nearest" });
   }, [thread, filter, targetId, targetFilter]);
   useEffect(() => {
     if (draft) {
@@ -135,7 +144,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
             key={root.id}
             id={`thread-${root.id}`}
             data-active={isActive ? "true" : undefined}
-            onClick={() => onSelectThread?.(root.id)}
+            onClick={() => selectFromPanel(root.id)}
             className={`grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
               isActive ? "border-action bg-info-surface/20" : "border-divider"
             }`}
@@ -147,7 +156,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
               <div className="justify-self-start">
                 {attached?.has(root.id) ? <Button size="sm" variant="ghost" onClick={(event) => {
                   event.stopPropagation();
-                  onSelectThread?.(root.id);
+                  selectFromPanel(root.id);
                   const scrollTarget = () =>
                     document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)?.scrollIntoView({ block: "center" });
                   if (document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)) {
@@ -199,7 +208,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                   <div className="flex flex-wrap gap-1">
                     <Button size="sm" variant="ghost" onClick={(event) => {
                       event.stopPropagation();
-                      onSelectThread?.(root.id);
+                      selectFromPanel(root.id);
                       setReplyTo(comment.id);
                       setUnavailable(false);
                     }}>{t("docCommentReply")}</Button>
