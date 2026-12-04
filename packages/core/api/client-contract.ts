@@ -73,8 +73,8 @@ import type {
 import type { CreateSavedIssueViewInput, SavedIssueView, SavedIssueViewList, UpdateSavedIssueViewInput } from "../issue-views/schema";
 import type { Workflow, CreateWorkflowInput, UpdateWorkflowInput } from "../workflows/schema";
 import type {
-  AddProjectMemberInput, CreateProjectInput, Project, ProjectList, ProjectMember, ProjectMemberList,
-  ProjectWorkflowPreview, UpdateProjectInput, UpdateProjectWorkflowInput,
+  AddProjectMemberInput, CreateProjectInput, Project, ProjectArchiveResult, ProjectList, ProjectMember,
+  ProjectMemberList, ProjectSubscription, ProjectWorkflowPreview, UpdateProjectInput, UpdateProjectWorkflowInput,
 } from "../projects/schema";
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type {
@@ -203,7 +203,12 @@ export interface ApiClient {
   getProject(id: string, scope?: RequestScope): Promise<Project>;
   createProject(input: CreateProjectInput): Promise<Project>;
   updateProject(id: string, input: UpdateProjectInput): Promise<Project>;
+  archiveProject(id: string, scope?: WriteScope): Promise<ProjectArchiveResult>;
+  restoreProject(id: string, scope?: WriteScope): Promise<Project>;
   deleteProject(id: string, acknowledgement?: import("./errors").ProjectContents): Promise<void>;
+  getProjectSubscription(projectId: string, scope?: RequestScope): Promise<ProjectSubscription>;
+  subscribeProject(projectId: string, scope?: WriteScope): Promise<ProjectSubscription>;
+  unsubscribeProject(projectId: string, scope?: WriteScope): Promise<ProjectSubscription>;
   previewProjectWorkflow(id: string, workflowId: string | null, scope?: RequestScope): Promise<ProjectWorkflowPreview>;
   updateProjectWorkflow(id: string, input: UpdateProjectWorkflowInput): Promise<Project>;
   listProjectResources(projectId: string, scope?: RequestScope): Promise<ProjectResourceList>;

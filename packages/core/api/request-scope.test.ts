@@ -13,7 +13,7 @@ import {
   issueRunsQueryOptions, issueSearchQueryOptions, issuesQueryOptions, issueSummonsQueryOptions,
   issueTypesQueryOptions, issueUsageQueryOptions, labelsQueryOptions,
   localSkillsQueryOptions, mcpServersQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, modelPricingQueryOptions, myReviewsQuery,
-  pinsQueryOptions, pluginCatalogQueryOptions, pluginsQueryOptions, projectMembersQueryOptions, projectQueryOptions, projectResourcesQueryOptions,
+  pinsQueryOptions, pluginCatalogQueryOptions, pluginsQueryOptions, projectMembersQueryOptions, projectQueryOptions, projectResourcesQueryOptions, projectSubscriptionQueryOptions,
   projectsQueryOptions, quickActionsQueryOptions, reviewDiffQueryOptions, runCompareQueryOptions, runInputsQueryOptions,
   runQueryOptions, runsQueryOptions, runtimeMetricsQueryOptions, runtimesQueryOptions, runUsageQueryOptions, savedIssueViewQueryOptions,
   savedIssueViewsQueryOptions, skillQueryOptions, skillsQueryOptions, squadActiveGraphQueryOptions, squadQueryOptions,
@@ -124,6 +124,7 @@ const queries: Array<[string, (api: ApiClient) => Options, string]> = [
   ["model pricing", api => modelPricingQueryOptions(api, ws), "listModelPricing"],
   ["encryption status", api => encryptionStatusQueryOptions(api, ws), "getEncryptionStatus"],
   ["project members", api => projectMembersQueryOptions(api, ws, "project-1"), "listProjectMembers"],
+  ["project subscription", api => projectSubscriptionQueryOptions(api, ws, "project-1"), "getProjectSubscription"],
 ];
 
 test.each(queries)("the %s query passes its workspace and abort signal to the API", async (_, build, method) => {

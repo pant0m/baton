@@ -103,6 +103,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   securityEncryption: [],
   projectMembers: ["project-1"],
   projectActivities: ["project-1"],
+  projectSubscription: ["project-1"],
 };
 
 const buildKey = (name: keyof typeof workKeys, wsId = ws) =>
@@ -170,6 +171,7 @@ test("keys sit under their prefixes", () => {
   under(workKeys.modelPricing(ws), workPrefixes.modelPricing(ws));
   under(workKeys.securityEncryption(ws), workPrefixes.securityEncryption(ws));
   under(workKeys.projectMembers(ws, "project-1"), workPrefixes.projectMembers(ws));
+  under(workKeys.projectSubscription(ws, "project-1"), workPrefixes.projectSubscription(ws));
   // Search results are not issue lists: list predicates read every key under workPrefixes.issues as filters.
   expect(workPrefixes.issueSearch(ws)).not.toEqual(workPrefixes.issues(ws));
 });

@@ -117,3 +117,4 @@ export const securityRotateDek = "/api/security/rotate-dek";
 export const projectMembers = (id: string) => `/api/projects/${encodeURIComponent(id)}/members`;
 export const projectMember = (id: string, userId: string) =>
   `/api/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`;
+export const projectSubscription = (id: string) => `/api/projects/${encodeURIComponent(id)}/subscription`;

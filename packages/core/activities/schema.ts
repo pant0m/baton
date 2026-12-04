@@ -80,21 +80,45 @@ export const ActivityListSchema = z.object({ activities: z.array(ActivitySchema)
 export type Activity = z.infer<typeof ActivitySchema>;
 export type ActivityList = z.infer<typeof ActivityListSchema> & { truncated: boolean };
 
+const projectActivityBase = z.object({
+  id: z.uuid(),
+  issue_id: z.string().nullish().transform(value => value ?? null),
+  actor: actorSchema,
+  created_at: timestamp,
+  action: z.string(),
+});
+
+const projectLevelKnown = z.discriminatedUnion("action", [
+  entry("project_archived", z.object({
+    paused_autopilot_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+  })),
+  entry("project_restored", z.object({})),
+]);
+
 export const ProjectActivitySchema = z.record(z.string(), z.unknown()).transform((raw, ctx) => {
-  const parsed = ActivitySchema.safeParse(raw);
-  if (!parsed.success) {
+  const common = projectActivityBase.safeParse(raw);
+  if (!common.success) {
     ctx.addIssue({ code: "custom", message: "Invalid project activity fields" });
     return z.NEVER;
   }
   const extra = z.object({
-    issue_identifier: z.string().default(""),
-    issue_title: z.string().default(""),
+    issue_identifier: z.string().nullish().transform(value => value ?? ""),
+    issue_title: z.string().nullish().transform(value => value ?? ""),
   }).safeParse(raw);
-  return {
-    ...parsed.data,
+  const { id, issue_id, actor, created_at } = common.data;
+  const activity = {
+    id,
+    issueId: issue_id,
+    actor,
+    createdAt: created_at,
     issueIdentifier: extra.success ? extra.data.issue_identifier : "",
     issueTitle: extra.success ? extra.data.issue_title : "",
   };
+  const projectParsed = projectLevelKnown.safeParse(raw);
+  if (projectParsed.success) return { ...activity, ...projectParsed.data };
+  const issueParsed = known.safeParse(raw);
+  if (issueParsed.success) return { ...activity, ...issueParsed.data };
+  return { ...activity, action: "unknown" as const, raw };
 });
 
 export const ProjectActivityListSchema = z.object({ activities: z.array(ProjectActivitySchema) });
