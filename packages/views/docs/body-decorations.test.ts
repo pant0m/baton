@@ -1,6 +1,6 @@
 import { authorsForBlocks, decode, splitBlocks } from "@baton/editor";
 import { expect, it } from "vitest";
-import { blockAuthors, decorations, selectionAnchor } from "./body-decorations";
+import { attachedThreadIds, blockAuthors, decorations, selectionAnchor } from "./body-decorations";
 
 it("anchors the selected occurrence of repeated marked text", () => {
   const doc = decode("first **quote** here\n\nsecond *quote* there");
@@ -66,4 +66,37 @@ it("maps UTF-8 byte ranges onto editor blocks and keeps unattributed spans blank
       updated_at: "2026-12-02T00:00:00Z",
     }).map((a) => a?.id),
   ).toEqual(["alice", "alice", undefined, "bot"]);
+});
+
+it("hides inactive resolved highlights while keeping attachment status and marking the active thread", () => {
+  const doc = decode("Alpha passage and Beta passage");
+  const comments = [
+    { id: "open-1", parentId: null, anchorQuote: "Alpha", anchorPrefix: "", anchorSuffix: " passage", resolvedAt: null },
+    {
+      id: "resolved-1",
+      parentId: null,
+      anchorQuote: "Beta",
+      anchorPrefix: "and ",
+      anchorSuffix: " passage",
+      resolvedAt: "2026-12-02T00:00:00Z",
+    },
+  ];
+  const noAvatar = () => {
+    throw new Error("unexpected avatar");
+  };
+
+  // Both open and resolved anchored passages remain attached.
+  expect(attachedThreadIds(doc, comments)).toEqual(new Set(["open-1", "resolved-1"]));
+
+  // Without an active thread, only the open thread is highlighted.
+  const idle = decorations(doc, [], comments, noAvatar, () => "").find();
+  expect(idle.map((d) => d.spec.thread)).toEqual(["open-1"]);
+
+  // Activating the resolved thread highlights it with data-thread-active="true".
+  const activeResolved = decorations(doc, [], comments, noAvatar, () => "", undefined, "resolved-1").find();
+  expect(activeResolved.map((d) => d.spec.thread)).toEqual(["open-1", "resolved-1"]);
+  const resolvedDeco = activeResolved.find((d) => d.spec.thread === "resolved-1") as unknown as {
+    type?: { attrs?: Record<string, string> };
+  };
+  expect(resolvedDeco.type?.attrs?.["data-thread-active"]).toBe("true");
 });

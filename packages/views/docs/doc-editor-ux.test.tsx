@@ -688,3 +688,106 @@ test("sidebar outline normalizes heading indentation and tracks the active secti
     expect(overviewBtn.getAttribute("aria-current")).toBeNull();
   });
 });
+
+test("discussions sync active body highlight, hide inactive resolved highlights, show resolved-by info, and switch to open on reopen", async () => {
+  const id = "doc-discussion-sync";
+  let comments = [
+    {
+      id: "t-open",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "Alpha quote",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Open note",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: null as string | null,
+      resolved_by: null as string | null,
+      chat_id: null,
+      run_id: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+    {
+      id: "t-closed",
+      workspace_id: workspace.id,
+      doc_id: id,
+      parent_id: null,
+      anchor_quote: "Beta quote",
+      anchor_prefix: "",
+      anchor_suffix: "",
+      body: "Resolved note",
+      author_type: "member",
+      author_id: "alice",
+      resolved_at: timestamp as string | null,
+      resolved_by: "alice" as string | null,
+      chat_id: null,
+      run_id: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+    },
+  ];
+
+  mountDoc(id, "Alpha quote and Beta quote plus Plain text.", (url, method, body) => {
+    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") {
+      return Response.json({ comments });
+    }
+    if (url.pathname.startsWith(`/api/docs/${id}/comments/`) && method === "PATCH") {
+      const commentId = url.pathname.split("/").at(-1)!;
+      const patch = body as { resolved?: boolean };
+      comments = comments.map((item) =>
+        item.id === commentId
+          ? { ...item, resolved_at: patch.resolved ? timestamp : null, resolved_by: patch.resolved ? "alice" : null }
+          : item,
+      );
+      return Response.json(comments.find((item) => item.id === commentId));
+    }
+    return undefined;
+  });
+
+  const bodyEl = await screen.findByLabelText(t("docContentLabel"));
+
+  // Initially only the open quote is highlighted; resolved quote is hidden.
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-open"]')).toBeTruthy();
+    expect(bodyEl.querySelector('[data-thread="t-closed"]')).toBeNull();
+  });
+
+  // Clicking the open highlight activates the thread both in the editor and in the panel.
+  fireEvent.click(bodyEl.querySelector('[data-thread="t-open"]')!);
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-open"][data-thread-active="true"]')).toBeTruthy();
+    expect(document.getElementById("thread-t-open")?.getAttribute("data-active")).toBe("true");
+  });
+
+  // Clicking outside any highlight inside the document body clears the active highlight.
+  fireEvent.click(bodyEl);
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread-active="true"]')).toBeNull();
+    expect(document.getElementById("thread-t-open")?.getAttribute("data-active")).toBeNull();
+  });
+
+  // Switch to Resolved tab -> shows resolved-by metadata and clicking Jump to passage reveals the resolved highlight.
+  const tablist = within(inspector).getByRole("tablist", { name: t("docCommentsFilterLabel") });
+  const openTab = within(tablist).getByRole("tab", { name: new RegExp(t("docThreadOpen")) });
+  const resolvedTab = within(tablist).getByRole("tab", { name: new RegExp(t("docCommentResolved")) });
+  fireEvent.click(resolvedTab);
+
+  const resolvedCard = document.getElementById("thread-t-closed")!;
+  expect(resolvedCard.textContent).toContain("Alice");
+  fireEvent.click(within(resolvedCard).getByRole("button", { name: t("docJumpToPassage") }));
+  await waitFor(() => {
+    expect(bodyEl.querySelector('[data-thread="t-closed"][data-thread-active="true"]')).toBeTruthy();
+  });
+
+  // Reopening switches directly to the Open tab and activates the reopened thread.
+  fireEvent.click(within(resolvedCard).getByRole("button", { name: t("docCommentReopenAction") }));
+  await waitFor(() => {
+    expect(openTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("thread-t-closed")?.getAttribute("data-active")).toBe("true");
+    expect(bodyEl.querySelector('[data-thread="t-closed"][data-thread-active="true"]')).toBeTruthy();
+  });
+});

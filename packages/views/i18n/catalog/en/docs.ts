@@ -124,6 +124,7 @@ export const docMessagesEn = {
   docJumpToPassage: "Jump to passage",
   docCommentDetached: "Original text changed",
   docCommentResolved: "Resolved",
+  docCommentResolvedBy: "Resolved by {actor} · {time}",
   docCommentResolveAction: "Resolve",
   docCommentReopenAction: "Reopen",
   docCommentDeleteAction: "Delete comment",

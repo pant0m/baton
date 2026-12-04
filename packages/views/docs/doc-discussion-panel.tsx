@@ -4,7 +4,7 @@ import {
   paths, useDeleteDocCommentMutation, useDocComments, useDocDiscussionRuns, useUpdateDocCommentMutation,
   type Agent, type DocComment, type Member,
 } from "@baton/core";
-import { Badge, Button, Callout } from "@baton/ui";
+import { Avatar, Badge, Button, Callout } from "@baton/ui";
 import { useEffect, useId, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -19,7 +19,7 @@ import type { SelectionAnchor } from "./body-decorations";
 import { DocCommentComposer } from "./doc-comment-composer";
 import { DocThreadRunStatus } from "./doc-thread-run-status";
 
-export default function DocDiscussionPanel({ docId, slug, members, membersTruncated, agents, attached, draft, thread, onStartDraft, onEndDraft }: {
+export default function DocDiscussionPanel({ docId, slug, members, membersTruncated, agents, attached, draft, thread, onSelectThread, onStartDraft, onEndDraft }: {
   docId: string;
   slug: string;
   members: readonly Member[];
@@ -28,6 +28,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
   attached?: ReadonlySet<string>;
   draft?: SelectionAnchor;
   thread?: { id: string };
+  onSelectThread?: (id: string | undefined) => void;
   onStartDraft: () => void;
   onEndDraft: (threadId?: string) => void;
 }) {
@@ -118,27 +119,76 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
           const runs = runsQuery.isError ? [] : runsQuery.data?.runs.filter(row => row.threadId === root.id) ?? [];
           const shownRuns = new Set(runs.map(({ run }) => run.id));
           const answered = new Set(threadComments.filter(c => c.authorType === "agent").map(c => c.runId));
-          return <li key={root.id} id={`thread-${root.id}`} className="grid min-w-0 gap-2 rounded-panel border border-divider p-2.5">
+          const isActive = targetId === root.id;
+          const resolverLabel = root.resolvedAt && root.resolvedBy
+            ? actorLabel(
+                {
+                  type: agents?.some(a => a.id === root.resolvedBy) ? "agent" : "member",
+                  id: root.resolvedBy,
+                },
+                members,
+                membersTruncated,
+                agents,
+              )
+            : undefined;
+          return <li
+            key={root.id}
+            id={`thread-${root.id}`}
+            data-active={isActive ? "true" : undefined}
+            onClick={() => onSelectThread?.(root.id)}
+            className={`grid min-w-0 gap-2 rounded-panel border p-2.5 transition-colors ${
+              isActive ? "border-action bg-info-surface/20" : "border-divider"
+            }`}
+          >
             {root.anchorQuote && <div className="grid min-w-0 gap-1">
               <blockquote className="max-h-28 overflow-auto border-s border-action ps-2 text-caption text-muted whitespace-pre-wrap wrap-anywhere">
                 {root.anchorQuote}
               </blockquote>
               <div className="justify-self-start">
-                {attached?.has(root.id) ? <Button size="sm" variant="ghost" onClick={() =>
-                  document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)?.scrollIntoView({ block: "center" })
-                }>{t("docJumpToPassage")}</Button> : <Badge tone="warning">{t("docCommentDetached")}</Badge>}
+                {attached?.has(root.id) ? <Button size="sm" variant="ghost" onClick={(event) => {
+                  event.stopPropagation();
+                  onSelectThread?.(root.id);
+                  const scrollTarget = () =>
+                    document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)?.scrollIntoView({ block: "center" });
+                  if (document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)) {
+                    scrollTarget();
+                  } else {
+                    requestAnimationFrame(scrollTarget);
+                  }
+                }}>{t("docJumpToPassage")}</Button> : <Badge tone="warning">{t("docCommentDetached")}</Badge>}
               </div>
             </div>}
+            {root.resolvedAt && (
+              <p className="text-dense text-muted">
+                {resolverLabel
+                  ? t("docCommentResolvedBy", { actor: resolverLabel, time: formatDateTimeShort(root.resolvedAt) })
+                  : `${t("docCommentResolved")} · ${formatDateTimeShort(root.resolvedAt)}`}
+              </p>
+            )}
             <ul className="grid min-w-0">
               {threadComments.map(comment => {
                 const canManage = workspace.role === "owner" || workspace.role === "admin" ||
                   (comment.authorType === "member" && comment.authorId === me.user.id);
                 const author = actorLabel({ type: comment.authorType, id: comment.authorId }, members, membersTruncated, agents);
+                const avatar = comment.authorType === "agent"
+                  ? agents?.find(a => a.id === comment.authorId)?.avatar
+                  : members.find(m => m.userId === comment.authorId)?.avatar;
                 const body = comment.reply_notice === "failed" ? t("docReplyFailed") :
                   comment.reply_notice === "empty" ? t("docReplyEmpty") : comment.body;
                 return <li key={comment.id} className="grid min-w-0 gap-1.5 border-t border-divider py-2 text-caption">
-                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
-                    <span className="min-w-0 font-medium text-ink wrap-anywhere">{author}</span>
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span aria-hidden="true" className="inline-flex shrink-0">
+                        <Avatar
+                          kind={comment.authorType === "agent" ? "agent" : "member"}
+                          seed={comment.authorId}
+                          name={author}
+                          avatar={avatar}
+                          size="xs"
+                        />
+                      </span>
+                      <span className="min-w-0 font-medium text-ink wrap-anywhere">{author}</span>
+                    </span>
                     <time dateTime={comment.createdAt} className="shrink-0 text-dense text-muted">{formatDateTimeShort(comment.createdAt)}</time>
                   </div>
                   <Markdown source={body} slug={slug} members={members} agents={agents} />
@@ -147,12 +197,39 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                       href={paths.chat(slug, comment.chatId, { runId: comment.runId })} className="justify-self-start text-info-ink"
                     >{t("docCommentRunReceipt")}</NavigationLink>}
                   <div className="flex flex-wrap gap-1">
-                    <Button size="sm" variant="ghost" onClick={() => { setReplyTo(comment.id); setUnavailable(false); }}>{t("docCommentReply")}</Button>
-                    {canManage && comment.id === root.id && <Button variant="ghost" size="sm" disabled={updateComment.isPending} onClick={() =>
-                      updateComment.mutate({ docId, commentId: root.id, input: { resolved: !root.resolvedAt } })
-                    }>{t(root.resolvedAt ? "docCommentReopenAction" : "docCommentResolveAction")}</Button>}
+                    <Button size="sm" variant="ghost" onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectThread?.(root.id);
+                      setReplyTo(comment.id);
+                      setUnavailable(false);
+                    }}>{t("docCommentReply")}</Button>
+                    {canManage && comment.id === root.id && <Button variant="ghost" size="sm" disabled={updateComment.isPending} onClick={(event) => {
+                      event.stopPropagation();
+                      const reopening = Boolean(root.resolvedAt);
+                      void updateComment
+                        .mutateAsync({ docId, commentId: root.id, input: { resolved: !reopening } })
+                        .then(() => {
+                          if (reopening) {
+                            setFilter("open");
+                            onSelectThread?.(root.id);
+                          } else if (targetId === root.id) {
+                            onSelectThread?.(undefined);
+                          }
+                        })
+                        .catch(() => undefined);
+                    }}>{t(root.resolvedAt ? "docCommentReopenAction" : "docCommentResolveAction")}</Button>}
                     {canManage && <Button variant="ghost" size="sm" disabled={deleteComment.isPending}
-                      className="text-danger-ink! hover:bg-danger-surface!" onClick={() => deleteComment.mutate({ docId, commentId: comment.id })}
+                      className="text-danger-ink! hover:bg-danger-surface!" onClick={(event) => {
+                        event.stopPropagation();
+                        void deleteComment
+                          .mutateAsync({ docId, commentId: comment.id })
+                          .then(() => {
+                            if (comment.id === root.id && targetId === root.id) {
+                              onSelectThread?.(undefined);
+                            }
+                          })
+                          .catch(() => undefined);
+                      }}
                     >{t("docCommentDeleteAction")}</Button>}
                   </div>
                 </li>;

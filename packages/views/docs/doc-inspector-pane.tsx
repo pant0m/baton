@@ -45,7 +45,7 @@ export function DocInspectorPane({
   membersTruncated,
   agents,
   activeTab, thread, draft,
-  outline, onStartDraft, onEndDraft,
+  outline, onSelectThread, onStartDraft, onEndDraft,
   onAdoptedDoc,
 }: {
   doc: DocDetail;
@@ -59,6 +59,7 @@ export function DocInspectorPane({
   thread?: { id: string };
   draft?: SelectionAnchor;
   outline: readonly {slug:string; line:number; text:string; level:number}[];
+  onSelectThread?: (id: string | undefined) => void;
   onStartDraft: () => void;
   onEndDraft: (threadId?: string) => void;
   onAdoptedDoc?: (updated: DocDetail) => void;
@@ -175,7 +176,7 @@ export function DocInspectorPane({
 
       {activeTab === "comments" && <Suspense fallback={<p role="status" className="text-caption text-muted">{t("loading")}</p>}>
         <DocDiscussionPanel docId={doc.id} slug={slug} members={members} membersTruncated={membersTruncated} agents={agents}
-          attached={attached} draft={draft} thread={thread} onStartDraft={onStartDraft} onEndDraft={onEndDraft} />
+          attached={attached} draft={draft} thread={thread} onSelectThread={onSelectThread} onStartDraft={onStartDraft} onEndDraft={onEndDraft} />
       </Suspense>}
 
       {activeTab === "history" && (

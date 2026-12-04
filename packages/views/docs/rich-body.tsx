@@ -22,6 +22,7 @@ import { Markdown } from "../shared/markdown";
 import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { escapeMentionLabel } from "../shared/unified-composer-popover";
 import {
+  attachedThreadIds,
   blockAuthors,
   bodyInfo,
   decorations,
@@ -61,9 +62,11 @@ type Props = {
   members: readonly Member[];
   agents: readonly Agent[];
   comments?: readonly DocComment[];
+  activeThreadId?: string;
   draftAnchor?: SelectionAnchor;
   onInfo: (info: BodyInfo) => void;
   onThread: (id: string) => void;
+  onClearThread?: () => void;
   onComment: (quote: SelectionAnchor) => void;
 };
 type Trigger = {
@@ -75,9 +78,8 @@ type Trigger = {
   kind: "comment" | "mention" | "block";
 };
 const key = new PluginKey<DecorationSet>("document-margin");
-function editorInfo(editor: Editor): BodyInfo {
-  const highlights = key.getState(editor.state)?.find(undefined, undefined, spec => Boolean(spec.thread)) ?? [];
-  return { ...bodyInfo(editor.state.doc), attached: new Set(highlights.map(h => String(h.spec.thread))) };
+function editorInfo(editor: Editor, comments: readonly DocComment[]): BodyInfo {
+  return { ...bodyInfo(editor.state.doc), attached: attachedThreadIds(editor.state.doc, comments) };
 }
 export function RichBody(props: Props) {
   const api = useApi(),
@@ -214,7 +216,15 @@ export function RichBody(props: Props) {
             updated_at: saved.updatedAt,
           })
         : [];
-      return decorations(doc, authors, p.comments ?? [], avatar, tooltip, p.draftAnchor);
+      return decorations(
+        doc,
+        authors,
+        p.comments ?? [],
+        avatar,
+        tooltip,
+        p.draftAnchor,
+        p.activeThreadId,
+      );
     };
     function updateTrigger(ed: Editor) {
       if (latest.current.readOnly) {
@@ -489,7 +499,7 @@ export function RichBody(props: Props) {
       onUpdate: ({ editor }) => {
         shown.current = encode(editor.state.doc);
         if (!bound.current) session.edit({ content: shown.current });
-        latest.current.onInfo(editorInfo(editor));
+        latest.current.onInfo(editorInfo(editor, latest.current.comments ?? []));
         updateTrigger(editor);
       },
     });
@@ -600,7 +610,7 @@ export function RichBody(props: Props) {
       .setMeta("addToHistory", false)
       .setContent(initial, { emitUpdate: false })
       .run();
-    latest.current.onInfo(editorInfo(ed));
+    latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     const renew = () =>
@@ -642,7 +652,7 @@ export function RichBody(props: Props) {
                   emitUpdate: false,
                 })
                 .run();
-              latest.current.onInfo(editorInfo(ed));
+              latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
             }
             latest.current.onPresence({ mode: "solo", visitors: [] });
             if (reason === "rejected" || reason === "archived")
@@ -689,18 +699,19 @@ export function RichBody(props: Props) {
       return;
     shown.current = content;
     refreshBody(ed, content);
-    latest.current.onInfo(editorInfo(ed));
+    latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
   }, [props.session.draft.content]);
   useEffect(() => {
     const ed = editor.current;
     if (ed && !ed.view.composing) {
       ed.view.dispatch(ed.state.tr.setMeta(key, true));
-      latest.current.onInfo(editorInfo(ed));
+      latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
     }
   }, [
     props.authors,
     props.session.base,
     props.comments,
+    props.activeThreadId,
     props.draftAnchor,
     props.members,
     props.agents,
@@ -877,6 +888,7 @@ export function RichBody(props: Props) {
             .closest("[data-thread]")
             ?.getAttribute("data-thread");
           if (thread) props.onThread(thread);
+          else if (props.activeThreadId) props.onClearThread?.();
         }}
         className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />

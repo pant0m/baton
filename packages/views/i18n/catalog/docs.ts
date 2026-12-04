@@ -125,6 +125,7 @@ export const docMessages = {
   docJumpToPassage: "跳转到原文",
   docCommentDetached: "原文已改动",
   docCommentResolved: "已解决",
+  docCommentResolvedBy: "{actor} 于 {time} 标记为已解决",
   docCommentResolveAction: "解决",
   docCommentReopenAction: "重新打开",
   docCommentDeleteAction: "删除批注",

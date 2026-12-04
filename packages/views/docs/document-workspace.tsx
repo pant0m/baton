@@ -657,6 +657,7 @@ export default function DocumentWorkspace({
             agents={agents}
             userId={user.id}
             comments={comments}
+            activeThreadId={thread?.id}
             draftAnchor={quote}
             onInfo={setInfo}
             onComment={startDiscussion}
@@ -664,6 +665,7 @@ export default function DocumentWorkspace({
               setThread({ id });
               setTab("comments");
             }}
+            onClearThread={() => setThread(undefined)}
           />
         </article>
         {panel && (
@@ -699,6 +701,7 @@ export default function DocumentWorkspace({
               thread={thread}
               draft={quote}
               activeTab={tab}
+              onSelectThread={(id) => setThread(id ? { id } : undefined)}
               onStartDraft={() => startDiscussion()}
               onEndDraft={id => {
                 setQuote(undefined);

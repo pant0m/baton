@@ -196,3 +196,69 @@ test("version history 404 screen also surfaces any local draft for the missing d
   expect(draftField.value).toBe("Lost History Doc\n\nUnsaved history body");
   localStorage.clear();
 });
+
+test("version history shows all grouped contributors and renders clickable provenance in the preview pane", async () => {
+  const docId = "doc-hist-multi";
+  const currentDoc = {
+    id: docId,
+    workspace_id: workspace.id,
+    project_id: project.id,
+    parent_id: null,
+    title: "Shared Spec",
+    icon: "",
+    position: 0,
+    revision: 3,
+    created_by_type: "member",
+    created_by_id: "alice",
+    updated_by_type: "agent",
+    updated_by_id: activeAgent.id,
+    archived_at: null,
+    created_at: timestamp,
+    updated_at: timestamp,
+    content: "# Shared Spec\n\nBody.",
+    block_authors: [],
+  };
+  const revisions = [
+    {
+      id: "rev-3",
+      workspace_id: workspace.id,
+      doc_id: docId,
+      revision: 3,
+      group_revision: 2,
+      title: "Shared Spec With VeryLongUnbrokenHeadingSegment",
+      content: "# Shared Spec\n\nBody.",
+      summary: "Joint edit",
+      author_type: "agent",
+      author_id: activeAgent.id,
+      contributors: [
+        { type: "member", id: "alice" },
+        { type: "agent", id: activeAgent.id },
+      ],
+      source: {
+        kind: "issue",
+        id: "issue-42",
+        label: "ENG-42",
+      },
+      created_at: timestamp,
+    },
+  ];
+
+  mountIssues(<DocHistoryPage docId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === `/api/docs/${docId}`) return Response.json(currentDoc);
+      if (url.pathname === `/api/docs/${docId}/revisions`) return Response.json({ revisions });
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent] });
+      return undefined;
+    },
+  });
+
+  const listPane = await screen.findByRole("complementary", { name: t("docHistoryListLabel") });
+  expect(within(listPane).getByText("Alice, Dispatch Bot")).toBeTruthy();
+
+  const previewPane = screen.getByRole("region", { name: t("docHistoryPreviewLabel") });
+  expect(within(previewPane).getByText("Alice, Dispatch Bot")).toBeTruthy();
+  const sourceLink = within(previewPane).getByRole("link", {
+    name: t("docHistorySourceIssue", { label: "ENG-42" }),
+  });
+  expect(sourceLink.getAttribute("href")).toBe(paths.issue(workspace.slug, "issue-42"));
+});
