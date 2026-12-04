@@ -258,6 +258,9 @@ export const RunSchema = z.object({
   trigger_comment_id: z.string().nullish(),
   trigger_comment_excerpt: z.string().nullish(),
   cost_usd: z.number().nullish(),
+  total_tokens: z.number().int().nonnegative().nullish(),
+  issue_identifier: z.string().nullish(),
+  issue_title: z.string().nullish(),
   last_heartbeat_at: timestamp.nullable(),
   created_at: timestamp,
   updated_at: timestamp,
@@ -297,6 +300,9 @@ export const RunSchema = z.object({
   ...(row.delivery_tracking_enabled !== undefined ? { deliveryTrackingEnabled: row.delivery_tracking_enabled } : {}),
   ...(row.trigger_comment_id ? { triggerCommentId: row.trigger_comment_id, triggerCommentExcerpt: row.trigger_comment_excerpt ?? "" } : {}),
   ...(row.cost_usd != null ? { costUsd: row.cost_usd } : {}),
+  ...(row.total_tokens != null ? { totalTokens: row.total_tokens } : {}),
+  ...(row.issue_identifier ? { issueIdentifier: row.issue_identifier } : {}),
+  ...(row.issue_title ? { issueTitle: row.issue_title } : {}),
   lastHeartbeatAt: row.last_heartbeat_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -571,7 +577,9 @@ export type RunCompareDeltas = z.infer<typeof RunCompareDeltasSchema>;
 export type RunCompareToolDiffItem = z.infer<typeof RunCompareToolDiffItemSchema>;
 export type RunCompare = z.infer<typeof RunCompareSchema>;
 
-export type IssueRunListFilters = Omit<RunListFilters, "issueId">;
+export type IssueRunListFilters = Omit<RunListFilters, "issueId"> & {
+  includeDescendants?: boolean;
+};
 
 export interface RunListFilters {
   issueId?: string;

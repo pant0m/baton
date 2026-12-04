@@ -106,7 +106,8 @@ export const workKeys = {
   issueRunsAll: (wsId: string, issueRef: string, filters: IssueRunListFilters) =>
     [...workKeys.issueRuns(wsId, issueRef, filters), "all"] as const,
   run: (wsId: string, id: string) => [...workPrefixes.run(wsId), id] as const,
-  issueUsage: (wsId: string, issueRef: string) => [...workPrefixes.issueUsage(wsId), issueRef] as const,
+  issueUsage: (wsId: string, issueRef: string, includeDescendants?: boolean) =>
+    [...workPrefixes.issueUsage(wsId), issueRef, ...(includeDescendants ? ["descendants"] : [])] as const,
   agentWorkload: (wsId: string) => work(wsId, "agent-workload"),
   runEvents: (wsId: string, id: string) => [...workPrefixes.runEvents(wsId), id] as const,
   runInputs: (wsId: string, id: string) => [...workPrefixes.runInputs(wsId), id] as const,

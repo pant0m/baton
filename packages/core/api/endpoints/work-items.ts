@@ -20,7 +20,8 @@ import {
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import {
   IssueDetailSchema, IssueListSchema, MovedIssueSchema, IssueChildrenSchema,
-  BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
+  BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueSubscriberManageResultSchema,
+  IssueReactionsResponseSchema, IssueReadResultSchema,
   DelegatedIssueCreationSchema,
   batchIssuesBody, issueBody, issueListPath,
 } from "../../issues/schema";
@@ -47,7 +48,7 @@ import {
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
   issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
-  issuesBatchPath, issueDuplicatePath, issueSubscribePath, issueReadPath, issueWakeupsPath, wakeupPath,
+  issuesBatchPath, issueDuplicatePath, issueReactionsPath, issueSubscribePath, issueSubscriberPath, issueReadPath, issueWakeupsPath, wakeupPath,
   issuePeerAsksPath, issuePeerAskReplyPath, issuePeerAskCancelPath,
 } from "./paths";
 
@@ -339,11 +340,39 @@ export function workItemEndpoints({ request }: RequestContext) {
         (data) => IssueDetailSchema.parse(data),
       );
     },
+    toggleIssueReaction(id, emoji, scope = {}) {
+      return request(
+        () => issueReactionsPath(id),
+        { ...scope, method: "POST", body: { emoji } },
+        (data) => IssueReactionsResponseSchema.parse(data),
+      );
+    },
+    removeIssueReaction(id, emoji, scope = {}) {
+      return request(
+        () => `${issueReactionsPath(id)}/${encodeURIComponent(emoji)}`,
+        { ...scope, method: "DELETE" },
+        (data) => IssueReactionsResponseSchema.parse(data),
+      );
+    },
     setIssueSubscribed(id, subscribed, scope = {}) {
       return request(
         () => issueSubscribePath(id),
         { ...scope, method: "POST", body: { subscribed } },
         (data) => IssueSubscriptionResultSchema.parse(data),
+      );
+    },
+    addIssueSubscriber(id, userId, scope = {}) {
+      return request(
+        () => issueSubscriberPath(id, userId),
+        { ...scope, method: "PUT" },
+        (data) => IssueSubscriberManageResultSchema.parse(data),
+      );
+    },
+    removeIssueSubscriber(id, userId, scope = {}) {
+      return request(
+        () => issueSubscriberPath(id, userId),
+        { ...scope, method: "DELETE" },
+        (data) => IssueSubscriberManageResultSchema.parse(data),
       );
     },
     markIssueRead(id, scope = {}) {

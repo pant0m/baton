@@ -1,5 +1,5 @@
 import {
-  activeIssueRunsQueryOptions, adoptCommentRevision, COMMENT_PIN_LIMIT, generateClientOpId, parseBusyRunConflict, paths, QUICK_REACTION_EMOJIS,
+  activeIssueRunsQueryOptions, adoptCommentRevision, COMMENT_PIN_LIMIT, generateClientOpId, parseBusyRunConflict, paths,
   useCreateCommentMutation, useDeleteCommentMutation, usePinCommentMutation, useResolveCommentMutation, useToggleCommentReactionMutation,
   useUpdateCommentMutation,
   type Actor, type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
@@ -28,6 +28,7 @@ import { CommentEditor } from "./comment-editor";
 import { CommentSteering } from "./comment-steering";
 import { useRevisionSave } from "./conflict-dialog";
 import { actorLabel, IssueTime } from "./issue-display";
+import { ReactionBar } from "./reaction-bar";
 import { Markdown } from "../shared/markdown";
 import { findById, findMember } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
@@ -171,68 +172,24 @@ function CommentReactionsBar({ issueId, comment }: { issueId: string; comment: C
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const toggleReaction = useToggleCommentReactionMutation(api, wsId);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const activeReactions = comment.reactions.filter(item => item.count > 0);
+  const supported = typeof (api as { toggleCommentReaction?: unknown }).toggleCommentReaction === "function";
 
   function handleToggle(emoji: string) {
-    if (typeof (api as { toggleCommentReaction?: unknown }).toggleCommentReaction !== "function") return;
-    toggleReaction.mutate({ issueId, commentId: comment.id, emoji });
+    if (!supported) return;
+    void toggleReaction.mutateAsync({ issueId, commentId: comment.id, emoji }).catch(() => undefined);
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5" data-comment-reactions={comment.id}>
-      {activeReactions.map(reaction => (
-        <button
-          key={reaction.emoji}
-          type="button"
-          aria-pressed={reaction.reactedByMe}
-          aria-label={t("commentReactionToggle", { emoji: reaction.emoji })}
-          disabled={toggleReaction.isPending}
-          onClick={() => handleToggle(reaction.emoji)}
-          className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-caption tabular-nums transition-colors ${
-            reaction.reactedByMe
-              ? "border-action/45 bg-info-surface font-medium text-info-ink"
-              : "border-divider bg-surface-subtle/60 text-muted hover:border-border-strong hover:text-ink"
-          }`}
-        >
-          <span>{reaction.emoji}</span>
-          <span>{reaction.count}</span>
-        </button>
-      ))}
-      <div className="relative inline-flex items-center gap-1">
-        <button
-          type="button"
-          aria-label={t("commentAddReaction")}
-          aria-expanded={pickerOpen}
-          onClick={() => setPickerOpen(open => !open)}
-          className="inline-flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-full border border-divider/80 bg-surface-subtle/40 px-1.5 text-dense text-muted transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink"
-        >
-          <span aria-hidden="true">+☺</span>
-        </button>
-        {pickerOpen && (
-          <div
-            role="group"
-            aria-label={t("commentAddReaction")}
-            className="inline-flex items-center gap-0.5 rounded-full border border-divider bg-surface px-1.5 py-0.5 shadow-(--shadow-popover)"
-          >
-            {QUICK_REACTION_EMOJIS.map(emoji => (
-              <button
-                key={emoji}
-                type="button"
-                aria-label={t("commentReactionToggle", { emoji })}
-                onClick={() => {
-                  handleToggle(emoji);
-                  setPickerOpen(false);
-                }}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-body transition-transform hover:scale-110 hover:bg-surface-subtle"
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+    <ReactionBar
+      reactions={comment.reactions}
+      pending={toggleReaction.isPending}
+      disabled={!supported}
+      onToggle={handleToggle}
+      addLabel={t("commentAddReaction")}
+      toggleLabel={emoji => t("commentReactionToggle", { emoji })}
+      dataAttrName="data-comment-reactions"
+      dataAttrValue={comment.id}
+    />
   );
 }
 

@@ -37,6 +37,7 @@ import { DescriptionEditor } from "./description-editor";
 import { ReviewDeliveryConfirm } from "./handoff-confirm";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
 import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
+import { IssueReactionsBar } from "./reaction-bar";
 import { issueCreationText, IssueTime } from "./issue-display";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { IssuePropertyChip, useFieldSave } from "./issue-property-field";
@@ -484,6 +485,8 @@ export function IssuePeekDrawer({
                   };
                 })}
               />
+
+              <IssueReactionsBar issue={detail} />
 
               <SubIssues
                 issue={detail}

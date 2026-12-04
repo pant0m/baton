@@ -133,7 +133,7 @@ export function IssueRelations({ issue, statuses, save }: {
     { id: "duplicate", label: t("issueRelationDuplicate"), onSelect: () => startEditing("duplicate"), disabled: !!issue.duplicateOfId },
     ...(showPRs ? [{ id: "pr", label: t("issuePrLinkButton"), onSelect: () => startEditing("pr") }] : []),
   ];
-  const knownCount = (issue.parentId ? 1 : 0) + (issue.duplicateOfId ? 1 : 0) + issue.waitingCount;
+  const knownCount = (issue.parentId ? 1 : 0) + (issue.duplicateOfId ? 1 : 0) + (issue.duplicates?.length ?? 0) + issue.waitingCount;
   return (
     <SidebarSection
       title={t("issueRelations")}

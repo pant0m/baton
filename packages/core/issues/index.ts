@@ -8,11 +8,15 @@ export {
   ISSUE_PROJECT_STATUSES, IssueProjectStatusSchema,
   ISSUE_FILTER_RULE_FIELDS, IssueFilterRuleFieldSchema, IssueFilterRuleSchema, IssueFilterRulesSchema,
   IssueSchema, IssueDetailSchema, IssueListSchema, IssueChildrenSchema,
+  IssueReactionActorSchema, IssueReactionSummarySchema, IssueReactionsResponseSchema,
+  IssueDuplicateItemSchema, IssueSubscriberManageResultSchema,
   MovedIssueSchema, BatchSkippedIssueSchema, BatchIssuesResultSchema, IssueSubscriptionResultSchema, IssueReadResultSchema,
   batchIssuesBody, issueDateWindowMs, normalizeIssueFilters, issueListParams, issueListPath,
 } from "./schema";
 export type {
   Issue, IssueDetail, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
+  IssueReactionActor, IssueReactionSummary, IssueReactionsResponse,
+  IssueDuplicateItem, IssueSubscriberManageResult,
   ReviewDeliveryInput, IssueDateWindow, IssueListFilters, ListIssuesInput,
   IssueAssigneeType, IssueAgentStatus, IssueReadState, IssueRelation, IssueDueFilter, IssueProjectStatus,
   IssueFilterRuleField, IssueFilterRule, IssueFilterRules,

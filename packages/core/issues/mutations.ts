@@ -203,10 +203,44 @@ export function useMarkIssueDuplicateMutation(api: ApiClient, wsId: string) {
     onMutate: ({ id }) => cachedIssue(client, wsId, id),
     onSuccess: async (issue, { id }, before) => {
       writeIssue(client, wsId, issue, id);
+      const affectedCanonicals = new Set<string>();
+      for (const canonRef of [before?.duplicateOfId, before?.duplicateOfIdentifier, issue.duplicateOfId, issue.duplicateOfIdentifier]) {
+        if (canonRef) affectedCanonicals.add(canonRef);
+      }
+      for (const canonId of [before?.duplicateOfId, issue.duplicateOfId]) {
+        if (canonId) {
+          const cachedCanon = cachedIssue(client, wsId, canonId);
+          if (cachedCanon) {
+            for (const ref of issueRefs(cachedCanon)) affectedCanonicals.add(ref);
+          }
+        }
+      }
       await Promise.all([
         before ? refreshIssueChange(client, wsId, { before, after: issue }) : refreshUpdateWithoutBaseline(client, wsId, id, issue),
+        ...Array.from(affectedCanonicals, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
         client.invalidateQueries({ queryKey: workKeys.activities(wsId, issue.id), exact: true }),
       ]);
+    },
+  });
+}
+
+export function useToggleIssueReactionMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, emoji, remove }: { id: string; emoji: string; remove?: boolean }) =>
+      remove
+        ? api.removeIssueReaction(id, emoji, { workspaceId: wsId })
+        : api.toggleIssueReaction(id, emoji, { workspaceId: wsId }),
+    onSuccess: async ({ reactions }, { id }) => {
+      const current = cachedIssue(client, wsId, id);
+      const refs = new Set([id, ...(current ? issueRefs(current) : [])]);
+      for (const ref of refs) {
+        client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
+          prev ? { ...prev, reactions } : prev);
+      }
+      await Promise.all(
+        Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
+      );
     },
   });
 }
@@ -222,6 +256,36 @@ export function useSetIssueSubscribedMutation(api: ApiClient, wsId: string) {
       for (const ref of refs) {
         client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev =>
           prev ? { ...prev, subscribed, subscriberIds, subscribedByAgent } : prev);
+      }
+      await Promise.all([
+        ...Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),
+        client.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+        client.invalidateQueries({ queryKey: workPrefixes.inbox(wsId) }),
+      ]);
+    },
+  });
+}
+
+export function useManageIssueSubscriberMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, userId, subscribed }: { id: string; userId: string; subscribed: boolean; currentUserId?: string }) =>
+      subscribed
+        ? api.addIssueSubscriber(id, userId, { workspaceId: wsId })
+        : api.removeIssueSubscriber(id, userId, { workspaceId: wsId }),
+    onSuccess: async ({ userId, subscribed, subscriberIds }, { id, currentUserId }) => {
+      const current = cachedIssue(client, wsId, id);
+      const refs = new Set([id, ...(current ? issueRefs(current) : [])]);
+      for (const ref of refs) {
+        client.setQueryData<IssueDetail>(workKeys.issue(wsId, ref), prev => {
+          if (!prev) return prev;
+          const isSelf = currentUserId !== undefined && currentUserId === userId;
+          return {
+            ...prev,
+            subscriberIds,
+            ...(isSelf ? { subscribed } : {}),
+          };
+        });
       }
       await Promise.all([
         ...Array.from(refs, ref => client.invalidateQueries({ queryKey: workKeys.issue(wsId, ref), exact: true })),

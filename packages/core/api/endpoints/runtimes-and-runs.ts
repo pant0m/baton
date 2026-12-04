@@ -33,9 +33,11 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
       return request(() => withQuery(runsPath, { issue_id: issueId, agent_id: agentId, status, cursor, limit }),
         scope, data => RunListSchema.parse(data));
     },
-    listIssueRuns(issueRef, { agentId, status, cursor, limit } = {}, scope = {}) {
-      return request(() => withQuery(`${issuePath(issueRef)}/runs`, { agent_id: agentId, status, cursor, limit }),
-        scope, data => RunListSchema.parse(data));
+    listIssueRuns(issueRef, { agentId, status, cursor, limit, includeDescendants } = {}, scope = {}) {
+      return request(() => withQuery(`${issuePath(issueRef)}/runs`, {
+        agent_id: agentId, status, cursor, limit,
+        include_descendants: includeDescendants ? "true" : undefined,
+      }), scope, data => RunListSchema.parse(data));
     },
     getRun(id, scope = {}) {
       return request(() => runPath(id), scope, data => RunSchema.parse(data));
@@ -167,8 +169,14 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     getAgentWorkload(scope = {}) {
       return request(`${agentsPath}/workload`, scope, data => AgentWorkloadListSchema.parse(data));
     },
-    getIssueUsage(issueRef, scope = {}) {
-      return request(() => `${issuePath(issueRef)}/usage`, scope, data => IssueUsageSchema.parse(data));
+    getIssueUsage(issueRef, { includeDescendants, ...scope } = {}) {
+      return request(
+        () => withQuery(`${issuePath(issueRef)}/usage`, {
+          include_descendants: includeDescendants ? "true" : undefined,
+        }),
+        scope,
+        data => IssueUsageSchema.parse(data),
+      );
     },
   } satisfies Partial<ApiClient>;
 }

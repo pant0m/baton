@@ -193,7 +193,12 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
         for (const queryKey of detailKeys) {
           const alias = client.getQueryData<IssueDetail>(queryKey);
           if (alias && alias.revision !== issue.revision) continue;
-          client.setQueryData(queryKey, { ...issue, attachments: alias?.attachments ?? detail.attachments });
+          client.setQueryData(queryKey, {
+            ...issue,
+            attachments: alias?.attachments ?? detail.attachments,
+            reactions: alias?.reactions ?? detail.reactions ?? [],
+            duplicates: alias?.duplicates ?? detail.duplicates ?? [],
+          });
         }
       }
       // Attachment changes can leave the issue revision unchanged.

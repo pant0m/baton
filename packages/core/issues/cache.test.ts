@@ -212,7 +212,7 @@ test.each(["create", "update", "delete"] as const)("%s refreshes affected lists,
   expect(client.getQueryState(otherProject)?.isInvalidated).toBe(false);
   expect(client.getQueryState(unrelated())?.isInvalidated).toBe(false);
   expect(client.getQueryData(workKeys.issue(ws, card.identifier))).toEqual(
-    operation === "delete" ? undefined : { ...card, attachments: [], ...(operation === "update" && { parentId: "new-parent", projectId: "new-project" }) },
+    operation === "delete" ? undefined : { ...card, attachments: [], reactions: [], duplicates: [], ...(operation === "update" && { parentId: "new-parent", projectId: "new-project" }) },
   );
   if (operation === "delete") expect(ids(source())).toEqual([[]]);
 });
@@ -268,8 +268,8 @@ test.each(["update", "delete"] as const)("%s without a cached baseline changes o
   if (operation === "update") {
     fetch.mockResolvedValueOnce(Response.json(row("card")));
     await useUpdateIssueMutation(api, ws).mutateAsync({ id: card.identifier, input: { priority: "high" } });
-    expect(client.getQueryData(detail)).toEqual({ ...card, attachments: [] });
-    expect(client.getQueryData(detailById)).toEqual({ ...card, attachments: [] });
+    expect(client.getQueryData(detail)).toEqual({ ...card, attachments: [], reactions: [], duplicates: [] });
+    expect(client.getQueryData(detailById)).toEqual({ ...card, attachments: [], reactions: [], duplicates: [] });
   } else {
     const resolveDelete = deferResponse(fetch);
     const deletion = useDeleteIssueMutation(api, ws).mutateAsync(card.identifier);

@@ -2,7 +2,10 @@
 
 import {
   paths,
+  projectMembersQueryOptions,
+  projectQueryOptions,
   useIssueWakeups,
+  useManageIssueSubscriberMutation,
   useMarkIssueDuplicateMutation,
   useSetIssueSubscribedMutation,
   wakeupRemainingTime,
@@ -13,10 +16,12 @@ import {
   type Status,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Field, Input, PlusIcon } from "@baton/ui";
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
+import { AuthContext } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findMember } from "../shared/actor-directory";
@@ -45,15 +50,44 @@ export function IssueSubscriptionToggle({
   membersTruncated?: boolean;
 }) {
   const api = useApi();
-  const { id: wsId } = useWorkspace();
+  const { id: wsId, role: workspaceRole } = useWorkspace();
+  const auth = useContext(AuthContext);
+  const currentUserId = auth?.me.user.id;
   const toggleSubscribe = useSetIssueSubscribedMutation(api, wsId);
+  const manageSubscriber = useManageIssueSubscriberMutation(api, wsId);
   const supported = typeof (api as { setIssueSubscribed?: unknown }).setIssueSubscribed === "function";
+  const manageSupported = typeof (api as { addIssueSubscriber?: unknown }).addIssueSubscriber === "function"
+    && typeof (api as { removeIssueSubscriber?: unknown }).removeIssueSubscriber === "function";
   const [listOpen, setListOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const popoverId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const canManage = Boolean(
+    manageSupported && (
+      workspaceRole === "owner" ||
+      workspaceRole === "admin" ||
+      (currentUserId && issue.ownerId === currentUserId) ||
+      (currentUserId && issue.assignee?.type === "member" && issue.assignee.id === currentUserId)
+    ),
+  );
+
+  const projectQuery = useQuery({
+    ...projectQueryOptions(api, wsId, issue.projectId ?? ""),
+    enabled: listOpen && canManage && Boolean(issue.projectId),
+  });
+  const isPrivateProject = projectQuery.data?.visibility === "private";
+  const projectMembersQuery = useQuery({
+    ...projectMembersQueryOptions(api, wsId, issue.projectId ?? ""),
+    enabled: listOpen && canManage && isPrivateProject && Boolean(issue.projectId),
+  });
+
   useEffect(() => {
-    if (!listOpen) return;
+    if (!listOpen) {
+      setSearch("");
+      return;
+    }
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
         setListOpen(false);
@@ -70,16 +104,64 @@ export function IssueSubscriptionToggle({
     };
   }, [listOpen]);
 
+  const subscriberSet = useMemo(() => new Set(issue.subscriberIds), [issue.subscriberIds]);
+
   const subscribers = issue.subscriberIds.map(subscriberId => {
     const member = findMember(members, subscriberId);
     const name = memberName(subscriberId, membersReady ? members : undefined, membersTruncated);
     return { id: subscriberId, name, avatar: member?.avatar };
   });
 
+  const manageableMembers = useMemo(() => {
+    if (!canManage || !members) return [];
+    const allowedIds = isPrivateProject && projectMembersQuery.data
+      ? new Set(projectMembersQuery.data.members.map(pm => pm.userId))
+      : null;
+    const projectCreatorId = projectQuery.data?.creator.type === "member" ? projectQuery.data.creator.id : null;
+    const projectLeadId = projectQuery.data?.lead?.type === "member" ? projectQuery.data.lead.id : null;
+    const needle = search.trim().toLowerCase();
+
+    return members
+      .filter(member => {
+        if (allowedIds && !subscriberSet.has(member.userId)) {
+          const canSee = member.role === "owner"
+            || member.userId === projectCreatorId
+            || member.userId === projectLeadId
+            || allowedIds.has(member.userId);
+          if (!canSee) return false;
+        }
+        if (!needle) return true;
+        return member.name.toLowerCase().includes(needle) || member.email.toLowerCase().includes(needle);
+      })
+      .sort((a, b) => {
+        const aSub = subscriberSet.has(a.userId) ? 0 : 1;
+        const bSub = subscriberSet.has(b.userId) ? 0 : 1;
+        if (aSub !== bSub) return aSub - bSub;
+        return a.name.localeCompare(b.name);
+      });
+  }, [canManage, members, isPrivateProject, projectMembersQuery.data, projectQuery.data, subscriberSet, search]);
+
+  async function handleToggleOther(userId: string, nextSubscribed: boolean) {
+    setPendingUserId(userId);
+    manageSubscriber.reset();
+    try {
+      await manageSubscriber.mutateAsync({
+        id: issue.id,
+        userId,
+        subscribed: nextSubscribed,
+        currentUserId,
+      });
+    } catch {
+      // Error surfaced via manageSubscriber.error
+    } finally {
+      setPendingUserId(current => (current === userId ? null : current));
+    }
+  }
+
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
       {issue.subscribedByAgent && <span className="text-caption text-muted">{t("issueSubscribedByAgent")}</span>}
-      {subscribers.length > 0 && (
+      {(subscribers.length > 0 || canManage) && (
         <div ref={containerRef} className="relative inline-flex">
           <button
             type="button"
@@ -89,11 +171,13 @@ export function IssueSubscriptionToggle({
             onClick={() => setListOpen(prev => !prev)}
             className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-divider bg-surface px-2 py-0.5 text-caption text-muted transition-colors hover:border-border-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
           >
-            <span className="flex -space-x-1">
-              {subscribers.slice(0, 4).map(sub => (
-                <Avatar key={sub.id} size="xs" kind="member" name={sub.name} avatar={sub.avatar} seed={sub.id} />
-              ))}
-            </span>
+            {subscribers.length > 0 && (
+              <span className="flex -space-x-1">
+                {subscribers.slice(0, 4).map(sub => (
+                  <Avatar key={sub.id} size="xs" kind="member" name={sub.name} avatar={sub.avatar} seed={sub.id} />
+                ))}
+              </span>
+            )}
             <span className="tabular-nums">{subscribers.length}</span>
           </button>
           {listOpen && (
@@ -101,19 +185,64 @@ export function IssueSubscriptionToggle({
               id={popoverId}
               role="region"
               aria-label={t("issueSubscribersHeading")}
-              className="absolute end-0 top-full z-30 mt-1.5 grid w-56 max-w-[calc(100vw-2rem)] gap-1.5 rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
+              className="absolute end-0 top-full z-30 mt-1.5 grid w-64 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
             >
               <span className="border-b border-divider pb-1.5 text-caption font-semibold text-ink">
                 {t("issueSubscribersHeading")} ({subscribers.length})
               </span>
-              <ul className="grid max-h-56 gap-1 overflow-y-auto">
-                {subscribers.map(sub => (
-                  <li key={sub.id} className="flex min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-caption text-ink">
-                    <Avatar size="xs" kind="member" name={sub.name} avatar={sub.avatar} seed={sub.id} />
-                    <span className="truncate">{sub.name}</span>
-                  </li>
-                ))}
-              </ul>
+              {canManage ? (
+                <>
+                  <Input
+                    type="text"
+                    value={search}
+                    onChange={event => setSearch(event.target.value)}
+                    aria-label={t("issueSubscribersSearch")}
+                    placeholder={t("issueSubscribersSearchPlaceholder")}
+                    className="min-h-7 py-1 text-caption"
+                  />
+                  {manageableMembers.length === 0 ? (
+                    <p className="px-1.5 py-1 text-caption text-muted">
+                      {search.trim() ? t("issueSubscribersNoMatches") : t("issueSubscribersEmpty")}
+                    </p>
+                  ) : (
+                    <ul className="grid max-h-56 gap-0.5 overflow-y-auto">
+                      {manageableMembers.map(member => {
+                        const checked = subscriberSet.has(member.userId);
+                        const rowPending = pendingUserId === member.userId;
+                        return (
+                          <li key={member.userId}>
+                            <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded-control px-1.5 py-1 text-caption text-ink hover:bg-surface-subtle">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={rowPending || manageSubscriber.isPending}
+                                onChange={() => { void handleToggleOther(member.userId, !checked); }}
+                                className="size-3.5 shrink-0 accent-action"
+                              />
+                              <Avatar size="xs" kind="member" name={member.name} avatar={member.avatar} seed={member.userId} />
+                              <span className="truncate">{member.name}</span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {manageSubscriber.isError && (
+                    <p role="alert" className="text-caption text-error">{errorMessage(manageSubscriber.error)}</p>
+                  )}
+                </>
+              ) : subscribers.length === 0 ? (
+                <p className="px-1.5 py-1 text-caption text-muted">{t("issueSubscribersEmpty")}</p>
+              ) : (
+                <ul className="grid max-h-56 gap-1 overflow-y-auto">
+                  {subscribers.map(sub => (
+                    <li key={sub.id} className="flex min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-caption text-ink">
+                      <Avatar size="xs" kind="member" name={sub.name} avatar={sub.avatar} seed={sub.id} />
+                      <span className="truncate">{sub.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>
@@ -127,7 +256,7 @@ export function IssueSubscriptionToggle({
         disabled={!supported}
         onClick={() => {
           toggleSubscribe.reset();
-          toggleSubscribe.mutate({ id: issue.id, subscribed: !issue.subscribed });
+          void toggleSubscribe.mutateAsync({ id: issue.id, subscribed: !issue.subscribed }).catch(() => undefined);
         }}
       >
         {t(issue.subscribed ? "issueSubscribedAction" : "issueSubscribeAction")}
