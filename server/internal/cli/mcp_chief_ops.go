@@ -102,15 +102,60 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_list_issue_runs",
-			Description: "List agent runs for an issue.",
+			Description: "List agent runs for an issue, optionally including descendant sub-issues.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue"},
 				"properties": map[string]any{
-					"issue":     map[string]any{"type": "string"},
-					"status":    map[string]any{"type": "string"},
-					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+					"issue":               map[string]any{"type": "string"},
+					"status":              map[string]any{"type": "string"},
+					"limit":               map[string]any{"type": "integer", "minimum": 1, "maximum": 200},
+					"include_descendants": map[string]any{"type": "boolean", "description": "When true, include runs of sub-issues."},
+					"workspace":           wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_get_issue_usage",
+			Description: "Get token and cost usage totals for an issue, optionally including descendant sub-issues.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue"},
+				"properties": map[string]any{
+					"issue":               map[string]any{"type": "string", "description": "Issue identifier or UUID."},
+					"include_descendants": map[string]any{"type": "boolean", "description": "When true, aggregate usage across sub-issues."},
+					"workspace":           wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_react_issue",
+			Description: "Toggle or remove an emoji reaction on an issue.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "emoji"},
+				"properties": map[string]any{
+					"issue":     map[string]any{"type": "string", "description": "Issue identifier or UUID."},
+					"emoji":     map[string]any{"type": "string", "description": "Emoji reaction string."},
+					"remove":    map[string]any{"type": "boolean", "description": "When true, remove instead of toggling."},
 					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_manage_issue_subscriber",
+			Description: "Subscribe or unsubscribe a workspace member on an issue (workspace owner/admin, issue assignee/owner, or self).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"issue", "user_id", "subscribed"},
+				"properties": map[string]any{
+					"issue":      map[string]any{"type": "string", "description": "Issue identifier or UUID."},
+					"user_id":    map[string]any{"type": "string", "description": "Workspace member user UUID."},
+					"subscribed": map[string]any{"type": "boolean", "description": "True to subscribe, false to unsubscribe."},
+					"workspace":  wsProp,
 				},
 				"additionalProperties": false,
 			},
@@ -966,7 +1011,7 @@ func isChiefOpsMCPTool(name string) bool {
 
 func isChiefOpsReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs",
+	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs", "baton_get_issue_usage",
 		"baton_list_issue_children", "baton_list_issue_pull_requests", "baton_list_members", "baton_search",
 		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_activities",
 		"baton_label_list", "baton_workflow_list", "baton_workflow_get":
@@ -992,6 +1037,12 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callResolveComment(ctx, raw), true
 	case "baton_list_issue_runs":
 		return s.callListIssueRuns(ctx, raw), true
+	case "baton_get_issue_usage":
+		return s.callGetIssueUsage(ctx, raw), true
+	case "baton_react_issue":
+		return s.callReactIssue(ctx, raw), true
+	case "baton_manage_issue_subscriber":
+		return s.callManageIssueSubscriber(ctx, raw), true
 	case "baton_cancel_run":
 		return s.callRunAction(ctx, raw, "cancel"), true
 	case "baton_rerun_run":
@@ -1248,10 +1299,11 @@ func (s *mcpStdioServer) callResolveComment(ctx context.Context, raw json.RawMes
 
 func (s *mcpStdioServer) callListIssueRuns(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Issue     string `json:"issue"`
-		Status    string `json:"status"`
-		Limit     int    `json:"limit"`
-		Workspace string `json:"workspace"`
+		Issue              string `json:"issue"`
+		Status             string `json:"status"`
+		Limit              int    `json:"limit"`
+		IncludeDescendants bool   `json:"include_descendants"`
+		Workspace          string `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1266,11 +1318,82 @@ func (s *mcpStdioServer) callListIssueRuns(ctx context.Context, raw json.RawMess
 	if args.Limit > 0 {
 		q.Set("limit", strconv.Itoa(args.Limit))
 	}
+	if args.IncludeDescendants {
+		q.Set("include_descendants", "true")
+	}
 	path := issuePath(strings.TrimSpace(args.Issue)) + "/runs"
 	if enc := q.Encode(); enc != "" {
 		path += "?" + enc
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+}
+
+func (s *mcpStdioServer) callGetIssueUsage(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue              string `json:"issue"`
+		IncludeDescendants bool   `json:"include_descendants"`
+		Workspace          string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if strings.TrimSpace(args.Issue) == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	path := issuePath(strings.TrimSpace(args.Issue)) + "/usage"
+	if args.IncludeDescendants {
+		path += "?include_descendants=true"
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, path, nil)
+}
+
+func (s *mcpStdioServer) callReactIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue     string `json:"issue"`
+		Emoji     string `json:"emoji"`
+		Remove    bool   `json:"remove"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	emoji := strings.TrimSpace(args.Emoji)
+	if ref == "" || emoji == "" {
+		return toolErrorResult(usageError("issue and emoji are required"))
+	}
+	if args.Remove {
+		return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodDelete, issuePath(ref)+"/reactions/"+url.PathEscape(emoji), nil)
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, issuePath(ref)+"/reactions", map[string]any{"emoji": emoji})
+}
+
+func (s *mcpStdioServer) callManageIssueSubscriber(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Issue      string `json:"issue"`
+		UserID     string `json:"user_id"`
+		Subscribed *bool  `json:"subscribed"`
+		Workspace  string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	ref := strings.TrimSpace(args.Issue)
+	if ref == "" {
+		return toolErrorResult(usageError("issue is required"))
+	}
+	userID, err := uuid.Parse(strings.TrimSpace(args.UserID))
+	if err != nil || userID == uuid.Nil {
+		return toolErrorResult(usageError("user_id must be a valid UUID"))
+	}
+	if args.Subscribed == nil {
+		return toolErrorResult(usageError("subscribed is required"))
+	}
+	method := http.MethodDelete
+	if *args.Subscribed {
+		method = http.MethodPut
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, method, issuePath(ref)+"/subscribers/"+url.PathEscape(userID.String()), nil)
 }
 
 func (s *mcpStdioServer) callRunAction(ctx context.Context, raw json.RawMessage, suffix string) mcpCallToolResult {

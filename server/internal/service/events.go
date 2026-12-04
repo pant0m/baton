@@ -116,6 +116,7 @@ type Event struct {
 	Actor       Actor
 	UserID      *uuid.UUID
 	Shared      bool // workspace-visible chat event
+	SkipWebhook bool
 	Value       any
 }
 
@@ -141,6 +142,11 @@ func (s *eventSource) SetEventLogger(logger *slog.Logger) {
 
 func (s eventSource) publish(wsID uuid.UUID, actor Actor, kind string, value any) {
 	s.publishScoped(wsID, actor, nil, kind, value)
+}
+func (s eventSource) publishNoWebhook(wsID uuid.UUID, actor Actor, kind string, value any) {
+	if s.publisher != nil {
+		s.publisher.Publish(Event{Type: kind, WorkspaceID: wsID, Actor: actor, SkipWebhook: true, Value: value})
+	}
 }
 func (s eventSource) publishScoped(wsID uuid.UUID, actor Actor, audience *uuid.UUID, kind string, value any) {
 	if s.publisher != nil {
@@ -228,6 +234,19 @@ func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids
 		return nil, err
 	}
 	if err := attachIssueTriageMeta(context.Background(), q, wsID, workspace.IssuePrefix, out); err != nil {
+		return nil, err
+	}
+	reactionsByIssue, err := listIssueReactionSummaries(context.Background(), q, wsID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Reactions = reactionsByIssue[out[i].ID]
+		if out[i].Reactions == nil {
+			out[i].Reactions = []IssueReactionSummary{}
+		}
+	}
+	if err := attachIssueReverseDuplicates(context.Background(), q, wsID, workspace.IssuePrefix, out); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -436,6 +436,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workKeys.issueUsage(wsId, change.issue_id));
           const identifier = cachedIssue(client, wsId, change.issue_id)?.identifier;
           if (identifier) include(workKeys.issueUsage(wsId, identifier));
+          for (const query of client.getQueryCache().findAll({ queryKey: workPrefixes.issueUsage(wsId) })) {
+            if (query.queryKey[query.queryKey.length - 1] === "descendants") {
+              include(query.queryKey);
+            }
+          }
           include(workKeys.activities(wsId, change.issue_id));
         }
         break;

@@ -1680,6 +1680,52 @@ func (q *Queries) LockIssueAndChildren(ctx context.Context, arg LockIssueAndChil
 	return items, nil
 }
 
+const lockIssueForShare = `-- name: LockIssueForShare :one
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id FROM issues WHERE workspace_id = $1 AND id = $2
+FOR SHARE
+`
+
+type LockIssueForShareParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockIssueForShare(ctx context.Context, arg LockIssueForShareParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, lockIssueForShare, arg.WorkspaceID, arg.ID)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.StartDate,
+		&i.DueDate,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AcceptanceCriteria,
+		&i.DependencyStartHeld,
+		&i.IssueTypeKey,
+		&i.CustomFields,
+		&i.OwnerID,
+		&i.DuplicateOfID,
+		&i.ActivitySeq,
+		&i.StartDeferred,
+		&i.OnBehalfOfUserID,
+	)
+	return i, err
+}
+
 const lockIssueForWrite = `-- name: LockIssueForWrite :one
 SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id FROM issues WHERE workspace_id = $1 AND id = $2
 FOR UPDATE

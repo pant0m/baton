@@ -18,10 +18,165 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
+var ErrIssueSubscriberForbidden = errors.New("not allowed to manage this issue subscriber")
+
+type IssueDuplicateSummary struct {
+	ID         uuid.UUID   `json:"id"`
+	Identifier string      `json:"identifier"`
+	Title      string      `json:"title"`
+	StatusKey  string      `json:"status_key"`
+	ProjectID  pgtype.UUID `json:"-"`
+	IsPrivate  bool        `json:"-"`
+}
+
 type IssueSubscribeResult struct {
 	Subscribed        bool        `json:"subscribed"`
 	SubscriberIDs     []uuid.UUID `json:"subscriber_ids"`
 	SubscribedByAgent bool        `json:"subscribed_by_agent,omitempty"`
+}
+
+type IssueSubscriberManageResult struct {
+	UserID        uuid.UUID   `json:"user_id"`
+	Subscribed    bool        `json:"subscribed"`
+	SubscriberIDs []uuid.UUID `json:"subscriber_ids"`
+}
+
+// FilterPublicIssueDuplicates returns only reverse duplicates that are not in
+// private projects, used when neutralizing realtime snapshots for webhooks.
+func FilterPublicIssueDuplicates(items []IssueDuplicateSummary) []IssueDuplicateSummary {
+	out := make([]IssueDuplicateSummary, 0, len(items))
+	for _, item := range items {
+		if !item.IsPrivate {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func attachIssueReverseDuplicates(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefix string, issues []Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	issueIDs := make([]uuid.UUID, 0, len(issues))
+	for i := range issues {
+		issueIDs = append(issueIDs, issues[i].ID)
+	}
+	rows, err := q.ListIssueDuplicatesPointingToIssues(ctx, db.ListIssueDuplicatesPointingToIssuesParams{
+		WorkspaceID: wsID,
+		IssueIds:    issueIDs,
+	})
+	if err != nil {
+		return fmt.Errorf("list reverse duplicate issues: %w", err)
+	}
+	allByIssue := make(map[uuid.UUID][]IssueDuplicateSummary, len(issues))
+	for _, r := range rows {
+		if !r.DuplicateOfID.Valid {
+			continue
+		}
+		allByIssue[r.DuplicateOfID.Bytes] = append(allByIssue[r.DuplicateOfID.Bytes], IssueDuplicateSummary{
+			ID:         r.ID,
+			Identifier: FormatIssueIdentifier(prefix, r.Number),
+			Title:      r.Title,
+			StatusKey:  r.StatusKey,
+			ProjectID:  r.ProjectID,
+			IsPrivate:  r.IsPrivate,
+		})
+	}
+	filter, viewerUserID := viewerProjectFilter(ctx)
+	var projectCache map[uuid.UUID]bool
+	if filter {
+		projectCache = make(map[uuid.UUID]bool)
+	}
+	for i := range issues {
+		all := allByIssue[issues[i].ID]
+		if all == nil {
+			all = []IssueDuplicateSummary{}
+		}
+		issues[i].allDuplicates = all
+		if !filter {
+			issues[i].Duplicates = all
+			continue
+		}
+		visible := make([]IssueDuplicateSummary, 0, len(all))
+		for _, dup := range all {
+			if !dup.IsPrivate || !dup.ProjectID.Valid {
+				visible = append(visible, dup)
+				continue
+			}
+			ok, cached := projectCache[dup.ProjectID.Bytes]
+			if !cached {
+				proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: dup.ProjectID.Bytes})
+				if errors.Is(err, pgx.ErrNoRows) {
+					ok = true
+				} else if err != nil {
+					return fmt.Errorf("check reverse duplicate project visibility: %w", err)
+				} else {
+					ok, err = isProjectVisibleToUser(ctx, q, proj, viewerUserID)
+					if err != nil {
+						return err
+					}
+				}
+				projectCache[dup.ProjectID.Bytes] = ok
+			}
+			if ok {
+				visible = append(visible, dup)
+			}
+		}
+		issues[i].Duplicates = visible
+	}
+	return nil
+}
+
+func (s *IssueService) filterIssueDuplicatesForUser(ctx context.Context, wsID, userID uuid.UUID, items []IssueDuplicateSummary) []IssueDuplicateSummary {
+	if len(items) == 0 {
+		return []IssueDuplicateSummary{}
+	}
+	if userID == uuid.Nil {
+		return FilterPublicIssueDuplicates(items)
+	}
+	hasPrivate := false
+	for _, item := range items {
+		if item.IsPrivate && item.ProjectID.Valid {
+			hasPrivate = true
+			break
+		}
+	}
+	if !hasPrivate {
+		out := make([]IssueDuplicateSummary, len(items))
+		copy(out, items)
+		return out
+	}
+	member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: userID})
+	if err != nil {
+		return FilterPublicIssueDuplicates(items)
+	}
+	if member.Role == RoleOwner {
+		out := make([]IssueDuplicateSummary, len(items))
+		copy(out, items)
+		return out
+	}
+	projectCache := make(map[uuid.UUID]bool)
+	out := make([]IssueDuplicateSummary, 0, len(items))
+	for _, item := range items {
+		if !item.IsPrivate || !item.ProjectID.Valid {
+			out = append(out, item)
+			continue
+		}
+		ok, cached := projectCache[item.ProjectID.Bytes]
+		if !cached {
+			proj, err := s.queries.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: item.ProjectID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				ok = true
+			} else if err == nil {
+				ok, _ = isProjectVisibleToUser(ctx, s.queries, proj, userID)
+			}
+			projectCache[item.ProjectID.Bytes] = ok
+		}
+		if ok {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 type IssueReadResult struct {
@@ -152,6 +307,12 @@ func (s *IssueService) ConnectedReaders(ctx context.Context, ws, issue uuid.UUID
 
 func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID uuid.UUID, row Issue) Issue {
 	out := row
+	out.Reactions = PersonalizeIssueReactions(out.Reactions, userID)
+	dupsSource := out.allDuplicates
+	if dupsSource == nil {
+		dupsSource = out.Duplicates
+	}
+	out.Duplicates = s.filterIssueDuplicatesForUser(ctx, wsID, userID, dupsSource)
 	if userID == uuid.Nil {
 		out.Subscribed = false
 		out.SubscribedByAgent = false
@@ -396,6 +557,124 @@ func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref st
 	return out, err
 }
 
+func (s *IssueService) ManageSubscriber(ctx context.Context, wsID uuid.UUID, ref string, callerUserID uuid.UUID, callerRole string, targetUserID uuid.UUID, subscribed bool) (IssueSubscriberManageResult, error) {
+	principal, fromRun := RunPrincipalFrom(ctx)
+	if fromRun {
+		if !principal.IsChiefOfStaff || principal.IssueCreation || principal.WorkspaceID != wsID {
+			return IssueSubscriberManageResult{}, ErrRunForbidden
+		}
+	}
+	if callerUserID == uuid.Nil {
+		if fromRun {
+			return IssueSubscriberManageResult{}, ErrRunForbidden
+		}
+		return IssueSubscriberManageResult{}, errMissingActor
+	}
+	actor, err := ActorFromContext(ctx)
+	if err != nil {
+		actor = Actor{Type: ActorMember, ID: callerUserID}
+	}
+	var out IssueSubscriberManageResult
+	var issueID uuid.UUID
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		workspace, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		loaded, err := LoadIssue(ctx, q, workspace, ref)
+		if err != nil {
+			return err
+		}
+		issue, err := q.LockIssueForShare(ctx, db.LockIssueForShareParams{WorkspaceID: wsID, ID: loaded.ID})
+		if err != nil {
+			return issueLookupError("lock issue for subscriber update", err)
+		}
+		if fromRun {
+			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
+		}
+		issueID = issue.ID
+		isSelf := targetUserID == callerUserID
+		isAdmin := CanAdministerWorkspace(callerRole)
+		isAssignee := issue.AssigneeType.Valid && issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid && issue.AssigneeID.Bytes == callerUserID
+		isOwner := issue.OwnerID.Valid && issue.OwnerID.Bytes == callerUserID
+		if !isSelf && !isAdmin && !isAssignee && !isOwner {
+			return ErrIssueSubscriberForbidden
+		}
+		targetMember, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: targetUserID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrIssueSubscriberForbidden
+		}
+		if err != nil {
+			return fmt.Errorf("check target workspace member: %w", err)
+		}
+		if issue.ProjectID.Valid && targetMember.Role != RoleOwner {
+			proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: issue.ProjectID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("load project for subscriber visibility check: %w", err)
+			}
+			if err == nil {
+				visible, err := isProjectVisibleToUser(ctx, q, proj, targetUserID)
+				if err != nil {
+					return err
+				}
+				if !visible {
+					return ErrIssueSubscriberForbidden
+				}
+			}
+		}
+		if subscribed {
+			var agentID pgtype.UUID
+			if fromRun {
+				agentID = pgconv.UUID(principal.AgentID)
+			}
+			if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
+				WorkspaceID:         wsID,
+				IssueID:             issue.ID,
+				UserIds:             []uuid.UUID{targetUserID},
+				CreatedAt:           s.now(),
+				SubscribedByAgentID: agentID,
+			}); err != nil {
+				return fmt.Errorf("subscribe target user to issue: %w", err)
+			}
+		} else {
+			if _, err := q.DeleteIssueSubscriber(ctx, db.DeleteIssueSubscriberParams{
+				WorkspaceID: wsID,
+				IssueID:     issue.ID,
+				UserID:      targetUserID,
+			}); err != nil {
+				return fmt.Errorf("unsubscribe target user from issue: %w", err)
+			}
+		}
+		rows, err := q.ListIssueSubscribersForIssues(ctx, db.ListIssueSubscribersForIssuesParams{
+			WorkspaceID: wsID,
+			IssueIds:    []uuid.UUID{issue.ID},
+		})
+		if err != nil {
+			return fmt.Errorf("list issue subscribers: %w", err)
+		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.UserID)
+		}
+		out = IssueSubscriberManageResult{
+			UserID:        targetUserID,
+			Subscribed:    subscribed,
+			SubscriberIDs: ids,
+		}
+		return nil
+	})
+	if err == nil {
+		s.publish(wsID, actor, EventIssueSubscriberChanged, IssueSubscriberChanged{
+			IssueID: issueID,
+			UserID:  targetUserID,
+		})
+	}
+	return out, err
+}
+
 func (s *IssueService) MarkRead(ctx context.Context, wsID uuid.UUID, ref string, userID uuid.UUID) (IssueReadResult, error) {
 	if userID == uuid.Nil {
 		return IssueReadResult{}, errMissingActor
@@ -446,12 +725,13 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 	}
 
 	var (
-		issue          Issue
-		beforeStatus   string
-		changed        bool
-		statusChanged  bool
-		cancelledRuns  []db.Run
-		cancelledInput []struct {
+		issue            Issue
+		beforeStatus     string
+		changed          bool
+		statusChanged    bool
+		affectedCanonIDs []uuid.UUID
+		cancelledRuns    []db.Run
+		cancelledInput   []struct {
 			run db.Run
 			in  []db.RunInput
 		}
@@ -515,6 +795,7 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 				return fmt.Errorf("insert duplicate clear activity: %w", err)
 			}
 			changed = true
+			affectedCanonIDs = append(affectedCanonIDs, prevDupID)
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
 			return err
 		}
@@ -665,6 +946,10 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 			return fmt.Errorf("insert duplicate activity: %w", err)
 		}
 		changed = true
+		if before.DuplicateOfID.Valid && before.DuplicateOfID.Bytes != canonical.ID {
+			affectedCanonIDs = append(affectedCanonIDs, before.DuplicateOfID.Bytes)
+		}
+		affectedCanonIDs = append(affectedCanonIDs, canonical.ID)
 		issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
 		return err
 	})
@@ -674,6 +959,9 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 	if changed {
 		s.publish(wsID, actor, EventIssueUpdated, issue)
 		s.publish(wsID, actor, EventActivityCreated, issue.ID)
+		for _, canon := range s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, affectedCanonIDs) {
+			s.publishNoWebhook(wsID, actor, EventIssueUpdated, canon)
+		}
 		for _, r := range cancelledRuns {
 			s.Runs.publishCancelled(actor, r)
 		}

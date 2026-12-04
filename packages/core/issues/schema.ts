@@ -77,12 +77,56 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
   };
 }
 
+export const IssueReactionActorSchema = z.object({
+  type: z.string().transform((value): "member" | "agent" | "unknown" =>
+    value === "member" || value === "agent" ? value : "unknown"),
+  id: z.string(),
+});
+export type IssueReactionActor = z.infer<typeof IssueReactionActorSchema>;
+
+export const IssueReactionSummarySchema = z.object({
+  emoji: z.string(),
+  count: z.number().int().nonnegative(),
+  actors: z.array(IssueReactionActorSchema).nullish().transform(items => items ?? []),
+  reacted_by_me: z.boolean().default(false),
+}).transform(({ emoji, count, actors, reacted_by_me }) => ({
+  emoji,
+  count,
+  actors,
+  reactedByMe: reacted_by_me,
+}));
+export type IssueReactionSummary = z.infer<typeof IssueReactionSummarySchema>;
+
+export const IssueReactionsResponseSchema = z.object({
+  reactions: z.array(IssueReactionSummarySchema).nullish().transform(items => items ?? []),
+});
+export type IssueReactionsResponse = z.infer<typeof IssueReactionsResponseSchema>;
+
+export const IssueDuplicateItemSchema = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  status_key: z.string(),
+}).transform(({ status_key, ...rest }) => ({
+  ...rest,
+  statusKey: status_key,
+}));
+export type IssueDuplicateItem = z.infer<typeof IssueDuplicateItemSchema>;
+
 export const IssueSchema = issueFields.transform(mapIssue);
-export const IssueDetailSchema = issueFields.extend({ wait_reason: RunWaitReasonSchema.nullish(), acceptance_criteria: z.string().optional(), attachments: z.array(AttachmentSchema).default([]) })
-  .transform(({ acceptance_criteria, wait_reason, ...row }) => ({
+export const IssueDetailSchema = issueFields.extend({
+  wait_reason: RunWaitReasonSchema.nullish(),
+  acceptance_criteria: z.string().optional(),
+  attachments: z.array(AttachmentSchema).default([]),
+  reactions: z.array(IssueReactionSummarySchema).nullish().transform(items => items ?? []),
+  duplicates: z.array(IssueDuplicateItemSchema).nullish().transform(items => items ?? []),
+})
+  .transform(({ acceptance_criteria, wait_reason, reactions, duplicates, ...row }) => ({
     ...mapIssue(row),
     ...(acceptance_criteria ? { acceptanceCriteria: acceptance_criteria } : {}),
     ...(wait_reason ? { waitReason: wait_reason } : {}),
+    reactions,
+    duplicates,
   }));
 export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
 export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
@@ -392,6 +436,17 @@ export const IssueSubscriptionResultSchema = z.object({
   ...(subscribed_by_agent && { subscribedByAgent: subscribed_by_agent }),
 }));
 export type IssueSubscriptionResult = z.infer<typeof IssueSubscriptionResultSchema>;
+
+export const IssueSubscriberManageResultSchema = z.object({
+  user_id: z.string(),
+  subscribed: z.boolean(),
+  subscriber_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+}).transform(({ user_id, subscribed, subscriber_ids }) => ({
+  userId: user_id,
+  subscribed,
+  subscriberIds: subscriber_ids,
+}));
+export type IssueSubscriberManageResult = z.infer<typeof IssueSubscriberManageResultSchema>;
 
 export interface DelegateIssueCreationInput {
   agentId: string;

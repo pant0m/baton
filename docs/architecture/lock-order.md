@@ -30,6 +30,8 @@
 - `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
 - 指定 `steer_agent_id` 时，`Comment.Create` 锁任务后用无锁查询解析可见的智能体并补齐提及，再在已有的运行锁下决定引导或排队。评论列表在只读事务中查询接收者与确认时间。
 - `Comment.Pin` 先用 `FOR UPDATE` 锁任务行，再锁评论行，在任务锁内统计该任务的置顶评论数后写入，使并发置顶不会超过上限。取消置顶走同一顺序。删除评论在已持有的评论锁内清除置顶。
+- `Issue.ToggleReaction` 与 `Issue.RemoveReaction` 先用 `FOR UPDATE` 锁目标任务行，使用运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，随后写入或删除 `issue_reactions`。任务删除在已有事务内清理 `issue_reactions`。
+- `Issue.ManageSubscriber` 先用 `FOR SHARE` 锁目标任务行，使用接力官运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，在锁内校验操作者权限及目标成员可见性后写入或删除 `issue_subscribers`。
 - 运行令牌编辑任务标题或描述时，`Issue.Update` 与 `Issue.EditDescription` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。此路径无需工作区锁。运行令牌删除自己创建的任务时，在 `Issue.Delete` 取消目标任务运行（`runs` 序 13）之后、清理 `run_inputs` 之前用 `FOR SHARE` 校验来源运行令牌。
 - 默认回复所需的来源运行和启动评论输入在锁定任务后、锁定评论根前无锁读取。评论实际投递给智能体时，可在已持有的任务锁下消费手动暂缓。令牌仍在来源运行锁下校验。`Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。

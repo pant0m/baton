@@ -1562,6 +1562,124 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 	return items, nil
 }
 
+const listIssueDescendants = `-- name: ListIssueDescendants :many
+WITH RECURSIVE tree AS (
+    SELECT i.id, i.number, i.title, 0 AS depth, ARRAY[i.id] AS path
+    FROM issues i
+    WHERE i.workspace_id = $2 AND i.id = $3::uuid
+    UNION ALL
+    SELECT c.id, c.number, c.title, t.depth + 1 AS depth, t.path || c.id
+    FROM issues c
+    JOIN tree t ON c.parent_id = t.id
+    LEFT JOIN projects p ON p.workspace_id = c.workspace_id AND p.id = c.project_id
+    WHERE c.workspace_id = $2
+      AND t.depth < $4::int
+      AND NOT (c.id = ANY(t.path))
+      AND (
+          NOT $5::boolean
+          OR c.project_id IS NULL
+          OR p.visibility IS DISTINCT FROM 'private'
+          OR (p.creator_type = 'member' AND p.creator_id = $6::uuid)
+          OR (p.lead_type = 'member' AND p.lead_id = $6::uuid)
+          OR EXISTS (
+              SELECT 1 FROM project_members pm
+              WHERE pm.workspace_id = c.workspace_id
+                AND pm.project_id = c.project_id
+                AND pm.user_id = $6::uuid
+          )
+      )
+)
+SELECT id, number, title, depth
+FROM tree
+ORDER BY depth ASC, number ASC, id ASC
+LIMIT $1::int
+`
+
+type ListIssueDescendantsParams struct {
+	MaxIssues        int32     `json:"max_issues"`
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	RootID           uuid.UUID `json:"root_id"`
+	MaxDepth         int32     `json:"max_depth"`
+	FilterVisibility bool      `json:"filter_visibility"`
+	ViewerUserID     uuid.UUID `json:"viewer_user_id"`
+}
+
+type ListIssueDescendantsRow struct {
+	ID     uuid.UUID `json:"id"`
+	Number int32     `json:"number"`
+	Title  string    `json:"title"`
+	Depth  int32     `json:"depth"`
+}
+
+func (q *Queries) ListIssueDescendants(ctx context.Context, arg ListIssueDescendantsParams) ([]ListIssueDescendantsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueDescendants,
+		arg.MaxIssues,
+		arg.WorkspaceID,
+		arg.RootID,
+		arg.MaxDepth,
+		arg.FilterVisibility,
+		arg.ViewerUserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueDescendantsRow{}
+	for rows.Next() {
+		var i ListIssueDescendantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.Depth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueHeadersByIDs = `-- name: ListIssueHeadersByIDs :many
+SELECT id, number, title
+FROM issues
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListIssueHeadersByIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+type ListIssueHeadersByIDsRow struct {
+	ID     uuid.UUID `json:"id"`
+	Number int32     `json:"number"`
+	Title  string    `json:"title"`
+}
+
+func (q *Queries) ListIssueHeadersByIDs(ctx context.Context, arg ListIssueHeadersByIDsParams) ([]ListIssueHeadersByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueHeadersByIDs, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueHeadersByIDsRow{}
+	for rows.Next() {
+		var i ListIssueHeadersByIDsRow
+		if err := rows.Scan(&i.ID, &i.Number, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestRunsForIssues = `-- name: ListLatestRunsForIssues :many
 SELECT DISTINCT ON (issue_id) id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note
 FROM runs
@@ -1862,6 +1980,64 @@ func (q *Queries) ListRunSummariesByIDs(ctx context.Context, arg ListRunSummarie
 	return items, nil
 }
 
+const listRunUsageSummary = `-- name: ListRunUsageSummary :many
+SELECT
+    u.run_id,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(
+        CASE WHEN rmp.id IS NOT NULL THEN
+            ((u.input_tokens::double precision * rmp.input_per_1m
+            + u.output_tokens::double precision * rmp.output_per_1m
+            + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
+            + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
+        ELSE u.cost_usd
+        END
+    ), 0)::double precision AS cost_usd,
+    count(CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END)::bigint AS cost_reported_rows
+FROM run_usage u
+LEFT JOIN runtime_model_pricing rmp
+    ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
+WHERE u.workspace_id = $1 AND u.run_id = ANY($2::uuid[])
+GROUP BY u.run_id
+`
+
+type ListRunUsageSummaryParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunIds      []uuid.UUID `json:"run_ids"`
+}
+
+type ListRunUsageSummaryRow struct {
+	RunID            uuid.UUID `json:"run_id"`
+	TotalTokens      int64     `json:"total_tokens"`
+	CostUsd          float64   `json:"cost_usd"`
+	CostReportedRows int64     `json:"cost_reported_rows"`
+}
+
+func (q *Queries) ListRunUsageSummary(ctx context.Context, arg ListRunUsageSummaryParams) ([]ListRunUsageSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listRunUsageSummary, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunUsageSummaryRow{}
+	for rows.Next() {
+		var i ListRunUsageSummaryRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.TotalTokens,
+			&i.CostUsd,
+			&i.CostReportedRows,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note FROM runs
 WHERE workspace_id = $1 AND issue_id IS NOT NULL
@@ -1888,6 +2064,107 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 	rows, err := q.db.Query(ctx, listRuns,
 		arg.WorkspaceID,
 		arg.IssueID,
+		arg.AgentID,
+		arg.FilterStatus,
+		arg.HasCursor,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Run{}
+	for rows.Next() {
+		var i Run
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.TriggerKind,
+			&i.TriggeredByType,
+			&i.TriggeredByID,
+			&i.Status,
+			&i.Attempt,
+			&i.RetryOfRunID,
+			&i.Generation,
+			&i.FailureKind,
+			&i.FailureMessage,
+			&i.SessionID,
+			&i.ClaimedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AckedSeq,
+			&i.ChatID,
+			&i.ChatTurnSeq,
+			&i.SquadID,
+			&i.IsGuest,
+			&i.WorkflowStep,
+			&i.TriggerContext,
+			&i.RunMode,
+			&i.Steerable,
+			&i.BranchName,
+			&i.LeftoverRef,
+			&i.ContextReceipt,
+			&i.FirstDeliveryAt,
+			&i.DeliveryTrackingEnabled,
+			&i.DirectoryWaitBlockerID,
+			&i.PrUrl,
+			&i.VerificationResults,
+			&i.RouteIndex,
+			&i.RoutedFromRunID,
+			&i.RouteReason,
+			&i.EffectiveModel,
+			&i.EffectiveThinkingLevel,
+			&i.ContextSeq,
+			&i.ContinuationSummary,
+			&i.ContinuationFreshSession,
+			&i.ContinuationHop,
+			&i.WakeupID,
+			&i.SilentCheckinAt,
+			&i.SilentCheckinNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsForIssues = `-- name: ListRunsForIssues :many
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note FROM runs
+WHERE workspace_id = $1 AND issue_id = ANY($2::uuid[])
+    AND ($3::uuid IS NULL OR agent_id = $3)
+    AND ($4::text = '' OR status = $4)
+    AND (NOT $5::boolean OR (created_at, id) < ($6::timestamptz, $7::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $8
+`
+
+type ListRunsForIssuesParams struct {
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	IssueIds       []uuid.UUID `json:"issue_ids"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	FilterStatus   string      `json:"filter_status"`
+	HasCursor      bool        `json:"has_cursor"`
+	AfterCreatedAt time.Time   `json:"after_created_at"`
+	AfterID        uuid.UUID   `json:"after_id"`
+	PageSize       int32       `json:"page_size"`
+}
+
+func (q *Queries) ListRunsForIssues(ctx context.Context, arg ListRunsForIssuesParams) ([]Run, error) {
+	rows, err := q.db.Query(ctx, listRunsForIssues,
+		arg.WorkspaceID,
+		arg.IssueIds,
 		arg.AgentID,
 		arg.FilterStatus,
 		arg.HasCursor,

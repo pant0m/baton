@@ -26,6 +26,7 @@ import { CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment
 import { DescriptionEditor } from "./description-editor";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
 import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
+import { IssueReactionsBar } from "./reaction-bar";
 import { IssueOutlineToggle } from "./issue-outline-toggle";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
@@ -290,6 +291,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
                   };
                 })}
               />
+              <IssueReactionsBar issue={issue} />
               <SubIssues issue={issue} createTrigger={createChildSeq} {...references} />
             </div>
             <Timeline

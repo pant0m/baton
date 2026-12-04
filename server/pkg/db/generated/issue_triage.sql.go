@@ -79,6 +79,63 @@ func (q *Queries) DeleteIssueSubscribersByIssue(ctx context.Context, arg DeleteI
 	return err
 }
 
+const listIssueDuplicatesPointingToIssues = `-- name: ListIssueDuplicatesPointingToIssues :many
+SELECT id, duplicate_of_id, number, title, status_key, project_id, is_private
+FROM (
+    SELECT i.id, i.duplicate_of_id, i.number, i.title, i.status_key, i.project_id,
+           COALESCE(p.visibility = 'private', false)::boolean AS is_private,
+           ROW_NUMBER() OVER (PARTITION BY i.duplicate_of_id ORDER BY i.number ASC, i.id ASC) AS rn
+    FROM issues i
+    LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+    WHERE i.workspace_id = $1 AND i.duplicate_of_id = ANY($2::uuid[])
+) ranked
+WHERE rn <= 200
+ORDER BY duplicate_of_id, number ASC, id ASC
+`
+
+type ListIssueDuplicatesPointingToIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+type ListIssueDuplicatesPointingToIssuesRow struct {
+	ID            uuid.UUID   `json:"id"`
+	DuplicateOfID pgtype.UUID `json:"duplicate_of_id"`
+	Number        int32       `json:"number"`
+	Title         string      `json:"title"`
+	StatusKey     string      `json:"status_key"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	IsPrivate     bool        `json:"is_private"`
+}
+
+func (q *Queries) ListIssueDuplicatesPointingToIssues(ctx context.Context, arg ListIssueDuplicatesPointingToIssuesParams) ([]ListIssueDuplicatesPointingToIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listIssueDuplicatesPointingToIssues, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueDuplicatesPointingToIssuesRow{}
+	for rows.Next() {
+		var i ListIssueDuplicatesPointingToIssuesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DuplicateOfID,
+			&i.Number,
+			&i.Title,
+			&i.StatusKey,
+			&i.ProjectID,
+			&i.IsPrivate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueNumbersByIDs = `-- name: ListIssueNumbersByIDs :many
 SELECT id, number
 FROM issues

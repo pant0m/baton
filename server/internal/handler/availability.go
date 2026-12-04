@@ -69,8 +69,24 @@ func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getIssueUsage(w http.ResponseWriter, r *http.Request) {
+	values, ok := readCollaborationQuery(w, r, "include_descendants")
+	if !ok {
+		return
+	}
+	includeDescendants := false
+	if raw := values.Get("include_descendants"); raw != "" {
+		switch raw {
+		case "true":
+			includeDescendants = true
+		case "false":
+			includeDescendants = false
+		default:
+			writeValidationError(w, "include_descendants", "include_descendants must be true or false")
+			return
+		}
+	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	out, err := h.usage.IssueSummary(r.Context(), ws.ID, chi.URLParam(r, "issue"))
+	out, err := h.usage.IssueSummaryWithOptions(r.Context(), ws.ID, chi.URLParam(r, "issue"), includeDescendants)
 	if err != nil {
 		h.writeIssueError(w, "get issue usage", err)
 		return

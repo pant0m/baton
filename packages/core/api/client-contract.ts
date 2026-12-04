@@ -79,7 +79,7 @@ import type {
 import type { ProjectResource, ProjectResourceList, AddProjectResourceInput, UpdateProjectResourceInput } from "../projects/resource-schema";
 import type {
   IssueDetail, IssueList, MovedIssue, IssueChildren, ListIssuesInput, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
-  BatchIssuesInput, BatchIssuesResult, IssueSubscriptionResult, IssueReadResult,
+  BatchIssuesInput, BatchIssuesResult, IssueSubscriptionResult, IssueSubscriberManageResult, IssueReactionsResponse, IssueReadResult,
   DelegateIssueCreationInput, DelegatedIssueCreation,
 } from "../issues/schema";
 import type {
@@ -252,7 +252,7 @@ export interface ApiClient {
   upsertModelPricing(input: UpsertModelPricingInput, scope?: WriteScope): Promise<ModelPricing>;
   deleteModelPricing(id: string, scope?: WriteScope): Promise<void>;
   getAgentWorkload(scope?: RequestScope): Promise<AgentWorkloadList>;
-  getIssueUsage(issueRef: string, scope?: RequestScope): Promise<IssueUsage>;
+  getIssueUsage(issueRef: string, scope?: RequestScope & { includeDescendants?: boolean }): Promise<IssueUsage>;
   listAgents(input?: ListAgentsInput, scope?: RequestScope): Promise<AgentList>;
   getAgent(id: string, scope?: RequestScope): Promise<Agent>;
   enableChiefOfStaff(scope?: WriteScope): Promise<Agent>;
@@ -352,7 +352,11 @@ export interface ApiClient {
   deleteIssueDeliverable(issueId: string, deliverableId: string, scope?: WriteScope): Promise<DeleteIssueDeliverableResult>;
   batchIssues(input: BatchIssuesInput, scope?: WriteScope): Promise<BatchIssuesResult>;
   markIssueDuplicate(idOrIdentifier: string, duplicateOf: string | null, scope?: WriteScope): Promise<IssueDetail>;
+  toggleIssueReaction(idOrIdentifier: string, emoji: string, scope?: WriteScope): Promise<IssueReactionsResponse>;
+  removeIssueReaction(idOrIdentifier: string, emoji: string, scope?: WriteScope): Promise<IssueReactionsResponse>;
   setIssueSubscribed(idOrIdentifier: string, subscribed: boolean, scope?: WriteScope): Promise<IssueSubscriptionResult>;
+  addIssueSubscriber(idOrIdentifier: string, userId: string, scope?: WriteScope): Promise<IssueSubscriberManageResult>;
+  removeIssueSubscriber(idOrIdentifier: string, userId: string, scope?: WriteScope): Promise<IssueSubscriberManageResult>;
   markIssueRead(idOrIdentifier: string, scope?: WriteScope): Promise<IssueReadResult>;
   listIssueWakeups(issueId: string, scope?: RequestScope): Promise<WakeupList>;
   createIssueWakeup(issueId: string, input: CreateIssueWakeupInput, scope?: WriteScope): Promise<Wakeup>;

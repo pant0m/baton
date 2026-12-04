@@ -62,3 +62,16 @@ WITH RECURSIVE chain AS (
     WHERE n.workspace_id = @workspace_id
 )
 SELECT EXISTS (SELECT 1 FROM chain WHERE id = @issue_id::uuid);
+
+-- name: ListIssueDuplicatesPointingToIssues :many
+SELECT id, duplicate_of_id, number, title, status_key, project_id, is_private
+FROM (
+    SELECT i.id, i.duplicate_of_id, i.number, i.title, i.status_key, i.project_id,
+           COALESCE(p.visibility = 'private', false)::boolean AS is_private,
+           ROW_NUMBER() OVER (PARTITION BY i.duplicate_of_id ORDER BY i.number ASC, i.id ASC) AS rn
+    FROM issues i
+    LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+    WHERE i.workspace_id = @workspace_id AND i.duplicate_of_id = ANY(@issue_ids::uuid[])
+) ranked
+WHERE rn <= 200
+ORDER BY duplicate_of_id, number ASC, id ASC;

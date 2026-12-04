@@ -33,10 +33,20 @@ export function useUpdateUsageBudgetMutation(api: ApiClient, wsId: string) {
   });
 }
 
-export function issueUsageQueryOptions(api: ApiClient, wsId: string, issueRef: string) {
+export function issueUsageQueryOptions(
+  api: ApiClient,
+  wsId: string,
+  issueRef: string,
+  options?: { includeDescendants?: boolean },
+) {
+  const includeDescendants = options?.includeDescendants === true;
   return queryOptions({
-    queryKey: workKeys.issueUsage(wsId, issueRef),
-    queryFn: ({ signal }) => api.getIssueUsage(issueRef, { workspaceId: wsId, signal }),
+    queryKey: workKeys.issueUsage(wsId, issueRef, includeDescendants),
+    queryFn: ({ signal }) => api.getIssueUsage(issueRef, {
+      workspaceId: wsId,
+      signal,
+      ...(includeDescendants ? { includeDescendants: true } : {}),
+    }),
   });
 }
 

@@ -60,6 +60,9 @@ type runResponse struct {
 	TriggerCommentID        *uuid.UUID `json:"trigger_comment_id,omitempty"`
 	TriggerCommentExcerpt   string     `json:"trigger_comment_excerpt,omitempty"`
 	CostUSD                 *float64   `json:"cost_usd,omitempty"`
+	TotalTokens             *int64     `json:"total_tokens,omitempty"`
+	IssueIdentifier         string     `json:"issue_identifier,omitempty"`
+	IssueTitle              string     `json:"issue_title,omitempty"`
 	SilentCheckinAt         *time.Time `json:"silent_checkin_at,omitempty"`
 	SilentCheckinNote       string     `json:"silent_checkin_note,omitempty"`
 }
@@ -400,7 +403,7 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 		responses[i].RunWait = waits[responses[i].ID]
 	}
 	if in.IssueRef != "" {
-		details, err := h.runs.IssueRunDetails(r.Context(), ws.ID, runs)
+		details, err := h.runs.IssueRunDetailsWithOptions(r.Context(), ws.ID, runs, in.IncludeDescendants)
 		if err != nil {
 			h.writeRunError(w, "list issue run details", err)
 			return
@@ -410,6 +413,11 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 			responses[i].TriggerCommentID = detail.TriggerCommentID
 			responses[i].TriggerCommentExcerpt = detail.TriggerCommentExcerpt
 			responses[i].CostUSD = detail.CostUSD
+			if in.IncludeDescendants {
+				responses[i].TotalTokens = detail.TotalTokens
+				responses[i].IssueIdentifier = detail.IssueIdentifier
+				responses[i].IssueTitle = detail.IssueTitle
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -459,6 +467,20 @@ func readRunList(w http.ResponseWriter, r *http.Request) (service.RunListInput, 
 				return in, false
 			}
 			in.Limit = int32(limit)
+		case "include_descendants":
+			if in.IssueRef == "" {
+				writeValidationError(w, key, "include_descendants requires an issue path")
+				return in, false
+			}
+			switch value {
+			case "true":
+				in.IncludeDescendants = true
+			case "false":
+				in.IncludeDescendants = false
+			default:
+				writeValidationError(w, key, "include_descendants must be true or false")
+				return in, false
+			}
 		default:
 			writeValidationError(w, key, "unknown run list parameter")
 			return in, false

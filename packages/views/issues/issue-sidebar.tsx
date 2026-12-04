@@ -197,7 +197,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
     <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />
     <Suspense fallback={<h3 className="border-t border-divider pt-3 text-control font-semibold text-muted">{t("runLogs")}</h3>}>
-      <IssueRunList issueId={issue.id} agents={agents}>
+      <IssueRunList issueId={issue.id} issueIdentifier={issue.identifier} hasSubIssues={issue.subIssueCount > 0} agents={agents}>
         {hasHealth && <AgentDispatchHealthHint workload={assigneeHealth} showRunLink />}
       </IssueRunList>
     </Suspense>

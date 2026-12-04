@@ -58,6 +58,9 @@ type Issue struct {
 	ActiveAgentName       string
 	PRCount               int64
 	PRState               string
+	Reactions             []IssueReactionSummary
+	Duplicates            []IssueDuplicateSummary
+	allDuplicates         []IssueDuplicateSummary
 }
 
 type IssueInput struct {
@@ -959,6 +962,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
 	var parentID pgtype.UUID
+	var duplicateOfID pgtype.UUID
 	var dependents, dependencyNeighbors []uuid.UUID
 	var cancelled []db.Run
 	var children []db.ClearIssueParentsRow
@@ -996,6 +1000,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		deletedID = row.ID
 		parentID = row.ParentID
+		duplicateOfID = row.DuplicateOfID
 		return nil
 	})
 	if err != nil {
@@ -1003,6 +1008,11 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 	}
 	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
 	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
+	if duplicateOfID.Valid {
+		for _, canonical := range s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, []uuid.UUID{duplicateOfID.Bytes}) {
+			s.publishNoWebhook(wsID, actor, EventIssueUpdated, canonical)
+		}
+	}
 	return nil
 }
 
@@ -1075,6 +1085,9 @@ func (s *IssueService) executeIssueDeleteTx(
 	}
 	if err := q.DeleteIssueReadsByIssue(ctx, db.DeleteIssueReadsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reads: %w", err)
+	}
+	if err := q.DeleteIssueReactionsByIssue(ctx, db.DeleteIssueReactionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reactions: %w", err)
 	}
 	if err := q.DeleteWakeupsByIssue(ctx, db.DeleteWakeupsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue wakeups: %w", err)
@@ -1210,6 +1223,17 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 	}
 	issues := []Issue{issue}
 	if err := attachIssueLabels(ctx, q, row.WorkspaceID, issues); err != nil {
+		return Issue{}, err
+	}
+	reactionsByIssue, err := listIssueReactionSummaries(ctx, q, row.WorkspaceID, []uuid.UUID{row.ID})
+	if err != nil {
+		return Issue{}, err
+	}
+	issues[0].Reactions = reactionsByIssue[row.ID]
+	if issues[0].Reactions == nil {
+		issues[0].Reactions = []IssueReactionSummary{}
+	}
+	if err := attachIssueReverseDuplicates(ctx, q, row.WorkspaceID, prefix, issues); err != nil {
 		return Issue{}, err
 	}
 	return issues[0], nil

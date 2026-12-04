@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type Issue, type IssueDependencies, type Status } from "@baton/core";
+import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type Issue, type IssueDetail, type IssueDependencies, type Status } from "@baton/core";
 import { Badge, Button, Field, PropertyRow } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -58,7 +58,7 @@ function DependencyEditor({ excludeIssueId, outgoing, change, onClose }: {
 }
 
 export function IssueDependenciesSection({ issue, statuses, editing, onClose }: {
-  issue: Issue; statuses: readonly Status[]; editing?: "wait" | "block" | "duplicate"; onClose: () => void;
+  issue: IssueDetail; statuses: readonly Status[]; editing?: "wait" | "block" | "duplicate"; onClose: () => void;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -112,7 +112,7 @@ export function IssueDependenciesSection({ issue, statuses, editing, onClose }: 
     {(editing === "wait" || editing === "block") &&
       <DependencyEditor key={editing} excludeIssueId={issue.id} outgoing={editing === "block"} change={change} onClose={onClose} />}
     {change.isError && <p role="alert" className="text-caption text-error">{errorMessage(change.error)}</p>}
-    {(editing === "duplicate" || issue.duplicateOfId) &&
-      <IssueDuplicateRelation issue={issue} editing={editing === "duplicate"} onClose={onClose} />}
+    {(editing === "duplicate" || issue.duplicateOfId || (issue.duplicates?.length ?? 0) > 0) &&
+      <IssueDuplicateRelation issue={issue} statuses={statuses} editing={editing === "duplicate"} onClose={onClose} />}
   </>;
 }

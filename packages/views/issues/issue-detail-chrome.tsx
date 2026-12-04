@@ -25,42 +25,78 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
   });
   const markDuplicate = useMarkIssueDuplicateMutation(api, id);
   const canonical = canonicalQuery.data?.identifier ?? issue.duplicateOfIdentifier ?? issue.duplicateOfId;
-  if (!issue.duplicateOfId || !canonical) return null;
+  const hasCanonical = Boolean(issue.duplicateOfId && canonical);
+  const reverseDuplicates = issue.duplicates ?? [];
+  if (!hasCanonical && reverseDuplicates.length === 0) return null;
   const canonicalStatus = canonicalQuery.data
     ? statuses.find(item => item.key === canonicalQuery.data.statusKey) ?? canonicalQuery.data.statusKey
     : undefined;
 
   return (
-    <div
-      data-testid="issue-duplicate-banner"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warning-ink/25 bg-warning-surface/70 px-3 py-2 text-caption"
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <IssueHoverCard identifier={canonical} slug={slug} statuses={statuses}>
-          <NavigationLink
-            variant="title"
-            href={paths.issue(slug, canonical)}
-            className="inline-flex min-w-0 flex-wrap items-baseline gap-1.5 font-medium text-warning-ink!"
+    <div className="grid gap-2">
+      {hasCanonical && canonical && (
+        <div
+          data-testid="issue-duplicate-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warning-ink/25 bg-warning-surface/70 px-3 py-2 text-caption"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <IssueHoverCard identifier={canonical} slug={slug} statuses={statuses}>
+              <NavigationLink
+                variant="title"
+                href={paths.issue(slug, canonical)}
+                className="inline-flex min-w-0 flex-wrap items-baseline gap-1.5 font-medium text-warning-ink!"
+              >
+                <span>{t("issueDuplicateBanner", { identifier: canonical })}</span>
+                {canonicalQuery.data?.title && (
+                  <span className="truncate font-normal text-ink/85">{canonicalQuery.data.title}</span>
+                )}
+              </NavigationLink>
+            </IssueHoverCard>
+            {canonicalStatus && <Badge tone="neutral">{statusLabel(canonicalStatus)}</Badge>}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-7 px-2 text-caption"
+            loading={markDuplicate.isPending}
+            onClick={() => { void markDuplicate.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}
           >
-            <span>{t("issueDuplicateBanner", { identifier: canonical })}</span>
-            {canonicalQuery.data?.title && (
-              <span className="truncate font-normal text-ink/85">{canonicalQuery.data.title}</span>
-            )}
-          </NavigationLink>
-        </IssueHoverCard>
-        {canonicalStatus && <Badge tone="neutral">{statusLabel(canonicalStatus)}</Badge>}
-      </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="min-h-7 px-2 text-caption"
-        loading={markDuplicate.isPending}
-        onClick={() => { void markDuplicate.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}
-      >
-        {t("issueDuplicateClear")}
-      </Button>
-      {markDuplicate.isError && (
-        <p role="alert" className="w-full text-caption text-error">{errorMessage(markDuplicate.error)}</p>
+            {t("issueDuplicateClear")}
+          </Button>
+          {markDuplicate.isError && (
+            <p role="alert" className="w-full text-caption text-error">{errorMessage(markDuplicate.error)}</p>
+          )}
+        </div>
+      )}
+      {reverseDuplicates.length > 0 && (
+        <div
+          data-testid="issue-reverse-duplicates-banner"
+          className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2 text-caption"
+        >
+          <span className="font-medium text-muted">
+            {t("issueReverseDuplicatesHeading", { count: reverseDuplicates.length })}
+          </span>
+          <ul className="grid gap-1">
+            {reverseDuplicates.map(dup => {
+              const dupStatus = statuses.find(item => item.key === dup.statusKey) ?? dup.statusKey;
+              return (
+                <li key={dup.id} className="flex min-w-0 flex-wrap items-center gap-2">
+                  <Badge tone="neutral">{statusLabel(dupStatus)}</Badge>
+                  <IssueHoverCard identifier={dup.identifier} slug={slug} statuses={statuses}>
+                    <NavigationLink
+                      variant="title"
+                      href={paths.issue(slug, dup.identifier)}
+                      className="inline-flex min-w-0 items-baseline gap-1.5"
+                    >
+                      <span className="shrink-0 font-mono tabular-nums text-muted">{dup.identifier}</span>
+                      <span className="truncate text-ink">{dup.title}</span>
+                    </NavigationLink>
+                  </IssueHoverCard>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </div>
   );

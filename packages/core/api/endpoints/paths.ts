@@ -91,7 +91,10 @@ export const autopilotPath = (id: string) => `${autopilotsPath}/${encodeURICompo
 export const autopilotCronPreviewPath = `${autopilotsPath}/cron-preview`;
 export const issuesBatchPath = "/api/issues/batch";
 export const issueDuplicatePath = (id: string) => `${issuePath(id)}/duplicate`;
+export const issueReactionsPath = (id: string) => `${issuePath(id)}/reactions`;
 export const issueSubscribePath = (id: string) => `${issuePath(id)}/subscribe`;
+export const issueSubscriberPath = (id: string, userId: string) =>
+  `${issuePath(id)}/subscribers/${encodeURIComponent(userId)}`;
 export const issueReadPath = (id: string) => `${issuePath(id)}/read`;
 export const issueCommentResolvePath = (issueId: string, commentId: string) =>
   `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/resolve`;

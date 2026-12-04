@@ -12,16 +12,39 @@ import { stripMarkdownPreview } from "../shared/markdown-preview";
 import { RememberedIssueSection, SidebarSection } from "./issue-section";
 
 const IssueUsageSection = lazy(() => import("./issue-usage").then(module => ({ default: module.IssueUsageSection })));
+const IssueRunsDialog = lazy(() => import("./issue-runs-dialog").then(module => ({ default: module.IssueRunsDialog })));
 const RunLogModal = lazy(() => import("../runs/run-log-modal").then(module => ({ default: module.RunLogModal })));
 
 const RECENT_PAST_LIMIT = 3;
 
-export default function IssueRunList({ issueId, agents, children }: { issueId: string; agents?: readonly Agent[]; children?: ReactNode }) {
+export default function IssueRunList({
+  issueId,
+  issueIdentifier,
+  hasSubIssues = false,
+  agents,
+  children,
+}: {
+  issueId: string;
+  issueIdentifier?: string;
+  hasSubIssues?: boolean;
+  agents?: readonly Agent[];
+  children?: ReactNode;
+}) {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const [showAllPast, setShowAllPast] = useState(false);
+  const [includeDescendants, setIncludeDescendants] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
-  const history = useInfiniteQuery(issueRunsInfiniteQueryOptions(api, id, issueId));
+  const effectiveDescendants = hasSubIssues && includeDescendants;
+  const history = useInfiniteQuery(
+    issueRunsInfiniteQueryOptions(
+      api,
+      id,
+      issueId,
+      effectiveDescendants ? { includeDescendants: true } : undefined,
+    ),
+  );
   const runs = history.data?.pages.flatMap(page => page.runs) ?? [];
   const firstAssignment = history.hasNextPage ? undefined : runs.filter(run => run.triggerKind === "assign").at(-1)?.id;
   const activeRuns = runs.filter(run => isActiveRun(run.status));
@@ -33,13 +56,36 @@ export default function IssueRunList({ issueId, agents, children }: { issueId: s
     <SidebarSection
       title={t("runLogs")}
       count={runs.length}
-      actions={runs[0] ? (
-        <NavigationLink href={paths.run(slug, runs[0].id)} aria-label={t("issueRunOpenLatest")} title={t("issueRunOpenLatest")}>
-          <ExpandSidebarIcon />
-        </NavigationLink>
+      actions={(runs.length > 0 || hasSubIssues) ? (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-6 px-1.5 text-dense"
+            onClick={() => setDialogOpen(true)}
+          >
+            {t("issueRunsDialogOpen")}
+          </Button>
+          {runs[0] && (
+            <NavigationLink href={paths.run(slug, runs[0].id)} aria-label={t("issueRunOpenLatest")} title={t("issueRunOpenLatest")}>
+              <ExpandSidebarIcon />
+            </NavigationLink>
+          )}
+        </div>
       ) : undefined}
     >
       {children}
+      {hasSubIssues && (
+        <label className="flex w-fit cursor-pointer items-center gap-1.5 px-1 text-caption text-muted hover:text-ink">
+          <input
+            type="checkbox"
+            checked={includeDescendants}
+            onChange={event => setIncludeDescendants(event.target.checked)}
+            className="size-3.5 accent-action"
+          />
+          <span>{t("issueRunsIncludeDescendants")}</span>
+        </label>
+      )}
       <LoadFeedback queries={[history]} />
       {visibleRuns.length > 0 && (
         <ol className="grid divide-y divide-divider">
@@ -54,7 +100,17 @@ export default function IssueRunList({ issueId, agents, children }: { issueId: s
                   variant="title"
                   className="grid w-full min-w-0 gap-1 rounded-control px-1 py-0.5 hover:bg-surface-subtle"
                 >
-                  <span className="truncate text-caption font-medium" title={trigger}>{trigger}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {effectiveDescendants && run.issueIdentifier && (
+                      <span
+                        title={run.issueTitle}
+                        className="shrink-0 rounded-control bg-surface-subtle px-1.5 py-0.5 font-mono text-dense leading-none tabular-nums text-muted ring-1 ring-inset ring-divider"
+                      >
+                        {run.issueIdentifier}
+                      </span>
+                    )}
+                    <span className="truncate text-caption font-medium" title={trigger}>{trigger}</span>
+                  </span>
                   <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted">
                     {run.status === "claimed" ? <Badge tone="info">{t("issueRunStarting")}</Badge> : <RunStatusBadge status={run.status} />}
                     {run.status === "completed" && run.finishedAt && <span>· {formatRelativeTime(run.finishedAt)}</span>}
@@ -110,8 +166,20 @@ export default function IssueRunList({ issueId, agents, children }: { issueId: s
         )}
       </div>
       <RememberedIssueSection name="usage" label={t("issueRunUsage")}>
-        <IssueUsageSection issueId={issueId} agents={agents} />
+        <IssueUsageSection issueId={issueId} agents={agents} includeDescendants={effectiveDescendants} />
       </RememberedIssueSection>
+      {dialogOpen && (
+        <Suspense fallback={null}>
+          <IssueRunsDialog
+            issueId={issueId}
+            issueIdentifier={issueIdentifier ?? issueId}
+            hasSubIssues={hasSubIssues}
+            initialIncludeDescendants={effectiveDescendants}
+            agents={agents}
+            onClose={() => setDialogOpen(false)}
+          />
+        </Suspense>
+      )}
       {inspectedRun && (
         <Suspense fallback={null}>
           <RunLogModal runId={inspectedRun.id} initialRun={inspectedRun} onClose={() => setInspectedRun(null)} />

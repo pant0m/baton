@@ -34,11 +34,21 @@ function UsageMetrics({ totals }: { totals: IssueUsage["totals"] }) {
   </>;
 }
 
-export function IssueUsageSection({ issueId, agents }: { issueId: string; agents?: readonly Agent[] }) {
+export function IssueUsageSection({
+  issueId,
+  agents,
+  includeDescendants = false,
+}: {
+  issueId: string;
+  agents?: readonly Agent[];
+  includeDescendants?: boolean;
+}) {
   const api = useApi();
   const { id } = useWorkspace();
   const heading = useId();
-  const usage = useQuery(issueUsageQueryOptions(api, id, issueId));
+  const usage = useQuery(
+    issueUsageQueryOptions(api, id, issueId, includeDescendants ? { includeDescendants: true } : undefined),
+  );
   const data = usage.data;
   return <section aria-labelledby={heading} className="grid gap-2 px-1.5 pb-1">
     <h3 id={heading} className="sr-only">{t("issueUsageHeading")}</h3>
