@@ -609,3 +609,20 @@ test("private project deletion confirms the server's retained task and doc count
   const queries = fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => new URL(String(url)).search);
   expect(queries).toEqual(["", "?acknowledge_public_tasks=2&acknowledge_public_docs=3"]);
 });
+
+test("an archived project's task board offers no way to create issues", async () => {
+  const archived = { ...project, archived_at: "2026-12-01T10:00:00Z", archived_by: "alice" };
+  mountProject(projectWithBoard(), path => {
+    if (path === projectPath) return Response.json(archived);
+    if (path === "/api/issues") return Response.json({ issues: [], next_cursor: null });
+  });
+
+  const create = await screen.findByRole("button", { name: t("issueNew") });
+  await waitFor(() => expect(create).toHaveProperty("disabled", true));
+  const [before, after] = t("issueColumnQuickCreate", { name: "\u0000" }).split("\u0000") as [string, string];
+  const quickCreate = screen.queryAllByRole("button").filter(button => {
+    const name = button.getAttribute("aria-label") ?? "";
+    return name.startsWith(before) && name.endsWith(after);
+  });
+  expect(quickCreate).toHaveLength(0);
+});

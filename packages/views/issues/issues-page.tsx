@@ -406,6 +406,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const statusesQuery = useQuery(statusesQueryOptions(api, wsId));
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
+  // The server refuses new issues in an archived project, so the board offers no way to start one.
+  const projectArchived = !!projectId && !!fixedQuery.data?.archivedAt;
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
   const issueTypesQuery = useWorkspaceIssueTypes();
   const issueTypes = issueTypesQuery.data?.issueTypes;
@@ -530,7 +532,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const { focusedIssueId, focusedIssue, triageMode, closeTriage } = useIssueKeyboardTriage({
     rootRef: root,
     findIssueById,
-    onOpenCreate: () => setCreating({}),
+    onOpenCreate: () => { if (!projectArchived) setCreating({}); },
     onTogglePeek: issue => setPeekIssueId(current => (current === issue.id ? null : issue.id)),
   });
   const peekContextValue = useMemo(
@@ -822,7 +824,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         blocked={!!dragged && !acceptsIssue(dragged, { statusKey, other }, draggedSteps)}
         collapsed={!list && collapsedColumns.includes(statusKey)}
         onToggleCollapse={!list ? () => toggleCollapsedColumn(statusKey) : undefined}
-        onQuickCreate={!list ? key => setCreating({ initialStatusKey: key }) : undefined}
+        onQuickCreate={!list && !projectArchived ? key => setCreating({ initialStatusKey: key }) : undefined}
         onHideColumn={!list ? key => toggleColumn(key) : undefined}
         color={statusColor(statusKey)}
         members={members}
@@ -961,7 +963,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
               </Suspense>
             )}
           </div>
-          <Button size="sm" onClick={() => setCreating({})}>{t("issueNew")}</Button>
+          <Button size="sm" disabled={projectArchived} onClick={() => setCreating({})}>{t("issueNew")}</Button>
         </div>
       </div>
       {issueFilters.activeBar}
@@ -1052,7 +1054,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                                 cardProperties={cardProperties}
                                 statusName={statusName}
                                 statusColor={statusColor}
-                                onQuickCreate={preset => setCreating(preset)}
+                                onQuickCreate={projectArchived ? undefined : preset => setCreating(preset)}
                                 restoreMenuFocus={restoreMenuFocus}
                               />
                             </Suspense>
