@@ -154,7 +154,8 @@ test.each(["next", "previous", "following link"])("unpin sends one DELETE and fo
 
 test("pin toggles on the issue page update the sidebar", async () => {
   const { writes } = mountPins([], { issuePage: true });
-  const toggle = await screen.findByRole("button", { name: t("issuePin") });
+  fireEvent.click(await screen.findByRole("button", { name: t("issueMoreActions") }));
+  const toggle = await screen.findByRole("menuitem", { name: t("issueActionPinToSidebar") });
   await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
   fireEvent.click(toggle);
   const region = await pinRegion();
@@ -162,7 +163,8 @@ test("pin toggles on the issue page update the sidebar", async () => {
   expect(within(region).queryByRole("button", { name: sortLabels.drag(pinName) })).toBeNull();
   expect(within(region).queryByRole("button", { name: sortLabels.up(pinName) })).toBeNull();
   expect(within(region).queryByRole("button", { name: sortLabels.down(pinName) })).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: t("issueUnpin") }));
+  fireEvent.click(screen.getByRole("button", { name: t("issueMoreActions") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionUnpinFromSidebar") }));
   await waitFor(() => expect(screen.queryByRole("region", { name: t("sidebarPins") })).toBeNull());
   expect(writes).toEqual([
     { method: "POST", path: "/api/pins", body: { item_type: "issue", item_id: task.id } },
@@ -185,7 +187,7 @@ test("renaming a pinned issue refreshes the sidebar without a socket", async () 
   });
   const region = within(await pinRegion());
   expect(region.getByRole("link", { name: pinName })).toBeTruthy();
-  click(t("issueEditTitle"));
+  fireEvent.click(await screen.findByRole("heading", { level: 1, name: task.title }));
   fill(t("issueTitle"), renamed);
   fireEvent.keyDown(screen.getByLabelText(t("issueTitle")), { key: "Enter" });
   await region.findByRole("link", { name: `${task.identifier} ${renamed}` });
