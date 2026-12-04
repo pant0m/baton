@@ -33,6 +33,9 @@ export const docMessages = {
   docsOutlineClose: "关闭目录",
   docsTreeExpandFolder: "展开文件夹「{name}」",
   docsTreeCollapseFolder: "折叠文件夹「{name}」",
+  docsEmptyFolder: "空文件夹",
+  docsDropToRoot: "移至工作区根目录",
+  docsNewDocInFolder: "在「{name}」中新建文档",
 
   docsSidebarLabel: "文档目录树",
   docsSearchPlaceholder: "搜索知识库文档…",

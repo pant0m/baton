@@ -2,7 +2,11 @@
 
 import {
   buildDocKnowledgeTree,
+  docCommentsQueryOptions,
+  docQueryOptions,
   paths,
+  useMoveDocFolderMutation,
+  useMoveDocMutation,
   workspaceSearchQueryOptions,
   type DocFolder,
   type DocFolderTreeNode,
@@ -12,6 +16,7 @@ import {
 } from "@baton/core";
 import {
   Badge,
+  Callout,
   Icon,
   Input,
   Menu,
@@ -19,13 +24,16 @@ import {
   PlusIcon,
   SearchIcon,
   useCopy,
+  type MenuAnchor,
+  type MenuItem,
 } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
+import { errorMessage } from "../shared/error-message";
 
 function ChevronGlyph({ expanded }: { expanded: boolean }) {
   return (
@@ -109,7 +117,121 @@ interface SidebarActionCallbacks {
   onMoveDoc: (doc: DocSummary) => void;
   onCopyDocLink: (docId: string) => void;
   onDeleteDoc: (doc: DocSummary) => void;
+  onPrefetchDocHover: (docId: string) => void;
+  onCancelPrefetchDoc: () => void;
+  onOpenContextMenu: (
+    target: { kind: "doc"; doc: DocSummary } | { kind: "folder"; folder: DocFolder },
+    event: MouseEvent<HTMLElement>,
+  ) => void;
 }
+
+function buildDocRowMenuItems(doc: DocSummary, actions: SidebarActionCallbacks): MenuItem[] {
+  return [
+    {
+      id: "subdoc",
+      label: t("docsNewSubdoc"),
+      disabled: Boolean(doc.archivedAt) || Boolean(actions.creatingDoc),
+      onSelect: () => actions.onCreateSubdoc(doc.id),
+    },
+    {
+      id: "rename",
+      label: t("docsRenameAction"),
+      disabled: Boolean(doc.archivedAt),
+      onSelect: () => actions.onRenameDoc(doc),
+    },
+    {
+      id: "move",
+      label: t("docsMoveEllipsis"),
+      disabled: Boolean(doc.archivedAt),
+      onSelect: () => actions.onMoveDoc(doc),
+    },
+    {
+      id: "copy-link",
+      label: t("docCopyLink"),
+      onSelect: () => actions.onCopyDocLink(doc.id),
+    },
+    {
+      id: "delete",
+      label: t("docDeleteAction"),
+      danger: true,
+      separatorBefore: true,
+      onSelect: () => actions.onDeleteDoc(doc),
+    },
+  ];
+}
+
+function buildFolderRowMenuItems(folder: DocFolder, actions: SidebarActionCallbacks): MenuItem[] {
+  return [
+    {
+      id: "new-doc",
+      label: t("docsNewDoc"),
+      disabled: Boolean(actions.creatingDoc),
+      onSelect: () => actions.onCreateDocInFolder(folder.id),
+    },
+    {
+      id: "new-folder",
+      label: t("docsNewFolder"),
+      onSelect: () => actions.onCreateSubfolder(folder.id),
+    },
+    {
+      id: "rename",
+      label: t("docsRenameAction"),
+      onSelect: () => actions.onRenameFolder(folder),
+    },
+    {
+      id: "move",
+      label: t("docsMoveEllipsis"),
+      onSelect: () => actions.onMoveFolder(folder),
+    },
+    {
+      id: "delete",
+      label: t("docDeleteAction"),
+      danger: true,
+      separatorBefore: true,
+      onSelect: () => actions.onDeleteFolder(folder),
+    },
+  ];
+}
+
+export type DocTreeDragItem =
+  | { kind: "doc"; id: string; parentId: string | null; folderId: string | null }
+  | { kind: "folder"; id: string; parentId: string | null };
+
+export function folderAndDescendants(
+  folders: readonly Pick<DocFolder, "id" | "parentId">[],
+  id: string,
+): ReadonlySet<string> {
+  const descendants = new Set([id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const folder of folders) {
+      if (folder.parentId && descendants.has(folder.parentId) && !descendants.has(folder.id)) {
+        descendants.add(folder.id);
+        changed = true;
+      }
+    }
+  }
+  return descendants;
+}
+
+export function canDropDocTreeItem(
+  item: DocTreeDragItem,
+  destination: string | null,
+  folders: readonly Pick<DocFolder, "id" | "parentId">[],
+): boolean {
+  if (item.kind === "doc") {
+    return !(item.folderId === destination && item.parentId === null);
+  }
+  if (item.parentId === destination) return false;
+  return destination === null || !folderAndDescendants(folders, item.id).has(destination);
+}
+
+type DropProps = {
+  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDragLeave: (event: DragEvent<HTMLElement>) => void;
+  onDrop: (event: DragEvent<HTMLElement>) => void;
+};
 
 function DocBranch({
   nodes,
@@ -119,6 +241,11 @@ function DocBranch({
   onToggleCollapse,
   onSelectDoc,
   actions,
+  dragged,
+  dropTarget,
+  dropProps,
+  onDragStart,
+  onDragEnd,
 }: {
   nodes: readonly DocTreeNode[];
   slug: string;
@@ -127,6 +254,11 @@ function DocBranch({
   onToggleCollapse: (key: string) => void;
   onSelectDoc: (docId: string) => void;
   actions: SidebarActionCallbacks;
+  dragged: DocTreeDragItem | null;
+  dropTarget: string | null | undefined;
+  dropProps: (destination: string | null) => DropProps;
+  onDragStart: (item: DocTreeDragItem, event: DragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
 }) {
   return (
     <ul className="grid gap-0.5">
@@ -135,10 +267,25 @@ function DocBranch({
         const collapseKey = `doc:${node.doc.id}`;
         const isCollapsed = collapsedIds.has(collapseKey);
         const isSelected = activeDocId === node.doc.id;
+        const dragItem: DocTreeDragItem = {
+          kind: "doc",
+          id: node.doc.id,
+          parentId: node.doc.parentId,
+          folderId: node.doc.folderId,
+        };
+        const destination = node.doc.folderId;
         return (
           <li key={node.doc.id} className="grid gap-0.5">
             <div
               style={{ paddingLeft: `${node.depth * 0.75}rem` }}
+              draggable={!node.doc.archivedAt}
+              data-doc-node={`doc:${node.doc.id}`}
+              {...dropProps(destination)}
+              onDragStart={(event) => onDragStart(dragItem, event)}
+              onDragEnd={onDragEnd}
+              onMouseEnter={() => actions.onPrefetchDocHover(node.doc.id)}
+              onMouseLeave={actions.onCancelPrefetchDoc}
+              onContextMenu={(event) => actions.onOpenContextMenu({ kind: "doc", doc: node.doc }, event)}
               className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 transition-colors ${
                 isSelected
                   ? "bg-info-surface/70 text-ink font-medium"
@@ -148,6 +295,7 @@ function DocBranch({
               {hasChildren ? (
                 <button
                   type="button"
+                  data-row-action="true"
                   aria-expanded={!isCollapsed}
                   aria-label={t(isCollapsed ? "docsTreeExpand" : "docsTreeCollapse", {
                     title: node.doc.title,
@@ -188,36 +336,7 @@ function DocBranch({
                 align="end"
                 triggerClassName="size-6 shrink-0 px-0! text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-[expanded=true]:opacity-100"
                 panelClassName="w-40"
-                items={[
-                  {
-                    id: "subdoc",
-                    label: t("docsNewSubdoc"),
-                    disabled: Boolean(node.doc.archivedAt) || Boolean(actions.creatingDoc),
-                    onSelect: () => actions.onCreateSubdoc(node.doc.id),
-                  },
-                  {
-                    id: "rename",
-                    label: t("docsRenameAction"),
-                    disabled: Boolean(node.doc.archivedAt),
-                    onSelect: () => actions.onRenameDoc(node.doc),
-                  },
-                  {
-                    id: "move",
-                    label: t("docsMoveEllipsis"),
-                    disabled: Boolean(node.doc.archivedAt),
-                    onSelect: () => actions.onMoveDoc(node.doc),
-                  },
-                  {
-                    id: "copy-link",
-                    label: t("docCopyLink"),
-                    onSelect: () => actions.onCopyDocLink(node.doc.id),
-                  },
-                  {
-                    id: "delete",
-                    label: t("docDeleteAction"),
-                    onSelect: () => actions.onDeleteDoc(node.doc),
-                  },
-                ]}
+                items={buildDocRowMenuItems(node.doc, actions)}
               />
             </div>
 
@@ -230,6 +349,11 @@ function DocBranch({
                 onToggleCollapse={onToggleCollapse}
                 onSelectDoc={onSelectDoc}
                 actions={actions}
+                dragged={dragged}
+                dropTarget={dropTarget}
+                dropProps={dropProps}
+                onDragStart={onDragStart}
+                onDragEnd={onDragEnd}
               />
             )}
           </li>
@@ -247,6 +371,11 @@ function FolderBranch({
   onToggleCollapse,
   onSelectDoc,
   actions,
+  dragged,
+  dropTarget,
+  dropProps,
+  onDragStart,
+  onDragEnd,
 }: {
   nodes: readonly DocFolderTreeNode[];
   slug: string;
@@ -255,6 +384,11 @@ function FolderBranch({
   onToggleCollapse: (key: string) => void;
   onSelectDoc: (docId: string) => void;
   actions: SidebarActionCallbacks;
+  dragged: DocTreeDragItem | null;
+  dropTarget: string | null | undefined;
+  dropProps: (destination: string | null) => DropProps;
+  onDragStart: (item: DocTreeDragItem, event: DragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
 }) {
   return (
     <ul className="grid gap-0.5">
@@ -262,14 +396,29 @@ function FolderBranch({
         const collapseKey = `folder:${node.folder.id}`;
         const isCollapsed = collapsedIds.has(collapseKey);
         const hasContent = node.subfolders.length > 0 || node.docs.length > 0;
+        const dragItem: DocTreeDragItem = {
+          kind: "folder",
+          id: node.folder.id,
+          parentId: node.folder.parentId,
+        };
+        const activeDrop = Boolean(dragged && dropTarget === node.folder.id);
         return (
           <li key={node.folder.id} className="grid gap-0.5">
             <div
               style={{ paddingLeft: `${node.depth * 0.75}rem` }}
-              className="group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 text-ink/90 transition-colors hover:bg-surface-subtle"
+              draggable
+              data-doc-folder={node.folder.id}
+              {...dropProps(node.folder.id)}
+              onDragStart={(event) => onDragStart(dragItem, event)}
+              onDragEnd={onDragEnd}
+              onContextMenu={(event) => actions.onOpenContextMenu({ kind: "folder", folder: node.folder }, event)}
+              className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 text-ink/90 transition-colors hover:bg-surface-subtle ${
+                activeDrop ? "bg-info-surface/35 ring-1 ring-action" : ""
+              }`}
             >
               <button
                 type="button"
+                data-row-action="true"
                 aria-expanded={!isCollapsed}
                 aria-label={t(isCollapsed ? "docsTreeExpandFolder" : "docsTreeCollapseFolder", {
                   name: node.folder.name,
@@ -291,66 +440,72 @@ function FolderBranch({
                 <span className="min-w-0 flex-1 truncate">{node.folder.name}</span>
               </button>
 
+              <button
+                type="button"
+                data-row-action="true"
+                aria-label={t("docsNewDocInFolder", { name: node.folder.name })}
+                title={t("docsNewDoc")}
+                disabled={Boolean(actions.creatingDoc)}
+                onClick={() => actions.onCreateDocInFolder(node.folder.id)}
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted opacity-0 transition-opacity hover:bg-surface hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40"
+              >
+                <PlusIcon />
+              </button>
+
               <Menu
                 label={t("docsFolderActions", { name: node.folder.name })}
                 icon={<MoreHorizontalIcon />}
                 align="end"
                 triggerClassName="size-6 shrink-0 px-0! text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-[expanded=true]:opacity-100"
                 panelClassName="w-40"
-                items={[
-                  {
-                    id: "new-doc",
-                    label: t("docsNewDoc"),
-                    disabled: Boolean(actions.creatingDoc),
-                    onSelect: () => actions.onCreateDocInFolder(node.folder.id),
-                  },
-                  {
-                    id: "new-folder",
-                    label: t("docsNewFolder"),
-                    onSelect: () => actions.onCreateSubfolder(node.folder.id),
-                  },
-                  {
-                    id: "rename",
-                    label: t("docsRenameAction"),
-                    onSelect: () => actions.onRenameFolder(node.folder),
-                  },
-                  {
-                    id: "move",
-                    label: t("docsMoveEllipsis"),
-                    onSelect: () => actions.onMoveFolder(node.folder),
-                  },
-                  {
-                    id: "delete",
-                    label: t("docDeleteAction"),
-                    onSelect: () => actions.onDeleteFolder(node.folder),
-                  },
-                ]}
+                items={buildFolderRowMenuItems(node.folder, actions)}
               />
             </div>
 
-            {!isCollapsed && hasContent && (
-              <div className="grid gap-0.5">
-                {node.subfolders.length > 0 && (
-                  <FolderBranch
-                    nodes={node.subfolders}
-                    slug={slug}
-                    activeDocId={activeDocId}
-                    collapsedIds={collapsedIds}
-                    onToggleCollapse={onToggleCollapse}
-                    onSelectDoc={onSelectDoc}
-                    actions={actions}
-                  />
-                )}
-                {node.docs.length > 0 && (
-                  <DocBranch
-                    nodes={node.docs}
-                    slug={slug}
-                    activeDocId={activeDocId}
-                    collapsedIds={collapsedIds}
-                    onToggleCollapse={onToggleCollapse}
-                    onSelectDoc={onSelectDoc}
-                    actions={actions}
-                  />
+            {!isCollapsed && (
+              <div className="grid gap-0.5" {...dropProps(node.folder.id)}>
+                {hasContent ? (
+                  <>
+                    {node.subfolders.length > 0 && (
+                      <FolderBranch
+                        nodes={node.subfolders}
+                        slug={slug}
+                        activeDocId={activeDocId}
+                        collapsedIds={collapsedIds}
+                        onToggleCollapse={onToggleCollapse}
+                        onSelectDoc={onSelectDoc}
+                        actions={actions}
+                        dragged={dragged}
+                        dropTarget={dropTarget}
+                        dropProps={dropProps}
+                        onDragStart={onDragStart}
+                        onDragEnd={onDragEnd}
+                      />
+                    )}
+                    {node.docs.length > 0 && (
+                      <DocBranch
+                        nodes={node.docs}
+                        slug={slug}
+                        activeDocId={activeDocId}
+                        collapsedIds={collapsedIds}
+                        onToggleCollapse={onToggleCollapse}
+                        onSelectDoc={onSelectDoc}
+                        actions={actions}
+                        dragged={dragged}
+                        dropTarget={dropTarget}
+                        dropProps={dropProps}
+                        onDragStart={onDragStart}
+                        onDragEnd={onDragEnd}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <p
+                    style={{ paddingLeft: `${(node.depth + 1) * 0.75 + 1.5}rem` }}
+                    className="py-1 text-caption text-muted/75"
+                  >
+                    {t("docsEmptyFolder")}
+                  </p>
                 )}
               </div>
             )}
@@ -405,13 +560,49 @@ export function DocTreeSidebar({
   onDeleteDoc: (doc: DocSummary) => void;
 }) {
   const api = useApi();
+  const queryClient = useQueryClient();
   const desktop = useDesktopState(useDesktopBridge());
   const shareOrigin = desktop?.serverUrl || globalThis.location?.origin || "";
   const { copy } = useCopy();
+  const moveDoc = useMoveDocMutation(api, workspaceId);
+  const moveFolder = useMoveDocFolderMutation(api, workspaceId);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [dragged, setDragged] = useState<DocTreeDragItem | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null | undefined>(undefined);
+  const [moveError, setMoveError] = useState<unknown>();
+  const [contextMenu, setContextMenu] = useState<{
+    target: { kind: "doc"; doc: DocSummary } | { kind: "folder"; folder: DocFolder };
+    anchor: MenuAnchor;
+  } | null>(null);
+  const prefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (prefetchTimerRef.current) clearTimeout(prefetchTimerRef.current);
+    },
+    [],
+  );
+
+  const cancelPrefetchDoc = useCallback(() => {
+    if (prefetchTimerRef.current) {
+      clearTimeout(prefetchTimerRef.current);
+      prefetchTimerRef.current = null;
+    }
+  }, []);
+
+  const prefetchDocOnHover = useCallback(
+    (docId: string) => {
+      cancelPrefetchDoc();
+      prefetchTimerRef.current = setTimeout(() => {
+        void queryClient.prefetchQuery(docQueryOptions(api, workspaceId, docId));
+        void queryClient.prefetchQuery(docCommentsQueryOptions(api, workspaceId, docId));
+      }, 80);
+    },
+    [api, cancelPrefetchDoc, queryClient, workspaceId],
+  );
 
   const trimmedQuery = searchQuery.trim();
 
@@ -486,6 +677,70 @@ export function DocTreeSidebar({
     [folders, docs],
   );
 
+  function handleDragStart(item: DocTreeDragItem, event: DragEvent<HTMLElement>) {
+    const targetEl = event.target instanceof HTMLElement ? event.target : null;
+    if (targetEl?.closest('[data-row-action="true"], [aria-haspopup="menu"]')) {
+      event.preventDefault();
+      return;
+    }
+    event.stopPropagation();
+    event.dataTransfer.effectAllowed = "move";
+    const payload = JSON.stringify(item);
+    event.dataTransfer.setData("application/x-baton-doc-tree-item", payload);
+    event.dataTransfer.setData("text/plain", payload);
+    setMoveError(undefined);
+    setDragged(item);
+  }
+
+  function handleDragEnd() {
+    setDragged(null);
+    setDropTarget(undefined);
+  }
+
+  function dropProps(destination: string | null): DropProps {
+    return {
+      onDragOver: (event) => {
+        if (!dragged) return;
+        event.stopPropagation();
+        if (!canDropDocTreeItem(dragged, destination, folders)) {
+          setDropTarget(undefined);
+          return;
+        }
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDropTarget(destination);
+      },
+      onDragLeave: (event) => {
+        event.stopPropagation();
+        const related = event.relatedTarget;
+        if (related instanceof Node && event.currentTarget.contains(related)) return;
+        setDropTarget((current) => (current === destination ? undefined : current));
+      },
+      onDrop: (event) => {
+        if (!dragged) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!canDropDocTreeItem(dragged, destination, folders)) {
+          setDragged(null);
+          setDropTarget(undefined);
+          return;
+        }
+        const item = dragged;
+        setDragged(null);
+        setDropTarget(undefined);
+        setMoveError(undefined);
+        if (destination) expandNode(`folder:${destination}`);
+        const request = item.kind === "doc"
+          ? moveDoc.mutateAsync({
+              id: item.id,
+              input: { parentId: null, folderId: destination },
+            })
+          : moveFolder.mutateAsync({ id: item.id, input: { parentId: destination } });
+        void request.catch((error: unknown) => setMoveError(error));
+      },
+    };
+  }
+
   function toggleCollapse(key: string) {
     setCollapsedIds((prev) => {
       const next = new Set(prev);
@@ -530,6 +785,18 @@ export function DocTreeSidebar({
       void copy(target);
     },
     onDeleteDoc,
+    onPrefetchDocHover: prefetchDocOnHover,
+    onCancelPrefetchDoc: cancelPrefetchDoc,
+    onOpenContextMenu: (target, event) => {
+      if (event.shiftKey) return;
+      const trigger = event.currentTarget.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+      if (!trigger) return;
+      event.preventDefault();
+      setContextMenu({
+        target,
+        anchor: { trigger, point: { x: event.clientX, y: event.clientY } },
+      });
+    },
   };
 
   const hasTreeItems = knowledgeTree.folders.length > 0 || knowledgeTree.rootDocs.length > 0;
@@ -540,7 +807,7 @@ export function DocTreeSidebar({
       className="flex min-w-0 flex-col gap-3 rounded-panel border border-divider/80 bg-surface p-3.5 shadow-(--shadow-card)"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-control font-semibold text-ink">{t("navDocs")}</h2>
+        <h2 className="min-w-0 truncate text-control font-semibold text-ink">{t("navDocs")}</h2>
         <Menu
           label={t("docsCreateMenu")}
           icon={<PlusIcon />}
@@ -626,7 +893,12 @@ export function DocTreeSidebar({
             )}
           </div>
         ) : hasTreeItems ? (
-          <div className="grid gap-1">
+          <div
+            {...dropProps(null)}
+            className={`grid min-h-full content-start gap-1 rounded-control transition-colors ${
+              dragged && dropTarget === null ? "bg-info-surface/30" : ""
+            }`}
+          >
             {knowledgeTree.folders.length > 0 && (
               <FolderBranch
                 nodes={knowledgeTree.folders}
@@ -636,6 +908,11 @@ export function DocTreeSidebar({
                 onToggleCollapse={toggleCollapse}
                 onSelectDoc={onSelectDoc}
                 actions={rowActions}
+                dragged={dragged}
+                dropTarget={dropTarget}
+                dropProps={dropProps}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
               />
             )}
             {knowledgeTree.rootDocs.length > 0 && (
@@ -647,6 +924,11 @@ export function DocTreeSidebar({
                 onToggleCollapse={toggleCollapse}
                 onSelectDoc={onSelectDoc}
                 actions={rowActions}
+                dragged={dragged}
+                dropTarget={dropTarget}
+                dropProps={dropProps}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
               />
             )}
           </div>
@@ -654,6 +936,43 @@ export function DocTreeSidebar({
           <p className="px-2 py-4 text-center text-caption text-muted">{t("docsSelectPrompt")}</p>
         )}
       </div>
+
+      {moveError !== undefined && (
+        <Callout tone="warning" role="alert">
+          {errorMessage(moveError)}
+        </Callout>
+      )}
+
+      {dragged && (
+        <div
+          data-doc-drop-root
+          {...dropProps(null)}
+          className={`rounded-control border border-dashed border-divider px-2 py-2 text-center text-caption text-muted transition-colors ${
+            dropTarget === null ? "border-action bg-info-surface/40 text-ink" : ""
+          }`}
+        >
+          {t("docsDropToRoot")}
+        </div>
+      )}
+
+      {contextMenu && (
+        <Menu
+          key={`${contextMenu.target.kind}:${contextMenu.target.kind === "doc" ? contextMenu.target.doc.id : contextMenu.target.folder.id}:${contextMenu.anchor.point?.x ?? 0}:${contextMenu.anchor.point?.y ?? 0}`}
+          anchor={contextMenu.anchor}
+          onDismiss={() => setContextMenu(null)}
+          panelClassName="w-40"
+          label={
+            contextMenu.target.kind === "doc"
+              ? t("docsDocActions", { title: contextMenu.target.doc.title })
+              : t("docsFolderActions", { name: contextMenu.target.folder.name })
+          }
+          items={
+            contextMenu.target.kind === "doc"
+              ? buildDocRowMenuItems(contextMenu.target.doc, rowActions)
+              : buildFolderRowMenuItems(contextMenu.target.folder, rowActions)
+          }
+        />
+      )}
 
       {(archivedCount > 0 || includeArchived) && (
         <div className="border-t border-divider pt-2">

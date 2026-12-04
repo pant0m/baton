@@ -376,3 +376,163 @@ test("creating root, folder, and child docs creates immediately without a modal 
   );
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/docs/doc-5`));
 });
+
+test("doc tree supports drag-and-drop moves, refuses invalid drops without bubbling, and exposes empty-folder, quick-add, context menu, and hover prefetch", async () => {
+  let folders = [
+    makeFolder("f-parent", "Parent"),
+    makeFolder("f-child", "Child", { parent_id: "f-parent" }),
+    makeFolder("f-grandchild", "Grandchild", { parent_id: "f-child" }),
+    makeFolder("f-other", "Other Folder"),
+  ];
+  let docs = [
+    makeDoc("doc-1", "Runbook", { folder_id: "f-child" }),
+    makeDoc("doc-2", "Standalone"),
+    makeDoc("doc-3", "Prefetch Target"),
+  ];
+  const prefetched: string[] = [];
+  const { writes, navigation } = mountIssues(<DocsPage selectedDocId="doc-1" />, {
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/doc-folders" && method === "GET") {
+        return Response.json({ folders });
+      }
+      if (url.pathname === "/api/docs" && method === "GET") {
+        return Response.json({ docs });
+      }
+      if (url.pathname === "/api/docs" && method === "POST") {
+        const input = body as { title: string; folder_id?: string | null; parent_id?: string | null };
+        const created = makeDoc(`doc-${docs.length + 1}`, input.title, {
+          folder_id: input.folder_id ?? null,
+          parent_id: input.parent_id ?? null,
+        });
+        docs = [...docs, created];
+        return Response.json({ ...created, content: "", block_authors: [] }, { status: 201 });
+      }
+      if (url.pathname.startsWith("/api/docs/") && url.pathname.endsWith("/move") && method === "POST") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { folder_id?: string | null; parent_id?: string | null };
+        docs = docs.map((doc) =>
+          doc.id === id
+            ? { ...doc, folder_id: input.folder_id ?? null, parent_id: input.parent_id ?? null }
+            : doc,
+        );
+        const updated = docs.find((d) => d.id === id)!;
+        return Response.json({ ...updated, content: "", block_authors: [] });
+      }
+      if (url.pathname.startsWith("/api/doc-folders/") && url.pathname.endsWith("/move") && method === "POST") {
+        const id = url.pathname.split("/")[3]!;
+        const input = body as { parent_id?: string | null };
+        folders = folders.map((f) => (f.id === id ? { ...f, parent_id: input.parent_id ?? null } : f));
+        return Response.json(folders.find((f) => f.id === id));
+      }
+      if (url.pathname.startsWith("/api/docs/") && method === "GET" && !url.pathname.includes("/comments") && !url.pathname.includes("/revisions")) {
+        const id = url.pathname.split("/")[3]!;
+        prefetched.push(id);
+        const found = docs.find((d) => d.id === id);
+        if (!found) return new Response("not found", { status: 404 });
+        return Response.json({ ...found, content: "", block_authors: [] });
+      }
+      if (url.pathname.endsWith("/comments")) return Response.json({ comments: [] });
+      if (url.pathname.endsWith("/revisions")) return Response.json({ revisions: [] });
+      return undefined;
+    },
+  });
+
+  const sidebar = await screen.findByRole("complementary", { name: t("docsSidebarLabel") });
+  await within(sidebar).findByText("Runbook");
+
+  // 1. Empty folders show the empty-folder placeholder when expanded.
+  expect(within(sidebar).getAllByText(t("docsEmptyFolder")).length).toBeGreaterThanOrEqual(2);
+
+  // 2. Refused drops (doc onto its own folder; folder onto descendant) never bubble to root.
+  const makeDT = () => ({ setData: vi.fn(), effectAllowed: "", dropEffect: "" });
+  const runbookRow = within(sidebar).getByText("Runbook");
+  const childFolder = within(sidebar).getByText("Child").closest("[data-doc-folder]")!;
+  const grandchildFolder = within(sidebar).getByText("Grandchild").closest("[data-doc-folder]")!;
+  const otherFolder = within(sidebar).getByText("Other Folder").closest("[data-doc-folder]")!;
+
+  const dtRefuseDoc = makeDT();
+  fireEvent.dragStart(runbookRow, { dataTransfer: dtRefuseDoc });
+  fireEvent.dragOver(childFolder, { dataTransfer: dtRefuseDoc });
+  fireEvent.drop(childFolder, { dataTransfer: dtRefuseDoc });
+  fireEvent.dragEnd(runbookRow, { dataTransfer: dtRefuseDoc });
+
+  const dtRefuseFolder = makeDT();
+  fireEvent.dragStart(within(sidebar).getByText("Child"), { dataTransfer: dtRefuseFolder });
+  fireEvent.dragOver(grandchildFolder, { dataTransfer: dtRefuseFolder });
+  fireEvent.drop(grandchildFolder, { dataTransfer: dtRefuseFolder });
+  fireEvent.dragEnd(within(sidebar).getByText("Child"), { dataTransfer: dtRefuseFolder });
+
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  });
+  expect(writes.filter((w) => w.path.endsWith("/move"))).toHaveLength(0);
+
+  // 3. Dragging a document onto another folder moves it there.
+  const dtDoc = makeDT();
+  fireEvent.dragStart(within(sidebar).getByText("Standalone"), { dataTransfer: dtDoc });
+  fireEvent.dragOver(otherFolder, { dataTransfer: dtDoc });
+  fireEvent.drop(otherFolder, { dataTransfer: dtDoc });
+  fireEvent.dragEnd(within(sidebar).getByText("Standalone"), { dataTransfer: dtDoc });
+
+  await waitFor(() =>
+    expect(writes).toContainEqual({
+      path: "/api/docs/doc-2/move",
+      method: "POST",
+      body: { parent_id: null, folder_id: "f-other" },
+    }),
+  );
+
+  // 4. Dragging a folder by its name onto another folder moves it without being blocked by the title button.
+  const dtFolder = makeDT();
+  fireEvent.dragStart(within(sidebar).getByText("Grandchild"), { dataTransfer: dtFolder });
+  fireEvent.dragOver(otherFolder, { dataTransfer: dtFolder });
+  fireEvent.drop(otherFolder, { dataTransfer: dtFolder });
+  fireEvent.dragEnd(within(sidebar).getByText("Grandchild"), { dataTransfer: dtFolder });
+
+  await waitFor(() =>
+    expect(writes).toContainEqual({
+      path: "/api/doc-folders/f-grandchild/move",
+      method: "POST",
+      body: { parent_id: "f-other" },
+    }),
+  );
+
+  // 5. Dragging a folder onto the root drop zone promotes it to workspace root.
+  const dtRoot = makeDT();
+  fireEvent.dragStart(within(sidebar).getByText("Child"), { dataTransfer: dtRoot });
+  const rootZone = sidebar.querySelector("[data-doc-drop-root]")!;
+  expect(rootZone).toBeTruthy();
+  fireEvent.dragOver(rootZone, { dataTransfer: dtRoot });
+  fireEvent.drop(rootZone, { dataTransfer: dtRoot });
+  fireEvent.dragEnd(within(sidebar).getByText("Child"), { dataTransfer: dtRoot });
+
+  await waitFor(() =>
+    expect(writes).toContainEqual({
+      path: "/api/doc-folders/f-child/move",
+      method: "POST",
+      body: { parent_id: null },
+    }),
+  );
+
+  // 6. Folder quick-add + button creates a doc inside that folder in one click.
+  fireEvent.click(within(sidebar).getByRole("button", { name: t("docsNewDocInFolder", { name: "Other Folder" }) }));
+  await waitFor(() =>
+    expect(writes.filter((w) => w.path === "/api/docs").at(-1)).toEqual({
+      path: "/api/docs",
+      method: "POST",
+      body: { title: t("docUntitled"), content: "", folder_id: "f-other", parent_id: null, project_id: null },
+    }),
+  );
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(`/${workspace.slug}/docs/doc-4`));
+
+  // 7. Right-clicking a doc row opens its context menu.
+  fireEvent.contextMenu(within(sidebar).getByRole("link", { name: "Runbook" }), { clientX: 80, clientY: 120 });
+  expect(await screen.findByRole("menu", { name: t("docsDocActions", { title: "Runbook" }) })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+  // 8. Hovering an uncached doc row prefetches the doc after hover intent delay.
+  prefetched.length = 0;
+  const prefetchRow = within(sidebar).getByRole("link", { name: "Prefetch Target" }).closest("[data-doc-node]")!;
+  fireEvent.mouseEnter(prefetchRow);
+  await waitFor(() => expect(prefetched).toContain("doc-3"), { timeout: 1_000 });
+});
