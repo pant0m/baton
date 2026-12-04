@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { AuthGuard } from "../shared/auth-guard";
@@ -42,8 +42,11 @@ test("views directory renders built-in views, saved views with counts, pin toggl
   );
 
   expect(await screen.findByRole("heading", { name: t("viewsDirectoryTitle") })).toBeTruthy();
-  expect(screen.getByRole("link", { name: t("issuePresetRunning") }).getAttribute("href")).toBe("/acme-inc/issues?preset=running");
-  expect(screen.getByRole("link", { name: t("issuePresetSubscribed") }).getAttribute("href")).toBe("/acme-inc/issues?preset=subscribed");
+  const tasksNav = screen.getByRole("navigation", { name: t("tasksNav") });
+  expect(within(tasksNav).getByRole("link", { name: t("navAllViews") }).getAttribute("aria-current")).toBe("page");
+  const builtInTable = within(screen.getAllByRole("table")[0]!);
+  expect(builtInTable.getByRole("link", { name: t("issuePresetRunning") }).getAttribute("href")).toBe("/acme-inc/issues?preset=running");
+  expect(builtInTable.getByRole("link", { name: t("issuePresetSubscribed") }).getAttribute("href")).toBe("/acme-inc/issues?preset=subscribed");
   expect(await screen.findByRole("link", { name: "紧急缺陷" })).toBeTruthy();
   expect(screen.getByText("5")).toBeTruthy();
   expect(listIssueViews).toHaveBeenCalledWith(undefined, expect.objectContaining({ includeCounts: true }));

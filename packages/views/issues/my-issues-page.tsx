@@ -15,6 +15,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
+import { TasksShell } from "../shared/tasks-shell";
 import { statusLabel } from "../shared/status-label";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { priorityTones } from "./issue-card";
@@ -64,6 +65,7 @@ export function MyIssuesPage() {
   const copy = tabCopy[tab];
 
   return (
+    <TasksShell activeSection="my-issues">
     <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid min-w-0 gap-1">
@@ -102,6 +104,7 @@ export function MyIssuesPage() {
         lookupFeedback={<LoadFeedback queries={[workflowsQuery, membersQuery].filter(query => query.isError)} />}
         onClose={() => setCreating(false)} />}
     </section>
+    </TasksShell>
   );
 }
 

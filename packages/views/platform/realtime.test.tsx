@@ -4,7 +4,7 @@ import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { issue } from "../issues/issue-test-support";
-import { IssueViewProvider } from "../issues/issue-view-provider";
+import { IssueViewProvider } from "../shared/issue-view-provider";
 import { IssuePage } from "../issues/issue-page";
 import { IssueBoard } from "../issues/issues-page";
 import { AppShell } from "../layout/app-shell";

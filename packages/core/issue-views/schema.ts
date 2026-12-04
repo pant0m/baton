@@ -187,6 +187,23 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
 }
 
 /** Reads the layout and filters one page currently shows. A project page fixes its project, so it has no project filter. */
+/** The snapshot that reproduces a saved view as stored, with optional field overrides. */
+export function savedIssueViewSnapshot(view: SavedIssueView, overrides?: Partial<IssueViewSnapshot>): IssueViewSnapshot {
+  return {
+    layout: view.layout,
+    hiddenColumns: view.hiddenColumns,
+    filters: view.filters,
+    groupBy: view.groupBy,
+    swimlaneBy: view.swimlaneBy,
+    sortBy: view.sortBy,
+    sortDir: view.sortDir,
+    includeSubtasks: view.includeSubtasks,
+    cardProperties: view.cardProperties,
+    pinned: view.pinned,
+    ...overrides,
+  };
+}
+
 export function issueViewSnapshot(
   state: Pick<IssueViewState, "view" | "hiddenColumns" | "filters"> & Partial<Pick<
     IssueViewState,

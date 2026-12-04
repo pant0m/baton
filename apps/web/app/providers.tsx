@@ -6,7 +6,7 @@ import {
 } from "@baton/core";
 import { ApiProvider } from "@baton/views/platform/api-context";
 import { ChatDraftProvider } from "@baton/views/chats/chat-draft-store";
-import { IssueViewProvider } from "@baton/views/issues/issue-view-provider";
+import { IssueViewProvider } from "@baton/views/shared/issue-view-provider";
 import { LastWorkspaceProvider } from "@baton/views/platform/last-workspace";
 import { OnboardingGuideProvider } from "@baton/views/platform/onboarding-guide";
 import { SidebarProvider } from "@baton/views/layout/sidebar-provider";

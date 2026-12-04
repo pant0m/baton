@@ -18,6 +18,8 @@ const AssigneePicks = createContext<AssigneePicksStore | null>(null);
 const fallbackPicksByClient = new WeakMap<QueryClient, AssigneePicksStore>();
 const defaultFallbackPicksStore = createAssigneePicksStore(createMemoryStorage());
 const EMPTY_PICKS: readonly AssigneePick[] = [];
+const noopSubscribe = () => () => {};
+const nullSnapshot = () => null;
 
 export function IssueViewProvider({ storage, children }: { storage: StorageAdapter; children: ReactNode }) {
   const [getStore] = useState(() => {
@@ -45,6 +47,18 @@ export function useIssueView(workspaceId: string) {
   if (!getStore) throw new Error("IssueViewProvider is required");
   const store = getStore(workspaceId, me.user.id);
   return useSyncExternalStore(store.subscribe, store.getState, store.getInitialState);
+}
+
+/** Reads the workspace issue view store when mounted inside `IssueViewProvider`, or returns `null` in isolated shells/tests. */
+export function useOptionalIssueView(workspaceId: string) {
+  const { me } = useAuth();
+  const getStore = useContext(IssueViews);
+  const store = getStore ? getStore(workspaceId, me.user.id) : null;
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.getState : nullSnapshot,
+    store ? store.getInitialState : nullSnapshot,
+  );
 }
 
 export function useAssigneePicksStore(): AssigneePicksStore {

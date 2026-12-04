@@ -139,11 +139,12 @@ test("My Issues groups the current user's work, and general and profile settings
   await createIssue(page, queuedTitle, { status: "todo", assignee: `member:${user.id}` });
   await createIssue(page, unassignedTitle, { status: "todo", assignee: "none" });
 
-  await button(sidebar(page), t("navViewsSection")).click();
-  await sidebar(page).getByRole("link", { name: t("myIssues"), exact: true }).click();
+  const tasksNav = page.getByRole("navigation", { name: t("tasksNav"), exact: true });
+  await tasksNav.getByRole("link", { name: t("myIssues"), exact: true }).click();
   await expect(page).toHaveURL(`/${owner.slug}/my-issues`);
   await expect(page.getByRole("heading", { name: t("myIssues"), level: 1 })).toBeVisible();
-  await expect(sidebar(page).getByRole("link", { name: t("myIssues"), exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(tasksNav.getByRole("link", { name: t("myIssues"), exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar(page).getByRole("link", { name: t("issues"), exact: true })).toHaveAttribute("aria-current", "page");
   const tabs = page.getByRole("group", { name: t("myIssuesTabs"), exact: true });
   const list = (tab: MessageKey) => page.getByRole("list", { name: t("myIssuesList", { tab: t(tab) }), exact: true });
   const row = (root: Locator, title: string) => root.getByRole("listitem").filter({ has: issueLink(page, title) });

@@ -33,7 +33,7 @@ export { DashboardPage } from "./dashboard/dashboard-page";
 export { IssueBoard, IssuesPage } from "./issues/issues-page";
 export { ViewsDirectoryPage } from "./issues/views-directory-page";
 export { InboxPage } from "./inbox/inbox-page";
-export { IssueViewProvider, useAssigneePicksStore, useWorkspaceAssigneePicks } from "./issues/issue-view-provider";
+export { IssueViewProvider, useAssigneePicksStore, useWorkspaceAssigneePicks } from "./shared/issue-view-provider";
 export { MyReviewsPage } from "./issues/my-reviews-page";
 export { IssuePage } from "./issues/issue-page";
 export { MyIssuesPage } from "./issues/my-issues-page";

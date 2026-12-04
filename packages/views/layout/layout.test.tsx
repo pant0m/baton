@@ -114,7 +114,7 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   expect(screen.getByText(me.user.name)).toBeTruthy();
   const links = within(screen.getByRole("navigation", { name: t("workspaceNav") })).getAllByRole("link");
   expect(links.map(link => link.getAttribute("href"))).toEqual([
-    "/acme-inc/inbox", "/acme-inc/issues", "/acme-inc/projects", "/acme-inc/docs",
+    "/acme-inc/issues", "/acme-inc/projects", "/acme-inc/docs",
     "/acme-inc/chats", "/acme-inc/agents", "/acme-inc/dashboard", "/acme-inc/settings",
   ]);
   expect(screen.queryByRole("link", { name: t("tokens") })).toBeNull();
@@ -201,54 +201,54 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(screen.getByRole("link", { name: t("settings") }).getAttribute("title")).toBeNull();
 });
 
-test("inbox is active on the reviews route and combines unread and pending counts in both sidebar sizes", async () => {
-  mountShell(undefined, {
-    navigation: { pathname: paths.myReviews(workspace.slug) },
-    api: {
-      listPins: vi.fn().mockResolvedValue({ pins: [] }),
-      listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
-      listMyReviews: vi.fn().mockResolvedValue({
-        reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Need check", round: 1 }],
-      }),
-    },
-  });
-
-  const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
-  const inbox = await within(nav).findByRole("link", { name: new RegExp(t("inboxTitle")) });
-  expect(await within(inbox).findByText("5")).toBeTruthy();
-  expect(inbox.getAttribute("aria-current")).toBe("page");
-  expect(inbox.getAttribute("title")).toContain(t("myReviewsPendingCount", { count: 1 }));
-  expect(within(nav).queryByRole("link", { name: t("myReviews") })).toBeNull();
-  click(t("collapseSidebar"));
-  expect(inbox.querySelector('[data-collapsed-indicator="inbox"]')).toBeTruthy();
-  expect(inbox.textContent).toContain(t("myReviewsPendingCount", { count: 1 }));
+test("issues is active across task, inbox, review, and view routes and combines unread and pending counts in both sidebar sizes", async () => {
+  for (const pathname of [
+    paths.issues(workspace.slug),
+    paths.myIssues(workspace.slug),
+    paths.inbox(workspace.slug),
+    paths.myReviews(workspace.slug),
+    paths.views(workspace.slug),
+  ]) {
+    const view = mountShell(undefined, {
+      navigation: { pathname },
+      api: {
+        listPins: vi.fn().mockResolvedValue({ pins: [] }),
+        listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
+        listMyReviews: vi.fn().mockResolvedValue({
+          reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Need check", round: 1 }],
+        }),
+      },
+    });
+    const nav = await screen.findByRole("navigation", { name: t("workspaceNav") });
+    const issues = await within(nav).findByRole("link", { name: new RegExp(t("issues")) });
+    expect(await within(issues).findByText("5")).toBeTruthy();
+    expect(issues.getAttribute("aria-current")).toBe("page");
+    expect(issues.getAttribute("title")).toContain(t("myReviewsPendingCount", { count: 1 }));
+    expect(within(nav).queryByRole("link", { name: new RegExp(t("inboxTitle")) })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: t("myReviews") })).toBeNull();
+    if (pathname === paths.myReviews(workspace.slug)) {
+      click(t("collapseSidebar"));
+      expect(issues.querySelector('[data-collapsed-indicator="issues"]')).toBeTruthy();
+      expect(issues.textContent).toContain(t("myReviewsPendingCount", { count: 1 }));
+      click(t("expandSidebar"));
+    }
+    view.unmount();
+  }
 });
 
-test("views and projects disclose their links independently and pinned views stay visible", async () => {
+test("projects discloses its links independently and the sidebar keeps views inside tasks", async () => {
   mountShell(undefined, { api: { listIssueViews: vi.fn().mockResolvedValue({ views: [
     { id: "v1", name: "Pinned bugs", pinned: true }, { id: "v2", name: "Other bugs", pinned: false },
   ] }) } });
   const nav = within(await screen.findByRole("navigation", { name: t("workspaceNav") }));
-  const views = nav.getByRole("button", { name: t("navViewsSection"), expanded: false });
   const projects = nav.getByRole("button", { name: t("navToggleProjects"), expanded: false });
-  const entries = [
-    [t("myIssues"), paths.myIssues(workspace.slug)],
-    [t("navRunningIssues"), paths.issuesPreset(workspace.slug, "running")],
-    [t("navSubscribedIssues"), paths.issuesPreset(workspace.slug, "subscribed")],
-    [t("navAllViews"), paths.views(workspace.slug)],
-  ] as const;
-  for (const [name] of entries) expect(nav.queryByRole("link", { name })).toBeNull();
-  expect(await nav.findByRole("link", { name: "Pinned bugs" })).toBeTruthy();
-  expect(nav.queryByRole("link", { name: "Other bugs" })).toBeNull();
-  fireEvent.click(views);
-  expect(views.getAttribute("aria-expanded")).toBe("true");
-  for (const [name, href] of entries) expect(nav.getByRole("link", { name }).getAttribute("href")).toBe(href);
+  expect(nav.queryByRole("link", { name: "Pinned bugs" })).toBeNull();
+  expect(nav.queryByRole("link", { name: t("myIssues") })).toBeNull();
+  expect(nav.queryByRole("link", { name: t("navAllViews") })).toBeNull();
   expect(nav.queryByRole("link", { name: t("navNoProjectIssues") })).toBeNull();
   fireEvent.click(projects);
   expect(nav.getByRole("link", { name: t("navNoProjectIssues") }).getAttribute("href"))
     .toBe(paths.issuesPreset(workspace.slug, "unassigned_project"));
-  fireEvent.click(views);
-  expect(nav.getByRole("link", { name: "Pinned bugs" })).toBeTruthy();
   fireEvent.click(projects);
   expect(nav.queryByRole("link", { name: t("navNoProjectIssues") })).toBeNull();
 });

@@ -2,7 +2,7 @@ import { createMemoryStorage, workKeys } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
-import { IssueViewProvider } from "../issues/issue-view-provider";
+import { IssueViewProvider } from "../shared/issue-view-provider";
 import { IssueBoard } from "../issues/issues-page";
 import { failure } from "../settings/settings-test-support";
 import { click, expectFieldError, fill, me, workspace } from "../test-support";

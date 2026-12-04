@@ -81,13 +81,13 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   await page.getByRole("button", { name: t("issueClearFilters"), exact: true }).click();
   await expect(page.getByRole("link", { name: "Standalone unattached task" })).toBeVisible();
 
-  // 4. Test built-in sidebar views (`运行中`, `已订阅`, `无项目`) & `全部视图` directory.
+  // 4. Test built-in task navigation tabs (`运行中`, `已订阅`, `全部视图`) & sidebar `无项目`.
   const nav = page.getByRole("navigation", { name: t("workspaceNav") });
-  await nav.getByRole("button", { name: t("navViewsSection"), exact: true }).click();
-  await nav.getByRole("link", { name: t("navRunningIssues"), exact: true }).click();
+  const tasksNav = page.getByRole("navigation", { name: t("tasksNav"), exact: true });
+  await tasksNav.getByRole("link", { name: t("navRunningIssues"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("issuePresetRunning"), level: 1 })).toBeVisible();
 
-  await nav.getByRole("link", { name: t("navSubscribedIssues"), exact: true }).click();
+  await tasksNav.getByRole("link", { name: t("navSubscribedIssues"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("issuePresetSubscribed"), level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Parent mission task" })).toBeVisible();
 
@@ -98,7 +98,7 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   await expect(page.getByRole("link", { name: "Parent mission task" })).toBeHidden();
 
   // Open `全部视图` directory and create a new pinned view.
-  await nav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
+  await tasksNav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("viewsDirectoryTitle"), level: 1 })).toBeVisible();
   await page.getByRole("button", { name: `+ ${t("viewsNewButton")}`, exact: true }).click();
   const newViewDialog = page.getByRole("dialog", { name: t("viewsNewDialogTitle") });
@@ -107,10 +107,10 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   await newViewDialog.getByLabel(t("issuePriority")).selectOption("urgent");
   await newViewDialog.getByRole("button", { name: t("save"), exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${ws.slug}/issues`));
-  await expect(nav.getByRole("link", { name: "高优视图" })).toBeVisible();
+  await expect(tasksNav.getByRole("link", { name: "高优视图" })).toBeVisible();
 
   // Go back to Views directory and verify count = 1 for 高优视图.
-  await nav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
+  await tasksNav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "高优视图" });
   await expect(row.getByText("1", { exact: true })).toBeVisible();
 

@@ -420,3 +420,32 @@ test("reconciles the active view when server type_key changes while clean, and p
   await waitFor(() => expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy());
   expect((screen.getByLabelText(t("issueSearch")) as HTMLInputElement).value).toBe("");
 });
+
+test("workspace views show their name in the heading, support pin toggle without saving dirty edits, exit to all issues, and link to all views", async () => {
+  const server = viewServer([triage()]);
+  const { writes, navigation } = mountIssues(<IssuesPage />, { issues, respond: server.respond });
+  await screen.findByRole("link", { name: "Task 2" });
+  await choose("Triage");
+  expect(await screen.findByRole("heading", { level: 1, name: "Triage" })).toBeTruthy();
+
+  // Dirty local filter edit does not get committed when toggling pin.
+  await toggleFilter("issueFilterFacetAssignee", t("issueUnassigned"));
+  expect(await modified("Triage")).toBeTruthy();
+
+  const menu = await openMenu(t("viewMenuModified", { name: "Triage" }));
+  fireEvent.click(menu.getByRole("menuitemcheckbox", { name: t("viewsPinToggle"), checked: false }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({
+    path: "/api/issue-views/mine-1",
+    method: "PATCH",
+    body: {
+      layout: "list",
+      filters: { priority: "high", pinned: true, status_keys: [], hidden_columns: ["done"] },
+    },
+  }));
+  fireEvent.click(menu.getByRole("menuitem", { name: t("viewsManageAll") }));
+  expect(navigation.push).toHaveBeenCalledWith("/acme-inc/views");
+
+  fireEvent.click(screen.getByRole("button", { name: t("issuePresetExit") }));
+  expect(await screen.findByRole("heading", { level: 1, name: t("issues") })).toBeTruthy();
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeNull();
+});

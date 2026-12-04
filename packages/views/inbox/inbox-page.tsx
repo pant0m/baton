@@ -24,6 +24,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { TasksShell } from "../shared/tasks-shell";
 import { runFailureMessage } from "../shared/run-failure-message";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
@@ -241,6 +242,7 @@ export function InboxPage() {
   }, [showingReviews]);
 
   return (
+    <TasksShell activeSection="inbox">
     <section ref={root} className={`mx-auto grid w-full min-w-0 gap-5 ${selected ? "max-w-6xl" : "max-w-5xl"}`}>
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid min-w-0 gap-1">
@@ -343,6 +345,7 @@ export function InboxPage() {
         <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
       </>}
     </section>
+    </TasksShell>
   );
 }
 

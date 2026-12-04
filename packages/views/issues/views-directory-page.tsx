@@ -2,12 +2,12 @@
 
 import {
   paths,
+  savedIssueViewSnapshot,
   savedIssueViewsQueryOptions,
   useCreateSavedIssueViewMutation,
   useDeleteSavedIssueViewMutation,
   useUpdateSavedIssueViewMutation,
   type IssueView,
-  type IssueViewSnapshot,
   type SavedIssueView,
 } from "@baton/core";
 import {
@@ -38,6 +38,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { TasksShell } from "../shared/tasks-shell";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
 function summarizeFilters(view: SavedIssueView): string {
@@ -92,22 +93,6 @@ function summarizeFilters(view: SavedIssueView): string {
   return parts.length > 0 ? parts.join(" · ") : t("viewsFilterSummaryEmpty");
 }
 
-function snapshotFromView(view: SavedIssueView, overrides?: Partial<IssueViewSnapshot>): IssueViewSnapshot {
-  return {
-    layout: view.layout,
-    hiddenColumns: view.hiddenColumns,
-    filters: view.filters,
-    groupBy: view.groupBy,
-    swimlaneBy: view.swimlaneBy,
-    sortBy: view.sortBy,
-    sortDir: view.sortDir,
-    includeSubtasks: view.includeSubtasks,
-    cardProperties: view.cardProperties,
-    pinned: view.pinned,
-    ...overrides,
-  };
-}
-
 export function ViewsDirectoryPage() {
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
@@ -136,7 +121,7 @@ export function ViewsDirectoryPage() {
     try {
       await updateView.mutateAsync({
         id: view.id,
-        input: { snapshot: snapshotFromView(view, { pinned: !view.pinned }) },
+        input: { snapshot: savedIssueViewSnapshot(view, { pinned: !view.pinned }) },
       });
     } catch (cause) {
       setActionError(errorMessage(cause));
@@ -151,7 +136,7 @@ export function ViewsDirectoryPage() {
       await createView.mutateAsync({
         name: `${base}${suffix}`,
         shared: false,
-        snapshot: snapshotFromView(view, { pinned: false }),
+        snapshot: savedIssueViewSnapshot(view, { pinned: false }),
       });
     } catch (cause) {
       setActionError(errorMessage(cause));
@@ -159,6 +144,7 @@ export function ViewsDirectoryPage() {
   }
 
   return (
+    <TasksShell activeSection="views">
     <section className="mx-auto grid max-w-5xl gap-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid gap-1">
@@ -304,6 +290,7 @@ export function ViewsDirectoryPage() {
         </ConfirmDialog>
       )}
     </section>
+    </TasksShell>
   );
 }
 

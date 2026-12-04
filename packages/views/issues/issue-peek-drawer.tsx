@@ -34,7 +34,7 @@ import { actorLabel, issueCreationText, memberName } from "./issue-display";
 import { HandoffConfirm } from "./handoff-confirm";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "./issue-priority";
-import { useWorkspaceAssigneePicks } from "./issue-view-provider";
+import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 
 export function IssuePeekDrawer({
   issueRef,

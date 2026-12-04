@@ -18,7 +18,7 @@ import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { actorLabel, memberName } from "./issue-display";
-import { useWorkspaceAssigneePicks } from "./issue-view-provider";
+import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const AgentCreateIssuePanel = lazy(() => import("./agent-create-issue-panel"));

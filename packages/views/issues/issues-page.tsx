@@ -19,6 +19,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
+import { TasksShell } from "../shared/tasks-shell";
 import { statusLabel } from "../shared/status-label";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { Board } from "./board";
@@ -33,7 +34,7 @@ import { IssuePeekContext } from "./issue-peek-context";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
-import { useIssueView } from "./issue-view-provider";
+import { useIssueView } from "../shared/issue-view-provider";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -858,16 +859,19 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   };
 
   const Heading = projectId ? "h2" : "h1";
+  const activeSavedView = projectId === undefined && !preset ? savedViews.activeView : undefined;
   const headingText = preset === "running"
     ? t("issuePresetRunning")
     : preset === "subscribed"
       ? t("issuePresetSubscribed")
       : preset === "unassigned_project"
         ? t("issuePresetUnassignedProject")
-        : t("issues");
+        : activeSavedView
+          ? activeSavedView.name
+          : t("issues");
   const referenceQueries = [statusesQuery, workflowsQuery, projectsQuery, membersQuery, ...(agentQuery.isError ? [agentQuery] : []), ...(projectId ? [fixedQuery] : [])];
 
-  return <section ref={root} className="grid min-w-0 gap-4">
+  const surface = <section ref={root} className="grid min-w-0 gap-4">
     {reviewMove.dialog}
     {showSetupGuide && SetupGuide && (
       <Suspense fallback={<LoadFeedback queries={[]} pending />}>
@@ -899,6 +903,18 @@ function IssueSurface({ projectId }: { projectId?: string }) {
             >
               {t("issuePresetExit")}
             </NavigationLink>
+          )}
+          {activeSavedView && (
+            <button
+              type="button"
+              onClick={() => {
+                savedViews.leaveView();
+                setFilters(undefined, {});
+              }}
+              className="cursor-pointer rounded-full border border-divider bg-surface-subtle px-2.5 py-0.5 text-caption text-muted hover:border-border-strong hover:text-ink"
+            >
+              {t("issuePresetExit")}
+            </button>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1139,4 +1155,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
         void send(pendingMove.issue, pendingMove.target, { memberId: pendingMove.memberId, delivery });
       }} />}
   </section>;
+  return projectId === undefined
+    ? <TasksShell activeSection={preset ?? "all"} activeViewId={activeSavedView?.id}>{surface}</TasksShell>
+    : surface;
 }

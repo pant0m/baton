@@ -33,7 +33,7 @@ import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { HandoffConfirm, ReviewDeliveryConfirm } from "./handoff-confirm";
 import { actorLabel, memberName, SquadAssigneeBadge } from "./issue-display";
-import { useWorkspaceAssigneePicks } from "./issue-view-provider";
+import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { IssueUsageSection } from "./issue-usage";
 import { IssuePeerAsksSection } from "./issue-peer-asks-section";
 import { IssueSubscriptionSection, IssueWakeupsSection } from "./issue-wakeups-section";

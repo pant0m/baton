@@ -24,6 +24,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
+import { TasksShell } from "../shared/tasks-shell";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { actorLabel, IssueTime, memberName } from "./issue-display";
@@ -79,7 +80,7 @@ export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {})
   const membersTruncated = membersQuery.data?.truncated ?? false;
   const agents = agentsQuery.data?.agents;
 
-  return (
+  const content = (
     <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
       {!embedded && (
         <header className="flex flex-wrap items-end justify-between gap-3">
@@ -131,6 +132,7 @@ export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {})
       )}
     </section>
   );
+  return embedded ? content : <TasksShell activeSection="reviews">{content}</TasksShell>;
 }
 
 function ReviewWorkbenchCard({

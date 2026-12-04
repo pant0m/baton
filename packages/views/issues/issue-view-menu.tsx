@@ -2,9 +2,9 @@
 
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import {
-  ApiError, invalidateIssueViews, issueViewSnapshot, sameIssueViewSnapshot, savedIssueViewQueryOptions, savedIssueViewsQueryOptions,
-  upsertCachedIssueView, useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation, useUpdateSavedIssueViewMutation,
-  type IssueViewSnapshot, type SavedIssueView, type UnavailableIssueViewFilter,
+  ApiError, invalidateIssueViews, issueViewSnapshot, paths, sameIssueViewSnapshot, savedIssueViewQueryOptions, savedIssueViewSnapshot,
+  savedIssueViewsQueryOptions, upsertCachedIssueView, useCreateSavedIssueViewMutation, useDeleteSavedIssueViewMutation,
+  useUpdateSavedIssueViewMutation, type IssueViewSnapshot, type SavedIssueView, type UnavailableIssueViewFilter,
 } from "@baton/core";
 import {
   Button, Callout, Checkbox, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Menu, useCopy,
@@ -16,7 +16,7 @@ import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
-import { useIssueView } from "./issue-view-provider";
+import { useIssueView } from "../shared/issue-view-provider";
 
 type Notice = { tone: "info" | "warning"; text: string };
 type ViewDialog = { type: "save" } | { type: "rename"; view: SavedIssueView } | { type: "delete"; view: SavedIssueView };
@@ -38,9 +38,14 @@ function writeError(cause: unknown): string {
  * Saved views for one issue page: the issues page, or one project page when `projectId` is given.
  * Returns the toolbar menu and the notices and dialogs that belong below the toolbar.
  */
-export function useIssueViewMenu(projectId: string | undefined, triggerClassName: string): { menu: ReactNode; feedback: ReactNode } {
+export function useIssueViewMenu(projectId: string | undefined, triggerClassName: string): {
+  menu: ReactNode;
+  feedback: ReactNode;
+  activeView: SavedIssueView | undefined;
+  leaveView: () => void;
+} {
   const api = useApi();
-  const { id: wsId } = useWorkspace();
+  const { id: wsId, slug } = useWorkspace();
   const client = useQueryClient();
   const publicUrl = usePublicServerUrl();
   const navigation = useNavigation();
@@ -166,8 +171,19 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
 
   async function saveChanges(view: SavedIssueView) {
     try {
-      apply(await update.mutateAsync({ id: view.id, input: { snapshot } }));
+      const nextSnapshot: IssueViewSnapshot = view.pinned !== undefined
+        ? { ...snapshot, pinned: view.pinned }
+        : snapshot;
+      apply(await update.mutateAsync({ id: view.id, input: { snapshot: nextSnapshot } }));
       setNotice({ tone: "info", text: t("viewUpdated", { name: view.name }) });
+    } catch (cause) {
+      setNotice({ tone: "warning", text: writeError(cause) });
+    }
+  }
+
+  async function togglePinned(view: SavedIssueView) {
+    try {
+      await update.mutateAsync({ id: view.id, input: { snapshot: savedIssueViewSnapshot(view, { pinned: !view.pinned }) } });
     } catch (cause) {
       setNotice({ tone: "warning", text: writeError(cause) });
     }
@@ -214,6 +230,10 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
         id: "action:share", group: current, label: t("viewShare"), checked: active.shared, disabled: update.isPending,
         onSelect: () => { void toggleShared(active); },
       },
+      ...(!projectId ? [{
+        id: "action:pin", group: current, label: t("viewsPinToggle"), checked: Boolean(active.pinned), disabled: update.isPending,
+        onSelect: () => { void togglePinned(active); },
+      }] : []),
     ] : [saveAs("viewSaveAsMine")]),
     ...(active ? [
       { id: "action:copy", group: current, label: t("viewCopyLink"), disabled: !publicUrl, onSelect: () => { void copyLink(active); } },
@@ -222,12 +242,18 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
       }] : []),
       { id: "action:leave", group: current, label: t("viewLeave"), onSelect: () => setActiveView(projectId, undefined) },
     ] : []),
+    ...(!projectId ? [{
+      id: "action:manage-all", group: t("viewManageGroup"), label: t("viewsManageAll"),
+      onSelect: () => navigation.push(paths.views(slug)),
+    }] : []),
   ];
   const label = !active ? t("viewMenu") :
     t(isModified ? "viewMenuModified" : "viewMenuActive", { name: active.name });
   const close = () => setDialog(undefined);
 
   return {
+    activeView: active,
+    leaveView: () => setActiveView(projectId, undefined),
     menu: <Menu label={label} triggerClassName={triggerClassName} panelClassName="end-0 w-64 max-h-[min(30rem,70dvh)]!" items={items} />,
     feedback: <>
       {notice && <Callout tone={notice.tone} role={notice.tone === "warning" ? "alert" : "status"}>
