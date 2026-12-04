@@ -215,6 +215,16 @@ test("chat schemas apply defaults and unknown enum fallbacks", () => {
     updatedAt: now,
   });
 
+  expect(ChatMessageSchema.parse({
+    ...wireMessage,
+    id: "msg-autopilot",
+    author_type: "autopilot",
+    author_id: "ap-1",
+  })).toMatchObject({
+    authorType: "autopilot",
+    authorId: "ap-1",
+  });
+
   const detail = ChatDetailSchema.parse({
     chat: { ...wireChat, pending_wakeups: 2 },
     messages: [{ ...wireMessage, wakeup_id: "wk-1" }],

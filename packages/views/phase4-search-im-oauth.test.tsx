@@ -458,6 +458,7 @@ test("AutopilotsPage configures comment phrase (>= 3 chars), multi-condition tri
       method: "POST",
       body: {
         name: "Deploy Command",
+        execution_mode: "create_issue",
         trigger_kind: "comment_phrase",
         enabled: true,
         conditions: { comment_trigger: { enabled: true, phrase: "/deploy" } },
@@ -473,6 +474,7 @@ test("AutopilotsPage configures comment phrase (>= 3 chars), multi-condition tri
       body: {
         name: "Release Gate",
         description: "Verify when moved to review or /verify comment",
+        execution_mode: "create_issue",
         trigger_kind: "issue_status",
         enabled: true,
         conditions: {

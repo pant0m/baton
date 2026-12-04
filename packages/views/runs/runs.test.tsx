@@ -431,6 +431,7 @@ test("localizes all Plan 4 run trigger kinds and maps the validation code in err
     ["failover", "runTriggerFailover"],
     ["restart", "runTriggerRestart"],
     ["followup", "runTriggerFollowup"],
+    ["autopilot", "runTriggerAutopilot"],
     ["future_trigger_kind", "runTriggerUnknown"],
   ] as const;
   for (const [kind, key] of cases) {

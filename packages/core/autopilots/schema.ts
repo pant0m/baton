@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
 
+export const AutopilotExecutionModeSchema = z.enum(["create_issue", "run_only"]);
+export type AutopilotExecutionMode = z.infer<typeof AutopilotExecutionModeSchema>;
+
 export const AutopilotTriggerKindSchema = z.enum([
   "schedule",
   "webhook",
@@ -57,6 +60,9 @@ export const AutopilotSchema = z.object({
   workspace_id: z.string(),
   name: z.string(),
   description: z.string().nullish().transform((value) => value ?? ""),
+  execution_mode: z.string().nullish().transform((value): AutopilotExecutionMode =>
+    value === "run_only" ? "run_only" : "create_issue"),
+  run_chat_id: z.string().nullish().transform((value) => value ?? null),
   trigger_kind: AutopilotTriggerKindSchema,
   enabled: z.boolean().optional().default(true),
   cron_expression: z.string().nullish().transform((value) => value ?? ""),
@@ -78,6 +84,8 @@ export const AutopilotSchema = z.object({
   updated_at: timestamp,
 }).transform(({
   workspace_id,
+  execution_mode,
+  run_chat_id,
   trigger_kind,
   cron_expression,
   webhook_token,
@@ -99,6 +107,8 @@ export const AutopilotSchema = z.object({
 }) => ({
   ...autopilot,
   workspaceId: workspace_id,
+  executionMode: execution_mode,
+  runChatId: run_chat_id,
   triggerKind: trigger_kind,
   cronExpression: cron_expression,
   webhookToken: webhook_token,
@@ -133,6 +143,8 @@ export const AutopilotRunSchema = z.object({
   status: z.string(),
   issue_id: z.string().nullish().transform((value) => value ?? null),
   issue_identifier: z.string().nullish().transform((value) => value ?? ""),
+  chat_id: z.string().nullish().transform((value) => value ?? null),
+  run_id: z.string().nullish().transform((value) => value ?? null),
   error_message: z.string().nullish().transform((value) => value ?? ""),
   created_at: timestamp,
 }).transform(({
@@ -144,6 +156,8 @@ export const AutopilotRunSchema = z.object({
   source_comment_id,
   issue_id,
   issue_identifier,
+  chat_id,
+  run_id,
   error_message,
   created_at,
   ...run
@@ -160,6 +174,8 @@ export const AutopilotRunSchema = z.object({
     sourceCommentId: source_comment_id,
     issueId: issue_id,
     issueIdentifier: issue_identifier,
+    chatId: chat_id,
+    runId: run_id,
     errorMessage: error_message,
     createdAt: created_at,
   };
@@ -227,6 +243,7 @@ export interface AutopilotConditionsInput {
 export interface CreateAutopilotInput {
   name: string;
   description?: string;
+  executionMode?: AutopilotExecutionMode;
   triggerKind: AutopilotTriggerKind;
   enabled?: boolean;
   cronExpression?: string;
@@ -237,7 +254,7 @@ export interface CreateAutopilotInput {
   projectId?: string | null;
   assigneeType?: string;
   assigneeId?: string | null;
-  issueTitleTemplate: string;
+  issueTitleTemplate?: string;
   issueDescriptionTemplate?: string;
 }
 
@@ -283,6 +300,7 @@ export function createAutopilotBody(input: CreateAutopilotInput) {
   return {
     name: input.name,
     ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.executionMode !== undefined ? { execution_mode: input.executionMode } : {}),
     trigger_kind: input.triggerKind,
     ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
     ...(input.cronExpression !== undefined ? { cron_expression: input.cronExpression } : {}),
@@ -293,7 +311,7 @@ export function createAutopilotBody(input: CreateAutopilotInput) {
     ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
     ...(input.assigneeType !== undefined ? { assignee_type: input.assigneeType } : {}),
     ...(input.assigneeId !== undefined ? { assignee_id: input.assigneeId } : {}),
-    issue_title_template: input.issueTitleTemplate,
+    ...(input.issueTitleTemplate !== undefined ? { issue_title_template: input.issueTitleTemplate } : {}),
     ...(input.issueDescriptionTemplate !== undefined
       ? { issue_description_template: input.issueDescriptionTemplate }
       : {}),
@@ -304,6 +322,7 @@ export function updateAutopilotBody(input: UpdateAutopilotInput) {
   return {
     ...(input.name !== undefined ? { name: input.name } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.executionMode !== undefined ? { execution_mode: input.executionMode } : {}),
     ...(input.triggerKind !== undefined ? { trigger_kind: input.triggerKind } : {}),
     ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
     ...(input.cronExpression !== undefined ? { cron_expression: input.cronExpression } : {}),

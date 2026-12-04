@@ -57,6 +57,8 @@ export function useTriggerAutopilotMutation(api: ApiClient, wsId: string) {
         queryClient.invalidateQueries({ queryKey: workKeys.autopilots(wsId), exact: true }),
         queryClient.invalidateQueries({ queryKey: workKeys.autopilotRuns(wsId, id), exact: true }),
         queryClient.invalidateQueries({ queryKey: workPrefixes.issues(wsId) }),
+        queryClient.invalidateQueries({ queryKey: workPrefixes.chats(wsId) }),
+        queryClient.invalidateQueries({ queryKey: workKeys.chatSummary(wsId), exact: true }),
       ]);
     },
   });

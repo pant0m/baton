@@ -54,6 +54,7 @@ export function ChatQueuedMessages({
             {runs.map(run => {
               const message = userMessages.get(run.id);
               const isWakeup = run.triggerKind === "wakeup" || Boolean(message?.wakeupId);
+              const isAutopilot = !isWakeup && (run.triggerKind === "autopilot" || message?.authorType === "autopilot");
               const wakeup = isWakeup ? wakeups?.find(item => item.id === message?.wakeupId || item.firedRunId === run.id) : undefined;
               const preview = isWakeup
                 ? (wakeup
@@ -64,13 +65,14 @@ export function ChatQueuedMessages({
               return (
                 <li key={run.id} className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 py-0.5">
                   {isWakeup && <Badge tone="info">{t("chatQueuedWakeup")}</Badge>}
+                  {isAutopilot && <Badge tone="info">{t("chatQueuedAutopilot")}</Badge>}
                   <span className="min-w-0 flex-1 truncate text-caption text-ink" title={preview}>{preview || (!isWakeup && t("chatQueuedMessage"))}</span>
                   <div className="ml-auto flex flex-wrap items-center">
                     <Button
                       size="sm"
                       variant="ghost"
                       aria-label={t("chatQueuedEditLabel")}
-                      disabled={isStopping || isWakeup}
+                      disabled={isStopping || isWakeup || isAutopilot}
                       onClick={() => void edit(run.id)}
                     >
                       {t("chatQueuedEdit")}

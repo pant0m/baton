@@ -42,6 +42,7 @@ export const knownRunTriggerKinds = [
   "peer_ask",
   "peer_reply",
   "checkpoint_continue",
+  "autopilot",
 ] as const;
 export type KnownRunTriggerKind = (typeof knownRunTriggerKinds)[number];
 export type RunTriggerKind = KnownRunTriggerKind | (string & {});

@@ -1820,6 +1820,25 @@ test("queued wakeups display their instruction and disable editing", async () =>
   expect(within(queue).getByRole("button", { name: t("chatQueuedSendNow") })).toHaveProperty("disabled", false);
 });
 
+test("autopilot messages render with automated attribution and queued autopilot runs disable editing", async () => {
+  const respond = chatRouteResponder({
+    ...emptyDetail,
+    active_run: wireRun({ id: "run-active" }),
+    queued_runs: [wireRun({ id: "run-queued-ap", status: "queued", trigger_kind: "autopilot" })],
+    messages: [
+      wireMessage({ id: "m-ap-1", turn_seq: 1, author_type: "autopilot", author_id: "ap-1", body: "Check nightly metrics" }),
+      wireMessage({ id: "m-ap-q", turn_seq: 2, run_id: "run-queued-ap", author_type: "autopilot", author_id: "ap-1", body: "Queued nightly metrics" }),
+    ],
+  });
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), respond);
+  expect((await screen.findAllByText(t("chatMessageAutopilot"))).length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("Check nightly metrics")).toBeTruthy();
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  expect(within(queue).getByText(t("chatQueuedAutopilot"))).toBeTruthy();
+  expect(within(queue).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
+  expect(within(queue).getByRole("button", { name: t("chatQueuedDeleteLabel") })).toHaveProperty("disabled", false);
+});
+
 test("viewing a chat records only the last committed reply in the visible transcript", async () => {
   let newest = "seen-reply";
   const { writes, client } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method) => {
