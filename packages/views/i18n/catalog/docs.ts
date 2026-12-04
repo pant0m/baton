@@ -190,4 +190,5 @@ export const docMessages = {
   docHistorySourceComment: "来自评论：{label}",
   docHistorySourceChat: "来自对话：{label}",
   docHistorySourceIssue: "来自任务：{label}",
+  docCommentShowEarlierReplies: "显示更早的 {count} 条回复",
 } as const;

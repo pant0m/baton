@@ -19,6 +19,9 @@ import type { SelectionAnchor } from "./body-decorations";
 import { DocCommentComposer } from "./doc-comment-composer";
 import { DocThreadRunStatus } from "./doc-thread-run-status";
 
+const FOLD_REPLY_THRESHOLD = 3;
+const VISIBLE_TAIL_REPLIES = 2;
+
 export default function DocDiscussionPanel({ docId, slug, members, membersTruncated, agents, attached, draft, thread, onSelectThread, onStartDraft, onEndDraft }: {
   docId: string;
   slug: string;
@@ -43,7 +46,17 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
   const [filter, setFilter] = useState<"open" | "resolved">("open");
   const [replyTo, setReplyTo] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
+  const [expandedThreads, setExpandedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const skipPanelScrollRef = useRef<string | undefined>(undefined);
+
+  function expandThread(rootId: string) {
+    setExpandedThreads(prev => {
+      if (prev.has(rootId)) return prev;
+      const next = new Set(prev);
+      next.add(rootId);
+      return next;
+    });
+  }
 
   function selectFromPanel(id: string) {
     skipPanelScrollRef.current = id;
@@ -58,7 +71,10 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
   const targetId = targetRoot?.id;
   const targetFilter = targetRoot?.resolvedAt ? "resolved" : "open";
   useEffect(() => {
-    if (targetId) setFilter(targetFilter);
+    if (targetId) {
+      setFilter(targetFilter);
+      expandThread(targetId);
+    }
   }, [thread, targetId, targetFilter]);
   useEffect(() => {
     if (!targetId || filter !== targetFilter) return;
@@ -66,8 +82,10 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
       skipPanelScrollRef.current = undefined;
       return;
     }
-    document.getElementById(`thread-${targetId}`)?.scrollIntoView?.({ block: "nearest" });
-  }, [thread, filter, targetId, targetFilter]);
+    const scrollEl = (target?.parentId ? document.getElementById(`comment-${target.id}`) : null)
+      ?? document.getElementById(`thread-${targetId}`);
+    scrollEl?.scrollIntoView?.({ block: "nearest" });
+  }, [thread, filter, target, targetId, targetFilter]);
   useEffect(() => {
     if (draft) {
       setFilter("open");
@@ -124,11 +142,16 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
       </p>}
       {roots.length > 0 && <ul className="grid min-w-0 gap-3">
         {roots.map(root => {
-          const threadComments = [root, ...comments.filter(c => c.parentId === root.id)];
+          const replies = comments.filter(c => c.parentId === root.id);
+          const threadComments = [root, ...replies];
           const runs = runsQuery.isError ? [] : runsQuery.data?.runs.filter(row => row.threadId === root.id) ?? [];
           const shownRuns = new Set(runs.map(({ run }) => run.id));
           const answered = new Set(threadComments.filter(c => c.authorType === "agent").map(c => c.runId));
           const isActive = targetId === root.id;
+          const isExpanded = expandedThreads.has(root.id) || isActive;
+          const shouldFold = !isExpanded && replies.length > FOLD_REPLY_THRESHOLD;
+          const hiddenCount = shouldFold ? replies.length - VISIBLE_TAIL_REPLIES : 0;
+          const visibleReplies = shouldFold ? replies.slice(-VISIBLE_TAIL_REPLIES) : replies;
           const resolverLabel = root.resolvedAt && root.resolvedBy
             ? actorLabel(
                 {
@@ -140,6 +163,80 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                 agents,
               )
             : undefined;
+          const renderComment = (comment: DocComment) => {
+            const canManage = workspace.role === "owner" || workspace.role === "admin" ||
+              (comment.authorType === "member" && comment.authorId === me.user.id);
+            const author = actorLabel({ type: comment.authorType, id: comment.authorId }, members, membersTruncated, agents);
+            const avatar = comment.authorType === "agent"
+              ? agents?.find(a => a.id === comment.authorId)?.avatar
+              : members.find(m => m.userId === comment.authorId)?.avatar;
+            const body = comment.reply_notice === "failed" ? t("docReplyFailed") :
+              comment.reply_notice === "empty" ? t("docReplyEmpty") : comment.body;
+            const isHighlightedReply = Boolean(target?.parentId && target.id === comment.id);
+            return <li
+              key={comment.id}
+              id={`comment-${comment.id}`}
+              data-highlighted={isHighlightedReply ? "true" : undefined}
+              className={`grid min-w-0 gap-1.5 border-t border-divider py-2 text-caption ${isHighlightedReply ? "rounded-control bg-info-surface/30 px-1.5" : ""}`}
+            >
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span aria-hidden="true" className="inline-flex shrink-0">
+                    <Avatar
+                      kind={comment.authorType === "agent" ? "agent" : "member"}
+                      seed={comment.authorId}
+                      name={author}
+                      avatar={avatar}
+                      size="xs"
+                    />
+                  </span>
+                  <span className="min-w-0 font-medium text-ink wrap-anywhere">{author}</span>
+                </span>
+                <time dateTime={comment.createdAt} className="shrink-0 text-dense text-muted">{formatDateTimeShort(comment.createdAt)}</time>
+              </div>
+              <Markdown source={body} slug={slug} members={members} agents={agents} />
+              {comment.chatId && comment.runId && !shownRuns.has(comment.runId) &&
+                (comment.authorType === "agent" || !answered.has(comment.runId)) && <NavigationLink
+                  href={paths.chat(slug, comment.chatId, { runId: comment.runId })} className="justify-self-start text-info-ink"
+                >{t("docCommentRunReceipt")}</NavigationLink>}
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" variant="ghost" onClick={(event) => {
+                  event.stopPropagation();
+                  selectFromPanel(root.id);
+                  setReplyTo(comment.id);
+                  setUnavailable(false);
+                }}>{t("docCommentReply")}</Button>
+                {canManage && comment.id === root.id && <Button variant="ghost" size="sm" disabled={updateComment.isPending} onClick={(event) => {
+                  event.stopPropagation();
+                  const reopening = Boolean(root.resolvedAt);
+                  void updateComment
+                    .mutateAsync({ docId, commentId: root.id, input: { resolved: !reopening } })
+                    .then(() => {
+                      if (reopening) {
+                        setFilter("open");
+                        onSelectThread?.(root.id);
+                      } else if (targetId === root.id) {
+                        onSelectThread?.(undefined);
+                      }
+                    })
+                    .catch(() => undefined);
+                }}>{t(root.resolvedAt ? "docCommentReopenAction" : "docCommentResolveAction")}</Button>}
+                {canManage && <Button variant="ghost" size="sm" disabled={deleteComment.isPending}
+                  className="text-danger-ink! hover:bg-danger-surface!" onClick={(event) => {
+                    event.stopPropagation();
+                    void deleteComment
+                      .mutateAsync({ docId, commentId: comment.id })
+                      .then(() => {
+                        if (comment.id === root.id && targetId === root.id) {
+                          onSelectThread?.(undefined);
+                        }
+                      })
+                      .catch(() => undefined);
+                  }}
+                >{t("docCommentDeleteAction")}</Button>}
+              </div>
+            </li>;
+          };
           return <li
             key={root.id}
             id={`thread-${root.id}`}
@@ -175,74 +272,22 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
               </p>
             )}
             <ul className="grid min-w-0">
-              {threadComments.map(comment => {
-                const canManage = workspace.role === "owner" || workspace.role === "admin" ||
-                  (comment.authorType === "member" && comment.authorId === me.user.id);
-                const author = actorLabel({ type: comment.authorType, id: comment.authorId }, members, membersTruncated, agents);
-                const avatar = comment.authorType === "agent"
-                  ? agents?.find(a => a.id === comment.authorId)?.avatar
-                  : members.find(m => m.userId === comment.authorId)?.avatar;
-                const body = comment.reply_notice === "failed" ? t("docReplyFailed") :
-                  comment.reply_notice === "empty" ? t("docReplyEmpty") : comment.body;
-                return <li key={comment.id} className="grid min-w-0 gap-1.5 border-t border-divider py-2 text-caption">
-                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span aria-hidden="true" className="inline-flex shrink-0">
-                        <Avatar
-                          kind={comment.authorType === "agent" ? "agent" : "member"}
-                          seed={comment.authorId}
-                          name={author}
-                          avatar={avatar}
-                          size="xs"
-                        />
-                      </span>
-                      <span className="min-w-0 font-medium text-ink wrap-anywhere">{author}</span>
-                    </span>
-                    <time dateTime={comment.createdAt} className="shrink-0 text-dense text-muted">{formatDateTimeShort(comment.createdAt)}</time>
-                  </div>
-                  <Markdown source={body} slug={slug} members={members} agents={agents} />
-                  {comment.chatId && comment.runId && !shownRuns.has(comment.runId) &&
-                    (comment.authorType === "agent" || !answered.has(comment.runId)) && <NavigationLink
-                      href={paths.chat(slug, comment.chatId, { runId: comment.runId })} className="justify-self-start text-info-ink"
-                    >{t("docCommentRunReceipt")}</NavigationLink>}
-                  <div className="flex flex-wrap gap-1">
-                    <Button size="sm" variant="ghost" onClick={(event) => {
+              {renderComment(root)}
+              {hiddenCount > 0 && (
+                <li className="border-t border-divider py-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={(event) => {
                       event.stopPropagation();
-                      selectFromPanel(root.id);
-                      setReplyTo(comment.id);
-                      setUnavailable(false);
-                    }}>{t("docCommentReply")}</Button>
-                    {canManage && comment.id === root.id && <Button variant="ghost" size="sm" disabled={updateComment.isPending} onClick={(event) => {
-                      event.stopPropagation();
-                      const reopening = Boolean(root.resolvedAt);
-                      void updateComment
-                        .mutateAsync({ docId, commentId: root.id, input: { resolved: !reopening } })
-                        .then(() => {
-                          if (reopening) {
-                            setFilter("open");
-                            onSelectThread?.(root.id);
-                          } else if (targetId === root.id) {
-                            onSelectThread?.(undefined);
-                          }
-                        })
-                        .catch(() => undefined);
-                    }}>{t(root.resolvedAt ? "docCommentReopenAction" : "docCommentResolveAction")}</Button>}
-                    {canManage && <Button variant="ghost" size="sm" disabled={deleteComment.isPending}
-                      className="text-danger-ink! hover:bg-danger-surface!" onClick={(event) => {
-                        event.stopPropagation();
-                        void deleteComment
-                          .mutateAsync({ docId, commentId: comment.id })
-                          .then(() => {
-                            if (comment.id === root.id && targetId === root.id) {
-                              onSelectThread?.(undefined);
-                            }
-                          })
-                          .catch(() => undefined);
-                      }}
-                    >{t("docCommentDeleteAction")}</Button>}
-                  </div>
-                </li>;
-              })}
+                      expandThread(root.id);
+                    }}
+                  >
+                    {t("docCommentShowEarlierReplies", { count: hiddenCount })}
+                  </Button>
+                </li>
+              )}
+              {visibleReplies.map(renderComment)}
             </ul>
             {runs.map(({ run }) => <DocThreadRunStatus key={run.id} run={run} slug={slug} agents={agents}
               onStopped={() => void runsQuery.refetch()} />)}

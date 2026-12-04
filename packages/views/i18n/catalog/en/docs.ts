@@ -188,4 +188,5 @@ export const docMessagesEn = {
   docHistorySourceComment: "From comment: {label}",
   docHistorySourceChat: "From chat: {label}",
   docHistorySourceIssue: "From issue: {label}",
+  docCommentShowEarlierReplies: "Show {count} earlier replies",
 } satisfies Record<keyof typeof docMessages, string>;
