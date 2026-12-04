@@ -31,6 +31,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { prefetchLiveTicket } from "../shared/live-tickets";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
 import { errorMessage } from "../shared/error-message";
@@ -613,6 +614,9 @@ export function DocTreeSidebar({
       prefetchTimerRef.current = setTimeout(() => {
         void queryClient.prefetchQuery(docQueryOptions(api, workspaceId, docId));
         void queryClient.prefetchQuery(docCommentsQueryOptions(api, workspaceId, docId));
+        prefetchLiveTicket({ workspaceId, kind: "doc", id: docId }, () =>
+          api.docCollabTicket(docId, { workspaceId }),
+        );
       }, 80);
     },
     [api, cancelPrefetchDoc, queryClient, workspaceId],

@@ -16,17 +16,23 @@ type MockProviderOptions = {
 let lastProvider: (MockProviderOptions & { synced: boolean; unsyncedChanges: number; awareness: { getLocalState: () => null; getStates: () => Map<number, unknown> } }) | undefined;
 
 vi.mock("@hocuspocus/provider", () => ({
+  HocuspocusProviderWebsocket: class {
+    destroy() {}
+  },
   HocuspocusProvider: class {
     synced = false;
     unsyncedChanges = 0;
+    isAuthenticated = false;
     awareness = {
       clientID: 1,
       getLocalState: () => null,
+      setLocalState() {},
       setLocalStateField() {},
       getStates: () => new Map<number, unknown>(),
       on() {},
       off() {},
     };
+    attach() {}
     private options: MockProviderOptions;
     constructor(options: MockProviderOptions) {
       this.options = options;
@@ -180,4 +186,31 @@ test("real disconnects record recovery panel only when unsaved local content exi
     epoch: grant.epoch,
     content: "unsaved local edit",
   });
+});
+
+test("returning to a doc left moments ago binds its connected session at once", async () => {
+  const { connectEditor } = await import("./live-binding");
+  const doc = { ...baseDoc, id: "doc-warm-return" };
+  const first = new DocumentSession(doc, vi.fn(), () => {});
+  const options = {
+    grant,
+    url: "ws://localhost/api/collab",
+    renew: vi.fn(async () => grant),
+    publish: () => {},
+    ended: vi.fn(),
+  };
+  const left = connectEditor({ ...options, editor: createTestEditor("saved content"), session: first, bound: () => {} });
+  const provider = lastProvider as unknown as { syncNow: () => void; destroy: () => void };
+  provider.syncNow();
+  const destroy = vi.spyOn(provider, "destroy");
+  left.destroy();
+  expect(destroy).not.toHaveBeenCalled();
+
+  const bound = vi.fn();
+  const second = new DocumentSession(doc, vi.fn(), () => {});
+  const back = connectEditor({ ...options, editor: createTestEditor("saved content"), session: second, bound });
+  expect(lastProvider).toBe(provider);
+  await new Promise<void>((r) => queueMicrotask(r));
+  expect(bound).toHaveBeenCalledWith(true);
+  back.destroy();
 });

@@ -50,6 +50,7 @@ import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
 
 import type { connectEditor, Presence } from "./live-binding";
+import { takeLiveTicket } from "../shared/live-tickets";
 
 type Props = {
   readOnly?: boolean;
@@ -613,18 +614,22 @@ export function RichBody(props: Props) {
     latest.current.onInfo(editorInfo(ed, latest.current.comments ?? []));
     const abort = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
+    // A left session can stay connected, so renewals outlive this view.
     const renew = () =>
-      api.docCollabTicket(session.base.id, {
-        workspaceId: ws.id,
-        signal: abort.signal,
-      });
+      api.docCollabTicket(session.base.id, { workspaceId: ws.id });
+    const scope = { workspaceId: ws.id, kind: "doc" as const, id: session.base.id };
     async function join() {
       if (latest.current.readOnly || abort.signal.aborted) {
         rejoin.current = () => void join();
         return;
       }
       try {
-        const grant = await renew();
+        const grant =
+          takeLiveTicket(scope) ??
+          (await api.docCollabTicket(session.base.id, {
+            workspaceId: ws.id,
+            signal: abort.signal,
+          }));
         if (!grant.enabled || abort.signal.aborted || latest.current.readOnly) {
           if (latest.current.readOnly) rejoin.current = () => void join();
           return;

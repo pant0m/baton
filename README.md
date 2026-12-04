@@ -486,3 +486,5 @@ docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --p
 ```
 
 For a binary deployment, verify `baton-collab.cjs` against the release's `SHA256SUMS` and run it with Node 22.13 or newer. Keep `BATON_COLLAB_STATE_DIR` on persistent storage, send SIGTERM before replacing the bundle, and retain the directory across upgrades. The Go listener for sidecar traffic and the sidecar port should only be accessible on the private network. Leaving either the service URL or shared secret unset on Go selects solo editing.
+
+The browser opens one connection to the service and carries every open document on it. Up to three documents left within the last minute stay connected, so returning to one shows its current text at once. Go checks access for each document separately: revoking access to or archiving one document closes only that document on the connection. Upgrade Go and the sidecar together.

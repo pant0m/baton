@@ -471,3 +471,5 @@ docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml --p
 ```
 
 内部接口和协同服务端口仅供容器之间访问。使用二进制发布包时，核对同一版本的 SHA256SUMS，再用 Node 22.13 或更新版本运行 `node baton-collab.cjs`。给 Node 配置共享密钥、`BATON_COLLAB_INTERNAL_URL` 和可持久保存的 `BATON_COLLAB_STATE_DIR`。升级时先向协同进程发送 SIGTERM，等待退出后替换包，并复用原目录。Go 缺少服务地址或密钥时文档使用单人模式。本地开发可单独运行 `make collab-dev`。
+
+浏览器与协同服务只建立一条连接，所有打开的文档共用。一分钟内离开的文档（最多三篇）保持连接，返回时直接显示最新正文。Go 按文档分别校验权限，撤销某篇文档的访问权限或归档它，只关闭连接上的这一篇。Go 与协同服务需同时升级。
