@@ -477,9 +477,13 @@ test("ChatDetailPage busy send defaults to steer when steerable, allows switchin
   expect(steerRadio.checked).toBe(true);
   expect(composer.placeholder).toBe("插话到当前运行…");
 
-  // Default steer via Cmd+Enter shortcut.
+  // IME confirmation and Shift+Enter leave the draft for the next plain Enter.
   fireEvent.change(composer, { target: { value: "请顺便检查 lint" } });
-  fireEvent.keyDown(composer, { key: "Enter", metaKey: true });
+  fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(composer, { key: "Enter", keyCode: 229 });
+  expect(fireEvent.keyDown(composer, { key: "Enter", shiftKey: true })).toBe(true);
+  expect(writes).toHaveLength(0);
+  fireEvent.keyDown(composer, { key: "Enter" });
 
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]?.body).toMatchObject({
@@ -1586,7 +1590,8 @@ test("ChatComposer supports @ 6-entity mentions, / skill chips, project context,
   const withSlash = "Review @Baton Web /code";
   fireEvent.change(composer, { target: { value: withSlash, selectionStart: withSlash.length, selectionEnd: withSlash.length } });
   const skillList = await screen.findByRole("listbox", { name: t("composerSkillListLabel") });
-  fireEvent.click(await within(skillList).findByText("/code-review"));
+  await within(skillList).findByText("/code-review");
+  fireEvent.keyDown(composer, { key: "Enter" });
   expect(screen.getByLabelText(t("composerSkillSelected", { name: "code-review" }))).toBeTruthy();
 
   // Pick project context in footer toolbar.
