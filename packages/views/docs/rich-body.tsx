@@ -45,6 +45,16 @@ import {
   topLevelBlockElements,
   topLevelBlockOffset,
 } from "./doc-block-handle";
+import {
+  DocListItemHandle,
+  convertListItemType,
+  deleteListItem,
+  directListItemElements,
+  duplicateListItem,
+  moveListItem,
+  resolveListItemFromElement,
+  type ListKind,
+} from "./doc-list-item-handle";
 import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
@@ -107,6 +117,23 @@ export function RichBody(props: Props) {
   const [dropIndicator, setDropIndicator] = useState<{
     gapIndex: number;
     top: number;
+  } | null>(null);
+  const [hoveredListItem, setHoveredListItem] = useState<{
+    listPos: number;
+    listType: ListKind;
+    itemIndex: number;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [listItemMenuOpen, setListItemMenuOpen] = useState(false);
+  const listItemMenuOpenRef = useRef(false);
+  listItemMenuOpenRef.current = listItemMenuOpen;
+  const draggingListItem = useRef<{ listPos: number; fromIndex: number } | null>(null);
+  const [listItemDropIndicator, setListItemDropIndicator] = useState<{
+    gapIndex: number;
+    top: number;
+    left: number;
+    width: number;
   } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const mentionSearch = useRef<HTMLInputElement>(null);
@@ -454,12 +481,14 @@ export function RichBody(props: Props) {
           if (menuKey(event.key)) return true;
           if (
             !blockMenuOpenRef.current &&
+            !listItemMenuOpenRef.current &&
             !event.metaKey &&
             !event.ctrlKey &&
             !event.altKey &&
             (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete" || event.key === "Enter")
           ) {
             setHoveredBlock(null);
+            setHoveredListItem(null);
           }
           return false;
         },
@@ -722,6 +751,8 @@ export function RichBody(props: Props) {
       setTrigger(undefined);
       setHoveredBlock(null);
       setBlockMenuOpen(false);
+      setHoveredListItem(null);
+      setListItemMenuOpen(false);
     }
   }, [props.readOnly]);
   const ready = !props.readOnly && props.session.canJoinLive;
@@ -733,7 +764,7 @@ export function RichBody(props: Props) {
     }
   }, [ready]);
   function resolveBlockHover(clientY: number) {
-    if (props.readOnly || blockMenuOpen || draggingBlock.current !== null) return;
+    if (props.readOnly || blockMenuOpen || draggingBlock.current !== null || draggingListItem.current !== null) return;
     const container = wrapper.current;
     const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
     if (!container || !pmRoot) return;
@@ -770,6 +801,99 @@ export function RichBody(props: Props) {
     );
   }
 
+  function resolveListItemHover(eventTarget: EventTarget | null, clientY: number) {
+    if (props.readOnly || listItemMenuOpen || draggingListItem.current !== null || draggingBlock.current !== null) return;
+    const el = eventTarget instanceof Element ? eventTarget : null;
+    if (el?.closest("[data-list-item-handle]")) return;
+    if (el?.closest("[data-block-handle]")) {
+      setHoveredListItem(null);
+      return;
+    }
+    const ed = editor.current;
+    const container = wrapper.current;
+    const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
+    if (!ed || !container || !pmRoot) {
+      setHoveredListItem(null);
+      return;
+    }
+    let matchedLi: HTMLElement | null = null;
+    const directLi = el?.closest("li");
+    if (directLi instanceof HTMLElement && pmRoot.contains(directLi)) {
+      matchedLi = directLi;
+      // Prefer a nested list item when the pointer sits over a nested item's vertical band.
+      const nested = Array.from(directLi.querySelectorAll<HTMLElement>("li"));
+      for (const candidate of nested) {
+        const rect = candidate.getBoundingClientRect();
+        if (rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom) {
+          matchedLi = candidate;
+        }
+      }
+    } else {
+      const items = Array.from(pmRoot.querySelectorAll<HTMLElement>("li"));
+      for (const candidate of items) {
+        const rect = candidate.getBoundingClientRect();
+        if (rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom) {
+          matchedLi = candidate;
+        }
+      }
+    }
+    if (!matchedLi) {
+      setHoveredListItem(null);
+      return;
+    }
+    const target = resolveListItemFromElement(ed.view, matchedLi);
+    if (!target) {
+      setHoveredListItem(null);
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const liRect = matchedLi.getBoundingClientRect();
+    const top = liRect.top - containerRect.top;
+    const markerOffset = target.isTaskItem ? 22 : 32;
+    const left = Math.max(4, liRect.left - containerRect.left - markerOffset);
+    setHoveredListItem((prev) =>
+      prev &&
+      prev.listPos === target.listPos &&
+      prev.itemIndex === target.itemIndex &&
+      prev.listType === target.listType &&
+      Math.abs(prev.top - top) < 1 &&
+      Math.abs(prev.left - left) < 1
+        ? prev
+        : { listPos: target.listPos, listType: target.listType, itemIndex: target.itemIndex, top, left },
+    );
+  }
+
+  function resolveListItemDropGap(
+    ed: Editor,
+    listPos: number,
+    clientY: number,
+  ): { gapIndex: number; top: number; left: number; width: number } | null {
+    const container = wrapper.current;
+    if (!container) return null;
+    const siblings = directListItemElements(ed.view, listPos);
+    if (!siblings.length) return null;
+    const containerRect = container.getBoundingClientRect();
+    for (let i = 0; i < siblings.length; i++) {
+      const rect = siblings[i]!.getBoundingClientRect();
+      const mid = (rect.top + rect.bottom) / 2;
+      if (clientY < mid) {
+        return {
+          gapIndex: i,
+          top: rect.top - containerRect.top,
+          left: Math.max(0, rect.left - containerRect.left),
+          width: Math.max(24, rect.width),
+        };
+      }
+    }
+    const lastRect = siblings.at(-1)!.getBoundingClientRect();
+    return {
+      gapIndex: siblings.length,
+      top: lastRect.bottom - containerRect.top,
+      left: Math.max(0, lastRect.left - containerRect.left),
+      width: Math.max(24, lastRect.width),
+    };
+  }
+
   function resolveDropGap(clientY: number): { gapIndex: number; top: number } | null {
     const container = wrapper.current;
     const pmRoot = host.current?.querySelector(".ProseMirror") ?? null;
@@ -795,21 +919,49 @@ export function RichBody(props: Props) {
     <div
       ref={wrapper}
       className="relative min-w-0"
-      onMouseMove={(event) => resolveBlockHover(event.clientY)}
+      onMouseMove={(event) => {
+        resolveBlockHover(event.clientY);
+        resolveListItemHover(event.target, event.clientY);
+      }}
       onMouseLeave={() => {
         if (!blockMenuOpen && draggingBlock.current === null) {
           setHoveredBlock(null);
         }
+        if (!listItemMenuOpen && draggingListItem.current === null) {
+          setHoveredListItem(null);
+        }
       }}
       onDragOver={(event) => {
-        if (draggingBlock.current === null || props.readOnly) return;
+        if (props.readOnly) return;
+        if (draggingListItem.current !== null && ed) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          const gap = resolveListItemDropGap(ed, draggingListItem.current.listPos, event.clientY);
+          if (gap) setListItemDropIndicator(gap);
+          return;
+        }
+        if (draggingBlock.current === null) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         const gap = resolveDropGap(event.clientY);
         if (gap) setDropIndicator(gap);
       }}
       onDrop={(event) => {
-        if (draggingBlock.current === null || props.readOnly || !ed) return;
+        if (props.readOnly || !ed) return;
+        if (draggingListItem.current !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          const { listPos, fromIndex } = draggingListItem.current;
+          const gap = resolveListItemDropGap(ed, listPos, event.clientY);
+          draggingListItem.current = null;
+          setListItemDropIndicator(null);
+          setHoveredListItem(null);
+          if (gap) {
+            moveListItem(ed, listPos, fromIndex, gap.gapIndex);
+          }
+          return;
+        }
+        if (draggingBlock.current === null) return;
         event.preventDefault();
         event.stopPropagation();
         const fromIndex = draggingBlock.current;
@@ -831,6 +983,7 @@ export function RichBody(props: Props) {
           menuOpen={blockMenuOpen}
           onAddBelow={() => {
             setBlockMenuOpen(false);
+            setListItemMenuOpen(false);
             const isAlreadyEmptyParagraph =
               hoveredBlockNode.type.name === "paragraph" &&
               hoveredBlockNode.childCount === 0 &&
@@ -848,11 +1001,15 @@ export function RichBody(props: Props) {
               });
             }
           }}
-          onToggleMenu={() => setBlockMenuOpen((open) => !open)}
+          onToggleMenu={() => {
+            setListItemMenuOpen(false);
+            setBlockMenuOpen((open) => !open);
+          }}
           onCloseMenu={() => setBlockMenuOpen(false)}
           onConvert={(target) => {
             convertTopLevelBlock(ed, hoveredBlock.index, target);
             setBlockMenuOpen(false);
+            setHoveredListItem(null);
           }}
           onDuplicate={() => {
             duplicateTopLevelBlock(ed, hoveredBlock.index);
@@ -862,14 +1019,56 @@ export function RichBody(props: Props) {
             deleteTopLevelBlock(ed, hoveredBlock.index);
             setBlockMenuOpen(false);
             setHoveredBlock(null);
+            setHoveredListItem(null);
           }}
           onDragStart={(index) => {
             draggingBlock.current = index;
             setBlockMenuOpen(false);
+            setListItemMenuOpen(false);
+            setHoveredListItem(null);
           }}
           onDragEnd={() => {
             draggingBlock.current = null;
             setDropIndicator(null);
+          }}
+        />
+      )}
+      {!props.readOnly && hoveredListItem && ed && (
+        <DocListItemHandle
+          listPos={hoveredListItem.listPos}
+          itemIndex={hoveredListItem.itemIndex}
+          listType={hoveredListItem.listType}
+          top={hoveredListItem.top}
+          left={hoveredListItem.left}
+          menuOpen={listItemMenuOpen}
+          onToggleMenu={() => {
+            setBlockMenuOpen(false);
+            setListItemMenuOpen((open) => !open);
+          }}
+          onCloseMenu={() => setListItemMenuOpen(false)}
+          onConvert={(target) => {
+            convertListItemType(ed, hoveredListItem.listPos, hoveredListItem.itemIndex, target);
+            setListItemMenuOpen(false);
+            setHoveredListItem(null);
+          }}
+          onDuplicate={() => {
+            duplicateListItem(ed, hoveredListItem.listPos, hoveredListItem.itemIndex);
+            setListItemMenuOpen(false);
+            setHoveredListItem(null);
+          }}
+          onDelete={() => {
+            deleteListItem(ed, hoveredListItem.listPos, hoveredListItem.itemIndex);
+            setListItemMenuOpen(false);
+            setHoveredListItem(null);
+          }}
+          onDragStart={(listPos, fromIndex) => {
+            draggingListItem.current = { listPos, fromIndex };
+            setListItemMenuOpen(false);
+            setBlockMenuOpen(false);
+          }}
+          onDragEnd={() => {
+            draggingListItem.current = null;
+            setListItemDropIndicator(null);
           }}
         />
       )}
@@ -881,6 +1080,18 @@ export function RichBody(props: Props) {
           style={{ top: Math.max(0, dropIndicator.top) }}
         />
       )}
+      {listItemDropIndicator && (
+        <div
+          aria-hidden="true"
+          data-list-item-drop-indicator={listItemDropIndicator.gapIndex}
+          className="pointer-events-none absolute z-20 h-0.5 rounded-full bg-action"
+          style={{
+            top: Math.max(0, listItemDropIndicator.top),
+            left: listItemDropIndicator.left,
+            width: listItemDropIndicator.width,
+          }}
+        />
+      )}
       <div
         ref={host}
         onClick={(event) => {
@@ -890,7 +1101,7 @@ export function RichBody(props: Props) {
           if (thread) props.onThread(thread);
           else if (props.activeThreadId) props.onClearThread?.();
         }}
-        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
+        className="[&_.ProseMirror-yjs-cursor]:relative [&_.ProseMirror-yjs-cursor]:border-l-2 [&_.ProseMirror-yjs-cursor>div]:absolute [&_.ProseMirror-yjs-cursor>div]:bottom-full [&_.ProseMirror-yjs-cursor>div]:left-0 [&_.ProseMirror-yjs-cursor>div]:whitespace-nowrap [&_.ProseMirror-yjs-cursor>div]:rounded [&_.ProseMirror-yjs-cursor>div]:px-1 [&_.ProseMirror-yjs-cursor>div]:text-xs [&_.ProseMirror-yjs-cursor>div]:text-white wrap-anywhere [&_.ProseMirror>*]:py-1 [&_h1]:text-title [&_h2]:text-heading [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold [&_ul]:list-disc [&_ul[data-type=taskList]]:list-none [&_ol]:list-decimal [&_li]:ml-9 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_pre]:overflow-auto [&_pre]:bg-surface-subtle [&_pre]:p-3 [&_td]:border [&_th]:border [&_td]:p-1 [&_th]:p-1 [&_img]:max-h-96 [&_a]:text-action [&_mark]:rounded-[0.1875rem] [&_mark]:bg-warning-surface [&_mark]:px-0.5 [&_mark]:text-inherit [&_[data-mention-kind]]:inline-flex [&_span[contenteditable=false]_div]:inline [&_span[contenteditable=false]_p]:inline"
       />
       <input ref={input} type="file" accept="image/*" hidden multiple />
       <input

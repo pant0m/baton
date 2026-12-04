@@ -1,4 +1,4 @@
-import { decode, encode } from "@baton/editor";
+import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
@@ -931,4 +931,140 @@ test("long doc discussion threads fold earlier replies beyond 3, expand on click
   expect(within(otherLong).queryByText("Highlight reply 1")).toBeNull();
   expect(within(otherLong).getByRole("button", { name: t("docCommentShowEarlierReplies", { count: 2 }) })).toBeTruthy();
   second.unmount();
+});
+
+test("list-item drag handles appear alongside top-level handles, reorder siblings, open item actions, and preserve block attribution", async () => {
+  const id = "doc-list-handles";
+  const content = "Intro paragraph\n\n- Alpha\n- Beta\n- Gamma\n\nChecklist\n\n- [ ] Task one\n- [x] Task two";
+  const byteEncoder = new TextEncoder();
+  const blocks = splitBlocks(content);
+  const b0 = byteEncoder.encode(blocks[0]!).length;
+  const b1 = b0 + byteEncoder.encode(blocks[1]!).length;
+  const b2 = b1 + byteEncoder.encode(blocks[2]!).length;
+  const b3 = b2 + byteEncoder.encode(blocks[3]!).length;
+  const docWithAuthors = {
+    ...makeDoc(id, "List Handle Doc", content),
+    block_authors: [
+      { type: "member", id: "alice", updated_at: timestamp, start: 0, end: b0 },
+      { type: "agent", id: activeAgent.id, updated_at: timestamp, start: b0, end: b1 },
+      { type: "member", id: "alice", updated_at: timestamp, start: b1, end: b3 },
+    ],
+  };
+
+  mountDoc(id, content, (url, method) => {
+    if (url.pathname === "/api/docs" && method === "GET") {
+      return Response.json({ docs: [docWithAuthors] });
+    }
+    if (url.pathname === `/api/docs/${id}` && method === "GET") {
+      return Response.json(docWithAuthors);
+    }
+    return undefined;
+  });
+
+  const el = await screen.findByLabelText(t("docContentLabel"));
+  const ed = (el as HTMLElement & { editor: Editor }).editor;
+  const wrapper = el.parentElement!.parentElement!;
+
+  const rectOf = (top: number, height: number, left = 0): DOMRect =>
+    ({ top, bottom: top + height, left, right: 600, width: 600 - left, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+
+  const dispatchDrag = (target: Element, type: "dragover" | "drop", clientY: number, dataTransfer: object) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    fireEvent(target, event);
+  };
+
+  wrapper.getBoundingClientRect = () => rectOf(0, 400, 0);
+  const assignRects = () => {
+    let cursor = 0;
+    Array.from(el.children).forEach((child) => {
+      if (!(child instanceof HTMLElement) || child.hasAttribute("data-author-avatar")) return;
+      const items = Array.from(child.querySelectorAll(":scope > li"));
+      if (items.length > 0) {
+        const start = cursor;
+        items.forEach((li) => {
+          const itemTop = cursor;
+          li.getBoundingClientRect = () => rectOf(itemTop, 30, 36);
+          cursor += 30;
+        });
+        const height = cursor - start;
+        child.getBoundingClientRect = () => rectOf(start, height, 0);
+      } else {
+        const blockTop = cursor;
+        child.getBoundingClientRect = () => rectOf(blockTop, 30, 0);
+        cursor += 30;
+      }
+      cursor += 10;
+    });
+  };
+  assignRects();
+
+  // Block-level author attribution is present on top-level blocks.
+  expect(el.querySelectorAll("[data-author-id]").length).toBeGreaterThanOrEqual(4);
+  expect(el.querySelectorAll("[data-author-avatar]").length).toBeGreaterThanOrEqual(3);
+
+  // Hovering a bullet list item (Beta at y=80) shows BOTH the top-level block handle AND the list-item handle.
+  const bulletItems = Array.from(el.querySelectorAll("ul:not([data-type='taskList']) > li"));
+  fireEvent.mouseMove(bulletItems[1]!, { clientY: 80 });
+  expect(await screen.findByRole("button", { name: t("docBlockHandle") })).toBeTruthy();
+  const itemHandle = await screen.findByRole("button", { name: t("docListItemHandle") });
+  expect(itemHandle).toBeTruthy();
+
+  // Dragging Beta (index 1) above Alpha (y=45) reorders sibling items within the bullet list.
+  const dt = { setData: () => {}, getData: () => "", effectAllowed: "move", dropEffect: "move" };
+  fireEvent.dragStart(itemHandle, { dataTransfer: dt });
+  dispatchDrag(wrapper, "dragover", 45, dt);
+  expect(wrapper.querySelector('[data-list-item-drop-indicator="0"]')).toBeTruthy();
+  dispatchDrag(wrapper, "drop", 45, dt);
+  fireEvent.dragEnd(itemHandle);
+  expect(ed.state.doc.child(1).child(0).textContent).toBe("Beta");
+  expect(ed.state.doc.child(1).child(1).textContent).toBe("Alpha");
+  expect(ed.state.doc.child(1).child(2).textContent).toBe("Gamma");
+
+  // Open list-item menu on Beta (now index 0) -> marks Bulleted list current, duplicate inserts copy below.
+  assignRects();
+  const updatedBullets = Array.from(el.querySelectorAll("ul:not([data-type='taskList']) > li"));
+  fireEvent.mouseMove(updatedBullets[0]!, { clientY: 50 });
+  fireEvent.click(await screen.findByRole("button", { name: t("docListItemHandle") }));
+  const itemMenu = await screen.findByRole("menu", { name: t("docListItemMenuLabel") });
+  expect(within(itemMenu).getByRole("menuitem", { name: t("docBlockBullet") }).getAttribute("aria-current")).toBe("true");
+  fireEvent.click(within(itemMenu).getByRole("menuitem", { name: t("docBlockDuplicate") }));
+  expect(ed.state.doc.child(1).childCount).toBe(4);
+  expect(ed.state.doc.child(1).child(1).textContent).toBe("Beta");
+
+  // Delete the duplicated Beta (index 1) via list-item menu.
+  assignRects();
+  const afterDupBullets = Array.from(el.querySelectorAll("ul:not([data-type='taskList']) > li"));
+  fireEvent.mouseMove(afterDupBullets[1]!, { clientY: 80 });
+  fireEvent.click(await screen.findByRole("button", { name: t("docListItemHandle") }));
+  const delMenu = await screen.findByRole("menu", { name: t("docListItemMenuLabel") });
+  fireEvent.click(within(delMenu).getByRole("menuitem", { name: t("docBlockDelete") }));
+  expect(ed.state.doc.child(1).childCount).toBe(3);
+
+  // Hovering a task item shows its own list-item handle and lets turning it into a numbered list.
+  assignRects();
+  const taskItems = Array.from(el.querySelectorAll("ul[data-type='taskList'] > li"));
+  expect(taskItems).toHaveLength(2);
+  const taskTop = taskItems[0]!.getBoundingClientRect().top + 10;
+  fireEvent.mouseMove(taskItems[0]!, { clientY: taskTop });
+  fireEvent.click(await screen.findByRole("button", { name: t("docListItemHandle") }));
+  const taskMenu = await screen.findByRole("menu", { name: t("docListItemMenuLabel") });
+  expect(within(taskMenu).getByRole("menuitem", { name: t("docBlockTasks") }).getAttribute("aria-current")).toBe("true");
+  fireEvent.click(within(taskMenu).getByRole("menuitem", { name: t("docBlockOrdered") }));
+  expect(ed.state.doc.child(3).type.name).toBe("orderedList");
+  expect(ed.state.doc.child(3).child(0).textContent).toBe("Task one");
+  expect(ed.state.doc.child(4).type.name).toBe("taskList");
+  expect(ed.state.doc.child(4).child(0).textContent).toBe("Task two");
+
+  // Top-level block drag still works unchanged: drag Intro paragraph (0) below bullet list (gap 2).
+  assignRects();
+  fireEvent.mouseMove(wrapper, { clientY: 15 });
+  const topHandle = await screen.findByRole("button", { name: t("docBlockHandle") });
+  const bulletBottom = el.querySelector("ul:not([data-type='taskList'])")!.getBoundingClientRect().bottom;
+  fireEvent.dragStart(topHandle, { dataTransfer: dt });
+  dispatchDrag(wrapper, "dragover", bulletBottom - 2, dt);
+  dispatchDrag(wrapper, "drop", bulletBottom - 2, dt);
+  fireEvent.dragEnd(topHandle);
+  expect(ed.state.doc.child(0).type.name).toBe("bulletList");
+  expect(ed.state.doc.child(1).textContent).toBe("Intro paragraph");
 });
