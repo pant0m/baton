@@ -128,7 +128,7 @@ test("settings open as a dialog over the current page, switch sections, and clos
   await link(sections, t("appearance")).click();
   await expect(page).toHaveURL(`/${owner.slug}/settings/appearance`);
   await page.goto(`/${owner.slug}/settings`);
-  await expect(link(sections, t("statuses"))).toHaveAttribute("aria-current", "page");
+  await expect(link(sections, t("settingsGeneral"))).toHaveAttribute("aria-current", "page");
   await closeSettings(page);
   await expect(page).toHaveURL(`/${owner.slug}/issues`);
 });
