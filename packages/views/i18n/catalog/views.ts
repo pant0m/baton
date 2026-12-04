@@ -43,7 +43,6 @@ export const viewMessages = {
   viewUpdated: "已更新视图「{name}」。",
   viewDeleted: "已删除视图「{name}」。",
   viewsDirectoryTitle: "全部视图",
-  viewsDirectorySubtitle: "集中管理内置工作视图与已保存的个人/工作区视图。",
   viewsBuiltInSection: "内置视图",
   viewsSavedSection: "已保存视图",
   viewsSavedEmpty: "还没有保存任何自定义视图。在任务列表配置筛选后可保存为视图，或直接在此新建。",

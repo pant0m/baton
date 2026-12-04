@@ -84,15 +84,12 @@ export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {})
   const content = (
     <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
       {!embedded && (
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div className="grid min-w-0 gap-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-title font-semibold tracking-tight text-ink">{t("myReviews")}</h1>
-              {hasReviews && (
-                <Badge tone="warning">{t("myReviewsPendingCount", { count: reviews.length })}</Badge>
-              )}
-            </div>
-            <p className="text-control text-muted">{t("myReviewsIntro")}</p>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-title font-semibold tracking-tight text-ink">{t("myReviews")}</h1>
+            {hasReviews && (
+              <Badge tone="warning">{t("myReviewsPendingCount", { count: reviews.length })}</Badge>
+            )}
           </div>
         </header>
       )}

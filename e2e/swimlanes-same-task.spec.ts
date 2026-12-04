@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
-import { workspace, write } from "./support/work";
+import { switchIssueLayout, workspace, write } from "./support/work";
 
 async function apiWrite<T>(
   page: Page,
@@ -173,7 +173,7 @@ test("same-task swimlanes E2E: parent-task horizontal board swimlanes, cross-col
     await expect(subReviewCard).toHaveAttribute("data-family-highlighted", "true");
 
     // 3. Switch to `泳道` (`swimlane`) view and verify horizontal Parent-Task Swimlane + Saved View round-trip.
-    await page.getByRole("button", { name: t("issueSwimlaneView"), exact: true }).click();
+    await switchIssueLayout(page, "issueSwimlaneView");
     const swimlaneRegion = page.getByRole("region", { name: t("swimlaneBoardLabel") });
     await expect(swimlaneRegion).toBeVisible();
 
@@ -197,7 +197,7 @@ test("same-task swimlanes E2E: parent-task horizontal board swimlanes, cross-col
     await saveDialog.getByRole("button", { name: t("save"), exact: true }).click();
     await expect(saveDialog).toBeHidden();
 
-    await page.getByRole("button", { name: t("issueBoardView"), exact: true }).click();
+    await switchIssueLayout(page, "issueBoardView");
     await expect(page.getByRole("region", { name: t("swimlaneBoardLabel") })).toBeHidden();
 
     await page.getByRole("button", { name: t("viewMenuModified", { name: "主任务全局泳道" }), exact: true }).click();
@@ -205,7 +205,8 @@ test("same-task swimlanes E2E: parent-task horizontal board swimlanes, cross-col
     await expect(page.getByRole("region", { name: t("swimlaneBoardLabel") })).toBeVisible();
 
     // Move `subTodo` inside the swimlane from Todo -> In Progress.
-    await parentSwimlane.getByRole("button", { name: t("issueMove", { name: subTodo.identifier }) }).click();
+    await parentSwimlane.getByRole("button", { name: t("issueContextMenu", { name: subTodo.identifier }) }).click();
+    await page.getByRole("menuitem", { name: t("issueActionMove"), exact: true }).click();
     await page.getByRole("menuitem", { name: t("issueMoveToTop", { status: t("statusInProgress") }) }).click();
     const inProgressCell = parentSwimlane.locator(`[data-swimlane-cell="parent:${parentIssue.id}:in_progress"]`);
     await expect(inProgressCell.getByRole("link", { name: "编写结算对账任务" })).toBeVisible();

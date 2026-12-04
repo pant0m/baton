@@ -30,6 +30,21 @@ export function filterPill(facet: MessageKey, option: string) {
   return screen.queryByRole("button", { name: t("issueFilterPillRemove", { label: `${t(facet)}: ${option}` }) });
 }
 
+export async function switchLayout(labelKey: "issueBoardView" | "issueListView" | "issueTableView" | "issueSwimlaneView" | "issueGanttView") {
+  fireEvent.click(screen.getByRole("button", { name: t("issueDisplayButton") }));
+  const popover = await screen.findByRole("dialog", { name: t("issueDisplayButton") });
+  fireEvent.click(within(popover).getByRole("button", { name: t(labelKey) }));
+  fireEvent.keyDown(popover, { key: "Escape" });
+}
+
+export async function currentLayoutPressed(labelKey: "issueBoardView" | "issueListView" | "issueTableView" | "issueSwimlaneView" | "issueGanttView") {
+  fireEvent.click(screen.getByRole("button", { name: t("issueDisplayButton") }));
+  const popover = await screen.findByRole("dialog", { name: t("issueDisplayButton") });
+  const pressed = within(popover).getByRole("button", { name: t(labelKey) }).getAttribute("aria-pressed");
+  fireEvent.keyDown(popover, { key: "Escape" });
+  return pressed;
+}
+
 const date = "2026-11-27T00:00:00Z";
 const alice = { type: "member", id: "alice" };
 export const project = {
@@ -159,6 +174,7 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/issue-views") return Response.json({ views: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
+    if (path === "/api/pins") return Response.json({ pins: [] });
     if (path === "/api/docs") return Response.json({ docs: [] });
     if (path === "/api/members") return Response.json({
       members: [{ user_id: "alice", name: "Alice", email: "alice@example.test", role: "owner" }],

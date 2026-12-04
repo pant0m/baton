@@ -68,6 +68,15 @@ func TestIssueViewsIncludeCountsAndExtendedDisplayFilters(t *testing.T) {
 	assertStatusError(t, resp, body, 400, "validation", "filters.group_by")
 }
 
+func TestIssueViewsReadCardDisplayPreferences(t *testing.T) {
+	f := newIssueFixture(t)
+	id, _ := f.createView(t, `{"name":"Metadata only","layout":"board","filters":{"card_properties":[],"card_updated_at":true}}`)
+	resp, body := f.viewRequest(t, "GET", "/"+id, "")
+	filters := viewFilters(t, projectFields(t, resp, body, 200))
+	issueField(t, filters, "card_properties", `[]`)
+	issueField(t, filters, "card_updated_at", `true`)
+}
+
 func TestProjectActivitiesEndpoint(t *testing.T) {
 	f := newIssueFixture(t)
 	projPath, _ := f.projectFixture.create(t, `{"name":"AlphaProj"}`)

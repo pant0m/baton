@@ -1,5 +1,5 @@
 import {
-  boardColumnQueryOptions, type Agent, type BoardColumnFilters, type CardPropertyKey, type Issue, type Member,
+  boardColumnQueryOptions, type Agent, type BoardColumnFilters, type CardPropertyKey, type Member,
   type ProjectListItem,
 } from "@baton/core";
 import { Button, CollapseColumnIcon, Menu, PlusIcon } from "@baton/ui";
@@ -12,7 +12,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 import type { DropSlot } from "./drop-plan";
-import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
+import { IssueCard, IssueRow } from "./issue-card";
 
 function DropArea({ statusKey, other, slot, disabled, pointerOnly, children }: {
   statusKey: string;
@@ -35,8 +35,7 @@ function StatusDot({ color }: { color?: string }) {
 
 export function BoardColumn({
   statusKey, filters, other, list, blocked, collapsed = false, onToggleCollapse, onQuickCreate, onHideColumn,
-  color, members, membersTruncated, agents, projects, cardProperties, statusName, destinations, onMove,
-  onQuickPriority, onQuickUnassign, onCopyLink, onQuickDelete, restoreMenuFocus,
+  color, members, membersTruncated, agents, projects, cardProperties, statusName, restoreMenuFocus,
 }: {
   statusKey: string;
   filters: BoardColumnFilters;
@@ -54,12 +53,6 @@ export function BoardColumn({
   projects?: readonly ProjectListItem[];
   cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
-  destinations: (issue: Issue) => string[];
-  onMove: (issue: Issue, target: MoveTarget) => void;
-  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
-  onQuickUnassign?: (issue: Issue) => void;
-  onCopyLink?: (issue: Issue) => void;
-  onQuickDelete?: (issue: Issue) => void;
   restoreMenuFocus: () => void;
 }) {
   const { id: wsId } = useWorkspace();
@@ -77,11 +70,9 @@ export function BoardColumn({
   const empty = !!query.data && cards.length === 0;
   const emptyText = t("issueColumnEmpty");
   const listItems = <ul className={list ? "divide-y divide-divider/80" : "grid gap-2"} aria-labelledby={heading}>
-    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} projects={projects} cardProperties={cardProperties} statusName={statusName}
-        statuses={destinations(issue)} blocked={blocked} other={other}
-        previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id}
-        onMove={target => onMove(issue, target)}
-        onQuickPriority={onQuickPriority} onQuickUnassign={onQuickUnassign} onCopyLink={onCopyLink} onQuickDelete={onQuickDelete} />)}
+    {cards.map((issue, index) => <Card key={issue.id} issue={issue} members={members} membersTruncated={membersTruncated} agents={agents} projects={projects} cardProperties={cardProperties}
+        blocked={blocked} other={other} reorderable={!other}
+        previous={other ? undefined : cards[index - 1]?.id} next={other ? undefined : cards[index + 1]?.id} />)}
   </ul>;
   const more = query.hasNextPage && (
     <Button variant="ghost" size="sm" className="w-full" loading={query.isFetchingNextPage}

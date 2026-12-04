@@ -92,7 +92,8 @@ type IssueViewFilters struct {
 	SortBy          string            `json:"sort_by,omitempty"`
 	SortDir         string            `json:"sort_dir,omitempty"`
 	IncludeSubtasks *bool             `json:"include_subtasks,omitempty"`
-	CardProperties  []string          `json:"card_properties,omitempty"`
+	CardProperties  *[]string         `json:"card_properties,omitempty"`
+	CardUpdatedAt   *bool             `json:"card_updated_at,omitempty"`
 	Pinned          *bool             `json:"pinned,omitempty"`
 }
 
@@ -314,7 +315,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				}
 				out.SortDir = *text
 			}
-		case "subscribed", "include_subtasks", "pinned":
+		case "subscribed", "include_subtasks", "pinned", "card_updated_at":
 			var flag *bool
 			if err := json.Unmarshal(value, &flag); err != nil || flag == nil {
 				return invalid(key + " must be a boolean")
@@ -327,6 +328,8 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				out.IncludeSubtasks = &v
 			case "pinned":
 				out.Pinned = &v
+			case "card_updated_at":
+				out.CardUpdatedAt = &v
 			}
 		case "card_properties":
 			var props []*string
@@ -343,7 +346,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 					list = append(list, *item)
 				}
 			}
-			out.CardProperties = list
+			out.CardProperties = &list
 		case "priorities", "label_ids", "project_ids", "assignees", "creators":
 			var items []*string
 			if err := json.Unmarshal(value, &items); err != nil || items == nil {

@@ -68,11 +68,8 @@ export function MyIssuesPage() {
   return (
     <TasksShell activeSection="my-issues">
     <section className="mx-auto grid w-full max-w-5xl min-w-0 gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid min-w-0 gap-1">
-          <h1 className="text-title font-semibold tracking-tight text-ink">{t("myIssues")}</h1>
-          <p className="text-control text-muted">{t("myIssuesIntro")}</p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-title font-semibold tracking-tight text-ink">{t("myIssues")}</h1>
         <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
       </header>
       <SegmentedControl label={t("myIssuesTabs")} value={tab} onChange={setTab} className="justify-self-start"

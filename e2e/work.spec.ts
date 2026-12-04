@@ -137,6 +137,7 @@ test("drag a card to another column and within a column; the order survives a re
     ["moveDown", ["Third card", "Second card", "First card"]],
   ] as const) {
     await move.press("Enter");
+    await page.getByRole("menuitem", { name: t("issueActionMove"), exact: true }).press("Enter");
     const response = moveResponse(page, b.id);
     const refreshed = page.waitForResponse(async read => {
       const url = new URL(read.url());
@@ -240,6 +241,7 @@ test("a workflow hands the issue to another member after confirmation", async ({
     await expect(workflow.locator("option:checked")).toHaveText("Review flow");
     const issue = await createIssue(page, "Review release notes");
     await moveButton(page, issue.identifier).click();
+    await page.getByRole("menuitem", { name: t("issueActionMove"), exact: true }).click();
     await page.getByRole("menuitem", { name: t("issueMoveToTop", { status: t("statusInProgress") }) }).click();
     const confirm = page.getByRole("dialog", { name: t("issueConfirmMove") });
     await expect(confirm.getByText(t("issueHandoffMove", { status: t("statusInProgress"), member: member.name }))).toBeVisible();

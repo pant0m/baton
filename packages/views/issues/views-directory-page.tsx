@@ -147,11 +147,8 @@ export function ViewsDirectoryPage() {
   return (
     <TasksShell activeSection="views">
     <section className="mx-auto grid max-w-5xl gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1">
-          <h1 className="text-title font-semibold tracking-tight">{t("viewsDirectoryTitle")}</h1>
-          <p className="text-control text-muted">{t("viewsDirectorySubtitle")}</p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-title font-semibold tracking-tight">{t("viewsDirectoryTitle")}</h1>
         <Button onClick={() => setCreating(true)}>+ {t("viewsNewButton")}</Button>
       </header>
 

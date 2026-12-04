@@ -14,12 +14,13 @@ import {
   type InboxItem,
   type InboxTab,
 } from "@baton/core";
-import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone } from "@baton/ui";
+import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
@@ -102,18 +103,24 @@ export function InboxPage() {
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();
+  const publicUrl = usePublicServerUrl();
   const { pathname, search, push, replace } = useNavigation();
   const requestedTab = new URLSearchParams(search).get("tab");
   const showingReviews = requestedTab === "reviews";
   const tab = requestedTab === "snoozed" || requestedTab === "archived" ? requestedTab : "inbox";
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
+  const contextMenuSeq = useRef(0);
+  const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
   const root = useRef<HTMLElement>(null);
   const selectionButtons = useRef(new Map<string, HTMLButtonElement>());
 
   if (selection && (showingReviews || selection.tab !== tab)) {
     setSelection(undefined);
     setSnoozeRequest(0);
+  }
+  if (contextMenu && (showingReviews || contextMenu.tab !== tab)) {
+    setContextMenu(null);
   }
 
   const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
@@ -199,9 +206,17 @@ export function InboxPage() {
     setSelection(undefined);
   }
 
+  function openContextMenu(item: InboxItem, point?: MenuAnchor["point"]) {
+    const trigger = selectionButtons.current.get(item.id);
+    if (!trigger) return;
+    contextMenuSeq.current += 1;
+    setContextMenu({ seq: contextMenuSeq.current, itemId: item.id, anchor: { trigger, point }, tab });
+  }
+
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (shouldIgnorePageShortcut(event) || isGlobalChordPending() || !items?.length) return;
     const target = event.target;
+    if (target instanceof Element && target.closest('[role="menu"]')) return;
     if (target instanceof HTMLElement && target !== document.body && !root.current?.contains(target)) return;
     const key = event.key.toLowerCase();
     if (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup") {
@@ -245,15 +260,12 @@ export function InboxPage() {
   return (
     <TasksShell activeSection="inbox">
     <section ref={root} className={`mx-auto grid w-full min-w-0 gap-5 ${selected ? "max-w-6xl" : "max-w-5xl"}`}>
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid min-w-0 gap-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-title font-semibold tracking-tight text-ink">{t("inboxTitle")}</h1>
-            {!showingReviews && unreadCount > 0 && (
-              <Badge tone="info">{t("inboxUnreadBadge", { count: unreadCount })}</Badge>
-            )}
-          </div>
-          <p className="text-control text-muted">{t("inboxIntro")}</p>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h1 className="text-title font-semibold tracking-tight text-ink">{t("inboxTitle")}</h1>
+          {!showingReviews && unreadCount > 0 && (
+            <Badge tone="info">{t("inboxUnreadBadge", { count: unreadCount })}</Badge>
+          )}
         </div>
         {!showingReviews && unreadCount > 0 && (
           <Button
@@ -334,6 +346,7 @@ export function InboxPage() {
                 selected={selected?.id === item.id}
                 onSelect={() => selected?.id === item.id ? closePreview() : select(item, itemIndex)}
                 onOpen={() => openItem(item)}
+                onContextMenu={point => openContextMenu(item, point)}
                 register={element => {
                   if (element) selectionButtons.current.set(item.id, element);
                   else selectionButtons.current.delete(item.id);
@@ -343,6 +356,65 @@ export function InboxPage() {
             </ul>
           </div>
         )}
+        {(() => {
+          const contextItem = contextMenu ? items?.find(item => item.id === contextMenu.itemId) : undefined;
+          if (!contextMenu || !contextItem) return null;
+          const controls = actions(contextItem);
+          const target = inboxItemTarget(workspace.slug, contextItem);
+          const menuItems: MenuItem[] = [
+            ...(target ? [{
+              id: "open-new-tab",
+              label: t("openInNewTab"),
+              onSelect: () => {
+                openItem(contextItem);
+                const base = publicUrl || (typeof window !== "undefined" ? window.location.origin : "");
+                window.open(base ? `${base}${target}` : target, "_blank", "noopener,noreferrer");
+              },
+            }] : []),
+            ...(tab !== "archived" ? [{
+              id: "toggle-read",
+              label: t(controls.unread ? "inboxMarkRead" : "inboxMarkUnread"),
+              disabled: controls.busy,
+              separatorBefore: Boolean(target),
+              onSelect: controls.onToggleRead,
+            }] : []),
+            ...(tab === "inbox" ? [{
+              id: "snooze",
+              label: t("inboxSnooze"),
+              disabled: controls.busy,
+              submenu: [
+                { id: "snooze:1h", label: t("inboxSnooze1h"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("1h")) },
+                { id: "snooze:3h", label: t("inboxSnooze3h"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("3h")) },
+                { id: "snooze:tomorrow", label: t("inboxSnoozeTomorrow"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("tomorrow")) },
+                { id: "snooze:nextWeek", label: t("inboxSnoozeNextWeek"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("nextWeek")) },
+              ],
+            }] : []),
+            ...(tab === "snoozed" ? [{
+              id: "unsnooze",
+              label: t("inboxUnsnooze"),
+              disabled: controls.busy,
+              separatorBefore: true,
+              onSelect: controls.onUnsnooze,
+            }] : []),
+            {
+              id: "archive",
+              label: t(tab === "archived" ? "inboxUnarchive" : "inboxArchive"),
+              disabled: controls.busy,
+              separatorBefore: tab === "archived" && Boolean(target),
+              onSelect: controls.onArchive,
+            },
+          ];
+          return (
+            <Menu
+              key={contextMenu.seq}
+              label={t("inboxContextMenu")}
+              anchor={contextMenu.anchor}
+              panelClassName="w-48"
+              items={menuItems}
+              onDismiss={() => setContextMenu(null)}
+            />
+          );
+        })()}
         <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
       </>}
     </section>
@@ -358,6 +430,7 @@ function InboxRow({
   selected,
   onSelect,
   onOpen,
+  onContextMenu,
   register,
 }: {
   item: InboxItem;
@@ -367,6 +440,7 @@ function InboxRow({
   selected: boolean;
   onSelect: () => void;
   onOpen: () => void;
+  onContextMenu: (point?: MenuAnchor["point"]) => void;
   register: (element: HTMLButtonElement | null) => void;
 }) {
   const unread = !item.readAt;
@@ -377,7 +451,18 @@ function InboxRow({
     <li
       data-inbox-item-id={item.id}
       data-unread={unread ? "true" : "false"}
-      className={`group flex min-w-0 flex-col gap-2 px-4 py-3 transition-colors ${!split ? "sm:flex-row sm:items-start sm:justify-between sm:gap-4" : ""} ${
+      onContextMenu={event => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        const { clientX: x, clientY: y } = event;
+        onContextMenu(x || y ? { x, y } : undefined);
+      }}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        onContextMenu(undefined);
+      }}
+      className={`group flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 transition-colors ${!split ? "sm:flex-row sm:items-center sm:justify-between sm:gap-3" : ""} ${
         selected ? "bg-info-surface/60 ring-1 ring-inset ring-info-ink/30" :
           unread ? "bg-info-surface/20 hover:bg-info-surface/35" : "hover:bg-surface-subtle/50"
       }`}
@@ -445,12 +530,17 @@ function InboxRow({
         </div>
       </div>
 
-      {!selected && <div className={`flex min-w-0 flex-wrap items-center gap-1 self-end ${!split ? "sm:self-center" : ""}`}>
-        <InboxActions {...actions} />
-        {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
-          {t("inboxOpenItem")}
-        </NavigationLink>}
-      </div>}
+      {!selected && (
+        <div
+          data-inbox-actions=""
+          className={`flex min-w-0 flex-wrap items-center gap-1 self-end opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${!split ? "sm:self-center" : ""}`}
+        >
+          <InboxActions {...actions} />
+          {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
+            {t("inboxOpenItem")}
+          </NavigationLink>}
+        </div>
+      )}
     </li>
   );
 }

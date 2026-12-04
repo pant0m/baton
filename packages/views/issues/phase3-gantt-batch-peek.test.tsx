@@ -12,7 +12,7 @@ import { CommentThread } from "./comment-thread";
 import { getTodayIsoDate } from "./gantt-view";
 import { IssuePage } from "./issue-page";
 import { IssuesPage } from "./issues-page";
-import { failure, issue, labelSummary, mountIssues, toggleFilter } from "./issue-test-support";
+import { failure, issue, labelSummary, mountIssues, switchLayout, toggleFilter } from "./issue-test-support";
 
 const date = "2026-12-01T10:00:00Z";
 const future = "2026-12-01T14:00:00Z";
@@ -86,7 +86,7 @@ test("validates start/due date order in CreateIssueDialog, renders GanttView wit
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   // Switch to Gantt layout.
-  fireEvent.click(screen.getByRole("button", { name: t("issueGanttView") }));
+  await switchLayout("issueGanttView");
   const ganttRegion = await screen.findByRole("region", { name: t("ganttViewLabel") });
   expect(ganttRegion.querySelector('[data-gantt-bar="ACM-1"]')).toBeTruthy();
   expect(ganttRegion.querySelector('[data-gantt-bar="ACM-2"]')).toBeTruthy();
@@ -154,7 +154,7 @@ test("supports List multi-select checkboxes, Shift-click range selection, BatchA
   });
 
   await screen.findByRole("link", { name: "Row one" });
-  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  await switchLayout("issueListView");
 
   const cb1 = await screen.findByRole("checkbox", { name: t("batchSelectIssue", { identifier: "ACM-1" }) });
   const cb2 = screen.getByRole("checkbox", { name: t("batchSelectIssue", { identifier: "ACM-2" }) });
@@ -740,7 +740,7 @@ test("defers a batch assignment with one status and assignee update", async () =
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  await switchLayout("issueListView");
   fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
   const toolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
   fireEvent.change(within(toolbar).getByLabelText(t("batchActionAssignee")), { target: { value: `agent:${activeAgent.id}` } });
@@ -766,7 +766,7 @@ test("batch backlog exit defers assigned issues including tasks waiting on prere
     },
   });
   await screen.findByRole("link", { name: "Task 1" });
-  fireEvent.click(screen.getByRole("button", { name: t("issueListView") }));
+  await switchLayout("issueListView");
   fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
   const toolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
   fireEvent.change(within(toolbar).getByLabelText(t("batchActionStatus")), { target: { value: "todo" } });

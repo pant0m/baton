@@ -8,7 +8,7 @@ import { signalGroup } from "./support/env";
 import { expectDialogReachableAcrossViewports } from "./support/layout";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
-import { chooseIssueProperty, column, createIssue, issueLink, workspace } from "./support/work";
+import { chooseIssueProperty, column, createIssue, issueLink, switchIssueLayout, workspace } from "./support/work";
 
 type Run = { id: string; status: string; attempt: number; retry_of_run_id: string | null; failure_kind: string | null };
 type ButtonKey = MessageKey;
@@ -276,7 +276,7 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await filterAssignee(user.name);
       await expect(issueLink(page, title)).toBeVisible();
       await expect(issueLink(page, unrelated)).toBeHidden();
-      await button(page, "issueListView").click();
+      await switchIssueLayout(page, "issueListView");
       const removeReviewer = page.getByRole("button", {
         name: t("issueFilterPillRemove", { label: `${t("issueFilterFacetAssignee")}: ${user.name}` }),
       });

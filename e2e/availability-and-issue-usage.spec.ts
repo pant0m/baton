@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { withDaemon } from "./support/daemon";
 import { observeRealtime } from "./support/realtime";
-import { chooseIssueProperty, column, issueLink, startDrag, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, issueLink, startDrag, switchIssueLayout, workspace, write } from "./support/work";
 
 async function agent(page: Page, workspaceId: string, name: string, runtimeId?: string) {
   const response = await write(page, "POST", "/api/agents", workspaceId, { name, runtime_id: runtimeId });
@@ -138,7 +138,7 @@ test("drag and batch moves defer the start while saving the new status", async (
   await defer.click();
   await expect(issueLink(todo, "Review after the drag")).toBeVisible();
 
-  await page.getByRole("button", { name: t("issueListView"), exact: true }).click();
+  await switchIssueLayout(page, "issueListView");
   await page.getByRole("checkbox", { name: t("batchSelectIssue", { identifier: batched.identifier }), exact: true }).check();
   const toolbar = page.getByRole("toolbar", { name: t("batchToolbarLabel") });
   await toolbar.getByLabel(t("batchActionStatus"), { exact: true }).selectOption("todo");

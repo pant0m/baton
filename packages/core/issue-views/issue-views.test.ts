@@ -279,3 +279,42 @@ test("saved views round-trip created_window and updated_window, omit unset windo
     }),
   ).toBe(false);
 });
+
+test("saved views round-trip custom card_properties and card_updated_at and tolerate malformed values", async () => {
+  const withUpdatedOnly = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], card_properties: [], card_updated_at: true },
+  });
+  expect(withUpdatedOnly.cardProperties).toEqual(["updatedAt"]);
+
+  const explicitEmpty = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], card_properties: [] },
+  });
+  expect(explicitEmpty.cardProperties).toEqual([]);
+
+  const malformed = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], card_properties: ["bogus"], card_updated_at: "yes" },
+  });
+  expect(malformed.cardProperties).toBeUndefined();
+
+  const customCreate = client(() => Response.json(wire, { status: 201 }));
+  await customCreate.api.createIssueView({
+    name: "Minimal",
+    snapshot: { layout: "board", hiddenColumns: [], filters: {}, cardProperties: ["assignee", "updatedAt"] },
+  });
+  expect((sent(customCreate.fetch).body as { filters: Record<string, unknown> }).filters).toMatchObject({
+    card_properties: ["assignee"],
+    card_updated_at: true,
+  });
+
+  const emptyCreate = client(() => Response.json(wire, { status: 201 }));
+  await emptyCreate.api.createIssueView({
+    name: "Bare",
+    snapshot: { layout: "board", hiddenColumns: [], filters: {}, cardProperties: [] },
+  });
+  const emptyFilters = (sent(emptyCreate.fetch).body as { filters: Record<string, unknown> }).filters;
+  expect(emptyFilters.card_properties).toEqual([]);
+  expect("card_updated_at" in emptyFilters).toBe(false);
+});

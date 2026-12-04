@@ -2,6 +2,19 @@ import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
 import { createIssueViewStore } from "./view-store";
 
+test("new card defaults apply to implicit and legacy defaults while explicit selections persist", () => {
+  const storage = createMemoryStorage();
+  storage.setItem("baton.issue-view.one.owner", JSON.stringify({
+    state: { cardProperties: ["priority", "assignee", "labels", "subtasks", "pr"] }, version: 0,
+  }));
+  const store = createIssueViewStore(storage, "one", "owner");
+  expect(store.getState().cardProperties).toEqual(expect.arrayContaining(["assignee", "priority", "updatedAt"]));
+  store.getState().applyView(undefined, { id: "custom", layout: "board", hiddenColumns: [], filters: {}, cardProperties: [] });
+  expect(createIssueViewStore(storage, "one", "owner").getState().cardProperties).toEqual([]);
+  store.getState().applyView(undefined, { id: "default", layout: "board", hiddenColumns: [], filters: {} });
+  expect(store.getState().cardProperties).toContain("updatedAt");
+});
+
 test("issue section choices persist separately by member, workspace and section", () => {
   const storage = createMemoryStorage();
   const store = createIssueViewStore(storage, "one", "owner");

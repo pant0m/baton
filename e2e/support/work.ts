@@ -64,8 +64,29 @@ export function column(page: Page, name: string) {
   return page.getByRole("region", { name, exact: true });
 }
 
+export type IssueLayoutKey =
+  | "issueBoardView"
+  | "issueListView"
+  | "issueTableView"
+  | "issueSwimlaneView"
+  | "issueGanttView";
+
+export async function switchIssueLayout(page: Page, layout: IssueLayoutKey) {
+  await page.getByRole("button", { name: t("issueDisplayButton"), exact: true }).click();
+  const display = page.getByRole("dialog", { name: t("issueDisplayButton") });
+  await display.getByRole("button", { name: t(layout), exact: true }).click();
+  await page.keyboard.press("Escape");
+}
+
+export async function expectIssueLayout(page: Page, layout: IssueLayoutKey) {
+  await page.getByRole("button", { name: t("issueDisplayButton"), exact: true }).click();
+  const display = page.getByRole("dialog", { name: t("issueDisplayButton") });
+  await expect(display.getByRole("button", { name: t(layout), exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+}
+
 export function moveButton(page: Page, identifier: string) {
-  return page.getByRole("button", { name: t("issueMove", { name: identifier }), exact: true });
+  return page.getByRole("button", { name: t("issueContextMenu", { name: identifier }), exact: true });
 }
 
 export async function startDrag(page: Page, identifier: string, target: Locator, verticalFraction: number, offset = 0) {

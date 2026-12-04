@@ -129,14 +129,7 @@ function SwimlaneCell({
   agents,
   projects,
   cardProperties,
-  statusName,
-  destinations,
-  onMove,
   onQuickCreate,
-  onQuickPriority,
-  onQuickUnassign,
-  onCopyLink,
-  onQuickDelete,
 }: {
   laneId: string;
   statusKey: string;
@@ -149,14 +142,7 @@ function SwimlaneCell({
   agents?: readonly Agent[];
   projects?: readonly ProjectListItem[];
   cardProperties?: readonly CardPropertyKey[];
-  statusName: (key: string) => string;
-  destinations: (issue: Issue) => string[];
-  onMove: (issue: Issue, target: MoveTarget) => void;
   onQuickCreate?: () => void;
-  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
-  onQuickUnassign?: (issue: Issue) => void;
-  onCopyLink?: (issue: Issue) => void;
-  onQuickDelete?: (issue: Issue) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `swimlane:${laneId}:status:${statusKey}`,
@@ -212,17 +198,11 @@ function SwimlaneCell({
                   agents={agents}
                   projects={projects}
                   cardProperties={cardProperties}
-                  statusName={statusName}
-                  statuses={destinations(issue)}
                   blocked={blocked}
                   other={other}
+                  reorderable={!other}
                   previous={other ? undefined : cards[idx - 1]?.id}
                   next={other ? undefined : cards[idx + 1]?.id}
-                  onMove={target => onMove(issue, target)}
-                  onQuickPriority={onQuickPriority}
-                  onQuickUnassign={onQuickUnassign}
-                  onCopyLink={onCopyLink}
-                  onQuickDelete={onQuickDelete}
                 />
               ))}
             </ul>
@@ -259,13 +239,7 @@ function SwimlaneRowSection({
   cardProperties,
   statusName,
   statusColor,
-  destinations,
-  onMove,
   onQuickCreate,
-  onQuickPriority,
-  onQuickUnassign,
-  onCopyLink,
-  onQuickDelete,
 }: {
   lane: ParentSwimlaneGroup;
   statusKeys: readonly string[];
@@ -281,13 +255,7 @@ function SwimlaneRowSection({
   cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
-  destinations: (issue: Issue) => string[];
-  onMove: (issue: Issue, target: MoveTarget) => void;
   onQuickCreate?: (preset: MatrixQuickCreatePreset) => void;
-  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
-  onQuickUnassign?: (issue: Issue) => void;
-  onCopyLink?: (issue: Issue) => void;
-  onQuickDelete?: (issue: Issue) => void;
 }) {
   const { slug } = useWorkspace();
   const familyCtx = useIssueFamilyContext();
@@ -369,10 +337,7 @@ function SwimlaneRowSection({
               <span className="text-control font-semibold text-muted">{t("swimlaneUnknownParentTitle")}</span>
             )
           ) : (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="text-[14px] font-semibold text-ink">{t("swimlaneStandaloneTitle")}</span>
-              <span className="text-caption text-muted">{t("swimlaneStandaloneHint")}</span>
-            </div>
+            <span className="text-[14px] font-semibold text-ink">{t("swimlaneStandaloneTitle")}</span>
           )}
         </div>
 
@@ -423,19 +388,12 @@ function SwimlaneRowSection({
                 agents={agents}
                 projects={projects}
                 cardProperties={cardProperties}
-                statusName={statusName}
-                destinations={destinations}
-                onMove={onMove}
                 onQuickCreate={onQuickCreate
                   ? () => onQuickCreate({
                     initialStatusKey: statusKey,
                     ...(parent ? { initialParent: parent.identifier } : {}),
                   })
                   : undefined}
-                onQuickPriority={onQuickPriority}
-                onQuickUnassign={onQuickUnassign}
-                onCopyLink={onCopyLink}
-                onQuickDelete={onQuickDelete}
               />
             );
           })}
@@ -553,13 +511,7 @@ export function BoardSwimlanes({
   cardProperties,
   statusName,
   statusColor,
-  destinations,
-  onMove,
   onQuickCreate,
-  onQuickPriority,
-  onQuickUnassign,
-  onCopyLink,
-  onQuickDelete,
   restoreMenuFocus,
 }: {
   workflowKeys: readonly string[];
@@ -575,13 +527,7 @@ export function BoardSwimlanes({
   cardProperties?: readonly CardPropertyKey[];
   statusName: (key: string) => string;
   statusColor: (key: string) => string | undefined;
-  destinations: (issue: Issue) => string[];
-  onMove: (issue: Issue, target: MoveTarget) => void;
   onQuickCreate?: (preset: MatrixQuickCreatePreset) => void;
-  onQuickPriority?: (issue: Issue, priority: Exclude<Issue["priority"], "unknown">) => void;
-  onQuickUnassign?: (issue: Issue) => void;
-  onCopyLink?: (issue: Issue) => void;
-  onQuickDelete?: (issue: Issue) => void;
   restoreMenuFocus: () => void;
 }) {
   const api = useApi();
@@ -771,13 +717,7 @@ export function BoardSwimlanes({
               cardProperties={cardProperties}
               statusName={statusName}
               statusColor={statusColor}
-              destinations={destinations}
-              onMove={onMove}
               onQuickCreate={onQuickCreate}
-              onQuickPriority={onQuickPriority}
-              onQuickUnassign={onQuickUnassign}
-              onCopyLink={onCopyLink}
-              onQuickDelete={onQuickDelete}
             />
           ))}
         </div>
@@ -832,16 +772,9 @@ export function BoardSwimlanes({
                           agents={agents}
                           projects={projects}
                           cardProperties={cardProperties}
-                          statusName={statusName}
-                          destinations={destinations}
-                          onMove={onMove}
                           onQuickCreate={onQuickCreate
                             ? () => onQuickCreate({ ...lane.quickCreatePreset, initialStatusKey: statusKey })
                             : undefined}
-                          onQuickPriority={onQuickPriority}
-                          onQuickUnassign={onQuickUnassign}
-                          onCopyLink={onCopyLink}
-                          onQuickDelete={onQuickDelete}
                         />
                       );
                     })}

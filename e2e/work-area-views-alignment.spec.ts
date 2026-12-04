@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { workspace, write } from "./support/work";
+import { switchIssueLayout, workspace, write } from "./support/work";
 
 test("work area alignment: built-in views, display popover, table & matrix swimlanes, searchable/advanced filters, views directory, and project tabs", async ({
   page,
@@ -62,13 +62,18 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   await tableSearch.fill("");
 
   // 2. Switch to Swimlane matrix view and group rows by Priority.
-  await page.getByRole("button", { name: t("issueSwimlaneView"), exact: true }).click();
+  await switchIssueLayout(page, "issueSwimlaneView");
   await page.getByRole("button", { name: t("issueGroupByPriority"), exact: true }).click();
   await expect(page.locator('[data-swimlane-id="priority:urgent"]')).toBeVisible();
   await expect(page.locator('[data-swimlane-id="priority:low"]')).toBeVisible();
 
-  // Switch back to Board view.
-  await page.getByRole("button", { name: t("issueBoardView"), exact: true }).click();
+  // Switch back to Board view and verify right-click context menu on a board card.
+  await switchIssueLayout(page, "issueBoardView");
+  await page.getByRole("link", { name: "Standalone unattached task" }).click({ button: "right" });
+  const cardMenu = page.getByRole("menu");
+  await expect(cardMenu.getByRole("menuitem", { name: t("issueActionRename"), exact: true })).toBeVisible();
+  await expect(cardMenu.getByRole("menuitem", { name: t("issueStatus"), exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   // 3. Test searchable Filter menu & Advanced AND/OR filter builder.
   await page.getByRole("button", { name: t("issueFilterButton"), exact: true }).click();

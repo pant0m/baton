@@ -206,10 +206,17 @@ test("v0.7.0 end-to-end: plugins, autopilots, quick actions, VCS PR webhooks, in
     await expect(page.getByText(issue.identifier).first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/mention:\/\//u)).toHaveCount(0);
     const inboxList = page.getByRole("list", { name: t("inboxTabInbox") });
-    await inboxList.getByRole("listitem").first().getByRole("button", { name: t("inboxSnooze") }).click();
+    const firstInboxRow = inboxList.getByRole("listitem").first();
+    await firstInboxRow.hover();
+    await firstInboxRow.getByRole("button", { name: t("inboxSnooze") }).click();
     await page.getByRole("menuitem", { name: t("inboxSnooze1h") }).click();
     await page.getByRole("button", { name: t("inboxTabSnoozed"), exact: true }).first().click();
-    await expect(page.getByRole("button", { name: t("inboxUnsnooze") }).first()).toBeVisible({ timeout: 10_000 });
+    const firstSnoozedRow = page.getByRole("list", { name: t("inboxTabSnoozed") }).getByRole("listitem").first();
+    await firstSnoozedRow.hover();
+    await expect(firstSnoozedRow.getByRole("button", { name: t("inboxUnsnooze") })).toBeVisible({ timeout: 10_000 });
+    await firstSnoozedRow.click({ button: "right" });
+    await expect(page.getByRole("menu", { name: t("inboxContextMenu") }).getByRole("menuitem", { name: t("inboxUnsnooze"), exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // PR merged webhook respects review gate on gated workflow, auto-transitions on standard workflow
     const gatedIssue = await apiPost<{ id: string; identifier: string }>(page, owner.id, "/api/issues", {
