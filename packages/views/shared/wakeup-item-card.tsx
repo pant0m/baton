@@ -83,6 +83,14 @@ export function WakeupItemCard({
       {wakeup.summary && <p className="text-muted wrap-anywhere">{wakeupDescription(wakeup)}</p>}
       <p className="text-ink line-clamp-2 wrap-anywhere">{wakeup.prompt}</p>
 
+      {(wakeup.lastCheckinNote || wakeup.lastCheckinAt) && (
+        <p className="text-muted wrap-anywhere">
+          {wakeup.lastCheckinNote
+            ? t("wakeupLastCheckin", { note: wakeup.lastCheckinNote })
+            : t("wakeupLastCheckinQuiet")}
+        </p>
+      )}
+
       {wakeup.failureReason && (
         <p className="text-danger-ink wrap-anywhere">{wakeup.failureReason}</p>
       )}

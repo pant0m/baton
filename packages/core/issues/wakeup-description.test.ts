@@ -15,8 +15,18 @@ const wire = {
 
 test("defaults fields omitted by older wakeup responses", () => {
   const wakeup = WakeupSchema.parse(wire);
-  expect(wakeup).toMatchObject({ kind: "time", condition: null, summary: "", firedReason: "", observed: "", createdRunId: null });
+  expect(wakeup).toMatchObject({ kind: "time", condition: null, summary: "", firedReason: "", observed: "", createdRunId: null, lastCheckinAt: null, lastCheckinNote: "" });
   expect(describeWakeup(wakeup)).toEqual({ key: "wakeupDescriptionTime" });
+});
+
+test("parses silent check-in audit fields when present", () => {
+  const wakeup = WakeupSchema.parse({
+    ...wire,
+    last_checkin_at: "2026-12-03T09:30:00Z",
+    last_checkin_note: "CI still running; nothing to report",
+  });
+  expect(wakeup.lastCheckinAt).toBe("2026-12-03T09:30:00Z");
+  expect(wakeup.lastCheckinNote).toBe("CI still running; nothing to report");
 });
 
 test.each([

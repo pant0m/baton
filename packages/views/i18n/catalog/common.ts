@@ -455,6 +455,8 @@ export const commonMessages = {
   wakeupPRMerged: "合并",
   wakeupPRClosed: "关闭",
   wakeupRetry: "重试唤醒",
+  wakeupLastCheckin: "最近静默检查：{note}",
+  wakeupLastCheckinQuiet: "最近一次检查无异常",
   wakeupStatusUnknown: "未知状态",
   wakeupPendingSummary: "{count} 个预约唤醒",
   wakeupScheduleButton: "预约唤醒",

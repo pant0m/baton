@@ -337,12 +337,18 @@ baton login                            # Browser OAuth-style local redirect logi
 baton login --token                    # Read API token from BATON_TOKEN or stdin
 baton whoami
 baton workspace list
+baton workspace get --output json      # Current workspace metadata and caller/originator role
 baton workspace use <workspace-slug>
+baton member list
+baton search "release" --category issue
 baton config get server_url
 
 # Issues, reviews & comments
 baton issue list --status todo --status in_progress --assignee me --limit 50
 baton issue get BAT-12 --output json
+baton issue children BAT-12
+baton issue pull-requests BAT-12
+baton issue batch update BAT-12 BAT-13 --status in_progress --priority high
 baton issue create --title "Audit release pipeline" --description-file ./desc.md --depends-on BAT-10 --depends-on BAT-11
 baton issue update BAT-12 --description-file ./updated-desc.md --revision 2
 baton issue dependency list BAT-12
@@ -357,8 +363,16 @@ baton issue comment list BAT-12
 baton comment pin BAT-12 <comment-uuid>
 baton issue ci-report BAT-12 --status failed --check "ci/test" --summary "2 unit tests failed" --pr-url https://github.com/org/repo/pull/42
 
-# Agents, squads, runtimes, projects, skills & IDE MCP
+# Agents, squads, runtimes, projects, inbox, wakeups, autopilots, skills & IDE MCP
 baton agent list
+baton agent copy <source-agent-id> --name "Reviewer Copy"
+baton project activities <project-id>
+baton project resource update <project-id> <resource-id> --label "Main Repo"
+baton project workflow preview <project-id> --workflow <workflow-id>
+baton inbox list --unread
+baton inbox snooze <item-id> --until 3h
+baton wakeup update <wakeup-id> --delay-minutes 30
+baton autopilot cron-preview --expr "0 9 * * *" --timezone Asia/Shanghai
 baton squad list
 baton squad get <squad-uuid>
 baton runtime list

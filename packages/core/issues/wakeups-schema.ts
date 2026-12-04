@@ -77,6 +77,8 @@ export const WakeupSchema = z
     status: WakeupStatusSchema,
     fired_run_id: z.string().nullish().transform(value => value ?? null),
     failure_reason: z.string().nullish().transform(value => value ?? ""),
+    last_checkin_at: timestamp.nullable().default(null),
+    last_checkin_note: z.string().nullish().transform(value => value ?? ""),
     created_at: timestamp,
     updated_at: timestamp,
   })
@@ -96,6 +98,8 @@ export const WakeupSchema = z
     fired_reason,
     created_run_id,
     failure_reason,
+    last_checkin_at,
+    last_checkin_note,
     created_at,
     updated_at,
     ...wakeup
@@ -116,6 +120,8 @@ export const WakeupSchema = z
     firedReason: fired_reason,
     createdRunId: created_run_id,
     failureReason: failure_reason,
+    lastCheckinAt: last_checkin_at,
+    lastCheckinNote: last_checkin_note,
     createdAt: created_at,
     updatedAt: updated_at,
   }));

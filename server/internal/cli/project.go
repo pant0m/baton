@@ -91,7 +91,9 @@ func projectCommand(deps Deps) *cobra.Command {
 		projectGetCommand(deps),
 		projectCreateCommand(deps),
 		projectUpdateCommand(deps),
+		projectActivitiesCommand(deps),
 		projectResourceCommand(deps),
+		projectWorkflowCommand(deps),
 	)
 	return cmd
 }
@@ -287,7 +289,12 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 
 func projectResourceCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "resource", Short: "Manage project resources"}
-	cmd.AddCommand(projectResourceListCommand(deps), projectResourceAddCommand(deps))
+	cmd.AddCommand(
+		projectResourceListCommand(deps),
+		projectResourceAddCommand(deps),
+		projectResourceUpdateCommand(deps),
+		projectResourceRemoveCommand(deps),
+	)
 	return cmd
 }
 
@@ -357,9 +364,9 @@ func projectResourceAddCommand(deps Deps) *cobra.Command {
 				ref["path"] = localPath
 				if cmd.Flags().Changed("mode") {
 					switch mode {
-					case "direct", "worktree", "docker_worktree":
+					case "in_place", "worktree", "docker_worktree":
 					default:
-						return usageError("--mode must be direct, worktree, or docker_worktree")
+						return usageError("--mode must be in_place, worktree, or docker_worktree")
 					}
 					ref["mode"] = mode
 				}
@@ -397,7 +404,223 @@ func projectResourceAddCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Base branch for pull requests (for --kind repository)")
 	cmd.Flags().StringVar(&machineID, "machine-id", "", "Daemon machine ID (for --kind local_directory)")
 	cmd.Flags().StringVar(&localPath, "path", "", "Local directory path (for --kind local_directory)")
-	cmd.Flags().StringVar(&mode, "mode", "", "Execution mode: direct, worktree, or docker_worktree (for --kind local_directory)")
+	cmd.Flags().StringVar(&mode, "mode", "", "Execution mode: in_place, worktree, or docker_worktree (for --kind local_directory)")
 	cmd.Flags().StringVar(&dockerImage, "docker-image", "", "Docker image for docker_worktree mode")
+	return cmd
+}
+
+func projectResourceUpdateCommand(deps Deps) *cobra.Command {
+	var (
+		label       string
+		gitRef      string
+		autoPR      bool
+		baseBranch  string
+		mode        string
+		dockerImage string
+		position    int
+	)
+	cmd := &cobra.Command{
+		Use:   "update <project-id> <resource-id>",
+		Short: "Update a project resource's label, position, or mutable ref settings",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			input := map[string]any{}
+			ref := map[string]any{}
+			if cmd.Flags().Changed("label") {
+				input["label"] = label
+			}
+			if cmd.Flags().Changed("position") {
+				if position < 0 {
+					return usageError("--position must be a non-negative integer")
+				}
+				input["position"] = position
+			}
+			if cmd.Flags().Changed("git-ref") {
+				ref["git_ref"] = gitRef
+			}
+			if cmd.Flags().Changed("auto-pr") {
+				ref["auto_pr"] = autoPR
+			}
+			if cmd.Flags().Changed("base-branch") {
+				ref["base_branch"] = baseBranch
+			}
+			if cmd.Flags().Changed("mode") {
+				switch mode {
+				case "in_place", "worktree", "docker_worktree":
+				default:
+					return usageError("--mode must be in_place, worktree, or docker_worktree")
+				}
+				ref["mode"] = mode
+			}
+			if cmd.Flags().Changed("docker-image") {
+				ref["docker_image"] = dockerImage
+			}
+			if len(ref) > 0 {
+				input["ref"] = ref
+			}
+			if len(input) == 0 {
+				return usageError("provide at least one field to update")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, projectPath(args[0])+"/resources/"+url.PathEscape(args[1]), input, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, tablePrinter[projectResourceRow](cmd, projectResourceColumns))
+		},
+	}
+	cmd.Flags().StringVar(&label, "label", "", "Display label for the resource")
+	cmd.Flags().IntVar(&position, "position", 0, "Non-negative display order position")
+	cmd.Flags().StringVar(&gitRef, "git-ref", "", "Git branch, tag, or commit ref (repository only)")
+	cmd.Flags().BoolVar(&autoPR, "auto-pr", false, "Automatically open pull requests (repository only)")
+	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Base branch for pull requests (repository only)")
+	cmd.Flags().StringVar(&mode, "mode", "", "Execution mode: in_place, worktree, or docker_worktree (local_directory only)")
+	cmd.Flags().StringVar(&dockerImage, "docker-image", "", "Docker image for docker_worktree mode (local_directory only)")
+	return cmd
+}
+
+func projectResourceRemoveCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "remove <project-id> <resource-id>",
+		Short: "Detach a resource from a project",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			if err := client.Do(cmd.Context(), http.MethodDelete, projectPath(args[0])+"/resources/"+url.PathEscape(args[1]), nil, nil); err != nil {
+				return err
+			}
+			if jsonOutput(cmd) {
+				raw, _ := json.Marshal(map[string]any{"removed": true, "project_id": args[0], "resource_id": args[1]})
+				return printJSON(cmd, client, raw)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed resource %s\n", terminalText(args[1]))
+			return err
+		},
+	}
+}
+
+type projectActivityRow struct {
+	ID              string `json:"id"`
+	IssueIdentifier string `json:"issue_identifier"`
+	Action          string `json:"action"`
+	CreatedAt       string `json:"created_at"`
+	IssueTitle      string `json:"issue_title"`
+}
+
+func (r projectActivityRow) cells() []string {
+	return []string{r.IssueIdentifier, r.Action, r.CreatedAt, r.IssueTitle}
+}
+
+func projectActivitiesCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "activities <project-id>",
+		Short: "List recent issue activities in a project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var res struct {
+				Activities json.RawMessage `json:"activities"`
+			}
+			if err := client.Do(cmd.Context(), http.MethodGet, projectPath(args[0])+"/activities", nil, &res); err != nil {
+				return err
+			}
+			return printCollection(cmd, client, res.Activities, tablePrinter[projectActivityRow](cmd, []string{"ISSUE", "ACTION", "CREATED_AT", "TITLE"}))
+		},
+	}
+}
+
+func parseProjectWorkflowRef(raw string) (*string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "default" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(trimmed)
+	if err != nil || id == uuid.Nil {
+		return nil, usageError("--workflow must be a workflow UUID or default")
+	}
+	s := id.String()
+	return &s, nil
+}
+
+func projectWorkflowCommand(deps Deps) *cobra.Command {
+	cmd := &cobra.Command{Use: "workflow", Short: "Preview and switch a project's workflow"}
+
+	var previewWF string
+	previewCmd := &cobra.Command{
+		Use:   "preview <project-id>",
+		Short: "Preview status remapping needed to switch a project's workflow",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			wfID, err := parseProjectWorkflowRef(previewWF)
+			if err != nil {
+				return err
+			}
+			path := projectPath(args[0]) + "/workflow-preview"
+			if wfID != nil {
+				path += "?workflow_id=" + url.QueryEscape(*wfID)
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodGet, path, nil, &raw); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, raw)
+		},
+	}
+	previewCmd.Flags().StringVar(&previewWF, "workflow", "", "Target workflow UUID (omit or 'default' for workspace default workflow)")
+
+	var (
+		setWF     string
+		remapArgs []string
+	)
+	setCmd := &cobra.Command{
+		Use:   "set <project-id>",
+		Short: "Switch a project's workflow (with optional --remap from=to pairs)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			wfID, err := parseProjectWorkflowRef(setWF)
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{"workflow_id": wfID}
+			if len(remapArgs) > 0 {
+				remap := make(map[string]string, len(remapArgs))
+				for _, entry := range remapArgs {
+					from, to, ok := strings.Cut(entry, "=")
+					from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+					if !ok || from == "" || to == "" {
+						return usageError("--remap entries must be formatted as from_status=to_status")
+					}
+					remap[from] = to
+				}
+				payload["remap"] = remap
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPut, projectPath(args[0])+"/workflow", payload, &raw); err != nil {
+				return err
+			}
+			return printProjectResource(cmd, client, raw, false)
+		},
+	}
+	setCmd.Flags().StringVar(&setWF, "workflow", "", "Target workflow UUID (omit or 'default' for workspace default workflow)")
+	setCmd.Flags().StringArrayVar(&remapArgs, "remap", nil, "Status remap pair as from_status=to_status (repeatable)")
+
+	cmd.AddCommand(previewCmd, setCmd)
 	return cmd
 }

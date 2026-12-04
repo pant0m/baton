@@ -202,6 +202,13 @@ func (s *WakeupService) Checkin(ctx context.Context, wsID, wakeupID uuid.UUID, n
 			return err
 		}
 		now := s.now()
+		w, err := q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: wsID, ID: wakeupID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("lock wakeup for checkin: %w", err)
+		}
+		if err == nil && w.FiredReason == "deadline" && w.Status != "pending" {
+			return ErrValidation{Field: "wakeup_id", Message: "cannot silently check in on an expired deadline wakeup; report the current state to the user"}
+		}
 		if _, err := q.RecordRunSilentCheckin(ctx, db.RecordRunSilentCheckinParams{
 			WorkspaceID: wsID,
 			ID:          runRow.ID,
@@ -209,10 +216,6 @@ func (s *WakeupService) Checkin(ctx context.Context, wsID, wakeupID uuid.UUID, n
 			Note:        cleanedNote,
 		}); err != nil {
 			return fmt.Errorf("record run silent checkin: %w", err)
-		}
-		w, err := q.LockWakeupForUpdate(ctx, db.LockWakeupForUpdateParams{WorkspaceID: wsID, ID: wakeupID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("lock wakeup for checkin: %w", err)
 		}
 		if err == nil {
 			w, err = q.RecordWakeupSilentCheckin(ctx, db.RecordWakeupSilentCheckinParams{

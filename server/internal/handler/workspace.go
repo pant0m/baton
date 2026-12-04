@@ -45,8 +45,9 @@ func (h *Handler) createWorkspace(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	_, role := actorUserAndRole(r.Context(), member)
 	writeJSON(w, http.StatusOK, workspaceResponse{
-		ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: member.Role,
+		ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: role,
 	})
 }
 

@@ -137,8 +137,14 @@ func TestChiefChatInstructionsUseAgentName(t *testing.T) {
 		{"", "You are the workspace Chief of Staff."},
 	} {
 		bundle.Agent.Name = tc.name
-		if got := buildRunInstructions(bundle, "chat"); !strings.Contains(got, tc.want) || strings.Contains(got, "领航狐") {
+		got := buildRunInstructions(bundle, "chat")
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "领航狐") {
 			t.Errorf("name %q: got %q", tc.name, got)
+		}
+		for _, wantPart := range []string{"originator's own inbox", "batch-update issues", "originator is a workspace admin or owner", "autopilots"} {
+			if !strings.Contains(got, wantPart) {
+				t.Errorf("name %q: Chief chat instructions missing %q in %q", tc.name, wantPart, got)
+			}
 		}
 	}
 	bundle.Agent = protocol.AgentExecutionConfig{Instructions: "build things"}

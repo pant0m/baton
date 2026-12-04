@@ -272,3 +272,175 @@ func TestChiefOpsEndpointsAndOriginatorBoundaries(t *testing.T) {
 	}
 	finishRun(ordinary.Run.ID)
 }
+
+func TestChiefWorkspaceAgentProjectResourceAndWorkflowOps(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	member, memberID := f.member(t, f.ws, "chief-ops-wf-member@example.com", "member")
+	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/agents", "")
+	var agentsEnv struct {
+		Agents []service.AgentResponse `json:"agents"`
+	}
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &agentsEnv) != nil || len(agentsEnv.Agents) != 1 {
+		t.Fatalf("GET /api/agents = %d %s", resp.StatusCode, body)
+	}
+	chief := agentsEnv.Agents[0]
+
+	// Create an agent with portable config and a secret env var; verify Chief sees portable config only.
+	workerID := createAgent(t, f.projectFixture, fmt.Sprintf(`{
+		"name":"ConfigurableWorker",
+		"description":"Worker desc",
+		"instructions":"Follow repo guidelines",
+		"runtime_id":%q,
+		"model":"gpt-test",
+		"thinking_level":"medium",
+		"max_concurrency":2,
+		"visibility":"workspace",
+		"conversation_starters":[{"label":"Check status","prompt":"Check status now"}],
+		"env_vars":{"TOP_SECRET_TOKEN":"super-secret-value"},
+		"custom_args":["--secret-flag"]
+	}`, rt.ID))
+
+	// Create a second workflow so we can preview and switch project workflows.
+	wfResp, wfBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/workflows", `{
+		"name":"Custom Flow",
+		"steps":[
+			{"status_key":"backlog","handler":{"type":"none"}},
+			{"status_key":"todo","handler":{"type":"none"}},
+			{"status_key":"in_progress","handler":{"type":"none"}},
+			{"status_key":"done","handler":{"type":"none"}},
+			{"status_key":"cancelled","handler":{"type":"none"}}
+		]
+	}`)
+	customWorkflowID := fieldID(t, projectFields(t, wfResp, wfBody, 201)["id"])
+
+	// Owner creates a workspace project (not led by member) and a private project (invisible to member).
+	pubProjResp, pubProjBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/projects", `{"name":"Public Project"}`)
+	pubProjID := fieldID(t, projectFields(t, pubProjResp, pubProjBody, 201)["id"])
+	privProjResp, privProjBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/projects", `{"name":"Secret Project","visibility":"private"}`)
+	privProjID := fieldID(t, projectFields(t, privProjResp, privProjBody, 201)["id"])
+	privResResp, privResBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/projects/"+privProjID+"/resources", `{"kind":"repository","ref":{"url":"https://github.com/baton/private"}}`)
+	privResID := fieldID(t, projectFields(t, privResResp, privResBody, 201)["id"])
+	// Also create a project led by member so member-originated Chief can switch its workflow.
+	memberProjResp, memberProjBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/projects",
+		fmt.Sprintf(`{"name":"Member Led","lead":{"type":"member","id":%q}}`, memberID))
+	memberProjID := fieldID(t, projectFields(t, memberProjResp, memberProjBody, 201)["id"])
+
+	claimChatRun := func(user projectFixture, agentID, prompt string) protocol.RunExecutionBundle {
+		t.Helper()
+		c := collaborationFields(t, user, http.MethodPost, "/api/chats", fmt.Sprintf(`{"agent_id":%q}`, agentID), 201)
+		chatID := fieldID(t, nestedFields(t, c["chat"])["id"])
+		m := collaborationFields(t, user, http.MethodPost, "/api/chats/"+chatID+"/messages", fmt.Sprintf(`{"body":%q}`, prompt), 201)
+		runID := fieldID(t, nestedFields(t, m["run"])["id"])
+		for range 12 {
+			r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+			var bundle protocol.RunExecutionBundle
+			if r.StatusCode != 200 || json.Unmarshal([]byte(b), &bundle) != nil {
+				t.Fatalf("claim run = %d %s", r.StatusCode, b)
+			}
+			if bundle.Run.ID.String() == runID {
+				return bundle
+			}
+			rFin, bFin := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+bundle.Run.ID.String()+"/finish", protocol.FinishRunRequest{
+				RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "skip",
+			})
+			if rFin.StatusCode != 200 {
+				t.Fatalf("finish skipped run = %d %s", rFin.StatusCode, bFin)
+			}
+		}
+		t.Fatalf("did not claim chat run %s", runID)
+		return protocol.RunExecutionBundle{}
+	}
+	finishRun := func(runID uuid.UUID) {
+		t.Helper()
+		r, b := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+runID.String()+"/finish", protocol.FinishRunRequest{
+			RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "ok",
+		})
+		if r.StatusCode != 200 {
+			t.Fatalf("finish run = %d %s", r.StatusCode, b)
+		}
+	}
+
+	// Admin-originated Chief run.
+	adminChief := claimChatRun(f.projectFixture, chief.ID.String(), "inspect workspace and project")
+
+	// 1. GET /api/workspace returns metadata + originator role.
+	r, b := f.bearer(t, adminChief.RunToken, http.MethodGet, "/api/workspace", "")
+	wsFields := projectFields(t, r, b, 200)
+	issueField(t, wsFields, "id", jsonString(f.ws.String()))
+	issueField(t, wsFields, "role", `"owner"`)
+
+	// 2. GET /api/agents/{id} returns portable non-secret config for Chief and omits secrets/env_vars/custom_args.
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodGet, "/api/agents/"+workerID, "")
+	agentFields := projectFields(t, r, b, 200)
+	issueField(t, agentFields, "instructions", `"Follow repo guidelines"`)
+	issueField(t, agentFields, "model", `"gpt-test"`)
+	issueField(t, agentFields, "thinking_level", `"medium"`)
+	issueField(t, agentFields, "max_concurrency", `2`)
+	issueField(t, agentFields, "visibility", `"workspace"`)
+	issueField(t, agentFields, "runtime_id", jsonString(rt.ID.String()))
+	issueField(t, agentFields, "runtime_status", `"online"`)
+	for _, forbidden := range []string{"env_vars", "env_var_keys", "custom_args", "fallback_routes"} {
+		if _, ok := agentFields[forbidden]; ok {
+			t.Fatalf("Chief GET /api/agents/{id} leaked field %q: %s", forbidden, b)
+		}
+	}
+	if strings.Contains(b, "super-secret-value") || strings.Contains(b, "TOP_SECRET_TOKEN") || strings.Contains(b, "--secret-flag") {
+		t.Fatalf("Chief GET /api/agents/{id} leaked secret data: %s", b)
+	}
+	// Chief's own detail includes builtin_instructions.
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodGet, "/api/agents/"+chief.ID.String(), "")
+	chiefFields := projectFields(t, r, b, 200)
+	if len(chiefFields["builtin_instructions"]) <= 2 {
+		t.Fatalf("expected non-empty builtin_instructions for Chief, got %s", b)
+	}
+
+	// 3. Project resource add, update, remove via Chief.
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodPost, "/api/projects/"+pubProjID+"/resources", `{"kind":"repository","label":"main-repo","ref":{"url":"https://github.com/baton/public","git_ref":"main"}}`)
+	resID := fieldID(t, projectFields(t, r, b, 201)["id"])
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodPatch, "/api/projects/"+pubProjID+"/resources/"+resID, `{"label":"updated-repo","ref":{"git_ref":"develop"}}`)
+	updatedRes := projectFields(t, r, b, 200)
+	issueField(t, updatedRes, "label", `"updated-repo"`)
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodDelete, "/api/projects/"+pubProjID+"/resources/"+resID, "")
+	if r.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE project resource = %d %s", r.StatusCode, b)
+	}
+
+	// 4. Project workflow preview & switch via admin Chief.
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodGet, "/api/projects/"+pubProjID+"/workflow-preview?workflow_id="+customWorkflowID, "")
+	projectFields(t, r, b, 200)
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodPut, "/api/projects/"+pubProjID+"/workflow", fmt.Sprintf(`{"workflow_id":%q}`, customWorkflowID))
+	switched := projectFields(t, r, b, 200)
+	issueField(t, switched, "workflow_id", jsonString(customWorkflowID))
+
+	finishRun(adminChief.Run.ID)
+
+	// Member-originated Chief run checks boundaries.
+	memberChief := claimChatRun(member, chief.ID.String(), "member workspace check")
+	r, b = f.bearer(t, memberChief.RunToken, http.MethodGet, "/api/workspace", "")
+	memberWS := projectFields(t, r, b, 200)
+	issueField(t, memberWS, "role", `"member"`)
+
+	// Non-lead member Chief cannot switch pubProj workflow -> 403.
+	r, b = f.bearer(t, memberChief.RunToken, http.MethodPut, "/api/projects/"+pubProjID+"/workflow", `{"workflow_id":null}`)
+	assertStatusError(t, r, b, 403, "forbidden", "")
+
+	// Member-lead Chief CAN switch memberProj workflow -> 200.
+	r, b = f.bearer(t, memberChief.RunToken, http.MethodPut, "/api/projects/"+memberProjID+"/workflow", fmt.Sprintf(`{"workflow_id":%q}`, customWorkflowID))
+	memberSwitched := projectFields(t, r, b, 200)
+	issueField(t, memberSwitched, "workflow_id", jsonString(customWorkflowID))
+
+	// Member Chief CANNOT inspect or modify invisible private project resources or workflow -> 404.
+	for _, tc := range []struct{ method, path, payload string }{
+		{http.MethodPatch, "/api/projects/" + privProjID + "/resources/" + privResID, `{"label":"hijack"}`},
+		{http.MethodDelete, "/api/projects/" + privProjID + "/resources/" + privResID, ""},
+		{http.MethodGet, "/api/projects/" + privProjID + "/workflow-preview?workflow_id=" + customWorkflowID, ""},
+		{http.MethodPut, "/api/projects/" + privProjID + "/workflow", fmt.Sprintf(`{"workflow_id":%q}`, customWorkflowID)},
+	} {
+		r, b = f.bearer(t, memberChief.RunToken, tc.method, tc.path, tc.payload)
+		assertStatusError(t, r, b, 404, "not_found", "")
+	}
+	finishRun(memberChief.Run.ID)
+}

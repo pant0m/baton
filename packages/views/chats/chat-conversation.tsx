@@ -68,6 +68,15 @@ const openingSuggestions = () => [
   t("chatSuggestionPlan"),
 ];
 
+export function detectBrowserTimezone(): string | null {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim();
+    return tz && tz.length > 0 ? tz : null;
+  } catch {
+    return null;
+  }
+}
+
 const CHIEF_OF_STAFF_STARTERS = [
   {
     id: "setup-board",
@@ -85,7 +94,12 @@ const CHIEF_OF_STAFF_STARTERS = [
     id: "daily-digest",
     get title() { return t("chatChiefStarterDigestTitle"); },
     get description() { return t("chatChiefStarterDigestDesc"); },
-    get prompt() { return t("chatChiefStarterDigestPrompt"); },
+    get prompt() {
+      const timezone = detectBrowserTimezone();
+      return timezone
+        ? t("chatChiefStarterDigestPrompt", { timezone })
+        : t("chatChiefStarterDigestPromptNoTimezone");
+    },
   },
 ] as const;
 
@@ -190,6 +204,9 @@ export function ChatMessageCard({
       )}
       {hasAttachments && <div className={hasBody ? "mt-2" : undefined}><ChatMessageAttachments files={message.attachments} /></div>}
       </div>
+      {!isUser && message.status === "committed" && !hasBody && !hasAttachments && (
+        <p className="text-caption text-muted">{t("chatMessageNoResponse")}</p>
+      )}
       {message.status === "cancelled" && !hasBody && (
         <p className="text-caption text-muted">{t("chatMessageStoppedBeforeReply")}</p>
       )}

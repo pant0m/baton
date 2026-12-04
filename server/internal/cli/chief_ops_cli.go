@@ -510,6 +510,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 
 	var tab string
 	var limit int
+	var unreadOnly bool
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List inbox items",
@@ -524,6 +525,8 @@ func inboxCommand(deps Deps) *cobra.Command {
 					return usageError("--limit must be between 1 and 200")
 				}
 				q.Set("limit", strconv.Itoa(limit))
+			} else if unreadOnly {
+				q.Set("limit", "200")
 			}
 			path := "/api/inbox"
 			if enc := q.Encode(); enc != "" {
@@ -536,6 +539,13 @@ func inboxCommand(deps Deps) *cobra.Command {
 			var raw json.RawMessage
 			if err := client.Do(cmd.Context(), http.MethodGet, path, nil, &raw); err != nil {
 				return err
+			}
+			if unreadOnly {
+				filtered, err := filterUnreadInboxJSON(raw)
+				if err != nil {
+					return err
+				}
+				raw = filtered
 			}
 			if jsonOutput(cmd) {
 				return printJSON(cmd, client, raw)
@@ -559,6 +569,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 	}
 	listCmd.Flags().StringVar(&tab, "tab", "inbox", "Inbox tab: inbox, snoozed, archived, or all")
 	listCmd.Flags().IntVar(&limit, "limit", 0, "Maximum items to return (1 to 200)")
+	listCmd.Flags().BoolVar(&unreadOnly, "unread", false, "Only show unread inbox items")
 
 	countCmd := &cobra.Command{
 		Use:   "count",
@@ -596,46 +607,70 @@ func inboxCommand(deps Deps) *cobra.Command {
 
 	inboxAction := func(use, short, suffix string) *cobra.Command {
 		return &cobra.Command{
-			Use:   use + " <id>",
+			Use:   use + " <id>...",
 			Short: short,
-			Args:  cobra.ExactArgs(1),
+			Args:  cobra.MinimumNArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				client, err := workspaceClient(cmd, deps)
 				if err != nil {
 					return err
 				}
-				var raw json.RawMessage
-				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/"+suffix, nil, &raw); err != nil {
-					return err
+				if len(args) == 1 {
+					var raw json.RawMessage
+					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/"+suffix, nil, &raw); err != nil {
+						return err
+					}
+					return printJSON(cmd, client, raw)
 				}
-				return printJSON(cmd, client, raw)
+				items := make([]json.RawMessage, 0, len(args))
+				for _, id := range args {
+					var raw json.RawMessage
+					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/"+suffix, nil, &raw); err != nil {
+						return err
+					}
+					items = append(items, raw)
+				}
+				encoded, _ := json.Marshal(map[string]any{"items": items})
+				return printJSON(cmd, client, encoded)
 			},
 		}
 	}
 
 	var snoozeUntil string
 	snoozeCmd := &cobra.Command{
-		Use:   "snooze <id>",
-		Short: "Snooze an inbox item until an RFC3339 timestamp",
-		Args:  cobra.ExactArgs(1),
+		Use:   "snooze <id>...",
+		Short: "Snooze one or more inbox items until an RFC3339 timestamp or relative duration (30m, 3h, 1d, 1w)",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(snoozeUntil) == "" {
-				return usageError("--until is required (RFC3339 timestamp)")
+			untilRFC3339, err := parseSnoozeUntil(snoozeUntil, deps.Now())
+			if err != nil {
+				return err
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
-			var raw json.RawMessage
-			if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/snooze", map[string]any{
-				"until": strings.TrimSpace(snoozeUntil),
-			}, &raw); err != nil {
-				return err
+			payload := map[string]any{"until": untilRFC3339}
+			if len(args) == 1 {
+				var raw json.RawMessage
+				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/snooze", payload, &raw); err != nil {
+					return err
+				}
+				return printJSON(cmd, client, raw)
 			}
-			return printJSON(cmd, client, raw)
+			items := make([]json.RawMessage, 0, len(args))
+			for _, id := range args {
+				var raw json.RawMessage
+				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/snooze", payload, &raw); err != nil {
+					return err
+				}
+				items = append(items, raw)
+			}
+			encoded, _ := json.Marshal(map[string]any{"items": items})
+			return printJSON(cmd, client, encoded)
 		},
 	}
-	snoozeCmd.Flags().StringVar(&snoozeUntil, "until", "", "RFC3339 timestamp to snooze until")
+	snoozeCmd.Flags().StringVar(&snoozeUntil, "until", "", "RFC3339 timestamp or relative duration (e.g. 30m, 3h, 1d, 1w)")
 
 	cmd.AddCommand(
 		listCmd,
@@ -711,6 +746,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 
 	var (
 		cName, cDesc, cTrigger, cCron, cTZ, cProject, cAssigneeType, cAssigneeID, cTitleTmpl, cDescTmpl string
+		cFilterPath, cFilterValue                                                                       string
 		cEnabled                                                                                        bool
 	)
 	createCmd := &cobra.Command{
@@ -732,6 +768,12 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				"timezone":                   cTZ,
 				"issue_title_template":       cTitleTmpl,
 				"issue_description_template": cDescTmpl,
+			}
+			if cmd.Flags().Changed("payload-filter-path") {
+				payload["payload_filter_path"] = cFilterPath
+			}
+			if cmd.Flags().Changed("payload-filter-value") {
+				payload["payload_filter_value"] = cFilterValue
 			}
 			if cmd.Flags().Changed("enabled") {
 				payload["enabled"] = cEnabled
@@ -771,9 +813,12 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	createCmd.Flags().StringVar(&cAssigneeID, "assignee-id", "", "Assignee UUID")
 	createCmd.Flags().StringVar(&cTitleTmpl, "title-template", "", "Issue title template")
 	createCmd.Flags().StringVar(&cDescTmpl, "description-template", "", "Issue description template")
+	createCmd.Flags().StringVar(&cFilterPath, "payload-filter-path", "", "Webhook/event JSON path filter (e.g. action)")
+	createCmd.Flags().StringVar(&cFilterValue, "payload-filter-value", "", "Expected value for payload filter")
 
 	var (
 		uName, uDesc, uCron, uTZ, uProject, uAssigneeType, uAssigneeID, uTitleTmpl, uDescTmpl string
+		uFilterPath, uFilterValue                                                             string
 		uEnabled                                                                              bool
 	)
 	updateCmd := &cobra.Command{
@@ -796,6 +841,12 @@ func autopilotCommand(deps Deps) *cobra.Command {
 			}
 			if cmd.Flags().Changed("timezone") {
 				payload["timezone"] = uTZ
+			}
+			if cmd.Flags().Changed("payload-filter-path") {
+				payload["payload_filter_path"] = uFilterPath
+			}
+			if cmd.Flags().Changed("payload-filter-value") {
+				payload["payload_filter_value"] = uFilterValue
 			}
 			if cmd.Flags().Changed("project") {
 				if uProject == "none" || uProject == "" {
@@ -848,6 +899,39 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	updateCmd.Flags().StringVar(&uAssigneeID, "assignee-id", "", "Assignee UUID or none")
 	updateCmd.Flags().StringVar(&uTitleTmpl, "title-template", "", "Issue title template")
 	updateCmd.Flags().StringVar(&uDescTmpl, "description-template", "", "Issue description template")
+	updateCmd.Flags().StringVar(&uFilterPath, "payload-filter-path", "", "Webhook/event JSON path filter")
+	updateCmd.Flags().StringVar(&uFilterValue, "payload-filter-value", "", "Expected value for payload filter")
+
+	var (
+		previewExpr string
+		previewTZ   string
+	)
+	cronPreviewCmd := &cobra.Command{
+		Use:   "cron-preview --expr <cron> [--timezone <iana>]",
+		Short: "Validate a cron expression and preview its next 5 firing times",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(previewExpr) == "" {
+				return usageError("--expr is required")
+			}
+			q := url.Values{}
+			q.Set("expr", strings.TrimSpace(previewExpr))
+			if strings.TrimSpace(previewTZ) != "" {
+				q.Set("tz", strings.TrimSpace(previewTZ))
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodGet, "/api/autopilots/cron-preview?"+q.Encode(), nil, &raw); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, raw)
+		},
+	}
+	cronPreviewCmd.Flags().StringVar(&previewExpr, "expr", "", "5-field cron expression")
+	cronPreviewCmd.Flags().StringVar(&previewTZ, "timezone", "", "IANA timezone (e.g. Asia/Shanghai)")
 
 	triggerCmd := &cobra.Command{
 		Use:   "trigger <id>",
@@ -892,6 +976,61 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	}
 	runsCmd.Flags().IntVar(&runsLimit, "limit", 0, "Maximum runs to return (1 to 200)")
 
-	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, triggerCmd, runsCmd)
+	cmd.AddCommand(listCmd, getCmd, createCmd, updateCmd, triggerCmd, runsCmd, cronPreviewCmd)
 	return cmd
+}
+
+func filterUnreadInboxJSON(raw json.RawMessage) (json.RawMessage, error) {
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, err
+	}
+	var items []json.RawMessage
+	if rawItems, ok := env["items"]; ok {
+		if err := json.Unmarshal(rawItems, &items); err != nil {
+			return nil, err
+		}
+	}
+	unread := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		var meta struct {
+			ReadAt *string `json:"read_at"`
+		}
+		if err := json.Unmarshal(item, &meta); err == nil && (meta.ReadAt == nil || *meta.ReadAt == "") {
+			unread = append(unread, item)
+		}
+	}
+	encodedItems, err := json.Marshal(unread)
+	if err != nil {
+		return nil, err
+	}
+	env["items"] = encodedItems
+	return json.Marshal(env)
+}
+
+func parseSnoozeUntil(raw string, now time.Time) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", usageError("--until is required (RFC3339 timestamp or duration such as 30m, 3h, 1d, 1w)")
+	}
+	if ts, err := time.Parse(time.RFC3339, s); err == nil {
+		return ts.UTC().Format(time.RFC3339), nil
+	}
+	if len(s) >= 2 {
+		unit := s[len(s)-1]
+		numStr := s[:len(s)-1]
+		if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+			switch unit {
+			case 'm', 'M':
+				return now.UTC().Add(time.Duration(n) * time.Minute).Format(time.RFC3339), nil
+			case 'h', 'H':
+				return now.UTC().Add(time.Duration(n) * time.Hour).Format(time.RFC3339), nil
+			case 'd', 'D':
+				return now.UTC().Add(time.Duration(n) * 24 * time.Hour).Format(time.RFC3339), nil
+			case 'w', 'W':
+				return now.UTC().Add(time.Duration(n) * 7 * 24 * time.Hour).Format(time.RFC3339), nil
+			}
+		}
+	}
+	return "", usageError("--until must be an RFC3339 timestamp or positive relative duration (e.g. 30m, 3h, 1d, 1w)")
 }

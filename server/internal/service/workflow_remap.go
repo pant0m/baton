@@ -32,6 +32,9 @@ func (s *WorkflowService) PreviewProjectWorkflow(ctx context.Context, wsID, proj
 		if err != nil {
 			return projectLookupError("get project for workflow preview", err)
 		}
+		if err := ensureProjectVisible(ctx, q, project, ErrProjectNotFound); err != nil {
+			return err
+		}
 		target, err := projectWorkflowTarget(ctx, q, wsID, targetID)
 		if err != nil {
 			return err
@@ -63,6 +66,10 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 	if err != nil {
 		return ProjectWorkflowSwitchResult{}, err
 	}
+	permissionActorID := actor.ID
+	if run, ok := RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
+		permissionActorID = run.TriggerUserID
+	}
 	var result ProjectWorkflowSwitchResult
 	var moves workflowIssueMoves
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -74,7 +81,10 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		if err != nil {
 			return projectLookupError("get project for workflow switch", err)
 		}
-		if !canSwitchWorkflow(project, actor.ID, role) {
+		if err := ensureProjectVisible(ctx, q, project, ErrProjectNotFound); err != nil {
+			return err
+		}
+		if !canSwitchWorkflow(project, permissionActorID, role) {
 			return ErrProjectWorkflowForbidden
 		}
 		target, err := projectWorkflowTarget(ctx, q, wsID, targetID)
@@ -116,7 +126,7 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 			return err
 		}
 		// A normal project edit can change the lead without locking the workspace.
-		if !canSwitchWorkflow(project, actor.ID, role) {
+		if !canSwitchWorkflow(project, permissionActorID, role) {
 			return ErrProjectWorkflowForbidden
 		}
 		if !sameWorkflow {

@@ -119,6 +119,29 @@ describe("Desktop realtime notification preferences and routing", () => {
     assert.equal(prefsDisabled.notifications.length, 0);
   });
 
+  it("suppresses completed chat notifications for silent wakeup check-ins while keeping failures visible", async () => {
+    const h = createHarness();
+    await processRealtimeNotificationMessage(
+      h.adapter,
+      h.state,
+      frame("run:changed", { id: "run-silent-ok", status: "completed", scope: "chat", chat_id: "chat-1", silent: true }),
+    );
+    assert.equal(h.notifications.length, 0);
+
+    await processRealtimeNotificationMessage(
+      h.adapter,
+      h.state,
+      frame("run:changed", { id: "run-silent-fail", status: "failed", scope: "chat", chat_id: "chat-1", silent: true }),
+    );
+    assert.deepEqual(h.notifications, [
+      {
+        title: "chat-failed",
+        body: "Architecture Chat",
+        route: "/acme/chats/chat-1",
+      },
+    ]);
+  });
+
   it("gates run:changed completed/succeeded and failed notifications individually", async () => {
     const onlyFailed = createHarness({
       preferences: { ...allEnabled, runCompleted: false, runFailed: true },

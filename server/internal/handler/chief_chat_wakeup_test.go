@@ -202,3 +202,123 @@ func TestRunTokenChatHistoryAndSilentWakeupCheckin(t *testing.T) {
 		t.Fatalf("expected wakeup last_checkin audit, got %+v", wList.Wakeups[0])
 	}
 }
+
+func TestSilentWakeupCheckinRefusesExpiredDeadlineAndMarksRunChangedSilent(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
+	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
+
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/agents", "")
+	var agentsEnv struct {
+		Agents []service.AgentResponse `json:"agents"`
+	}
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &agentsEnv) != nil || len(agentsEnv.Agents) != 1 {
+		t.Fatalf("GET /api/agents = %d %s", resp.StatusCode, body)
+	}
+	chief := agentsEnv.Agents[0]
+
+	issuePath, _ := f.create(t, `{"title":"Watched task"}`)
+	issueID := issuePath[1:]
+
+	c := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/chats", fmt.Sprintf(`{"agent_id":%q,"title":"Deadline Watch"}`, chief.ID), 201)
+	chatID := fieldID(t, nestedFields(t, c["chat"])["id"])
+
+	// Schedule a condition wakeup whose deadline is already reached (deadline_action=wake) while condition is unmet.
+	collaborationFields(t, f.projectFixture, http.MethodPost, "/api/chats/"+chatID+"/messages", `{"body":"watch task"}`, 201)
+	rClaim, bClaim := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+	var turn1 protocol.RunExecutionBundle
+	if rClaim.StatusCode != 200 || json.Unmarshal([]byte(bClaim), &turn1) != nil {
+		t.Fatalf("claim turn1 = %d %s", rClaim.StatusCode, bClaim)
+	}
+
+	futureDeadline := f.server.Clock.Now().Add(time.Minute).Format(time.RFC3339)
+	wResp, wBody := f.bearer(t, turn1.RunToken, http.MethodPost, "/api/chats/"+chatID+"/wakeups", fmt.Sprintf(
+		`{"fire_at":%q,"prompt":"Check watched task","deadline_action":"wake","condition":{"type":"issue_status","issue":%q,"statuses":["done"]}}`,
+		futureDeadline, issueID,
+	))
+	deadlineWakeupID := fieldID(t, projectFields(t, wResp, wBody, 201)["id"])
+
+	rFin, bFin := daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+turn1.Run.ID.String()+"/finish", protocol.FinishRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "Watching.",
+	})
+	if rFin.StatusCode != 200 {
+		t.Fatalf("finish turn1 = %d %s", rFin.StatusCode, bFin)
+	}
+
+	// Advance clock past the deadline and fire due wakeups.
+	f.server.Clock.Advance(2 * time.Minute)
+	service.NewWakeupService(f.server.Pool, db.New(f.server.Pool), nil, f.server.Clock.Now, nil).RunDueOnce(t.Context())
+
+	rClaim, bClaim = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+	var deadlineBundle protocol.RunExecutionBundle
+	if rClaim.StatusCode != 200 || json.Unmarshal([]byte(bClaim), &deadlineBundle) != nil {
+		t.Fatalf("claim deadline run = %d %s", rClaim.StatusCode, bClaim)
+	}
+	if deadlineBundle.Run.WakeupID == nil || deadlineBundle.Run.WakeupID.String() != deadlineWakeupID {
+		t.Fatalf("expected deadline wakeup run %s, got %+v", deadlineWakeupID, deadlineBundle.Run)
+	}
+
+	// Silent check-in MUST be refused with 400 validation on an expired deadline wakeup.
+	resp, body = f.bearer(t, deadlineBundle.RunToken, http.MethodPost, "/api/wakeups/current/checkin", `{"note":"trying to skip deadline report"}`)
+	assertStatusError(t, resp, body, 400, "validation", "wakeup_id")
+
+	// Finish deadline run normally, then schedule a time wakeup and verify silent RunChanged event carries silent=true.
+	rFin, bFin = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+deadlineBundle.Run.ID.String()+"/finish", protocol.FinishRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "Deadline reached; still in progress.",
+	})
+	if rFin.StatusCode != 200 {
+		t.Fatalf("finish deadline run = %d %s", rFin.StatusCode, bFin)
+	}
+
+	// Schedule a time wakeup and subscribe to realtime events before completing it silently.
+	ws := openRealtime(t, f.projectFixture)
+	defer ws.Close()
+
+	pastTime := f.server.Clock.Now().Add(-time.Minute).Format(time.RFC3339)
+	wResp, wBody = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/chats/"+chatID+"/wakeups", fmt.Sprintf(
+		`{"fire_at":%q,"prompt":"Quiet tick"}`, pastTime,
+	))
+	projectFields(t, wResp, wBody, 201)
+	service.NewWakeupService(f.server.Pool, db.New(f.server.Pool), nil, f.server.Clock.Now, nil).RunDueOnce(t.Context())
+
+	rClaim, bClaim = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/claim", protocol.ClaimRequest{RuntimeID: rt.ID, Generation: rt.Generation})
+	var silentBundle protocol.RunExecutionBundle
+	if rClaim.StatusCode != 200 || json.Unmarshal([]byte(bClaim), &silentBundle) != nil {
+		t.Fatalf("claim silent run = %d %s", rClaim.StatusCode, bClaim)
+	}
+	resp, body = f.bearer(t, silentBundle.RunToken, http.MethodPost, "/api/wakeups/current/checkin", `{"note":"all quiet"}`)
+	projectFields(t, resp, body, 200)
+	rFin, bFin = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+silentBundle.Run.ID.String()+"/finish", protocol.FinishRunRequest{
+		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "",
+	})
+	if rFin.StatusCode != 200 {
+		t.Fatalf("finish silent run = %d %s", rFin.StatusCode, bFin)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := ws.SetReadDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		_, rawFrame, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatalf("did not receive silent run:changed event: %v", err)
+		}
+		var evt receivedEvent
+		if err := json.Unmarshal(rawFrame, &evt); err != nil || evt.Type != string(service.EventRunChanged) {
+			continue
+		}
+		var payload struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Silent bool   `json:"silent"`
+		}
+		if err := json.Unmarshal(evt.Payload, &payload); err == nil && payload.ID == silentBundle.Run.ID.String() && payload.Status == "completed" {
+			if !payload.Silent {
+				t.Fatalf("expected silent=true in run:changed payload, got %s", string(evt.Payload))
+			}
+			return
+		}
+	}
+	t.Fatal("timed out waiting for completed silent run:changed event")
+}

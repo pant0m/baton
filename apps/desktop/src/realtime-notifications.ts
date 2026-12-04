@@ -285,6 +285,9 @@ async function handleRunChangedEvent(
   if (!runId || (!isCompleted && !isFailed)) {
     return;
   }
+  if (isCompleted && payload["silent"] === true) {
+    return;
+  }
 
   if (isCompleted && !ctx.preferences.runCompleted) {
     return;

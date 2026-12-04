@@ -146,6 +146,7 @@ func wakeupCommand(deps Deps) *cobra.Command {
 	cmd.AddCommand(
 		wakeupScheduleCommand(deps),
 		wakeupListCommand(deps),
+		wakeupUpdateCommand(deps),
 		wakeupCancelCommand(deps),
 		wakeupCheckinCommand(deps),
 	)
@@ -287,6 +288,66 @@ func wakeupListCommand(deps Deps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&issueRef, "issue", "", "Target issue identifier or UUID (defaults to BATON_ISSUE_ID)")
 	cmd.Flags().StringVar(&chatRef, "chat", "", "Target chat UUID (defaults to BATON_CHAT_ID)")
+	return cmd
+}
+
+func wakeupUpdateCommand(deps Deps) *cobra.Command {
+	var (
+		delayMinutes int
+		fireAtRaw    string
+		prompt       string
+		wakeNow      bool
+	)
+	cmd := &cobra.Command{
+		Use:   "update <id>",
+		Short: "Reschedule, edit prompt, or immediately trigger a pending wakeup",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := uuid.Parse(strings.TrimSpace(args[0]))
+			if err != nil || id == uuid.Nil {
+				return usageError("wakeup id must be a valid UUID")
+			}
+			payload := map[string]any{}
+			if cmd.Flags().Changed("prompt") {
+				if strings.TrimSpace(prompt) == "" {
+					return usageError("--prompt must be non-empty")
+				}
+				payload["prompt"] = prompt
+			}
+			if cmd.Flags().Changed("delay-minutes") {
+				if delayMinutes <= 0 {
+					return usageError("--delay-minutes must be a positive integer")
+				}
+				payload["delay_minutes"] = delayMinutes
+			}
+			if cmd.Flags().Changed("fire-at") {
+				parsedTime, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(fireAtRaw))
+				if parseErr != nil {
+					return usageError("--fire-at must be a valid RFC3339 timestamp")
+				}
+				payload["fire_at"] = parsedTime.UTC().Format(time.RFC3339Nano)
+			}
+			if cmd.Flags().Changed("wake-now") {
+				payload["wake_now"] = wakeNow
+			}
+			if len(payload) == 0 {
+				return usageError("provide at least one of --prompt, --delay-minutes, --fire-at, or --wake-now")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, "/api/wakeups/"+url.PathEscape(id.String()), payload, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, tablePrinter[wakeupRow](cmd, wakeupColumns))
+		},
+	}
+	cmd.Flags().StringVar(&prompt, "prompt", "", "Updated wakeup prompt")
+	cmd.Flags().IntVar(&delayMinutes, "delay-minutes", 0, "Reschedule to N minutes from now")
+	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "Reschedule to an RFC3339 timestamp")
+	cmd.Flags().BoolVar(&wakeNow, "wake-now", false, "Trigger this wakeup immediately")
 	return cmd
 }
 

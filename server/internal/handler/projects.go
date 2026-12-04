@@ -348,7 +348,8 @@ func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	result, err := h.workflows.SwitchProjectWorkflow(r.Context(), workspace.ID, id, member.Role, target, remap)
+	_, role := actorUserAndRole(r.Context(), member)
+	result, err := h.workflows.SwitchProjectWorkflow(r.Context(), workspace.ID, id, role, target, remap)
 	if err != nil {
 		h.writeProjectError(w, "switch project workflow", err)
 		return

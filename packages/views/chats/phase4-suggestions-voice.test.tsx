@@ -348,6 +348,55 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(screen.queryByRole("button", { name: "换一批" })).toBeNull();
   });
 
+  it("shows loading skeleton pills while assist suggestions are pending", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
+      pending: true,
+      suggestions: [],
+    });
+    renderLiveConversation(createTestQueryClient());
+
+    const skeleton = await screen.findByTestId("followup-chips-skeleton");
+    expect(skeleton).toBeTruthy();
+    expect(skeleton.getAttribute("aria-label")).toBe(t("chatFollowUpLoading"));
+  });
+
+  it("Shift+click on a follow-up chip inserts the prompt into the composer without sending", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
+      pending: false,
+      suggestions: [
+        { id: "sug-1", label: "Add tests", prompt: "Add regression tests for the auth middleware.", primary: true },
+      ],
+    });
+    renderLiveConversation(createTestQueryClient());
+
+    const chipBtn = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Add tests" }) });
+    fireEvent.click(chipBtn, { shiftKey: true });
+
+    expect(currentApi.sendChatMessage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(t("chatComposerLabel"))).toHaveProperty(
+      "value",
+      "Add regression tests for the auth middleware.",
+    );
+  });
+
+  it("renders a muted no-response notice for an empty committed assistant message", async () => {
+    currentApi.getChat = vi.fn().mockResolvedValue(
+      makeChatDetail({
+        messages: [
+          makeMessage({ id: "msg-1", role: "user", turnSeq: 1, body: "Run quiet check" }),
+          makeMessage({ id: "msg-2", role: "assistant", turnSeq: 1, body: "", status: "committed", attachments: [] }),
+        ],
+      }),
+    );
+    renderLiveConversation(createTestQueryClient());
+
+    expect(await screen.findByText(t("chatMessageNoResponse"))).toBeTruthy();
+  });
+
   it("shows authored suggestions without an action to replace them", async () => {
     currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
       messageId: "msg-2",

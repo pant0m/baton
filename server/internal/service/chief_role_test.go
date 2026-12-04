@@ -34,6 +34,7 @@ func TestChiefBuiltinInstructionsKeepDelegatedReviewInChat(t *testing.T) {
 		"--summary", "review-decided", "mention://issue/", "不得声称任务已关闭",
 		"唤醒创建时间之后", "baton wakeup checkin", "不要再发验收评论",
 		"取消本对话中观察同一任务的所有待触发唤醒",
+		"IANA", "cron-preview", "UTC",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("chief instructions missing %q", want)
