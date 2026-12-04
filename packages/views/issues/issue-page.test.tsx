@@ -327,12 +327,16 @@ async function edit(field: "title" | "description" | "body", text: string) {
     fireEvent.blur(textbox);
     return;
   }
-  const labels = {
-    description: [t("issueEditDescription"), t("issueDescription")],
-    body: [t("issueEditComment"), t("issueEditCommentBody")],
-  } as const;
-  fireEvent.click(await getButton(labels[field][0]));
-  const textbox = screen.getByRole("textbox", { name: labels[field][1] });
+  if (field === "body") {
+    fireEvent.click(await getButton(t("commentMoreActions")));
+    fireEvent.click(await screen.findByRole("menuitem", { name: t("issueEditComment") }));
+    const textbox = screen.getByRole("textbox", { name: t("issueEditCommentBody") });
+    fireEvent.change(textbox, { target: { value: text } });
+    click(t("save"));
+    return;
+  }
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  const textbox = screen.getByRole("textbox", { name: t("issueDescription") });
   fireEvent.change(textbox, { target: { value: text } });
   click(t("save"));
 }
@@ -412,8 +416,9 @@ test("timeline displays a deleted root with a note reply and enforces comment ac
   expect(await screen.findByText(t("issueCommentDeleted"))).toBeTruthy();
   expect(screen.getByText("A note reply")).toBeTruthy();
   expect(screen.getByText(t("issueCommentNote"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t("issueEditComment") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("issueDeleteComment") })).toBeNull();
+  fireEvent.click(await getButton(t("commentMoreActions")));
+  expect(screen.queryByRole("menuitem", { name: t("issueEditComment") })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: t("issueDeleteComment") })).toBeNull();
   expect(screen.getAllByRole("button", { name: t("issueReply") })).toHaveLength(1);
 });
 
@@ -767,8 +772,9 @@ test("a member can manage their own comment and its edit form omits file uploads
   mount({ role: "member", comments: [comment({ author: { type: "member", id: me.user.id } })] });
   const article = (await screen.findByText("Initial comment")).closest("article");
   if (!article) throw Error("Comment article is missing");
-  expect(within(article).getByRole("button", { name: t("issueDeleteComment") })).toBeTruthy();
-  fireEvent.click(within(article).getByRole("button", { name: t("issueEditComment") }));
+  fireEvent.click(within(article).getByRole("button", { name: t("commentMoreActions") }));
+  expect(await screen.findByRole("menuitem", { name: t("issueDeleteComment") })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("issueEditComment") }));
   expect(within(article).getByLabelText(t("issueEditCommentBody"))).toBeTruthy();
   expect(within(article).queryByLabelText(t("issueAttachFiles"))).toBeNull();
 });

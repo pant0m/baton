@@ -1,5 +1,5 @@
 import { useDeleteAttachmentMutation, type Attachment } from "@baton/core";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { attachmentPath, isAttachmentImage } from "../shared/attachment-link";
@@ -9,7 +9,7 @@ const escapeMarkdownName = (name: string) => name.replace(/[\\[\]`]/g, "\\$&");
 const markdownLink = (file: Attachment) => `${isAttachmentImage(file) ? "!" : ""}[${escapeMarkdownName(file.filename)}](${attachmentPath(file.id)})`;
 
 export function DraftUploads({
-  issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled, compact = false, actions, initialFiles,
+  issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled, compact = false, actions, initialFiles, addFilesRef,
 }: {
   issueId: string;
   files: DraftFile[];
@@ -21,12 +21,21 @@ export function DraftUploads({
   compact?: boolean;
   actions?: ReactNode;
   initialFiles?: readonly File[];
+  addFilesRef?: MutableRefObject<((files: readonly File[]) => void) | null>;
 }) {
   const api = useApi();
   const { id } = useWorkspace();
   const removeAttachment = useDeleteAttachmentMutation(api, id);
   const uploads = useDraftUploads(onChange, files.length, attachment => insert(markdownLink(attachment)));
   const queuedInitial = useRef(false);
+
+  useEffect(() => {
+    if (!addFilesRef) return;
+    addFilesRef.current = uploads.addFiles;
+    return () => {
+      addFilesRef.current = null;
+    };
+  }, [addFilesRef, uploads.addFiles]);
 
   useEffect(() => {
     if (queuedInitial.current || !initialFiles?.length) return;

@@ -352,3 +352,158 @@ test("sub-issues use a quiet empty state when empty and expose inline status, as
   expect(within(subSection).queryByText("Implement parser")).toBeNull();
   expect(within(subSection).getByLabelText(t("issueSubtaskProgress", { done: 1, total: 2 }))).toBeTruthy();
 });
+
+test("comments persist drafts across remount, expose overflow actions and deep-link auto-expand, show subscribers, fold trailing activities, and expose task outline", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const sharedStorage = createMemoryStorage();
+
+  const resolvedRoot = {
+    id: "comment-resolved-1",
+    issue_id: "id-20",
+    author: { type: "member", id: aliceId },
+    body: "Resolved thread root body",
+    is_note: false,
+    deleted: false,
+    revision: 1,
+    mentions: [],
+    attachments: [],
+    root_id: null,
+    reply_to_id: null,
+    resolved_at: date,
+    resolved_by: aliceId,
+    reactions: [],
+    created_at: date,
+    updated_at: date,
+  };
+  const secondRoot = {
+    ...resolvedRoot,
+    id: "comment-open-2",
+    body: "Follow up checklist item",
+    resolved_at: null,
+    resolved_by: null,
+    created_at: "2026-12-01T10:05:00Z",
+    updated_at: "2026-12-01T10:05:00Z",
+  };
+  const activities = Array.from({ length: 10 }, (_, idx) => ({
+    id: `12345678-0000-4000-8000-0000000000${String(idx + 1).padStart(2, "0")}`,
+    issue_id: "id-20",
+    actor: { type: "member", id: idx % 2 === 0 ? aliceId : "bob" },
+    action: "title_changed",
+    details: { from: `v${idx}`, to: `v${idx + 1}` },
+    created_at: new Date(Date.UTC(2026, 11, 1, 11, idx * 5)).toISOString(),
+  }));
+
+  window.location.hash = `#comment-${resolvedRoot.id}`;
+  const respond = ({ path, method }: { path: string; method: string }) => {
+    if (path === "/api/issues/id-20/comments" && method === "GET") {
+      return Response.json({ comments: [resolvedRoot, secondRoot] });
+    }
+    if (path === "/api/issues/id-20/activities" && method === "GET") {
+      return Response.json({ activities });
+    }
+  };
+
+  function mountWithSharedStorage() {
+    const baseIssue = {
+      ...issue(20, "todo", {
+        title: "Align issue detail UX",
+        project_id: project.id,
+        description: "Detailed spec",
+        subscribed: true,
+        subscriber_ids: [aliceId, "bob"],
+      }),
+      attachments: [],
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = new URL(String(input));
+      const path = url.pathname;
+      const method = init?.method ?? "GET";
+      const override = respond({ path, method });
+      if (override) return override;
+      if (path === `/api/issues/${baseIssue.id}` || path === `/api/issues/${baseIssue.identifier}`) return Response.json(baseIssue);
+      if (path === "/api/statuses") return Response.json({ statuses: [{ key: "todo", name: "Todo", category: "unstarted", position: 0, color: "#94a3b8", is_builtin: true }] });
+      if (path === "/api/workflows") return Response.json({ workflows: [] });
+      if (path === "/api/members") {
+        return Response.json({
+          members: [
+            { user_id: aliceId, name: "Alice", email: "alice@example.test", role: "owner" },
+            { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" },
+          ],
+        });
+      }
+      if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+      if (path === "/api/agents/workload") return Response.json({ agents: [] });
+      if (path === "/api/squads") return Response.json({ squads: [] });
+      if (path === "/api/projects") return Response.json({ projects: [project] });
+      if (path === `/api/projects/${project.id}`) return Response.json(project);
+      if (path === "/api/labels") return Response.json({ labels: [] });
+      if (path === "/api/issue-types") return Response.json({ issue_types: [] });
+      if (path === "/api/quick-actions") return Response.json({ quick_actions: [] });
+      if (path === "/api/workspace/code-settings" || path === "/api/code-settings") return Response.json({ code_settings: { pr_sidebar_enabled: true } });
+      if (path === "/api/pins") return Response.json({ pins: [] });
+      if (path === `/api/issues/${baseIssue.id}/children`) return Response.json({ issues: [] });
+      if (path === `/api/issues/${baseIssue.id}/comments/preview`) return Response.json({ recipients: [] });
+      if (path === `/api/issues/${baseIssue.id}/runs`) return Response.json({ runs: [], next_cursor: null });
+      if (path === `/api/issues/${baseIssue.id}/reviews`) return Response.json({ reviews: [] });
+      if (path === `/api/issues/${baseIssue.id}/dependencies`) return Response.json({ waiting_on: [], blocking: [] });
+      if (path === `/api/issues/${baseIssue.id}/pull-requests`) return Response.json({ pull_requests: [] });
+      if (path === `/api/issues/${baseIssue.id}/wakeups`) return Response.json({ wakeups: [] });
+      if (path === `/api/issues/${baseIssue.id}/environments`) return Response.json({ environments: [], specs: [] });
+      if (path === `/api/issues/${baseIssue.id}/peer-asks`) return Response.json({ peer_asks: [] });
+      if (path === `/api/issues/${baseIssue.id}/attachments`) return Response.json({ attachments: [] });
+      if (path === "/api/docs") return Response.json({ docs: [] });
+      return failure("not_found", 404);
+    });
+    const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+    return setup(
+      <AuthGuard>
+        <WorkspaceGuard slug={workspace.slug}>
+          <IssueViewProvider storage={sharedStorage}>
+            <IssuePage issue="ACM-20" apiBase="https://baton.test" />
+          </IssueViewProvider>
+        </WorkspaceGuard>
+      </AuthGuard>,
+      { api, cachedMe: me },
+    );
+  }
+
+  const firstMount = mountWithSharedStorage();
+  // Deep link auto-expands the resolved thread and marks it highlighted
+  expect(await screen.findByText("Resolved thread root body")).toBeTruthy();
+  const resolvedArticle = screen.getByText("Resolved thread root body").closest("article");
+  expect(resolvedArticle?.getAttribute("data-highlighted")).toBe("true");
+
+  // Comment overflow menu copies comment text
+  const openArticle = screen.getByText("Follow up checklist item").closest("article");
+  if (!openArticle) throw Error("Open comment article missing");
+  fireEvent.click(within(openArticle).getByRole("button", { name: t("commentMoreActions") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("commentActionCopyText") }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("Follow up checklist item"));
+
+  // Subscriber avatars popover lists subscribers
+  fireEvent.click(screen.getByRole("button", { name: t("issueSubscribersList", { count: 2 }) }));
+  const subscribersPopover = await screen.findByRole("region", { name: t("issueSubscribersHeading") });
+  expect(within(subscribersPopover).getByText("Bob")).toBeTruthy();
+
+  // Trailing activities > 8 fold earlier entries behind button
+  const showEarlier = await screen.findByRole("button", { name: t("issueShowEarlierActivities", { count: 2 }) });
+  fireEvent.click(showEarlier);
+  expect(screen.queryByRole("button", { name: t("issueShowEarlierActivities", { count: 2 }) })).toBeNull();
+
+  // Header outline popover appears when >= 2 comment threads exist
+  fireEvent.click(screen.getByRole("button", { name: t("issueOutlineToggle") }));
+  const outlineNav = await screen.findByRole("navigation", { name: t("issueOutlineTitle") });
+  expect(within(outlineNav).getByText("Follow up checklist item")).toBeTruthy();
+
+  // Draft comment persists across unmount/remount
+  const composer = screen.getByRole("textbox", { name: t("issueCommentBody") });
+  fireEvent.change(composer, { target: { value: "Unsent comment draft" } });
+  firstMount.unmount();
+
+  window.location.hash = "";
+  const secondMount = mountWithSharedStorage();
+  const restored = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  expect((restored as HTMLTextAreaElement).value).toBe("Unsent comment draft");
+  secondMount.unmount();
+});

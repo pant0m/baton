@@ -29,6 +29,7 @@ import { statusLabel } from "../shared/status-label";
 import { CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
 import { DescriptionEditor } from "./description-editor";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
+import { IssueOutlineToggle } from "./issue-outline-toggle";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
 import { IssueSidebar } from "./issue-sidebar";
@@ -334,6 +335,13 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               </span>
             )}
             <Suspense fallback={null}><IssueRunHeader issue={issue} agents={agents} /></Suspense>
+            <IssueOutlineToggle
+              issue={issue}
+              members={references.members}
+              membersReady={!!members.data}
+              membersTruncated={references.membersTruncated}
+              agents={agents}
+            />
             {!sidebarOpen && (
               <div className="hidden @4xl:flex items-center gap-1.5">
                 <IssueStatusProperty
@@ -446,12 +454,21 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
             </div>
             <Timeline
               issueId={issue.id}
+              issueIdentifier={issue.identifier}
+              projectId={issue.projectId}
               assignee={issue.assignee}
               waitReason={issue.waitReason}
               apiBase={apiBase}
               membersReady={!!members.data}
               review={review}
-              subscription={<IssueSubscriptionToggle issue={issue} />}
+              subscription={
+                <IssueSubscriptionToggle
+                  issue={issue}
+                  members={references.members}
+                  membersReady={!!members.data}
+                  membersTruncated={references.membersTruncated}
+                />
+              }
               {...references}
             />
             <div className="grid divide-y divide-divider border-y border-divider">

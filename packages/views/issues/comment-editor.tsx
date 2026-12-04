@@ -33,6 +33,7 @@ type Props = {
   error?: string;
   onSubmit: (text: string, ids: string[], note?: true) => Promise<unknown>;
   onDraftChange?: () => void;
+  onMarkdownChange?: (markdown: string) => void;
   onRemoveStoredAttachment?: (id: string) => void;
   onCancel?: () => void;
   initial?: string;
@@ -54,7 +55,7 @@ const limit = 100_000;
 const CommentRecipientChip = lazy(() => import("./comment-recipient-chip"));
 
 export function CommentEditor({
-  issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
+  issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onMarkdownChange, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], initialFiles, allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
   assignee, recipientAgents,
 }: Props) {
@@ -62,8 +63,10 @@ export function CommentEditor({
   const api = useApi();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const addFilesRef = useRef<((files: readonly File[]) => void) | null>(null);
   // The input shows mention links by name; `markdown` is what gets previewed and submitted.
   const [markdown, setMarkdown] = useState(initial);
+  const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState(false);
   const restore = useRef(false);
   const composing = useRef(false);
@@ -179,8 +182,10 @@ export function CommentEditor({
     text.current = next;
     const edited = editMentionText(latestParsed.current, next, caret, picked);
     latestParsed.current = edited;
-    setMarkdown(serializeMentionText(edited));
+    const serialized = serializeMentionText(edited);
+    setMarkdown(serialized);
     setInvalid(undefined);
+    onMarkdownChange?.(serialized);
     onDraftChange?.();
   }
 
@@ -291,10 +296,31 @@ export function CommentEditor({
     </div>
   </>;
 
-  return <form className={`grid min-w-0 ${compact ? "gap-2" : "gap-3"}`} onSubmit={event => {
-    event.preventDefault();
-    submitForm();
-  }}>
+  return <form
+    className={`grid min-w-0 transition-colors ${compact ? "gap-2" : "gap-3"} ${
+      dragging ? "rounded-panel bg-info-surface/35 ring-2 ring-action/40" : ""
+    }`}
+    onDragOver={event => {
+      if (!allowUploads || pending || preview || !event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      if (!dragging) setDragging(true);
+    }}
+    onDragLeave={event => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    }}
+    onDrop={event => {
+      if (!allowUploads || pending || preview) return;
+      const dropped = Array.from(event.dataTransfer.files);
+      setDragging(false);
+      if (dropped.length === 0) return;
+      event.preventDefault();
+      addFilesRef.current?.(dropped);
+    }}
+    onSubmit={event => {
+      event.preventDefault();
+      submitForm();
+    }}
+  >
     {preview ? (value ? <Markdown source={markdown} slug={slug} members={members} agents={agents.data?.agents}
       squads={squads.data?.squads} projects={projects.data?.projects} workflows={workflows.data?.workflows}
       membersReady={membersReady} membersTruncated={membersTruncated} apiBase={previewBase} /> :
@@ -324,6 +350,24 @@ export function CommentEditor({
               if (!restore.current) capture(event.currentTarget, false);
             }}
             onBlur={() => setMention(undefined)}
+            onPaste={event => {
+              if (!allowUploads || pending) return;
+              const pastedFiles: File[] = [];
+              if (event.clipboardData?.files?.length) {
+                pastedFiles.push(...Array.from(event.clipboardData.files));
+              } else if (event.clipboardData?.items?.length) {
+                for (const item of Array.from(event.clipboardData.items)) {
+                  if (item.kind === "file") {
+                    const file = item.getAsFile();
+                    if (file) pastedFiles.push(file);
+                  }
+                }
+              }
+              if (pastedFiles.length > 0) {
+                event.preventDefault();
+                addFilesRef.current?.(pastedFiles);
+              }
+            }}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || composing.current) return;
               const discussion = comment === "discussion";
@@ -367,7 +411,7 @@ export function CommentEditor({
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
-    {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} compact onChange={nextFiles => {
+    {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} addFilesRef={addFilesRef} compact onChange={nextFiles => {
       setFiles(nextFiles);
       onDraftChange?.();
     }} insert={insert} disabled={pending}
@@ -376,7 +420,7 @@ export function CommentEditor({
       actions={compactToolbarActions} /> : <div className="flex flex-wrap items-center gap-2">
         {compactToolbarActions}
       </div>) : <>
-      {allowUploads && <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} onChange={nextFiles => {
+      {allowUploads && <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} addFilesRef={addFilesRef} onChange={nextFiles => {
         setFiles(nextFiles);
         onDraftChange?.();
       }} insert={insert} disabled={pending}

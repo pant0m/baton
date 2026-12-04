@@ -232,7 +232,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
   }
 
   return (
-    <section aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
+    <section id="issue-sub-issues" aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
       {start.dialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">

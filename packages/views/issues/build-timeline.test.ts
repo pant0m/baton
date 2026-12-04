@@ -117,3 +117,29 @@ test("a run keeps its details and separates older updates in the timeline", () =
   expect(rows.map(row => row.kind)).toEqual(["updates", "run", "updates", "thread"]);
   expect(rows[1]).toEqual({ kind: "run", run });
 });
+
+test("folds two or more consecutive quiet completed standalone runs while keeping runs with PRs or failures standalone", () => {
+  const makeRun = (id: string, minute: number, overrides: Partial<Run> = {}): Run => ({
+    id, workspaceId: "workspace", issueId: "issue", scope: "issue", chatId: null, squadId: null,
+    agentId: "agent", runtimeId: null, triggerKind: "assign", triggeredBy: actor, status: "completed",
+    attempt: 1, retryOfRunId: null, failureKind: "", failureMessage: "",
+    routeIndex: 0, routedFromRunId: null, routeReason: "", effectiveModel: "",
+    branchName: "", leftoverRef: "", prUrl: "",
+    steerable: false, runMode: "json", contextReceipt: null, verificationResults: [], claimedAt: null, startedAt: null, lastHeartbeatAt: null,
+    finishedAt: date(minute + 1), createdAt: date(minute), updatedAt: date(minute + 1),
+    ...overrides,
+  });
+
+  const { rows } = buildTimeline(
+    { comments: [], truncated: false },
+    { activities: [], truncated: false },
+    [
+      makeRun("q1", 1),
+      makeRun("q2", 3),
+      makeRun("with-pr", 5, { prUrl: "https://example.test/pr/1" }),
+      makeRun("single-quiet", 7),
+    ],
+  );
+  expect(rows.map(row => row.kind)).toEqual(["quiet_runs", "run", "run"]);
+  expect(rows[0]).toMatchObject({ kind: "quiet_runs", id: "q1", runs: [expect.objectContaining({ id: "q1" }), expect.objectContaining({ id: "q2" })] });
+});
