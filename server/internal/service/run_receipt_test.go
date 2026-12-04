@@ -119,3 +119,34 @@ func TestValidateRunContextAck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildRunContextReceiptIncludesSkillRefsAndBuiltinSkills(t *testing.T) {
+	recordedAt := time.Date(2026, 11, 27, 4, 0, 0, 0, time.UTC)
+	wsSkillID := uuid.New()
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{RunMode: "rpc"},
+		SkillRefs: []protocol.SkillRef{
+			{ID: protocol.ChiefOfStaffSkillID, Name: protocol.ChiefOfStaffSkillName, Source: protocol.SkillSourceBuiltin, ContentHash: strings.Repeat("a", 64), SizeBytes: 1200, FileCount: 0},
+			{ID: wsSkillID, Name: "deploy-check", Source: protocol.SkillSourceWorkspace, ContentHash: strings.Repeat("b", 64), SizeBytes: 340, FileCount: 2},
+		},
+		PlatformInstructions: &protocol.PlatformInstructions{
+			SystemSection:   "secret-platform-system-text",
+			ChatModeSection: "secret-platform-mode-text",
+		},
+	}
+	receipt := buildRunContextReceipt(bundle, recordedAt)
+	if len(receipt.Skills) != 2 ||
+		receipt.Skills[0].ID != protocol.ChiefOfStaffSkillID || receipt.Skills[0].Name != protocol.ChiefOfStaffSkillName || receipt.Skills[0].FileCount != 0 ||
+		receipt.Skills[1].ID != wsSkillID || receipt.Skills[1].Name != "deploy-check" || receipt.Skills[1].FileCount != 2 {
+		t.Fatalf("receipt.Skills = %+v", receipt.Skills)
+	}
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret-platform-system-text", "secret-platform-mode-text"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("receipt leaked %q", secret)
+		}
+	}
+}

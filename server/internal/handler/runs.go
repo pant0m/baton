@@ -199,6 +199,7 @@ func (h *Handler) runRoutes(scoped chi.Router) {
 	scoped.Post("/api/runs/{id}/inputs/{input_id}/fallback", h.fallbackRunInput)
 	daemon := scoped.With(middleware.RequirePAT, allowUnknownJSONFields)
 	daemon.Post("/api/daemon/runs/claim", h.claimRun)
+	daemon.Post("/api/daemon/runs/{id}/skills/resolve", h.resolveRunSkills)
 	daemon.Post("/api/daemon/runs/{id}/events", h.ingestRunEvents)
 	daemon.Post("/api/daemon/runs/{id}/usage", daemonRunReport(h, "report run usage", h.runs.ReportUsage))
 	daemon.Put("/api/daemon/runs/{id}/directory-wait", daemonRunReport(h, "report directory wait", h.runs.ReportDirectoryWait))
@@ -226,6 +227,8 @@ func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error)
 		serviceError{service.ErrRunNotActive, http.StatusConflict, "run_not_active", service.ErrRunNotActive.Error()},
 		conflictError(service.ErrEventSequenceConflict, "event_sequence_conflict"),
 		serviceError{service.ErrRunAlreadyFinished, http.StatusConflict, "run_already_finished", service.ErrRunAlreadyFinished.Error()},
+		serviceError{service.ErrRunSkillNotFound, http.StatusNotFound, "skill_not_found", service.ErrRunSkillNotFound.Error()},
+		serviceError{service.ErrRunSkillHashMismatch, http.StatusConflict, "skill_hash_mismatch", service.ErrRunSkillHashMismatch.Error()},
 	)
 }
 
@@ -250,6 +253,25 @@ func (h *Handler) claimRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, bundle)
+}
+
+func (h *Handler) resolveRunSkills(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	if !ok {
+		return
+	}
+	var in protocol.ResolveRunSkillsRequest
+	if !h.readJSONLimit(w, r, &in, 64<<10, func() { writeValidationError(w, "", "invalid run request") }) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.runs.ResolveRunSkills(r.Context(), ws.ID, member.UserID, id, in)
+	if err != nil {
+		h.writeRunError(w, "resolve run skills", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
 }
 
 func daemonRunAction[Request, Response any](h *Handler, action string, limit int64,

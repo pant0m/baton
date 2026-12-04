@@ -43,7 +43,7 @@ func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time
 			CustomArgsCount:  len(bundle.Agent.CustomArgs),
 			EnvVarKeys:       sortedKeys(bundle.Agent.EnvVars),
 		},
-		Skills:     make([]protocol.RunContextSkill, 0, len(bundle.Skills)),
+		Skills:     make([]protocol.RunContextSkill, 0, max(len(bundle.Skills), len(bundle.SkillRefs))),
 		MCPServers: make([]protocol.RunContextMCPServer, 0, len(bundle.WorkspaceMCPServers)+len(bundle.AgentPrivateMCPServers)),
 	}
 	if bundle.Issue.ID != uuid.Nil {
@@ -78,8 +78,14 @@ func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time
 			HasInstructions: strings.TrimSpace(squad.Instructions) != "", MemberCount: len(squad.Members),
 		}
 	}
-	for _, skill := range bundle.Skills {
-		out.Skills = append(out.Skills, protocol.RunContextSkill{ID: skill.ID, Name: skill.Name, FileCount: len(skill.Files)})
+	if len(bundle.SkillRefs) > 0 {
+		for _, ref := range bundle.SkillRefs {
+			out.Skills = append(out.Skills, protocol.RunContextSkill{ID: ref.ID, Name: ref.Name, FileCount: ref.FileCount})
+		}
+	} else {
+		for _, skill := range bundle.Skills {
+			out.Skills = append(out.Skills, protocol.RunContextSkill{ID: skill.ID, Name: skill.Name, FileCount: len(skill.Files)})
+		}
 	}
 	for _, layer := range []struct {
 		scope   string
