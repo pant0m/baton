@@ -99,6 +99,36 @@ async function generateDraft(prompt: string) {
   await screen.findByRole("dialog", { name: t("agentReviewDraft") });
 }
 
+test("enables the archived chief and refreshes the agents list", async () => {
+  const chief = { ...archived, is_chief_of_staff: true };
+  let enabled = false;
+  let attempts = 0;
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    const current = { ...chief, archived_at: enabled ? null : timestamp };
+    if (path === agentsPath) return Response.json({ agents: [agent, current] });
+    if (path === `${agentsPath}/chief-of-staff` && method === "POST") {
+      if (++attempts === 1) return failure("unexpected", 500);
+      enabled = true;
+      return Response.json({ ...chief, archived_at: null });
+    }
+  }, { role: "admin" });
+  expect(screen.queryByRole("button", { name: "启用接力官" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "启用接力官" }));
+  await screen.findByRole("alert");
+  click("启用接力官");
+  await screen.findByRole("row", { name: /Beacon/u });
+  expect(screen.queryByRole("button", { name: "启用接力官" })).toBeNull();
+  expect(writes.map(({ method, path }) => [method, path])).toEqual([
+    ["POST", `${agentsPath}/chief-of-staff`], ["POST", `${agentsPath}/chief-of-staff`],
+  ]);
+});
+
+test.each(["member", "owner"] as const)("chief availability for a %s with no chief", async role => {
+  mountAgents(<AgentsPage />, undefined, { role });
+  await screen.findByText(agent.name);
+  expect(Boolean(screen.queryByRole("button", { name: "启用接力官" }))).toBe(role === "owner");
+});
+
 test("filters active and archived agents and shows their runtime status", async () => {
   const { fetch } = mountAgents(<AgentsPage />);
   const row = await screen.findByRole("row", { name: /Atlas/u });

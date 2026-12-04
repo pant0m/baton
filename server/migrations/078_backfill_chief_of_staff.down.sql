@@ -1,0 +1,1 @@
+-- Backfilled agents may already have user edits and activity. Preserve them on rollback.

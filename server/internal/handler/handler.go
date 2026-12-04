@@ -552,6 +552,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/issues/{issue}/comments/{id}/reactions/{emoji}", h.deleteCommentReaction)
 			scoped.Delete("/api/issues/{issue}/comments/{id}/reactions", h.deleteCommentReaction)
 			writes := scoped.With(requireWorkspaceAdmin)
+			writes.Post("/api/agents/chief-of-staff", h.enableChiefOfStaff)
 			writes.Put("/api/usage/budget", h.updateUsageBudget)
 			writes.Put("/api/usage/model-pricing", h.upsertModelPricing)
 			writes.Delete("/api/usage/model-pricing/{id}", h.deleteModelPricing)

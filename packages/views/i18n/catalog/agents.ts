@@ -13,6 +13,8 @@ export const agentMessages = {
   agentFilter: "按归档状态筛选智能体",
   agentActive: "活跃",
   agentArchived: "已归档",
+  agentChiefInactive: "当前工作区未启用接力官。启用后，可以请它组建团队、派发任务并跟进验收。",
+  agentEnableChief: "启用接力官",
   agentActiveEmpty: "还没有活跃的智能体。",
   agentArchivedEmpty: "还没有已归档的智能体。",
   agentName: "名称",

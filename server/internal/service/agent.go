@@ -320,65 +320,84 @@ func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentRespon
 }
 
 func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy uuid.UUID) (AgentResponse, error) {
-	row, err := s.queries.GetWorkspaceChiefOfStaffAny(ctx, wsID)
-	if err == nil {
-		return agentResponse(row)
+	return s.ensureChiefOfStaff(ctx, wsID, createdBy, false)
+}
+
+func (s *AgentService) EnableChiefOfStaff(ctx context.Context, wsID, actorID uuid.UUID) (AgentResponse, error) {
+	if _, run := RunPrincipalFrom(ctx); run {
+		return AgentResponse{}, ErrRunForbidden
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return AgentResponse{}, fmt.Errorf("get workspace chief of staff: %w", err)
-	}
-	var created bool
-	var view AgentResponse
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		existing, err := q.GetWorkspaceChiefOfStaffAny(ctx, wsID)
-		if err == nil {
-			view, err = agentResponse(existing)
-			return err
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("get workspace chief of staff: %w", err)
-		}
-		var runtimeID pgtype.UUID
-		runtimes, err := q.ListRuntimes(ctx, wsID)
-		if err != nil {
-			return fmt.Errorf("list runtimes for chief of staff: %w", err)
-		}
-		if len(runtimes) > 0 {
-			runtimeID = pgconv.UUID(runtimes[0].ID)
-		}
-		row, err := q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
-			WorkspaceID:  wsID,
-			RuntimeID:    runtimeID,
-			Name:         ChiefOfStaffDefaultName,
-			Description:  ChiefOfStaffDefaultDescription,
-			Instructions: "",
-			CreatedBy:    createdBy,
-			CreatedAt:    s.now(),
-		})
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agents_one_chief_per_workspace_idx" {
-			existing, getErr := q.GetWorkspaceChiefOfStaffAny(ctx, wsID)
-			if getErr != nil {
-				return fmt.Errorf("get workspace chief of staff after conflict: %w", getErr)
+	return s.ensureChiefOfStaff(ctx, wsID, actorID, true)
+}
+
+func (s *AgentService) ensureChiefOfStaff(ctx context.Context, wsID, actorID uuid.UUID, restore bool) (AgentResponse, error) {
+	// Other agents can claim a name without locking the workspace. Retry the
+	// entire transaction on that unique constraint, including after a rename.
+	for suffix := 0; ; suffix++ {
+		var view AgentResponse
+		var changed bool
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			q := s.queries.WithTx(tx)
+			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+				return fmt.Errorf("lock workspace for chief of staff: %w", err)
 			}
-			view, err = agentResponse(existing)
+			row, err := q.GetWorkspaceChiefOfStaffAny(ctx, wsID)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				var runtimeID pgtype.UUID
+				id, err := q.FirstRuntimeForChiefOfStaff(ctx, wsID)
+				if err == nil {
+					runtimeID = pgconv.UUID(id)
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("select runtime for chief of staff: %w", err)
+				}
+				row, err = q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
+					WorkspaceID: wsID, RuntimeID: runtimeID, Name: chiefName(ChiefOfStaffDefaultName, suffix),
+					Description: ChiefOfStaffDefaultDescription, CreatedBy: actorID, CreatedAt: s.now(),
+				})
+				if err != nil {
+					return agentWriteError("create chief of staff", err)
+				}
+				changed = true
+			case err != nil:
+				return fmt.Errorf("get workspace chief of staff: %w", err)
+			case restore && row.ArchivedAt.Valid:
+				row, err = q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: row.ID})
+				if err != nil {
+					return agentWriteError("lock chief of staff", err)
+				}
+				if row.ArchivedAt.Valid {
+					row, err = q.RestoreChiefOfStaff(ctx, db.RestoreChiefOfStaffParams{
+						WorkspaceID: wsID, ID: row.ID, Name: chiefName(row.Name, suffix), UpdatedAt: s.now(),
+					})
+					if err != nil {
+						return agentWriteError("restore chief of staff", err)
+					}
+					changed = true
+				}
+			}
+			view, err = agentResponse(row)
 			return err
+		})
+		if errors.Is(err, ErrAgentNameConflict) {
+			continue
 		}
-		if err != nil {
-			return agentWriteError("create chief of staff agent", err)
+		if err == nil && changed {
+			s.publishByContext(ctx, wsID, EventAgentChanged, view.ID)
 		}
-		created = true
-		view, err = agentResponse(row)
-		return err
-	})
-	if err != nil {
-		return AgentResponse{}, err
+		return view, err
 	}
-	if created {
-		s.publishByContext(ctx, wsID, EventAgentChanged, view.ID)
+}
+
+func chiefName(preferred string, suffix int) string {
+	switch suffix {
+	case 0:
+		return preferred
+	case 1:
+		return ChiefOfStaffDefaultName + "（默认）"
+	default:
+		return fmt.Sprintf("%s（默认%d）", ChiefOfStaffDefaultName, suffix)
 	}
-	return view, nil
 }
 
 func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in AgentInput) (AgentResponse, error) {
