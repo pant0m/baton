@@ -37,9 +37,12 @@ import {
   convertTopLevelBlock,
   deleteTopLevelBlock,
   duplicateTopLevelBlock,
-  insertParagraphBelowBlock,
+  getTopLevelBlockKind,
+  insertOrFocusBlockForSlash,
+  isTurnableTopLevelBlock,
   moveTopLevelBlock,
   topLevelBlockElements,
+  topLevelBlockOffset,
 } from "./doc-block-handle";
 import { DocSelectionToolbar } from "./doc-selection-toolbar";
 import { BlockMenu, MentionMenu } from "./insert-menu";
@@ -96,6 +99,8 @@ export function RichBody(props: Props) {
     hasAuthorAvatars: boolean;
   } | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const blockMenuOpenRef = useRef(false);
+  blockMenuOpenRef.current = blockMenuOpen;
   const draggingBlock = useRef<number | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{
     gapIndex: number;
@@ -233,6 +238,10 @@ export function RichBody(props: Props) {
       }
       const value =
         from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
+      if (from !== to && value.trim() === "") {
+        setTrigger(undefined);
+        return;
+      }
       let left = 0,
         top = 0;
       const isSelection = from !== to;
@@ -432,7 +441,17 @@ export function RichBody(props: Props) {
         },
         handleKeyDown: (view, event) => {
           if (view.composing || event.isComposing) return false;
-          return menuKey(event.key);
+          if (menuKey(event.key)) return true;
+          if (
+            !blockMenuOpenRef.current &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete" || event.key === "Enter")
+          ) {
+            setHoveredBlock(null);
+          }
+          return false;
         },
         handleScrollToSelection: () =>
           typeof Range.prototype.getClientRects !== "function",
@@ -759,6 +778,8 @@ export function RichBody(props: Props) {
   }
 
   const ed = editor.current;
+  const hoveredBlockNode =
+    ed && hoveredBlock ? topLevelBlockOffset(ed.state.doc, hoveredBlock.index)?.node : undefined;
   return (
     <div
       ref={wrapper}
@@ -789,22 +810,28 @@ export function RichBody(props: Props) {
         }
       }}
     >
-      {!props.readOnly && hoveredBlock && ed && (
+      {!props.readOnly && hoveredBlock && ed && hoveredBlockNode && (
         <DocBlockHandle
           blockIndex={hoveredBlock.index}
           top={hoveredBlock.top}
           hasAuthorAvatars={hoveredBlock.hasAuthorAvatars}
+          turnable={isTurnableTopLevelBlock(hoveredBlockNode)}
+          currentKind={getTopLevelBlockKind(hoveredBlockNode)}
           menuOpen={blockMenuOpen}
           onAddBelow={() => {
             setBlockMenuOpen(false);
-            const cursorPos = insertParagraphBelowBlock(ed, hoveredBlock.index);
+            const isAlreadyEmptyParagraph =
+              hoveredBlockNode.type.name === "paragraph" &&
+              hoveredBlockNode.childCount === 0 &&
+              hoveredBlockNode.textContent.length === 0;
+            const cursorPos = insertOrFocusBlockForSlash(ed, hoveredBlock.index);
             if (cursorPos !== null) {
               setActive(0);
               setTrigger({
                 from: cursorPos,
                 to: cursorPos,
                 left: 0,
-                top: hoveredBlock.top + 32,
+                top: isAlreadyEmptyParagraph ? hoveredBlock.top + 24 : hoveredBlock.top + 32,
                 value: "",
                 kind: "block",
               });
@@ -887,6 +914,7 @@ export function RichBody(props: Props) {
                 props.onComment(
                   selectionAnchor(ed.state.doc, trigger.from, trigger.to),
                 );
+                ed.commands.setTextSelection(trigger.to);
                 setTrigger(undefined);
               }}
             />
@@ -927,6 +955,7 @@ export function RichBody(props: Props) {
           ) : (
             <BlockMenu
               active={active}
+              onHover={setActive}
               editor={ed}
               {...trigger}
               term={trigger.value}

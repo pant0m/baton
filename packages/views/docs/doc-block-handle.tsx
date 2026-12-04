@@ -3,6 +3,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
+import { useEffect, useRef } from "react";
 import { t, type MessageKey } from "../i18n";
 
 export type BlockConvertTarget =
@@ -142,6 +143,58 @@ export function moveTopLevelBlock(
   return true;
 }
 
+const NON_TURNABLE_BLOCKS = new Set(["table", "horizontalRule", "rawBlock", "image"]);
+
+export function isTurnableTopLevelBlock(node: PMNode): boolean {
+  return !node.isAtom && !NON_TURNABLE_BLOCKS.has(node.type.name);
+}
+
+export function getTopLevelBlockKind(node: PMNode): BlockConvertTarget | null {
+  switch (node.type.name) {
+    case "paragraph":
+      return "paragraph";
+    case "heading": {
+      const level = Number(node.attrs.level);
+      if (level === 1) return "h1";
+      if (level === 2) return "h2";
+      if (level === 3) return "h3";
+      return null;
+    }
+    case "bulletList":
+      return "bulletList";
+    case "orderedList":
+      return "orderedList";
+    case "taskList":
+      return "taskList";
+    case "blockquote":
+      return "blockquote";
+    case "codeBlock":
+      return "codeBlock";
+    default:
+      return null;
+  }
+}
+
+export function insertOrFocusBlockForSlash(
+  editor: Editor,
+  blockIndex: number,
+): number | null {
+  const target = topLevelBlockOffset(editor.state.doc, blockIndex);
+  if (!target) return null;
+  if (
+    target.node.type.name === "paragraph" &&
+    target.node.childCount === 0 &&
+    target.node.textContent.length === 0
+  ) {
+    const cursorPos = target.pos + 1;
+    const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, cursorPos));
+    editor.view.dispatch(tr);
+    editor.view.focus();
+    return cursorPos;
+  }
+  return insertParagraphBelowBlock(editor, blockIndex);
+}
+
 export function convertTopLevelBlock(
   editor: Editor,
   blockIndex: number,
@@ -150,38 +203,54 @@ export function convertTopLevelBlock(
   const info = topLevelBlockOffset(editor.state.doc, blockIndex);
   if (!info) return false;
   const { pos, node } = info;
-  if (node.isAtom) return false;
-  const selection = TextSelection.near(
-    editor.state.doc.resolve(Math.min(pos + 1, editor.state.doc.content.size)),
-  );
+  if (!isTurnableTopLevelBlock(node)) return false;
+  const from = editor.state.doc.resolve(Math.min(pos + 1, editor.state.doc.content.size));
+  const to = editor.state.doc.resolve(Math.max(pos + 1, Math.min(pos + node.nodeSize - 1, editor.state.doc.content.size)));
+  const selection = TextSelection.between(from, to);
   editor.view.dispatch(editor.state.tr.setSelection(selection));
-  const chain = editor.chain().focus(null, { scrollIntoView: false });
+  const chain = editor.chain().focus(null, { scrollIntoView: false }).clearNodes();
+  let ok = false;
   switch (target) {
     case "paragraph":
-      return chain.setParagraph().run();
+      ok = chain.setParagraph().run();
+      break;
     case "h1":
-      return chain.setHeading({ level: 1 }).run();
+      ok = chain.setHeading({ level: 1 }).run();
+      break;
     case "h2":
-      return chain.setHeading({ level: 2 }).run();
+      ok = chain.setHeading({ level: 2 }).run();
+      break;
     case "h3":
-      return chain.setHeading({ level: 3 }).run();
+      ok = chain.setHeading({ level: 3 }).run();
+      break;
     case "bulletList":
-      return chain.toggleBulletList().run();
+      ok = chain.toggleBulletList().run();
+      break;
     case "orderedList":
-      return chain.toggleOrderedList().run();
+      ok = chain.toggleOrderedList().run();
+      break;
     case "taskList":
-      return chain.toggleTaskList().run();
+      ok = chain.toggleTaskList().run();
+      break;
     case "blockquote":
-      return chain.toggleBlockquote().run();
+      ok = chain.toggleBlockquote().run();
+      break;
     case "codeBlock":
-      return chain.setCodeBlock().run();
+      ok = chain.setCodeBlock().run();
+      break;
   }
+  if (ok) {
+    editor.commands.setTextSelection(editor.state.selection.to);
+  }
+  return ok;
 }
 
 export function DocBlockHandle({
   blockIndex,
   top,
   hasAuthorAvatars,
+  turnable,
+  currentKind,
   menuOpen,
   onAddBelow,
   onToggleMenu,
@@ -195,6 +264,8 @@ export function DocBlockHandle({
   blockIndex: number;
   top: number;
   hasAuthorAvatars: boolean;
+  turnable: boolean;
+  currentKind: BlockConvertTarget | null;
   menuOpen: boolean;
   onAddBelow: () => void;
   onToggleMenu: () => void;
@@ -205,8 +276,22 @@ export function DocBlockHandle({
   onDragStart: (blockIndex: number) => void;
   onDragEnd: () => void;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutsidePointerDown(event: PointerEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        onCloseMenu();
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+  }, [menuOpen, onCloseMenu]);
+
   return (
     <div
+      ref={containerRef}
       data-block-handle={blockIndex}
       className={`absolute z-10 flex items-center gap-0.5 ${
         hasAuthorAvatars ? "-left-14" : "-left-10"
@@ -257,22 +342,27 @@ export function DocBlockHandle({
             aria-label={t("docBlockMenuLabel")}
             className="absolute top-full left-0 z-30 mt-1 grid w-44 rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)"
           >
-            <div className="px-2 py-1 text-dense font-medium text-muted">
-              {t("docBlockTurnInto")}
-            </div>
-            {CONVERT_OPTIONS.map((opt) => (
-              <button
-                key={opt.target}
-                type="button"
-                role="menuitem"
-                className="cursor-pointer rounded-control px-2 py-1 text-left text-caption text-ink hover:bg-surface-subtle"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onConvert(opt.target)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-            <div className="my-1 border-t border-divider" />
+            {turnable && (
+              <>
+                <div className="px-2 py-1 text-dense font-medium text-muted">
+                  {t("docBlockTurnInto")}
+                </div>
+                {CONVERT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.target}
+                    type="button"
+                    role="menuitem"
+                    aria-current={currentKind === opt.target ? "true" : undefined}
+                    className="cursor-pointer rounded-control px-2 py-1 text-left text-caption text-ink hover:bg-surface-subtle aria-[current=true]:bg-info-surface aria-[current=true]:font-medium"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onConvert(opt.target)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                ))}
+                <div className="my-1 border-t border-divider" />
+              </>
+            )}
             <button
               type="button"
               role="menuitem"

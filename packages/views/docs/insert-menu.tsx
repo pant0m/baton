@@ -9,6 +9,7 @@ import {
 } from "@baton/core";
 import type { Editor } from "@tiptap/core";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -111,18 +112,18 @@ type BlockItem = {
 
 const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
   { key: "docBlockParagraph", hint: "p", aliases: ["p", "text", "paragraph", "body", "normal"] },
-  { key: "docBlockHeading1", hint: "h1", aliases: ["h1", "heading1", "heading 1", "title", "#"] },
-  { key: "docBlockHeading", hint: "h2", aliases: ["h2", "heading2", "heading 2", "##"] },
-  { key: "docBlockHeading3", hint: "h3", aliases: ["h3", "heading3", "heading 3", "###"] },
-  { key: "docBlockBullet", hint: "ul", aliases: ["ul", "bullet", "list", "unordered", "-"] },
-  { key: "docBlockOrdered", hint: "ol", aliases: ["ol", "ordered", "number", "numbered", "1."] },
-  { key: "docBlockTasks", hint: "todo", aliases: ["todo", "task", "checkbox", "checklist", "[]"] },
-  { key: "docBlockQuote", hint: "quote", aliases: ["quote", "blockquote", ">"] },
-  { key: "docBlockCode", hint: "code", aliases: ["code", "codeblock", "pre", "```"] },
+  { key: "docBlockHeading1", hint: "#", aliases: ["h1", "heading1", "heading 1", "title", "#"] },
+  { key: "docBlockHeading", hint: "##", aliases: ["h2", "heading2", "heading 2", "##"] },
+  { key: "docBlockHeading3", hint: "###", aliases: ["h3", "heading3", "heading 3", "###"] },
+  { key: "docBlockBullet", hint: "-", aliases: ["ul", "bullet", "list", "unordered", "-"] },
+  { key: "docBlockOrdered", hint: "1.", aliases: ["ol", "ordered", "number", "numbered", "1."] },
+  { key: "docBlockTasks", hint: "[ ]", aliases: ["todo", "task", "checkbox", "checklist", "[]", "[ ]"] },
+  { key: "docBlockQuote", hint: ">", aliases: ["quote", "blockquote", ">"] },
+  { key: "docBlockCode", hint: "```", aliases: ["code", "codeblock", "pre", "```"] },
   { key: "docBlockMermaid", hint: "mermaid", aliases: ["mermaid", "diagram", "flowchart", "chart"] },
   { key: "docBlockTable", hint: "table", aliases: ["table", "grid"] },
-  { key: "docBlockRule", hint: "hr", aliases: ["hr", "divider", "rule", "line", "---"] },
-  { key: "docBlockImage", hint: "image", aliases: ["image", "img", "photo", "picture"] },
+  { key: "docBlockRule", hint: "---", aliases: ["hr", "divider", "rule", "line", "---"] },
+  { key: "docBlockImage", hint: "img", aliases: ["image", "img", "photo", "picture"] },
   { key: "docBlockFile", hint: "file", aliases: ["file", "attachment", "upload", "pdf"] },
 ];
 
@@ -139,6 +140,7 @@ export function BlockMenu({
   to,
   term,
   active,
+  onHover,
   image,
   file,
   onDone,
@@ -148,10 +150,25 @@ export function BlockMenu({
   to: number;
   term: string;
   active: number;
+  onHover?: (index: number) => void;
   image: () => void;
   file: () => void;
   onDone?: () => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const filtered = SLASH_BLOCK_ITEMS.filter((item) =>
+    matchesSlashBlockItem(item, term),
+  );
+  const clampedActive = filtered.length > 0 ? Math.max(0, Math.min(active, filtered.length - 1)) : -1;
+
+  useEffect(() => {
+    if (clampedActive < 0 || !listRef.current) return;
+    const option = listRef.current.querySelectorAll<HTMLElement>('[role="option"]')[clampedActive];
+    option?.scrollIntoView?.({ block: "nearest" });
+  }, [clampedActive, term]);
+
+  if (filtered.length === 0) return null;
+
   function insert(key: BlockItem["key"]) {
     const chain = editor
       .chain()
@@ -159,34 +176,35 @@ export function BlockMenu({
       .deleteRange({ from, to });
     switch (key) {
       case "docBlockParagraph":
-        chain.setParagraph().run();
+        chain.clearNodes().setParagraph().run();
         break;
       case "docBlockHeading1":
-        chain.setHeading({ level: 1 }).run();
+        chain.clearNodes().setHeading({ level: 1 }).run();
         break;
       case "docBlockHeading":
-        chain.setHeading({ level: 2 }).run();
+        chain.clearNodes().setHeading({ level: 2 }).run();
         break;
       case "docBlockHeading3":
-        chain.setHeading({ level: 3 }).run();
+        chain.clearNodes().setHeading({ level: 3 }).run();
         break;
       case "docBlockBullet":
-        chain.toggleBulletList().run();
+        chain.clearNodes().toggleBulletList().run();
         break;
       case "docBlockOrdered":
-        chain.toggleOrderedList().run();
+        chain.clearNodes().toggleOrderedList().run();
         break;
       case "docBlockTasks":
-        chain.toggleTaskList().run();
+        chain.clearNodes().toggleTaskList().run();
         break;
       case "docBlockQuote":
-        chain.toggleBlockquote().run();
+        chain.clearNodes().toggleBlockquote().run();
         break;
       case "docBlockCode":
-        chain.setCodeBlock().run();
+        chain.clearNodes().setCodeBlock().run();
         break;
       case "docBlockMermaid":
         chain
+          .clearNodes()
           .setCodeBlock({ language: "mermaid" })
           .insertContent("flowchart TD\n  A --> B")
           .run();
@@ -208,11 +226,9 @@ export function BlockMenu({
     }
     onDone?.();
   }
-  const filtered = SLASH_BLOCK_ITEMS.filter((item) =>
-    matchesSlashBlockItem(item, term),
-  );
   return (
     <div
+      ref={listRef}
       role="listbox"
       aria-label={t("docInsertBlock")}
       className="grid max-h-64 overflow-auto rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
@@ -222,9 +238,10 @@ export function BlockMenu({
           type="button"
           role="option"
           aria-label={t(item.key)}
-          aria-selected={index === active}
+          aria-selected={index === clampedActive}
           key={item.key}
           className="flex cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-1 text-start text-caption hover:bg-surface-subtle aria-selected:bg-info-surface"
+          onMouseEnter={() => onHover?.(index)}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => insert(item.key)}
         >

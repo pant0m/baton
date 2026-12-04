@@ -10,7 +10,7 @@ import {
   type Member,
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -71,6 +71,36 @@ export function DocInspectorPane({
 
   const [previewRevision, setPreviewRevision] = useState<DocRevision>();
   const [confirmRollbackRevision, setConfirmRollbackRevision] = useState<number>();
+  const [activeOutlineSlug, setActiveOutlineSlug] = useState<string | undefined>(() => outline[0]?.slug);
+
+  const minOutlineLevel = useMemo(
+    () => (outline.length > 0 ? Math.min(...outline.map((heading) => heading.level)) : 1),
+    [outline],
+  );
+
+  useEffect(() => {
+    if (activeTab !== "outline" || outline.length === 0) {
+      return;
+    }
+    const updateActiveHeading = () => {
+      let current = outline[0]!.slug;
+      for (const heading of outline) {
+        const el = document.getElementById(`doc-heading-${heading.slug}`);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height === 0 && rect.top === 0 && rect.bottom === 0) continue;
+        if (rect.top <= 120) {
+          current = heading.slug;
+        }
+      }
+      setActiveOutlineSlug(current);
+    };
+    updateActiveHeading();
+    window.addEventListener("scroll", updateActiveHeading, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("scroll", updateActiveHeading, true);
+    };
+  }, [activeTab, outline]);
 
   const revisions = useMemo(
     () => [...(revisionsQuery.data?.revisions ?? [])].sort((a, b) => b.revision - a.revision),
@@ -111,22 +141,31 @@ export function DocInspectorPane({
         >
           {outline.length > 0 ? (
             <ul className="grid gap-0.5">
-              {outline.map((heading) => (
-                <li key={`${heading.slug}-${heading.line}`}>
-                  <button
-                    type="button"
-                    style={{ paddingLeft: `${(heading.level - 1) * 0.75 + 0.5}rem` }}
-                    onClick={() => {
-                      const target = document.getElementById(`doc-heading-${heading.slug}`);
-                      target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-control py-1.5 pr-2 text-left text-caption text-ink/90 transition-colors hover:bg-surface-subtle hover:text-ink"
-                  >
-                    <span className="shrink-0 font-mono text-[10px] text-muted">H{heading.level}</span>
-                    <span className="min-w-0 flex-1 truncate">{heading.text}</span>
-                  </button>
-                </li>
-              ))}
+              {outline.map((heading) => {
+                const isActive = (activeOutlineSlug ?? outline[0]?.slug) === heading.slug;
+                return (
+                  <li key={`${heading.slug}-${heading.line}`}>
+                    <button
+                      type="button"
+                      aria-current={isActive ? "location" : undefined}
+                      style={{ paddingLeft: `${(heading.level - minOutlineLevel) * 0.75 + 0.5}rem` }}
+                      onClick={() => {
+                        setActiveOutlineSlug(heading.slug);
+                        const target = document.getElementById(`doc-heading-${heading.slug}`);
+                        target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                      }}
+                      className={`flex w-full cursor-pointer items-center gap-2 rounded-control border-l-2 py-1.5 pr-2 text-left text-caption transition-colors ${
+                        isActive
+                          ? "border-action bg-info-surface/50 font-medium text-ink"
+                          : "border-transparent text-ink/90 hover:bg-surface-subtle hover:text-ink"
+                      }`}
+                    >
+                      <span className="shrink-0 font-mono text-[10px] text-muted">H{heading.level}</span>
+                      <span className="min-w-0 flex-1 truncate">{heading.text}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="px-2 py-6 text-center text-caption text-muted">{t("docOutlineEmpty")}</p>
