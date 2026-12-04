@@ -24,6 +24,7 @@ import { IssueHoverCard } from "../shared/issue-hover-card";
 import { statusLabel } from "../shared/status-label";
 import { WAKEUP_STATUS_META, wakeupDescription, type WakeupDescriptionNames } from "../shared/wakeup-description";
 import { actorLabel } from "./issue-display";
+import { SidebarSection } from "./issue-section";
 
 const WakeupForm = lazy(() => import("./issue-wakeup-form").then(module => ({ default: module.IssueWakeupForm })));
 const WakeupDetails = lazy(() => import("./issue-wakeup-details").then(module => ({ default: module.IssueWakeupDetails })));
@@ -203,8 +204,8 @@ export function IssueWakeupsSection({ issue, agents, members, squads, statuses }
 }) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
-  const heading = useId();
   const query = useIssueWakeups(api, wsId, issue.id);
+  const [open, setOpen] = useState(true);
   const [scheduling, setScheduling] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const wakeups = query.data?.wakeups ?? [];
@@ -218,17 +219,22 @@ export function IssueWakeupsSection({ issue, agents, members, squads, statuses }
   };
   const loading = <p role="status" className="text-caption text-muted">{t("loading")}</p>;
 
-  return <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <h3 id={heading} className="text-control font-medium text-ink">{t("issueWakeupsHeading")}</h3>
-        {pendingCount > 0 && <Badge tone="info">{t("wakeupPendingSummary", { count: pendingCount })}</Badge>}
-      </div>
-      {!scheduling && <Button variant="ghost" size="sm" className="min-h-7 shrink-0 gap-1 px-2 text-caption"
-        onClick={() => setScheduling(true)}>
+  return <SidebarSection
+    title={t("issueWakeupsHeading")}
+    count={wakeups.length}
+    open={open}
+    onOpenChange={setOpen}
+    status={pendingCount > 0 ? <Badge tone="info">{t("wakeupPendingSummary", { count: pendingCount })}</Badge> : undefined}
+    actions={!scheduling ? (
+      <Button variant="ghost" size="sm" className="min-h-7 shrink-0 gap-1 px-2 text-caption"
+        onClick={() => {
+          setOpen(true);
+          setScheduling(true);
+        }}>
         <span aria-hidden="true" className="[&_svg]:size-3"><PlusIcon /></span>{t("issueWakeupAdd")}
-      </Button>}
-    </div>
+      </Button>
+    ) : undefined}
+  >
     {scheduling && <Suspense fallback={loading}>
       <WakeupForm issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} onClose={() => setScheduling(false)} />
     </Suspense>}
@@ -261,5 +267,5 @@ export function IssueWakeupsSection({ issue, agents, members, squads, statuses }
         </li>;
       })}
     </ul>}
-  </section>;
+  </SidebarSection>;
 }

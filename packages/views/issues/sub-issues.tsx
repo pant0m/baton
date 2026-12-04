@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Avatar, Badge, Button, Field, Input, SegmentedControl, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { findById, findMember } from "../shared/actor-directory";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -21,12 +21,13 @@ const categoryTones: Record<StatusCategory, BadgeTone> = {
   unstarted: "neutral", started: "info", done: "success", closed: "neutral", unknown: "neutral",
 };
 
-export function SubIssues({ issue, statuses, members, membersTruncated, agents }: {
+export function SubIssues({ issue, statuses, members, membersTruncated, agents, createTrigger }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  createTrigger?: number;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -53,6 +54,15 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents }
   const [invalid, setInvalid] = useState<string>();
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
+  const lastCreateTrigger = useRef(createTrigger ?? 0);
+
+  useEffect(() => {
+    if (!createTrigger || createTrigger === lastCreateTrigger.current) return;
+    lastCreateTrigger.current = createTrigger;
+    setViewMode("list");
+    setDraft(current => current ?? "");
+    setInvalid(undefined);
+  }, [createTrigger]);
 
   function resetQuickCreate() {
     setDraft(undefined);

@@ -19,7 +19,7 @@ import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/sq
 import { wakeupDescription } from "../shared/wakeup-description";
 import { statusLabel } from "../shared/status-label";
 import { buildTimeline } from "./build-timeline";
-import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
+import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState, useOptionalAnnotationTray } from "./comment-annotations";
 import { NewComment } from "./comment-thread";
 import { IssueCommentRunThread } from "./issue-comment-run-thread";
 import { actorLabel, IssueTime } from "./issue-display";
@@ -169,7 +169,9 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, review, subsc
   const { id, slug } = useWorkspace();
   const heading = useId();
   const section = useRef<HTMLElement>(null);
-  const annotationTray = useAnnotationTrayState();
+  const parentTray = useOptionalAnnotationTray();
+  const localTray = useAnnotationTrayState();
+  const annotationTray = parentTray ?? localTray;
   const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
   const { runs, history, active } = useIssueRunHistory(issueId);
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
@@ -201,7 +203,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, review, subsc
   function matchesAssignee(run: Run) {
     return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
   }
-  return <CommentAnnotationTrayProvider value={annotationTray}><section ref={section} aria-labelledby={heading}
+  const content = <section ref={section} aria-labelledby={heading}
     className="grid min-w-0 self-start gap-4 border-t border-divider pt-5">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
@@ -315,5 +317,6 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, review, subsc
         onClose={() => setInspectedRun(null)}
       />
     )}
-  </section></CommentAnnotationTrayProvider>;
+  </section>;
+  return parentTray ? content : <CommentAnnotationTrayProvider value={localTray}>{content}</CommentAnnotationTrayProvider>;
 }

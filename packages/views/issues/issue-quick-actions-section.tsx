@@ -3,12 +3,13 @@ import { projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, us
 } from "@baton/core";
 import { Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
+import { SidebarSection } from "./issue-section";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 
 export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, squads }: {
@@ -20,7 +21,6 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
 }) {
   const api = useApi();
   const { id } = useWorkspace();
-  const heading = useId();
   const query = useQuery(quickActionsQueryOptions(api, id));
   const runAction = useRunQuickActionMutation(api, id);
   const start = useIssueStartConfirmation(statuses, agents, squads);
@@ -59,9 +59,8 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
   }
 
   return (
-    <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
+    <SidebarSection title={t("issueQuickActionsHeading")} count={topActions.length}>
       {start.dialog}
-      <h3 id={heading} className="text-control font-medium text-ink">{t("issueQuickActionsHeading")}</h3>
       <div className="flex flex-wrap gap-1.5">
         {topActions.map(action => (
           <Button
@@ -86,6 +85,6 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
       {runAction.isError && (
         <Callout tone="warning" role="alert">{errorMessage(runAction.error)}</Callout>
       )}
-    </section>
+    </SidebarSection>
   );
 }

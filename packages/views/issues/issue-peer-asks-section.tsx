@@ -10,7 +10,7 @@ import {
   type PeerAskStatus,
 } from "@baton/core";
 import { Badge, Button, Callout, Field, Textarea, type BadgeTone } from "@baton/ui";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -18,6 +18,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { agentName } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { IssueTime } from "./issue-display";
+import { SidebarSection } from "./issue-section";
 
 export const PEER_ASK_STATUS_META: Record<PeerAskStatus, { label: MessageKey; tone: BadgeTone }> = {
   pending: { label: "peerAskStatusPending", tone: "warning" },
@@ -207,7 +208,6 @@ export function IssuePeerAsksSection({
 }) {
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
-  const heading = useId();
   const peerAsksQuery = useIssuePeerAsks(api, wsId, issueId);
 
   const asks = peerAsksQuery.data?.peer_asks ?? [];
@@ -216,22 +216,11 @@ export function IssuePeerAsksSection({
   const pendingCount = asks.filter(item => item.status === "pending").length;
 
   return (
-    <section
-      aria-labelledby={heading}
-      data-testid="issue-peer-asks-section"
-      className="grid gap-2 border-t border-divider pt-3"
+    <SidebarSection
+      title={t("peerAsksTitle")}
+      dataTestId="issue-peer-asks-section"
+      status={asks.length > 0 ? <Badge tone={pendingCount > 0 ? "warning" : "neutral"}>{asks.length}</Badge> : undefined}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <h3 id={heading} className="text-control font-medium text-ink">
-            {t("peerAsksTitle")}
-          </h3>
-          {asks.length > 0 && (
-            <Badge tone={pendingCount > 0 ? "warning" : "neutral"}>{asks.length}</Badge>
-          )}
-        </div>
-      </div>
-
       {asks.length > 0 ? (
         <ul className="grid gap-2">
           {asks.map(ask => (
@@ -245,6 +234,6 @@ export function IssuePeerAsksSection({
           ))}
         </ul>
       ) : null}
-    </section>
+    </SidebarSection>
   );
 }

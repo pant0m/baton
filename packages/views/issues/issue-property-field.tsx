@@ -1,5 +1,5 @@
 import type { IssueDetail, UpdateIssueInput } from "@baton/core";
-import { PropertyPicker, type PropertyOption } from "@baton/ui";
+import { PropertyChip, PropertyPicker, type PropertyOption } from "@baton/ui";
 import { useState, type ComponentProps } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -31,6 +31,13 @@ type IssuePropertyProps = Omit<ComponentProps<typeof PropertyPicker>, "search">;
 
 export function IssueProperty(props: IssuePropertyProps) {
   return <PropertyPicker {...props} search={{
+    label: t("issuePropertySearch", { property: props.label }),
+    empty: t("issuePropertyNoMatches"),
+  }} />;
+}
+
+export function IssuePropertyChip(props: Omit<ComponentProps<typeof PropertyChip>, "search">) {
+  return <PropertyChip {...props} search={{
     label: t("issuePropertySearch", { property: props.label }),
     empty: t("issuePropertyNoMatches"),
   }} />;

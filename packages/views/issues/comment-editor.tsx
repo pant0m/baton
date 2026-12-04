@@ -37,6 +37,7 @@ type Props = {
   onCancel?: () => void;
   initial?: string;
   attachments?: readonly Attachment[];
+  initialFiles?: readonly File[];
   allowUploads?: boolean;
   previewBase?: string;
   membersReady?: boolean;
@@ -54,7 +55,7 @@ const CommentRecipientChip = lazy(() => import("./comment-recipient-chip"));
 
 export function CommentEditor({
   issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onRemoveStoredAttachment, onCancel, initial = "",
-  attachments = [], allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
+  attachments = [], initialFiles, allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
   assignee, recipientAgents,
 }: Props) {
   const { id, slug } = useWorkspace();
@@ -366,7 +367,7 @@ export function CommentEditor({
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
-    {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} compact onChange={nextFiles => {
+    {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} compact onChange={nextFiles => {
       setFiles(nextFiles);
       onDraftChange?.();
     }} insert={insert} disabled={pending}
@@ -375,7 +376,7 @@ export function CommentEditor({
       actions={compactToolbarActions} /> : <div className="flex flex-wrap items-center gap-2">
         {compactToolbarActions}
       </div>) : <>
-      {allowUploads && <DraftUploads issueId={issueId} files={files} onChange={nextFiles => {
+      {allowUploads && <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} onChange={nextFiles => {
         setFiles(nextFiles);
         onDraftChange?.();
       }} insert={insert} disabled={pending}

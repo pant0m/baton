@@ -1,0 +1,263 @@
+import { createApiClient, createMemoryStorage } from "@baton/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { t } from "../i18n";
+import { WorkspaceGuard } from "../platform/workspace-guard";
+import { AuthGuard } from "../shared/auth-guard";
+import { IssueViewProvider } from "../shared/issue-view-provider";
+import { activeAgent, me, setup, workspace } from "../test-support";
+import { IssuePage } from "./issue-page";
+import { failure, issue, project } from "./issue-test-support";
+
+const date = "2026-12-01T10:00:00Z";
+const aliceId = "12345678-aaaa-4aaa-aaaa-123456789abc";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function mountDetail(options: {
+  record?: Record<string, unknown>;
+  respond?: (req: { path: string; method: string; body: unknown }, search: URLSearchParams) => Response | undefined;
+} = {}) {
+  const baseIssue = {
+    ...issue(20, "todo", {
+      title: "Align issue detail UX",
+      project_id: project.id,
+      description: "",
+    }),
+    attachments: [],
+    ...options.record,
+  };
+  let record = baseIssue;
+  let pins: object[] = [];
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  const endpoint = `/api/issues/${record.id}`;
+
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input));
+    const path = url.pathname;
+    const method = init?.method ?? "GET";
+    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    if (method !== "GET" && !path.endsWith("/comments/preview")) {
+      writes.push({ path, method, body });
+    }
+    const overridden = options.respond?.({ path, method, body }, url.searchParams);
+    if (overridden) return overridden;
+    if (path === endpoint || path === `/api/issues/${record.identifier}`) {
+      if (method === "PATCH" && body && typeof body === "object") {
+        record = { ...record, ...(body as Record<string, unknown>), revision: Number(record.revision) + 1 };
+      }
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      return Response.json(record);
+    }
+    if (path === `${endpoint}/duplicate` && method === "POST") {
+      const payload = body as { duplicate_of: string | null };
+      record = {
+        ...record,
+        duplicate_of_id: payload.duplicate_of ? "dup-target" : null,
+        duplicate_of_identifier: payload.duplicate_of,
+      };
+      return Response.json(record);
+    }
+    if (path === "/api/statuses") {
+      return Response.json({
+        statuses: [
+          { key: "todo", name: "Todo", category: "unstarted", position: 0, color: "#94a3b8", is_builtin: true },
+          { key: "in_progress", name: "In Progress", category: "started", position: 1, color: "#3b82f6", is_builtin: true },
+          { key: "done", name: "Done", category: "done", position: 2, color: "#10b981", is_builtin: true },
+        ],
+      });
+    }
+    if (path === "/api/workflows") {
+      const steps = ["todo", "in_progress", "done"].map((status_key, position) => ({
+        status_key, position, handler: { type: "none", id: null }, instructions: "",
+        next_status_key: null, back_status_key: null, effective_next_status_key: null,
+      }));
+      return Response.json({
+        workflows: [
+          { id: "default", name: "Default", description: "", is_default: true, created_by: null, created_at: date, updated_at: date, steps },
+          { id: "custom", name: "Custom", description: "", is_default: false, created_by: null, created_at: date, updated_at: date, steps },
+        ],
+      });
+    }
+    if (path === "/api/members") {
+      return Response.json({
+        members: [
+          { user_id: aliceId, name: "Alice", email: "alice@example.test", role: "owner" },
+          { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member" },
+        ],
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/agents/workload") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === `/api/projects/${project.id}`) return Response.json(project);
+    if (path === "/api/labels") return Response.json({ labels: [] });
+    if (path === "/api/issue-types") return Response.json({ issue_types: [] });
+    if (path === "/api/quick-actions") return Response.json({ quick_actions: [] });
+    if (path === "/api/workspace/code-settings" || path === "/api/code-settings") {
+      return Response.json({ code_settings: { pr_sidebar_enabled: true } });
+    }
+    if (path === "/api/pins") {
+      if (method === "POST") {
+        pins = [{ id: "pin-1", item_type: "issue", item_id: record.id, title: record.title, identifier: record.identifier, icon: null, position: 0, created_at: date }];
+        return Response.json(pins[0]);
+      }
+      return Response.json({ pins });
+    }
+    if (path === `/api/pins/issue/${record.id}` && method === "DELETE") {
+      pins = [];
+      return new Response(null, { status: 204 });
+    }
+    if (path === `${endpoint}/children`) return Response.json({ issues: [] });
+    if (path === `${endpoint}/comments`) return Response.json({ comments: [] });
+    if (path === `${endpoint}/comments/preview`) return Response.json({ recipients: [] });
+    if (path === `${endpoint}/activities`) return Response.json({ activities: [] });
+    if (path === `${endpoint}/runs`) return Response.json({ runs: [], next_cursor: null });
+    if (path === `${endpoint}/reviews`) return Response.json({ reviews: [] });
+    if (path === `${endpoint}/dependencies`) return Response.json({ waiting_on: [], blocking: [] });
+    if (path === `${endpoint}/pull-requests`) return Response.json({ pull_requests: [] });
+    if (path === `${endpoint}/wakeups`) return Response.json({ wakeups: [] });
+    if (path === `${endpoint}/environments`) return Response.json({ environments: [], specs: [] });
+    if (path === `${endpoint}/peer-asks`) return Response.json({ peer_asks: [] });
+    if (path === `${endpoint}/attachments`) return Response.json({ attachments: [] });
+    if (path === "/api/docs") return Response.json({ docs: [] });
+    return failure("not_found", 404);
+  });
+
+  const storage = createMemoryStorage();
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
+  const rendered = setup(
+    <AuthGuard>
+      <WorkspaceGuard slug={workspace.slug}>
+        <IssueViewProvider storage={storage}>
+          <IssuePage issue={String(record.identifier)} apiBase="https://baton.test" />
+        </IssueViewProvider>
+      </WorkspaceGuard>
+    </AuthGuard>,
+    { api, cachedMe: me },
+  );
+  return { ...rendered, writes, storage, endpoint };
+}
+
+test("header exposes project breadcrumb, overflow actions menu, and collapsible sidebar with quick status/assignee controls", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+  const { writes } = mountDetail();
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+
+  // Project appears in breadcrumb when there is no parent issue.
+  const projectLink = await screen.findByRole("link", { name: project.name });
+  expect(projectLink.getAttribute("href")).toBe(`/${workspace.slug}/projects/${project.id}`);
+
+  // Header overflow menu copies identifier and toggles pin.
+  fireEvent.click(screen.getByRole("button", { name: t("issueMoreActions") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionCopyId") }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("ACM-20"));
+
+  // Collapsing the desktop properties sidebar hides it and surfaces quick controls in the header.
+  expect(screen.getByRole("complementary", { name: t("issueFields") })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("issueHideSidebar") }));
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: t("issueFields") })).toBeNull());
+
+  const header = screen.getByRole("banner");
+  const statusTrigger = within(header).getByRole("button", { name: t("issueStatus") });
+  fireEvent.click(statusTrigger);
+  const statusMenu = await screen.findByRole("menu", { name: t("issueStatus") });
+  fireEvent.click(within(statusMenu).getByRole("menuitemradio", { name: t("statusInProgress") }));
+  await waitFor(() => expect(writes.at(-1)?.body).toEqual({ status_key: "in_progress" }));
+
+  // Re-expanding restores the sidebar.
+  fireEvent.click(screen.getByRole("button", { name: t("issueShowSidebar") }));
+  expect(await screen.findByRole("complementary", { name: t("issueFields") })).toBeTruthy();
+});
+
+test("title and empty description support direct click-to-edit, and duplicate/parent banners appear above and below title", async () => {
+  const canonical = { ...issue(9, "in_progress", { title: "Canonical tracking task" }), attachments: [] };
+  const parentTask = { ...issue(5, "todo", { title: "Epic parent", sub_issue_count: 3, sub_issue_done_count: 1 }), attachments: [] };
+
+  const { writes } = mountDetail({
+    record: {
+      parent_id: parentTask.id,
+      duplicate_of_id: canonical.id,
+      duplicate_of_identifier: canonical.identifier,
+    },
+    respond: ({ path }) => {
+      if (path === `/api/issues/${canonical.id}` || path === `/api/issues/${canonical.identifier}`) {
+        return Response.json(canonical);
+      }
+      if (path === `/api/issues/${parentTask.id}` || path === `/api/issues/${parentTask.identifier}`) {
+        return Response.json(parentTask);
+      }
+    },
+  });
+
+  // Duplicate banner sits above the title and can clear the duplicate mark.
+  const heading = await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+  const duplicateBanner = await screen.findByTestId("issue-duplicate-banner");
+  expect(duplicateBanner.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(duplicateBanner).getByRole("link", { name: /ACM-9/ })).toBeTruthy();
+  fireEvent.click(within(duplicateBanner).getByRole("button", { name: t("issueDuplicateClear") }));
+  await waitFor(() => expect(writes.some(w => w.path.endsWith("/duplicate"))).toBe(true));
+
+  // Parent lineage link appears directly under the title with sibling progress.
+  const parentLineage = await screen.findByTestId("issue-parent-lineage");
+  expect(heading.compareDocumentPosition(parentLineage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(parentLineage).getByText("1/3")).toBeTruthy();
+
+  // Clicking the heading directly enters title edit mode and saves on Enter.
+  fireEvent.click(heading);
+  const titleInput = await screen.findByRole("textbox", { name: t("issueTitle") });
+  fireEvent.change(titleInput, { target: { value: "Click edited title" } });
+  fireEvent.keyDown(titleInput, { key: "Enter" });
+  expect(await screen.findByRole("heading", { level: 1, name: "Click edited title" })).toBeTruthy();
+
+  // Clicking the empty description placeholder directly opens the description editor.
+  fireEvent.click(screen.getByRole("button", { name: t("issueDescriptionAddPlaceholder") }));
+  expect(await screen.findByRole("textbox", { name: t("issueDescription") })).toBeTruthy();
+});
+
+test("live agent header chip surfaces running and queued runs in an interactive popover", async () => {
+  const runningRun = {
+    id: "run-live-1",
+    workspace_id: workspace.id,
+    issue_id: "id-20",
+    agent_id: activeAgent.id,
+    runtime_id: null,
+    trigger_kind: "assign",
+    triggered_by_type: "member",
+    triggered_by_id: aliceId,
+    status: "running",
+    attempt: 1,
+    retry_of_run_id: null,
+    failure_kind: "",
+    failure_message: "",
+    claimed_at: date,
+    started_at: date,
+    finished_at: null,
+    last_heartbeat_at: date,
+    created_at: date,
+    updated_at: date,
+  };
+
+  mountDetail({
+    respond: ({ path }, search) => {
+      if (path === "/api/issues/id-20/runs") {
+        const status = search.get("status");
+        if (status === "running") return Response.json({ runs: [runningRun], next_cursor: null });
+        if (status) return Response.json({ runs: [], next_cursor: null });
+        return Response.json({ runs: [runningRun], next_cursor: null });
+      }
+    },
+  });
+
+  const chip = await screen.findByRole("button", { name: t("issueAgentWorking", { name: activeAgent.name }) });
+  fireEvent.click(chip);
+  const popover = await screen.findByRole("region", { name: t("issueActiveRunsTitle") });
+  expect(within(popover).getByText(activeAgent.name)).toBeTruthy();
+  expect(within(popover).getByRole("button", { name: t("runFullLog") })).toBeTruthy();
+  expect(within(popover).getByRole("button", { name: t("runStop") })).toBeTruthy();
+});
