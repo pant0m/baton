@@ -143,7 +143,8 @@ test("project progress trend, private quick actions, and project folders end-to-
 
     // Owner renames Core -> Platform, then deletes Platform; projects move back to No folder.
     await page.goto(`/${owner.slug}/projects`);
-    await page.getByRole("button", { name: t("projectGroupFolder"), exact: true }).click();
+    // Folder grouping is remembered from the owner's earlier visit to this list.
+    await expect(page.getByRole("button", { name: t("projectGroupFolder"), exact: true })).toHaveAttribute("aria-pressed", "true");
     const ownerCoreGroup = page.getByRole("region", { name: "Core" });
     await expect(ownerCoreGroup.getByRole("link", { name: "Beta", exact: true })).toBeVisible();
     await ownerCoreGroup.getByRole("button", { name: t("projectFolderActionsNamed", { name: "Core" }) }).click();
