@@ -650,6 +650,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"name":                       map[string]any{"type": "string"},
 					"description":                map[string]any{"type": "string"},
+					"execution_mode":             map[string]any{"type": "string", "enum": []string{"create_issue", "run_only"}, "description": "Execution mode: create_issue (default) or run_only (runs inside a dedicated chat with the assigned agent)."},
 					"trigger_kind":               map[string]any{"type": "string", "enum": []string{"schedule", "webhook", "event"}},
 					"enabled":                    map[string]any{"type": "boolean"},
 					"cron_expression":            map[string]any{"type": "string"},
@@ -676,6 +677,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"autopilot_id":               map[string]any{"type": "string"},
 					"name":                       map[string]any{"type": "string"},
 					"description":                map[string]any{"type": "string"},
+					"execution_mode":             map[string]any{"type": "string", "enum": []string{"create_issue", "run_only"}, "description": "Execution mode: create_issue or run_only."},
 					"enabled":                    map[string]any{"type": "boolean"},
 					"cron_expression":            map[string]any{"type": "string"},
 					"timezone":                   map[string]any{"type": "string"},
