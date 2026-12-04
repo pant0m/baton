@@ -85,7 +85,7 @@ func issuePath(ref string) string {
 
 func issueEditDescriptionCommand(deps Deps) *cobra.Command {
 	var oldText, newText string
-	var revision int32
+	var revision, descriptionRevision int32
 	cmd := &cobra.Command{
 		Use:   "edit-description <id|identifier>",
 		Short: "Surgically replace an exact substring in an issue description",
@@ -104,6 +104,12 @@ func issueEditDescriptionCommand(deps Deps) *cobra.Command {
 				}
 				payload["revision"] = revision
 			}
+			if cmd.Flags().Changed("description-revision") {
+				if descriptionRevision < 1 {
+					return usageError("--description-revision must be at least 1")
+				}
+				payload["description_revision"] = descriptionRevision
+			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
@@ -118,6 +124,7 @@ func issueEditDescriptionCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&oldText, "old", "", "Exact text to replace (must match uniquely)")
 	cmd.Flags().StringVar(&newText, "new", "", "Replacement text")
 	cmd.Flags().Int32Var(&revision, "revision", 0, "Expected issue revision for optimistic concurrency")
+	cmd.Flags().Int32Var(&descriptionRevision, "description-revision", 0, "Expected description revision; title changes do not affect it")
 	return cmd
 }
 

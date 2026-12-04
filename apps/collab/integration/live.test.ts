@@ -213,6 +213,69 @@ describe.skipIf(!api)("live Go and Node processes", () => {
       await start();
     }
   });
+  test("an issue description is edited live next to a doc and API edits merge into it", async () => {
+    await stop("SIGTERM");
+    await start(undefined, { BATON_COLLAB_MAX_DOCS: "4" });
+    const socket = new HocuspocusProviderWebsocket({
+      url: api!.replace("http", "ws") + "/api/collab",
+    });
+    try {
+      const issue = await apiCall(
+        "POST",
+        "/api/issues",
+        { title: "Live issue", description: "first\n\nsecond" },
+        pat,
+        201,
+      );
+      const doc = await create("alpha");
+      const issueGrant = await apiCall(
+        "POST",
+        "/api/issues/" + issue.id + "/collab-ticket",
+        {},
+      );
+      const docGrant = await ticket(doc);
+      const join = (name: string, renew: () => Promise<string>) => {
+        const p = new HocuspocusProvider({
+          websocketProvider: socket,
+          name,
+          token: renew,
+        });
+        p.attach();
+        clients.add(p);
+        return p;
+      };
+      const live = join(
+        "issue/" + issue.id + "/" + issueGrant.epoch,
+        async () =>
+          (await apiCall("POST", "/api/issues/" + issue.id + "/collab-ticket", {}))
+            .ticket,
+      );
+      const other = join(doc + "/" + docGrant.epoch, async () => (await ticket(doc)).ticket);
+      await eventually(() => live.synced && other.synced, 8000);
+      expect(markdown(live.document)).toBe("first\n\nsecond");
+      text(live, 0).insert(0, "typed ");
+      await eventually(() => live.unsyncedChanges === 0);
+      // Reading the issue saves pending typing first.
+      expect((await apiCall("GET", "/api/issues/" + issue.id)).description).toBe(
+        "typed first\n\nsecond",
+      );
+      const edited = await apiCall(
+        "PATCH",
+        "/api/issues/" + issue.id + "/description",
+        { old_text: "second", new_text: "second by API" },
+      );
+      expect(edited.description).toBe("typed first\n\nsecond by API");
+      await eventually(
+        () => markdown(live.document) === "typed first\n\nsecond by API",
+      );
+      expect(markdown(other.document)).toBe("alpha");
+    } finally {
+      for (const p of clients) drop(p);
+      socket.destroy();
+      await stop("SIGTERM");
+      await start();
+    }
+  });
   test("first join keeps BOM and UTF-8 author ranges", async () => {
     const id = await create("\uFEFF甲\n\n乙"),
       b = await connect(id, other);

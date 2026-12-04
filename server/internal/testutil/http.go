@@ -44,6 +44,8 @@ type Server struct {
 	Clock      *Clock
 	Logs       *LogBuffer
 	StorageDir string
+	// Internal serves the private routes the collaboration sidecar calls.
+	Internal string
 }
 
 type Option func(*config.Config)
@@ -131,7 +133,9 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	t.Cleanup(h.CloseWeixin)
 	t.Cleanup(server.Close)
 	t.Cleanup(deps.Realtime.Close)
-	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir}
+	internal := httptest.NewServer(h.CollabInternal())
+	t.Cleanup(internal.Close)
+	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir, Internal: internal.URL}
 }
 
 type Clock struct {

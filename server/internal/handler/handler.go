@@ -269,7 +269,7 @@ func New(deps Deps) *Handler {
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(accessPublisher)
 	h.issues.Inbox = h.inbox
-	h.issues.SetPublisher(publisher)
+	h.issues.SetPublisher(accessPublisher)
 	h.workflows.Runs = runs
 	h.projects.Runs = runs
 	h.workflows.SetEventLogger(deps.Logger)
@@ -465,6 +465,7 @@ func (h *Handler) Routes() http.Handler {
 	// Run writes here are text edits, a squad leader's reassignment, or Chief of Staff updates.
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}", h.updateIssue)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Patch("/api/issues/{issue}/description", h.editIssueDescription)
+	actor.Post("/api/issues/{issue}/collab-ticket", h.issueTicket)
 	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}", h.deleteIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)

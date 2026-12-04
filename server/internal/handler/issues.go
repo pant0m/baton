@@ -42,6 +42,8 @@ type issueResponse struct {
 	OnBehalfOfUserID      *uuid.UUID             `json:"on_behalf_of_user_id,omitempty"`
 	Position              float64                `json:"position"`
 	Revision              int32                  `json:"revision"`
+	TitleRevision         int32                  `json:"title_revision"`
+	DescriptionRevision   int32                  `json:"description_revision"`
 	CreatedAt             time.Time              `json:"created_at"`
 	UpdatedAt             time.Time              `json:"updated_at"`
 	SubIssueCount         int64                  `json:"sub_issue_count"`
@@ -92,7 +94,8 @@ func toIssueResponse(row service.Issue) issueResponse {
 		DuplicateOfID: dupID, DuplicateOfIdentifier: row.DuplicateOfIdentifier,
 		Unread: row.Unread, Subscribed: row.Subscribed, SubscriberIDs: subscriberIDs,
 		SubscribedByAgent: row.SubscribedByAgent, OnBehalfOfUserID: pgconv.PtrUUID(row.OnBehalfOfUserID),
-		Position: row.Position, Revision: row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		Position: row.Position, Revision: row.Revision, TitleRevision: row.TitleRevision, DescriptionRevision: row.DescriptionRevision,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
 		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup, StartDeferred: row.StartDeferred,
 		Labels: toLabelSummaryResponses(row.Labels),
@@ -119,7 +122,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 // step with the switch below: CLI-facing routes drop fields outside this list.
 var issueInputFields = []string{
 	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
-	"description_attachment_ids", "attachment_ids", "label_ids", "status_key", "priority", "revision", "project_id",
+	"description_attachment_ids", "attachment_ids", "label_ids", "status_key", "priority", "revision", "title_revision", "description_revision", "project_id",
 	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id", "defer_start",
 }
 
@@ -153,13 +156,13 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		switch {
 		case principal.IsChiefOfStaff && !principal.IssueCreation:
 			allowedRunFields = []string{
-				"title", "description", "acceptance_criteria", "revision",
+				"title", "description", "acceptance_criteria", "revision", "title_revision", "description_revision",
 				"assignee", "priority", "project_id", "label_ids", "parent_id",
 				"due_date", "start_date", "custom_fields", "issue_type_key",
 				"status_key", "owner_id", "review_summary", "review_comment_id",
 			}
 		case fields["title"] != nil || fields["description"] != nil:
-			allowedRunFields = []string{"title", "description", "revision"}
+			allowedRunFields = []string{"title", "description", "revision", "title_revision", "description_revision"}
 		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:
 			allowedRunFields = []string{"assignee"}
 		default:
@@ -227,6 +230,10 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			in.Priority, ok = readIssueValue[string](w, field, raw)
 		case "revision":
 			in.Revision, ok = readIssueValue[int32](w, field, raw)
+		case "title_revision":
+			in.TitleRevision, ok = readIssueValue[int32](w, field, raw)
+		case "description_revision":
+			in.DescriptionRevision, ok = readIssueValue[int32](w, field, raw)
 		case "project_id":
 			in.ProjectID, ok = readIssueUUID(w, field, raw)
 		case "parent_id":
@@ -589,6 +596,10 @@ func (h *Handler) delegateIssueCreation(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) getIssue(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.flushLiveIssue(r.Context(), ws.ID, chi.URLParam(r, "issue")); err != nil {
+		h.writeIssueError(w, "flush live issue", err)
+		return
+	}
 	issue, err := h.issues.Get(r.Context(), ws.ID, chi.URLParam(r, "issue"))
 	if err != nil {
 		h.writeIssueError(w, "get issue", err)
@@ -603,7 +614,16 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	issue, err := h.issues.Update(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	update := func() (service.Issue, error) {
+		return h.issues.Update(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	}
+	var issue service.Issue
+	var err error
+	if in.Description != nil || in.DescriptionAttachmentIDs != nil {
+		issue, err = h.liveIssueWrite(r.Context(), ws.ID, chi.URLParam(r, "issue"), update)
+	} else {
+		issue, err = update()
+	}
 	if err != nil {
 		h.writeIssueError(w, "update issue", err)
 		return
@@ -625,9 +645,9 @@ func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
 		return
 	}
-	dropUnknownJSONFields(r, fields, "old_text", "new_text", "revision")
+	dropUnknownJSONFields(r, fields, "old_text", "new_text", "revision", "description_revision")
 	for field := range fields {
-		if field != "old_text" && field != "new_text" && field != "revision" {
+		if field != "old_text" && field != "new_text" && field != "revision" && field != "description_revision" {
 			writeValidationError(w, field, "unknown description edit field")
 			return
 		}
@@ -658,8 +678,17 @@ func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Revision = rev
 	}
+	if revRaw, hasRev := fields["description_revision"]; hasRev {
+		rev, ok := readIssueValue[int32](w, "description_revision", revRaw)
+		if !ok {
+			return
+		}
+		in.DescriptionRevision = rev
+	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	issue, err := h.issues.EditDescription(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	issue, err := h.liveIssueWrite(r.Context(), ws.ID, chi.URLParam(r, "issue"), func() (service.Issue, error) {
+		return h.issues.EditDescription(r.Context(), ws.ID, chi.URLParam(r, "issue"), in)
+	})
 	if err != nil {
 		h.writeIssueError(w, "edit issue description", err)
 		return
@@ -947,9 +976,11 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 	var stale service.ErrStaleRevision
 	if errors.As(err, &stale) {
 		type currentIssueText struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			Revision    int32  `json:"revision"`
+			Title               string `json:"title"`
+			Description         string `json:"description"`
+			Revision            int32  `json:"revision"`
+			TitleRevision       int32  `json:"title_revision"`
+			DescriptionRevision int32  `json:"description_revision"`
 		}
 		type detail struct {
 			Code    string           `json:"code"`
@@ -960,8 +991,16 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 			Error detail `json:"error"`
 		}{Error: detail{
 			Code: "stale_revision", Message: stale.Error(),
-			Current: currentIssueText{Title: stale.Title, Description: stale.Description, Revision: stale.Revision},
+			Current: currentIssueText{
+				Title: stale.Title, Description: stale.Description, Revision: stale.Revision,
+				TitleRevision: stale.TitleRevision, DescriptionRevision: stale.DescriptionRevision,
+			},
 		}})
+		return
+	}
+	var live service.ErrLiveIssueConflict
+	if errors.As(err, &live) {
+		writeError(w, http.StatusConflict, live.Code, live.Error())
 		return
 	}
 	h.writeServiceError(w, action, err,

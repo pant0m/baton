@@ -486,6 +486,8 @@ type Issue struct {
 	ActivitySeq         int64       `json:"activity_seq"`
 	StartDeferred       bool        `json:"start_deferred"`
 	OnBehalfOfUserID    pgtype.UUID `json:"on_behalf_of_user_id"`
+	TitleRevision       int32       `json:"title_revision"`
+	DescriptionRevision int32       `json:"description_revision"`
 }
 
 type IssueActivity struct {
@@ -499,6 +501,14 @@ type IssueActivity struct {
 	CreatedAt      time.Time   `json:"created_at"`
 	PublicID       uuid.UUID   `json:"public_id"`
 	SourceWakeupID pgtype.UUID `json:"source_wakeup_id"`
+}
+
+type IssueCollabState struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	Epoch       uuid.UUID `json:"epoch"`
+	Revision    int32     `json:"revision"`
+	State       []byte    `json:"state"`
 }
 
 type IssueDeliverable struct {

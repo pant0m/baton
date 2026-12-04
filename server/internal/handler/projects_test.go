@@ -21,9 +21,9 @@ type projectFixture struct {
 	ws     uuid.UUID
 }
 
-func newProjectFixture(t *testing.T) projectFixture {
+func newProjectFixture(t *testing.T, opts ...testutil.Option) projectFixture {
 	t.Helper()
-	s := testutil.NewServer(t)
+	s := testutil.NewServer(t, opts...)
 	client, csrf := loginClient(t, s)
 	return projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
 }
