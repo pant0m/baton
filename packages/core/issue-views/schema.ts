@@ -65,6 +65,7 @@ export const SavedIssueViewFiltersSchema = z.object({
   sort_dir: z.enum(["asc", "desc"]).optional().catch(undefined),
   include_subtasks: z.boolean().optional(),
   card_properties: z.array(CardPropertyKeySchema).optional().catch(undefined),
+  card_updated_at: z.boolean().optional().catch(undefined),
   pinned: z.boolean().optional(),
 });
 
@@ -117,7 +118,9 @@ export const SavedIssueViewSchema = z.object({
     ...(filters.sort_by !== undefined ? { sortBy: filters.sort_by } : {}),
     ...(filters.sort_dir !== undefined ? { sortDir: filters.sort_dir } : {}),
     ...(filters.include_subtasks !== undefined ? { includeSubtasks: filters.include_subtasks } : {}),
-    ...(filters.card_properties !== undefined ? { cardProperties: filters.card_properties } : {}),
+    ...(filters.card_updated_at
+      ? { cardProperties: [...new Set([...filters.card_properties ?? [], "updatedAt" as const])] }
+      : filters.card_properties !== undefined ? { cardProperties: filters.card_properties } : {}),
     ...(filters.pinned !== undefined ? { pinned: filters.pinned } : {}),
     ...(issue_count !== undefined ? { issueCount: issue_count } : {}),
     unavailableFilters: unavailable_filters.flatMap((name): UnavailableIssueViewFilter[] =>
@@ -143,6 +146,7 @@ function isDefaultCardProperties(props: readonly CardPropertyKey[] | undefined):
 export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSavedIssueViewInput) {
   const projectId = "projectId" in input ? input.projectId : undefined;
   const { snapshot } = input;
+  const cardProperties = snapshot?.cardProperties;
   return {
     name: input.name,
     project_id: projectId,
@@ -177,8 +181,10 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
       ...(snapshot.sortBy && snapshot.sortBy !== DEFAULT_ISSUE_DISPLAY.sortBy ? { sort_by: snapshot.sortBy } : {}),
       ...(snapshot.sortBy && snapshot.sortBy !== "position" && snapshot.sortDir ? { sort_dir: snapshot.sortDir } : {}),
       ...(snapshot.includeSubtasks === false ? { include_subtasks: false } : {}),
-      ...(!isDefaultCardProperties(snapshot.cardProperties) && snapshot.cardProperties
-        ? { card_properties: [...snapshot.cardProperties] } : {}),
+      ...(cardProperties && !isDefaultCardProperties(cardProperties) ? {
+        card_properties: cardProperties.filter(key => key !== "updatedAt"),
+        ...(cardProperties.includes("updatedAt") && { card_updated_at: true }),
+      } : {}),
       ...(snapshot.pinned !== undefined ? { pinned: snapshot.pinned } : {}),
       status_keys: [...snapshot.filters.statusKey ?? []],
       hidden_columns: [...snapshot.hiddenColumns],

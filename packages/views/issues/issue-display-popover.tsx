@@ -48,6 +48,7 @@ const CARD_PROP_LABELS: Record<CardPropertyKey, MessageKey> = {
   priority: "cardPropPriority",
   description: "cardPropDescription",
   assignee: "cardPropAssignee",
+  updatedAt: "issueTableColUpdatedAt",
   startDate: "cardPropStartDate",
   dueDate: "cardPropDueDate",
   project: "cardPropProject",

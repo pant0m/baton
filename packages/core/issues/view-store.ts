@@ -18,12 +18,13 @@ const issueSectionSchema = z.enum(["summon", "handoff", "deliverables", "usage"]
 export type IssueSection = z.infer<typeof issueSectionSchema>;
 
 export const CARD_PROPERTY_KEYS = [
-  "priority", "description", "assignee", "startDate", "dueDate", "project", "labels", "subtasks", "pr",
+  "priority", "description", "assignee", "updatedAt", "startDate", "dueDate", "project", "labels", "subtasks", "pr",
 ] as const;
 export type CardPropertyKey = typeof CARD_PROPERTY_KEYS[number];
 export const CardPropertyKeySchema = z.enum(CARD_PROPERTY_KEYS);
+const previousCardDefaults = ["priority", "assignee", "labels", "subtasks", "pr"] as const;
 export const DEFAULT_CARD_PROPERTIES: readonly CardPropertyKey[] = [
-  "priority", "assignee", "labels", "subtasks", "pr",
+  ...previousCardDefaults, "updatedAt",
 ];
 
 export type IssueViewFilters = Pick<
@@ -224,7 +225,16 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     setActiveView: (projectId, id) => set(({ activeViews }) => ({ activeViews: withActiveView(activeViews, projectId, id) })),
   }), {
     name: key,
+    version: 1,
     storage: createJSONStorage(() => storage),
+    migrate: (stored): unknown => {
+      if (!stored || typeof stored !== "object" || !("cardProperties" in stored)) return stored;
+      const props = stored.cardProperties;
+      // Version 0 persisted even implicit defaults, in this order.
+      return Array.isArray(props) && props.length === previousCardDefaults.length &&
+        previousCardDefaults.every((prop, index) => prop === props[index])
+        ? { ...stored, cardProperties: undefined } : stored;
+    },
     partialize: ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
