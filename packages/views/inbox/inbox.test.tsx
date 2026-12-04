@@ -105,6 +105,38 @@ function mountInbox(tabs: {
   };
 }
 
+test("row actions reveal on hover and keyboard focus and the context menu can archive", async () => {
+  const { requests } = mountInbox({ inbox: [wireItem({ read_at: now })] });
+  const row = await screen.findByRole("listitem");
+  const unread = within(row).getByRole("button", { name: t("inboxMarkUnread") });
+  const controls = unread.closest("[data-inbox-actions]");
+  expect(controls?.className).toContain("opacity-0");
+  expect(controls?.className).toContain("group-hover:opacity-100");
+  expect(controls?.className).toContain("group-focus-within:opacity-100");
+  unread.focus();
+  expect(document.activeElement).toBe(unread);
+  fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByRole("menuitem", { name: t("openInNewTab") })).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: t("inboxMarkUnread") })).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: t("inboxSnooze") })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: /删除|delete/iu })).toBeNull();
+  fireEvent.click(menu.getByRole("menuitem", { name: t("inboxArchive") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/inb-1/archive", method: "POST", body: undefined }));
+});
+
+test("inbox context menu opens via keyboard and supports snooze submenu", async () => {
+  const { requests } = mountInbox({ inbox: [wireItem({ read_at: null })] });
+  const row = await screen.findByRole("listitem");
+  fireEvent.keyDown(row, { key: "ContextMenu" });
+  const menu = within(await screen.findByRole("menu", { name: t("inboxContextMenu") }));
+  expect(menu.getByRole("menuitem", { name: t("inboxMarkRead") })).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitem", { name: t("inboxSnooze") }));
+  const snoozeSub = within(await screen.findByRole("menu", { name: t("inboxSnooze") }));
+  fireEvent.click(snoozeSub.getByRole("menuitem", { name: t("inboxSnooze3h") }));
+  await waitFor(() => expect(requests.some(r => r.path === "/api/inbox/inb-1/snooze" && r.method === "POST")).toBe(true));
+});
+
 test("Inbox shortcuts operate on the selected preview and leave focused editors alone", async () => {
   const { requests, navigation } = mountInbox({ inbox: [
     wireItem({ id: "first" }),
