@@ -28,6 +28,19 @@ func TestChiefBuiltinInstructionsTreatNameLiterally(t *testing.T) {
 	}
 }
 
+func TestChiefBuiltinInstructionsKeepDelegatedReviewInChat(t *testing.T) {
+	got := ChiefBuiltinInstructions("")
+	for _, want := range []string{
+		"--summary", "review-decided", "mention://issue/", "不得声称任务已关闭",
+		"唤醒创建时间之后", "baton wakeup checkin", "不要再发验收评论",
+		"取消本对话中观察同一任务的所有待触发唤醒",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("chief instructions missing %q", want)
+		}
+	}
+}
+
 func TestComposeChiefInstructionsOmitsEmptyNotes(t *testing.T) {
 	for _, notes := range []string{"", "  \n\t "} {
 		if got := composeChiefInstructions("接力官", notes); got != ChiefBuiltinInstructions("接力官") {

@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var wakeupColumns = []string{"ID", "STATUS", "KIND", "FIRE_AT", "TARGET", "AGENT_ID", "CONDITION", "FIRED_REASON", "OBSERVED", "PROMPT"}
+var wakeupColumns = []string{"ID", "STATUS", "KIND", "FIRE_AT", "TARGET", "AGENT_ID", "SUMMARY", "CONDITION", "FIRED_REASON", "OBSERVED", "PROMPT"}
 
 type wakeupConditionPayload struct {
 	Type            string   `json:"type"`
@@ -32,12 +32,16 @@ type wakeupConditionPayload struct {
 }
 
 type wakeupRuleOptions struct {
+	Summary        string `json:"summary,omitempty"`
 	Mode           string `json:"mode,omitempty"`
 	MaxFires       *int   `json:"max_fires,omitempty"`
 	DeadlineAction string `json:"deadline_action,omitempty"`
 }
 
 func (opts wakeupRuleOptions) addTo(payload map[string]any) {
+	if opts.Summary != "" {
+		payload["summary"] = opts.Summary
+	}
 	if opts.Mode != "" {
 		payload["mode"] = opts.Mode
 	}
@@ -79,6 +83,7 @@ type wakeupRow struct {
 	ChatID      *string             `json:"chat_id"`
 	AgentID     string              `json:"agent_id"`
 	Prompt      string              `json:"prompt"`
+	Summary     string              `json:"summary"`
 	Kind        string              `json:"kind"`
 	Condition   *wakeupConditionRow `json:"condition"`
 	FiredReason string              `json:"fired_reason"`
@@ -96,7 +101,7 @@ func (row wakeupRow) cells() []string {
 	if len([]rune(prompt)) > 60 {
 		prompt = string([]rune(prompt)[:57]) + "..."
 	}
-	return []string{row.ID, row.Status, row.Kind, row.FireAt.UTC().Format(time.RFC3339), target, row.AgentID, row.Condition.label(), row.FiredReason, row.Observed, prompt}
+	return []string{row.ID, row.Status, row.Kind, row.FireAt.UTC().Format(time.RFC3339), target, row.AgentID, row.Summary, row.Condition.label(), row.FiredReason, row.Observed, prompt}
 }
 
 func wakeupTargetPaths(cmd *cobra.Command, issueFlag, chatFlag string) (string, error) {
@@ -231,7 +236,7 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 	}
 	cmd.Flags().IntVar(&delayMinutes, "delay-minutes", 0, "Minutes until the scheduled time or condition deadline")
 	cmd.Flags().StringVar(&fireAtRaw, "fire-at", "", "RFC3339 scheduled time, condition deadline, or required periodic end time")
-	cmd.Flags().StringVar(&condition.Type, "wait-for", "", "Condition: issue-status, issue-assignee, issue-label, children-done, pull-request, run-finished, member-comment, or periodic")
+	cmd.Flags().StringVar(&condition.Type, "wait-for", "", "Condition: issue-status, issue-assignee, issue-label, children-done, pull-request, run-finished, member-comment, review-decided, or periodic")
 	cmd.Flags().StringVar(&condition.Issue, "wait-issue", "", "Watched issue identifier or UUID (defaults to the issue target)")
 	cmd.Flags().StringArrayVar(&condition.Statuses, "wait-status", nil, "Issue status key to wait for (repeatable)")
 	cmd.Flags().StringArrayVar(&condition.PRStates, "wait-pr-state", nil, "Pull request state to wait for: merged, closed, or checks_finished (repeatable)")
@@ -249,6 +254,7 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 	cmd.Flags().IntVar(&maxFires, "max-fires", 0, "Maximum firings for repeat rules (default 20, hard cap 200)")
 	cmd.Flags().StringVar(&options.DeadlineAction, "deadline-action", "", "At the deadline: wake the agent or end quietly")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Wakeup prompt delivered when fired")
+	cmd.Flags().StringVar(&options.Summary, "summary", "", "One-line summary shown in chat (up to 160 characters)")
 	cmd.Flags().StringVar(&issueRef, "issue", "", "Target issue identifier or UUID (defaults to BATON_ISSUE_ID)")
 	cmd.Flags().StringVar(&chatRef, "chat", "", "Target chat UUID (defaults to BATON_CHAT_ID)")
 	cmd.Flags().StringVar(&agentIDRaw, "agent-id", "", "Optional agent UUID override for issue wakeups")

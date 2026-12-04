@@ -11,6 +11,8 @@ export function describeWakeup({ kind, condition }: Pick<Wakeup, "kind" | "condi
       return { key: "wakeupDescriptionAssignee", values: { issue, type: condition.assigneeType, id: condition.assigneeId } } as const;
     case "issue_label":
       return { key: "wakeupDescriptionLabel", values: { issue, id: condition.labelId } } as const;
+    case "review_decided":
+      return { key: "wakeupDescriptionReviewDecision", values: { issue } } as const;
     case "periodic":
       return condition.dailyTime
         ? { key: "wakeupDescriptionDaily", values: { time: condition.dailyTime, zone: condition.timeZone } } as const

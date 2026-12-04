@@ -211,7 +211,7 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 
 func validateWakeupConditionFields(in *WakeupConditionInput) error {
 	switch in.Type {
-	case "issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic":
+	case "issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided":
 	default:
 		return ErrValidation{Field: "condition.type", Message: "unknown wakeup condition"}
 	}

@@ -85,6 +85,11 @@ func TestWakeupConditions(t *testing.T) {
 		{"run_finished", service.WakeupConditionInput{RunID: new(run.Run.ID.String())}, func(t *testing.T) {
 			exec(t, "UPDATE runs SET status='completed' WHERE workspace_id=$1 AND id=$2", f.ws, run.Run.ID)
 		}},
+		{"review_decided", service.WakeupConditionInput{Issue: issue.Identifier}, func(t *testing.T) {
+			now = now.Add(time.Second)
+			exec(t, `INSERT INTO issue_activities (workspace_id,issue_id,actor_type,actor_id,action,details,created_at)
+				VALUES ($1,$2,'member',$3,'review_returned','{}',$4)`, f.ws, issue.ID, f.owner, now)
+		}},
 		{"member_comment", service.WakeupConditionInput{Issue: issue.Identifier, MemberID: new(f.owner.String())}, func(t *testing.T) {
 			now = now.Add(time.Second)
 			exec(t, "INSERT INTO comments (workspace_id,issue_id,author_type,author_id,body,created_at,updated_at) VALUES ($1,$2,'member',$3,'Ready',$4,$4)", f.ws, issue.ID, f.owner, now)
@@ -93,6 +98,11 @@ func TestWakeupConditions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.input.Type = tc.name
 			w := create(t, tc.input)
+			if tc.name == "review_decided" {
+				now = now.Add(time.Second)
+				exec(t, `INSERT INTO issue_activities (workspace_id,issue_id,actor_type,actor_id,action,details,created_at)
+					VALUES ($1,$2,'agent',$3,'review_cancelled','{}',$4)`, f.ws, issue.ID, f.agent, now)
+			}
 			if tc.name == "member_comment" {
 				peer := addPhase3Member(t, f, "other-commenter@example.com", "member")
 				const insert = "INSERT INTO comments (workspace_id,issue_id,author_type,author_id,body,created_at,updated_at) VALUES ($1,$2,$3,$4,'Ignore',$5,$5)"

@@ -975,7 +975,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_add_comment",
-			Description: "Post a comment on an issue. To notify a teammate, copy their [Name](mention://agent/<uuid>) link. Plain @Name is ordinary text. For a question use baton_peer_ask.",
+			Description: "Post a comment on an issue. Use [Name](mention://agent/<uuid>) to notify a teammate, or pass steer_agent_id to address an agent and steer their current run. For a question use baton_peer_ask.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "body"},
@@ -998,7 +998,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"steer_agent_id": map[string]any{
 						"type":        "string",
-						"description": "UUID of an agent addressed by the comment. The result reports delivery as steered (awaiting acknowledgement) or queued.",
+						"description": "Agent name or UUID. Adds a mention if needed and reports delivery as steered (awaiting acknowledgement) or queued.",
 					},
 					"workspace": map[string]any{
 						"type":        "string",
@@ -1102,6 +1102,10 @@ func batonMCPTools() []mcpToolDefinition {
 						"type":        "string",
 						"description": "Prompt text delivered when the wakeup fires.",
 					},
+					"summary": map[string]any{
+						"type": "string", "maxLength": 160,
+						"description": "Optional one-line summary shown in chat.",
+					},
 					"delay_minutes": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
@@ -1119,7 +1123,7 @@ func batonMCPTools() []mcpToolDefinition {
 						"properties": map[string]any{
 							"type": map[string]any{
 								"type": "string",
-								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic"},
+								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"},
 							},
 							"issue": map[string]any{
 								"type": "string", "description": "Watched issue identifier or UUID. Defaults to the issue target.",
@@ -2060,11 +2064,7 @@ func (s *mcpStdioServer) callAddComment(ctx context.Context, raw json.RawMessage
 		input["reply_to_id"] = id.String()
 	}
 	if args.SteerAgentID != nil {
-		id, err := uuid.Parse(*args.SteerAgentID)
-		if err != nil || id == uuid.Nil {
-			return toolErrorResult(usageError("steer_agent_id must be an agent UUID"))
-		}
-		input["steer_agent_id"] = id.String()
+		input["steer_agent_id"] = *args.SteerAgentID
 	}
 
 	var created json.RawMessage

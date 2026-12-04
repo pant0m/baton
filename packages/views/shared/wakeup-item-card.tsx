@@ -79,7 +79,8 @@ export function WakeupItemCard({
         </span>
       </div>
 
-      <p className="font-medium text-ink wrap-anywhere">{wakeupDescription(wakeup)}</p>
+      <p className="font-medium text-ink wrap-anywhere">{wakeup.summary || wakeupDescription(wakeup)}</p>
+      {wakeup.summary && <p className="text-muted wrap-anywhere">{wakeupDescription(wakeup)}</p>}
       <p className="text-ink line-clamp-2 wrap-anywhere">{wakeup.prompt}</p>
 
       {wakeup.failureReason && (

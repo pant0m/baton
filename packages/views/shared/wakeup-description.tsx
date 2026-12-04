@@ -70,6 +70,7 @@ export function wakeupDescription(wakeup: Pick<Wakeup, "kind" | "condition">, na
     }
     case "wakeupDescriptionChildren":
     case "wakeupDescriptionComment":
+    case "wakeupDescriptionReviewDecision":
       return t(description.key, { issue });
     case "wakeupDescriptionInterval":
       return description.values.count === 60 ? t("wakeupDescriptionHourly") : t(description.key, { count: description.values.count });

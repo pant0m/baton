@@ -24,6 +24,7 @@ const (
 	maxPendingWakeupsPerTarget  = 10
 	maxPendingWakeupsPerCreator = 50
 	maxWakeupPromptRunes        = 10_000
+	maxWakeupSummaryRunes       = 160
 	defaultWakeupTickInterval   = 10 * time.Second
 )
 
@@ -52,6 +53,7 @@ type Wakeup struct {
 	CreatedByType  string           `json:"created_by_type"`
 	CreatedByID    uuid.UUID        `json:"created_by_id"`
 	Prompt         string           `json:"prompt"`
+	Summary        string           `json:"summary"`
 	FireAt         time.Time        `json:"fire_at"`
 	Status         string           `json:"status"`
 	FiredRunID      *uuid.UUID `json:"fired_run_id"`
@@ -74,6 +76,7 @@ type CreateIssueWakeupInput struct {
 	FireAt         *time.Time            `json:"fire_at"`
 	DelayMinutes   *int                  `json:"delay_minutes"`
 	Prompt         string                `json:"prompt"`
+	Summary        string                `json:"summary"`
 	AgentID        *uuid.UUID            `json:"agent_id"`
 	Condition      *WakeupConditionInput `json:"condition"`
 	Mode           string                `json:"mode"`
@@ -143,6 +146,7 @@ func toWakeup(row db.Wakeup) Wakeup {
 		CreatedByType:  row.CreatedByType,
 		CreatedByID:    row.CreatedByID,
 		Prompt:         row.Prompt,
+		Summary:        row.Summary,
 		FireAt:         row.FireAt,
 		Status:         row.Status,
 		FiredRunID:      pgconv.PtrUUID(row.FiredRunID),
@@ -314,13 +318,24 @@ func checkWakeupLimits(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue
 }
 
 func createWakeup(ctx context.Context, q *db.Queries, p db.CreateWakeupParams, in CreateIssueWakeupInput) (db.Wakeup, error) {
-	if err := checkWakeupLimits(ctx, q, p.WorkspaceID, p.IssueID, p.ChatID, Actor{Type: p.CreatedByType, ID: p.CreatedByID}); err != nil {
-		return db.Wakeup{}, err
+	p.Summary = strings.Join(strings.Fields(strings.ReplaceAll(in.Summary, "\x00", "")), " ")
+	if !utf8.ValidString(p.Summary) || utf8.RuneCountInString(p.Summary) > maxWakeupSummaryRunes {
+		return db.Wakeup{}, ErrValidation{Field: "summary", Message: "summary must be at most 160 characters"}
 	}
 	if err := prepareWakeupOptions(&p, in); err != nil {
 		return db.Wakeup{}, err
 	}
 	if err := prepareWakeup(ctx, q, &p, in.Condition, p.IssueID.Bytes); err != nil {
+		return db.Wakeup{}, err
+	}
+	actor := Actor{Type: p.CreatedByType, ID: p.CreatedByID}
+	if p.ChatID.Valid && p.Kind == "condition" {
+		row, err := rescheduleMatchingChatWakeup(ctx, q, p, actor)
+		if err != nil || row.ID != uuid.Nil {
+			return row, err
+		}
+	}
+	if err := checkWakeupLimits(ctx, q, p.WorkspaceID, p.IssueID, p.ChatID, actor); err != nil {
 		return db.Wakeup{}, err
 	}
 	row, err := q.CreateWakeup(ctx, p)

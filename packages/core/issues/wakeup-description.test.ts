@@ -15,7 +15,7 @@ const wire = {
 
 test("defaults fields omitted by older wakeup responses", () => {
   const wakeup = WakeupSchema.parse(wire);
-  expect(wakeup).toMatchObject({ kind: "time", condition: null, firedReason: "", observed: "", createdRunId: null });
+  expect(wakeup).toMatchObject({ kind: "time", condition: null, summary: "", firedReason: "", observed: "", createdRunId: null });
   expect(describeWakeup(wakeup)).toEqual({ key: "wakeupDescriptionTime" });
 });
 
@@ -25,6 +25,7 @@ test.each([
   ["pull_request", "wakeupDescriptionPullRequest", { issue: "BAT-12", states: ["merged", "closed"] }],
   ["run_finished", "wakeupDescriptionRun", undefined],
   ["member_comment", "wakeupDescriptionComment", { issue: "BAT-12" }],
+  ["review_decided", "wakeupDescriptionReviewDecision", { issue: "BAT-12" }],
   ["future", "wakeupDescriptionCondition", undefined],
 ])("describes %s with localization data", (type, key, values) => {
   const wakeup = WakeupSchema.parse({
@@ -61,10 +62,12 @@ test("describes a filtered issue run and daily check", () => {
 test("serializes condition rules and an immediate trigger", () => {
   expect(createIssueWakeupBody({
     prompt: "Review the change",
+    summary: "Review the merged change",
     condition: { type: "issue_assignee", assigneeType: "squad", assigneeId: "squad-1" },
     mode: "repeat", maxFires: 3, deadlineAction: "end", delayMinutes: 4320,
   })).toEqual({
     prompt: "Review the change",
+    summary: "Review the merged change",
     condition: { type: "issue_assignee", assignee_type: "squad", assignee_id: "squad-1" },
     mode: "repeat", max_fires: 3, deadline_action: "end", delay_minutes: 4320,
   });

@@ -72,6 +72,11 @@ func observeWakeupCondition(ctx context.Context, q *db.Queries, w db.Wakeup) (wa
 			awaited: fmt.Sprintf("Label %s is added to %s.", uuid.UUID(w.WatchedLabelID.Bytes), ref),
 			seen:    fmt.Sprintf("No matching label was added to %s.", ref),
 		})
+	case "review_decided":
+		return observeWakeupField(ctx, q, w, wakeupObservation{
+			awaited: fmt.Sprintf("A review decision on %s.", ref),
+			seen:    fmt.Sprintf("No review decision was recorded on %s.", ref),
+		})
 	case "children_done":
 		counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: wsID, ParentID: pgconv.UUID(issue.ID)})
 		o := wakeupObservation{
@@ -135,6 +140,9 @@ func observeWakeupField(ctx context.Context, q *db.Queries, w db.Wakeup, o wakeu
 			return o, fmt.Errorf("decode watched status change: %w", err)
 		}
 		o.seen = fmt.Sprintf("%s changed status from %s to %s.", w.WatchedIssueIdentifier, change.From, change.To)
+	}
+	if w.ConditionType == "review_decided" {
+		o.seen = fmt.Sprintf("Review decision on %s: %s.", w.WatchedIssueIdentifier, strings.TrimPrefix(event.Action, "review_"))
 	}
 	return o, nil
 }
@@ -266,7 +274,8 @@ func wakeupFollowupBody(w db.Wakeup, d wakeupDispatch) string {
 	if awaited == "" {
 		awaited = "A scheduled follow-up."
 	}
-	return fmt.Sprintf("[Follow-up Wakeup]\nAwaited: %s\nFired because: %s\nObserved: %s\n\nRe-verify the current state before reporting. Start by reminding the user what they asked for.\n\nYour earlier instruction:\n%s", awaited, d.reason, d.seen, w.Prompt)
+	return fmt.Sprintf("[Follow-up Wakeup]\nAwaited: %s\nFired because: %s\nObserved: %s\nScheduled at: %s\n\nRe-verify the current state before reporting. Start by reminding the user what they asked for.\n\nYour earlier instruction:\n%s",
+		awaited, d.reason, d.seen, w.CreatedAt.UTC().Format(time.RFC3339Nano), w.Prompt)
 }
 
 func markWakeupFired(ctx context.Context, q *db.Queries, w db.Wakeup, runID uuid.UUID, d wakeupDispatch, now time.Time) (db.Wakeup, error) {

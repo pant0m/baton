@@ -55,7 +55,7 @@ type CreateCommentInput struct {
 	AttachmentIDs []uuid.UUID
 	ClientOpID    string
 	BusyActions   map[uuid.UUID]BusyRunAction
-	SteerAgentID  *uuid.UUID
+	SteerAgent    *string
 }
 
 type EditCommentInput struct {
@@ -186,10 +186,10 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return CreateCommentResult{}, errMissingActor
 	}
-	if in.SteerAgentID != nil && (*in.SteerAgentID == uuid.Nil || len(in.BusyActions) > 0) {
-		return CreateCommentResult{}, ErrValidation{Field: "steer_agent_id", Message: "expected an agent UUID without busy actions"}
+	if in.SteerAgent != nil && (strings.TrimSpace(*in.SteerAgent) == "" || len(in.BusyActions) > 0) {
+		return CreateCommentResult{}, ErrValidation{Field: "steer_agent_id", Message: "expected an agent name or UUID without busy actions"}
 	}
-	body, err := validateCommentBody(in.Body)
+	validatedBody, err := validateCommentBody(in.Body)
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
@@ -197,15 +197,15 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
-	mentions, payload, err := parseCommentMentions(body)
+	inputMentions, encodedMentions, err := parseCommentMentions(validatedBody)
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
-	isNote := in.IsNote || IsNote(body)
+	isNote := in.IsNote || IsNote(validatedBody)
 	if in.TopLevel && in.ReplyToID != nil {
 		return CreateCommentResult{}, ErrValidation{Field: "top_level", Message: "cannot be combined with reply_to_id"}
 	}
-	hasSquadMention := actor.Type == ActorMember && !isNote && slices.ContainsFunc(mentions, func(m Mention) bool {
+	hasSquadMention := actor.Type == ActorMember && !isNote && slices.ContainsFunc(inputMentions, func(m Mention) bool {
 		return m.Type == ActorSquad
 	})
 	var out CreateCommentResult
@@ -215,6 +215,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	var notifyParentAuthor *Actor
 	var resolvedPeerAsk *db.PeerAsk
 	var startedIssue *Issue
+	var steerAgentID *uuid.UUID
 	create := func(tx pgx.Tx, lockWorkspace bool) error {
 		out = CreateCommentResult{}
 		effects = commentRoutingEffects{}
@@ -261,6 +262,24 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
 			return errIssuePlacementChanged
+		}
+		body, mentions, payload := validatedBody, inputMentions, encodedMentions
+		if in.SteerAgent != nil {
+			recipient, err := resolveSteeringAgent(ctx, q, wsID, actor, *in.SteerAgent)
+			if err != nil {
+				return err
+			}
+			steerAgentID = &recipient.ID
+			if addressed := addSteeringMention(body, mentions, recipient); addressed != body {
+				body, err = validateCommentBody(addressed)
+				if err != nil {
+					return err
+				}
+				mentions, payload, err = parseCommentMentions(body)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		now := s.now()
 		params := db.CreateCommentParams{WorkspaceID: wsID, IssueID: issue.ID, AuthorType: actor.Type, AuthorID: actor.ID,
@@ -347,7 +366,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 				return err
 			}
 		}
-		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, &out, now)
+		effects, err = s.routeComment(ctx, q, issue, parent, source, actor, in, steerAgentID, &out, now)
 		if err == nil && issue.StartDeferred && actor.Type == ActorMember && len(out.RunInputs) != 0 {
 			if err := setIssueStartDeferred(ctx, q, &issue, false); err != nil {
 				return err
@@ -430,8 +449,8 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 	if err != nil {
 		return CreateCommentResult{}, err
 	}
-	if in.SteerAgentID != nil {
-		index := slices.IndexFunc(out.TriggeredRuns, func(run db.Run) bool { return run.AgentID == *in.SteerAgentID })
+	if steerAgentID != nil {
+		index := slices.IndexFunc(out.TriggeredRuns, func(run db.Run) bool { return run.AgentID == *steerAgentID })
 		if index < 0 {
 			return CreateCommentResult{}, ErrClientOpConflict
 		}

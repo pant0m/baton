@@ -41,6 +41,8 @@ import { useRuntimes } from "../shared/runtime-display";
 import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
 import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
+import { chatWakeupReported } from "./chat-wakeup-status";
+import { useChatReviewAnchors } from "./chat-review-anchors";
 import { ChatFollowUpChips } from "./chat-followup-chips";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMarkdown } from "./chat-markdown";
@@ -54,6 +56,7 @@ import { RunLogModal } from "../runs/run-log-modal";
 const ChatWaitingBar = lazy(() => import("./chat-waiting-bar").then(module => ({ default: module.ChatWaitingBar })));
 
 const ChatQueuedMessages = lazy(() => import("./chat-queued-messages").then(module => ({ default: module.ChatQueuedMessages })));
+const ChatIssueReviewCard = lazy(() => import("./chat-issue-review-card"));
 
 const CHAT_MESSAGES_PAGE_LIMIT = 100;
 const MAX_AUTO_ACK_ATTEMPTS = 2;
@@ -558,6 +561,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const composerRef = useRef<ChatComposerHandle>(null);
   const wakeupsQuery = useChatWakeups(api, workspace.id, id, { enabled: Boolean(chat && !chat.docThreadId) });
   const wakeups = wakeupsQuery.data?.wakeups;
+  const reportedRunIds = useMemo(() => new Set(orderedMessages.flatMap(message =>
+    message.role === "assistant" && message.status === "committed" && message.runId &&
+    (message.body.trim() || message.attachments.length) ? [message.runId] : [])), [orderedMessages]);
+  const reviewsByMessage = useChatReviewAnchors(workspace.id, currentUserId, agent?.isChiefOfStaff ? agent.id : undefined, orderedMessages);
   const linkedRunId = compact ? null : (new URLSearchParams(navigation.search).get("run")?.trim() || null);
   const openedLinkedRunRef = useRef<string | null>(null);
 
@@ -784,8 +791,13 @@ export function ChatConversationPane({ conversation, compact = false }: {
                       agentId: message.authorId || chat.agentId,
                     }) : undefined}
                   />
+                  {reviewsByMessage.get(message.id)?.map(review => (
+                    <Suspense key={review.issueId} fallback={null}>
+                      <ChatIssueReviewCard review={review} viewerId={currentUserId} members={members} />
+                    </Suspense>
+                  ))}
                   {runId && wakeups?.filter(wakeup => wakeup.createdRunId === runId).map(wakeup => (
-                    <ChatWakeupPromise key={wakeup.id} wakeup={wakeup} />
+                    <ChatWakeupPromise key={wakeup.id} wakeup={wakeup} reported={chatWakeupReported(wakeup, reportedRunIds)} />
                   ))}
                 </div>
               );
@@ -852,7 +864,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
         {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
           <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
             scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
-            wakeups={wakeups} queryError={wakeupsQuery.error} />
+            wakeups={wakeups} reportedRunIds={reportedRunIds} queryError={wakeupsQuery.error} />
         </Suspense>}
         {(queuedRuns.length > 0 || queuedStopError) && <Suspense fallback={null}>
           <ChatQueuedMessages

@@ -8,7 +8,7 @@ export type WakeupStatus = z.infer<typeof WakeupStatusSchema>;
 export const WakeupActorTypeSchema = withUnknown(["member", "agent", "squad"]);
 export type WakeupActorType = z.infer<typeof WakeupActorTypeSchema>;
 
-const conditionTypes = ["issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic"] as const;
+const conditionTypes = ["issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"] as const;
 const outcomes = ["completed", "failed", "cancelled"] as const;
 export type WakeupOutcome = typeof outcomes[number];
 export type WakeupMode = "once" | "repeat";
@@ -62,6 +62,7 @@ export const WakeupSchema = z
     created_by_type: WakeupActorTypeSchema.nullish().transform(value => value ?? "unknown"),
     created_by_id: z.string().nullish().transform(value => value ?? ""),
     prompt: z.string(),
+    summary: z.string().default(""),
     kind: withUnknown(["time", "condition"]).default("time"),
     condition: WakeupConditionSchema.nullable().default(null),
     mode: withUnknown(["once", "repeat"]).default("once"),
@@ -162,6 +163,7 @@ export interface CreateChatWakeupInput {
   fireAt?: string;
   delayMinutes?: number;
   prompt: string;
+  summary?: string;
   condition?: WakeupConditionInput;
   mode?: WakeupMode;
   maxFires?: number;
@@ -182,6 +184,7 @@ export function createChatWakeupBody(input: CreateChatWakeupInput) {
     fire_at: input.fireAt,
     delay_minutes: input.delayMinutes,
     prompt: input.prompt,
+    ...(input.summary === undefined ? {} : { summary: input.summary }),
     mode: input.mode,
     max_fires: input.maxFires,
     deadline_action: input.deadlineAction,

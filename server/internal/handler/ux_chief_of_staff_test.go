@@ -137,6 +137,9 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	}
 
 	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, ordinaryChatWakeups, wakeupInput)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	distinctCondition := fmt.Sprintf(`{"prompt":"Report when done","condition":{"type":"issue_status","issue":%q,"statuses":["done"]}}`, strings.TrimPrefix(baseIssue, "/"))
+	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, ordinaryChatWakeups, distinctCondition)
 	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(adminCosBundle.Run.ID.String()))
 	resp, body = f.bearer(t, adminCosBundle.RunToken, http.MethodPost, baseIssuePath+"/wakeups", wakeupInput)
 	issueField(t, projectFields(t, resp, body, 201), "created_run_id", jsonString(adminCosBundle.Run.ID.String()))

@@ -1273,6 +1273,7 @@ type Wakeup struct {
 	MatchedKeys            []string           `json:"matched_keys"`
 	LastCheckinAt          pgtype.Timestamptz `json:"last_checkin_at"`
 	LastCheckinNote        string             `json:"last_checkin_note"`
+	Summary                string             `json:"summary"`
 }
 
 type Workflow struct {

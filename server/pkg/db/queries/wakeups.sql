@@ -1,14 +1,14 @@
 -- name: CreateWakeup :one
 INSERT INTO wakeups (
     workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id,
-    prompt, fire_at, status, created_at, updated_at,
+    prompt, summary, fire_at, status, created_at, updated_at,
     kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title,
     watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id,
     mode, max_fires, deadline_action, next_fire_at, interval_minutes, daily_time, time_zone,
     watched_assignee_type, watched_assignee_id, watched_label_id, watched_agent_id, watched_outcomes
 ) VALUES (
     @workspace_id, sqlc.narg(issue_id), sqlc.narg(chat_id), @agent_id, @created_by_type, @created_by_id,
-    @prompt, @fire_at, 'pending', @now, @now,
+    @prompt, @summary, @fire_at, 'pending', @now, @now,
     @kind, @condition_type, sqlc.narg(watched_issue_id), @watched_issue_identifier, @watched_issue_title,
     COALESCE(@watched_statuses::text[], '{}'), COALESCE(@watched_pr_states::text[], '{}'),
     sqlc.narg(watched_run_id), sqlc.narg(watched_member_id), sqlc.narg(created_run_id), sqlc.narg(creator_user_id),
@@ -26,6 +26,20 @@ ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, fire_at ASC, created_at
 SELECT * FROM wakeups
 WHERE workspace_id = @workspace_id AND chat_id = @chat_id::uuid
 ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, fire_at ASC, created_at DESC, id DESC;
+
+-- name: ListPendingChatConditionWakeups :many
+SELECT * FROM wakeups
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id::uuid AND kind = 'condition' AND status = 'pending'
+ORDER BY id;
+
+-- name: RescheduleChatWakeup :one
+UPDATE wakeups
+SET fire_at = @fire_at, prompt = @prompt, summary = @summary, next_fire_at = sqlc.narg(next_fire_at),
+    mode = @mode, max_fires = @max_fires, deadline_action = @deadline_action,
+    watched_issue_identifier = @watched_issue_identifier, watched_issue_title = @watched_issue_title,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND chat_id = @chat_id::uuid AND id = @id AND status = 'pending'
+RETURNING *;
 
 -- name: CountPendingIssueWakeups :one
 SELECT count(*) FROM wakeups
@@ -185,7 +199,7 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id
 ORDER BY finished_at, id LIMIT 1;
 
 -- name: WatchWakeupField :one
-SELECT public_id, created_at, details FROM issue_activities
+SELECT public_id, created_at, details, action FROM issue_activities
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id
     AND (created_at > @after OR (created_at = @after AND public_id > sqlc.narg(after_id)::uuid))
     AND source_wakeup_id IS DISTINCT FROM @wakeup_id::uuid
@@ -195,6 +209,8 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id
             (action = 'assignee_changed' AND details->'to'->>'type' = @assignee_type::text AND details->'to'->>'id' = @assignee_id::text)
             OR (action = 'status_changed' AND details->'handoff'->>'type' = @assignee_type AND details->'handoff'->>'id' = @assignee_id)))
         OR (@field = 'issue_label' AND action = 'labels_added' AND jsonb_exists(details->'ids', @label_id::text))
+        OR (@field = 'review_decided' AND
+            (action IN ('review_approved', 'review_returned') OR (action = 'review_cancelled' AND actor_type = 'member')))
     )
 ORDER BY created_at, public_id LIMIT 1;
 

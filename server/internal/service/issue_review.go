@@ -467,6 +467,29 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	return r, reviewActivity(ctx, q, actor, r, decision.State, now, decision.readyPRs...)
 }
 
+func reviewDeliveryComment(ctx context.Context, q *db.Queries, issue db.Issue, commentID *uuid.UUID) (db.Comment, error) {
+	principal, isRun := RunPrincipalFrom(ctx)
+	var comment db.Comment
+	var err error
+	if commentID != nil {
+		comment, err = q.GetComment(ctx, db.GetCommentParams{WorkspaceID: issue.WorkspaceID, ID: *commentID})
+	} else {
+		comment, err = q.LatestRunDelivery(ctx, db.LatestRunDeliveryParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, SourceRunID: pgconv.UUID(principal.RunID)})
+	}
+	if err != nil {
+		return db.Comment{}, err
+	}
+	if comment.IssueID != issue.ID || comment.DeletedAt.Valid || comment.IsNote ||
+		isRun && comment.SourceRunID != pgconv.UUID(principal.RunID) {
+		return db.Comment{}, pgx.ErrNoRows
+	}
+	return comment, nil
+}
+
+func invalidReviewDelivery() error {
+	return ErrValidation{Field: "review_delivery", Message: "submit a delivery summary or an identifiable delivery comment"}
+}
+
 func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, step Step, workflowID uuid.UUID, delivery ReviewDelivery, latest *db.IssueReview, forwardApproval, automatic bool, now time.Time) (*db.IssueReview, error) {
 	if step.Handler.ID == nil || step.EffectiveNextStatusKey == nil {
 		return nil, ErrReviewRequired
@@ -489,24 +512,18 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	if before.AssigneeID.Valid && (before.AssigneeType.String == ActorSquad || before.AssigneeID.Bytes == actor.ID) {
 		p.ReturnToType, p.ReturnToID = before.AssigneeType.String, before.AssigneeID.Bytes
 	}
-	principal, isRun := RunPrincipalFrom(ctx)
+	_, isRun := RunPrincipalFrom(ctx)
 	if forwardApproval && latest != nil {
 		// Consecutive review steps inspect the signed version even if the original comment was edited.
 		p.Delivery, p.SourceCommentID, p.CommentRevision, p.SourceRunID = latest.Delivery, latest.SourceCommentID, latest.CommentRevision, latest.SourceRunID
 		p.ReturnToType, p.ReturnToID = latest.ReturnToType, latest.ReturnToID
 	} else if delivery.CommentID != nil || isRun {
-		var c db.Comment
-		switch {
-		case delivery.CommentID != nil:
-			c, err = q.GetComment(ctx, db.GetCommentParams{WorkspaceID: after.WorkspaceID, ID: *delivery.CommentID})
-		default:
-			c, err = q.LatestRunDelivery(ctx, db.LatestRunDeliveryParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, SourceRunID: pgconv.UUID(principal.RunID)})
-		}
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && (c.IssueID != after.ID || c.DeletedAt.Valid || c.IsNote || isRun && c.SourceRunID != pgconv.UUID(principal.RunID)) {
-			return nil, ErrValidation{Field: "review_delivery", Message: "submit a delivery summary or an identifiable delivery comment"}
+		c, err := reviewDeliveryComment(ctx, q, after, delivery.CommentID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, invalidReviewDelivery()
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read review delivery comment: %w", err)
 		}
 		p.Delivery = c.Body
 		p.SourceCommentID, p.CommentRevision, p.SourceRunID = pgconv.UUID(c.ID), pgconv.Int4(c.Revision), c.SourceRunID
@@ -534,6 +551,79 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 	round, err := q.CreateIssueReview(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("create review round: %w", err)
+	}
+	if err := reviewActivity(ctx, q, actor, round, "submitted", now); err != nil {
+		return nil, err
+	}
+	return &round, nil
+}
+
+// A new round keeps a decision submitted against the older snapshot from signing the replacement.
+func (s *IssueService) resubmitRunReview(ctx context.Context, q *db.Queries, issue db.Issue, principal RunPrincipal, commentID *uuid.UUID) (*db.IssueReview, error) {
+	if principal.IssueID != issue.ID {
+		return nil, nil
+	}
+	rounds, err := q.ListLatestIssueReview(ctx, db.ListLatestIssueReviewParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if err != nil {
+		return nil, fmt.Errorf("read pending review for resubmission: %w", err)
+	}
+	if len(rounds) == 0 || rounds[0].State != "pending" || rounds[0].StatusKey != issue.StatusKey {
+		return nil, nil
+	}
+	prior := rounds[0]
+	if prior.SubmittedByType != ActorAgent || prior.SubmittedByID != principal.AgentID || !prior.SourceCommentID.Valid {
+		return nil, nil
+	}
+	comment, err := reviewDeliveryComment(ctx, q, issue, commentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if commentID != nil {
+			return nil, invalidReviewDelivery()
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read revised delivery comment: %w", err)
+	}
+	if prior.SourceCommentID == pgconv.UUID(comment.ID) {
+		if comment.Revision <= prior.CommentRevision.Int32 {
+			return nil, nil
+		}
+	} else {
+		previous, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: issue.WorkspaceID, ID: prior.SourceCommentID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("read previous delivery comment: %w", err)
+		}
+		if err == nil && (comment.CreatedAt.Before(previous.CreatedAt) ||
+			comment.CreatedAt.Equal(previous.CreatedAt) && slices.Compare(comment.ID[:], previous.ID[:]) < 0) {
+			return nil, nil
+		}
+	}
+	now := s.now()
+	if reviewProcessing(prior, now) || prior.WaitingForMerge {
+		return nil, ErrReviewConflict
+	}
+	cancelled, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, ID: prior.ID, State: "cancelled",
+		ReturnToType: prior.ReturnToType, ReturnToID: prior.ReturnToID, DecidedAt: pgconv.Timestamptz(now),
+		FrozenDeliverables: prior.FrozenDeliverables,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("supersede previous delivery round: %w", err)
+	}
+	actor := Actor{Type: ActorAgent, ID: principal.AgentID}
+	if err := reviewActivity(ctx, q, actor, cancelled, "cancelled", now); err != nil {
+		return nil, err
+	}
+	round, err := q.CreateIssueReview(ctx, db.CreateIssueReviewParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, WorkflowID: prior.WorkflowID, StatusKey: prior.StatusKey,
+		ReviewerID: prior.ReviewerID, StepCriteria: prior.StepCriteria, IssueCriteria: issue.AcceptanceCriteria,
+		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: prior.ReturnToType, ReturnToID: prior.ReturnToID,
+		Delivery: comment.Body, SourceCommentID: pgconv.UUID(comment.ID), CommentRevision: pgconv.Int4(comment.Revision),
+		SourceRunID: comment.SourceRunID, NextStatusKey: prior.NextStatusKey, BackStatusKey: prior.BackStatusKey,
+		SubmittedAt: now, Automatic: prior.Automatic,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create revised review round: %w", err)
 	}
 	if err := reviewActivity(ctx, q, actor, round, "submitted", now); err != nil {
 		return nil, err

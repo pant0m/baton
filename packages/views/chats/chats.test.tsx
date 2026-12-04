@@ -1636,14 +1636,15 @@ test("a chief greets an empty chat and hides the opening after the first message
 });
 
 test("shows a follow-up under its reply, opens wakeup actions, and discloses fired text", async () => {
+  const summary = "等待 BAT-12 完成交付";
   let wakeup = {
     id: "wakeup-1", workspace_id: workspace.id, chat_id: "chat-1", agent_id: boundAgent.id,
     status: "pending", kind: "condition", created_run_id: "run-1",
     condition: { type: "issue_status", issue_identifier: "BAT-12", statuses: ["in_review", "done"] },
-    prompt: "Check BAT-12", fire_at: laterTime, created_at: time, updated_at: time,
+    prompt: "Check BAT-12", summary, fire_at: laterTime, created_at: time, updated_at: time,
   };
   const unmatched = {
-    ...wakeup, id: "unmatched-wakeup", fire_at: "2026-11-27T03:00:00Z", created_run_id: null,
+    ...wakeup, id: "unmatched-wakeup", summary: "", fire_at: "2026-11-27T03:00:00Z", created_run_id: null,
     condition: { ...wakeup.condition, type: "children_done", issue_identifier: "BAT-91" },
   };
   let failed = { ...unmatched, id: "failed-wakeup", status: "failed" };
@@ -1675,10 +1676,11 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
     }
     return detail(path, method);
   });
-  const card = await screen.findByText(/会回来汇报.*BAT-12/);
-  expect(card.textContent).toContain("「审核中」或「已完成」");
+  const transcript = await screen.findByRole("region", { name: t("chatMessagesLabel") });
+  const card = await within(transcript).findByText(summary);
   expect(card.closest("details")?.previousElementSibling?.textContent).toContain("I will follow up.");
-  const bar = await screen.findByRole("button", { name: /等待中.*BAT-12.*截止/ });
+  expect(card.closest("details")?.textContent).toContain("「审核中」或「已完成」");
+  const bar = await screen.findByRole("button", { name: /等待 BAT-12 完成交付.*等待汇报/ });
   expect(bar.textContent).toContain(t("wakeupPendingSummary", { count: 2 }));
   expect(bar.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(bar);

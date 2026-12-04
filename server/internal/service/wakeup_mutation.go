@@ -211,6 +211,9 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 			if edit.dest.chat.ArchivedAt.Valid {
 				return ErrChatArchived
 			}
+			if err := checkWakeupRetryCondition(ctx, q, row); err != nil {
+				return err
+			}
 			creator := Actor{Type: row.CreatedByType, ID: row.CreatedByID}
 			if err := checkWakeupLimits(ctx, q, wsID, row.IssueID, row.ChatID, creator); err != nil {
 				return err

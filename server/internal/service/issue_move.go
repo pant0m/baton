@@ -278,21 +278,32 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
 		if run && !statusChanged {
-			return fenceRunWrite(ctx, q, wsID, s.now)
+			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
+			submittedReview, err = s.resubmitRunReview(ctx, q, row, principal, in.Delivery.CommentID)
+			if submittedReview != nil {
+				reviewReviewerID = &submittedReview.ReviewerID
+			}
+			return err
 		}
 		return nil
 	})
 	if err == nil && prClaim != nil {
 		return s.finishReviewPR(ctx, actor, prClaim, *in.decision)
 	}
-	if err == nil && moved {
-		s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+	if err == nil && (moved || submittedReview != nil) {
+		if moved {
+			s.publish(wsID, actor, EventIssueUpdated, result.Issue)
+		}
 		s.publishSupersededIssueRuns(actor, cancelled)
 		for _, r := range queued {
 			s.Runs.publishQueued(actor, r)
 		}
-		if statusChanged {
+		if statusChanged || submittedReview != nil {
 			s.publish(wsID, actor, EventActivityCreated, result.Issue.ID)
+		}
+		if statusChanged {
 			s.Runs.checkChangedIssueDependencies(ctx, wsID, actor, []uuid.UUID{result.Issue.ID})
 			s.Runs.checkJoinedParentWakeup(ctx, wsID, actor, result.Issue)
 		}
