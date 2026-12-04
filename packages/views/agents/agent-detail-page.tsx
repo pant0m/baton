@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  agentQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
+  agentQueryOptions, chatPinnedAgentsQueryOptions, membersQueryOptions, messagingChannelsQueryOptions, paths, runsQueryOptions,
   useArchiveAgentMutation, useRestoreAgentMutation, useSmokeTestAgentMutation, useUpdateAgentMutation,
   type Agent, type AgentConversationStarter, type Runtime,
 } from "@baton/core";
@@ -34,6 +34,7 @@ import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
 import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
 import { findById, findMember } from "../shared/actor-directory";
+import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { TeamShell } from "../shared/team-shell";
 
 const sevenDaysMs = 7 * 86_400_000;
@@ -70,6 +71,9 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const runningRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "running", limit: 1 }), retry: false });
   const claimedRuns = useQuery({ ...runsQueryOptions(api, workspace.id, { agentId: agent.id, status: "claimed", limit: 1 }), retry: false });
   const messagingChannels = useQuery({ ...messagingChannelsQueryOptions(api, workspace.id, agent.id), retry: false });
+  const pinnedAgents = useQuery({ ...chatPinnedAgentsQueryOptions(api, workspace.id), retry: false });
+  const isPinnedForChat = Boolean(pinnedAgents.data?.pinnedAgents.some(pin => pin.agentId === agent.id));
+  const [pinError, setPinError] = useState<string>();
   const creator = findMember(members.data?.members, agent.createdBy);
   const runtime = findById(runtimes, agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
@@ -148,9 +152,17 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         </nav>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {canUseActions && (
-            <IconButton aria-label={t("agentStartChat")} title={t("agentStartChat")} onClick={() => setDialog("chat")}>
-              <SpeechIcon />
-            </IconButton>
+            <>
+              <IconButton aria-label={t("agentStartChat")} title={t("agentStartChat")} onClick={() => setDialog("chat")}>
+                <SpeechIcon />
+              </IconButton>
+              <ChatAgentPinButton
+                agentId={agent.id}
+                isPinned={isPinnedForChat}
+                size="md"
+                onError={setPinError}
+              />
+            </>
           )}
           {canManage && (
             <IconButton aria-label={t("agentEdit")} title={t("agentEdit")} onClick={() => setDialog("edit")}>
@@ -173,6 +185,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           </IconButton>
         </div>
       </header>
+
+      {pinError && <Callout tone="warning" role="alert">{pinError}</Callout>}
 
       <div className="flex flex-col items-start gap-8 lg:flex-row lg:gap-6">
         <div className="grid w-full min-w-0 flex-1 gap-8">

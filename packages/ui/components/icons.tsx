@@ -243,8 +243,11 @@ export function FolderIcon({ className = "size-4 shrink-0" }: { className?: stri
   </Icon>;
 }
 
-export function PinIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+export function PinIcon({ filled = false, className = "size-3.5 shrink-0" }: { filled?: boolean; className?: string }) {
   return <Icon className={className}>
-    <path d="M9.5 3.5h5l-.75 5.25 3.25 3.5v1.75h-10v-1.75l3.25-3.5-.75-5.25Zm2.5 10.5v6.5" />
+    <path
+      d="M9.5 3.5h5l-.75 5.25 3.25 3.5v1.75h-10v-1.75l3.25-3.5-.75-5.25Zm2.5 10.5v6.5"
+      fill={filled ? "currentColor" : "none"}
+    />
   </Icon>;
 }

@@ -222,4 +222,12 @@ export const chatMessages = {
   chatQuickPickerHeading: "我的智能体",
   chatQuickPickerNoMatch: "没有匹配的智能体。",
   chatQuickPickerAdvanced: "更多选项…",
+  chatPinnedAgentsLabel: "置顶对话智能体",
+  chatPinnedAgentStart: "与 {name} 开始新对话",
+  chatPinAgentTitle: "置顶到对话栏",
+  chatUnpinAgentTitle: "取消置顶",
+  chatPinnedAgentLimitError: "最多可置顶 8 位对话智能体，请先取消一位。",
+  chatPinnedAgentsStaleError: "置顶智能体列表已更新，请重新排序。",
+  chatPinnedAgentsReorderHint: "按 Shift+左/右方向键可调整置顶顺序",
+  chatPinnedAgentMoved: "{name} 已移至第 {position} 位（共 {count} 位）",
 } as const;

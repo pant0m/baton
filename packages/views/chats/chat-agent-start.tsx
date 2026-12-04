@@ -1,10 +1,12 @@
 "use client";
 
-import { useCreateChat, type Agent, type Chat, type Member, type Runtime } from "@baton/core";
+import { useChatPinnedAgents, useCreateChat, type Agent, type Chat, type Member, type Runtime } from "@baton/core";
 import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
+import { useMemo, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { RuntimeCLIBadge } from "../shared/runtime-display";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { findById } from "../shared/actor-directory";
@@ -38,6 +40,12 @@ export function ChatAgentStartCards({
   const api = useApi();
   const workspace = useWorkspace();
   const createChat = useCreateChat(api, workspace.id);
+  const pinnedQuery = useChatPinnedAgents(api, workspace.id);
+  const pinnedIds = useMemo(
+    () => new Set((pinnedQuery.data?.pinnedAgents ?? []).map(pin => pin.agentId)),
+    [pinnedQuery.data],
+  );
+  const [pinError, setPinError] = useState<string>();
   const pendingAgentId = createChat.isPending ? createChat.variables?.agent_id : undefined;
 
   function start(agentId: string) {
@@ -69,7 +77,7 @@ export function ChatAgentStartCards({
                 badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
               <div className="grid min-w-0 flex-1 gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <span className="font-medium text-ink wrap-anywhere">{agent.name}</span>
+                  <span id={`chat-start-agent-${agent.id}`} className="font-medium text-ink wrap-anywhere">{agent.name}</span>
                   {agent.isChiefOfStaff && <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>}
                   {highlighted && <Badge tone="info">{t("quickChatSuggested")}</Badge>}
                   {runtime && <RuntimeCLIBadge cliKind={runtime.cliKind} />}
@@ -79,23 +87,31 @@ export function ChatAgentStartCards({
                 </div>
                 <p className="text-caption text-muted wrap-anywhere">{executor.badgeText}</p>
               </div>
-              <Button
-                variant={highlighted ? "primary" : "secondary"}
-                size="sm"
-                className="mt-0.5"
-                aria-label={t("chatLaunchpadStartWith", { name: agent.name })}
-                title={executor.gateHint}
-                loading={pendingAgentId === agent.id}
-                disabled={!executor.canProceed || createChat.isPending}
-                onClick={() => start(agent.id)}
-              >
-                {t("chatLaunchpadStart")}
-              </Button>
+              <div className="mt-0.5 flex shrink-0 items-center gap-1">
+                <ChatAgentPinButton
+                  agentId={agent.id}
+                  isPinned={pinnedIds.has(agent.id)}
+                  describedBy={`chat-start-agent-${agent.id}`}
+                  onError={setPinError}
+                />
+                <Button
+                  variant={highlighted ? "primary" : "secondary"}
+                  size="sm"
+                  aria-label={t("chatLaunchpadStartWith", { name: agent.name })}
+                  title={executor.gateHint}
+                  loading={pendingAgentId === agent.id}
+                  disabled={!executor.canProceed || createChat.isPending}
+                  onClick={() => start(agent.id)}
+                >
+                  {t("chatLaunchpadStart")}
+                </Button>
+              </div>
             </li>
           );
         })}
       </ul>
       {createChat.isError && <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>}
+      {pinError && <Callout tone="warning" role="alert">{pinError}</Callout>}
     </div>
   );
 }

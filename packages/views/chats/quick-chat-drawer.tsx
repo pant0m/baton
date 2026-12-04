@@ -1,6 +1,6 @@
 "use client";
 
-import { paths, useChat, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
+import { paths, useChat, useChatPinnedAgents, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, Menu, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
@@ -9,9 +9,11 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeCLIBadge } from "../shared/runtime-display";
+import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ChatAgentStartCards, orderStartableAgents } from "./chat-agent-start";
 import { ChatConversationAlerts, ChatConversationPane, useChatConversation } from "./chat-conversation";
+import { ChatPinnedAgentsBar } from "./chat-pinned-agents-bar";
 import { ChatSynthesisDialog } from "./chat-synthesis-dialog";
 import { useChatExecutorData } from "./chat-executor-data";
 import type { QuickChatPrefill, QuickChatValue } from "../platform/quick-chat";
@@ -182,7 +184,13 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
   const workspace = useWorkspace();
   const { agentsQuery, agents, runtimes, members, executorContext } = useChatExecutorData();
   const createChat = useCreateChat(api, workspace.id);
+  const pinnedQuery = useChatPinnedAgents(api, workspace.id);
+  const pinnedIds = useMemo(
+    () => new Set((pinnedQuery.data?.pinnedAgents ?? []).map(pin => pin.agentId)),
+    [pinnedQuery.data],
+  );
   const [title, setTitle] = useState("");
+  const [chiefPinError, setChiefPinError] = useState<string>();
   const startable = orderStartableAgents(agents, preselectedAgentId);
   const chiefOfStaff = startable.find(agent => agent.isChiefOfStaff);
   const existingChiefChat = chiefOfStaff
@@ -210,6 +218,13 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
         <p className="font-medium text-ink">{t("quickChatPickerHeading")}</p>
         <p className="text-caption text-muted">{t("quickChatPickerIntro")}</p>
       </div>
+      <ChatPinnedAgentsBar
+        agents={agents}
+        runtimes={runtimes}
+        members={members}
+        executorContext={executorContext}
+        onCreated={onCreated}
+      />
       <LoadFeedback queries={[agentsQuery]} />
       {agentsQuery.isSuccess && startable.length === 0 && (
         <div className="grid justify-items-start gap-2.5 rounded-control border border-divider bg-surface-subtle/40 p-3">
@@ -231,21 +246,30 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
               <Avatar name={chiefOfStaff.name} kind="agent" size="sm" avatar={chiefOfStaff.avatar} seed={chiefOfStaff.id} isChiefOfStaff={chiefOfStaff.isChiefOfStaff} />
               <div className="grid min-w-0 gap-0.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-semibold text-ink wrap-anywhere">{chiefOfStaff.name}</span>
+                  <span id={`quick-chat-chief-${chiefOfStaff.id}`} className="font-semibold text-ink wrap-anywhere">{chiefOfStaff.name}</span>
                   <Badge tone="info">{t("chatChiefOfStaffBadge")}</Badge>
                 </div>
                 <span className="text-caption font-medium text-info-ink">{t("quickChatChiefHeading", { name: chiefOfStaff.name.trim() || t("chiefDefaultName") })}</span>
               </div>
             </div>
-            <Button
-              size="sm"
-              loading={createChat.isPending}
-              onClick={openChiefOfStaff}
-            >
-              {t("quickChatChiefStart")}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <ChatAgentPinButton
+                agentId={chiefOfStaff.id}
+                isPinned={pinnedIds.has(chiefOfStaff.id)}
+                describedBy={`quick-chat-chief-${chiefOfStaff.id}`}
+                onError={setChiefPinError}
+              />
+              <Button
+                size="sm"
+                loading={createChat.isPending}
+                onClick={openChiefOfStaff}
+              >
+                {t("quickChatChiefStart")}
+              </Button>
+            </div>
           </div>
           <p className="text-caption leading-relaxed text-muted">{t("quickChatChiefDesc")}</p>
+          {chiefPinError && <Callout tone="warning" role="alert">{chiefPinError}</Callout>}
         </div>
       )}
       {remainingStartable.length > 0 && (
