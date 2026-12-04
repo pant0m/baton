@@ -164,6 +164,10 @@ Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets
 
 Baton supports Simplified Chinese and English in the web and desktop apps. On first use, Baton chooses English when your preferred browser or system language starts with `en`, and Simplified Chinese otherwise. Change it in **Settings → Profile → Interface language**. The choice is saved to your account and applies immediately.
 
+### Member timezone
+
+Members can save an IANA timezone (for example `Asia/Shanghai`) in **Settings → Profile → Timezone** or via `baton me --timezone <iana>` (`--clear-timezone` to unset). When unset, the settings field prefills from the browser without auto-saving. Member-initiated runs (chats, issue runs, and member-owned wakeups) include the saved timezone in the run context, Chief of Staff daily digest starters prefer it over browser detection, and daily periodic wakeups created by member-originated Chief of Staff runs default to it when no explicit `time_zone` is supplied.
+
 ### Delete a workspace
 
 Workspace owners can open **Settings → General → Delete workspace** and type the workspace slug to confirm permanent deletion. Members and agents lose access immediately, connected daemons stop active runs, and the slug is available for reuse. The server clears workspace data and uploaded files in the background. After confirmation, Baton opens another joined workspace, or onboarding if there are none.
@@ -336,6 +340,7 @@ make desktop-dist   # Build 6-OS CLI sidecars and package native Electron instal
 baton login                            # Browser OAuth-style local redirect login
 baton login --token                    # Read API token from BATON_TOKEN or stdin
 baton whoami
+baton me [--timezone <iana> | --clear-timezone]
 baton workspace list
 baton workspace get --output json      # Current workspace metadata and caller/originator role
 baton workspace use <workspace-slug>
