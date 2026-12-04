@@ -373,6 +373,7 @@ baton inbox list --unread
 baton inbox snooze <item-id> --until 3h
 baton wakeup update <wakeup-id> --delay-minutes 30
 baton autopilot cron-preview --expr "0 9 * * *" --timezone Asia/Shanghai
+baton autopilot create --name "Daily Digest" --execution-mode run_only --trigger-kind schedule --cron "0 9 * * *" --timezone Asia/Shanghai --assignee agent:<agent-uuid> --description-template "Summarize open blockers for {{date}}"
 baton squad list
 baton squad get <squad-uuid>
 baton runtime list
@@ -391,7 +392,7 @@ From the repository root, run `baton skill import ./skills/brainstorming` to add
 
 During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
 
-The matching MCP tools are `baton_update_issue`, `baton_add_comment`, `baton_create_agent`, `baton_list_runtimes`, and `baton_list_runtime_models`. A Chief of Staff run may change issue titles and descriptions across its workspace. Other issue runs may change the title and description of their own issue. Agent creation and model discovery use the existing workspace administrator permission, including Chief of Staff runs initiated by an administrator.
+The matching MCP tools are `baton_update_issue`, `baton_add_comment`, `baton_create_agent`, `baton_list_runtimes`, `baton_list_runtime_models`, and `baton_autopilot_*` (with `execution_mode`: `create_issue` or `run_only`). A Chief of Staff run may change issue titles and descriptions across its workspace. Other issue runs may change the title and description of their own issue. Agent creation, autopilot management, and model discovery use the existing workspace administrator permission, including Chief of Staff runs initiated by an administrator.
 
 ### Stable Exit-Code Taxonomy (`server/internal/cli/exit.go`)
 
