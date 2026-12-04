@@ -114,3 +114,22 @@ test("persists and restores rolling createdWindow and updatedWindow filters acro
   expect(restored.filters.workspace).toEqual({ createdWindow: "7d", updatedWindow: "24h" });
   expect(restored.filters.projects["atlas"]).toEqual({ createdWindow: "30d", updatedWindow: "90d" });
 });
+
+test("issueDetailSidebarOpen defaults to true, persists per workspace/member, and ignores malformed storage", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  expect(store.getState().issueDetailSidebarOpen).toBe(true);
+
+  store.getState().toggleIssueDetailSidebar();
+  expect(store.getState().issueDetailSidebarOpen).toBe(false);
+  expect(createIssueViewStore(storage, "one", "owner").getState().issueDetailSidebarOpen).toBe(false);
+  expect(createIssueViewStore(storage, "one", "other").getState().issueDetailSidebarOpen).toBe(true);
+
+  store.getState().setIssueDetailSidebarOpen(true);
+  expect(createIssueViewStore(storage, "one", "owner").getState().issueDetailSidebarOpen).toBe(true);
+
+  storage.setItem("baton.issue-view.one.owner", JSON.stringify({
+    state: { issueDetailSidebarOpen: "invalid" }, version: 1,
+  }));
+  expect(createIssueViewStore(storage, "one", "owner").getState().issueDetailSidebarOpen).toBe(true);
+});
