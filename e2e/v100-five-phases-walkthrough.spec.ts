@@ -716,15 +716,15 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await page.getByRole("button", { name: t("chatQuickPickerAdvanced"), exact: true }).click();
     const chatDialog = page.getByRole("dialog", { name: t("chatCreateTitle"), exact: true });
     await chatDialog.getByRole("radio", { name: new RegExp(agent.name, "u") }).check();
-    await chatDialog.getByLabel(t("chatCreateTitleLabel"), { exact: true }).fill("多渠道架构发布复盘对话");
     await chatDialog.getByRole("button", { name: t("chatCreateSubmit"), exact: true }).click();
-    await expect(page.getByRole("heading", { name: "多渠道架构发布复盘对话", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
 
     const chatId = new URL(page.url()).pathname.split("/").at(-1)!;
     const composer = page.getByLabel(t("chatComposerLabel"), { exact: true });
     await composer.fill("Start the private conversation");
-    await page.getByRole("button", { name: t("chatSend"), exact: true }).click();
+    await composer.press("Enter");
     await expect(page.getByText(/^Streaming the first reply\./u)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Review release notes", exact: true })).toBeVisible();
     const chatState = await apiGet<{ active_run: { id: string } | null }>(page, owner.id, `/api/chats/${chatId}`);
     await releasePi(daemon, chatState.active_run!.id, "finish");
     await expect.poll(async () => (await apiGet<{ active_run: unknown }>(page, owner.id, `/api/chats/${chatId}`)).active_run).toBeNull();

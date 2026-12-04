@@ -475,6 +475,7 @@ func (h *Handler) Routes() http.Handler {
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
 	actor.Get("/api/chats/{id}/messages", h.listChatMessages)
+	actor.Patch("/api/chats/{id}/auto-title", h.setAutomaticChatTitle)
 	requireUser := middleware.RequireUser(authDeps)
 	requireActor := middleware.RequireActor(authDeps)
 	setup := router.With(middleware.RequireSetupToken(authDeps))

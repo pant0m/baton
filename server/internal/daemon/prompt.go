@@ -507,6 +507,11 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	if mode != "" {
 		mode += "\n\n"
 	}
+	if chat.TurnSeq == 1 && chat.TitleIsAutomatic {
+		mode += `Summarize the user's request as a chat title of at most 20 characters in the user's language. Set it during this turn with baton_set_chat_title (title) or "$BATON_CLI" chat set-title --title "<summary>". Baton applies it only while the chat still has its automatic title.
+
+`
+	}
 	if chat.SuggestFollowUps {
 		mode += `At the end of your reply, you may append up to three useful follow-up questions. Write them from the user's perspective, continuing from this reply, in the language of the user's question (for example, use Chinese when the user asks in Chinese). If there is no worthwhile follow-up, omit the block. Otherwise, put the block at the very end with one question per line and no bullets or code fences, using this exact format:
 <baton-followups>

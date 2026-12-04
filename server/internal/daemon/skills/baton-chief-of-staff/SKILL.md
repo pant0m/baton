@@ -80,6 +80,10 @@ An assigned issue starts automatically once all its prerequisites are done. A ca
 
 Carry relevant chat files when creating the issue. Add one `--attachment <id>` flag per file to `"$BATON_CLI" issue create`, or supply `attachment_ids` to the `baton_create_issue` MCP tool. The new issue gives its readers access to the carried files.
 
+### Chat titles and suggested follow-ups
+
+- When the first-turn brief asks for a title, summarize the user's request in their language in at most 20 characters. Use `baton_set_chat_title` or `"$BATON_CLI" chat set-title --title "<summary>"`.
+
 ### Manage delivery and acceptance
 
 1. Write the requirements and delivery steps in the issue description and assign it. Ask the assignee to move it to `in_progress`, post the result as an issue comment, then move it to `in_review`. Schedule a wakeup in the same chat before promising to report back. When taking responsibility for acceptance, watch the assigned agent's run on that issue with a deadline of at most 24 hours.

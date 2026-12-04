@@ -32,9 +32,49 @@ func (row chatHistoryMessageRow) cells() []string {
 }
 
 func chatCommand(deps Deps) *cobra.Command {
-	cmd := &cobra.Command{Use: "chat", Short: "Inspect chat history"}
+	cmd := &cobra.Command{Use: "chat", Short: "Inspect chat history and set the current chat's title"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(chatHistoryCommand(deps))
+	cmd.AddCommand(chatHistoryCommand(deps), chatSetTitleCommand(deps))
+	return cmd
+}
+
+type chatSetTitleInput struct {
+	Title string `json:"title"`
+}
+
+func chatSetTitlePath() (string, error) {
+	run := loadRunEnv()
+	id, err := uuid.Parse(run.ChatID(nil))
+	if run.err != nil || run.RunToken() == "" || err != nil || id == uuid.Nil {
+		return "", authError("setting an automatic chat title requires the current chat run")
+	}
+	return "/api/chats/" + id.String() + "/auto-title", nil
+}
+
+func chatSetTitleCommand(deps Deps) *cobra.Command {
+	var input chatSetTitleInput
+	cmd := &cobra.Command{
+		Use:   "set-title",
+		Short: "Set the current chat's title while it is automatic (at most 20 characters)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			path, err := chatSetTitlePath()
+			if err != nil {
+				return err
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var result json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, path, input, &result); err != nil {
+				return err
+			}
+			return printJSON(cmd, client, result)
+		},
+	}
+	cmd.Flags().StringVar(&input.Title, "title", "", "A short title in the user's language")
+	_ = cmd.MarkFlagRequired("title")
 	return cmd
 }
 

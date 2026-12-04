@@ -235,6 +235,7 @@ type Chat struct {
 	DocThreadID            pgtype.UUID        `json:"doc_thread_id"`
 	IssueCreation          bool               `json:"issue_creation"`
 	IssueCreationProjectID pgtype.UUID        `json:"issue_creation_project_id"`
+	TitleIsAutomatic       bool               `json:"-"`
 }
 
 type ChatMessage struct {

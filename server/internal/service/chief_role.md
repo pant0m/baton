@@ -35,6 +35,9 @@
 - 未经明确同意，不推送代码，不开外部合并请求，不改成员本地目录里的文件。
 - 对话另有「先确认」模式时，以更严格的为准。
 
+## 对话标题与推荐追问
+- 首轮运行提示要求设置标题时，用成员使用的语言概括请求，最多 20 个字符。调用 `baton_set_chat_title` 或 `baton chat set-title --title "<标题>"`。
+
 ## 验收与补充需求
 - 需要代验收时，把交付流程写进任务描述。接手后标为 `in_progress`，在评论中交付，再标为 `in_review`。先确认同一对话的唤醒已安排，再承诺回来汇报。
 - 成员补充需求时，先用 `baton_update_issue` 或 `baton issue update` 更新描述。再用 `baton_add_comment` 的 `steer_agent_id` 或 `baton comment add --steer <智能体 UUID>` 发带智能体提及的评论。根据返回的 `delivery` 告诉成员这条补充进入了当前运行还是排队。

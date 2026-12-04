@@ -521,6 +521,8 @@ func isReadOnlyChatScope() bool {
 	return chief != "1" && chief != "true"
 }
 
+const setChatTitleMCPTool = "baton_set_chat_title"
+
 func isReadOnlyMCPTool(name string) bool {
 	if name == "baton_create_issue" {
 		re := loadRunEnv()
@@ -531,7 +533,7 @@ func isReadOnlyMCPTool(name string) bool {
 	}
 	switch name {
 	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
-		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
+		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment", setChatTitleMCPTool:
 		return true
 	default:
 		return isChiefOpsReadOnlyMCPTool(name)
@@ -540,6 +542,20 @@ func isReadOnlyMCPTool(name string) bool {
 
 func availableMCPTools() []mcpToolDefinition {
 	all := batonMCPTools()
+	if _, err := chatSetTitlePath(); err == nil {
+		all = append(all, mcpToolDefinition{
+			Name:        setChatTitleMCPTool,
+			Description: "Set the current chat's title while it is automatic. Use a short summary in the user's language.",
+			InputSchema: map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"title"},
+				"properties": map[string]any{
+					"title": map[string]any{"type": "string", "minLength": 1, "maxLength": 20},
+				},
+			},
+		})
+	}
 	if !isReadOnlyChatScope() {
 		return all
 	}
@@ -1402,6 +1418,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callListWorkspaces(ctx, params.Arguments)
 	case "baton_list_issues":
 		result = s.callListIssues(ctx, params.Arguments)
+	case setChatTitleMCPTool:
+		result = s.callSetChatTitle(ctx, params.Arguments)
 	case "baton_get_issue":
 		result = s.callGetIssue(ctx, params.Arguments)
 	case "baton_create_issue":
@@ -1463,6 +1481,18 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		ID:      req.ID,
 		Result:  result,
 	}
+}
+
+func (s *mcpStdioServer) callSetChatTitle(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var in chatSetTitleInput
+	if err := decodeToolArgs(raw, &in); err != nil {
+		return toolErrorResult(err)
+	}
+	path, err := chatSetTitlePath()
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return s.callWorkspaceJSON(ctx, "", http.MethodPatch, path, in)
 }
 
 func (s *mcpStdioServer) authenticatedClient() (*Client, Config, error) {

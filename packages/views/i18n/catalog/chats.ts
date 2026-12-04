@@ -40,7 +40,7 @@ export const chatMessages = {
   chatCreateSubmit: "开始对话",
   chatCreateAgentLabel: "选择智能体",
   chatCreateTitleLabel: "对话标题（可选）",
-  chatCreateTitlePlaceholder: "留空将使用智能体名称",
+  chatCreateTitlePlaceholder: "留空可由智能体在首轮命名",
   chatCreateNoActiveAgents: "暂无可用的活跃智能体。请先创建或恢复智能体。",
   chatCreateAgentRequired: "请选择一个智能体。",
   chatPrivacyNotice: "对话内容仅对你可见，执行时将发送至该智能体绑定的运行端：{machine}（{owner}）",

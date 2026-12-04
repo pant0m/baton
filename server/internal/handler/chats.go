@@ -109,6 +109,28 @@ func (h *Handler) listChatMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
+func (h *Handler) setAutomaticChatTitle(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Title string `json:"title"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 4<<10) {
+		return
+	}
+	ws, _ := chatScope(r)
+	updated, err := h.chats.SetAutomaticTitle(r.Context(), ws, id, in.Title)
+	if err != nil {
+		h.collaborationError(w, "set automatic chat title", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Updated bool `json:"updated"`
+	}{Updated: updated})
+}
+
 func (h *Handler) getChatSummary(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readCollaborationQuery(w, r); !ok {
 		return

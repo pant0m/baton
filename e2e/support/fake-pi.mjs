@@ -51,7 +51,7 @@ function authCheck() {
 if (args[0] === "auth") authCheck();
 const mode = arg("--mode");
 if (mode !== "rpc" && mode !== "json") throw new Error("Expected Pi RPC or JSON mode");
-const { HOME, TMPDIR, BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID } = process.env;
+const { HOME, TMPDIR, BATON_RUN_ID, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID, BATON_CHAT_ID } = process.env;
 const marker = (suffix) => join(TMPDIR, `${BATON_RUN_ID}-${suffix}`);
 const groupMarker = join(TMPDIR, `pi-${process.pid}.pid`);
 writeFileSync(groupMarker, "");
@@ -102,10 +102,10 @@ async function checkpoint(name) {
   throw new Error(`Timed out waiting for test checkpoint ${name}`);
 }
 
-function issueCLI(...command) {
+function batonCLI(...command) {
   const baton = fileURLToPath(new URL("../../server/bin/baton", import.meta.url));
-  return execFileSync(baton, ["issue", ...command], {
-    env: { HOME, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID },
+  return execFileSync(baton, command, {
+    env: { HOME, BATON_RUN_TOKEN, BATON_API_URL, BATON_WORKSPACE_ID, BATON_CHAT_ID },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 5000,
@@ -113,7 +113,7 @@ function issueCLI(...command) {
 }
 
 function comment(issue, body, ...flags) {
-  issueCLI("comment", "add", issue, "--body", body, ...flags);
+  batonCLI("issue", "comment", "add", issue, "--body", body, ...flags);
 }
 
 function generateDraft(prompt) {
@@ -149,6 +149,10 @@ async function run(prompt) {
     } else if (prompt.endsWith("Save my unfinished draft")) {
       await checkpoint("stream");
     } else if (prompt.endsWith("Start the private conversation")) {
+      if (prompt.includes("chat set-title --title")) {
+        const result = JSON.parse(batonCLI("chat", "set-title", "--title", "Review release notes"));
+        if (!result.updated) throw new Error("Expected the automatic chat title to be updated");
+      }
       // The stream redactor holds a suffix until it receives more text.
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
@@ -191,10 +195,10 @@ async function run(prompt) {
     if (step === "in_progress" && instruction === "Prepare the release." && prompt.includes("\nNext status: in_review\n")) {
       comment(issue, "/note " + instruction);
       await checkpoint("finish");
-      issueCLI("status", issue, "in_review");
+      batonCLI("issue", "status", issue, "in_review");
     } else if (step === "in_review" && instruction === "Approve the release.") {
       comment(issue, "/note " + instruction);
-      issueCLI("status", issue, "todo");
+      batonCLI("issue", "status", issue, "todo");
     } else {
       throw new Error("Missing expected workflow step instructions");
     }
@@ -242,7 +246,7 @@ async function run(prompt) {
       if (!prompt.includes("Verify the release") || !prompt.includes("Your Role Description:\nCheck the artifact")) {
         throw new Error("Missing squad dispatch or member role");
       }
-      const dispatch = JSON.parse(issueCLI("comment", "list", issue, "--output", "json"))
+      const dispatch = JSON.parse(batonCLI("issue", "comment", "list", issue, "--output", "json"))
         .find(entry => entry.body.startsWith("Verify the release"));
       comment(issue, "The artifact is verified.", "--reply-to", dispatch.id);
       finish("Member returned the result.");
@@ -283,7 +287,7 @@ async function run(prompt) {
       throw new Error("Expected the shared MCP header in the private Pi config");
     }
     comment(issue, "Review is ready from fake Pi.");
-    issueCLI("status", issue, "in_review");
+    batonCLI("issue", "status", issue, "in_review");
     emit("tool_execution_end", { ...tool, result: "Posted comment and moved issue", isError: false, durationMs: 125 });
     finish("Review finished");
   }

@@ -1,8 +1,8 @@
 -- name: CreateChat :one
 INSERT INTO chats (workspace_id, owner_user_id, agent_id, title, visibility, auto_mode, created_at, updated_at,
-    issue_creation, issue_creation_project_id)
+    issue_creation, issue_creation_project_id, title_is_automatic)
 VALUES (@workspace_id, @owner_user_id, @agent_id, @title, @visibility, @auto_mode, @created_at, @created_at,
-    @issue_creation, sqlc.narg(issue_creation_project_id))
+    @issue_creation, sqlc.narg(issue_creation_project_id), @title_is_automatic)
 RETURNING *;
 
 -- name: ListChats :many
@@ -57,9 +57,15 @@ SELECT * FROM chats WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: UpdateChatSettings :one
 UPDATE chats
-SET title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at
+SET title = @title, visibility = @visibility, auto_mode = @auto_mode, updated_at = @updated_at,
+    title_is_automatic = title_is_automatic AND NOT @manual_title::boolean
 WHERE workspace_id = @workspace_id AND id = @id
     AND (owner_user_id = @actor_user_id OR (visibility = 'workspace' AND @can_manage_shared::boolean))
+RETURNING *;
+
+-- name: SetChatAutomaticTitle :one
+UPDATE chats SET title = @title, title_is_automatic = false
+WHERE workspace_id = @workspace_id AND id = @id AND title_is_automatic
 RETURNING *;
 
 -- name: SetChatArchivedAt :one
