@@ -795,6 +795,11 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     const candidates = [...new Set([...workflowKeys, ...(issueSteps?.map(step => step.statusKey) ?? [])])];
     return candidates.filter(statusKey => statusKey !== issue.statusKey && acceptsIssue(issue, { statusKey }, issueSteps));
   };
+  const triageStatuses = (issue: Issue) => {
+    const issueSteps = stepsFor(issue);
+    if (!issueSteps) return [];
+    return [...new Set(issueSteps.map(step => step.statusKey))].filter(statusKey => acceptsIssue(issue, { statusKey }, issueSteps));
+  };
 
   const showColumns = (dragged: Issue | null) => {
     if (groupBy !== "status" && !dragged) {
@@ -1124,7 +1129,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           key={`${triageMode}:${focusedIssue.id}`}
           mode={triageMode}
           issue={focusedIssue}
-          destinations={destinations(focusedIssue)}
+          statusOptions={triageStatuses(focusedIssue)}
           statuses={statuses}
           statusName={statusName}
           statusColor={statusColor}

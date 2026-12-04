@@ -168,6 +168,8 @@ export const docMessages = {
   docBlockAddBelow: "在下方添加",
   docBlockHandle: "拖动以移动，点击打开菜单",
   docBlockMenuLabel: "块操作菜单",
+  docListItemHandle: "拖动以排序列表项，点击打开菜单",
+  docListItemMenuLabel: "列表项操作菜单",
   docBlockTurnInto: "转换为",
   docBlockDuplicate: "创建副本",
   docBlockDelete: "删除",
@@ -190,4 +192,5 @@ export const docMessages = {
   docHistorySourceComment: "来自评论：{label}",
   docHistorySourceChat: "来自对话：{label}",
   docHistorySourceIssue: "来自任务：{label}",
+  docCommentShowEarlierReplies: "显示更早的 {count} 条回复",
 } as const;

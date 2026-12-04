@@ -166,6 +166,8 @@ export const docMessagesEn = {
   docBlockAddBelow: "Insert below",
   docBlockHandle: "Drag to move or click for actions",
   docBlockMenuLabel: "Block actions",
+  docListItemHandle: "Drag to reorder list item or click for actions",
+  docListItemMenuLabel: "List item actions",
   docBlockTurnInto: "Turn into",
   docBlockDuplicate: "Duplicate",
   docBlockDelete: "Delete",
@@ -188,4 +190,5 @@ export const docMessagesEn = {
   docHistorySourceComment: "From comment: {label}",
   docHistorySourceChat: "From chat: {label}",
   docHistorySourceIssue: "From issue: {label}",
+  docCommentShowEarlierReplies: "Show {count} earlier replies",
 } satisfies Record<keyof typeof docMessages, string>;

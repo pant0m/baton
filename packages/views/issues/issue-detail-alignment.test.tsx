@@ -548,6 +548,73 @@ test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/
   expect(screen.getByText(t("shortcutIssueToggleSidebar"))).toBeTruthy();
 });
 
+test("quick status dialog on issue detail lists every workflow status, marks and focuses current, closes on no-op, and preserves restrictions and handoff confirmation", async () => {
+  const { writes, unmount } = mountDetail({
+    record: { status_key: "in_progress" },
+    respond: ({ path }) => {
+      if (path === "/api/statuses") {
+        return Response.json({
+          statuses: [
+            { key: "backlog", name: "Backlog", category: "backlog", position: 0, color: "#cbd5e1", is_builtin: true },
+            { key: "todo", name: "Todo", category: "unstarted", position: 1, color: "#94a3b8", is_builtin: true },
+            { key: "in_progress", name: "In Progress", category: "started", position: 2, color: "#3b82f6", is_builtin: true },
+            { key: "done", name: "Done", category: "done", position: 3, color: "#10b981", is_builtin: true },
+          ],
+        });
+      }
+      if (path === "/api/workflows") {
+        const customSteps = [
+          { status_key: "todo", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          { status_key: "in_progress", position: 1, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          { status_key: "done", position: 2, handler: { type: "member", id: aliceId }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+        ];
+        const defaultSteps = [
+          { status_key: "backlog", position: 0, handler: { type: "none", id: null }, instructions: "", next_status_key: null, back_status_key: null, effective_next_status_key: null },
+          ...customSteps.map((step, idx) => ({ ...step, position: idx + 1, handler: { type: "none", id: null } })),
+        ];
+        return Response.json({
+          workflows: [
+            { id: "default", name: "Default", description: "", is_default: true, created_by: null, created_at: date, updated_at: date, steps: defaultSteps },
+            { id: "custom", name: "Custom", description: "", is_default: false, created_by: null, created_at: date, updated_at: date, steps: customSteps },
+          ],
+        });
+      }
+    },
+  });
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+
+  fireEvent.keyDown(window, { key: "s" });
+  const statusDialog = await screen.findByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-20" }) });
+  const todoBtn = await within(statusDialog).findByRole("button", { name: t("statusTodo") });
+  const currentBtn = within(statusDialog).getByRole("button", { name: t("statusInProgress") });
+  const doneBtn = within(statusDialog).getByRole("button", { name: t("statusDone") });
+
+  // Workflow-step restriction: backlog is outside the project's custom workflow.
+  expect(within(statusDialog).queryByRole("button", { name: t("statusBacklog") })).toBeNull();
+  // Current status is listed, marked selected (aria-current + check icon), and focused initially.
+  expect(currentBtn.getAttribute("aria-current")).toBe("true");
+  expect(currentBtn.querySelector("svg")).toBeTruthy();
+  expect(todoBtn.getAttribute("aria-current")).toBeNull();
+  expect(doneBtn.getAttribute("aria-current")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(currentBtn));
+
+  // Choosing the current status closes the dialog without issuing any write request.
+  const writesBefore = writes.length;
+  fireEvent.click(currentBtn);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-20" }) })).toBeNull());
+  expect(writes).toHaveLength(writesBefore);
+
+  // Choosing a status with a member handoff still opens HandoffConfirm before writing.
+  fireEvent.keyDown(window, { key: "s" });
+  const reopened = await screen.findByRole("dialog", { name: t("triageStatusTitle", { identifier: "ACM-20" }) });
+  fireEvent.click(within(reopened).getByRole("button", { name: t("statusDone") }));
+  const handoffDialog = await screen.findByRole("dialog", { name: t("issueConfirmMove") });
+  expect(within(handoffDialog).getByText(t("issueHandoffMove", { member: "Alice", status: t("statusDone") }))).toBeTruthy();
+  fireEvent.click(within(handoffDialog).getByRole("button", { name: t("issueConfirmMove") }));
+  await waitFor(() => expect(writes.some(w => JSON.stringify(w.body) === JSON.stringify({ status_key: "done" }))).toBe(true));
+  unmount();
+});
+
 test("upgraded side peek drawer supports Prev/Next stepping, wrapping property chips, editable description, sub-issues, comments, and delete-to-next", async () => {
   let issue1 = { ...issue(31, "todo", { title: "First peek task", description: "Initial spec" }), attachments: [] };
   const issue2 = { ...issue(32, "in_progress", { title: "Second peek task", description: "Second spec" }), attachments: [] };

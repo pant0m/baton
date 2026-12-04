@@ -110,7 +110,7 @@ type BlockItem = {
   aliases: readonly string[];
 };
 
-const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
+export const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
   { key: "docBlockParagraph", hint: "p", aliases: ["p", "text", "paragraph", "body", "normal"] },
   { key: "docBlockHeading1", hint: "#", aliases: ["h1", "heading1", "heading 1", "title", "#"] },
   { key: "docBlockHeading", hint: "##", aliases: ["h2", "heading2", "heading 2", "##"] },
@@ -127,11 +127,32 @@ const SLASH_BLOCK_ITEMS: readonly BlockItem[] = [
   { key: "docBlockFile", hint: "file", aliases: ["file", "attachment", "upload", "pdf"] },
 ];
 
+// Static ASCII pinyin syllables and initials for localized Chinese slash-menu items;
+// matched by prefix so cross-syllable substrings (e.g. "ul" inside "youxuliebiao") never collide.
+export const SLASH_BLOCK_PINYIN_ALIASES: Record<BlockItem["key"], readonly string[]> = {
+  docBlockParagraph: ["zhengwen", "zw", "duanluo", "dl", "wenben", "wb"],
+  docBlockHeading1: ["biaoti", "biaoti1", "bt", "bt1", "yijibiaoti", "yjbt"],
+  docBlockHeading: ["biaoti", "biaoti2", "bt", "bt2", "erjibiaoti", "ejbt"],
+  docBlockHeading3: ["biaoti", "biaoti3", "bt", "bt3", "sanjibiaoti", "sjbt"],
+  docBlockBullet: ["wuxuliebiao", "wxlb", "liebiao", "lb"],
+  docBlockOrdered: ["youxuliebiao", "yxlb", "liebiao", "lb"],
+  docBlockTasks: ["daibanliebiao", "dblb", "daiban", "db", "renwuliebiao", "rwlb", "liebiao", "lb"],
+  docBlockQuote: ["yinyong", "yy"],
+  docBlockCode: ["daimakuai", "dmk", "daima", "dm"],
+  docBlockMermaid: ["tubiao", "tb", "liuchengtu", "lct", "mermaidtubiao", "mtb"],
+  docBlockTable: ["biaoge", "bg"],
+  docBlockRule: ["fengexian", "fgx", "fenge", "fg"],
+  docBlockImage: ["tupian", "tp"],
+  docBlockFile: ["wenjian", "wj", "fujian", "fj"],
+};
+
 export function matchesSlashBlockItem(item: BlockItem, term: string): boolean {
   const query = term.trim().toLowerCase();
   if (!query) return true;
   if (t(item.key).toLowerCase().includes(query)) return true;
-  return item.aliases.some((alias) => alias.includes(query));
+  if (item.aliases.some((alias) => alias.includes(query))) return true;
+  const compact = query.replace(/\s+/g, "");
+  return SLASH_BLOCK_PINYIN_ALIASES[item.key].some((pinyin) => pinyin.startsWith(compact));
 }
 
 export function BlockMenu({

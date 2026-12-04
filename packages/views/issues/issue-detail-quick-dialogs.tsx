@@ -71,7 +71,7 @@ export function IssueDetailQuickDialogs({
   const [deliveryProjectId, setDeliveryProjectId] = useState<string>();
   const [startDate, setStartDate] = useState(issue.startDate ?? "");
   const [dueDate, setDueDate] = useState(issue.dueDate ?? "");
-  const reviewMove = useDeliveryMoveConfirmation(setError);
+  const reviewMove = useDeliveryMoveConfirmation(setError, onClose);
   const start = useIssueStartConfirmation(statuses, agents, squads);
 
   async function applyStatus(statusKey: string, delivery?: ReviewDeliveryInput, deferStart?: true) {
@@ -152,20 +152,24 @@ export function IssueDetailQuickDialogs({
   }
 
   if (mode === "status" || mode === "assignee" || mode === "priority" || mode === "labels") {
-    const destinations = steps.map(step => step.statusKey).filter(key => key !== issue.statusKey);
+    const statusOptions = steps.map(step => step.statusKey);
+    const showingFollowUpDialog = Boolean(handoff || reviewMove.dialog || start.dialog);
     return (
       <>
-        {!handoff && (
+        {!showingFollowUpDialog && (
           <IssueQuickTriageDialog
             mode={mode}
             issue={issue}
-            destinations={destinations}
+            statusOptions={statusOptions}
             statusName={statusName}
             statusColor={statusColor}
             statuses={statuses}
             members={members}
             membersTruncated={membersTruncated}
             agents={agents}
+            closeOnMove={false}
+            statusBusy={busy}
+            statusError={error}
             onMove={(_item, target) => { void handleStatusMove(target.statusKey); }}
             onClose={onClose}
           />

@@ -10,7 +10,10 @@ import { errorMessage } from "../shared/error-message";
 
 type MoveDecision = { round: IssueReview; forward: boolean; back: string };
 
-export function useDeliveryMoveConfirmation(onError: (message?: string) => void) {
+export function useDeliveryMoveConfirmation(
+  onError: (message?: string) => void,
+  onSigned?: () => void,
+) {
   const api = useApi();
   const client = useQueryClient();
   const { id, role } = useWorkspace();
@@ -62,6 +65,7 @@ export function useDeliveryMoveConfirmation(onError: (message?: string) => void)
       });
       await invalidateIssueReviewState(client, id, round.issueId);
       setDecision(undefined);
+      onSigned?.();
     } catch (cause) {
       setError(cause);
     } finally {
