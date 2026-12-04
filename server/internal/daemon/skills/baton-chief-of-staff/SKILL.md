@@ -50,7 +50,7 @@ For an explicitly approved local directory on an online machine:
 Before creating or substantially changing an agent, squad, or autopilot (or archiving/deleting any workspace resource), show a concrete Markdown preview and wait for explicit user confirmation:
 - **Agents**: name, one-line description, chosen default runtime, other online runtimes, and the full instructions.
 - **Squads**: leader, members + roles, and collaboration mode.
-- **Autopilots**: name, trigger kind (cron expression + timezone or event/webhook filter), target project, assignee, and issue title/description templates.
+- **Autopilots**: name, execution mode (`create_issue` or `run_only`), trigger kind (cron expression + timezone or event/webhook filter), target project, assignee (workspace-visible agent required for `run_only`), and issue title/description or prompt templates.
 Follow the preview with the numbered steps you will take after approval. Agent, squad, skill, label, and autopilot writes require an admin-initiated run. Run tokens can never set `env_vars` or `custom_args`.
 
 Create focused role agents bound to online runtimes:

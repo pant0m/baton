@@ -153,12 +153,13 @@ export function ChatMessageCard({
   onOpenRunLog?: () => void;
 }) {
   const isUser = message.role === "user";
+  const isAutopilot = isUser && message.authorType === "autopilot";
   const hasBody = message.body.trim().length > 0;
   const hasAttachments = message.attachments.length > 0;
   const isSharedWorkspaceChat = chatVisibility === "workspace";
-  const speakerMember = isUser && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
+  const speakerMember = isUser && !isAutopilot && isSharedWorkspaceChat ? findMember(members, message.authorId) : undefined;
   const turnAgentId = message.authorId || agentId;
-  const isSelfUser = message.authorId === currentUserId;
+  const isSelfUser = !isAutopilot && message.authorId === currentUserId;
   const runDurationMs = !isUser && runSummary
     ? (runSummary.durationMs
       ?? (runSummary.startedAt && runSummary.finishedAt
@@ -176,15 +177,23 @@ export function ChatMessageCard({
   const replyTime = runSummary?.finishedAt ?? message.createdAt;
 
   return (
-    <article className={isUser ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
-      {isUser && isSharedWorkspaceChat && !isSelfUser && <span className="text-caption font-medium text-muted">{speakerMember?.name ?? t("chatSpeakerUnknown")}</span>}
+    <article className={isUser && !isAutopilot ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
+      {isAutopilot && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="info">{t("chatMessageAutopilot")}</Badge>
+          <time className="text-caption tabular-nums text-muted" dateTime={message.createdAt} title={formatDateTimeShort(message.createdAt)}>
+            {formatTimeShort(message.createdAt)}
+          </time>
+        </div>
+      )}
+      {isUser && !isAutopilot && isSharedWorkspaceChat && !isSelfUser && <span className="text-caption font-medium text-muted">{speakerMember?.name ?? t("chatSpeakerUnknown")}</span>}
       {message.status === "cancelled" && <Badge tone="warning">{t(hasBody ? "chatMessageCancelled" : "chatMessageStopped")}</Badge>}
       {message.status === "failed" && <Badge tone="danger">{t("chatMessageFailed")}</Badge>}
       {message.steeredRunId && <Badge tone="info">{t("chatMessageSteered")}</Badge>}
       {!isUser && runSummary && runSummary.toolCount > 0 && message.runId && (
         <ChatToolSteps chatId={message.chatId} runId={message.runId} count={runSummary.toolCount} />
       )}
-      <div className={isUser ? "rounded-2xl bg-surface-subtle px-4 py-2.5 text-ink" : undefined}>
+      <div className={isAutopilot ? "rounded-control border border-divider bg-surface-subtle/60 px-4 py-2.5 text-ink" : isUser ? "rounded-2xl bg-surface-subtle px-4 py-2.5 text-ink" : undefined}>
       {hasBody && (
         <ChatMarkdown
           source={message.body}

@@ -7,6 +7,11 @@ ORDER BY created_at DESC, id DESC;
 SELECT * FROM autopilots
 WHERE workspace_id = $1 AND id = $2;
 
+-- name: LockAutopilot :one
+SELECT * FROM autopilots
+WHERE workspace_id = @workspace_id AND id = @id
+FOR UPDATE;
+
 -- name: GetAutopilotByWebhookToken :one
 SELECT * FROM autopilots
 WHERE webhook_token = $1 AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL);
@@ -18,12 +23,12 @@ ORDER BY created_at ASC, id ASC;
 
 -- name: CreateAutopilot :one
 INSERT INTO autopilots (
-    workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone,
+    workspace_id, name, description, execution_mode, trigger_kind, enabled, cron_expression, timezone,
     webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
 ) VALUES (
-    @workspace_id, @name, @description, @trigger_kind, @enabled, @cron_expression, @timezone,
+    @workspace_id, @name, @description, @execution_mode, @trigger_kind, @enabled, @cron_expression, @timezone,
     @webhook_token, @payload_filter_path, @payload_filter_value, @conditions, @project_id,
     @assignee_type, @assignee_id, @issue_title_template, @issue_description_template,
     @next_run_at, @created_by, @created_at, @created_at
@@ -32,7 +37,8 @@ RETURNING *;
 
 -- name: UpdateAutopilot :one
 UPDATE autopilots
-SET name = @name, description = @description, trigger_kind = @trigger_kind, enabled = @enabled,
+SET name = @name, description = @description, execution_mode = @execution_mode, run_chat_id = @run_chat_id,
+    trigger_kind = @trigger_kind, enabled = @enabled,
     cron_expression = @cron_expression, timezone = @timezone, webhook_token = @webhook_token,
     payload_filter_path = @payload_filter_path, payload_filter_value = @payload_filter_value,
     conditions = @conditions, project_id = @project_id, assignee_type = @assignee_type, assignee_id = @assignee_id,
@@ -71,17 +77,34 @@ UPDATE autopilots
 SET last_run_at = @last_run_at, run_count = run_count + 1, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: RecordAutopilotRunChatExecution :exec
+UPDATE autopilots
+SET run_chat_id = @run_chat_id, last_run_at = @last_run_at, run_count = run_count + 1, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: CreateAutopilotRun :one
 INSERT INTO autopilot_runs (
     workspace_id, autopilot_id, source, trigger_source, status,
-    issue_id, issue_identifier, source_issue_id, source_comment_id,
+    issue_id, issue_identifier, chat_id, run_id, source_issue_id, source_comment_id,
     error_message, created_at
 )
 SELECT w.id, @autopilot_id, @source, @trigger_source, @status,
-    @issue_id, @issue_identifier, @source_issue_id, @source_comment_id,
+    @issue_id, @issue_identifier, @chat_id, @run_id, @source_issue_id, @source_comment_id,
     @error_message, @created_at
 FROM workspaces w WHERE w.id = @workspace_id AND w.deleted_at IS NULL
 FOR SHARE OF w
+RETURNING *;
+
+-- name: InsertAutopilotRun :one
+INSERT INTO autopilot_runs (
+    workspace_id, autopilot_id, source, trigger_source, status,
+    issue_id, issue_identifier, chat_id, run_id, source_issue_id, source_comment_id,
+    error_message, created_at
+) VALUES (
+    @workspace_id, @autopilot_id, @source, @trigger_source, @status,
+    @issue_id, @issue_identifier, @chat_id, @run_id, @source_issue_id, @source_comment_id,
+    @error_message, @created_at
+)
 RETURNING *;
 
 -- name: ListAutopilotRuns :many

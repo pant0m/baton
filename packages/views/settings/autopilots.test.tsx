@@ -195,3 +195,114 @@ test("AutopilotsPage is read-only for regular members", async () => {
   expect(screen.queryByRole("button", { name: t("autopilotRunNowNamed", { name: "Nightly Dependency Audit" }) })).toBeNull();
   expect(screen.getByRole<HTMLInputElement>("switch").disabled).toBe(true);
 });
+
+test("AutopilotsPage supports run_only mode creation, editing, mode badges, and chat links in run history", async () => {
+  const privateAgent = { ...activeAgent, id: "agent-private", name: "Private Bot", visibility: "private" };
+  let autopilots = [
+    makeAutopilot({
+      id: "ap-run-only",
+      name: "Daily Ops Briefing",
+      execution_mode: "run_only",
+      run_chat_id: "chat-ops-1",
+      issue_title_template: "",
+      issue_description_template: "Summarize daily incidents.",
+      run_count: 2,
+    }),
+  ];
+  const runs = [
+    {
+      id: "apr-chat-1",
+      workspace_id: workspace.id,
+      autopilot_id: "ap-run-only",
+      source: "manual",
+      trigger_source: "manual",
+      status: "completed",
+      issue_id: null,
+      issue_identifier: "",
+      chat_id: "chat-ops-1",
+      run_id: "run-ops-1",
+      error_message: "",
+      created_at: now,
+    },
+  ];
+
+  const { writes } = mountSettings(<AutopilotsPage />, (path, method, body) => {
+    const input = (body ?? {}) as Record<string, unknown>;
+    if (path === "/api/autopilots" && method === "GET") return Response.json({ autopilots });
+    if (path === "/api/projects" && method === "GET") return Response.json({ projects: [project] });
+    if (path === "/api/agents" && method === "GET") return Response.json({ agents: [activeAgent, privateAgent] });
+    if (path === "/api/squads" && method === "GET") return Response.json({ squads: [] });
+    if (path === "/api/autopilots/cron-preview" && method === "GET") {
+      return Response.json({ valid: true, next_runs: [next1, next2, next3], error: "" });
+    }
+    if (path === "/api/autopilots/ap-run-only/runs" && method === "GET") {
+      return Response.json({ runs });
+    }
+    if (path === "/api/autopilots/ap-run-only/trigger" && method === "POST") {
+      return Response.json({ run: runs[0] });
+    }
+    if (path === "/api/autopilots" && method === "POST") {
+      const created = makeAutopilot({
+        id: "ap-new-ro",
+        name: input.name,
+        execution_mode: input.execution_mode ?? "create_issue",
+        trigger_kind: input.trigger_kind,
+        cron_expression: input.cron_expression ?? "",
+        assignee_type: input.assignee_type ?? "",
+        assignee_id: input.assignee_id ?? null,
+        issue_title_template: input.issue_title_template ?? "",
+        issue_description_template: input.issue_description_template ?? "",
+      });
+      autopilots = [created, ...autopilots];
+      return Response.json({ autopilot: created }, { status: 201 });
+    }
+    if (path.startsWith("/api/autopilots/") && method === "PATCH") {
+      const id = path.slice("/api/autopilots/".length);
+      autopilots = autopilots.map(item => (item.id === id ? { ...item, ...input } : item));
+      return Response.json({ autopilot: autopilots.find(item => item.id === id) });
+    }
+    return failure("not_found", 404);
+  });
+
+  // List shows execution mode badge.
+  expect(await screen.findByText("Daily Ops Briefing")).toBeTruthy();
+  expect(screen.getByText(t("autopilotExecutionModeRunOnly"))).toBeTruthy();
+
+  // Trigger manual run shows chat feedback.
+  fireEvent.click(screen.getByRole("button", { name: t("autopilotRunNowNamed", { name: "Daily Ops Briefing" }) }));
+  expect(await screen.findByText(t("autopilotTriggeredChat"))).toBeTruthy();
+
+  // Expand run history and verify chat link.
+  fireEvent.click(screen.getByRole("button", { name: t("autopilotRunsNamed", { name: "Daily Ops Briefing" }) }));
+  const chatLink = await screen.findByRole("link", { name: t("autopilotRunOpenChat") });
+  expect(chatLink.getAttribute("href")).toBe("/acme-inc/chats/chat-ops-1");
+
+  // Create a run-only autopilot: hides issue title template, filters out private agent, requires agent + prompt.
+  click(t("autopilotCreateButton"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("autopilotDialogTitle") }));
+  fireEvent.click(within(dialog.getByRole("group", { name: t("autopilotExecutionModeLabel") }))
+    .getByRole("button", { name: t("autopilotExecutionModeRunOnly") }));
+
+  expect(dialog.queryByLabelText(t("autopilotTitleTemplateLabel"))).toBeNull();
+  const agentSelect = dialog.getByLabelText(t("autopilotRunOnlyAgentLabel"));
+  expect(within(agentSelect).queryByText("Private Bot")).toBeNull();
+
+  fireEvent.change(dialog.getByLabelText(t("autopilotNameLabel")), { target: { value: "Morning Check" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("autopilotCreateSubmit") }));
+  expect(await dialog.findByText(t("autopilotRunOnlyAgentRequired"))).toBeTruthy();
+  expect(dialog.getByText(t("autopilotPromptRequired"))).toBeTruthy();
+
+  fireEvent.change(agentSelect, { target: { value: `agent:${activeAgent.id}` } });
+  fireEvent.change(dialog.getByLabelText(t("autopilotPromptTemplateLabel")), { target: { value: "Check build health {{date}}" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("autopilotCreateSubmit") }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(await screen.findByText("Morning Check")).toBeTruthy();
+  expect(writes.find(w => w.method === "POST" && w.path === "/api/autopilots")?.body).toMatchObject({
+    name: "Morning Check",
+    execution_mode: "run_only",
+    assignee_type: "agent",
+    assignee_id: activeAgent.id,
+    issue_description_template: "Check build health {{date}}",
+  });
+});

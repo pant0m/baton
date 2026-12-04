@@ -25,8 +25,10 @@ import (
 )
 
 const (
-	defaultAutopilotTickInterval  = 30 * time.Second
-	defaultAutopilotCatchUpWindow = 5 * time.Minute
+	defaultAutopilotTickInterval      = 30 * time.Second
+	defaultAutopilotCatchUpWindow     = 5 * time.Minute
+	AutopilotExecutionModeCreateIssue = "create_issue"
+	AutopilotExecutionModeRunOnly     = "run_only"
 )
 
 var (
@@ -264,6 +266,8 @@ type AutopilotView struct {
 	WorkspaceID              uuid.UUID           `json:"workspace_id"`
 	Name                     string              `json:"name"`
 	Description              string              `json:"description"`
+	ExecutionMode            string              `json:"execution_mode"`
+	RunChatID                *uuid.UUID          `json:"run_chat_id"`
 	TriggerKind              string              `json:"trigger_kind"`
 	Enabled                  bool                `json:"enabled"`
 	CronExpression           string              `json:"cron_expression"`
@@ -295,6 +299,8 @@ type AutopilotRunView struct {
 	Status          string     `json:"status"`
 	IssueID         *uuid.UUID `json:"issue_id"`
 	IssueIdentifier string     `json:"issue_identifier"`
+	ChatID          *uuid.UUID `json:"chat_id"`
+	RunID           *uuid.UUID `json:"run_id"`
 	SourceIssueID   *uuid.UUID `json:"source_issue_id"`
 	SourceCommentID *uuid.UUID `json:"source_comment_id"`
 	ErrorMessage    string     `json:"error_message"`
@@ -304,6 +310,7 @@ type AutopilotRunView struct {
 type CreateAutopilotInput struct {
 	Name                     string
 	Description              string
+	ExecutionMode            string
 	TriggerKind              string
 	Enabled                  *bool
 	CronExpression           string
@@ -321,6 +328,7 @@ type CreateAutopilotInput struct {
 type UpdateAutopilotInput struct {
 	Name                     *string
 	Description              *string
+	ExecutionMode            *string
 	TriggerKind              *string
 	Enabled                  *bool
 	CronExpression           *string
@@ -340,6 +348,7 @@ type AutopilotService struct {
 	pool          *pgxpool.Pool
 	q             *db.Queries
 	issues        *IssueService
+	Runs          *RunService
 	now           func() time.Time
 	logger        *slog.Logger
 	TickInterval  time.Duration
@@ -441,11 +450,17 @@ func toAutopilotView(row db.Autopilot) AutopilotView {
 	if row.WebhookToken != "" {
 		webhookPath = "/api/webhooks/autopilots/" + row.WebhookToken
 	}
+	mode := row.ExecutionMode
+	if mode == "" {
+		mode = AutopilotExecutionModeCreateIssue
+	}
 	return AutopilotView{
 		ID:                       row.ID,
 		WorkspaceID:              row.WorkspaceID,
 		Name:                     row.Name,
 		Description:              row.Description,
+		ExecutionMode:            mode,
+		RunChatID:                pgconv.PtrUUID(row.RunChatID),
 		TriggerKind:              row.TriggerKind,
 		Enabled:                  row.Enabled,
 		CronExpression:           row.CronExpression,
@@ -483,6 +498,8 @@ func toAutopilotRunView(row db.AutopilotRun) AutopilotRunView {
 		Status:          row.Status,
 		IssueID:         pgconv.PtrUUID(row.IssueID),
 		IssueIdentifier: row.IssueIdentifier,
+		ChatID:          pgconv.PtrUUID(row.ChatID),
+		RunID:           pgconv.PtrUUID(row.RunID),
 		SourceIssueID:   pgconv.PtrUUID(row.SourceIssueID),
 		SourceCommentID: pgconv.PtrUUID(row.SourceCommentID),
 		ErrorMessage:    row.ErrorMessage,
@@ -501,7 +518,9 @@ func newAutopilotWebhookToken() (string, error) {
 func (s *AutopilotService) validateAutopilotConfig(
 	ctx context.Context,
 	wsID uuid.UUID,
-	name, desc, triggerKind string,
+	name, desc, executionMode string,
+	allowDefaultMode bool,
+	triggerKind string,
 	enabled bool,
 	cronExpr, tz, filterPath, filterVal string,
 	inConds AutopilotConditions,
@@ -511,7 +530,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 	titleTpl, descTpl string,
 	existingToken string,
 ) (
-	cleanName, cleanDesc, cleanTrigger, cleanCron, cleanTZ, cleanToken, cleanFilterPath, cleanFilterVal, cleanAssigneeType, cleanTitleTpl, cleanDescTpl string,
+	cleanName, cleanDesc, cleanMode, cleanTrigger, cleanCron, cleanTZ, cleanToken, cleanFilterPath, cleanFilterVal, cleanAssigneeType, cleanTitleTpl, cleanDescTpl string,
 	condBytes []byte,
 	nextRun pgtype.Timestamptz,
 	err error,
@@ -525,6 +544,16 @@ func (s *AutopilotService) validateAutopilotConfig(
 		return
 	}
 	cleanDesc = strings.TrimSpace(desc)
+	cleanMode = strings.TrimSpace(executionMode)
+	if cleanMode == "" && allowDefaultMode {
+		cleanMode = AutopilotExecutionModeCreateIssue
+	}
+	switch cleanMode {
+	case AutopilotExecutionModeCreateIssue, AutopilotExecutionModeRunOnly:
+	default:
+		err = ErrValidation{Field: "execution_mode", Message: "execution_mode must be create_issue or run_only"}
+		return
+	}
 	cleanTrigger = strings.TrimSpace(triggerKind)
 	switch cleanTrigger {
 	case "schedule", "webhook", "issue_status", "comment_phrase", "multi":
@@ -675,6 +704,20 @@ func (s *AutopilotService) validateAutopilotConfig(
 		err = ErrValidation{Field: "assignee_type", Message: "assignee_type is required when assignee_id is set"}
 		return
 	}
+	if cleanMode == AutopilotExecutionModeRunOnly {
+		if cleanAssigneeType == "" && !assigneeID.Valid {
+			err = ErrValidation{Field: "assignee_id", Message: "run_only autopilots require an active workspace-visible agent"}
+			return
+		}
+		if cleanAssigneeType != ActorAgent {
+			err = ErrValidation{Field: "assignee_type", Message: "run_only autopilots must target an agent"}
+			return
+		}
+		if !assigneeID.Valid {
+			err = ErrValidation{Field: "assignee_id", Message: "run_only autopilots require an active workspace-visible agent"}
+			return
+		}
+	}
 	if cleanAssigneeType != "" {
 		if !ValidAssigneeActorType(cleanAssigneeType) || !assigneeID.Valid {
 			err = ErrValidation{Field: "assignee_type", Message: "assignee must specify member, agent or squad with an assignee_id"}
@@ -748,8 +791,8 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	}
 	projID := pgconv.UUIDPtr(in.ProjectID)
 	assigneeID := pgconv.UUIDPtr(in.AssigneeID)
-	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
-		ctx, wsID, in.Name, in.Description, in.TriggerKind, enabled,
+	name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
+		ctx, wsID, in.Name, in.Description, in.ExecutionMode, true, in.TriggerKind, enabled,
 		in.CronExpression, in.Timezone, in.PayloadFilterPath, in.PayloadFilterValue,
 		inConds, projID, in.AssigneeType, assigneeID, in.IssueTitleTemplate, in.IssueDescriptionTemplate, "",
 	)
@@ -763,6 +806,7 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 		WorkspaceID:              wsID,
 		Name:                     name,
 		Description:              desc,
+		ExecutionMode:            mode,
 		TriggerKind:              triggerKind,
 		Enabled:                  enabled,
 		CronExpression:           cronExpr,
@@ -795,18 +839,25 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	if err != nil {
 		return AutopilotView{}, fmt.Errorf("get autopilot for update: %w", err)
 	}
-	name, desc, triggerKind, enabled := cur.Name, cur.Description, cur.TriggerKind, cur.Enabled
+	name, desc, mode, triggerKind, enabled := cur.Name, cur.Description, cur.ExecutionMode, cur.TriggerKind, cur.Enabled
+	if mode == "" {
+		mode = AutopilotExecutionModeCreateIssue
+	}
 	cronExpr, tz := cur.CronExpression, cur.Timezone
 	filterPath, filterVal := cur.PayloadFilterPath, cur.PayloadFilterValue
 	conds := decodeAutopilotConditions(cur)
 	projID, assigneeType, assigneeID := cur.ProjectID, cur.AssigneeType, cur.AssigneeID
 	titleTpl, descTpl := cur.IssueTitleTemplate, cur.IssueDescriptionTemplate
+	runChatID := cur.RunChatID
 
 	if in.Name != nil {
 		name = *in.Name
 	}
 	if in.Description != nil {
 		desc = *in.Description
+	}
+	if in.ExecutionMode != nil {
+		mode = *in.ExecutionMode
 	}
 	if in.TriggerKind != nil {
 		triggerKind = *in.TriggerKind
@@ -845,8 +896,8 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 		descTpl = *in.IssueDescriptionTemplate
 	}
 
-	name, desc, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
-		ctx, wsID, name, desc, triggerKind, enabled,
+	name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
+		ctx, wsID, name, desc, mode, false, triggerKind, enabled,
 		cronExpr, tz, filterPath, filterVal,
 		conds, projID, assigneeType, assigneeID, titleTpl, descTpl, cur.WebhookToken,
 	)
@@ -859,9 +910,15 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 			return AutopilotView{}, err
 		}
 	}
+	// Changing the target agent invalidates the previously bound dedicated chat.
+	if assigneeType != cur.AssigneeType || assigneeID != cur.AssigneeID {
+		runChatID = pgtype.UUID{}
+	}
 	updated, err := s.q.UpdateAutopilot(ctx, db.UpdateAutopilotParams{
 		Name:                     name,
 		Description:              desc,
+		ExecutionMode:            mode,
+		RunChatID:                runChatID,
 		TriggerKind:              triggerKind,
 		Enabled:                  enabled,
 		CronExpression:           cronExpr,
@@ -1204,6 +1261,228 @@ func renderAutopilotTemplate(tpl string, ap db.Autopilot, now time.Time, payload
 	})
 }
 
+type autopilotRunFailureError struct {
+	message string
+}
+
+func (e autopilotRunFailureError) Error() string { return e.message }
+
+func renderRunOnlyAutopilotPrompt(ap db.Autopilot, now time.Time, payload map[string]any) string {
+	prompt := strings.TrimSpace(renderAutopilotTemplate(ap.IssueDescriptionTemplate, ap, now, payload))
+	if prompt == "" {
+		prompt = strings.TrimSpace(renderAutopilotTemplate(ap.Description, ap, now, payload))
+	}
+	if prompt == "" {
+		prompt = strings.TrimSpace(ap.Name)
+	}
+	prompt = NeutralDocMentions(strings.ReplaceAll(prompt, "\x00", ""))
+	if utf8.RuneCountInString(prompt) > CommentBodyMaxChars {
+		prompt = string([]rune(prompt)[:CommentBodyMaxChars])
+	}
+	return prompt
+}
+
+func (s *AutopilotService) executeRunOnlyAutopilot(
+	ctx context.Context,
+	ap db.Autopilot,
+	triggerSource string,
+	payload map[string]any,
+	sourceIssueID *uuid.UUID,
+	sourceCommentID *uuid.UUID,
+) (AutopilotRunView, error) {
+	now := s.now()
+	var (
+		chat   db.Chat
+		msg    db.ChatMessage
+		run    db.Run
+		runRow db.AutopilotRun
+	)
+
+	// Lock order: workspaces (1, FOR SHARE) -> autopilots (FOR UPDATE) -> chats (5b, when checking run_chat_id)
+	// -> agents (11, FOR UPDATE) -> runs (INSERT) -> autopilot_runs (INSERT).
+	txErr := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockActiveWorkspaceForShare(ctx, ap.WorkspaceID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return autopilotRunFailureError{message: "workspace is no longer active"}
+			}
+			return fmt.Errorf("lock workspace for run-only autopilot: %w", err)
+		}
+		locked, err := q.LockAutopilot(ctx, db.LockAutopilotParams{WorkspaceID: ap.WorkspaceID, ID: ap.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAutopilotNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock autopilot: %w", err)
+		}
+		if locked.ExecutionMode != AutopilotExecutionModeRunOnly {
+			return autopilotRunFailureError{message: "autopilot execution mode changed before firing"}
+		}
+		if locked.AssigneeType != ActorAgent || !locked.AssigneeID.Valid {
+			return autopilotRunFailureError{message: "run_only autopilot requires an active workspace-visible agent"}
+		}
+		member, err := isIssueMember(ctx, q, locked.WorkspaceID, locked.CreatedBy)
+		if err != nil {
+			return fmt.Errorf("check autopilot creator membership: %w", err)
+		}
+		if !member {
+			return autopilotRunFailureError{message: "autopilot creator is no longer a member of this workspace"}
+		}
+
+		reuseChat := false
+		if locked.RunChatID.Valid {
+			existing, err := q.LockChatInternal(ctx, db.LockChatInternalParams{
+				WorkspaceID: locked.WorkspaceID,
+				ID:          locked.RunChatID.Bytes,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("lock autopilot run chat: %w", err)
+			}
+			if err == nil && existing.OwnerUserID == locked.CreatedBy && existing.AgentID == locked.AssigneeID.Bytes && !existing.ArchivedAt.Valid && !existing.DocID.Valid {
+				chat = existing
+				reuseChat = true
+			}
+		}
+
+		agent, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{
+			WorkspaceID: locked.WorkspaceID,
+			ID:          locked.AssigneeID.Bytes,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return autopilotRunFailureError{message: "autopilot agent was not found"}
+		}
+		if err != nil {
+			return fmt.Errorf("lock autopilot agent: %w", err)
+		}
+		if agent.ArchivedAt.Valid {
+			return autopilotRunFailureError{message: "autopilot agent is archived"}
+		}
+		if agent.Visibility == AgentVisibilityPrivate || !canAccessAgent(agent, locked.CreatedBy) {
+			return autopilotRunFailureError{message: "autopilot agent must be workspace-visible"}
+		}
+
+		if !reuseChat {
+			title, err := chatTitle(locked.Name)
+			if err != nil {
+				title = locked.Name
+			}
+			chat, err = q.CreateChat(ctx, db.CreateChatParams{
+				WorkspaceID:            locked.WorkspaceID,
+				OwnerUserID:            locked.CreatedBy,
+				AgentID:                agent.ID,
+				Title:                  title,
+				Visibility:             ChatVisibilityPrivate,
+				AutoMode:               false,
+				CreatedAt:              now,
+				IssueCreation:          false,
+				IssueCreationProjectID: pgtype.UUID{},
+				TitleIsAutomatic:       false,
+			})
+			if err != nil {
+				return fmt.Errorf("create dedicated autopilot chat: %w", err)
+			}
+		}
+
+		seq, err := q.NextChatTurnSeq(ctx, db.NextChatTurnSeqParams{
+			WorkspaceID: chat.WorkspaceID,
+			OwnerUserID: chat.OwnerUserID,
+			ID:          chat.ID,
+			UpdatedAt:   now,
+		})
+		if err != nil {
+			return fmt.Errorf("advance autopilot chat turn seq: %w", err)
+		}
+		chat.NextTurnSeq, chat.UpdatedAt = seq, now
+
+		prompt := renderRunOnlyAutopilotPrompt(locked, now, payload)
+		msg, err = q.InsertChatMessage(ctx, db.InsertChatMessageParams{
+			WorkspaceID: chat.WorkspaceID,
+			ChatID:      chat.ID,
+			TurnSeq:     seq,
+			Role:        "user",
+			AuthorType:  ActorAutopilot,
+			AuthorID:    locked.ID,
+			Body:        prompt,
+			Status:      "committed",
+			CreatedAt:   now,
+		})
+		if err != nil {
+			return fmt.Errorf("insert autopilot chat message: %w", err)
+		}
+
+		run, err = enqueueChatMessageWithContext(ctx, q, chat, agent, msg, "autopilot", now, chatTriggerContext{
+			UserMessageID:    msg.ID,
+			TurnSeq:          msg.TurnSeq,
+			ContextProjectID: pgconv.PtrUUID(locked.ProjectID),
+			AutopilotID:      &locked.ID,
+			AutopilotName:    locked.Name,
+		}, Actor{Type: ActorMember, ID: locked.CreatedBy})
+		if err != nil {
+			return fmt.Errorf("enqueue autopilot chat run: %w", err)
+		}
+		msg.RunID = pgconv.UUID(run.ID)
+
+		if err := q.RecordAutopilotRunChatExecution(ctx, db.RecordAutopilotRunChatExecutionParams{
+			RunChatID:   pgconv.UUID(chat.ID),
+			LastRunAt:   pgconv.Timestamptz(now),
+			UpdatedAt:   now,
+			WorkspaceID: locked.WorkspaceID,
+			ID:          locked.ID,
+		}); err != nil {
+			return fmt.Errorf("record autopilot chat execution: %w", err)
+		}
+
+		runRow, err = q.InsertAutopilotRun(ctx, db.InsertAutopilotRunParams{
+			WorkspaceID:     locked.WorkspaceID,
+			AutopilotID:     locked.ID,
+			Source:          triggerSource,
+			TriggerSource:   triggerSource,
+			Status:          "completed",
+			ChatID:          pgconv.UUID(chat.ID),
+			RunID:           pgconv.UUID(run.ID),
+			SourceIssueID:   pgconv.UUIDPtr(sourceIssueID),
+			SourceCommentID: pgconv.UUIDPtr(sourceCommentID),
+			CreatedAt:       now,
+		})
+		if err != nil {
+			return fmt.Errorf("record completed run-only autopilot run: %w", err)
+		}
+		return nil
+	})
+	if txErr != nil {
+		var failErr autopilotRunFailureError
+		if errors.As(txErr, &failErr) {
+			failedRow, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
+				WorkspaceID:     ap.WorkspaceID,
+				AutopilotID:     ap.ID,
+				Source:          triggerSource,
+				TriggerSource:   triggerSource,
+				Status:          "failed",
+				SourceIssueID:   pgconv.UUIDPtr(sourceIssueID),
+				SourceCommentID: pgconv.UUIDPtr(sourceCommentID),
+				ErrorMessage:    truncateInboxText(failErr.message, 500),
+				CreatedAt:       now,
+			})
+			if recErr != nil {
+				return AutopilotRunView{}, fmt.Errorf("record failed run-only autopilot run: %w", recErr)
+			}
+			s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+			return toAutopilotRunView(failedRow), nil
+		}
+		return AutopilotRunView{}, txErr
+	}
+
+	audience := chatAudience(chat)
+	autopilotActor := Actor{Type: ActorAutopilot, ID: ap.ID}
+	s.publishScoped(ap.WorkspaceID, autopilotActor, audience, EventChatChanged, chat)
+	s.publishScoped(ap.WorkspaceID, autopilotActor, audience, EventChatMessageChanged, msg)
+	if s.Runs != nil {
+		s.Runs.publishQueued(autopilotActor, run, audience)
+	}
+	s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+	return toAutopilotRunView(runRow), nil
+}
+
 func (s *AutopilotService) executeAutopilotWithProvenance(
 	ctx context.Context,
 	ap db.Autopilot,
@@ -1212,6 +1491,9 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 	sourceIssueID *uuid.UUID,
 	sourceCommentID *uuid.UUID,
 ) (AutopilotRunView, error) {
+	if ap.ExecutionMode == AutopilotExecutionModeRunOnly {
+		return s.executeRunOnlyAutopilot(ctx, ap, triggerSource, payload, sourceIssueID, sourceCommentID)
+	}
 	now := s.now()
 	title := strings.TrimSpace(renderAutopilotTemplate(ap.IssueTitleTemplate, ap, now, payload))
 	if title == "" {

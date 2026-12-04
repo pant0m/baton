@@ -52,7 +52,7 @@ export const ChatEnvelopeSchema = z.object({
 }).transform(({ chat }) => chat);
 
 export const ChatMessageRoleSchema = withUnknown(["user", "assistant"]);
-export const ChatMessageAuthorTypeSchema = withUnknown(["member", "agent"]);
+export const ChatMessageAuthorTypeSchema = withUnknown(["member", "agent", "autopilot"]);
 export const ChatMessageStatusSchema = withUnknown(["committed", "cancelled", "failed"]);
 
 export const ChatMessageSchema = z.object({

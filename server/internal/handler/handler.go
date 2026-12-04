@@ -206,6 +206,7 @@ func New(deps Deps) *Handler {
 	h.vcsPRs = service.NewVCSPRService(deps.Pool, deps.Queries, h.issues, deps.Config.JWTSecret, deps.Now)
 	h.quickActions = service.NewQuickActionService(deps.Pool, deps.Queries, h.comments, h.issues, deps.Now)
 	h.autopilots = service.NewAutopilotService(deps.Pool, deps.Queries, h.issues, deps.Now, deps.Logger)
+	h.autopilots.Runs = runs
 	h.issues.Autopilots = h.autopilots
 	h.comments.Autopilots = h.autopilots
 	h.wakeups = service.NewWakeupService(deps.Pool, deps.Queries, runs, deps.Now, deps.Logger)

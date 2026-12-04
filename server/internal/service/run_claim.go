@@ -1652,6 +1652,16 @@ func runAuthorName(ctx context.Context, q *db.Queries, ws uuid.UUID, kind string
 		}
 		return row.Name, err
 	}
+	if kind == ActorAutopilot {
+		row, err := q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: ws, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "Autopilot", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return "Autopilot: " + row.Name, nil
+	}
 	member, err := isIssueMember(ctx, q, ws, id)
 	if err != nil || !member {
 		return "", err

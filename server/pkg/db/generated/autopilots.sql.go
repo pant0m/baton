@@ -21,7 +21,7 @@ WHERE autopilots.id = $3
     AND enabled
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at = $4
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id
 `
 
 type ClaimDueAutopilotParams struct {
@@ -63,29 +63,32 @@ func (q *Queries) ClaimDueAutopilot(ctx context.Context, arg ClaimDueAutopilotPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
 	)
 	return i, err
 }
 
 const createAutopilot = `-- name: CreateAutopilot :one
 INSERT INTO autopilots (
-    workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone,
+    workspace_id, name, description, execution_mode, trigger_kind, enabled, cron_expression, timezone,
     webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12,
-    $13, $14, $15, $16,
-    $17, $18, $19, $19
+    $1, $2, $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12, $13,
+    $14, $15, $16, $17,
+    $18, $19, $20, $20
 )
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id
 `
 
 type CreateAutopilotParams struct {
 	WorkspaceID              uuid.UUID          `json:"workspace_id"`
 	Name                     string             `json:"name"`
 	Description              string             `json:"description"`
+	ExecutionMode            string             `json:"execution_mode"`
 	TriggerKind              string             `json:"trigger_kind"`
 	Enabled                  bool               `json:"enabled"`
 	CronExpression           string             `json:"cron_expression"`
@@ -109,6 +112,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		arg.WorkspaceID,
 		arg.Name,
 		arg.Description,
+		arg.ExecutionMode,
 		arg.TriggerKind,
 		arg.Enabled,
 		arg.CronExpression,
@@ -151,6 +155,8 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
 	)
 	return i, err
 }
@@ -158,15 +164,15 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 const createAutopilotRun = `-- name: CreateAutopilotRun :one
 INSERT INTO autopilot_runs (
     workspace_id, autopilot_id, source, trigger_source, status,
-    issue_id, issue_identifier, source_issue_id, source_comment_id,
+    issue_id, issue_identifier, chat_id, run_id, source_issue_id, source_comment_id,
     error_message, created_at
 )
 SELECT w.id, $1, $2, $3, $4,
-    $5, $6, $7, $8,
-    $9, $10
-FROM workspaces w WHERE w.id = $11 AND w.deleted_at IS NULL
+    $5, $6, $7, $8, $9, $10,
+    $11, $12
+FROM workspaces w WHERE w.id = $13 AND w.deleted_at IS NULL
 FOR SHARE OF w
-RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id
+RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id, chat_id, run_id
 `
 
 type CreateAutopilotRunParams struct {
@@ -176,6 +182,8 @@ type CreateAutopilotRunParams struct {
 	Status          string      `json:"status"`
 	IssueID         pgtype.UUID `json:"issue_id"`
 	IssueIdentifier string      `json:"issue_identifier"`
+	ChatID          pgtype.UUID `json:"chat_id"`
+	RunID           pgtype.UUID `json:"run_id"`
 	SourceIssueID   pgtype.UUID `json:"source_issue_id"`
 	SourceCommentID pgtype.UUID `json:"source_comment_id"`
 	ErrorMessage    string      `json:"error_message"`
@@ -191,6 +199,8 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 		arg.Status,
 		arg.IssueID,
 		arg.IssueIdentifier,
+		arg.ChatID,
+		arg.RunID,
 		arg.SourceIssueID,
 		arg.SourceCommentID,
 		arg.ErrorMessage,
@@ -211,6 +221,8 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 		&i.TriggerSource,
 		&i.SourceIssueID,
 		&i.SourceCommentID,
+		&i.ChatID,
+		&i.RunID,
 	)
 	return i, err
 }
@@ -247,7 +259,7 @@ func (q *Queries) DeleteAutopilotRuns(ctx context.Context, arg DeleteAutopilotRu
 }
 
 const getAutopilot = `-- name: GetAutopilot :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE workspace_id = $1 AND id = $2
 `
 
@@ -283,12 +295,14 @@ func (q *Queries) GetAutopilot(ctx context.Context, arg GetAutopilotParams) (Aut
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
 	)
 	return i, err
 }
 
 const getAutopilotByWebhookToken = `-- name: GetAutopilotByWebhookToken :one
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE webhook_token = $1 AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
 `
 
@@ -319,12 +333,79 @@ func (q *Queries) GetAutopilotByWebhookToken(ctx context.Context, webhookToken s
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
+	)
+	return i, err
+}
+
+const insertAutopilotRun = `-- name: InsertAutopilotRun :one
+INSERT INTO autopilot_runs (
+    workspace_id, autopilot_id, source, trigger_source, status,
+    issue_id, issue_identifier, chat_id, run_id, source_issue_id, source_comment_id,
+    error_message, created_at
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9, $10, $11,
+    $12, $13
+)
+RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id, chat_id, run_id
+`
+
+type InsertAutopilotRunParams struct {
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	AutopilotID     uuid.UUID   `json:"autopilot_id"`
+	Source          string      `json:"source"`
+	TriggerSource   string      `json:"trigger_source"`
+	Status          string      `json:"status"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	IssueIdentifier string      `json:"issue_identifier"`
+	ChatID          pgtype.UUID `json:"chat_id"`
+	RunID           pgtype.UUID `json:"run_id"`
+	SourceIssueID   pgtype.UUID `json:"source_issue_id"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+	ErrorMessage    string      `json:"error_message"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+func (q *Queries) InsertAutopilotRun(ctx context.Context, arg InsertAutopilotRunParams) (AutopilotRun, error) {
+	row := q.db.QueryRow(ctx, insertAutopilotRun,
+		arg.WorkspaceID,
+		arg.AutopilotID,
+		arg.Source,
+		arg.TriggerSource,
+		arg.Status,
+		arg.IssueID,
+		arg.IssueIdentifier,
+		arg.ChatID,
+		arg.RunID,
+		arg.SourceIssueID,
+		arg.SourceCommentID,
+		arg.ErrorMessage,
+		arg.CreatedAt,
+	)
+	var i AutopilotRun
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.AutopilotID,
+		&i.Source,
+		&i.Status,
+		&i.IssueID,
+		&i.IssueIdentifier,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.TriggerSource,
+		&i.SourceIssueID,
+		&i.SourceCommentID,
+		&i.ChatID,
+		&i.RunID,
 	)
 	return i, err
 }
 
 const listAutopilotRuns = `-- name: ListAutopilotRuns :many
-SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id FROM autopilot_runs
+SELECT id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id, chat_id, run_id FROM autopilot_runs
 WHERE workspace_id = $1 AND autopilot_id = $2
 ORDER BY created_at DESC, id DESC
 LIMIT $3
@@ -358,6 +439,8 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 			&i.TriggerSource,
 			&i.SourceIssueID,
 			&i.SourceCommentID,
+			&i.ChatID,
+			&i.RunID,
 		); err != nil {
 			return nil, err
 		}
@@ -370,7 +453,7 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 }
 
 const listAutopilots = `-- name: ListAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE workspace_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -408,6 +491,8 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Conditions,
+			&i.ExecutionMode,
+			&i.RunChatID,
 		); err != nil {
 			return nil, err
 		}
@@ -420,7 +505,7 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 }
 
 const listDueAutopilots = `-- name: ListDueAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at IS NOT NULL
@@ -462,6 +547,8 @@ func (q *Queries) ListDueAutopilots(ctx context.Context, nextRunAt pgtype.Timest
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Conditions,
+			&i.ExecutionMode,
+			&i.RunChatID,
 		); err != nil {
 			return nil, err
 		}
@@ -474,7 +561,7 @@ func (q *Queries) ListDueAutopilots(ctx context.Context, nextRunAt pgtype.Timest
 }
 
 const listEnabledEventAutopilots = `-- name: ListEnabledEventAutopilots :many
-SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE workspace_id = $1 AND enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL) AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
 ORDER BY created_at ASC, id ASC
 `
@@ -512,6 +599,8 @@ func (q *Queries) ListEnabledEventAutopilots(ctx context.Context, workspaceID uu
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Conditions,
+			&i.ExecutionMode,
+			&i.RunChatID,
 		); err != nil {
 			return nil, err
 		}
@@ -521,6 +610,50 @@ func (q *Queries) ListEnabledEventAutopilots(ctx context.Context, workspaceID uu
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAutopilot = `-- name: LockAutopilot :one
+SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
+WHERE workspace_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockAutopilotParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockAutopilot(ctx context.Context, arg LockAutopilotParams) (Autopilot, error) {
+	row := q.db.QueryRow(ctx, lockAutopilot, arg.WorkspaceID, arg.ID)
+	var i Autopilot
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Description,
+		&i.TriggerKind,
+		&i.Enabled,
+		&i.CronExpression,
+		&i.Timezone,
+		&i.WebhookToken,
+		&i.PayloadFilterPath,
+		&i.PayloadFilterValue,
+		&i.ProjectID,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.IssueTitleTemplate,
+		&i.IssueDescriptionTemplate,
+		&i.LastRunAt,
+		&i.NextRunAt,
+		&i.RunCount,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
+	)
+	return i, err
 }
 
 const pauseProjectAutopilots = `-- name: PauseProjectAutopilots :many
@@ -578,21 +711,49 @@ func (q *Queries) RecordAutopilotExecution(ctx context.Context, arg RecordAutopi
 	return err
 }
 
+const recordAutopilotRunChatExecution = `-- name: RecordAutopilotRunChatExecution :exec
+UPDATE autopilots
+SET run_chat_id = $1, last_run_at = $2, run_count = run_count + 1, updated_at = $3
+WHERE workspace_id = $4 AND id = $5
+`
+
+type RecordAutopilotRunChatExecutionParams struct {
+	RunChatID   pgtype.UUID        `json:"run_chat_id"`
+	LastRunAt   pgtype.Timestamptz `json:"last_run_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
+}
+
+func (q *Queries) RecordAutopilotRunChatExecution(ctx context.Context, arg RecordAutopilotRunChatExecutionParams) error {
+	_, err := q.db.Exec(ctx, recordAutopilotRunChatExecution,
+		arg.RunChatID,
+		arg.LastRunAt,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
+	return err
+}
+
 const updateAutopilot = `-- name: UpdateAutopilot :one
 UPDATE autopilots
-SET name = $1, description = $2, trigger_kind = $3, enabled = $4,
-    cron_expression = $5, timezone = $6, webhook_token = $7,
-    payload_filter_path = $8, payload_filter_value = $9,
-    conditions = $10, project_id = $11, assignee_type = $12, assignee_id = $13,
-    issue_title_template = $14, issue_description_template = $15,
-    next_run_at = $16, updated_at = $17
-WHERE workspace_id = $18 AND id = $19
-RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions
+SET name = $1, description = $2, execution_mode = $3, run_chat_id = $4,
+    trigger_kind = $5, enabled = $6,
+    cron_expression = $7, timezone = $8, webhook_token = $9,
+    payload_filter_path = $10, payload_filter_value = $11,
+    conditions = $12, project_id = $13, assignee_type = $14, assignee_id = $15,
+    issue_title_template = $16, issue_description_template = $17,
+    next_run_at = $18, updated_at = $19
+WHERE workspace_id = $20 AND id = $21
+RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id
 `
 
 type UpdateAutopilotParams struct {
 	Name                     string             `json:"name"`
 	Description              string             `json:"description"`
+	ExecutionMode            string             `json:"execution_mode"`
+	RunChatID                pgtype.UUID        `json:"run_chat_id"`
 	TriggerKind              string             `json:"trigger_kind"`
 	Enabled                  bool               `json:"enabled"`
 	CronExpression           string             `json:"cron_expression"`
@@ -616,6 +777,8 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 	row := q.db.QueryRow(ctx, updateAutopilot,
 		arg.Name,
 		arg.Description,
+		arg.ExecutionMode,
+		arg.RunChatID,
 		arg.TriggerKind,
 		arg.Enabled,
 		arg.CronExpression,
@@ -659,6 +822,8 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Conditions,
+		&i.ExecutionMode,
+		&i.RunChatID,
 	)
 	return i, err
 }

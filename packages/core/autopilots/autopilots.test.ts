@@ -79,6 +79,8 @@ test("autopilot, run, and cron preview schemas map fields and defaults", () => {
     workspaceId: ws,
     name: "Nightly Dependency Audit",
     description: "Check outdated dependencies every morning",
+    executionMode: "create_issue",
+    runChatId: null,
     triggerKind: "schedule",
     enabled: true,
     cronExpression: "0 9 * * 1-5",
@@ -111,8 +113,32 @@ test("autopilot, run, and cron preview schemas map fields and defaults", () => {
     status: "succeeded",
     issueId: "issue-99",
     issueIdentifier: "BAT-99",
+    chatId: null,
+    runId: null,
     errorMessage: "",
     createdAt: now,
+  });
+
+  // Run-only autopilot & chat run fields + fallback for unknown execution_mode from newer/older servers.
+  expect(AutopilotSchema.parse({ ...wireAutopilot, execution_mode: "run_only", run_chat_id: "chat-7" })).toMatchObject({
+    executionMode: "run_only",
+    runChatId: "chat-7",
+  });
+  expect(AutopilotSchema.parse({ ...wireAutopilot, execution_mode: "future_mode" })).toMatchObject({
+    executionMode: "create_issue",
+    runChatId: null,
+  });
+  expect(AutopilotRunSchema.parse({
+    ...wireRun,
+    issue_id: null,
+    issue_identifier: "",
+    chat_id: "chat-7",
+    run_id: "run-42",
+  })).toMatchObject({
+    issueId: null,
+    issueIdentifier: "",
+    chatId: "chat-7",
+    runId: "run-42",
   });
 
   expect(AutopilotListSchema.parse({ autopilots: null })).toEqual({ autopilots: [] });
@@ -183,21 +209,48 @@ test("autopilot queries, cron preview, and mutations hit expected routes and inv
   });
   expect(client.getQueryState(workKeys.autopilots(ws))?.isInvalidated).toBe(true);
 
-  await useUpdateAutopilotMutation(api, ws).mutateAsync({ id: "ap/1", input: { enabled: false } });
+  await useCreateAutopilotMutation(api, ws).mutateAsync({
+    name: "Digest",
+    executionMode: "run_only",
+    triggerKind: "schedule",
+    cronExpression: "0 9 * * 1-5",
+    timezone: "UTC",
+    assigneeType: "agent",
+    assigneeId: "agent-1",
+    issueDescriptionTemplate: "Daily summary",
+  });
+  expect(calls.at(-1)).toEqual({
+    url: "https://baton.test/api/autopilots",
+    method: "POST",
+    body: {
+      name: "Digest",
+      execution_mode: "run_only",
+      trigger_kind: "schedule",
+      cron_expression: "0 9 * * 1-5",
+      timezone: "UTC",
+      assignee_type: "agent",
+      assignee_id: "agent-1",
+      issue_description_template: "Daily summary",
+    },
+  });
+
+  await useUpdateAutopilotMutation(api, ws).mutateAsync({ id: "ap/1", input: { enabled: false, executionMode: "run_only" } });
   expect(calls.at(-1)).toEqual({
     url: "https://baton.test/api/autopilots/ap%2F1",
     method: "PATCH",
-    body: { enabled: false },
+    body: { enabled: false, execution_mode: "run_only" },
   });
 
   client.setQueryData(workKeys.autopilots(ws), { autopilots: [] });
   client.setQueryData(workKeys.autopilotRuns(ws, "ap/1"), { runs: [] });
   client.setQueryData(workKeys.issues(ws, {}), { issues: [] });
+  client.setQueryData(workKeys.chatSummary(ws), { unreadCount: 0, runningCount: 0 });
   await expect(useTriggerAutopilotMutation(api, ws).mutateAsync("ap/1")).resolves.toMatchObject({ id: "apr-1" });
   expect(calls.at(-1)).toMatchObject({ url: "https://baton.test/api/autopilots/ap%2F1/trigger", method: "POST" });
   expect(client.getQueryState(workKeys.autopilots(ws))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.autopilotRuns(ws, "ap/1"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issues(ws, {}))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(workKeys.chatSummary(ws))?.isInvalidated).toBe(true);
 
   client.setQueryData(workKeys.autopilots(ws), { autopilots: [] });
   client.setQueryData(workKeys.autopilotRuns(ws, "ap/1"), { runs: [] });

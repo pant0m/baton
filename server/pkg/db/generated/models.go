@@ -201,6 +201,8 @@ type Autopilot struct {
 	CreatedAt                time.Time          `json:"created_at"`
 	UpdatedAt                time.Time          `json:"updated_at"`
 	Conditions               []byte             `json:"conditions"`
+	ExecutionMode            string             `json:"execution_mode"`
+	RunChatID                pgtype.UUID        `json:"run_chat_id"`
 }
 
 type AutopilotRun struct {
@@ -216,6 +218,8 @@ type AutopilotRun struct {
 	TriggerSource   string      `json:"trigger_source"`
 	SourceIssueID   pgtype.UUID `json:"source_issue_id"`
 	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+	ChatID          pgtype.UUID `json:"chat_id"`
+	RunID           pgtype.UUID `json:"run_id"`
 }
 
 type Chat struct {

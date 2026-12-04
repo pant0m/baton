@@ -691,9 +691,18 @@ func inboxCommand(deps Deps) *cobra.Command {
 type autopilotRow struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
+	ExecutionMode  string `json:"execution_mode"`
 	TriggerKind    string `json:"trigger_kind"`
 	Enabled        bool   `json:"enabled"`
 	CronExpression string `json:"cron_expression"`
+}
+
+func autopilotTableRow(r autopilotRow) []string {
+	mode := r.ExecutionMode
+	if mode == "" {
+		mode = "create_issue"
+	}
+	return []string{r.ID, r.Name, mode, r.TriggerKind, fmt.Sprintf("%t", r.Enabled), r.CronExpression}
 }
 
 func autopilotCommand(deps Deps) *cobra.Command {
@@ -716,9 +725,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printCollection(cmd, client, res.Autopilots, func(rows []autopilotRow) error {
-				return printTable(cmd, []string{"ID", "NAME", "TRIGGER", "ENABLED", "CRON"}, rows, func(r autopilotRow) []string {
-					return []string{r.ID, r.Name, r.TriggerKind, fmt.Sprintf("%t", r.Enabled), r.CronExpression}
-				})
+				return printTable(cmd, []string{"ID", "NAME", "MODE", "TRIGGER", "ENABLED", "CRON"}, rows, autopilotTableRow)
 			})
 		},
 	}
@@ -737,17 +744,15 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printResource(cmd, client, raw, func(rows []autopilotRow) error {
-				return printTable(cmd, []string{"ID", "NAME", "TRIGGER", "ENABLED", "CRON"}, rows, func(r autopilotRow) []string {
-					return []string{r.ID, r.Name, r.TriggerKind, fmt.Sprintf("%t", r.Enabled), r.CronExpression}
-				})
+				return printTable(cmd, []string{"ID", "NAME", "MODE", "TRIGGER", "ENABLED", "CRON"}, rows, autopilotTableRow)
 			})
 		},
 	}
 
 	var (
-		cName, cDesc, cTrigger, cCron, cTZ, cProject, cAssigneeType, cAssigneeID, cTitleTmpl, cDescTmpl string
-		cFilterPath, cFilterValue                                                                       string
-		cEnabled                                                                                        bool
+		cName, cDesc, cExecutionMode, cTrigger, cCron, cTZ, cProject, cAssigneeType, cAssigneeID, cTitleTmpl, cDescTmpl string
+		cFilterPath, cFilterValue                                                                                       string
+		cEnabled                                                                                                        bool
 	)
 	createCmd := &cobra.Command{
 		Use:   "create",
@@ -768,6 +773,9 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				"timezone":                   cTZ,
 				"issue_title_template":       cTitleTmpl,
 				"issue_description_template": cDescTmpl,
+			}
+			if cmd.Flags().Changed("execution-mode") {
+				payload["execution_mode"] = strings.TrimSpace(cExecutionMode)
 			}
 			if cmd.Flags().Changed("payload-filter-path") {
 				payload["payload_filter_path"] = cFilterPath
@@ -796,14 +804,13 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printResource(cmd, client, raw, func(rows []autopilotRow) error {
-				return printTable(cmd, []string{"ID", "NAME", "TRIGGER", "ENABLED", "CRON"}, rows, func(r autopilotRow) []string {
-					return []string{r.ID, r.Name, r.TriggerKind, fmt.Sprintf("%t", r.Enabled), r.CronExpression}
-				})
+				return printTable(cmd, []string{"ID", "NAME", "MODE", "TRIGGER", "ENABLED", "CRON"}, rows, autopilotTableRow)
 			})
 		},
 	}
 	createCmd.Flags().StringVar(&cName, "name", "", "Autopilot name")
 	createCmd.Flags().StringVar(&cDesc, "description", "", "Autopilot description")
+	createCmd.Flags().StringVar(&cExecutionMode, "execution-mode", "create_issue", "Execution mode: create_issue or run_only")
 	createCmd.Flags().StringVar(&cTrigger, "trigger", "schedule", "Trigger kind: schedule, webhook, or event")
 	createCmd.Flags().BoolVar(&cEnabled, "enabled", true, "Whether autopilot is enabled")
 	createCmd.Flags().StringVar(&cCron, "cron", "", "5-field cron expression for schedule autopilots")
@@ -817,9 +824,9 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	createCmd.Flags().StringVar(&cFilterValue, "payload-filter-value", "", "Expected value for payload filter")
 
 	var (
-		uName, uDesc, uCron, uTZ, uProject, uAssigneeType, uAssigneeID, uTitleTmpl, uDescTmpl string
-		uFilterPath, uFilterValue                                                             string
-		uEnabled                                                                              bool
+		uName, uDesc, uExecutionMode, uCron, uTZ, uProject, uAssigneeType, uAssigneeID, uTitleTmpl, uDescTmpl string
+		uFilterPath, uFilterValue                                                                             string
+		uEnabled                                                                                              bool
 	)
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
@@ -833,6 +840,9 @@ func autopilotCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("description") {
 				payload["description"] = uDesc
 			}
+			if cmd.Flags().Changed("execution-mode") {
+				payload["execution_mode"] = strings.TrimSpace(uExecutionMode)
+			}
 			if cmd.Flags().Changed("enabled") {
 				payload["enabled"] = uEnabled
 			}
@@ -841,6 +851,9 @@ func autopilotCommand(deps Deps) *cobra.Command {
 			}
 			if cmd.Flags().Changed("timezone") {
 				payload["timezone"] = uTZ
+			}
+			if cmd.Flags().Changed("execution-mode") {
+				payload["execution_mode"] = strings.TrimSpace(cExecutionMode)
 			}
 			if cmd.Flags().Changed("payload-filter-path") {
 				payload["payload_filter_path"] = uFilterPath
@@ -883,14 +896,13 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printResource(cmd, client, raw, func(rows []autopilotRow) error {
-				return printTable(cmd, []string{"ID", "NAME", "TRIGGER", "ENABLED", "CRON"}, rows, func(r autopilotRow) []string {
-					return []string{r.ID, r.Name, r.TriggerKind, fmt.Sprintf("%t", r.Enabled), r.CronExpression}
-				})
+				return printTable(cmd, []string{"ID", "NAME", "MODE", "TRIGGER", "ENABLED", "CRON"}, rows, autopilotTableRow)
 			})
 		},
 	}
 	updateCmd.Flags().StringVar(&uName, "name", "", "Autopilot name")
 	updateCmd.Flags().StringVar(&uDesc, "description", "", "Autopilot description")
+	updateCmd.Flags().StringVar(&uExecutionMode, "execution-mode", "", "Execution mode: create_issue or run_only")
 	updateCmd.Flags().BoolVar(&uEnabled, "enabled", true, "Whether autopilot is enabled")
 	updateCmd.Flags().StringVar(&uCron, "cron", "", "5-field cron expression")
 	updateCmd.Flags().StringVar(&uTZ, "timezone", "", "IANA timezone")

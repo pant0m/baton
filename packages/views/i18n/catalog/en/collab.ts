@@ -116,6 +116,7 @@ export const collabMessagesEn = {
   runTriggerPeerAsk: "Peer question",
   runTriggerPeerReply: "Resume after peer reply",
   runTriggerCheckpointContinue: "Resume from checkpoint",
+  runTriggerAutopilot: "Autopilot",
   runTriggerUnknown: "Unknown trigger",
   runEventStatus: "Status update",
   runEventOther: "Other event",

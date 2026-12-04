@@ -115,6 +115,7 @@ export const collabMessages = {
   runTriggerPeerAsk: "对等提问",
   runTriggerPeerReply: "收到同伴回复续跑",
   runTriggerCheckpointContinue: "阶段存盘续跑",
+  runTriggerAutopilot: "自动化触发",
   runTriggerUnknown: "未知触发",
   runEventStatus: "状态更新",
   runEventOther: "其他事件",

@@ -17,6 +17,7 @@
 - 工作区删除先锁定操作者的 `members` 行，在锁内确认是所有者，再按 `members → workspaces` 锁定活跃工作区并写入 `deleted_at`。提交后关闭该工作区的网页和执行端连接。执行端会按现有的权限撤销逻辑停止运行。
 - 工作区清理只处理已软删除的 ID。后台启动时恢复清理，之后每分钟重试；等待当前进程已经授权的工作区写请求结束后再开始。附件批次按 ID 锁定 `attachments` 并在同一事务写入 `attachment_file_deletions` 后移除附件。每个有序表和 `members` 各占独立事务，按 `id` 升序分批，`issue_statuses` 按 `key`，评论先锁根评论。其余表按业务范围分事务，并按主键升序分批。消息去重记录在对应渠道之前分批清理。最后单独删除 `workspaces` 的删除标记行。`attachment_file_deletions` 是持久出箱，文件清理器在提交后独立消费。
 - 接受邀请按 `members → workspaces (FOR SHARE)` 加锁。关联拉取请求、记录自动驾驶执行结果、写入即时通讯去重记录和线程会话前先以 `FOR SHARE` 锁定活跃工作区。独立创建聊天、初始化实时文档快照、协同服务保存文档时，也先确认并共享锁定活跃工作区。
+- 仅运行模式的自动驾驶（`execution_mode = 'run_only'`）触发时，按 `workspaces (FOR SHARE) → autopilots (FOR UPDATE) → chats (检查并复用既有 run_chat_id 时) → agents (FOR UPDATE)` 加锁，再写入或推进该专属对话的轮次、插入运行与自动驾驶执行记录并更新已锁定的 `autopilots.run_chat_id`。新建专属对话时仅更新同一事务内刚插入的 `chats` 行。对话删除不锁定 `autopilots`，下次触发发现 `run_chat_id` 不存在或已归档时重新创建专属对话。
 
 - 创建项目按 `workspaces → workflows` 加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
 - 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 后再锁 `workspaces`。

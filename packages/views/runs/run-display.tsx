@@ -72,6 +72,7 @@ export function runTriggerLabel(kind: string) {
     case "peer_ask": return t("runTriggerPeerAsk");
     case "peer_reply": return t("runTriggerPeerReply");
     case "checkpoint_continue": return t("runTriggerCheckpointContinue");
+    case "autopilot": return t("runTriggerAutopilot");
     default: return t("runTriggerUnknown");
   }
 }

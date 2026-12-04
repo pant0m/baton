@@ -16,6 +16,7 @@ import {
   type Agent,
   type Autopilot,
   type AutopilotConditionsInput,
+  type AutopilotExecutionMode,
   type AutopilotRun,
   type AutopilotTriggerKind,
   type CreateAutopilotInput,
@@ -104,6 +105,13 @@ function maskWebhookToken(token: string): string {
   if (!token) return "****";
   if (token.length <= 8) return `${token.slice(0, 2)}••••`;
   return `${token.slice(0, 6)}••••${token.slice(-4)}`;
+}
+
+function executionModeMeta(mode: AutopilotExecutionMode): { labelKey: MessageKey; tone: BadgeTone } {
+  if (mode === "run_only") {
+    return { labelKey: "autopilotExecutionModeRunOnly", tone: "info" };
+  }
+  return { labelKey: "autopilotExecutionModeCreateIssue", tone: "neutral" };
 }
 
 function triggerKindMeta(kind: AutopilotTriggerKind): { labelKey: MessageKey; tone: BadgeTone } {
@@ -217,7 +225,9 @@ export function AutopilotsPage() {
         id: autopilot.id,
         message: run.issueIdentifier
           ? t("autopilotTriggeredIssue", { identifier: run.issueIdentifier })
-          : t("autopilotTriggeredOk"),
+          : run.chatId
+            ? t("autopilotTriggeredChat")
+            : t("autopilotTriggeredOk"),
       });
     } catch (cause) {
       setRowError({ id: autopilot.id, message: errorMessage(cause) });
@@ -258,6 +268,7 @@ export function AutopilotsPage() {
         <ul aria-label={t("settingsAutopilots")} className="grid gap-3">
           {autopilots.map(autopilot => {
             const kindMeta = triggerKindMeta(autopilot.triggerKind);
+            const modeMeta = executionModeMeta(autopilot.executionMode);
             const hasSchedule = autopilot.triggerKind === "schedule"
               || (autopilot.triggerKind === "multi" && Boolean(autopilot.conditions?.enableSchedule));
             const hasWebhook = autopilot.triggerKind === "webhook"
@@ -284,6 +295,7 @@ export function AutopilotsPage() {
                     <div className="grid min-w-0 flex-1 gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-body font-semibold text-ink wrap-anywhere">{autopilot.name}</strong>
+                        <Badge tone={modeMeta.tone}>{t(modeMeta.labelKey)}</Badge>
                         <Badge tone={kindMeta.tone}>{t(kindMeta.labelKey)}</Badge>
                         {statusTrigger?.enabled && statusTrigger.toStatusKey && (
                           <Badge tone="neutral">
@@ -497,6 +509,11 @@ function AutopilotRunsDrawer({ autopilotId, slug }: { autopilotId: string; slug:
                       {run.issueIdentifier}
                     </NavigationLink>
                   )}
+                  {!run.issueIdentifier && run.chatId && (
+                    <NavigationLink href={paths.chat(slug, run.chatId)}>
+                      {t("autopilotRunOpenChat")}
+                    </NavigationLink>
+                  )}
                   {run.errorMessage && (
                     <span className="text-danger-ink wrap-anywhere">{run.errorMessage}</span>
                   )}
@@ -541,6 +558,7 @@ function AutopilotFormDialog({
 
   const [name, setName] = useState(autopilot?.name ?? "");
   const [description, setDescription] = useState(autopilot?.description ?? "");
+  const [executionMode, setExecutionMode] = useState<AutopilotExecutionMode>(autopilot?.executionMode ?? "create_issue");
   const [triggerKind, setTriggerKind] = useState<AutopilotTriggerKind>(autopilot?.triggerKind ?? "schedule");
   const [cronExpression, setCronExpression] = useState(autopilot?.cronExpression || "0 9 * * *");
   const [debouncedCron, setDebouncedCron] = useState(autopilot?.cronExpression || "0 9 * * *");
@@ -570,9 +588,13 @@ function AutopilotFormDialog({
     cron?: string;
     statusTo?: string;
     phrase?: string;
+    assignee?: string;
     title?: string;
+    prompt?: string;
     general?: string;
   }>({});
+  const isRunOnly = executionMode === "run_only";
+  const workspaceAgents = agents?.filter(agent => agent.visibility !== "private");
 
   useEffect(() => {
     const trimmed = cronExpression.trim();
@@ -611,7 +633,9 @@ function AutopilotFormDialog({
     const trimmedName = name.trim();
     const trimmedCron = cronExpression.trim();
     const trimmedTitle = issueTitleTemplate.trim();
+    const trimmedDesc = issueDescriptionTemplate.trim();
     const trimmedPhrase = commentPhrase.trim();
+    const decodedAssignee = decodeActorKey(assigneeKey);
     const nextErrors: typeof errors = {};
 
     if (!trimmedName) nextErrors.name = t("autopilotNameRequired");
@@ -623,14 +647,25 @@ function AutopilotFormDialog({
     if (commentActive && Array.from(trimmedPhrase).length < 3) {
       nextErrors.phrase = t("autopilotCommentPhraseTooShort");
     }
-    if (!trimmedTitle) nextErrors.title = t("autopilotTitleTemplateRequired");
+    if (isRunOnly) {
+      if (!decodedAssignee || decodedAssignee.type !== "agent") {
+        nextErrors.assignee = t("autopilotRunOnlyAgentRequired");
+      }
+      if (!trimmedDesc) {
+        nextErrors.prompt = t("autopilotPromptRequired");
+      }
+    } else if (!trimmedTitle) {
+      nextErrors.title = t("autopilotTitleTemplateRequired");
+    }
 
     if (
       nextErrors.name
       || nextErrors.cron
       || nextErrors.statusTo
       || nextErrors.phrase
+      || nextErrors.assignee
       || nextErrors.title
+      || nextErrors.prompt
       || nextErrors.general
     ) {
       setErrors(nextErrors);
@@ -675,10 +710,10 @@ function AutopilotFormDialog({
       conditions = null;
     }
 
-    const decodedAssignee = decodeActorKey(assigneeKey);
     const payload: CreateAutopilotInput = {
       name: trimmedName,
       description: description.trim() || undefined,
+      executionMode,
       triggerKind,
       enabled: autopilot ? autopilot.enabled : true,
       ...(scheduleActive ? { cronExpression: trimmedCron, timezone } : {}),
@@ -692,8 +727,8 @@ function AutopilotFormDialog({
       projectId: projectId || null,
       assigneeType: decodedAssignee ? decodedAssignee.type : "",
       assigneeId: decodedAssignee ? decodedAssignee.id : null,
-      issueTitleTemplate: trimmedTitle,
-      issueDescriptionTemplate: issueDescriptionTemplate.trim() || undefined,
+      ...(!isRunOnly ? { issueTitleTemplate: trimmedTitle } : {}),
+      issueDescriptionTemplate: trimmedDesc || undefined,
     };
 
     setErrors({});
@@ -720,6 +755,35 @@ function AutopilotFormDialog({
         <DialogBody>
           <div className="grid min-w-0 gap-4">
             {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
+
+            <div className="grid gap-1.5">
+              <span className="text-control font-medium text-ink">{t("autopilotExecutionModeLabel")}</span>
+              <SegmentedControl
+                label={t("autopilotExecutionModeLabel")}
+                size="sm"
+                value={executionMode}
+                onChange={next => {
+                  setExecutionMode(next);
+                  if (next === "run_only" && assigneeKey.startsWith("squad:")) {
+                    setAssigneeKey("");
+                  }
+                  setErrors(prev => ({
+                    ...prev,
+                    assignee: undefined,
+                    title: undefined,
+                    prompt: undefined,
+                    general: undefined,
+                  }));
+                }}
+                options={[
+                  { value: "create_issue", label: t("autopilotExecutionModeCreateIssue") },
+                  { value: "run_only", label: t("autopilotExecutionModeRunOnly") },
+                ]}
+              />
+              {isRunOnly && (
+                <p className="text-caption text-muted">{t("autopilotExecutionModeRunOnlyHint")}</p>
+              )}
+            </div>
 
             <div className="grid gap-1.5">
               <span className="text-control font-medium text-ink">{t("autopilotTriggerKindLabel")}</span>
@@ -1010,45 +1074,62 @@ function AutopilotFormDialog({
                   </Select>
                 )}
               </Field>
-              <Field label={t("autopilotAssigneeLabel")}>
+              <Field
+                label={t(isRunOnly ? "autopilotRunOnlyAgentLabel" : "autopilotAssigneeLabel")}
+                error={errors.assignee}
+              >
                 {props => (
                   <Select
                     {...props}
+                    required={isRunOnly}
                     disabled={pending}
                     value={assigneeKey}
-                    onChange={event => setAssigneeKey(event.currentTarget.value)}
+                    onChange={event => {
+                      setAssigneeKey(event.currentTarget.value);
+                      setErrors(prev => ({ ...prev, assignee: undefined, general: undefined }));
+                    }}
                   >
-                    <option value="">{t("autopilotAssigneeNone")}</option>
-                    <ActorOptions agents={agents} squads={squads} />
+                    <option value="">{t(isRunOnly ? "autopilotRunOnlyAgentPlaceholder" : "autopilotAssigneeNone")}</option>
+                    <ActorOptions agents={workspaceAgents} squads={isRunOnly ? undefined : squads} />
                   </Select>
                 )}
               </Field>
             </div>
 
-            <Field label={t("autopilotTitleTemplateLabel")} error={errors.title}>
-              {props => (
-                <Input
-                  {...props}
-                  required
-                  disabled={pending}
-                  placeholder={t("autopilotTitleTemplatePlaceholder")}
-                  value={issueTitleTemplate}
-                  onChange={event => {
-                    setIssueTitleTemplate(event.currentTarget.value);
-                    setErrors(prev => ({ ...prev, title: undefined, general: undefined }));
-                  }}
-                />
-              )}
-            </Field>
+            {!isRunOnly && (
+              <Field label={t("autopilotTitleTemplateLabel")} error={errors.title}>
+                {props => (
+                  <Input
+                    {...props}
+                    required
+                    disabled={pending}
+                    placeholder={t("autopilotTitleTemplatePlaceholder")}
+                    value={issueTitleTemplate}
+                    onChange={event => {
+                      setIssueTitleTemplate(event.currentTarget.value);
+                      setErrors(prev => ({ ...prev, title: undefined, general: undefined }));
+                    }}
+                  />
+                )}
+              </Field>
+            )}
 
-            <Field label={t("autopilotDescTemplateLabel")} hint={t("autopilotDescTemplateHint")}>
+            <Field
+              label={t(isRunOnly ? "autopilotPromptTemplateLabel" : "autopilotDescTemplateLabel")}
+              hint={t("autopilotDescTemplateHint")}
+              error={errors.prompt}
+            >
               {props => (
                 <Textarea
                   {...props}
                   rows={4}
+                  required={isRunOnly}
                   disabled={pending}
                   value={issueDescriptionTemplate}
-                  onChange={event => setIssueDescriptionTemplate(event.currentTarget.value)}
+                  onChange={event => {
+                    setIssueDescriptionTemplate(event.currentTarget.value);
+                    setErrors(prev => ({ ...prev, prompt: undefined, general: undefined }));
+                  }}
                 />
               )}
             </Field>
