@@ -59,6 +59,8 @@ type Issue struct {
 	PRCount               int64
 	PRState               string
 	Reactions             []IssueReactionSummary
+	Duplicates            []IssueDuplicateSummary
+	allDuplicates         []IssueDuplicateSummary
 }
 
 type IssueInput struct {
@@ -960,6 +962,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
 	var parentID pgtype.UUID
+	var duplicateOfID pgtype.UUID
 	var dependents, dependencyNeighbors []uuid.UUID
 	var cancelled []db.Run
 	var children []db.ClearIssueParentsRow
@@ -997,6 +1000,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		deletedID = row.ID
 		parentID = row.ParentID
+		duplicateOfID = row.DuplicateOfID
 		return nil
 	})
 	if err != nil {
@@ -1004,6 +1008,11 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 	}
 	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
 	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
+	if duplicateOfID.Valid {
+		for _, canonical := range s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, []uuid.UUID{duplicateOfID.Bytes}) {
+			s.publishNoWebhook(wsID, actor, EventIssueUpdated, canonical)
+		}
+	}
 	return nil
 }
 
@@ -1223,6 +1232,9 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 	issues[0].Reactions = reactionsByIssue[row.ID]
 	if issues[0].Reactions == nil {
 		issues[0].Reactions = []IssueReactionSummary{}
+	}
+	if err := attachIssueReverseDuplicates(ctx, q, row.WorkspaceID, prefix, issues); err != nil {
+		return Issue{}, err
 	}
 	return issues[0], nil
 }

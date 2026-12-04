@@ -196,6 +196,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 				issue.SubscribedByAgent = false
 				issue.Unread = false
 				issue.Reactions = service.PersonalizeIssueReactions(issue.Reactions, uuid.Nil)
+				issue.Duplicates = service.FilterPublicIssueDuplicates(issue.Duplicates)
 				neutral.Value = issue
 			} else if comment, ok := neutral.Value.(service.Comment); ok {
 				neutral.Value = personalizeCommentForUser(comment, uuid.Nil)

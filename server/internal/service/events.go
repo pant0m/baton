@@ -246,6 +246,9 @@ func issueEventSnapshots(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids
 			out[i].Reactions = []IssueReactionSummary{}
 		}
 	}
+	if err := attachIssueReverseDuplicates(context.Background(), q, wsID, workspace.IssuePrefix, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

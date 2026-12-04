@@ -24,6 +24,10 @@ SELECT * FROM issues WHERE workspace_id = @workspace_id AND number = @number;
 SELECT * FROM issues WHERE workspace_id = @workspace_id AND id = @id
 FOR UPDATE;
 
+-- name: LockIssueForShare :one
+SELECT * FROM issues WHERE workspace_id = @workspace_id AND id = @id
+FOR SHARE;
+
 -- name: LockIssueAndChildren :many
 SELECT id FROM issues WHERE workspace_id = @workspace_id AND (id = @id OR parent_id = @id)
 ORDER BY id FOR UPDATE;

@@ -469,6 +469,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/reactions", h.toggleIssueReaction)
 	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}/reactions/{emoji}", h.deleteIssueReaction)
 	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}/reactions", h.deleteIssueReaction)
+	actor.With(requireUserOrChiefOfStaff).Put("/api/issues/{issue}/subscribers/{user_id}", h.addIssueSubscriber)
+	actor.With(requireUserOrChiefOfStaff).Delete("/api/issues/{issue}/subscribers/{user_id}", h.removeIssueSubscriber)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
 	actor.Get("/api/issues/{issue}/children", h.listIssueChildren)
 	actor.Get("/api/issues/{issue}/subtask-graph", h.getIssueSubtaskGraph)
