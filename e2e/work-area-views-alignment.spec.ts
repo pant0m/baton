@@ -100,7 +100,7 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   // Open `全部视图` directory and create a new pinned view.
   await tasksNav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("viewsDirectoryTitle"), level: 1 })).toBeVisible();
-  await page.getByRole("button", { name: `+ ${t("viewsNewButton")}`, exact: true }).click();
+  await page.getByRole("button", { name: t("viewsNewButton"), exact: true }).click();
   const newViewDialog = page.getByRole("dialog", { name: t("viewsNewDialogTitle") });
   await newViewDialog.getByLabel(t("viewName")).fill("高优视图");
   await newViewDialog.getByLabel(t("issueDisplayLayout")).selectOption("table");
@@ -112,7 +112,7 @@ test("work area alignment: built-in views, display popover, table & matrix swiml
   // Go back to Views directory and verify count = 1 for 高优视图.
   await tasksNav.getByRole("link", { name: t("navAllViews"), exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "高优视图" });
-  await expect(row.getByText("1", { exact: true })).toBeVisible();
+  await expect(row.getByText(t("viewsIssueCount", { count: 1 }), { exact: true })).toBeVisible();
 
   // 5. Project list search/filter + Project Detail Tabs (Tasks / Overview / Docs / Activity).
   await nav.getByRole("link", { name: t("projects"), exact: true }).click();
