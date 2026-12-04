@@ -20,7 +20,7 @@ Before creating projects, agents, or schedules, inspect the workspace context, r
 - Prefer runtimes where `"online": true`.
 - For assignments likely to receive updates during execution, prefer an otherwise suitable runtime with `capabilities.mid_run_input` enabled.
 - For the selected runtime, inspect `"$BATON_CLI" runtime models <runtime-id> --output json` or `baton_list_runtime_models` for its reported default model. If the model is unreported, say the engine will choose its default. MCP can list the runtime choices with `baton_list_runtimes`.
-- Match each role to an appropriate CLI/runtime (e.g., `claude`, `codex`, `pi`, `opencode`) and record the runtime `id` (and `machine_id` if attaching a local directory).
+- Match each role to an appropriate online runtime from `runtime list` based on its reported engine kind, capabilities, and available models, and record the runtime `id` (and `machine_id` if attaching a local directory).
 - If no runtimes are online, tell the user to run `baton setup` or `baton daemon start --all-workspaces` on their machine before binding agents.
 
 ## 1b. First-Conversation Starter Plays & Timezone Hygiene

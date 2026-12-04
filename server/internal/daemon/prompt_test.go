@@ -763,7 +763,10 @@ func TestV110ChatPromptDeltaSteeredAndUnsyncedFallback(t *testing.T) {
 	bundle := &protocol.RunExecutionBundle{
 		Run:         protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
 		UserAboutMe: "Principal distributed systems engineer.",
-		Agent:       protocol.AgentExecutionConfig{IsChiefOfStaff: true},
+		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true},
+		PlatformInstructions: &protocol.PlatformInstructions{
+			ChatModeSection: "Execution mode: AUTOPILOT (AUTO).",
+		},
 		Chat: &protocol.ChatExecutionSnapshot{
 			ID:            chatID,
 			Title:         "Multi-agent design room",

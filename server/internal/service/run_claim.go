@@ -94,7 +94,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 					s.publishRunInput(actor, claim, db.RunInput(input), audience)
 				}
 			}
-			bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID)
+			bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID, req.Capabilities)
 			if errors.Is(err, errClaimEnded) {
 				return nil, nil
 			}
@@ -516,8 +516,10 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 	return err
 }
 
-func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owner uuid.UUID) (*protocol.RunExecutionBundle, error) {
+func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owner uuid.UUID, capabilities []string) (*protocol.RunExecutionBundle, error) {
 	wsID, runtimeID := claim.WorkspaceID, uuid.UUID(claim.RuntimeID.Bytes)
+	var agentName string
+	var workspaceSkills []protocol.SkillBundle
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
 		Scope: runScope(claim), ChatID: pgconv.PtrUUID(claim.ChatID), SquadID: pgconv.PtrUUID(claim.SquadID), IsGuest: claim.IsGuest, WorkflowStep: claim.WorkflowStep, RunMode: claim.RunMode,
@@ -630,6 +632,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		} else if agent.RuntimeID != claim.RuntimeID {
 			return errClaimBindingChanged
 		}
+		agentName = agent.Name
 		out.Agent = protocol.AgentExecutionConfig{
 			ID: agent.ID, Name: agent.Name, Instructions: agent.Instructions, Model: agent.Model,
 			ThinkingLevel: agent.ThinkingLevel, EnvVars: map[string]string{}, CustomArgs: []string{},
@@ -672,7 +675,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err := json.Unmarshal(agent.CustomArgs, &out.Agent.CustomArgs); err != nil {
 			return errors.New("decode execution agent arguments")
 		}
-		out.Skills, err = loadRunSkills(ctx, q, wsID, agent.ID)
+		workspaceSkills, err = loadRunSkills(ctx, q, wsID, agent.ID)
 		if err != nil {
 			return err
 		}
@@ -790,7 +793,39 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	applyExecutionSkillsAndPlatformInstructions(out, agentName, workspaceSkills, capabilities)
+	return out, nil
+}
+
+func applyExecutionSkillsAndPlatformInstructions(out *protocol.RunExecutionBundle, agentName string, workspaceSkills []protocol.SkillBundle, capabilities []string) {
+	skills := assembleRunSkills(out.Agent.IsChiefOfStaff, workspaceSkills)
+	if protocol.HasCapability(capabilities, protocol.DaemonCapabilityPlatformSkillV1) && out.Agent.IsChiefOfStaff && out.Chat != nil {
+		out.PlatformInstructions = ComposeChiefPlatformInstructions(agentName, out.Chat)
+	}
+	if protocol.HasCapability(capabilities, protocol.DaemonCapabilitySkillBundlesV1) {
+		out.Skills = []protocol.SkillBundle{}
+		if len(skills) > 0 {
+			out.SkillRefs = make([]protocol.SkillRef, 0, len(skills))
+			for _, skill := range skills {
+				out.SkillRefs = append(out.SkillRefs, protocol.SkillRefFromBundle(skill))
+			}
+		}
+		if out.Chat != nil && out.Chat.RequestedSkill != nil {
+			stamped := stampSkillBundle(*out.Chat.RequestedSkill)
+			ref := protocol.SkillRefFromBundle(stamped)
+			out.Chat.RequestedSkillRef = &ref
+			out.Chat.RequestedSkill = nil
+		}
+		return
+	}
+	out.Skills = skills
+	if out.Chat != nil && out.Chat.RequestedSkill != nil {
+		stamped := stampSkillBundle(*out.Chat.RequestedSkill)
+		out.Chat.RequestedSkill = &stamped
+	}
 }
 
 func buildBoundedIssueComments(ctx context.Context, q *db.Queries, wsID uuid.UUID, rows []db.Comment, bundledCommentIDs map[uuid.UUID]bool) ([]protocol.IssueDeltaComment, error) {
@@ -1576,17 +1611,19 @@ func loadChatRequestedSkill(ctx context.Context, q *db.Queries, ws uuid.UUID, sl
 	if err != nil {
 		return nil, fmt.Errorf("load chat requested skill files: %w", err)
 	}
-	bundle := &protocol.SkillBundle{
+	raw := protocol.SkillBundle{
 		ID:          skill.ID,
 		Name:        skill.Name,
 		Description: skill.Description,
 		Content:     skill.Content,
+		Source:      protocol.SkillSourceWorkspace,
 		Files:       make([]protocol.SkillFileBundle, 0, len(files)),
 	}
 	for _, f := range files {
-		bundle.Files = append(bundle.Files, protocol.SkillFileBundle{RelPath: f.RelPath, Content: f.Content})
+		raw.Files = append(raw.Files, protocol.SkillFileBundle{RelPath: f.RelPath, Content: f.Content})
 	}
-	return bundle, nil
+	bundle := stampSkillBundle(raw)
+	return &bundle, nil
 }
 
 func chatIssueSummary(ctx context.Context, q *db.Queries, issue db.Issue) (string, error) {

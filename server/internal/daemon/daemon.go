@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,9 +212,10 @@ type daemon struct {
 	warmPool *warmpool.Pool
 	wakeup   chan struct{}
 	draining *atomic.Bool
-	mu       sync.Mutex
-	active   map[uuid.UUID]*activeRun
-	logMu    sync.Mutex
+	mu                    sync.Mutex
+	active                map[uuid.UUID]*activeRun
+	logMu                 sync.Mutex
+	missingChiefSkillOnce sync.Once
 }
 
 func (d *daemon) isDraining() bool {
@@ -1453,6 +1455,11 @@ const maxContextAckSkills = 1000
 func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) string {
 	instructions := strings.TrimSpace(bundle.Agent.Instructions + "\nA mention://doc/<id> link points to a workspace document. Read its current Markdown with baton doc get <id>. Use baton doc edit for a local change and baton doc update with the revision you read for a full rewrite. For multiline Markdown, use --new-file or --content-file with actual line breaks, or send the Markdown string directly to the corresponding MCP tool. If the document command is missing, upgrade the Baton CLI.")
 	if scope != "chat" {
+		if bundle.PlatformInstructions != nil {
+			if section := strings.TrimSpace(bundle.PlatformInstructions.SystemSection); section != "" {
+				instructions += "\n" + section
+			}
+		}
 		return instructions
 	}
 	if bundle.Chat != nil && bundle.Chat.DocumentDiscussion {
@@ -1464,16 +1471,60 @@ func buildRunInstructions(bundle *protocol.RunExecutionBundle, scope string) str
 	}
 	if bundle.Chat != nil && bundle.Chat.IssueCreation {
 		instructions += "\nThe member has delegated Baton issue creation to you. Turn their request into actionable issues with clear titles and descriptions. Create them using baton_create_issue or baton issue create. The server applies the project the member selected. Link each confirmed result as [ISSUE-ID](mention://issue/<issue UUID>). Ask for clarification if you lack essential details."
-	} else if bundle.Agent.IsChiefOfStaff {
-		instructions += "\nYou are the workspace Chief of Staff"
-		if name := strings.TrimSpace(bundle.Agent.Name); name != "" {
-			instructions += ", named " + name
-		}
-		instructions += ". In this " + chatType + ", you act via $BATON_CLI or Baton MCP tools within the originating member's permissions: for any member you can inspect the workspace, members, runtimes, projects, issues, docs, saved views, workflows, and the originator's own inbox, create or update projects/resources/issues/views/docs, batch-update issues, manage wakeups, and control issue runs; when the originator is a workspace admin or owner you can also create, copy, update, or archive agents, squads, skills, labels, and autopilots (always preview and confirm first). Follow the bundled baton-chief-of-staff skill."
-	} else {
+	} else if bundle.PlatformInstructions != nil && strings.TrimSpace(bundle.PlatformInstructions.SystemSection) != "" {
+		instructions += "\n" + strings.TrimSpace(bundle.PlatformInstructions.SystemSection)
+	} else if !bundle.Agent.IsChiefOfStaff {
 		instructions += "\nThis " + chatType + " has read-only access to Baton issue and project data. You can edit workspace documents visible to the member who triggered this run. For a request to create a Baton issue, propose a draft and ask the member to confirm the message's create action. Harness task lists are private scratchpads and cannot provide a Baton issue number."
 	}
 	return instructions + chatModeInstructions(bundle)
+}
+
+type skillResolveFetchError struct {
+	err error
+}
+
+func (e *skillResolveFetchError) Error() string { return e.err.Error() }
+func (e *skillResolveFetchError) Unwrap() error { return e.err }
+
+func (d *daemon) prepareRunSkills(ctx context.Context, runID uuid.UUID, workRoot *os.Root, bundle *protocol.RunExecutionBundle) ([]agent.StagedSkill, error) {
+	if bundle != nil && bundle.Agent.IsChiefOfStaff && !claimHasBuiltinChiefSkill(bundle) {
+		d.missingChiefSkillOnce.Do(func() {
+			d.log(errors.New("chief-of-staff run claimed without server-delivered built-in skill; continuing without built-in chief skill"))
+		})
+	}
+	if hasRunSkillRefs(bundle) {
+		refs := collectRunSkillRefs(bundle)
+		return d.skills.injectRefs(ctx, workRoot, refs, func(fetchCtx context.Context, missing []protocol.ResolveRunSkillRef) ([]protocol.SkillBundle, error) {
+			resp, err := d.client.ResolveRunSkills(fetchCtx, runID, protocol.ResolveRunSkillsRequest{
+				RuntimeID:  d.runtime.ID,
+				Generation: d.runtime.Generation,
+				Refs:       missing,
+			})
+			if err != nil {
+				return nil, &skillResolveFetchError{err: err}
+			}
+			return resp.Skills, nil
+		})
+	}
+	return d.skills.inject(ctx, runID, workRoot, collectRunSkills(bundle))
+}
+
+func isTransientSkillResolveError(err error) bool {
+	if errors.Is(err, errSkillResolveMismatch) {
+		return true
+	}
+	var api *apiError
+	if errors.As(err, &api) {
+		return !api.permanent() || api.code == "skill_not_found" || api.code == "skill_hash_mismatch"
+	}
+	var fetchErr *skillResolveFetchError
+	return errors.As(err, &fetchErr)
+}
+
+func isSkillResolveRunEnded(err error) bool {
+	var api *apiError
+	return errors.As(err, &api) && ((api.status == http.StatusNotFound && api.code == "not_found") ||
+		(api.status == http.StatusConflict && (api.code == "run_not_active" || api.code == "run_already_finished")))
 }
 
 func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *protocol.RunExecutionBundle, hold *warmpool.Hold, fail func(error)) (runExecutionOutcome, func()) {
@@ -1520,10 +1571,21 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
 		}
 	}
-	stagedSkills, err := d.skills.inject(ctx, runID, work.Root, collectRunSkills(bundle))
+	stagedSkills, err := d.prepareRunSkills(ctx, runID, work.Root, bundle)
 	if err != nil {
 		discardWorktree()
-		return failed(err, agent.FailurePermanent, ""), release
+		if terminalRuntimeError(err) {
+			fail(err)
+			return runExecutionOutcome{}, release
+		}
+		if isSkillResolveRunEnded(err) {
+			return runExecutionOutcome{}, release
+		}
+		kind := agent.FailurePermanent
+		if isTransientSkillResolveError(err) {
+			kind = agent.FailureTransient
+		}
+		return failed(err, kind, ""), release
 	}
 	stagedPlugins, err := d.skills.stagePlugins(ctx, bundle.Plugins)
 	if err != nil {

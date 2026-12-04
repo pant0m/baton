@@ -28,8 +28,25 @@ import (
 const (
 	skillBase     = ".pi/skills"
 	runSkillsDir  = "run-skills"
+	skillCacheDir = "skill-cache"
 	runPluginsDir = "run-plugins"
 )
+
+var errSkillResolveMismatch = errors.New("resolved skill bundle hash mismatch")
+
+type skillCacheFileMeta struct {
+	RelPath string `json:"rel_path"`
+	Size    int64  `json:"size"`
+}
+
+type skillCacheEntry struct {
+	ContentHash   string               `json:"content_hash"`
+	HashDir       string               `json:"hash_dir"`
+	Slug          string               `json:"slug"`
+	CanonicalName string               `json:"canonical_name"`
+	Description   string               `json:"description"`
+	Files         []skillCacheFileMeta `json:"files,omitempty"`
+}
 
 var repoSkillRoots = []string{skillBase, ".agents/skills", ".claude/skills"}
 
@@ -70,40 +87,235 @@ func (m SkillManager) inject(ctx context.Context, _ uuid.UUID, root *os.Root, sk
 		return nil, err
 	}
 	defer staging.Close()
+	cacheRoot, err := m.openStagingDir(skillCacheDir, true)
+	if err != nil {
+		return nil, err
+	}
+	defer cacheRoot.Close()
 
 	for _, skill := range skills {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		canonicalName, description, doc, err := renderCanonicalSkillDocument(skill)
+		entry, err := stageSkillBundle(ctx, staging, cacheRoot, skill)
 		if err != nil {
 			return nil, err
 		}
-		slug := skillSlug(canonicalName)
-		files, err := prepareSkillFiles(doc, skill.Files)
-		if err != nil {
-			return nil, err
-		}
-		hash12 := contentHash12("skill", slug, files)
-		dirPath, err := stageContentAddressedDir(ctx, staging, hash12, slug, "SKILL.md", files)
-		if err != nil {
-			return nil, err
-		}
-		source := "bundle"
-		if skill.ID == chiefOfStaffSkillID {
-			source = "platform"
-		}
-		staged = append(staged, agent.StagedSkill{
-			Name:        canonicalName,
-			Description: description,
-			DirPath:     dirPath,
-			Source:      source,
-		})
+		staged = append(staged, entry)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return staged, nil
+}
+
+func (m SkillManager) injectRefs(
+	ctx context.Context,
+	root *os.Root,
+	refs []protocol.SkillRef,
+	fetch func(context.Context, []protocol.ResolveRunSkillRef) ([]protocol.SkillBundle, error),
+) ([]agent.StagedSkill, error) {
+	excluded, err := m.legacySkillRoots(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	staged, _, err := repoSkills(ctx, root, excluded)
+	if err != nil || len(refs) == 0 {
+		return staged, err
+	}
+	staging, err := m.openStagingDir(runSkillsDir, true)
+	if err != nil {
+		return nil, err
+	}
+	defer staging.Close()
+	cacheRoot, err := m.openStagingDir(skillCacheDir, true)
+	if err != nil {
+		return nil, err
+	}
+	defer cacheRoot.Close()
+
+	resolved := make([]agent.StagedSkill, len(refs))
+	cached := make([]bool, len(refs))
+	type refKey struct {
+		id   uuid.UUID
+		hash string
+	}
+	var missing []protocol.ResolveRunSkillRef
+	missingSeen := make(map[refKey]bool)
+	for i, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if hit, ok := lookupCachedSkill(staging, cacheRoot, ref); ok {
+			resolved[i] = hit
+			cached[i] = true
+			continue
+		}
+		key := refKey{id: ref.ID, hash: ref.ContentHash}
+		if !missingSeen[key] {
+			missingSeen[key] = true
+			missing = append(missing, protocol.ResolveRunSkillRef{
+				ID:          ref.ID,
+				Source:      ref.Source,
+				ContentHash: ref.ContentHash,
+			})
+		}
+	}
+
+	if len(missing) > 0 {
+		if fetch == nil {
+			return nil, errors.New("skill bundle resolver is unavailable")
+		}
+		fetched, err := fetch(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		byKey := make(map[refKey]protocol.SkillBundle, len(fetched))
+		for _, bundle := range fetched {
+			gotHash := protocol.SkillBundleHash(bundle)
+			bundle.ContentHash = gotHash
+			bundle.SizeBytes = protocol.SkillBundleSizeBytes(bundle)
+			byKey[refKey{id: bundle.ID, hash: gotHash}] = bundle
+		}
+		for i, ref := range refs {
+			if cached[i] {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			bundle, ok := byKey[refKey{id: ref.ID, hash: ref.ContentHash}]
+			if !ok {
+				return nil, fmt.Errorf("%w: skill %s (%s)", errSkillResolveMismatch, ref.Name, ref.ID)
+			}
+			if bundle.Source == "" {
+				bundle.Source = ref.Source
+			}
+			entry, err := stageSkillBundle(ctx, staging, cacheRoot, bundle)
+			if err != nil {
+				return nil, err
+			}
+			resolved[i] = entry
+		}
+	}
+	return append(staged, resolved...), nil
+}
+
+func stageSkillBundle(ctx context.Context, staging, cacheRoot *os.Root, skill protocol.SkillBundle) (agent.StagedSkill, error) {
+	canonicalName, description, doc, err := renderCanonicalSkillDocument(skill)
+	if err != nil {
+		return agent.StagedSkill{}, err
+	}
+	slug := skillSlug(canonicalName)
+	files, err := prepareSkillFiles(doc, skill.Files)
+	if err != nil {
+		return agent.StagedSkill{}, err
+	}
+	hash12 := contentHash12("skill", slug, files)
+	dirPath, err := stageContentAddressedDir(ctx, staging, hash12, slug, "SKILL.md", files)
+	if err != nil {
+		return agent.StagedSkill{}, err
+	}
+	if cacheRoot != nil {
+		contentHash := skill.ContentHash
+		if !protocol.IsValidSkillContentHash(contentHash) {
+			contentHash = protocol.SkillBundleHash(skill)
+		}
+		if protocol.IsValidSkillContentHash(contentHash) {
+			fileMeta := make([]skillCacheFileMeta, 0, len(files))
+			for rel, body := range files {
+				fileMeta = append(fileMeta, skillCacheFileMeta{RelPath: rel, Size: int64(len(body))})
+			}
+			slices.SortFunc(fileMeta, func(a, b skillCacheFileMeta) int {
+				return strings.Compare(a.RelPath, b.RelPath)
+			})
+			_ = writeSkillCacheEntry(cacheRoot, skillCacheEntry{
+				ContentHash:   contentHash,
+				HashDir:       hash12,
+				Slug:          slug,
+				CanonicalName: canonicalName,
+				Description:   description,
+				Files:         fileMeta,
+			})
+		}
+	}
+	return agent.StagedSkill{
+		Name:        canonicalName,
+		Description: description,
+		DirPath:     dirPath,
+		Source:      stagedSkillSource(skill.Source, skill.ID),
+	}, nil
+}
+
+func validSinglePathSegment(seg string) bool {
+	return seg != "" && seg != "." && seg != ".." && !strings.HasPrefix(seg, ".") && !strings.ContainsAny(seg, "/\\\x00")
+}
+
+func writeSkillCacheEntry(cacheRoot *os.Root, entry skillCacheEntry) error {
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	tmpName := ".tmp-" + uuid.NewString()
+	f, err := cacheRoot.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(raw)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = cacheRoot.Remove(tmpName)
+		return err
+	}
+	src := filepath.Join(cacheRoot.Name(), tmpName)
+	dst := filepath.Join(cacheRoot.Name(), entry.ContentHash+".json")
+	if err := os.Rename(src, dst); err != nil {
+		_ = cacheRoot.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func lookupCachedSkill(staging, cacheRoot *os.Root, ref protocol.SkillRef) (agent.StagedSkill, bool) {
+	if staging == nil || cacheRoot == nil || !protocol.IsValidSkillContentHash(ref.ContentHash) {
+		return agent.StagedSkill{}, false
+	}
+	raw, err := readSkillFile(cacheRoot, ref.ContentHash+".json", 1<<20)
+	if err != nil {
+		return agent.StagedSkill{}, false
+	}
+	var entry skillCacheEntry
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		return agent.StagedSkill{}, false
+	}
+	if entry.ContentHash != ref.ContentHash ||
+		!validSinglePathSegment(entry.HashDir) ||
+		!validSinglePathSegment(entry.Slug) ||
+		strings.TrimSpace(entry.CanonicalName) == "" ||
+		len(entry.Files) == 0 {
+		return agent.StagedSkill{}, false
+	}
+	if !contentAddressedReady(staging, entry.HashDir, entry.Slug, "SKILL.md") {
+		return agent.StagedSkill{}, false
+	}
+	for _, f := range entry.Files {
+		if !validBundleRelPath(f.RelPath) {
+			return agent.StagedSkill{}, false
+		}
+		target := path.Join(entry.HashDir, entry.Slug, f.RelPath)
+		if err := checkDirs(staging, path.Dir(target)); err != nil {
+			return agent.StagedSkill{}, false
+		}
+		info, err := staging.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Size {
+			return agent.StagedSkill{}, false
+		}
+	}
+	return agent.StagedSkill{
+		Name:        entry.CanonicalName,
+		Description: entry.Description,
+		DirPath:     filepath.Join(staging.Name(), entry.HashDir, entry.Slug),
+		Source:      stagedSkillSource(ref.Source, ref.ID),
+	}, true
 }
 
 func (m SkillManager) stagePlugins(ctx context.Context, plugins []protocol.PluginBundle) ([]agent.StagedPlugin, error) {
@@ -253,12 +465,29 @@ func contentAddressedReady(staging *os.Root, hashDir, slug, sentinelRel string) 
 	return err == nil && info.Mode().IsRegular()
 }
 
+func contentAddressedFilesReady(staging *os.Root, hashDir, slug, sentinelRel string, files map[string]string) bool {
+	if !contentAddressedReady(staging, hashDir, slug, sentinelRel) {
+		return false
+	}
+	for rel, content := range files {
+		target := path.Join(hashDir, slug, rel)
+		if err := checkDirs(staging, path.Dir(target)); err != nil {
+			return false
+		}
+		info, err := staging.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(content)) {
+			return false
+		}
+	}
+	return true
+}
+
 // stageContentAddressedDir atomically materializes files under
 // <staging>/<hashDir>/<slug>/ via a unique temporary directory and rename so
 // concurrent runs never race and repeated runs reuse the exact same path.
 func stageContentAddressedDir(ctx context.Context, staging *os.Root, hashDir, slug, sentinelRel string, files map[string]string) (string, error) {
 	finalDir := filepath.Join(staging.Name(), hashDir, slug)
-	if contentAddressedReady(staging, hashDir, slug, sentinelRel) {
+	if contentAddressedFilesReady(staging, hashDir, slug, sentinelRel, files) {
 		return finalDir, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -327,8 +556,20 @@ func stageContentAddressedDir(ctx context.Context, staging *os.Root, hashDir, sl
 	dstPath := filepath.Join(staging.Name(), hashDir)
 	if err := os.Rename(srcPath, dstPath); err != nil {
 		// Another concurrent run may have finished staging the exact same hashDir.
-		if contentAddressedReady(staging, hashDir, slug, sentinelRel) {
+		if contentAddressedFilesReady(staging, hashDir, slug, sentinelRel, files) {
 			return finalDir, nil
+		}
+		// Replace an incomplete or damaged directory left on disk.
+		broken := ".tmp-broken-" + uuid.NewString()
+		if moveErr := os.Rename(dstPath, filepath.Join(staging.Name(), broken)); moveErr == nil {
+			_ = staging.RemoveAll(broken)
+			if retryErr := os.Rename(srcPath, dstPath); retryErr == nil {
+				committed = true
+				return finalDir, nil
+			}
+			if contentAddressedFilesReady(staging, hashDir, slug, sentinelRel, files) {
+				return finalDir, nil
+			}
 		}
 		return "", err
 	}
@@ -907,7 +1148,7 @@ func (m SkillManager) Cleanup(runID uuid.UUID) error {
 
 func (m SkillManager) sweepStagedSkills() error {
 	var sweepErr error
-	for _, subdir := range []string{runSkillsDir, runPluginsDir} {
+	for _, subdir := range []string{runSkillsDir, skillCacheDir, runPluginsDir} {
 		staging, err := m.openStagingDir(subdir, false)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue

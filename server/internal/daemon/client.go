@@ -107,8 +107,9 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 		req.Header.Set("Content-Type", "application/json")
 	}
 	claim := method == http.MethodPost && route == "/api/daemon/runs/claim"
+	resolveSkills := method == http.MethodPost && strings.HasSuffix(route, "/skills/resolve")
 	client := c.http
-	if claim {
+	if claim || resolveSkills {
 		client = c.claimHTTP
 	}
 	resp, err := client.Do(req)
@@ -127,7 +128,7 @@ func (c *Client) do(ctx context.Context, method, route string, body, out any, st
 	}
 	if out != nil {
 		limit := int64(32 << 20)
-		if claim {
+		if claim || resolveSkills {
 			limit = protocol.MaxClaimBundleBytes
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(out); err != nil {
@@ -158,10 +159,17 @@ func (c *Client) Register(ctx context.Context, in protocol.RegisterRequest) (out
 	return
 }
 
+func daemonCapabilities() []string {
+	return []string{
+		protocol.DaemonCapabilitySkillBundlesV1,
+		protocol.DaemonCapabilityPlatformSkillV1,
+	}
+}
+
 func (c *Client) Claim(ctx context.Context, runtimeID uuid.UUID, generation int64) (*protocol.RunExecutionBundle, error) {
 	var out protocol.RunExecutionBundle
 	status, err := c.do(ctx, http.MethodPost, "/api/daemon/runs/claim",
-		protocol.ClaimRequest{RuntimeID: runtimeID, Generation: generation}, &out, http.StatusOK)
+		protocol.ClaimRequest{RuntimeID: runtimeID, Generation: generation, Capabilities: daemonCapabilities()}, &out, http.StatusOK)
 	if err != nil || status == http.StatusNoContent {
 		return nil, err
 	}
@@ -169,6 +177,11 @@ func (c *Client) Claim(ctx context.Context, runtimeID uuid.UUID, generation int6
 		return nil, errors.New("claim response omitted the run ID")
 	}
 	return &out, nil
+}
+
+func (c *Client) ResolveRunSkills(ctx context.Context, runID uuid.UUID, in protocol.ResolveRunSkillsRequest) (out protocol.ResolveRunSkillsResponse, err error) {
+	_, err = c.do(ctx, http.MethodPost, runRoute(runID, "skills/resolve"), in, &out, http.StatusOK)
+	return
 }
 
 // StartRun marks a claimed run running. contextAck reports how the run was prepared and is

@@ -188,7 +188,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 	if err != nil || again != start {
 		t.Fatalf("duplicate start = %+v, %v", again, err)
 	}
-	heartbeat, err := f.runs.HeartbeatRun(ctx, f.ws, f.owner, id, protocol.RunHeartbeatRequest(f.claim))
+	heartbeat, err := f.runs.HeartbeatRun(ctx, f.ws, f.owner, id, protocol.RunHeartbeatRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation})
 	if err != nil || heartbeat.Status != "running" || !heartbeat.LeaseUntil.Equal(now.Add(3*time.Minute)) {
 		t.Fatalf("heartbeat = %+v, %v", heartbeat, err)
 	}
@@ -213,7 +213,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, "SELECT revoked_at IS NOT NULL FROM run_tokens WHERE workspace_id=$1 AND run_id=$2", f.ws, id).Scan(&revoked); err != nil || !revoked {
 		t.Fatalf("token was not marked revoked: %v", err)
 	}
-	heartbeat, err = f.runs.HeartbeatRun(ctx, f.ws, f.owner, id, protocol.RunHeartbeatRequest(f.claim))
+	heartbeat, err = f.runs.HeartbeatRun(ctx, f.ws, f.owner, id, protocol.RunHeartbeatRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation})
 	if err != nil || !heartbeat.CancelRequested || heartbeat.Status != "cancelled" {
 		t.Fatalf("cancelled heartbeat = %+v, %v", heartbeat, err)
 	}
