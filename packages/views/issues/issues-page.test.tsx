@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, fill } from "../test-support";
 import { IssuePage } from "./issue-page";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
+import { failure, issue, labelSummary, membersWithoutHandler, mountIssues, project, toggleFilter } from "./issue-test-support";
 
 const todo = () => screen.getByRole("region", { name: t("statusTodo") });
 const done = () => screen.getByRole("region", { name: t("statusDone") });
@@ -23,10 +23,11 @@ function moves(number: number) {
   return within(screen.getByRole("menu"));
 }
 
-function chooseToggle(label: string, name: string) {
-  const trigger = screen.getByRole("button", { name: label });
-  if (trigger.getAttribute("aria-expanded") === "false") fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+async function toggleColumn(name: string) {
+  click(t("issueDisplayButton"));
+  const dialog = await screen.findByRole("dialog", { name: t("issueDisplayButton") });
+  fireEvent.click(await within(dialog).findByRole("button", { name }));
+  fireEvent.keyDown(dialog, { key: "Escape" });
 }
 
 test("board columns follow Default workflow order and hide cancelled by default", async () => {
@@ -51,7 +52,10 @@ test("fixed project shows populated other statuses, supports moving out and has 
   });
   const group = await screen.findByRole("region", { name: t("issueOtherStatuses") });
   expect(within(group).getByRole("link", { name: "Task 1" })).toBeTruthy();
-  expect(screen.queryByLabelText(t("projects"))).toBeNull();
+  click(t("issueFilterButton"));
+  const menu = await screen.findByRole("dialog", { name: t("issueFilterButton") });
+  expect(within(menu).queryByRole("button", { name: t("issueFilterFacetProject") })).toBeNull();
+  fireEvent.keyDown(menu, { key: "Escape" });
   expect(moves(2).queryByRole("menuitem", { name: movedTo("Review") })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
@@ -133,7 +137,6 @@ test("handoff names the member and target, cancel preserves placement, and confi
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  await screen.findByRole("option", { name: "Alice" });
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   expect(within(await screen.findByRole("dialog")).getByText(t("issueHandoffMove", {
     member: "Alice", status: t("statusDone"),
@@ -151,11 +154,10 @@ test("handoff names the member and target, cancel preserves placement, and confi
 test("filters combine in a debounced API query and clearing restores the full board", async () => {
   const { reads } = mountIssues(<IssuesPage />);
   await screen.findByRole("region", { name: t("statusDone") });
-  await screen.findByRole("option", { name: "Atlas" });
-  fill(t("projects"), project.id);
-  fill(t("issueAssignee"), "none");
-  fill(t("issuePriority"), "high");
-  chooseToggle(t("issueStatusFilter"), t("statusDone"));
+  await toggleFilter("issueFilterFacetProject", project.name);
+  await toggleFilter("issueFilterFacetAssignee", t("issueUnassigned"));
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
+  await toggleFilter("issueFilterFacetStatus", t("statusDone"));
   fill(t("issueSearch"), "report");
   expect(reads.some(url => url.searchParams.has("q"))).toBe(false);
   await waitFor(() => expect(reads.some(url => {
@@ -174,12 +176,12 @@ test("one compact toolbar holds the heading, labelled filters, column choice, vi
   await screen.findByRole("region", { name: t("statusDone") });
   const toolbar = within(screen.getByRole("group", { name: t("issueToolbar") }));
   expect(toolbar.getByRole("heading", { name: t("issues") })).toBeTruthy();
-  for (const label of ["issueSearch", "projects", "issueAssignee", "issuePriority"] as const) {
-    const control = toolbar.getByLabelText(t(label), { exact: true });
-    const labelElement = control.ownerDocument.querySelector(`label[for="${control.id}"]`);
-    expect(labelElement?.classList.contains("sr-only")).toBe(true);
+  expect(toolbar.getByRole("searchbox", { name: t("issueSearch") })).toBeTruthy();
+  expect(toolbar.queryByRole("combobox")).toBeNull();
+  for (const name of [t("issueStatusFilter"), t("issueColumns"), t("issueClearFilters")]) {
+    expect(toolbar.queryByRole("button", { name })).toBeNull();
   }
-  for (const name of [t("issueStatusFilter"), t("issueClearFilters"), t("issueColumns"),
+  for (const name of [t("issueFilterButton"), t("issueDisplayButton"), t("viewMenu"),
     t("issueBoardView"), t("issueListView"), t("issueNew")]) expect(toolbar.getByRole("button", { name })).toBeTruthy();
 });
 
@@ -188,9 +190,9 @@ test("view choice and shown or hidden columns persist, and the list follows work
   const issues = [issue(3, "done"), issue(1), issue(2, "review")];
   const first = mountIssues(<IssuesPage />, { storage, issues });
   await screen.findByRole("link", { name: "Task 3" });
-  chooseToggle(t("issueColumns"), t("statusCancelled"));
+  await toggleColumn(t("statusCancelled"));
   expect(await screen.findByRole("region", { name: t("statusCancelled") })).toBeTruthy();
-  chooseToggle(t("issueColumns"), t("statusDone"));
+  await toggleColumn(t("statusDone"));
   click(t("issueListView"));
   first.unmount();
   mountIssues(<IssuesPage />, { storage, issues });
@@ -228,7 +230,7 @@ test("the move menu can move a card to the top of a legal status hidden by a fil
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done"), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  chooseToggle(t("issueStatusFilter"), t("statusTodo"));
+  await toggleFilter("issueFilterFacetStatus", t("statusTodo"));
   expect(screen.queryByRole("region", { name: t("statusDone") })).toBeNull();
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(writes).toEqual([{
@@ -259,7 +261,7 @@ test("moving into a hidden column from an empty source focuses the source headin
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(1, "done"), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 1" });
-  chooseToggle(t("issueColumns"), t("statusDone"));
+  await toggleColumn(t("statusDone"));
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await waitFor(() => expect(document.activeElement).toBe(within(todo()).getByRole("heading")));
   expect(writes).toEqual([{
@@ -273,13 +275,13 @@ test("a move into a hidden column focuses the previous card when there is no nex
     respond: (_, method) => method === "POST" ? Response.json({ ...issue(2, "done"), rebalanced: false }) : undefined,
   });
   await screen.findByRole("link", { name: "Task 2" });
-  chooseToggle(t("issueColumns"), t("statusDone"));
+  await toggleColumn(t("statusDone"));
   fireEvent.click(moves(2).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await screen.findByText(t("issueMoved", { name: "ACM-2", status: t("statusDone") }));
   expect(document.activeElement).toBe(moveButton(1));
 });
 
-test("a move into a hidden column focuses the column menu when the source disappears", async () => {
+test("a move into a hidden column focuses the display button when the source disappears", async () => {
   const fields = { project_id: project.id };
   mountIssues(<IssueBoard projectId={project.id} />, {
     issues: [issue(1, "review", fields)],
@@ -287,11 +289,11 @@ test("a move into a hidden column focuses the column menu when the source disapp
   });
   const source = await screen.findByRole("region", { name: "Review" });
   expect(within(source).getByRole("link", { name: "Task 1" })).toBeTruthy();
-  chooseToggle(t("issueColumns"), t("statusDone"));
+  await toggleColumn(t("statusDone"));
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
   await screen.findByText(t("issueMoved", { name: "ACM-1", status: t("statusDone") }));
   expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueColumns") }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueDisplayButton") }));
 });
 
 test("Escape closes a menu with no enabled items and keeps focus on its trigger", () => {
@@ -306,22 +308,24 @@ test("Escape closes a menu with no enabled items and keeps focus on its trigger"
   expect(document.activeElement).toBe(trigger);
 });
 
-test("the column menu keeps checkboxes open across toggles and closes on Escape or outside click", async () => {
+test("display keeps column toggles open, restores focus on Escape and dismisses on outside click", async () => {
   mountIssues(<IssuesPage />);
-  const columns = await screen.findByRole("button", { name: t("issueColumns") });
-  click(t("issueColumns"));
-  const menu = within(screen.getByRole("menu"));
-  const doneItem = menu.getByRole("menuitemcheckbox", { name: t("statusDone"), checked: true });
-  fireEvent.click(doneItem);
-  expect(screen.getByRole("menuitemcheckbox", { name: t("statusDone"), checked: false })).toBe(doneItem);
-  fireEvent.click(menu.getByRole("menuitemcheckbox", { name: t("statusTodo"), checked: true }));
-  expect(menu.getByRole("menuitemcheckbox", { name: t("statusTodo"), checked: false })).toBeTruthy();
-  fireEvent.keyDown(doneItem, { key: "Escape" });
-  expect(screen.queryByRole("menu")).toBeNull();
-  expect(document.activeElement).toBe(columns);
-  click(t("issueColumns"));
-  fireEvent.pointerDown(screen.getByRole("heading", { name: t("issues") }));
-  expect(screen.queryByRole("menu")).toBeNull();
+  await screen.findByRole("region", { name: t("statusDone") });
+  const display = screen.getByRole("button", { name: t("issueDisplayButton") });
+  fireEvent.click(display);
+  const dialog = await screen.findByRole("dialog", { name: t("issueDisplayButton") });
+  for (const name of [t("statusDone"), t("statusTodo")]) {
+    const toggle = within(dialog).getByRole("button", { name, pressed: true });
+    fireEvent.click(toggle);
+    expect(within(dialog).getByRole("button", { name, pressed: false })).toBe(toggle);
+    expect(screen.queryByRole("region", { name })).toBeNull();
+  }
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(display);
+  fireEvent.click(display);
+  fireEvent.mouseDown(screen.getByRole("heading", { name: t("issues") }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("menu supports arrow navigation, Home, End, Escape, and outside click", async () => {
@@ -354,7 +358,6 @@ test.each(["board", "list"])("a departed handler does not interrupt a move in %s
     respond: (url, method) => membersWithoutHandler(url) ??
       (method === "POST" ? Response.json({ ...issue(1, "done", fields), rebalanced: false }) : undefined),
   });
-  await screen.findByRole("option", { name: "Bob" });
   await screen.findByRole("link", { name: "Task 1" });
   if (view === "list") click(t("issueListView"));
   fireEvent.click(moves(1).getByRole("menuitem", { name: movedTo(t("statusDone")) }));
@@ -476,9 +479,7 @@ test.each([
   await screen.findByRole("link", { name: "Task 3" });
   if (view === "list") click(t("issueListView"));
   const archived = t("agentArchivedName", { name: archivedAgent.name });
-  const select = within(screen.getByLabelText(t("issueAssignee")));
-  expect(await select.findByRole("option", { name: archived })).toHaveProperty("value", assignee);
-  fill(t("issueAssignee"), assignee);
+  await toggleFilter("issueFilterFacetAssignee", archived);
   const column = within(todo());
   fireEvent.click(await column.findByRole("button", { name: t("issueLoadMore") }));
   await column.findByRole("link", { name: "Task 4" });
@@ -500,9 +501,7 @@ test("cards show up to three label chips with an overflow count and the label fi
   expect(Array.from(card.querySelectorAll("[data-label-chip]"), chip => chip.textContent)).toEqual(["Bug", "UI", "docs"]);
   expect(within(card).getByLabelText(t("labelMore", { count: 1 })).textContent).toBe("+1");
 
-  await screen.findByRole("option", { name: "Bug" });
-  expect((screen.getByLabelText(t("labelFilter")) as HTMLSelectElement).value).toBe("");
-  fill(t("labelFilter"), "ui");
+  await toggleFilter("issueFilterFacetLabel", "UI");
   await waitFor(() => expect(reads.some(url => url.searchParams.get("label_id") === "ui")).toBe(true));
   await waitFor(() => expect(within(todo()).queryByRole("link", { name: "Task 1" })).toBeTruthy());
   await waitFor(() => expect(within(todo()).queryByRole("link", { name: "Task 3" })).toBeNull());

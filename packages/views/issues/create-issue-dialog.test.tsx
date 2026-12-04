@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { activeAgent, archivedAgent, click, expectFieldError, fill, workspace } from "../test-support";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { IssueBoard, IssuesPage } from "./issues-page";
-import { builtinIssueTypes, failure, issue, membersWithoutHandler, mountIssues, project } from "./issue-test-support";
+import { builtinIssueTypes, failure, issue, membersWithoutHandler, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
 
 async function open() {
   click(t("issueNew"));
@@ -52,8 +52,8 @@ test("create sends explicit choices and resolved parent, retaining the draft aft
     issues: [issue(8)], handoff: "done",
     respond: (_, method) => method === "POST" ? failure("status_not_in_workflow") : undefined,
   });
-  await screen.findByRole("option", { name: "Atlas" });
   const dialog = await open();
+  await within(dialog).findByRole("option", { name: "Atlas" });
   field(dialog, t("projects"), project.id);
   field(dialog, t("issueStatus"), "done");
   expect(within(dialog).getByText(t("issueHandoffCreate", { member: "Alice" }))).toBeTruthy();
@@ -83,8 +83,8 @@ test("create distinguishes deliberately unassigned and no project from omitted d
     issues: [issue(8, "todo", { project_id: project.id })],
     respond: (_, method) => method === "POST" ? Response.json(issue(9)) : undefined,
   });
-  await screen.findByRole("option", { name: "Atlas" });
   const dialog = await open();
+  await within(dialog).findByRole("option", { name: "Atlas" });
   field(dialog, t("projects"), "none");
   field(dialog, t("issueAssignee"), "none");
   fill(t("issueParent"), "ACM-8");
@@ -97,9 +97,9 @@ test("create distinguishes deliberately unassigned and no project from omitted d
 
 test("create does not preview a handoff to a departed handler", async () => {
   mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo", respond: membersWithoutHandler });
-  await screen.findByRole("option", { name: "Bob" });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
+  await within(dialog).findByRole("option", { name: "Bob" });
   expect(dialog.querySelector("[aria-live=polite]")?.textContent).toBe("");
 });
 
@@ -369,9 +369,7 @@ test("board cards show IssueTypeBadge only for non-task types and IssueFilters n
   expect(plainCard.querySelector("[data-issue-type]")).toBeNull();
   expect(await waitFor(() => bugCard.querySelector('[data-issue-type="bug"]')?.textContent)).toBe(builtinIssueTypes[1]!.name);
 
-  const typeSelect = screen.getByLabelText(t("typeFilterLabel")) as HTMLSelectElement;
-  await within(typeSelect).findByRole("option", { name: builtinIssueTypes[1]!.name });
-  fireEvent.change(typeSelect, { target: { value: "bug" } });
+  await toggleFilter("issueTypeFieldLabel", builtinIssueTypes[1]!.name);
 
   await waitFor(() => expect(reads.some(url => url.searchParams.get("type_key") === "bug")).toBe(true));
   await waitFor(() => expect(screen.queryByRole("link", { name: "Plain task" })).toBeNull());
@@ -379,7 +377,7 @@ test("board cards show IssueTypeBadge only for non-task types and IssueFilters n
 
   click(t("issueClearFilters"));
   expect(await screen.findByRole("link", { name: "Plain task" })).toBeTruthy();
-  expect(typeSelect.value).toBe("");
+  expect(filterPill("issueTypeFieldLabel", builtinIssueTypes[1]!.name)).toBeNull();
 });
 
 test("creation waits only for unfinished prerequisites", async () => {

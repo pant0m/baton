@@ -6,7 +6,7 @@ import {
   useUpdateIssueMutation, workflowsQueryOptions, type BoardColumnFilters, type CreateIssueInput, type Issue,
   type IssueGroupBy, type IssueList as IssuePage, type ReviewDeliveryInput, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Icon, IconButton, Menu, SegmentedControl, useCopy } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Icon, IconButton, SegmentedControl, useCopy } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
@@ -440,6 +440,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const { dismissed } = useOnboardingGuide();
   const SetupGuide = useWorkspaceSetupGuideRenderer();
   const showSetupGuide = projectId === undefined && !preset && !dismissed[wsId] && SetupGuide !== null;
+  const displayTrigger = useRef<HTMLButtonElement>(null);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [creating, setCreating] = useState<CreateDialogPreset | null>(null);
   const [deletingTarget, setDeletingTarget] = useState<Issue | null>(null);
@@ -679,7 +680,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     }
     const node = buttonFor(request.issueId) ?? request.neighbours.map(buttonFor).find(Boolean) ??
       surface.querySelector<HTMLElement>(`[data-issue-column="${CSS.escape(request.source)}"] h3`) ??
-      surface.querySelector<HTMLButtonElement>("[data-column-menu] button");
+      displayTrigger.current;
     if (node) {
       request.focused = node;
       node.focus();
@@ -906,6 +907,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
             <Button
               variant="secondary"
               size="sm"
+              ref={displayTrigger}
               aria-expanded={displayOpen}
               aria-haspopup="dialog"
               className={toolbarTrigger}
@@ -916,6 +918,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
             {displayOpen && (
               <Suspense fallback={null}>
                 <IssueDisplayPopover
+                  triggerRef={displayTrigger}
                   view={view}
                   groupBy={groupBy}
                   swimlaneBy={swimlaneBy}
@@ -938,12 +941,6 @@ function IssueSurface({ projectId }: { projectId?: string }) {
               </Suspense>
             )}
           </div>
-          {keys.length > 0 && <div data-column-menu>
-            <Menu label={t("issueColumns")} triggerClassName={toolbarTrigger} panelClassName="end-0 w-48"
-              items={keys.map(key => ({
-                id: key, label: statusName(key), checked: !hiddenColumns.includes(key), onSelect: () => toggleColumn(key),
-              }))} />
-          </div>}
           <SegmentedControl label={t("issueViewChoice")} value={view} onChange={setView} options={[
             { value: "board", label: t("issueBoardView") },
             { value: "swimlane", label: t("issueSwimlaneView") },

@@ -57,6 +57,7 @@ const CARD_PROP_LABELS: Record<CardPropertyKey, MessageKey> = {
 };
 
 export function IssueDisplayPopover({
+  triggerRef,
   view,
   groupBy,
   swimlaneBy,
@@ -76,6 +77,7 @@ export function IssueDisplayPopover({
   onToggleCardProperty,
   onClose,
 }: {
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   view: IssueView;
   groupBy: IssueGroupBy;
   swimlaneBy: IssueSwimlaneBy;
@@ -99,7 +101,7 @@ export function IssueDisplayPopover({
 
   useEffect(() => {
     function onPointerDown(event: MouseEvent) {
-      if (event.target instanceof Node && !panelRef.current?.contains(event.target)) {
+      if (event.target instanceof Node && !panelRef.current?.contains(event.target) && !triggerRef.current?.contains(event.target)) {
         onClose();
       }
     }
@@ -107,6 +109,7 @@ export function IssueDisplayPopover({
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        triggerRef.current?.focus();
       }
     }
     document.addEventListener("mousedown", onPointerDown);
@@ -115,7 +118,7 @@ export function IssueDisplayPopover({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, triggerRef]);
 
   return (
     <div

@@ -262,19 +262,29 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       await expect(issueLink(column(page, t("statusInReview")), title)).toBeVisible();
       expect(navigations).toEqual([]);
 
-      const { user } = await (await page.request.get("/api/me")).json() as { user: { id: string } };
+      const { user } = await (await page.request.get("/api/me")).json() as { user: { id: string; name: string } };
       const reviewer = `member:${user.id}`;
       await expect(field(issuePage, "issueAssignee")).toHaveValue(reviewer);
-      await field(page, "issueAssignee").selectOption(assignee);
+      const filterAssignee = async (name: string) => {
+        await page.getByRole("button", { name: new RegExp(`^${t("issueFilterButton")}(?: |$)`, "u") }).click();
+        const menu = dialog(page, "issueFilterButton");
+        await menu.getByRole("searchbox").fill(name);
+        await menu.getByRole("button", { name: `${t("issueFilterFacetAssignee")} · ${name}`, exact: true }).click();
+        await page.keyboard.press("Escape");
+      };
+      await filterAssignee(agentName);
       await expect(issueLink(page, title)).toBeHidden();
-      await field(page, "issueAssignee").selectOption(reviewer);
+      await filterAssignee(user.name);
       await expect(issueLink(page, title)).toBeVisible();
       await expect(issueLink(page, unrelated)).toBeHidden();
       await button(page, "issueListView").click();
-      await expect(field(page, "issueAssignee")).toHaveValue(reviewer);
+      const removeReviewer = page.getByRole("button", {
+        name: t("issueFilterPillRemove", { label: `${t("issueFilterFacetAssignee")}: ${user.name}` }),
+      });
+      await expect(removeReviewer).toBeVisible();
       await expect(issueLink(page, title)).toBeVisible();
       await expect(issueLink(page, unrelated)).toBeHidden();
-      await field(page, "issueAssignee").selectOption("");
+      await removeReviewer.click();
       await expect(issueLink(page, unrelated)).toBeVisible();
       await issuePage.goto(`/${owner.slug}/reviews`);
       const queue = issuePage.getByRole("list", { name: t("myReviews"), exact: true });

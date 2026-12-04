@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { click, expectFieldError, fill, workspace } from "../test-support";
-import { builtinIssueTypes, issue, mountIssues, project } from "./issue-test-support";
+import { builtinIssueTypes, issue, mountIssues, project, filterPill, toggleFilter } from "./issue-test-support";
 import { IssueBoard, IssuesPage } from "./issues-page";
 
 const time = "2026-11-28T01:00:00Z";
@@ -79,7 +79,6 @@ async function choose(view: string) {
 
 const columnNames = () => screen.getAllByRole("region").filter(region => within(region).queryByRole("list"))
   .map(region => within(region).getByRole("heading").textContent);
-const value = (label: string) => (screen.getByLabelText(label, { exact: true }) as HTMLSelectElement).value;
 
 test("the view menu groups my views and shared views, and choosing one applies layout, filters and hidden columns", async () => {
   const server = viewServer([triage(), team(), sprint()]);
@@ -100,7 +99,7 @@ test("the view menu groups my views and shared views, and choosing one applies l
   expect(await active("Triage")).toBeTruthy();
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
-  expect(value(t("issuePriority"))).toBe("high");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("link", { name: "Task 2" })).toBeNull());
   expect(await screen.findByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(columnNames()).toEqual([t("statusTodo"), "Review", t("statusCancelled")]);
@@ -135,7 +134,7 @@ test("saving the current view validates the name, shows a name conflict on the f
   const server = viewServer([triage()]);
   const { writes } = mountIssues(<IssuesPage />, { issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
-  fill(t("issuePriority"), "high");
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
   fireEvent.click((await openMenu()).getByRole("menuitem", { name: t("viewSave") }));
   const dialog = within(screen.getByRole("dialog", { name: t("viewSaveTitle") }));
   click(t("save"));
@@ -169,7 +168,7 @@ test("editing filters marks the view as modified, and only 更新视图 changes 
   expect(menu.getByRole("menuitem", { name: t("viewUpdate") })).toHaveProperty("disabled", true);
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
-  fill(t("issueAssignee"), "none");
+  await toggleFilter("issueFilterFacetAssignee", t("issueUnassigned"));
   click(t("issueBoardView"));
   expect(await modified("Triage")).toBeTruthy();
   expect(writes).toEqual([]);
@@ -185,11 +184,11 @@ test("editing filters marks the view as modified, and only 更新视图 changes 
   expect(await screen.findByText(t("viewUpdated", { name: "Triage" }))).toBeTruthy();
 
   // Choosing the selected view again discards later edits.
-  fill(t("issuePriority"), "");
+  fireEvent.click(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))!);
   expect(await modified("Triage")).toBeTruthy();
   fireEvent.click((await openMenu(t("viewMenuModified", { name: "Triage" }))).getByRole("menuitemradio", { name: "Triage" }));
   expect(await active("Triage")).toBeTruthy();
-  expect(value(t("issuePriority"))).toBe("high");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
   expect(writes).toHaveLength(1);
 });
 
@@ -199,8 +198,8 @@ test("a shared view of another member is read-only and can be saved as my own", 
   await screen.findByRole("link", { name: "Task 2" });
   await choose(t("viewSharedBy", { name: "Team", owner: "Bob" }));
   expect(await active("Team")).toBeTruthy();
-  expect(value(t("issueAssignee"))).toBe("none");
-  fill(t("issuePriority"), "high");
+  expect(filterPill("issueFilterFacetAssignee", t("issueUnassigned"))).toBeTruthy();
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
   const menu = await openMenu(t("viewMenuModified", { name: "Team" }));
   for (const name of ["viewUpdate", "viewRename", "viewDelete"] as const) {
     expect(menu.queryByRole("menuitem", { name: t(name) })).toBeNull();
@@ -267,7 +266,7 @@ test("the owner can rename, share, copy the link of and delete the selected view
   expect(await trigger()).toBeTruthy();
   expect(writes.at(-1)).toEqual({ path: "/api/issue-views/mine-1", method: "DELETE", body: undefined });
   // Deleting the view keeps what is on screen.
-  expect(value(t("issuePriority"))).toBe("high");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
   expect(screen.getByRole("button", { name: t("issueListView") }).getAttribute("aria-pressed")).toBe("true");
 });
 
@@ -277,7 +276,7 @@ test("a view link applies the view on the issues page and is then removed from t
     issues, respond: server.respond, navigation: { pathname: "/acme-inc/issues", search: "?view=shared-1&from=chat" },
   });
   expect(await active("Team")).toBeTruthy();
-  expect(value(t("issueAssignee"))).toBe("none");
+  expect(filterPill("issueFilterFacetAssignee", t("issueUnassigned"))).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("link", { name: "Task 1" })).toBeNull());
   expect(await screen.findByRole("link", { name: "Task 2" })).toBeTruthy();
   expect(reads.some(url => url.pathname === "/api/issue-views/shared-1")).toBe(true);
@@ -295,7 +294,7 @@ test("a view link applies a project view on its project page and nowhere else", 
     navigation: { pathname: path, search: "?view=project-1" },
   });
   expect(await active("Sprint")).toBeTruthy();
-  expect(value(t("issuePriority"))).toBe("low");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityLow"))).toBeTruthy();
   expect(first.navigation.replace).toHaveBeenCalledWith(path);
   first.unmount();
 
@@ -306,7 +305,7 @@ test("a view link applies a project view on its project page and nowhere else", 
   });
   expect(await screen.findByText(t("viewUnavailable"))).toBeTruthy();
   expect(await active("Sprint")).toBeTruthy();
-  expect(value(t("issuePriority"))).toBe("low");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityLow"))).toBeTruthy();
   expect(second.navigation.replace).toHaveBeenCalledWith(path);
 });
 
@@ -315,7 +314,7 @@ test("a link to a missing or unshared view shows a notice and the page's own fil
   const server = viewServer([triage()]);
   const first = mountIssues(<IssuesPage />, { storage, issues, respond: server.respond });
   await screen.findByRole("link", { name: "Task 2" });
-  fill(t("issuePriority"), "high");
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
   first.unmount();
 
   const { writes, navigation } = mountIssues(<IssuesPage />, {
@@ -324,7 +323,7 @@ test("a link to a missing or unshared view shows a notice and the page's own fil
   const notice = await screen.findByText(t("viewUnavailable"));
   expect(notice.closest("[role=alert]")).toBeTruthy();
   expect(await trigger()).toBeTruthy();
-  expect(value(t("issuePriority"))).toBe("high");
+  expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy();
   expect(screen.getByRole("button", { name: t("issueBoardView") }).getAttribute("aria-pressed")).toBe("true");
   expect(await screen.findByRole("link", { name: "Task 1" })).toBeTruthy();
   expect(navigation.replace).toHaveBeenCalledWith("/acme-inc/issues");
@@ -362,7 +361,7 @@ test("the selected view survives a reload, and is dropped once it is no longer a
   await screen.findByRole("link", { name: "Task 2" });
   await waitFor(() => expect(storage.getItem("baton.issue-view.one.alice")).not.toContain("shared-1"));
   expect(await trigger()).toBeTruthy();
-  expect(value(t("issueAssignee"))).toBe("none");
+  expect(filterPill("issueFilterFacetAssignee", t("issueUnassigned"))).toBeTruthy();
   third.unmount();
   mountIssues(<IssuesPage />, { storage, issues, respond: viewServer([team()]).respond });
   await screen.findByRole("link", { name: "Task 2" });
@@ -388,7 +387,7 @@ test("reconciles the active view when server type_key changes while clean, and p
   await screen.findByRole("link", { name: "Bug card" });
   await choose("Bugs");
   expect(await active("Bugs")).toBeTruthy();
-  expect(value(t("typeFilterLabel"))).toBe("bug");
+  expect(filterPill("issueTypeFieldLabel", builtinIssueTypes[1]!.name)).toBeTruthy();
 
   // Server renames/clears type_key on the saved view when the issue type is deleted while the user has no dirty edits.
   currentTypes = [builtinIssueTypes[0]!];
@@ -402,11 +401,11 @@ test("reconciles the active view when server type_key changes while clean, and p
     }]);
   });
 
-  await waitFor(() => expect(value(t("typeFilterLabel"))).toBe(""));
+  await waitFor(() => expect(filterPill("issueTypeFieldLabel", builtinIssueTypes[1]!.name)).toBeNull());
   expect(await active("Bugs")).toBeTruthy();
 
   // Now user makes a local dirty edit (priority = "high"); a subsequent server change to the view must NOT clobber it.
-  fill(t("issuePriority"), "high");
+  await toggleFilter("issueFilterFacetPriority", t("issuePriorityHigh"));
   expect(await modified("Bugs")).toBeTruthy();
   bugView.filters.q = "server-query";
   act(() => {
@@ -418,6 +417,6 @@ test("reconciles the active view when server type_key changes while clean, and p
     }]);
   });
 
-  await waitFor(() => expect(value(t("issuePriority"))).toBe("high"));
+  await waitFor(() => expect(filterPill("issueFilterFacetPriority", t("issuePriorityHigh"))).toBeTruthy());
   expect((screen.getByLabelText(t("issueSearch")) as HTMLInputElement).value).toBe("");
 });

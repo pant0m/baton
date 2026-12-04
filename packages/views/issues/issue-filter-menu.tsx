@@ -10,13 +10,7 @@ import {
   ISSUE_RELATIONS,
   encodeActorKey,
   type Agent,
-  type IssueAgentStatus,
-  type IssueAssigneeType,
-  type IssueDateWindow,
-  type IssueDueFilter,
-  type IssueProjectStatus,
-  type IssueReadState,
-  type IssueRelation,
+  type IssueType,
   type IssueViewFilters,
   type LabelSummary,
   type Member,
@@ -25,11 +19,15 @@ import {
 } from "@baton/core";
 import { Button, Input } from "@baton/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t, type MessageKey } from "../i18n";
+import { t } from "../i18n";
+import {
+  AGENT_STATUS_LABELS, ASSIGNEE_TYPE_LABELS, DATE_WINDOW_LABELS, DUE_LABELS,
+  PROJECT_STATUS_LABELS, READ_STATE_LABELS, RELATION_LABELS, type issueFilterChoices,
+} from "./issue-filter-facets";
 import { issuePriorityLabel, priorities } from "./issue-priority";
 
 type FacetId =
-  | "assigneeType" | "status" | "agentStatus" | "readState" | "priority" | "date"
+  | "assigneeType" | "status" | "agentStatus" | "readState" | "priority" | "createdWindow" | "updatedWindow" | "typeKey"
   | "assignee" | "creator" | "relation" | "project" | "projectStatus" | "label" | "due" | "subscribed";
 
 type FacetOption = {
@@ -45,62 +43,17 @@ type FacetGroup = {
   options: FacetOption[];
 };
 
-const ASSIGNEE_TYPE_LABELS: Record<IssueAssigneeType, MessageKey> = {
-  member: "issueAssigneeTypeMember",
-  agent: "issueAssigneeTypeAgent",
-  squad: "issueAssigneeTypeSquad",
-  unassigned: "issueAssigneeTypeUnassigned",
-};
-
-const AGENT_STATUS_LABELS: Record<IssueAgentStatus, MessageKey> = {
-  running: "issueAgentStatusRunning",
-  waiting: "issueAgentStatusWaiting",
-  failed: "issueAgentStatusFailed",
-  idle: "issueAgentStatusIdle",
-};
-
-const READ_STATE_LABELS: Record<IssueReadState, MessageKey> = {
-  unread: "issueReadStateUnread",
-  read: "issueReadStateRead",
-};
-
-const RELATION_LABELS: Record<IssueRelation, MessageKey> = {
-  blocking: "issueRelationBlocking",
-  blocked: "issueRelationBlocked",
-  has_subtasks: "issueRelationHasSubtasks",
-  duplicate: "issueFilterRelationDuplicate",
-};
-
-const DUE_LABELS: Record<IssueDueFilter, MessageKey> = {
-  overdue: "issueDueOverdue",
-  today: "issueDueToday",
-  week: "issueDueWeek",
-  none: "issueDueNone",
-};
-
-const PROJECT_STATUS_LABELS: Record<IssueProjectStatus, MessageKey> = {
-  planned: "projectPlanned",
-  in_progress: "projectInProgress",
-  paused: "projectPaused",
-  completed: "projectCompleted",
-  cancelled: "projectCancelled",
-};
-
-const DATE_WINDOW_LABELS: Record<IssueDateWindow, MessageKey> = {
-  "24h": "dateWindow24h",
-  "7d": "dateWindow7d",
-  "30d": "dateWindow30d",
-  "90d": "dateWindow90d",
-};
-
 export function IssueFilterMenu({
   filters,
+  choices,
   projectId,
   projects,
   members,
   agents,
   squads,
   labels,
+  issueTypes,
+  triggerRef,
   statusKeys,
   statusName,
   onChange,
@@ -108,12 +61,15 @@ export function IssueFilterMenu({
   onClose,
 }: {
   filters: IssueViewFilters;
+  choices: ReturnType<typeof issueFilterChoices>;
   projectId?: string;
   projects: readonly ProjectListItem[];
   members: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   labels: readonly LabelSummary[];
+  issueTypes: readonly IssueType[];
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   statusKeys: readonly string[];
   statusName: (key: string) => string;
   onChange: (next: IssueViewFilters) => void;
@@ -126,7 +82,7 @@ export function IssueFilterMenu({
 
   useEffect(() => {
     function onPointerDown(event: MouseEvent) {
-      if (event.target instanceof Node && !panelRef.current?.contains(event.target)) {
+      if (event.target instanceof Node && !panelRef.current?.contains(event.target) && !triggerRef.current?.contains(event.target)) {
         onClose();
       }
     }
@@ -134,6 +90,7 @@ export function IssueFilterMenu({
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
+        triggerRef.current?.focus();
       }
     }
     document.addEventListener("mousedown", onPointerDown);
@@ -142,10 +99,17 @@ export function IssueFilterMenu({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, triggerRef]);
 
   const groups = useMemo<FacetGroup[]>(() => {
     const selectedStatuses = filters.statusKey ?? [];
+    const actors = [
+      ...members.map(member => ({ key: encodeActorKey("member", member.userId), name: member.name })),
+      ...(agents ?? []).map(agent => ({
+        key: encodeActorKey("agent", agent.id),
+        name: agent.archivedAt ? t("agentArchivedName", { name: agent.name }) : agent.name,
+      })),
+    ];
     const list: FacetGroup[] = [
       {
         id: "assigneeType",
@@ -195,85 +159,42 @@ export function IssueFilterMenu({
       {
         id: "priority",
         label: t("issueFilterFacetPriority"),
-        options: priorities.map(p => ({
-          value: p,
-          label: issuePriorityLabel(p),
-          active: filters.priority === p,
-          onSelect: () => onChange({ ...filters, priority: filters.priority === p ? undefined : p }),
-        })),
+        options: priorities.map(priority => choices.priority.option(priority, issuePriorityLabel(priority))),
       },
-      {
-        id: "date",
-        label: t("issueFilterFacetDate"),
+      ...(["createdWindow", "updatedWindow"] as const).map(field => ({
+        id: field,
+        label: t(field === "createdWindow" ? "createdWindowFilterLabel" : "updatedWindowFilterLabel"),
         options: ISSUE_DATE_WINDOWS.map(win => ({
           value: win,
           label: t(DATE_WINDOW_LABELS[win]),
-          active: filters.updatedWindow === win,
-          onSelect: () => onChange({ ...filters, updatedWindow: filters.updatedWindow === win ? undefined : win }),
+          active: filters[field] === win,
+          onSelect: () => onChange({ ...filters, [field]: filters[field] === win ? undefined : win }),
+        })),
+      })),
+      {
+        id: "typeKey",
+        label: t("issueTypeFieldLabel"),
+        options: issueTypes.map(type => ({
+          value: type.key,
+          label: type.name,
+          active: filters.typeKey === type.key,
+          onSelect: () => onChange({ ...filters, typeKey: filters.typeKey === type.key ? undefined : type.key }),
         })),
       },
       {
         id: "assignee",
         label: t("issueFilterFacetAssignee"),
         options: [
-          {
-            value: "none",
-            label: t("issueUnassigned"),
-            active: filters.assignee === "none",
-            onSelect: () => onChange({ ...filters, assignee: filters.assignee === "none" ? undefined : "none" }),
-          },
-          ...members.map(m => {
-            const key = encodeActorKey("member", m.userId);
-            return {
-              value: key,
-              label: m.name,
-              active: filters.assignee === key,
-              onSelect: () => onChange({ ...filters, assignee: filters.assignee === key ? undefined : key }),
-            };
-          }),
-          ...(agents ?? []).map(a => {
-            const key = encodeActorKey("agent", a.id);
-            return {
-              value: key,
-              label: a.name,
-              active: filters.assignee === key,
-              onSelect: () => onChange({ ...filters, assignee: filters.assignee === key ? undefined : key }),
-            };
-          }),
-          ...(squads ?? []).map(s => {
-            const key = encodeActorKey("squad", s.id);
-            return {
-              value: key,
-              label: s.name,
-              active: filters.assignee === key,
-              onSelect: () => onChange({ ...filters, assignee: filters.assignee === key ? undefined : key }),
-            };
-          }),
+          choices.assignee.option("none", t("issueUnassigned")),
+          ...actors.map(actor => choices.assignee.option(actor.key, actor.name)),
+          ...(squads ?? []).map(squad => choices.assignee.option(encodeActorKey("squad", squad.id),
+            t(squad.archivedAt ? "squadArchivedName" : "squadOptionLabel", { name: squad.name }))),
         ],
       },
       {
         id: "creator",
         label: t("issueFilterFacetCreator"),
-        options: [
-          ...members.map(m => {
-            const key = encodeActorKey("member", m.userId);
-            return {
-              value: key,
-              label: m.name,
-              active: filters.creator === key,
-              onSelect: () => onChange({ ...filters, creator: filters.creator === key ? undefined : key }),
-            };
-          }),
-          ...(agents ?? []).map(a => {
-            const key = encodeActorKey("agent", a.id);
-            return {
-              value: key,
-              label: a.name,
-              active: filters.creator === key,
-              onSelect: () => onChange({ ...filters, creator: filters.creator === key ? undefined : key }),
-            };
-          }),
-        ],
+        options: actors.map(actor => choices.creator.option(actor.key, actor.name)),
       },
       {
         id: "relation",
@@ -289,18 +210,8 @@ export function IssueFilterMenu({
         id: "project" as const,
         label: t("issueFilterFacetProject"),
         options: [
-          {
-            value: "none",
-            label: t("issueNoProject"),
-            active: filters.projectId === "none",
-            onSelect: () => onChange({ ...filters, projectId: filters.projectId === "none" ? undefined : "none" }),
-          },
-          ...projects.map(p => ({
-            value: p.id,
-            label: p.name,
-            active: filters.projectId === p.id,
-            onSelect: () => onChange({ ...filters, projectId: filters.projectId === p.id ? undefined : p.id }),
-          })),
+          choices.project.option("none", t("issueNoProject")),
+          ...projects.map(project => choices.project.option(project.id, project.name)),
         ],
       }] : []),
       {
@@ -316,12 +227,7 @@ export function IssueFilterMenu({
       {
         id: "label",
         label: t("issueFilterFacetLabel"),
-        options: labels.map(l => ({
-          value: l.id,
-          label: l.name,
-          active: filters.labelId === l.id,
-          onSelect: () => onChange({ ...filters, labelId: filters.labelId === l.id ? undefined : l.id }),
-        })),
+        options: labels.map(label => choices.label.option(label.id, label.name)),
       },
       {
         id: "due",
@@ -336,16 +242,16 @@ export function IssueFilterMenu({
       {
         id: "subscribed",
         label: t("issueFilterFacetSubscribed"),
-        options: [{
-          value: "true",
-          label: t("issueSubscribedOnly"),
-          active: filters.subscribed === true,
-          onSelect: () => onChange({ ...filters, subscribed: filters.subscribed ? undefined : true }),
-        }],
+        options: [true, false].map(subscribed => ({
+          value: String(subscribed),
+          label: t(subscribed ? "issueSubscribedOnly" : "issueUnsubscribedOnly"),
+          active: filters.subscribed === subscribed,
+          onSelect: () => onChange({ ...filters, subscribed: filters.subscribed === subscribed ? undefined : subscribed }),
+        })),
       },
     ];
     return list;
-  }, [agents, filters, labels, members, onChange, projectId, projects, squads, statusKeys, statusName]);
+  }, [agents, choices, filters, issueTypes, labels, members, onChange, projectId, projects, squads, statusKeys, statusName]);
 
   const query = search.trim().toLowerCase();
   const activeGroup = selectedFacet ? groups.find(g => g.id === selectedFacet) : null;
@@ -391,6 +297,8 @@ export function IssueFilterMenu({
               <button
                 key={`${groupLabel}:${option.value}`}
                 type="button"
+                aria-label={`${groupLabel} · ${option.label}`}
+                aria-pressed={option.active}
                 onClick={option.onSelect}
                 className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-control transition-colors hover:bg-surface-subtle ${
                   option.active ? "bg-info-surface/70 font-medium text-info-ink" : "text-ink"
@@ -417,6 +325,7 @@ export function IssueFilterMenu({
               <button
                 key={option.value}
                 type="button"
+                aria-pressed={option.active}
                 onClick={option.onSelect}
                 className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-control transition-colors hover:bg-surface-subtle ${
                   option.active ? "bg-info-surface/70 font-medium text-info-ink" : "text-ink"
