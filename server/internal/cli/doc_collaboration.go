@@ -104,7 +104,7 @@ func docOperationCommand(deps Deps, op, use, description string) *cobra.Command 
 			if err != nil {
 				return err
 			}
-			a.New, err = readTextSource(cmd, "new", nil, true)
+			a.New, err = readDocumentWriteSource(cmd, "new", nil, true)
 		case "comment_add":
 			a.Body, err = readTextSource(cmd, "body", nil, true)
 		}
