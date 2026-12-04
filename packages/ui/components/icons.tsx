@@ -215,3 +215,30 @@ export function CollapseColumnIcon() {
     <path d="M6 5v14M15 8l-4 4 4 4" />
   </Icon>;
 }
+
+export function MaximizeIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+  </Icon>;
+}
+
+export function MinimizeIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
+  </Icon>;
+}
+
+export function StarIcon({ filled = false, className = "size-3.5 shrink-0" }: { filled?: boolean; className?: string }) {
+  return <Icon className={className}>
+    <path
+      d="m12 3.5 2.63 5.33 5.87.85-4.25 4.14 1 5.85L12 16.9l-5.25 2.77 1-5.85-4.25-4.14 5.87-.85L12 3.5Z"
+      fill={filled ? "currentColor" : "none"}
+    />
+  </Icon>;
+}
+
+export function FolderIcon({ className = "size-4 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11Z" />
+  </Icon>;
+}

@@ -5,6 +5,7 @@ import { CloseIcon } from "./icons";
 const widths = {
   md: "max-w-md",
   lg: "max-w-md sm:max-w-2xl",
+  xl: "max-w-md sm:max-w-4xl h-[min(44rem,85vh)]",
 } as const;
 
 export type DialogSize = keyof typeof widths;
@@ -40,8 +41,11 @@ export function useModalDialog({ onClose, busy = false }: { onClose: () => void;
 
 // The dialog is a height-capped flex column so DialogBody can be the only scroller.
 // Do not add transform, filter or contain here: fixed-position popups inside rely on the viewport as containing block.
-export function Dialog({ title, children, onClose, busy, size = "md", closeLabel }: {
+export function Dialog({ title, header, headerActions, children, onClose, busy, size = "md", closeLabel }: {
   title: string;
+  /** Optional custom header content (e.g. a breadcrumb). `title` remains the dialog's accessible name. */
+  header?: ReactNode;
+  headerActions?: ReactNode;
   children: ReactNode;
   onClose: () => void;
   busy?: boolean;
@@ -53,9 +57,21 @@ export function Dialog({ title, children, onClose, busy, size = "md", closeLabel
 
   return (
     <dialog {...modal} aria-labelledby={heading} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-5 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${widths[size]}`}>
-      <div className="mb-4 flex shrink-0 items-start justify-between gap-2">
-        <h2 id={heading} className="text-heading font-semibold tracking-tight">{title}</h2>
-        {closeLabel && <Button variant="ghost" size="sm" aria-label={closeLabel} onClick={onClose} disabled={busy}><CloseIcon /></Button>}
+      <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
+        {header ? (
+          <>
+            <h2 id={heading} className="sr-only">{title}</h2>
+            <div className="min-w-0">{header}</div>
+          </>
+        ) : (
+          <h2 id={heading} className="text-heading font-semibold tracking-tight">{title}</h2>
+        )}
+        {(headerActions || closeLabel) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {headerActions}
+            {closeLabel && <Button variant="ghost" size="sm" aria-label={closeLabel} onClick={onClose} disabled={busy}><CloseIcon /></Button>}
+          </div>
+        )}
       </div>
       {children}
     </dialog>
