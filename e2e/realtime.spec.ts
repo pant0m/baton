@@ -34,8 +34,10 @@ test("a workspace member sees the owner’s issue, move and comment live and can
     await comment(page, "Live comment");
     const thread = reader.getByRole("article").filter({ hasText: "Live comment" });
     await expect(thread).toBeVisible();
-    await expect(thread.getByRole("button", { name: t("issueEditComment"), exact: true })).toHaveCount(0);
-    await expect(thread.getByRole("button", { name: t("issueDeleteComment"), exact: true })).toHaveCount(0);
+    await thread.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
+    await expect(reader.getByRole("menuitem", { name: t("issueEditComment"), exact: true })).toHaveCount(0);
+    await expect(reader.getByRole("menuitem", { name: t("issueDeleteComment"), exact: true })).toHaveCount(0);
+    await reader.keyboard.press("Escape");
     await thread.getByRole("button", { name: t("issueReply"), exact: true }).click();
     await reader.getByRole("textbox", { name: t("issueReplyBody"), exact: true }).fill("Member reply");
     await thread.getByRole("button", { name: t("issueSend"), exact: true }).click();
@@ -65,7 +67,8 @@ test("a member sees not found when the owner deletes the issue they have open", 
       if (request.isNavigationRequest() && request.frame() === reader.mainFrame()) documentRequests.push(request.url());
     });
     await issueLink(page, title).click();
-    await page.getByRole("button", { name: t("issueDelete"), exact: true }).click();
+    await page.getByRole("button", { name: t("issueMoreActions"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("issueDelete"), exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: t("issueConfirmDelete") });
     await confirmation.getByRole("button", { name: t("issueConfirmDelete"), exact: true }).click();
 

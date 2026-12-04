@@ -1101,6 +1101,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       <Suspense fallback={<OverlayLoading />}>
         <IssuePeekDrawer
           issueRef={peekIssueId}
+          issueIds={visibleIssueIds}
+          onSelectIssue={setPeekIssueId}
           statuses={statuses}
           statusName={statusName}
           workflows={workflows}

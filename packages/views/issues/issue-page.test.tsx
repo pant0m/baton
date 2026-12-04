@@ -320,16 +320,25 @@ test.each(["title", "description", "body"] as const)("%s conflict can discard an
 });
 
 async function edit(field: "title" | "description" | "body", text: string) {
-  const labels = {
-    title: [t("issueEditTitle"), t("issueTitle")],
-    description: [t("issueEditDescription"), t("issueDescription")],
-    body: [t("issueEditComment"), t("issueEditCommentBody")],
-  } as const;
-  fireEvent.click(await getButton(labels[field][0]));
-  const textbox = screen.getByRole("textbox", { name: labels[field][1] });
+  if (field === "title") {
+    fireEvent.click(await screen.findByRole("heading", { level: 1 }));
+    const textbox = screen.getByRole("textbox", { name: t("issueTitle") });
+    fireEvent.change(textbox, { target: { value: text } });
+    fireEvent.blur(textbox);
+    return;
+  }
+  if (field === "body") {
+    fireEvent.click(await getButton(t("commentMoreActions")));
+    fireEvent.click(await screen.findByRole("menuitem", { name: t("issueEditComment") }));
+    const textbox = screen.getByRole("textbox", { name: t("issueEditCommentBody") });
+    fireEvent.change(textbox, { target: { value: text } });
+    click(t("save"));
+    return;
+  }
+  fireEvent.click(await getButton(t("issueEditDescription")));
+  const textbox = screen.getByRole("textbox", { name: t("issueDescription") });
   fireEvent.change(textbox, { target: { value: text } });
-  if (field === "title") fireEvent.blur(textbox);
-  else click(t("save"));
+  click(t("save"));
 }
 
 test("status uses the project workflow and handoff confirmation and sends no revision", async () => {
@@ -407,8 +416,9 @@ test("timeline displays a deleted root with a note reply and enforces comment ac
   expect(await screen.findByText(t("issueCommentDeleted"))).toBeTruthy();
   expect(screen.getByText("A note reply")).toBeTruthy();
   expect(screen.getByText(t("issueCommentNote"))).toBeTruthy();
-  expect(screen.queryByRole("button", { name: t("issueEditComment") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("issueDeleteComment") })).toBeNull();
+  fireEvent.click(await getButton(t("commentMoreActions")));
+  expect(screen.queryByRole("menuitem", { name: t("issueEditComment") })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: t("issueDeleteComment") })).toBeNull();
   expect(screen.getAllByRole("button", { name: t("issueReply") })).toHaveLength(1);
 });
 
@@ -498,9 +508,14 @@ test("files lists description and comment attachments and pin toggles", async ()
   const { writes } = mount();
   expect((await screen.findByRole("link", { name: "Guide.pdf" })).getAttribute("href")).toBe(`https://baton.test${file.url}?download=1`);
   expect(screen.getByRole("link", { name: "Photo.png" }).getAttribute("href")).toBe("https://baton.test" + upload.url);
-  fireEvent.click(await getButton(t("issuePin")));
-  fireEvent.click(await getButton(t("issueUnpin")));
-  await getButton(t("issuePin"));
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionPinToSidebar") }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueActionUnpinFromSidebar") }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  expect(await screen.findByRole("menuitem", { name: t("issueActionPinToSidebar") })).toBeTruthy();
   expect(writes.map(({ method, body }) => [method, body])).toEqual([
     ["POST", { item_type: "issue", item_id: parent.id }], ["DELETE", undefined],
   ]);
@@ -510,7 +525,8 @@ test("deletion explains child preservation and navigates only after confirmation
   let finish!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { finish = resolve; });
   const { navigation, writes } = mount({ respond: ({ method }) => method === "DELETE" ? response : undefined });
-  fireEvent.click(await getButton(t("issueDelete")));
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("issueDelete") }));
   expect(screen.getByText(t("issueDeleteWarning"))).toBeTruthy();
   expect(writes).toHaveLength(0);
   click(t("issueConfirmDelete"));
@@ -521,12 +537,12 @@ test("deletion explains child preservation and navigates only after confirmation
 
 test("title Escape cancels and Enter saves a nonblank trimmed title", async () => {
   const { writes } = mount();
-  fireEvent.click(await getButton(t("issueEditTitle")));
+  fireEvent.click(await screen.findByRole("heading", { level: 1 }));
   fill(t("issueTitle"), "Unsaved");
   fireEvent.keyDown(screen.getByRole("textbox", { name: t("issueTitle") }), { key: "Escape" });
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(parent.title);
   expect(writes).toHaveLength(0);
-  click(t("issueEditTitle"));
+  fireEvent.click(screen.getByRole("heading", { level: 1 }));
   const control = screen.getByRole("textbox", { name: t("issueTitle") });
   fill(t("issueTitle"), "   ");
   fireEvent.keyDown(control, { key: "Enter" });
@@ -675,7 +691,8 @@ test.each([
 ] as const)("issue delete visibility for $role with creator $creator", async ({ role, creator, allowed }) => {
   mount({ role, creator, respond: ({ method }) => method === "DELETE" ? failure("forbidden", 403) : undefined });
   await screen.findByRole("heading", { level: 1 });
-  const remove = screen.queryByRole("button", { name: t("issueDelete") });
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  const remove = screen.queryByRole("menuitem", { name: t("issueDelete") });
   expect(!!remove).toBe(allowed);
   if (remove) {
     fireEvent.click(remove);
@@ -755,8 +772,9 @@ test("a member can manage their own comment and its edit form omits file uploads
   mount({ role: "member", comments: [comment({ author: { type: "member", id: me.user.id } })] });
   const article = (await screen.findByText("Initial comment")).closest("article");
   if (!article) throw Error("Comment article is missing");
-  expect(within(article).getByRole("button", { name: t("issueDeleteComment") })).toBeTruthy();
-  fireEvent.click(within(article).getByRole("button", { name: t("issueEditComment") }));
+  fireEvent.click(within(article).getByRole("button", { name: t("commentMoreActions") }));
+  expect(await screen.findByRole("menuitem", { name: t("issueDeleteComment") })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("issueEditComment") }));
   expect(within(article).getByLabelText(t("issueEditCommentBody"))).toBeTruthy();
   expect(within(article).queryByLabelText(t("issueAttachFiles"))).toBeNull();
 });
@@ -802,13 +820,13 @@ test.each([
     reads++;
     return Response.json({ pins: [] });
   } });
-  const pin = await getButton(t("issuePin"));
+  fireEvent.click(await getButton(t("issueMoreActions")));
+  const pin = await screen.findByRole("menuitem", { name: t("issueActionPinToSidebar") });
   await waitFor(() => expect((pin as HTMLButtonElement).disabled).toBe(false));
   const initialReads = reads;
   fireEvent.click(pin);
   expect((await screen.findByText(message)).closest('[role="alert"]')).toBeTruthy();
   expect(reads - initialReads).toBe(refreshes);
-  expect(pin.getAttribute("aria-pressed")).toBeNull();
 });
 
 test("unresolved parents show loading then a fallback with no raw IDs", async () => {

@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { paths, useMarkIssueDuplicateMutation, type Issue } from "@baton/core";
-import { Button, Field, Input, PropertyRow } from "@baton/ui";
+import { Button, Field, PropertyRow } from "@baton/ui";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { IssueHoverCard } from "../shared/issue-hover-card";
+import { IssueLookupInput } from "./issue-lookup-input";
 
 export function IssueDuplicateRelation({ issue, editing, onClose }: {
   issue: Issue;
@@ -44,11 +45,20 @@ export function IssueDuplicateRelation({ issue, editing, onClose }: {
       void change.mutateAsync({ id: issue.id, duplicateOf: target }).then(close).catch(() => undefined);
     }}>
       <Field label={t("issueDuplicateInputLabel")}>
-        {props => <Input {...props} autoFocus placeholder={t("issueDuplicateInputPlaceholder")} value={draft}
-          disabled={change.isPending} onChange={event => {
-            setDraft(event.target.value);
-            if (change.isError) change.reset();
-          }} />}
+        {props => (
+          <IssueLookupInput
+            {...props}
+            autoFocus
+            placeholder={t("issueDuplicateInputPlaceholder")}
+            value={draft}
+            excludeIssueId={issue.id}
+            disabled={change.isPending}
+            onValueChange={next => {
+              setDraft(next);
+              if (change.isError) change.reset();
+            }}
+          />
+        )}
       </Field>
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" type="submit" disabled={!target} loading={change.isPending}>{t("issueDuplicateConfirm")}</Button>

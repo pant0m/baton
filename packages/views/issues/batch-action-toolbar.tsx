@@ -63,6 +63,7 @@ export function BatchActionToolbar({
   members,
   agents,
   projects,
+  placement = "fixed",
   onClearSelection,
   onCompleted,
 }: {
@@ -74,6 +75,7 @@ export function BatchActionToolbar({
   members: readonly Member[];
   agents?: readonly Agent[];
   projects: readonly ProjectListItem[];
+  placement?: "fixed" | "inline";
   onClearSelection: () => void;
   onCompleted: (result: BatchIssuesResult, banner: BatchOutcomeBanner) => void;
 }) {
@@ -123,7 +125,9 @@ export function BatchActionToolbar({
         role="toolbar"
         aria-label={t("batchToolbarLabel")}
         data-batch-toolbar=""
-        className="fixed inset-x-0 bottom-5 z-30 mx-auto grid w-fit max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"
+        className={placement === "inline"
+          ? "grid w-full gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2"
+          : "fixed inset-x-0 bottom-5 z-30 mx-auto grid w-fit max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"}
       >
         {actionError && !confirmDelete && (
           <Callout tone="warning" role="alert">

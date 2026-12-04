@@ -62,6 +62,7 @@ export type IssueViewState = IssueDisplayOptions & {
   collapsedColumns: readonly string[];
   collapsedColumnsConfigured: boolean;
   expandedIssueSections: readonly IssueSection[];
+  issueDetailSidebarOpen: boolean;
   filters: {
     workspace: IssueViewFilters;
     projects: Readonly<Record<string, IssueViewFilters | undefined>>;
@@ -82,6 +83,8 @@ export type IssueViewState = IssueDisplayOptions & {
   toggleCollapsedColumn(statusKey: string): void;
   setCollapsedColumns(keys: readonly string[], options?: { configured?: boolean }): void;
   setIssueSectionOpen(section: IssueSection, open: boolean): void;
+  setIssueDetailSidebarOpen(open: boolean): void;
+  toggleIssueDetailSidebar(): void;
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
   /** Shows a saved view on one page. Filters remembered for other pages stay as they are. */
   applyView(projectId: string | undefined, view: AppliedIssueView): void;
@@ -167,6 +170,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     collapsedColumns: [],
     collapsedColumnsConfigured: false,
     expandedIssueSections: [],
+    issueDetailSidebarOpen: true,
     ...DEFAULT_ISSUE_DISPLAY,
     filters: { workspace: {}, projects: {} },
     activeViews: { projects: {} },
@@ -202,6 +206,8 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         ? [...new Set([...expandedIssueSections, section])]
         : expandedIssueSections.filter(value => value !== section),
     })),
+    setIssueDetailSidebarOpen: issueDetailSidebarOpen => set({ issueDetailSidebarOpen }),
+    toggleIssueDetailSidebar: () => set(({ issueDetailSidebarOpen }) => ({ issueDetailSidebarOpen: !issueDetailSidebarOpen })),
     setFilters: (projectId, next) => set(({ filters }) => ({
       filters: projectId === undefined ? { ...filters, workspace: next } :
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
@@ -238,15 +244,18 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     partialize: ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
+      issueDetailSidebarOpen,
     }) => ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
+      issueDetailSidebarOpen,
     }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
       const raw = stored as Partial<Record<
         | "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews"
-        | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties" | "expandedIssueSections",
+        | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties" | "expandedIssueSections"
+        | "issueDetailSidebarOpen",
         unknown
       >>;
       const parsed = savedFilters.safeParse(raw.filters);
@@ -271,6 +280,8 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         includeSubtasks: typeof raw.includeSubtasks === "boolean" ? raw.includeSubtasks : current.includeSubtasks,
         cardProperties: parsedCardProps.success ? [...new Set(parsedCardProps.data)] : current.cardProperties,
         expandedIssueSections: parsedSections.success ? [...new Set(parsedSections.data)] : current.expandedIssueSections,
+        issueDetailSidebarOpen: typeof raw.issueDetailSidebarOpen === "boolean"
+          ? raw.issueDetailSidebarOpen : current.issueDetailSidebarOpen,
         hiddenColumns: Array.isArray(raw.hiddenColumns) && raw.hiddenColumns.every(k => typeof k === "string")
           ? [...new Set(raw.hiddenColumns)] : current.hiddenColumns,
         collapsedColumns: Array.isArray(raw.collapsedColumns) && raw.collapsedColumns.every(k => typeof k === "string")

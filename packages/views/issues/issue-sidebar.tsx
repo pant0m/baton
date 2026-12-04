@@ -12,11 +12,12 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { AttachmentList } from "./attachment-list";
 import { ReviewDeliveryConfirm } from "./handoff-confirm";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
-import { memberName, SquadAssigneeBadge } from "./issue-display";
+import { issueCreationText, IssueTime, memberName, SquadAssigneeBadge } from "./issue-display";
 import { IssuePeerAsksSection } from "./issue-peer-asks-section";
 import { IssueProperty, SavedIssueProperty, useFieldSave, type IssueSave } from "./issue-property-field";
 import { IssueQuickActionsSection } from "./issue-quick-actions-section";
 import { IssueRelations } from "./issue-relations";
+import { SidebarSection } from "./issue-section";
 import { IssueStatusProperty } from "./issue-status-property";
 import { IssueWakeupsSection } from "./issue-wakeups-section";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
@@ -59,7 +60,7 @@ function LabelsProperty({ issue, save, initialOpen, onDismiss }: {
   </div>;
 }
 
-export function IssueSidebar({ issue, statuses, members, agents, squads: squadsProp, projects, membersReady, membersTruncated, projectsReady, lookupFeedback, apiBase, save }: {
+export function IssueSidebar({ issue, statuses, members, agents, squads: squadsProp, projects, membersReady, membersTruncated, projectsReady, lookupFeedback, apiBase, save, id = "issue-properties", className }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members: readonly Member[];
@@ -72,6 +73,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   lookupFeedback: ReactNode;
   apiBase: string;
   save: IssueSave;
+  id?: string;
+  className?: string;
 }) {
   const [selectedProject, setSelectedProject] = useState("");
   const [needsDelivery, setNeedsDelivery] = useState(false);
@@ -143,44 +146,46 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
   const assigneeHealth = issue.assignee?.type === "agent" ? workload.get(issue.assignee.id) : undefined;
   const hasHealth = assigneeHealth && (assigneeHealth.machineName || assigneeHealth.cliKind ||
     assigneeHealth.configuredModel || assigneeHealth.lastRunStatus);
-  return <aside id="issue-properties" tabIndex={-1} aria-label={t("issueFields")}
-    className="grid min-w-0 content-start gap-3 self-start rounded-panel border border-divider/80 bg-surface p-4">
+  return <aside id={id} tabIndex={-1} aria-label={t("issueFields")}
+    className={`grid min-w-0 content-start gap-3 self-start rounded-panel border border-divider/80 bg-surface p-4 ${className ?? ""}`}>
     {lookupFeedback}
-    <div className="grid gap-1">
-      <IssueStatusProperty issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads}
-        members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
-      <IssueAssigneeProperty issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated}
-        agents={agents} squads={squads} workload={workload} save={save} />
-      {issue.assignee?.type === "squad" && <SquadAssigneeBadge squadId={issue.assignee.id} squads={squads} agents={agents} />}
-      <SavedIssueProperty label={t("issueOwnerLabel")} hint={t("issueOwnerHint")} value={issue.ownerId ?? ""} disabled={!membersReady}
-        display={issue.ownerId ? memberName(issue.ownerId, membersReady ? members : undefined, membersTruncated) : t("issueOwnerUnset")}
-        options={[{ id: "", label: t("issueOwnerUnset") }, ...members.map(member => ({
-          id: member.userId, label: member.name, description: member.email,
-        }))]} onSave={value => save({ ownerId: value || null })} />
-      {show("priority") && <SavedIssueProperty label={properties.priority.label} value={issue.priority} display={projectPriorityLabel(issue.priority)}
-        initialOpen={requested === "priority"} onDismiss={dismiss("priority")}
-        options={Object.entries(projectPriorities).map(([value, label]) => ({ id: value, label: t(label) }))}
-        onSave={async priority => {
-          if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
-            await save({ priority });
-          }
-        }} />}
-      {issueTypes && show("type") && <Suspense fallback={null}>
-        <IssueTypeFields issue={issue} issueTypes={issueTypes} save={save} initialOpen={requested === "type"} onDismiss={dismiss("type")} />
-      </Suspense>}
-      {show("project") && <IssueProperty label={properties.project.label} value={projectValue}
-        display={projectValue ? projects.find(project => project.id === projectValue)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
-        disabled={!projectsReady || needsDelivery} loading={projectField.pending} error={needsDelivery ? undefined : projectField.error}
-        initialOpen={requested === "project"} onDismiss={dismiss("project")}
-        options={[{ id: "", label: t("issueNoProject") }, ...projects.map(project => ({ id: project.id, label: project.name }))]}
-        onSelect={id => { if (id !== (issue.projectId ?? "")) changeProject(id); }} />}
-      {show("labels") && <LabelsProperty issue={issue} save={save} initialOpen={requested === "labels"} onDismiss={dismiss("labels")} />}
-      {(properties.dates.present || datesOpen) && <Suspense fallback={null}>
-        <IssueDateProperty issue={issue} save={save} open={datesOpen} onOpenChange={setDatesOpen} />
-      </Suspense>}
-      {addItems.length > 0 && <Menu label={t("issueAddProperty")} align="end" items={addItems} triggerClassName="min-h-7 px-1.5 text-caption"
-        icon={<span className="flex items-center gap-1.5"><PlusIcon />{t("issueAddProperty")}</span>} />}
-    </div>
+    <SidebarSection title={t("issueSidebarProperties")} borderTop={false}>
+      <div className="grid gap-1">
+        <IssueStatusProperty issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads}
+          members={membersReady ? members : undefined} membersTruncated={membersTruncated} save={save} projectPending={projectPending} />
+        <IssueAssigneeProperty issue={issue} statuses={statuses} members={membersReady ? members : undefined} membersTruncated={membersTruncated}
+          agents={agents} squads={squads} workload={workload} save={save} />
+        {issue.assignee?.type === "squad" && <SquadAssigneeBadge squadId={issue.assignee.id} squads={squads} agents={agents} />}
+        <SavedIssueProperty label={t("issueOwnerLabel")} hint={t("issueOwnerHint")} value={issue.ownerId ?? ""} disabled={!membersReady}
+          display={issue.ownerId ? memberName(issue.ownerId, membersReady ? members : undefined, membersTruncated) : t("issueOwnerUnset")}
+          options={[{ id: "", label: t("issueOwnerUnset") }, ...members.map(member => ({
+            id: member.userId, label: member.name, description: member.email,
+          }))]} onSave={value => save({ ownerId: value || null })} />
+        {show("priority") && <SavedIssueProperty label={properties.priority.label} value={issue.priority} display={projectPriorityLabel(issue.priority)}
+          initialOpen={requested === "priority"} onDismiss={dismiss("priority")}
+          options={Object.entries(projectPriorities).map(([value, label]) => ({ id: value, label: t(label) }))}
+          onSave={async priority => {
+            if (priority === "none" || priority === "urgent" || priority === "high" || priority === "medium" || priority === "low") {
+              await save({ priority });
+            }
+          }} />}
+        {issueTypes && show("type") && <Suspense fallback={null}>
+          <IssueTypeFields issue={issue} issueTypes={issueTypes} save={save} initialOpen={requested === "type"} onDismiss={dismiss("type")} />
+        </Suspense>}
+        {show("project") && <IssueProperty label={properties.project.label} value={projectValue}
+          display={projectValue ? projects.find(project => project.id === projectValue)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
+          disabled={!projectsReady || needsDelivery} loading={projectField.pending} error={needsDelivery ? undefined : projectField.error}
+          initialOpen={requested === "project"} onDismiss={dismiss("project")}
+          options={[{ id: "", label: t("issueNoProject") }, ...projects.map(project => ({ id: project.id, label: project.name }))]}
+          onSelect={id => { if (id !== (issue.projectId ?? "")) changeProject(id); }} />}
+        {show("labels") && <LabelsProperty issue={issue} save={save} initialOpen={requested === "labels"} onDismiss={dismiss("labels")} />}
+        {(properties.dates.present || datesOpen) && <Suspense fallback={null}>
+          <IssueDateProperty issue={issue} save={save} open={datesOpen} onOpenChange={setDatesOpen} />
+        </Suspense>}
+        {addItems.length > 0 && <Menu label={t("issueAddProperty")} align="end" items={addItems} triggerClassName="min-h-7 px-1.5 text-caption"
+          icon={<span className="flex items-center gap-1.5"><PlusIcon />{t("issueAddProperty")}</span>} />}
+      </div>
+    </SidebarSection>
     {needsDelivery && <ReviewDeliveryConfirm issueId={issue.id}
       explanation={t("reviewProjectTransfer", { project: projects.find(p => p.id === selectedProject)?.name ?? t("issueUnknownProject") })}
       pending={projectField.pending} error={projectField.error}
@@ -201,5 +206,18 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     <Suspense fallback={null}><IssueEnvironmentsSection issueId={issue.id} projectId={issue.projectId} /></Suspense>
     <IssuePeerAsksSection issueId={issue.id} agents={agents} />
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
+    <footer className="grid gap-1 border-t border-divider pt-3 text-caption text-muted wrap-anywhere">
+      <span>{issueCreationText(issue, membersReady ? members : undefined, membersTruncated, agents)}</span>
+      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="inline-flex items-baseline gap-1">
+          {t("issueCreatedAt")} <IssueTime value={issue.createdAt} />
+        </span>
+        {issue.updatedAt && issue.updatedAt !== issue.createdAt && (
+          <span className="inline-flex items-baseline gap-1">
+            <span aria-hidden="true">·</span> {t("issueUpdatedAt")} <IssueTime value={issue.updatedAt} />
+          </span>
+        )}
+      </span>
+    </footer>
   </aside>;
 }

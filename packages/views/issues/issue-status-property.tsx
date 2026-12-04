@@ -11,11 +11,11 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { HandoffConfirm } from "./handoff-confirm";
 import { memberName } from "./issue-display";
-import { IssueProperty, useFieldSave, type IssueSave } from "./issue-property-field";
+import { IssueProperty, IssuePropertyChip, useFieldSave, type IssueSave } from "./issue-property-field";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 
-export function IssueStatusProperty({ issue, issueTypes, statuses, agents, squads, members, membersTruncated, save, projectPending }: {
+export function IssueStatusProperty({ issue, issueTypes, statuses, agents, squads, members, membersTruncated, save, projectPending, variant = "row", align }: {
   issue: IssueDetail;
   issueTypes?: readonly IssueType[];
   statuses: readonly Status[];
@@ -25,6 +25,8 @@ export function IssueStatusProperty({ issue, issueTypes, statuses, agents, squad
   membersTruncated?: boolean;
   save: IssueSave;
   projectPending: boolean;
+  variant?: "row" | "chip";
+  align?: "start" | "end";
 }) {
   const api = useApi();
   const { id } = useWorkspace();
@@ -55,27 +57,52 @@ export function IssueStatusProperty({ issue, issueTypes, statuses, agents, squad
   }, [apply, handoff, pendingMemberDeparted]);
   const value = handoff?.status ?? (field.pending ? selected : issue.statusKey);
   const color = statuses.find(item => item.key === value)?.color;
-  return <div className="grid gap-2">
+  const decoration = color && <ColorSwatch color={color} className="size-2! shrink-0 border-0!" />;
+  const disabled = !steps?.length || projectPending || !!handoff;
+  const options = (steps ?? []).map(step => ({ id: step.statusKey, label: status(step.statusKey) }));
+  async function handleSelect(next: string) {
+    if (!steps?.some(step => step.statusKey === next) || next === issue.statusKey) return;
+    field.setError(undefined);
+    const confirmation = reviewMove.checkMove(issue, next, steps);
+    if (confirmation && await confirmation) return;
+    const requiresReview = steps.find(step => step.statusKey === next)?.requiresReview;
+    const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
+    if (target) {
+      setHandoff({ status: next, member: target.id });
+    } else if (!start.confirmBacklogExit([{ issue, workflow: resolved }], next, defer => apply(next, undefined, defer))) {
+      apply(next);
+    }
+  }
+  const picker = variant === "chip" ? (
+    <IssuePropertyChip
+      label={t("issueStatus")}
+      value={value}
+      display={status(value)}
+      decoration={decoration}
+      disabled={disabled}
+      loading={field.pending}
+      align={align}
+      options={options}
+      onSelect={next => { void handleSelect(next); }}
+    />
+  ) : (
+    <IssueProperty
+      label={t("issueStatus")}
+      value={value}
+      display={status(value)}
+      error={field.error}
+      decoration={decoration}
+      disabled={disabled}
+      loading={field.pending}
+      options={options}
+      onSelect={next => { void handleSelect(next); }}
+    />
+  );
+  return <div className={variant === "chip" ? "inline-flex items-center" : "grid gap-2"}>
     {reviewMove.dialog}
     {start.dialog}
-    <IssueProperty label={t("issueStatus")} value={value} display={status(value)} error={field.error}
-      decoration={color && <ColorSwatch color={color} className="size-2! shrink-0 border-0!" />}
-      disabled={!steps?.length || projectPending || !!handoff} loading={field.pending}
-      options={(steps ?? []).map(step => ({ id: step.statusKey, label: status(step.statusKey) }))}
-      onSelect={async next => {
-        if (!steps?.some(step => step.statusKey === next) || next === issue.statusKey) return;
-        field.setError(undefined);
-        const confirmation = reviewMove.checkMove(issue, next, steps);
-        if (confirmation && await confirmation) return;
-        const requiresReview = steps.find(step => step.statusKey === next)?.requiresReview;
-        const target = handoffTarget(issue, next, steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
-        if (target) {
-          setHandoff({ status: next, member: target.id });
-        } else if (!start.confirmBacklogExit([{ issue, workflow: resolved }], next, defer => apply(next, undefined, defer))) {
-          apply(next);
-        }
-      }} />
-    <LoadFeedback queries={issue.projectId ? [project, workflows] : [workflows]} />
+    {picker}
+    {variant === "row" && <LoadFeedback queries={issue.projectId ? [project, workflows] : [workflows]} />}
     {handoff && !pendingMemberDeparted && <HandoffConfirm
       member={members ? memberName(handoff.member, members, membersTruncated) : t("issueConfiguredHandler")} status={status(handoff.status)}
       reviewIssueId={steps?.find((step) => step.statusKey === handoff.status)?.requiresReview ? issue.id : undefined}

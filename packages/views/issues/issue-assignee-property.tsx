@@ -6,10 +6,10 @@ import { isSquadSelectable } from "../shared/actor-options";
 import { workloadOptionLabel } from "../shared/agent-workload";
 import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { actorLabel } from "./issue-display";
-import { IssueProperty, useFieldSave, type IssueSave, type PropertyOption } from "./issue-property-field";
+import { IssueProperty, IssuePropertyChip, useFieldSave, type IssueSave, type PropertyOption } from "./issue-property-field";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 
-export function IssueAssigneeProperty({ issue, statuses, members, membersTruncated, agents, squads, workload, save }: {
+export function IssueAssigneeProperty({ issue, statuses, members, membersTruncated, agents, squads, workload, save, variant = "row", align }: {
   issue: IssueDetail;
   statuses: readonly Status[];
   members?: readonly Member[];
@@ -18,6 +18,8 @@ export function IssueAssigneeProperty({ issue, statuses, members, membersTruncat
   squads?: readonly Squad[];
   workload: ReadonlyMap<string, AgentWorkload>;
   save: IssueSave;
+  variant?: "row" | "chip";
+  align?: "start" | "end";
 }) {
   const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
   const field = useFieldSave();
@@ -45,17 +47,41 @@ export function IssueAssigneeProperty({ issue, statuses, members, membersTruncat
     ...actors.filter(actor => !recentIds.has(actor.id))];
   if (current && !byId.has(current)) options.splice(1, 0, { id: current, label: display, disabled: true });
 
+  const disabled = !members && !agents && !squads;
+  function handleSelect(next: string) {
+    if (next === current) return;
+    const decoded = decodeActorKey(next);
+    assignment.confirmAssignment([issue], decoded, statusKey => {
+      if (decoded) recordPick(decoded);
+      setSelected(next);
+      void field.run(() => save({ assignee: decoded, ...(statusKey && { statusKey }) }));
+    });
+  }
+
   return <>
-    <IssueProperty label={t("issueAssignee")} display={display} value={value} options={options} error={field.error}
-      disabled={!members && !agents && !squads} loading={field.pending} onSelect={next => {
-        if (next === current) return;
-        const decoded = decodeActorKey(next);
-        assignment.confirmAssignment([issue], decoded, statusKey => {
-          if (decoded) recordPick(decoded);
-          setSelected(next);
-          void field.run(() => save({ assignee: decoded, ...(statusKey && { statusKey }) }));
-        });
-      }} />
+    {variant === "chip" ? (
+      <IssuePropertyChip
+        label={t("issueAssignee")}
+        display={display}
+        value={value}
+        options={options}
+        disabled={disabled}
+        loading={field.pending}
+        align={align}
+        onSelect={handleSelect}
+      />
+    ) : (
+      <IssueProperty
+        label={t("issueAssignee")}
+        display={display}
+        value={value}
+        options={options}
+        error={field.error}
+        disabled={disabled}
+        loading={field.pending}
+        onSelect={handleSelect}
+      />
+    )}
     {assignment.dialog}
   </>;
 }

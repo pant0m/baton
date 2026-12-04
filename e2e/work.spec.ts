@@ -445,11 +445,13 @@ test("issue page: edit description, comment, reply, edit and delete a comment wi
   await page.getByRole("textbox", { name: t("issueReplyBody"), exact: true }).fill("Changelog updated");
   await root.getByRole("button", { name: t("issueSend"), exact: true }).click();
   await expect(page.getByText("Changelog updated", { exact: true })).toBeVisible();
-  await root.getByRole("button", { name: t("issueEditComment"), exact: true }).click();
+  await root.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("issueEditComment"), exact: true }).click();
   await page.getByRole("textbox", { name: t("issueEditCommentBody"), exact: true }).fill("Review the changelog");
   await page.getByRole("button", { name: t("save"), exact: true }).click();
   const updated = page.getByRole("article").filter({ hasText: "Review the changelog" });
-  await updated.getByRole("button", { name: t("issueDeleteComment"), exact: true }).click();
+  await updated.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("issueDeleteComment"), exact: true }).click();
   await page.getByRole("dialog", { name: t("issueConfirmDeleteComment") })
     .getByRole("button", { name: t("issueConfirmDeleteComment"), exact: true }).click();
   await expect(page.getByText(t("issueCommentDeleted"), { exact: true })).toBeVisible();
@@ -467,7 +469,8 @@ test("pin an issue and reorder pins in the sidebar", async ({ page }) => {
   const pins = column(page, t("sidebarPins"));
   for (const title of ["First pin", "Second pin"]) {
     await issueLink(page.getByRole("main"), title).click();
-    await page.getByRole("button", { name: t("issuePin"), exact: true }).click();
+    await page.getByRole("button", { name: t("issueMoreActions"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("issueActionPinToSidebar"), exact: true }).click();
     await expect(pins.getByRole("link", { name: new RegExp(title) })).toBeVisible();
     await openBoard(page);
   }

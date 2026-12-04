@@ -4,9 +4,9 @@ import {
   useUpdateCommentMutation,
   type Actor, type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog, Menu, MoreHorizontalIcon, useCopy, type MenuItem } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
@@ -14,6 +14,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { runWaitLabel } from "../runs/run-display";
+import { useCommentDraft } from "../shared/issue-view-provider";
 import { AttachmentLinks } from "./attachment-list";
 import { BusyRunDialog } from "./busy-run-dialog";
 import {
@@ -31,7 +32,18 @@ import { Markdown } from "../shared/markdown";
 import { findById, findMember } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
 
-export type CommentContext = { issueId: string; assignee?: Actor | null; agents?: readonly Agent[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; apiBase: string };
+export type CommentContext = {
+  issueId: string;
+  issueIdentifier?: string;
+  assignee?: Actor | null;
+  agents?: readonly Agent[];
+  members: readonly Member[];
+  membersReady: boolean;
+  membersTruncated?: boolean;
+  apiBase: string;
+  highlightedCommentId?: string | null;
+  onCreateSubtaskFromComment?: (comment: Comment) => void;
+};
 type Context = CommentContext;
 type ThreadProps = Context & { root?: Comment; replies: readonly Comment[]; afterComment?: (comment: Comment) => ReactNode; footer?: ReactNode };
 type Receipt = Pick<CreateCommentResponse, "triggeredRuns" | "runInputs">;
@@ -42,7 +54,9 @@ export function NewComment({ issueId, assignee, agents, members, membersReady, m
   const api = useApi();
   const { id, slug } = useWorkspace();
   const send = useCreateCommentMutation(api, id);
+  const { readDraft, saveDraft, clearDraft } = useCommentDraft(issueId, replyToId);
   const [generation, setGeneration] = useState(0);
+  const [initialBody, setInitialBody] = useState(() => readDraft());
   const [receipt, setReceipt] = useState<Receipt>();
   const triggeredRuns = receipt?.triggeredRuns.filter(run =>
     !receipt.runInputs.some(input => input.runId === run.id && input.kind === "steer_comment")) ?? [];
@@ -60,6 +74,8 @@ export function NewComment({ issueId, assignee, agents, members, membersReady, m
       const { triggeredRuns, runInputs } = await send.mutateAsync({ issueId, input });
       attempt.current = null;
       setBusy(undefined);
+      clearDraft();
+      setInitialBody("");
       if (triggeredRuns.length || runInputs.length) setReceipt({ triggeredRuns, runInputs });
       else {
         setReceipt(undefined);
@@ -73,10 +89,11 @@ export function NewComment({ issueId, assignee, agents, members, membersReady, m
   }
 
   return <>
-    {(!replyToId || !close || !receipt) && <CommentEditor key={generation} issueId={issueId} replyToId={replyToId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
+    {(!replyToId || !close || !receipt) && <CommentEditor key={generation} initial={initialBody} issueId={issueId} replyToId={replyToId} members={members} membersReady={membersReady} membersTruncated={membersTruncated}
       label={t(replyToId ? "issueReplyBody" : "issueCommentBody")} comment="create" compact={compact}
       submitLabel={t(inline ? "issueSendReply" : "issueSend")} autoFocus={!!replyToId && !inline} assignee={assignee} recipientAgents={agents}
       pending={send.isPending} error={busy ? undefined : error} onCancel={close}
+      onMarkdownChange={saveDraft}
       onDraftChange={() => { attempt.current = null; }}
       onSubmit={(body, attachmentIds, isNote) => {
         const nextInput = attempt.current ?? {
@@ -236,8 +253,11 @@ function LiveComment({
   const { me } = useAuth();
   const remove = useDeleteCommentMutation(api, id);
   const tray = useOptionalAnnotationTray();
+  const { copy: writeClipboard } = useCopy();
+  const articleRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState<string>();
   const [action, setAction] = useState<"reply" | "edit" | "delete">();
   const canManage = role === "owner" || role === "admin" ||
     (comment.author.type === "member" && comment.author.id === me.user.id);
@@ -245,6 +265,67 @@ function LiveComment({
   const author = actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents);
   const authorAgent = comment.author.type === "agent" ? findById(context.agents, comment.author.id) : undefined;
   const authorMember = comment.author.type === "member" ? findMember(context.members, comment.author.id) : undefined;
+  const highlighted = context.highlightedCommentId === comment.id;
+
+  useEffect(() => {
+    if (!highlighted) return;
+    articleRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [highlighted]);
+
+  useEffect(() => {
+    if (!copiedNotice) return;
+    const timer = window.setTimeout(() => setCopiedNotice(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedNotice]);
+
+  function copyWithNotice(value: string, label: string) {
+    void writeClipboard(value).then(ok => {
+      if (ok) setCopiedNotice(label);
+    });
+  }
+
+  function commentPermalink() {
+    const base = context.issueIdentifier
+      ? paths.issue(slug, context.issueIdentifier)
+      : (typeof window !== "undefined" ? window.location.pathname : paths.issue(slug, context.issueId));
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}${base}#comment-${comment.id}`;
+  }
+
+  const menuItems: MenuItem[] = [
+    {
+      id: "copy-text",
+      label: t("commentActionCopyText"),
+      onSelect: () => copyWithNotice(comment.body, t("commentTextCopied")),
+    },
+    {
+      id: "copy-link",
+      label: t("commentActionCopyLink"),
+      onSelect: () => copyWithNotice(commentPermalink(), t("commentLinkCopied")),
+    },
+    ...(context.onCreateSubtaskFromComment ? [{
+      id: "create-subtask",
+      label: t("commentActionCreateSubtask"),
+      onSelect: () => context.onCreateSubtaskFromComment?.(comment),
+    }] : []),
+    ...(canManage ? [
+      {
+        id: "edit",
+        label: t("issueEditComment"),
+        separatorBefore: true,
+        onSelect: () => setAction("edit"),
+      },
+      {
+        id: "delete",
+        label: t("issueDeleteComment"),
+        danger: true,
+        onSelect: () => {
+          remove.reset();
+          setAction("delete");
+        },
+      },
+    ] : []),
+  ];
 
   function checkSelection() {
     const container = bodyRef.current;
@@ -261,10 +342,18 @@ function LiveComment({
     setSelectedQuote(text);
   }
 
-  return <article id={`comment-${comment.id}`} className={embedded ? "grid min-w-0 gap-2"
-    : "grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)"}>
-    <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption text-muted">
-      <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
+  return <article
+    ref={articleRef}
+    id={`comment-${comment.id}`}
+    data-highlighted={highlighted ? "true" : undefined}
+    className={`group/comment grid min-w-0 gap-2 transition-shadow ${
+      embedded
+        ? (highlighted ? "rounded-control p-2 ring-2 ring-action/60 bg-info-surface/20" : "")
+        : `rounded-panel border bg-surface p-3 shadow-(--shadow-card) ${highlighted ? "border-action/60 ring-2 ring-action/50 bg-info-surface/15" : "border-divider"}`
+    }`}
+  >
+    <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted">
+      <span className="inline-flex min-w-0 items-center gap-1.5">
         {author !== t("issueMemberUnavailable") &&
           <Avatar
             name={author}
@@ -280,6 +369,36 @@ function LiveComment({
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
       {isRoot && comment.resolvedAt && <Badge tone="success">{t("commentResolvedBadge")}</Badge>}
       <CommentSteering steering={comment.steering} />
+      {copiedNotice && (
+        <span role="status" className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-muted">
+          {copiedNotice}
+        </span>
+      )}
+      {!action && (
+        <div className="ms-auto flex items-center gap-0.5">
+          <Button variant="ghost" size="sm" className="min-h-6 px-2 text-caption" onClick={() => setAction("reply")}>
+            {t("issueReply")}
+          </Button>
+          {isRoot && onToggleResolve && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-6 px-2 text-caption"
+              loading={resolvePending}
+              onClick={() => onToggleResolve(!comment.resolvedAt)}
+            >
+              {t(comment.resolvedAt ? "commentReopenAction" : "commentResolveAction")}
+            </Button>
+          )}
+          <Menu
+            label={t("commentMoreActions")}
+            align="end"
+            items={menuItems}
+            triggerClassName="min-h-6! px-1.5! text-muted"
+            icon={<MoreHorizontalIcon />}
+          />
+        </div>
+      )}
     </header>
     {action === "edit" ? <EditComment {...context} comment={comment} close={close} /> : <>
       <div
@@ -308,27 +427,7 @@ function LiveComment({
       )}
       {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
       {!action && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex flex-wrap gap-1">
-            <Button variant="ghost" size="sm" onClick={() => setAction("reply")}>{t("issueReply")}</Button>
-            {isRoot && onToggleResolve && (
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={resolvePending}
-                onClick={() => onToggleResolve(!comment.resolvedAt)}
-              >
-                {t(comment.resolvedAt ? "commentReopenAction" : "commentResolveAction")}
-              </Button>
-            )}
-            {canManage && <>
-              <Button variant="ghost" size="sm" onClick={() => setAction("edit")}>{t("issueEditComment")}</Button>
-              <Button variant="ghost" size="sm" className="hover:bg-danger-surface! hover:text-danger-ink!" onClick={() => {
-                remove.reset();
-                setAction("delete");
-              }}>{t("issueDeleteComment")}</Button>
-            </>}
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
           <CommentReactionsBar issueId={context.issueId} comment={comment} />
         </div>
       )}
@@ -348,7 +447,16 @@ function CommentThreadBody({ root, replies, afterComment, footer, ...context }: 
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const resolveMutation = useResolveCommentMutation(api, wsId);
-  const [expanded, setExpanded] = useState(false);
+  const targetsThisThread = Boolean(
+    context.highlightedCommentId &&
+    (root?.id === context.highlightedCommentId || replies.some(reply => reply.id === context.highlightedCommentId)),
+  );
+  const [expanded, setExpanded] = useState(targetsThisThread);
+  const [threadReplying, setThreadReplying] = useState(false);
+
+  useEffect(() => {
+    if (targetsThisThread) setExpanded(true);
+  }, [targetsThisThread]);
 
   const isResolved = Boolean(root && !root.deleted && root.resolvedAt);
   const rootAuthor = root
@@ -452,6 +560,21 @@ function CommentThreadBody({ root, replies, afterComment, footer, ...context }: 
         {afterComment?.(reply)}
       </li>)}
     </ol>}
+    {replies.length > 0 && root && !root.deleted && !afterComment && (
+      <div className="mt-2 border-s border-divider ps-4">
+        {threadReplying ? (
+          <NewComment {...context} replyToId={root.id} compact close={() => setThreadReplying(false)} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setThreadReplying(true)}
+            className="w-full cursor-pointer rounded-control border border-divider/80 bg-surface-subtle/40 px-3 py-1.5 text-start text-caption text-muted transition-colors hover:border-border-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          >
+            {t("commentReplyInThread")}
+          </button>
+        )}
+      </div>
+    )}
     {footer}
   </div>;
 }

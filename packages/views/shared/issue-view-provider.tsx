@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  assigneePickScopeKey, createAssigneePicksStore, createIssueViewStore, createMemoryStorage, rankAssigneePicks,
+  assigneePickScopeKey, commentDraftKey, createAssigneePicksStore, createCommentDraftStore,
+  createIssueViewStore, createMemoryStorage, rankAssigneePicks,
   type AssigneePick, type StorageAdapter,
 } from "@baton/core";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
@@ -11,12 +12,16 @@ import { useWorkspace } from "../platform/workspace-guard";
 
 type Store = ReturnType<typeof createIssueViewStore>;
 export type AssigneePicksStore = ReturnType<typeof createAssigneePicksStore>;
+export type CommentDraftStore = ReturnType<typeof createCommentDraftStore>;
 
 const IssueViews = createContext<((workspaceId: string, userId: string) => Store) | null>(null);
 const AssigneePicks = createContext<AssigneePicksStore | null>(null);
+const CommentDrafts = createContext<((workspaceId: string, userId: string) => CommentDraftStore) | null>(null);
 
 const fallbackPicksByClient = new WeakMap<QueryClient, AssigneePicksStore>();
 const defaultFallbackPicksStore = createAssigneePicksStore(createMemoryStorage());
+const fallbackDraftsByClient = new WeakMap<QueryClient, Map<string, CommentDraftStore>>();
+const defaultFallbackDraftStore = createCommentDraftStore(createMemoryStorage(), { userId: "default", workspaceId: "default" });
 const EMPTY_PICKS: readonly AssigneePick[] = [];
 const noopSubscribe = () => () => {};
 const nullSnapshot = () => null;
@@ -33,10 +38,23 @@ export function IssueViewProvider({ storage, children }: { storage: StorageAdapt
       return store;
     };
   });
+  const [getDraftStore] = useState(() => {
+    const stores = new Map<string, CommentDraftStore>();
+    return (workspaceId: string, userId: string) => {
+      const key = `${workspaceId}.${userId}`;
+      const existing = stores.get(key);
+      if (existing) return existing;
+      const store = createCommentDraftStore(storage, { userId, workspaceId });
+      stores.set(key, store);
+      return store;
+    };
+  });
   const [picksStore] = useState(() => createAssigneePicksStore(storage));
   return (
     <IssueViews.Provider value={getStore}>
-      <AssigneePicks.Provider value={picksStore}>{children}</AssigneePicks.Provider>
+      <CommentDrafts.Provider value={getDraftStore}>
+        <AssigneePicks.Provider value={picksStore}>{children}</AssigneePicks.Provider>
+      </CommentDrafts.Provider>
     </IssueViews.Provider>
   );
 }
@@ -98,4 +116,40 @@ export function useWorkspaceAssigneePicks() {
     [store, userId, workspaceId],
   );
   return { recentPicks, recordPick, store };
+}
+
+export function useCommentDraftStore(): CommentDraftStore {
+  const { me } = useAuth();
+  const { id: workspaceId } = useWorkspace();
+  const getStore = useContext(CommentDrafts);
+  const client = useContext(QueryClientContext);
+  if (getStore) return getStore(workspaceId, me.user.id);
+  if (client) {
+    let map = fallbackDraftsByClient.get(client);
+    if (!map) {
+      map = new Map<string, CommentDraftStore>();
+      fallbackDraftsByClient.set(client, map);
+    }
+    const key = `${workspaceId}.${me.user.id}`;
+    let fallback = map.get(key);
+    if (!fallback) {
+      fallback = createCommentDraftStore(createMemoryStorage(), { userId: me.user.id, workspaceId });
+      map.set(key, fallback);
+    }
+    return fallback;
+  }
+  return defaultFallbackDraftStore;
+}
+
+export function useCommentDraft(issueId: string, replyToId?: string) {
+  const store = useCommentDraftStore();
+  const key = commentDraftKey(issueId, replyToId);
+  const readDraft = useCallback(() => store.getState().getDraft(key), [store, key]);
+  const saveDraft = useCallback((body: string) => {
+    store.getState().setDraft(key, body);
+  }, [store, key]);
+  const clearDraft = useCallback(() => {
+    store.getState().clearDraft(key);
+  }, [store, key]);
+  return { readDraft, saveDraft, clearDraft };
 }

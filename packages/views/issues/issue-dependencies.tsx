@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type Issue, type IssueDependencies, type Status } from "@baton/core";
-import { Badge, Button, Field, Input, PropertyRow } from "@baton/ui";
+import { Badge, Button, Field, PropertyRow } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -11,6 +11,7 @@ import { IssueHoverCard } from "../shared/issue-hover-card";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { IssueDuplicateRelation } from "./issue-duplicate-relation";
+import { IssueLookupInput } from "./issue-lookup-input";
 
 export function IssueWaitingBadge({ issue }: { issue: Pick<Issue, "waitingCount" | "hasCancelledBlocker"> }) {
   if (!issue.waitingCount) return null;
@@ -19,8 +20,8 @@ export function IssueWaitingBadge({ issue }: { issue: Pick<Issue, "waitingCount"
   </Badge>;
 }
 
-function DependencyEditor({ outgoing, change, onClose }: {
-  outgoing: boolean; change: ReturnType<typeof useIssueDependencyMutation>; onClose: () => void;
+function DependencyEditor({ excludeIssueId, outgoing, change, onClose }: {
+  excludeIssueId: string; outgoing: boolean; change: ReturnType<typeof useIssueDependencyMutation>; onClose: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const blocker = draft.trim();
@@ -30,10 +31,19 @@ function DependencyEditor({ outgoing, change, onClose }: {
     change.mutate(outgoing ? { blocks: blocker } : { blocker }, { onSuccess: onClose });
   }}>
     <Field label={t(outgoing ? "issueBlockingIdentifier" : "issueDependencyIdentifier")}>
-      {props => <Input {...props} autoFocus value={draft} disabled={change.isPending} onChange={event => {
-        setDraft(event.target.value);
-        if (change.isError) change.reset();
-      }} />}
+      {props => (
+        <IssueLookupInput
+          {...props}
+          autoFocus
+          value={draft}
+          excludeIssueId={excludeIssueId}
+          disabled={change.isPending}
+          onValueChange={next => {
+            setDraft(next);
+            if (change.isError) change.reset();
+          }}
+        />
+      )}
     </Field>
     <div className="flex flex-wrap gap-1">
       <Button type="submit" variant="secondary" size="sm" disabled={!blocker} loading={change.isPending}>
@@ -100,7 +110,7 @@ export function IssueDependenciesSection({ issue, statuses, editing, onClose }: 
       </PropertyRow>
     </section>}
     {(editing === "wait" || editing === "block") &&
-      <DependencyEditor key={editing} outgoing={editing === "block"} change={change} onClose={onClose} />}
+      <DependencyEditor key={editing} excludeIssueId={issue.id} outgoing={editing === "block"} change={change} onClose={onClose} />}
     {change.isError && <p role="alert" className="text-caption text-error">{errorMessage(change.error)}</p>}
     {(editing === "duplicate" || issue.duplicateOfId) &&
       <IssueDuplicateRelation issue={issue} editing={editing === "duplicate"} onClose={onClose} />}

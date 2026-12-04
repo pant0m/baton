@@ -83,6 +83,18 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
     { id: "triage-escape", label: t("shortcutIssueClearFocus"), keys: ["Esc"] },
   ];
 
+  const detailShortcuts: readonly ShortcutEntry[] = [
+    { id: "detail-status", label: t("shortcutIssueStatus"), keys: ["S"] },
+    { id: "detail-assignee", label: t("shortcutIssueAssignee"), keys: ["A"] },
+    { id: "detail-priority", label: t("shortcutIssuePriority"), keys: ["P"] },
+    { id: "detail-labels", label: t("labelEdit"), keys: ["L"] },
+    { id: "detail-project", label: t("shortcutIssueProject"), keys: ["Shift", "P"] },
+    { id: "detail-dates", label: t("shortcutIssueDates"), keys: ["Shift", "D"] },
+    { id: "detail-quick-actions", label: t("shortcutIssueQuickActions"), keys: ["Q"] },
+    { id: "detail-reply", label: t("shortcutIssueReply"), keys: ["R"] },
+    { id: "detail-sidebar", label: t("shortcutIssueToggleSidebar"), keys: ["⌘", "/"] },
+  ];
+
   return (
     <Dialog title={t("shortcutsDialogTitle")} size="lg" onClose={onClose}>
       <DialogBody>
@@ -93,6 +105,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
           </div>
           <div className="grid content-start gap-4">
             <ShortcutSection title={t("shortcutsGroupIssueTriage")} items={triageShortcuts} />
+            <ShortcutSection title={t("shortcutsGroupIssueDetail")} items={detailShortcuts} />
           </div>
         </div>
       </DialogBody>

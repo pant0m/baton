@@ -3,8 +3,36 @@ import type { Activity, ActivityList, Comment, CommentList, Run } from "@baton/c
 export type TimelineThread = { kind: "thread"; id: string; root: Comment | undefined; replies: Comment[]; runs: Run[]; activities: Activity[] };
 type ActivityRow = { kind: "activity"; activity: Activity; count: number };
 type UpdateRun = { kind: "updates"; id: string; rows: ActivityRow[] };
+type QuietRunsRow = { kind: "quiet_runs"; id: string; runs: Run[] };
 type Entry = { id: string; createdAt: string };
-type TimelineRow = TimelineThread | ActivityRow | UpdateRun | { kind: "run"; run: Run };
+export type TimelineRow = TimelineThread | ActivityRow | UpdateRun | { kind: "run"; run: Run } | QuietRunsRow;
+
+function isQuietStandaloneRun(run: Run) {
+  return run.status === "completed" && !run.failureKind && !run.failureMessage && !run.branchName && !run.prUrl;
+}
+
+function foldQuietRuns(rows: readonly TimelineRow[]): TimelineRow[] {
+  const folded: TimelineRow[] = [];
+  let quietBatch: Run[] = [];
+  const flush = () => {
+    if (quietBatch.length >= 2) {
+      folded.push({ kind: "quiet_runs", id: quietBatch[0]!.id, runs: quietBatch });
+    } else if (quietBatch.length === 1) {
+      folded.push({ kind: "run", run: quietBatch[0]! });
+    }
+    quietBatch = [];
+  };
+  for (const row of rows) {
+    if (row.kind === "run" && isQuietStandaloneRun(row.run)) {
+      quietBatch.push(row.run);
+    } else {
+      flush();
+      folded.push(row);
+    }
+  }
+  flush();
+  return folded;
+}
 
 function order(a: string, b: string) {
   return a < b ? -1 : Number(a > b);
@@ -119,5 +147,5 @@ export function buildTimeline(comments: CommentList, activities: ActivityList, r
       rows.push(entry.thread);
     }
   }
-  return { rows, truncated: comments.truncated || activities.truncated };
+  return { rows: foldQuietRuns(rows), truncated: comments.truncated || activities.truncated };
 }

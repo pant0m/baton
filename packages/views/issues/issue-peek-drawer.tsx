@@ -1,54 +1,77 @@
 "use client";
 
 import {
-  actorKeyOf,
-  decodeActorKey,
-  handoffTarget,
+  adoptIssueText,
+  ApiError,
+  invalidateIssueActivities,
   issueQueryOptions,
   paths,
-  projectQueryOptions,
-  resolveIssueWorkflow,
   useMarkIssueReadMutation,
   useUpdateIssueMutation,
   type Agent,
+  type IssueDetail,
   type IssueType,
   type Member,
   type ProjectListItem,
+  type ReviewDeliveryInput,
   type Status,
+  type UpdateIssueInput,
   type Workflow,
 } from "@baton/core";
-import { Badge, Callout, CloseIcon, Field, IconButton, Input, Select } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { t } from "../i18n";
-import { LabelChips } from "../labels/label-chip";
+import { Button, Callout, CloseIcon, ColorSwatch, Field, Icon, IconButton, Input } from "@baton/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { formatCalendarDate, t } from "../i18n";
+import { LabelDot } from "../labels/label-chip";
+import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { ActorOptions, isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
+import { useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
-import { Markdown } from "../shared/markdown";
-import { actorLabel, issueCreationText, memberName } from "./issue-display";
-import { HandoffConfirm } from "./handoff-confirm";
-import { useIssueStartConfirmation } from "./issue-start-confirm";
+import { shouldIgnorePageShortcut } from "../shared/shortcut-guard";
+import { CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
+import { DescriptionEditor } from "./description-editor";
+import { ReviewDeliveryConfirm } from "./handoff-confirm";
+import { IssueAssigneeProperty } from "./issue-assignee-property";
+import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
+import { issueCreationText, IssueTime } from "./issue-display";
 import { issuePriorityLabel, priorities } from "./issue-priority";
-import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
+import { IssuePropertyChip, useFieldSave } from "./issue-property-field";
+import { IssueStatusProperty } from "./issue-status-property";
+import { IssueTitle } from "./issue-title";
+import { IssueSubscriptionToggle } from "./issue-wakeups-section";
+import { SubIssues } from "./sub-issues";
+import { Timeline } from "./timeline";
+
+const IssueRunHeader = lazy(() => import("./issue-run-header"));
+
+function ChevronUpIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="m18 15-6-6-6 6" /></Icon>;
+}
+
+function ChevronDownIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="m6 9 6 6 6-6" /></Icon>;
+}
 
 export function IssuePeekDrawer({
   issueRef,
+  issueIds = [],
+  onSelectIssue,
   statuses,
-  statusName,
-  workflows,
   issueTypes,
   projects,
   members,
   membersTruncated,
   agents,
+  apiBase = "",
   onClose,
 }: {
   issueRef: string;
+  issueIds?: readonly string[];
+  onSelectIssue?: (issueId: string) => void;
   statuses: readonly Status[];
   statusName: (key: string) => string;
   workflows?: readonly Workflow[];
@@ -57,35 +80,61 @@ export function IssuePeekDrawer({
   members?: readonly Member[];
   membersTruncated?: boolean;
   agents?: readonly Agent[];
+  apiBase?: string;
   onClose: () => void;
 }) {
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
-  const titleId = useId();
+  const cache = useQueryClient();
   const panelRef = useRef<HTMLElement>(null);
   const query = useQuery(issueQueryOptions(api, wsId, issueRef));
   const detail = query.data;
+  const parentIssue = useQuery({
+    ...issueQueryOptions(api, wsId, detail?.parentId ?? ""),
+    enabled: Boolean(detail?.parentId),
+  });
   const updateIssue = useUpdateIssueMutation(api, wsId);
   const markRead = useMarkIssueReadMutation(api, wsId);
   const markedReadRef = useRef<string | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const squadQuery = useWorkspaceSquads();
   const squads = squadQuery.data?.squads;
-  const start = useIssueStartConfirmation(statuses, agents, squads);
   const workload = useAgentWorkload();
-  const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
-
-  const fixedProjectQuery = useQuery({
-    ...projectQueryOptions(api, wsId, detail?.projectId ?? ""),
-    enabled: Boolean(detail?.projectId),
-  });
+  const labelsQuery = useWorkspaceLabels();
+  const annotationTray = useAnnotationTrayState();
 
   const [fieldError, setFieldError] = useState<string>();
-  const [handoff, setHandoff] = useState<{ statusKey: string; memberId: string; requiresReview?: boolean }>();
+  const [pinError, setPinError] = useState<unknown>();
+  const [copiedNotice, setCopiedNotice] = useState<string>();
+  const [renameSeq, setRenameSeq] = useState(0);
+  const [createChildSeq, setCreateChildSeq] = useState(0);
+  const [datesOpen, setDatesOpen] = useState(false);
+  const [deliveryProjectId, setDeliveryProjectId] = useState<string>();
+  const projectField = useFieldSave();
+  const priorityField = useFieldSave();
+  const labelsField = useFieldSave();
+
+  const currentIndex = issueIds.indexOf(detail?.id ?? issueRef);
+  const hasPrev = currentIndex > 0 && Boolean(onSelectIssue);
+  const hasNext = currentIndex >= 0 && currentIndex < issueIds.length - 1 && Boolean(onSelectIssue);
 
   useLayoutEffect(() => {
     panelRef.current?.focus();
   }, [issueRef]);
+
+  useEffect(() => {
+    setDatesOpen(false);
+    setFieldError(undefined);
+    setPinError(undefined);
+    setDeliveryProjectId(undefined);
+  }, [issueRef]);
+
+  useEffect(() => {
+    if (!copiedNotice) return;
+    const timer = window.setTimeout(() => setCopiedNotice(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedNotice]);
 
   useEffect(() => {
     if (!detail || !detail.unread) return;
@@ -95,20 +144,60 @@ export function IssuePeekDrawer({
     markRead.mutate(detail.id);
   }, [api, detail, markRead]);
 
-  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (event.target instanceof Element && event.target.closest("dialog")) return;
-    event.preventDefault();
-    onClose();
+  const issueQuery = issueQueryOptions(api, wsId, issueRef);
+  const refetch = () => cache.fetchQuery({ ...issueQuery, staleTime: 0 });
+  const currentIssue = () => cache.getQueryData(issueQuery.queryKey) ?? detail;
+
+  function save(input: UpdateIssueInput | ((current: IssueDetail) => UpdateIssueInput | Promise<UpdateIssueInput>)) {
+    if (!detail) return Promise.resolve();
+    setFieldError(undefined);
+    const saved = queue.current.then(async () => {
+      const current = currentIssue();
+      if (!current) return;
+      return updateIssue.mutateAsync({
+        id: detail.id,
+        input: typeof input === "function" ? await input(current) : input,
+      });
+    });
+    queue.current = saved.catch(() => undefined);
+    void saved.then(() => invalidateIssueActivities(cache, wsId, detail.id), cause => setFieldError(errorMessage(cause)));
+    return saved;
   }
 
-  async function patchField(input: Parameters<typeof updateIssue.mutateAsync>[0]["input"]) {
+  function discard(current: { title: string; description: string; revision: number }) {
     if (!detail) return;
-    setFieldError(undefined);
-    try {
-      await updateIssue.mutateAsync({ id: detail.id, input });
-    } catch (cause) {
-      setFieldError(errorMessage(cause));
+    adoptIssueText(cache, wsId, [issueRef, detail.id, detail.identifier], current);
+  }
+
+  function stepBy(delta: -1 | 1) {
+    if (!onSelectIssue || currentIndex < 0) return;
+    const targetId = issueIds[currentIndex + delta];
+    if (targetId) onSelectIssue(targetId);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.target instanceof Element && event.target.closest("dialog")) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (shouldIgnorePageShortcut(event.nativeEvent)) return;
+    const lower = event.key.toLowerCase();
+    if (event.key === "ArrowDown" || lower === "j") {
+      if (hasNext) {
+        event.preventDefault();
+        event.stopPropagation();
+        stepBy(1);
+      }
+    } else if (event.key === "ArrowUp" || lower === "k") {
+      if (hasPrev) {
+        event.preventDefault();
+        event.stopPropagation();
+        stepBy(-1);
+      }
     }
   }
 
@@ -121,243 +210,333 @@ export function IssuePeekDrawer({
       setFieldError(t("issueDateOrder"));
       return;
     }
-    void patchField(kind === "start" ? { startDate: next } : { dueDate: next });
+    void save(kind === "start" ? { startDate: next } : { dueDate: next });
   }
 
-  const project = detail?.projectId
-    ? (fixedProjectQuery.data ?? projects.find(item => item.id === detail.projectId))
-    : undefined;
-  const resolved = detail
-    ? resolveIssueWorkflow({ ...detail, project }, workflows, issueTypes)
-    : undefined;
-  const steps = resolved?.steps;
+  async function changeProject(projectId: string, delivery?: ReviewDeliveryInput) {
+    if (!detail) return;
+    await projectField.run(async () => {
+      try {
+        await save({ projectId: projectId || null, ...delivery });
+        setDeliveryProjectId(undefined);
+      } catch (cause) {
+        if (projectId && !delivery && cause instanceof ApiError && cause.field === "review_delivery") {
+          setDeliveryProjectId(projectId);
+          return;
+        }
+        throw cause;
+      }
+    });
+  }
 
-  function changeStatus(statusKey: string) {
-    if (!detail || !statusKey || statusKey === detail.statusKey) return;
-    const apply = (deferStart?: true) => { void patchField({ statusKey, ...(deferStart && { deferStart }) }); };
-    if (resolved && detail.statusKey === "backlog") {
-      const requiresReview = steps?.find(step => step.statusKey === statusKey)?.requiresReview;
-      const memberIds = members && !membersTruncated ? new Set(members.map(member => member.userId)) : undefined;
-      const target = handoffTarget(detail, statusKey, resolved.steps, { memberIds, hasScopedWorkflow: resolved.isScoped || requiresReview });
-      if (target) {
-        setHandoff({ statusKey, memberId: target.id, requiresReview });
+  function handleDeleted() {
+    if (onSelectIssue && currentIndex >= 0) {
+      const next = issueIds[currentIndex + 1] ?? issueIds[currentIndex - 1];
+      if (next) {
+        onSelectIssue(next);
         return;
       }
-      if (start.confirmBacklogExit([{ issue: detail, workflow: resolved }], statusKey, apply)) return;
     }
-    apply();
+    onClose();
   }
 
-  const assigneeKey = detail ? actorKeyOf(detail.assignee) : "";
-  const selectableAssignee = detail?.assignee?.type === "agent"
-    ? agents?.some(agent => agent.id === detail.assignee?.id && agent.archivedAt === null)
-    : detail?.assignee?.type === "squad"
-      ? squads?.some(squad => squad.id === detail.assignee?.id && isSquadSelectable(squad, agents))
-      : detail?.assignee?.type === "member" && (members ?? []).some(member => member.userId === detail.assignee?.id);
+  const workspaceLabels = labelsQuery.data?.labels ?? [];
+  const detailLabels = detail?.labels ?? [];
+  const orphanedLabels = detailLabels.filter(label => !workspaceLabels.some(item => item.id === label.id));
+  const availableLabels = [...workspaceLabels, ...orphanedLabels];
+  const selectedLabelIds = detailLabels.map(label => label.id);
+  const parentStatusColor = parentIssue.data
+    ? statuses.find(item => item.key === parentIssue.data.statusKey)?.color
+    : undefined;
+  const dateSummary = detail && (detail.startDate || detail.dueDate)
+    ? [detail.startDate ? formatCalendarDate(detail.startDate) : "…", detail.dueDate ? formatCalendarDate(detail.dueDate) : "…"].join(" → ")
+    : t("issueDates");
 
   return (
-    <aside
-      ref={panelRef}
-      role="complementary"
-      aria-label={t("issuePeekDrawerLabel")}
-      data-issue-peek-drawer={issueRef}
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      className="fixed inset-y-0 end-0 z-40 flex w-[min(32rem,100vw)] flex-col overflow-hidden border-s border-divider bg-surface text-ink shadow-(--shadow-popover) outline-none"
-    >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-divider bg-surface-subtle/40 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-semibold tabular-nums text-muted ring-1 ring-inset ring-divider">
-            {detail?.identifier ?? issueRef}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
+    <CommentAnnotationTrayProvider value={annotationTray}>
+      <aside
+        ref={panelRef}
+        role="complementary"
+        aria-label={t("issuePeekDrawerLabel")}
+        data-issue-peek-drawer={issueRef}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="fixed inset-y-0 end-0 z-40 flex w-[min(42rem,100vw)] flex-col overflow-hidden border-s border-divider bg-surface text-ink shadow-(--shadow-popover) outline-none"
+      >
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-divider bg-surface-subtle/40 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {issueIds.length > 1 && onSelectIssue && (
+              <div className="inline-flex items-center gap-0.5">
+                <IconButton size="sm" aria-label={t("issuePeekPrev")} title={t("issuePeekPrev")} disabled={!hasPrev} onClick={() => stepBy(-1)}>
+                  <ChevronUpIcon />
+                </IconButton>
+                <IconButton size="sm" aria-label={t("issuePeekNext")} title={t("issuePeekNext")} disabled={!hasNext} onClick={() => stepBy(1)}>
+                  <ChevronDownIcon />
+                </IconButton>
+                {currentIndex >= 0 && (
+                  <span className="px-1 text-dense tabular-nums text-muted">
+                    {currentIndex + 1} / {issueIds.length}
+                  </span>
+                )}
+              </div>
+            )}
+            <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-semibold tabular-nums text-muted ring-1 ring-inset ring-divider">
+              {detail?.identifier ?? issueRef}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {copiedNotice && (
+              <span role="status" className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-muted">
+                {copiedNotice}
+              </span>
+            )}
+            {detail && (
+              <Suspense fallback={null}><IssueRunHeader issue={detail} agents={agents} /></Suspense>
+            )}
+            {detail && (
+              <IssueActionsMenu
+                issue={detail}
+                onRename={() => setRenameSeq(seq => seq + 1)}
+                onCreateSubtask={() => setCreateChildSeq(seq => seq + 1)}
+                onCopied={setCopiedNotice}
+                onPinError={setPinError}
+                onDeleted={handleDeleted}
+              />
+            )}
+            {detail && (
+              <NavigationLink
+                variant="button"
+                href={paths.issue(slug, detail.identifier)}
+                onClick={onClose}
+                className="text-caption"
+              >
+                {t("issuePeekOpenFull")}
+              </NavigationLink>
+            )}
+            <IconButton size="sm" aria-label={t("close")} title={t("close")} onClick={onClose}>
+              <CloseIcon />
+            </IconButton>
+          </div>
+        </header>
+
+        <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-5">
+          <LoadFeedback queries={[query]} />
+          {Boolean(pinError) && <Callout tone="warning" role="alert">{errorMessage(pinError)}</Callout>}
+          {fieldError && <Callout tone="warning" role="alert">{fieldError}</Callout>}
+
           {detail && (
-            <NavigationLink
-              variant="button"
-              href={paths.issue(slug, detail.identifier)}
-              onClick={onClose}
-              className="text-caption"
-            >
-              {t("issuePeekOpenFull")}
-            </NavigationLink>
-          )}
-          <IconButton
-            size="sm"
-            aria-label={t("close")}
-            title={t("close")}
-            onClick={onClose}
-          >
-            <CloseIcon />
-          </IconButton>
-        </div>
-      </header>
+            <>
+              <IssueDuplicateBanner issue={detail} statuses={statuses} />
 
-      <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4">
-        <LoadFeedback queries={[query]} />
-
-        {detail && (
-          <>
-            {detail.duplicateOfId && (
-              <div className="flex items-center gap-2 rounded-control border border-warning-ink/30 bg-warning-surface px-3 py-2 text-caption text-warning-ink">
-                <Badge tone="warning">
-                  {t("issueDuplicateBanner", {
-                    identifier: detail.duplicateOfIdentifier ?? detail.duplicateOfId,
-                  })}
-                </Badge>
-              </div>
-            )}
-
-            <div className="grid gap-1">
-              <h2 id={titleId} className="text-heading font-semibold tracking-tight text-ink wrap-anywhere">
-                {detail.title}
-              </h2>
-              <p className="text-caption text-muted">
-                {issueCreationText(detail, members, membersTruncated, agents)}
-              </p>
-            </div>
-
-            {fieldError && <Callout tone="warning" role="alert">{fieldError}</Callout>}
-
-            <div className="grid gap-3 rounded-panel border border-divider/80 bg-surface-subtle/35 p-3 sm:grid-cols-2">
-              <Field label={t("issueStatus")}>
-                {props => (
-                  <Select
-                    {...props}
-                    value={detail.statusKey}
-                    disabled={updateIssue.isPending}
-                    onChange={event => changeStatus(event.currentTarget.value)}
-                  >
-                    {!steps?.some(step => step.statusKey === detail.statusKey) && (
-                      <option value={detail.statusKey}>{statusName(detail.statusKey)}</option>
+              <div className="grid gap-1">
+                <IssueTitle issue={detail} compact editTrigger={renameSeq} save={save} discard={discard} />
+                {parentIssue.data && (
+                  <div data-testid="issue-parent-lineage" className="flex flex-wrap items-center gap-1 text-caption text-muted">
+                    {onSelectIssue ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectIssue(parentIssue.data.id)}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-0.5 text-caption text-muted transition-colors hover:bg-surface-subtle hover:text-ink"
+                      >
+                        <span className="shrink-0">{t("issueSubtaskOf")}</span>
+                        {parentStatusColor && <ColorSwatch color={parentStatusColor} className="size-2! shrink-0 border-0!" />}
+                        <span className="shrink-0 font-mono tabular-nums">{parentIssue.data.identifier}</span>
+                        <span className="min-w-0 truncate text-ink">{parentIssue.data.title}</span>
+                      </button>
+                    ) : (
+                      <NavigationLink
+                        variant="title"
+                        href={paths.issue(slug, parentIssue.data.identifier)}
+                        onClick={onClose}
+                        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-control px-1.5 py-0.5 text-caption text-muted!"
+                      >
+                        <span className="shrink-0">{t("issueSubtaskOf")}</span>
+                        {parentStatusColor && <ColorSwatch color={parentStatusColor} className="size-2! shrink-0 border-0!" />}
+                        <span className="shrink-0 font-mono tabular-nums">{parentIssue.data.identifier}</span>
+                        <span className="min-w-0 truncate text-ink">{parentIssue.data.title}</span>
+                      </NavigationLink>
                     )}
-                    {(steps ?? statuses.map(s => ({ statusKey: s.key }))).map(step => (
-                      <option key={step.statusKey} value={step.statusKey}>
-                        {statusName(step.statusKey)}
-                      </option>
-                    ))}
-                  </Select>
+                  </div>
                 )}
-              </Field>
+                <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-caption text-muted">
+                  <span>{issueCreationText(detail, members, membersTruncated, agents)}</span>
+                  <span>· {t("issueCreatedAt")} <IssueTime value={detail.createdAt} /></span>
+                </p>
+              </div>
 
-              <Field label={t("issuePriority")}>
-                {props => (
-                  <Select
-                    {...props}
-                    value={detail.priority === "unknown" ? "none" : detail.priority}
-                    disabled={updateIssue.isPending}
-                    onChange={event => {
-                      const next = priorities.find(item => item === event.currentTarget.value);
-                      if (next && next !== detail.priority) void patchField({ priority: next });
+              <div className="flex flex-wrap items-center gap-1.5">
+                <IssueStatusProperty
+                  issue={detail}
+                  issueTypes={issueTypes}
+                  statuses={statuses}
+                  agents={agents}
+                  squads={squads}
+                  members={members}
+                  membersTruncated={membersTruncated}
+                  save={save}
+                  projectPending={projectField.pending || Boolean(deliveryProjectId)}
+                  variant="chip"
+                />
+                <IssuePropertyChip
+                  label={t("issuePriority")}
+                  value={detail.priority === "unknown" ? "none" : detail.priority}
+                  display={issuePriorityLabel(detail.priority)}
+                  loading={priorityField.pending}
+                  options={priorities.map(value => ({ id: value, label: issuePriorityLabel(value) }))}
+                  onSelect={next => {
+                    const valid = priorities.find(item => item === next);
+                    if (valid && valid !== detail.priority) {
+                      void priorityField.run(() => save({ priority: valid }));
+                    }
+                  }}
+                />
+                <IssueAssigneeProperty
+                  issue={detail}
+                  statuses={statuses}
+                  members={members}
+                  membersTruncated={membersTruncated}
+                  agents={agents}
+                  squads={squads}
+                  workload={workload}
+                  save={save}
+                  variant="chip"
+                />
+                <IssuePropertyChip
+                  label={t("projects")}
+                  value={detail.projectId ?? ""}
+                  display={detail.projectId ? projects.find(p => p.id === detail.projectId)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
+                  loading={projectField.pending}
+                  disabled={Boolean(deliveryProjectId)}
+                  options={[{ id: "", label: t("issueNoProject") }, ...projects.map(project => ({ id: project.id, label: project.name }))]}
+                  onSelect={next => {
+                    if (next !== (detail.projectId ?? "")) void changeProject(next);
+                  }}
+                />
+                {availableLabels.length > 0 && (
+                  <IssuePropertyChip
+                    label={t("labels")}
+                    value={selectedLabelIds}
+                    display={detailLabels.map(label => label.name).join("、") || t("labels")}
+                    decoration={detailLabels[0] && <LabelDot color={detailLabels[0].color} />}
+                    loading={labelsField.pending}
+                    options={availableLabels.map(label => ({ id: label.id, label: label.name }))}
+                    onSelect={labelId => {
+                      const next = selectedLabelIds.includes(labelId)
+                        ? selectedLabelIds.filter(item => item !== labelId)
+                        : [...selectedLabelIds, labelId];
+                      void labelsField.run(() => save({ labelIds: next }));
                     }}
-                  >
-                    {priorities.map(value => (
-                      <option key={value} value={value}>
-                        {issuePriorityLabel(value)}
-                      </option>
-                    ))}
-                  </Select>
+                  />
                 )}
-              </Field>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-expanded={datesOpen}
+                  className="min-h-7! px-2! py-0.5! text-caption font-normal"
+                  onClick={() => setDatesOpen(prev => !prev)}
+                >
+                  {dateSummary}
+                </Button>
+              </div>
 
-              <div className="sm:col-span-2">
-                <Field label={t("issueAssignee")}>
-                  {props => (
-                    <Select
-                      {...props}
-                      value={assigneeKey}
-                      disabled={updateIssue.isPending}
-                      onChange={event => {
-                        const nextVal = event.currentTarget.value;
-                        if (nextVal === assigneeKey) return;
-                        const decoded = decodeActorKey(nextVal);
-                        start.confirmAssignment([detail], decoded, statusKey => {
-                          if (decoded) recordPick(decoded);
-                          void patchField({ assignee: decoded, ...(statusKey && { statusKey }) });
-                        });
-                      }}
-                    >
-                      <option value="">{t("issueUnassigned")}</option>
-                      {detail.assignee && !selectableAssignee && (
-                        <option value={assigneeKey} disabled>
-                          {actorLabel(detail.assignee, members, membersTruncated, agents, squads)}
-                        </option>
-                      )}
-                      <ActorOptions
-                        members={members}
-                        agents={agents}
-                        squads={squads}
-                        workload={workload}
-                        recentPicks={recentPicks}
+              {(datesOpen || detail.startDate || detail.dueDate) && (
+                <div className="grid gap-2.5 rounded-control border border-divider/80 bg-surface-subtle/40 p-2.5 sm:grid-cols-2">
+                  <Field label={t("issueStartDate")}>
+                    {props => (
+                      <Input
+                        {...props}
+                        type="date"
+                        value={detail.startDate ?? ""}
+                        disabled={updateIssue.isPending}
+                        onChange={event => handleDateChange("start", event.currentTarget.value)}
                       />
-                    </Select>
-                  )}
-                </Field>
-              </div>
+                    )}
+                  </Field>
+                  <Field label={t("issueDueDate")}>
+                    {props => (
+                      <Input
+                        {...props}
+                        type="date"
+                        value={detail.dueDate ?? ""}
+                        disabled={updateIssue.isPending}
+                        onChange={event => handleDateChange("due", event.currentTarget.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )}
 
-              <Field label={t("issueStartDate")}>
-                {props => (
-                  <Input
-                    {...props}
-                    type="date"
-                    value={detail.startDate ?? ""}
-                    disabled={updateIssue.isPending}
-                    onChange={event => handleDateChange("start", event.currentTarget.value)}
-                  />
-                )}
-              </Field>
+              <DescriptionEditor
+                issue={detail}
+                members={members ?? []}
+                membersReady={Boolean(members)}
+                membersTruncated={membersTruncated}
+                apiBase={apiBase}
+                refetch={refetch}
+                save={({ description, revision, removed, uploaded, overwrite }) => save(async cached => {
+                  const current = overwrite ? await refetch() : cached;
+                  const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
+                  return {
+                    description,
+                    revision: overwrite ? current.revision : revision,
+                    descriptionAttachmentIds: [...new Set([...retained, ...uploaded])],
+                  };
+                })}
+              />
 
-              <Field label={t("issueDueDate")}>
-                {props => (
-                  <Input
-                    {...props}
-                    type="date"
-                    value={detail.dueDate ?? ""}
-                    disabled={updateIssue.isPending}
-                    onChange={event => handleDateChange("due", event.currentTarget.value)}
-                  />
-                )}
-              </Field>
-            </div>
+              <SubIssues
+                issue={detail}
+                statuses={statuses}
+                members={members ?? []}
+                membersTruncated={membersTruncated}
+                agents={agents}
+                projects={projects}
+                createTrigger={createChildSeq}
+              />
 
-            {detail.labels.length > 0 && (
-              <div className="grid gap-1.5">
-                <span className="text-caption font-medium text-muted">{t("labels")}</span>
-                <LabelChips labels={detail.labels} max={detail.labels.length} size="sm" />
-              </div>
-            )}
-
-            <div className="grid gap-1.5">
-              <span className="text-caption font-medium text-muted">{t("issueDescription")}</span>
-              {detail.description.trim() ? (
-                <div className="rounded-control border border-divider/70 bg-surface p-3">
-                  <Markdown
-                    source={detail.description}
-                    slug={slug}
-                    members={members ?? []}
-                    agents={agents}
+              <Timeline
+                issueId={detail.id}
+                issueIdentifier={detail.identifier}
+                projectId={detail.projectId}
+                assignee={detail.assignee}
+                waitReason={detail.waitReason}
+                apiBase={apiBase}
+                statuses={statuses}
+                projects={projects}
+                members={members ?? []}
+                membersReady={Boolean(members)}
+                membersTruncated={membersTruncated}
+                agents={agents}
+                subscription={
+                  <IssueSubscriptionToggle
+                    issue={detail}
+                    members={members}
                     membersReady={Boolean(members)}
                     membersTruncated={membersTruncated}
                   />
-                </div>
-              ) : (
-                <p className="text-caption text-muted">{t("issueDescriptionEmpty")}</p>
-              )}
-            </div>
-          </>
+                }
+              />
+            </>
+          )}
+        </div>
+
+        {detail && deliveryProjectId && (
+          <ReviewDeliveryConfirm
+            issueId={detail.id}
+            explanation={t("reviewProjectTransfer", {
+              project: projects.find(p => p.id === deliveryProjectId)?.name ?? t("issueUnknownProject"),
+            })}
+            pending={projectField.pending}
+            error={projectField.error}
+            onClose={() => {
+              setDeliveryProjectId(undefined);
+              projectField.setError(undefined);
+            }}
+            onConfirm={delivery => { void changeProject(deliveryProjectId, delivery); }}
+          />
         )}
-      </div>
-      {start.dialog}
-      {detail && handoff && <HandoffConfirm
-        member={members ? memberName(handoff.memberId, members, membersTruncated) : t("issueConfiguredHandler")}
-        status={statusName(handoff.statusKey)}
-        reviewIssueId={handoff.requiresReview ? detail.id : undefined}
-        onClose={() => setHandoff(undefined)}
-        onConfirm={delivery => {
-          setHandoff(undefined);
-          void patchField({ statusKey: handoff.statusKey, ...delivery });
-        }}
-      />}
-    </aside>
+      </aside>
+    </CommentAnnotationTrayProvider>
   );
 }
