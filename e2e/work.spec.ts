@@ -11,7 +11,7 @@ import { joinAsMember } from "./support/member";
 import { serverUrl } from "./support/ports";
 import { closeSettings, openSettings, settingsContent, settingsDialog } from "./support/settings";
 import { observeRealtime } from "./support/realtime";
-import { column, comment, createIssue, editDescription, issueLink, moveButton, startDrag, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, comment, createIssue, editDescription, issueLink, moveButton, startDrag, workspace, write } from "./support/work";
 
 test.use({ locale: "en-US" });
 
@@ -250,9 +250,9 @@ test("a workflow hands the issue to another member after confirmation", async ({
     await confirm.getByRole("button", { name: t("issueConfirmMove"), exact: true }).click();
     expect((await moved).status()).toBe(200);
     await issueLink(column(page, t("statusInProgress")), "Review release notes").click();
-    await expect(page.getByLabel(t("issueAssignee"), { exact: true }).locator("option:checked")).toHaveText(member.name);
+    await expect(page.getByRole("button", { name: t("issueAssignee"), exact: true })).toHaveText(member.name);
     await reader.goto(page.url());
-    await expect(reader.getByLabel(t("issueAssignee"), { exact: true }).locator("option:checked")).toHaveText(member.name);
+    await expect(reader.getByRole("button", { name: t("issueAssignee"), exact: true })).toHaveText(member.name);
   } finally {
     await context.close();
   }
@@ -361,10 +361,10 @@ test("sub-issues: create a child, see parent progress, a cycle is refused via th
   expect(await cycle.json()).toMatchObject({ error: { code: "parent_cycle" } });
   await children.getByRole("link", { name: /Child issue/ }).click();
   await expect(page.getByRole("heading", { name: "Child issue", exact: true })).toBeVisible();
-  const status = page.getByLabel(t("issueStatus"), { exact: true });
-  await status.selectOption("done");
+  const status = page.getByRole("button", { name: t("issueStatus"), exact: true });
+  await chooseIssueProperty(page, "issueStatus", t("statusDone"));
   await expect(status).toBeEnabled();
-  await expect(status).toHaveValue("done");
+  await expect(status).toHaveText(t("statusDone"));
   await page.goBack();
   await expect(children.getByLabel(t("issueSubtaskProgress", { done: 1, total: 1 }))).toBeVisible();
 
@@ -395,6 +395,7 @@ test("issue due dates before the start date are refused by the UI and create API
   expect(created.status()).toBe(201);
   const { identifier } = await created.json() as { identifier: string };
   await page.goto(`/${owner.slug}/issues/${identifier}`);
+  await page.getByRole("button", { name: t("issueDates"), exact: true }).click();
   await expect(page.getByLabel(t("projectStartDate"), { exact: true })).toHaveValue(start);
 
   const due = page.getByLabel(t("issueDueDate"), { exact: true });
@@ -425,6 +426,8 @@ test("issue page: edit description, comment, reply, edit and delete a comment wi
       patches.push(request.postDataJSON());
     }
   });
+  await page.getByRole("button", { name: t("issueAddProperty"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("issueDates"), exact: true }).click();
   const date = page.getByLabel(t("issueDueDate"), { exact: true });
   await date.focus();
   for (const digit of "06152031") await page.keyboard.press(digit);
@@ -450,6 +453,7 @@ test("issue page: edit description, comment, reply, edit and delete a comment wi
   await expect(page.getByText("Changelog updated", { exact: true })).toBeVisible();
   expect(patches).toEqual([{ due_date: "2031-06-15" }]);
   await page.reload();
+  await page.getByRole("button", { name: t("issueDates"), exact: true }).click();
   await expect(date).toHaveValue("2031-06-15");
 });
 

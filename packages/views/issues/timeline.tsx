@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState, type ReactNode } from "react";
 import { agentName, useWorkspaceSquads } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
 import { t } from "../i18n";
@@ -23,12 +23,13 @@ import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTray
 import { NewComment } from "./comment-thread";
 import { IssueCommentRunThread } from "./issue-comment-run-thread";
 import { actorLabel, IssueTime } from "./issue-display";
+import type { ReviewActivity } from "./issue-review-activity";
 
 const RunLiveActivity = lazy(() => import("../shared/run-live-activity").then(module => ({ default: module.RunLiveActivity })));
 
-type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[] };
+type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[]; openReviewRound?: ReviewActivity["openRound"] };
 
-function activityMessage(activity: Activity, { members, membersReady, membersTruncated, agents, squads, statuses, projects }: Names, parent: (id: string) => string, slug: string) {
+function activityMessage(activity: Activity, { members, membersReady, membersTruncated, agents, squads, statuses, projects, openReviewRound }: Names, parent: (id: string) => string, slug: string) {
   const label = (actor: Actor | null) => actorLabel(actor, membersReady ? members : undefined, membersTruncated, agents);
   const actor = label(activity.actor);
   const unset = t("projectUnset");
@@ -63,7 +64,10 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
         review_cancelled: "reviewCancelled", review_reassigned: "reviewReassign",
       } as const;
       const text = t("reviewActivity", { actor, round: activity.details.round_no, decision: t(labels[activity.action]) });
-      return <><a href={`#review-${activity.details.review_id}`} className="text-info-ink underline">{text}</a>
+      const round = activity.details.review_id;
+      return <><a href={`#review-${round}`} className="text-info-ink underline" onClick={event => {
+        if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) openReviewRound?.(round);
+      }}>{text}</a>
         {activity.details.merged_prs && ` · ${t("deliveryMergedApproval")}`}
         {activity.details.ready_prs?.length ? ` · ${t("deliveryMarkedReady",{numbers:activity.details.ready_prs.map(n=>`#${n}`).join(", ")})}` : null}
         {activity.details.reason && ` · ${activity.details.reason}`}</>;
@@ -152,8 +156,9 @@ function useIssueRunHistory(issueId: string) {
   return { runs: [...rows.values()], history, active };
 }
 
-export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: Names & {
+export function Timeline({ issueId, apiBase, assignee, waitReason, review, subscription, ...names }: Names & {
   issueId: string; apiBase: string; assignee: IssueDetail["assignee"]; waitReason?: IssueDetail["waitReason"];
+  review?: ReviewActivity; subscription?: ReactNode;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -167,7 +172,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
   const hasSquadSummon = activities.data?.activities.some(activity =>
     activity.action === "issue_summoned" && activity.details.target_type === "squad");
   const squads = useWorkspaceSquads(!!hasSquadSummon);
-  const activityNames = { ...names, squads: squads.data?.squads };
+  const activityNames = { ...names, squads: squads.data?.squads, openReviewRound: review?.openRound };
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);
   const context = { issueId, apiBase, assignee, members: names.members, membersReady: names.membersReady,
@@ -192,8 +197,12 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
     return assignee?.type === "agent" ? assignee.id === run.agentId : assignee?.type === "squad" && assignee.id === run.squadId;
   }
   return <CommentAnnotationTrayProvider value={annotationTray}><section ref={section} aria-labelledby={heading}
-    className="grid min-w-0 self-start gap-4 border-t border-divider pt-5 @4xl:col-start-1 @4xl:row-start-2">
-    <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
+    className="grid min-w-0 self-start gap-4 border-t border-divider pt-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
+      {subscription}
+    </div>
+    {review?.pending}
     <LoadFeedback queries={queries} />
     {history.hasNextPage && <Button variant="ghost" size="sm" className="justify-self-start" disabled={history.isFetching}
       loading={history.isFetchingNextPage} onClick={() => { void history.fetchNextPage(); }}>{t("runLoadMore")}</Button>}
@@ -273,6 +282,7 @@ export function Timeline({ issueId, apiBase, assignee, waitReason, ...names }: N
         </li>;
       })}
     </ol> : queries.every(query => query.isSuccess) && <p className="text-muted">{t("issueTimelineEmpty")}</p>}
+    {review?.history}
     {/* Compact sticky composer: only sticks on taller viewports where it leaves most of the viewport to the timeline. */}
     <div className="bottom-0 z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas pt-2.5 pb-2 shadow-[0_-6px_16px_-10px_rgb(24_24_27/0.12)]
       [@media(min-height:56rem)]:sticky [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full">

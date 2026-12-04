@@ -431,7 +431,7 @@ test.each(["issue:deleted", "project:deleted", "issue_positions:changed"] as con
         type === "issue_positions:changed" ? { status_key: "done" } : { id: isProject ? project.id : task.id }));
     });
     if (type === "issue_positions:changed") {
-      await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>(t("issueStatus")).value).toBe("done"));
+      await waitFor(() => expect(screen.getByRole("button", { name: t("issueStatus") }).textContent).toBe(t("statusDone")));
     } else {
       await screen.findByRole("heading", { name: t(isProject ? "projectNotFound" : "issueNotFound") });
     }

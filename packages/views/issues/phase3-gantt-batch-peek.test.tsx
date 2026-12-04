@@ -668,11 +668,13 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
 
   // Subscribe toggle updates subscriber count.
   fireEvent.click(screen.getByRole("button", { name: t("issueSubscribeAction") }));
-  await screen.findByRole("button", { name: t("issueSubscribedAction") });
-  expect(screen.getByText(t("issueSubscriberCount", { count: 1 }))).toBeTruthy();
+  const subscribed = await screen.findByRole("button", { name: t("issueSubscribedAction") });
+  expect(subscribed.getAttribute("aria-pressed")).toBe("true");
+  expect(subscribed.getAttribute("title")).toBe(t("issueSubscriberCount", { count: 1 }));
 
   // Mark as duplicate -> shows banner -> clear duplicate.
-  fireEvent.click(screen.getByRole("button", { name: t("issueMarkDuplicateButton") }));
+  fireEvent.click(screen.getByRole("button", { name: t("issueAddRelation") }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("issueRelationDuplicate") }));
   fill(t("issueDuplicateInputLabel"), "#ACM-2");
   fireEvent.click(screen.getByRole("button", { name: t("issueDuplicateConfirm") }));
   await screen.findAllByText(t("issueDuplicateBanner", { identifier: "ACM-2" }));

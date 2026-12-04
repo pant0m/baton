@@ -40,8 +40,8 @@ export function IssueUsageSection({ issueId, agents }: { issueId: string; agents
   const heading = useId();
   const usage = useQuery(issueUsageQueryOptions(api, id, issueId));
   const data = usage.data;
-  return <section aria-labelledby={heading} className="grid gap-2 border-t border-divider pt-3">
-    <h3 id={heading} className="text-control font-semibold text-muted">{t("issueUsageHeading")}</h3>
+  return <section aria-labelledby={heading} className="grid gap-2 px-1.5 pb-1">
+    <h3 id={heading} className="sr-only">{t("issueUsageHeading")}</h3>
     <LoadFeedback queries={[usage]} />
     {data && (data.totals.runCount === 0 ? <p className="text-caption text-muted">{t("issueUsageEmpty")}</p> : <>
       <p className="text-caption text-muted">{t("issueUsageRunCounts", {

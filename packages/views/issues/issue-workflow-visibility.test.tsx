@@ -1,8 +1,8 @@
 import { IssueDetailSchema, StatusListSchema, type IssueDetail, type Status } from "@baton/core";
-import { screen, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "vitest";
 import { t } from "../i18n";
-import { IssueSidebar } from "./issue-sidebar";
+import { IssueWorkflowProgress } from "./issue-workflow-progress";
 import { failure, mountIssues } from "./issue-test-support";
 
 const timestamp = "2026-11-27T00:00:00Z";
@@ -68,19 +68,9 @@ function makeIssue(overrides: Partial<{ status_key: string; project_id: string |
   });
 }
 
-function renderSidebar(issue: IssueDetail, respond?: (url: URL, method: string, body: unknown) => Response | undefined) {
+function renderProgress(issue: IssueDetail, respond?: (url: URL, method: string, body: unknown) => Response | undefined) {
   return mountIssues(
-    <IssueSidebar
-      issue={issue}
-      statuses={parsedStatuses}
-      members={[{ userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "owner" }]}
-      projects={[]}
-      membersReady
-      projectsReady
-      lookupFeedback={null}
-      apiBase=""
-      save={vi.fn().mockResolvedValue(undefined)}
-    />,
+    <IssueWorkflowProgress issue={issue} statuses={parsedStatuses} />,
     {
       respond: (url, method, body) => {
         const overridden = respond?.(url, method, body);
@@ -88,25 +78,14 @@ function renderSidebar(issue: IssueDetail, respond?: (url: URL, method: string, 
         if (url.pathname === "/api/workflows") return Response.json({ workflows: [defaultWorkflow, customWorkflow] });
         if (url.pathname === `/api/projects/${customProject.id}`) return Response.json(customProject);
         if (url.pathname === `/api/projects/${defaultProject.id}`) return Response.json(defaultProject);
-        if (url.pathname === `/api/issues/${issue.id}/dependencies`) return Response.json({ waiting_on: [], blocking: [] });
-        if (url.pathname === `/api/issues/${issue.id}/attachments`) return Response.json({ attachments: [] });
-        if (url.pathname === `/api/issues/${issue.id}/usage`) {
-          return Response.json({
-            totals: {
-              run_count: 0, retry_count: 0, input_tokens: 0, output_tokens: 0,
-              cache_read_tokens: 0, cache_write_tokens: 0, total_tokens: 0, cost_usd: null, cost_missing_runs: 0,
-            },
-            by_agent: [],
-          });
-        }
-        if (url.pathname === "/api/agents/workload") return Response.json({ agents: [] });
+
       },
     },
   );
 }
 
-test("IssueSidebar shows inherited project workflow, sorted stage strip, current highlight, and handoff badges", async () => {
-  renderSidebar(makeIssue({ status_key: "in_progress", project_id: customProject.id }));
+test("IssueWorkflowProgress shows inherited project workflow, sorted stage strip, current highlight, and handoff badges", async () => {
+  renderProgress(makeIssue({ status_key: "in_progress", project_id: customProject.id }));
 
   const workflowLink = await screen.findByRole("link", { name: "研发交付" });
   expect(workflowLink.getAttribute("href")).toBe("/acme-inc/settings/workflows/wf-delivery");
@@ -139,8 +118,8 @@ test("IssueSidebar shows inherited project workflow, sorted stage strip, current
   expect(within(items[3]!).queryByText(t("workflowHandoffMarker"))).toBeNull();
 });
 
-test("IssueSidebar shows the source of the default workflow for issues with and without a project", async () => {
-  const noProject = renderSidebar(makeIssue({ status_key: "todo", project_id: null }));
+test("IssueWorkflowProgress shows the source of the default workflow for issues with and without a project", async () => {
+  const noProject = renderProgress(makeIssue({ status_key: "todo", project_id: null }));
   const link = await screen.findByRole("link", { name: defaultWorkflow.name });
   expect(link.getAttribute("href")).toBe("/acme-inc/settings/workflows/wf-default");
   expect(screen.getByText(t("workflowSourceDefault"))).toBeTruthy();
@@ -150,7 +129,7 @@ test("IssueSidebar shows the source of the default workflow for issues with and 
   expect(items[0]?.getAttribute("aria-current")).toBe("step");
   noProject.unmount();
 
-  renderSidebar(makeIssue({ status_key: "done", project_id: defaultProject.id }));
+  renderProgress(makeIssue({ status_key: "done", project_id: defaultProject.id }));
   const projectDefaultLink = await screen.findByRole("link", { name: defaultWorkflow.name });
   expect(projectDefaultLink.getAttribute("href")).toBe("/acme-inc/settings/workflows/wf-default");
   expect(screen.getByText(t("workflowSourceProject", { project: "Horizon" }))).toBeTruthy();
@@ -159,8 +138,8 @@ test("IssueSidebar shows the source of the default workflow for issues with and 
   expect(within(defaultStrip).getAllByRole("listitem")[2]?.getAttribute("aria-current")).toBe("step");
 });
 
-test("IssueSidebar includes and highlights the cancelled step when the issue is cancelled", async () => {
-  renderSidebar(makeIssue({ status_key: "cancelled", project_id: customProject.id }));
+test("IssueWorkflowProgress includes and highlights the cancelled step when the issue is cancelled", async () => {
+  renderProgress(makeIssue({ status_key: "cancelled", project_id: customProject.id }));
   const strip = await screen.findByRole("list", { name: t("workflowStageProgress") });
   const items = within(strip).getAllByRole("listitem");
   expect(items).toHaveLength(5);
@@ -168,10 +147,10 @@ test("IssueSidebar includes and highlights the cancelled step when the issue is 
   expect(items[4]?.getAttribute("aria-current")).toBe("step");
 });
 
-test("IssueSidebar does not falsely display the default workflow when a project fails to load", async () => {
-  renderSidebar(makeIssue({ status_key: "todo", project_id: customProject.id }), url =>
+test("IssueWorkflowProgress does not falsely display the default workflow when a project fails to load", async () => {
+  const { client } = renderProgress(makeIssue({ status_key: "todo", project_id: customProject.id }), url =>
     url.pathname === `/api/projects/${customProject.id}` ? failure("not_found", 404) : undefined);
-  await screen.findByText(t("errorNotFound"));
+  await waitFor(() => expect(client.getQueryCache().getAll().some(query => query.state.status === "error")).toBe(true));
   expect(screen.queryByText(t("workflowActiveLabel"))).toBeNull();
   expect(screen.queryByRole("link", { name: defaultWorkflow.name })).toBeNull();
 });

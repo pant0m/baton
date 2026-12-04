@@ -240,6 +240,7 @@ test("real daemon + server + UI: v0.8.1 universal plugin hooks (Codex & Claude) 
     });
 
     await page.goto(`/${owner.slug}/issues/${codexIssue.identifier}`);
+    await page.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     const diffRegion = page.getByRole("region", { name: t("reviewDiffTitle") });
     await expect(diffRegion).toBeVisible({ timeout: 10_000 });
     await diffRegion.getByRole("tab", { name: /feature\.go/u }).click();
@@ -316,6 +317,7 @@ test("real daemon + server + UI: v0.8.1 universal plugin hooks (Codex & Claude) 
       review_summary: "验证敏感凭据自动脱敏门禁。",
     });
     await page.goto(`/${owner.slug}/issues/${secretIssue.identifier}`);
+    await page.getByRole("button", { name: t("reviewTitle"), exact: true }).click();
     const secretDiffRegion = page.getByRole("region", { name: t("reviewDiffTitle") });
     await expect(secretDiffRegion).toBeVisible({ timeout: 10_000 });
     await expect(secretDiffRegion.getByText(t("reviewDiffSecretRedacted"))).toBeVisible({ timeout: 10_000 });

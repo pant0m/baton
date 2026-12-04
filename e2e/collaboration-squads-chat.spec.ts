@@ -7,7 +7,7 @@ import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
 import { observeRealtime } from "./support/realtime";
 import { closeSettings, openSettings } from "./support/settings";
-import { createIssue, issueLink, workspace, write } from "./support/work";
+import { chooseIssueProperty, createIssue, issueLink, workspace, write } from "./support/work";
 
 type Run = { id: string; agent_id: string; squad_id: string | null; status: string; steerable: boolean; trigger_kind: string; run_mode: string };
 type ChatDetail = { active_run: Run | null; queued_runs: Run[]; messages: { body: string }[]; pending_draft_recovery: { run_id: string; body: string } | null };
@@ -139,12 +139,12 @@ test("a custom workflow hands off between agents and suppresses self-runs and ba
   const first = await steerableRun(page, owner.id, issue.id);
   expect(first).toMatchObject({ agent_id: preparer.id, trigger_kind: "workflow", run_mode: "rpc" });
   await expect(page.getByText("/note Prepare the release.", { exact: true })).toBeVisible();
-  await expect(label(page, t("issueAssignee"))).toHaveValue(`agent:${preparer.id}`);
+  await expect(button(page, t("issueAssignee"))).toHaveText(preparer.name);
   await releasePi(daemon, first.id, "finish");
 
   await expect(page.getByText("/note Approve the release.", { exact: true })).toBeVisible();
-  await expect(label(page, t("issueStatus"))).toHaveValue("todo");
-  await expect(label(page, t("issueAssignee"))).toHaveValue(`agent:${reviewer.id}`);
+  await expect(button(page, t("issueStatus"))).toHaveText(t("statusTodo"));
+  await expect(button(page, t("issueAssignee"))).toHaveText(reviewer.name);
   await expect.poll(() => issueRuns(page, owner.id, issue.id)).toMatchObject([
     { agent_id: reviewer.id, trigger_kind: "workflow", status: "completed" },
     { id: first.id, status: "completed" },
@@ -253,7 +253,7 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
   await socket.connected();
   const navigations = documentNavigations(page);
-  await label(page, t("issueAssignee")).selectOption(`squad:${squad}`);
+  await chooseIssueProperty(page, "issueAssignee", t("squadOptionLabel", { name: "Release squad" }));
   await button(page.getByRole("dialog"), t("issueAssignAndStart")).click();
   const first = await steerableRun(page, owner.id, issue.id);
   expect(first).toMatchObject({ agent_id: leader.id, squad_id: squad });
@@ -274,7 +274,7 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   const confirm = t("squadConfirmArchive");
   await button(settings.getByRole("dialog", { name: confirm, exact: true }), confirm).click();
   await expect(settings.getByText(t("squadArchiveSuccess", { issues: 1, steps: 0 }), { exact: true })).toBeVisible();
-  await expect(label(page, t("issueAssignee"))).toHaveValue(`agent:${leader.id}`);
+  await expect(button(page, t("issueAssignee"))).toHaveText(leader.name);
   expect(await issueRuns(page, owner.id, issue.id)).toEqual(beforeArchive);
   expect(navigations).toEqual([]);
 });

@@ -554,9 +554,10 @@ test.each(deliveryMoveCases)("$surface confirms a pending delivery before moving
     await screen.findByRole("link", { name: "Task 12" });
     fireEvent.click(moves(12).getByRole("menuitem", { name: movedTo(t(label)) }));
   } else {
-    const status = await screen.findByLabelText(t("issueStatus"));
+    const status = await screen.findByRole("button", { name: t("issueStatus") });
     await waitFor(() => expect(status.hasAttribute("disabled")).toBe(false));
-    fireEvent.change(status, { target: { value: target } });
+    fireEvent.click(status);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: t(label) }));
   }
   const dialog = within(await screen.findByRole("dialog",{name:t(action)}));
   expect(writes).toHaveLength(0);

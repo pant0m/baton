@@ -164,6 +164,64 @@ function mount(options: {
 const getButton = (name: string) => screen.findByRole("button", { name });
 const stale = (current: object) => Response.json({ error: { code: "stale_revision", message: "stale", current } }, { status: 409 });
 
+async function openProperty(name: string) {
+  await waitFor(() => expect(screen.getByRole("button", { name })).toHaveProperty("disabled", false));
+  fireEvent.click(await getButton(name));
+  return within(await screen.findByRole("menu", { name }));
+}
+
+async function selectProperty(name: string, option: string) {
+  const menu = await openProperty(name);
+  fireEvent.click(await menu.findByRole("menuitemradio", { name: option }));
+}
+
+async function openAddMenu(menu: string, item: string) {
+  fireEvent.click(await getButton(menu));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+test("the issue page shows only set optional properties and can add a priority by keyboard", async () => {
+  const page = mount();
+  const sidebar = await screen.findByRole("complementary", { name: t("issueFields") });
+  expect(within(sidebar).queryByRole("button", { name: t("projectPriority") })).toBeNull();
+  expect(within(sidebar).queryByLabelText(t("issueDueDate"))).toBeNull();
+  expect(within(sidebar).queryByRole("region", { name: t("issueDependencies") })).toBeNull();
+  await openAddMenu(t("issueAddProperty"), t("projectPriority"));
+  fireEvent.keyDown(await screen.findByRole("searchbox"), { key: "Escape" });
+  expect(within(sidebar).queryByRole("button", { name: t("projectPriority") })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: t("issueAddProperty") }));
+  await openAddMenu(t("issueAddProperty"), t("projectPriority"));
+  const search = await screen.findByRole("searchbox", { name: t("issuePropertySearch", { property: t("projectPriority") }) });
+  expect(document.activeElement).toBe(search);
+  fireEvent.change(search, { target: { value: t("issuePriorityHigh") } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  const high = await screen.findByRole("menuitemradio", { name: t("issuePriorityHigh") });
+  expect(document.activeElement).toBe(high);
+  fireEvent.click(high);
+  await waitFor(() => expect(within(sidebar).getByRole("button", { name: t("projectPriority") }).textContent).toContain(t("issuePriorityHigh")));
+  expect(page.writes.at(-1)?.body).toEqual({ priority: "high" });
+  await selectProperty(t("projectPriority"), t("projectPriorityNone"));
+  await waitFor(() => expect(within(sidebar).queryByRole("button", { name: t("projectPriority") })).toBeNull());
+});
+
+test("activity follows the sub-issues and supplementary sections load only when expanded", async () => {
+  const page = mount();
+  const activity = await screen.findByRole("region", { name: t("issueActivityHeading") });
+  const creation = screen.getByText(t("issueCreatedAt"), { exact: false });
+  expect(creation.querySelector("time")?.dateTime).toBe(date);
+  const subIssues = await screen.findByRole("region", { name: t("issueChildren") });
+  expect(subIssues.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(activity).getByRole("button", { name: t("issueSubscribeAction") })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: t("summonSectionHeading") })).toBeNull();
+  expect(screen.queryByRole("region", { name: t("handoffSwimlaneHeading") })).toBeNull();
+  expect(screen.queryByRole("region", { name: t("deliverablesHeading") })).toBeNull();
+  expect(page.fetch.mock.calls.some(([url]) => String(url).endsWith("/summons") || String(url).endsWith("/deliverables"))).toBe(false);
+  click(t("summonSectionHeading"));
+  await screen.findByRole("region", { name: t("summonSectionHeading") });
+  click(t("summonSectionHeading"));
+  expect(screen.queryByRole("region", { name: t("summonSectionHeading") })).toBeNull();
+});
+
 test("opening by UUID replaces the URL with the identifier and missing issues link back", async () => {
   const page = mount({ ref: parent.id });
   await screen.findByRole("heading", { level: 1, name: parent.title });
@@ -276,14 +334,16 @@ async function edit(field: "title" | "description" | "body", text: string) {
 
 test("status uses the project workflow and handoff confirmation and sends no revision", async () => {
   const { writes } = mount();
-  await waitFor(() => expect((screen.getByLabelText(t("issueStatus")) as HTMLSelectElement).options).toHaveLength(2));
-  expect(screen.queryByRole("option", { name: "review" })).toBeNull();
-  fill(t("issueStatus"), "done");
+  const menu = await openProperty(t("issueStatus"));
+  expect(menu.getAllByRole("menuitemradio")).toHaveLength(2);
+  expect(menu.queryByRole("menuitemradio", { name: "review" })).toBeNull();
+  fireEvent.click(menu.getByRole("menuitemradio", { name: t("statusDone") }));
   await screen.findByRole("dialog", { name: t("issueConfirmMove") });
   expect(writes).toHaveLength(0);
   click(t("issueConfirmMove"));
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ status_key: "done" }));
-  fill(t("projectPriority"), "high");
+  await openAddMenu(t("issueAddProperty"), t("projectPriority"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: t("projectPriorityHigh") }));
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ priority: "high" }));
 });
 
@@ -293,9 +353,8 @@ test("the status picker saves directly if the configured handler has departed", 
       members: [{ user_id: "bob", name: "Bob", email: "b@example.test", role: "member" }],
     }) : undefined,
   });
-  await screen.findByRole("option", { name: "Bob" });
-  await waitFor(() => expect((screen.getByLabelText(t("issueStatus")) as HTMLSelectElement).options).toHaveLength(2));
-  fill(t("issueStatus"), "done");
+  await waitFor(() => expect(screen.getByRole("button", { name: t("issueOwnerLabel") })).toHaveProperty("disabled", false));
+  await selectProperty(t("issueStatus"), t("statusDone"));
   expect(screen.queryByRole("dialog", { name: t("issueConfirmMove") })).toBeNull();
   await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "done" } }]));
 });
@@ -304,16 +363,16 @@ test("a pending handoff prompt submits the status when the member list shows the
   let resolveMembers!: (response: Response) => void;
   const memberResponse = new Promise<Response>(resolve => { resolveMembers = resolve; });
   const { client, writes } = mount({ respond: ({ path }) => path === "/api/members" ? memberResponse : undefined });
-  const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
+  const field = await screen.findByRole<HTMLButtonElement>("button", { name: t("issueStatus") });
   await waitFor(() => expect(field.disabled).toBe(false));
-  fill(t("issueStatus"), "done");
+  await selectProperty(t("issueStatus"), t("statusDone"));
   const dialog = await screen.findByRole("dialog", { name: t("issueConfirmMove") });
   expect(dialog.textContent).toContain(t("issueConfiguredHandler"));
   expect(writes).toHaveLength(0);
   resolveMembers(Response.json({ members: [] }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => {
-    expect(field.value).toBe("done");
+    expect(field.textContent).toContain(t("statusDone"));
     expect(field.disabled).toBe(false);
   });
   await waitFor(() => expect(client.isMutating()).toBe(0));
@@ -323,10 +382,10 @@ test("a pending handoff prompt submits the status when the member list shows the
 
 test("the status picker fails closed when its project fails to load", async () => {
   const { writes } = mount({ projectUnavailable: true });
-  const field = await screen.findByLabelText(t("issueStatus")) as HTMLSelectElement;
+  const field = await screen.findByRole<HTMLButtonElement>("button", { name: t("issueStatus") });
   await screen.findByText(t("errorNotFound"));
   expect(field.disabled).toBe(true);
-  expect([...field.options].map(option => option.value)).toEqual(["todo"]);
+  expect(field.textContent).toContain(t("statusTodo"));
   expect(writes).toHaveLength(0);
 });
 
@@ -485,6 +544,7 @@ test("parent lookup and dates send single-field patches and show parent and date
     if (path === "/api/issues/ACM-15" || path === "/api/issues/id-15") return Response.json(candidate);
     if (path === "/api/issues/ACM-16") return Response.json(issue(16));
   }, refuseParent: "id-16" });
+  await openAddMenu(t("issueAddRelation"), t("issueParent"));
   const parentField = await screen.findByRole("textbox", { name: t("issueParent") });
   fill(t("issueParent"), "ACM-99");
   fireEvent.blur(parentField);
@@ -494,11 +554,14 @@ test("parent lookup and dates send single-field patches and show parent and date
   expect(await screen.findByText(t("errorParentCycle"))).toBeTruthy();
   fill(t("issueParent"), "ACM-15");
   click(t("issueSetParent"));
-  const clear = await getButton(t("issueClearParent"));
+  await screen.findByRole("link", { name: /ACM-15 Task 15/u });
   expect(writes.at(-1)?.body).toEqual({ parent_id: candidate.id });
+  await openAddMenu(t("issueAddRelation"), t("issueParent"));
+  const clear = await getButton(t("issueClearParent"));
   fireEvent.click(clear);
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ parent_id: null }));
-  const start = screen.getByLabelText(t("projectStartDate"));
+  await openAddMenu(t("issueAddProperty"), t("issueDates"));
+  const start = await screen.findByLabelText(t("projectStartDate"));
   fill(t("projectStartDate"), "2026-11-27");
   fireEvent.keyDown(start, { key: "Enter" });
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ start_date: "2026-11-27" }));
@@ -583,6 +646,7 @@ test("timeline words handoffs with member and status names and shows older updat
 
 test("date segments stay local until blur and Escape restores the stored date", async () => {
   const { writes } = mount();
+  await openAddMenu(t("issueAddProperty"), t("issueDates"));
   const start = await screen.findByLabelText(t("projectStartDate")) as HTMLInputElement;
   fireEvent.focus(start);
   for (const value of ["0002-11-27", "0020-11-27", "0202-11-27", "2026-11-27"]) {
@@ -622,11 +686,9 @@ test.each([
 
 test("assignee and project use exact single-field patches", async () => {
   const { writes } = mount();
-  await screen.findByRole("option", { name: "Bob" });
-  fill(t("issueAssignee"), "member:bob");
+  await selectProperty(t("issueAssignee"), "Bob");
   await waitFor(() => expect(writes[0]?.body).toEqual({ assignee: { type: "member", id: "bob" } }));
-  await screen.findByRole("option", { name: t("issueNoProject") });
-  fill(t("projects"), "");
+  await selectProperty(t("projects"), t("issueNoProject"));
   await waitFor(() => expect(writes.map(write => write.body)).toEqual([
     { assignee: { type: "member", id: "bob" } }, { project_id: null },
   ]));
@@ -637,36 +699,45 @@ test.each(["status", "priority", "date"] as const)("a pending %s shows the submi
   const response = new Promise<Response>(resolve => { finish = resolve; });
   const { writes } = mount({ respond: ({ method }) => method === "PATCH" ? response : undefined });
   const options = {
-    status: { name: t("issueStatus"), stored: "todo", chosen: "done" },
-    priority: { name: t("projectPriority"), stored: "none", chosen: "high" },
+    status: { name: t("issueStatus"), stored: t("statusTodo"), chosen: t("statusDone") },
+    priority: { name: t("projectPriority"), stored: t("projectPriorityNone"), chosen: t("projectPriorityHigh") },
     date: { name: t("projectStartDate"), stored: "", chosen: "2026-12-01" },
   };
   const { name, stored, chosen } = options[kind];
-  const control = await screen.findByLabelText(name) as HTMLInputElement | HTMLSelectElement;
-  await waitFor(() => expect(control.disabled).toBe(false));
-  if (kind === "date") control.focus();
-  fill(name, chosen);
+  if (kind === "date" || kind === "priority") {
+    await openAddMenu(t("issueAddProperty"), kind === "date" ? t("issueDates") : name);
+  }
+  const control = kind === "date" ? await screen.findByLabelText<HTMLInputElement>(name) : await getButton(name);
+  const value = () => control instanceof HTMLInputElement ? control.value : control.textContent;
+  if (kind === "date") {
+    control.focus();
+    fill(name, chosen);
+  } else if (kind === "priority") {
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: chosen }));
+  } else {
+    await selectProperty(name, chosen);
+  }
   if (kind === "status") {
     await screen.findByRole("dialog", { name: t("issueConfirmMove") });
     click(t("issueConfirmMove"));
   }
   if (kind === "date") fireEvent.keyDown(control, { key: "Enter" });
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(control.value).toBe(chosen);
+  expect(value()).toBe(chosen);
   expect(control.getAttribute("aria-busy")).toBe("true");
   if (kind === "date") {
     expect(document.activeElement).toBe(control);
     fireEvent.keyDown(control, { key: "Escape" });
-    expect(control.value).toBe(chosen);
+    expect(value()).toBe(chosen);
   }
   finish(failure("forbidden", 403));
   expect(await screen.findByText(t("errorForbidden"))).toBeTruthy();
-  expect(control.value).toBe(stored);
+  expect(value()).toBe(stored);
 });
 
 test("mention picker exposes a filtered listbox to the editor and Escape keeps the draft", async () => {
   mount();
-  await screen.findByRole("option", { name: aliceName });
+  await waitFor(() => expect(screen.getByRole("button", { name: t("issueOwnerLabel") })).toHaveProperty("disabled", false));
   const editor = screen.getByLabelText(t("issueCommentBody"));
   fireEvent.change(editor, { target: { value: "@bo", selectionStart: 3, selectionEnd: 3 } });
   const list = await screen.findByRole("listbox", { name: t("mentionActors") });
@@ -752,6 +823,7 @@ test("unresolved parents show loading then a fallback with no raw IDs", async ()
       created_at: "2026-11-28T00:00:00Z",
     }] });
   } });
+  await openAddMenu(t("issueAddRelation"), t("issueParent"));
   const field = await screen.findByLabelText(t("issueParent")) as HTMLInputElement;
   expect(field.value).toBe("");
   expect(field.placeholder).toBe(t("loading"));
@@ -818,23 +890,23 @@ test("issue details show historical agents and let users replace an archived ass
     },
   });
   expect(await screen.findByText(t("issueCreatedBy", { name: activeAgent.name }))).toBeTruthy();
-  const picker = screen.getByLabelText(t("issueAssignee"));
-  const archived = within(picker).getByRole("option", { name: archivedLabel });
-  expect(archived).toHaveProperty("selected", true);
-  expect(archived).toHaveProperty("disabled", true);
-  expect(within(picker).queryByRole("option", { name: /Unavailable Bot/u })).toBeNull();
-  expect(await screen.findByText(archivedLabel, { selector: "span" })).toBeTruthy();
+  expect((await getButton(t("issueAssignee"))).textContent).toContain(archivedLabel);
   expect(await screen.findByText(t("issueActivityCreated", { actor: archivedLabel }))).toBeTruthy();
   const children = within(screen.getByRole("region", { name: t("issueChildren") }));
   expect(await children.findByText(text => text.endsWith(archivedLabel))).toBeTruthy();
 
-  fill(t("issueAssignee"), `agent:${activeAgent.id}`);
+  const picker = await openProperty(t("issueAssignee"));
+  const archived = picker.getByRole("menuitemradio", { name: archivedLabel });
+  expect(archived.getAttribute("aria-checked")).toBe("true");
+  expect(archived).toHaveProperty("disabled", true);
+  expect(picker.queryByRole("menuitemradio", { name: /Unavailable Bot/u })).toBeNull();
+  fireEvent.click(picker.getByRole("menuitemradio", { name: activeAgent.name }));
   await screen.findByRole("dialog", { name: `指派后 ${activeAgent.name} 会立即开始` });
   click("指派并开始");
   await waitFor(() => expect(writes).toEqual([
     { path: endpoint, method: "PATCH", body: { assignee: activeActor } },
   ]));
-  await waitFor(() => expect(within(picker).queryByRole("option", { name: archivedLabel })).toBeNull());
+  expect((await openProperty(t("issueAssignee"))).queryByRole("menuitemradio", { name: archivedLabel })).toBeNull();
 });
 
 test("timeline run cards show details, include older active runs, and refresh loaded pages", async () => {
@@ -995,15 +1067,16 @@ test("the labels picker toggles labels with a single label_ids patch and reflect
       ? Response.json({ ...parent, revision: 2, attachments: [], labels: (body.label_ids as string[]).includes("bug") ? [bug] : [] })
       : undefined,
   });
-  const picker = await screen.findByRole("group", { name: t("labelPicker") });
-  const bugToggle = within(picker).getByRole("button", { name: "Bug" });
-  expect(bugToggle.getAttribute("aria-pressed")).toBe("false");
+  await openAddMenu(t("issueAddProperty"), t("labels"));
+  const bugToggle = await screen.findByRole<HTMLButtonElement>("menuitemcheckbox", { name: "Bug" });
+  expect(bugToggle.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(bugToggle);
   await waitFor(() => expect(writes.at(-1)).toEqual({ path: endpoint, method: "PATCH", body: { label_ids: ["bug"] } }));
-  await waitFor(() => expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("true"));
-  fireEvent.click(within(picker).getByRole("button", { name: "Bug" }));
+  await waitFor(() => expect(bugToggle.disabled).toBe(false));
+  expect(bugToggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(bugToggle);
   await waitFor(() => expect(writes.at(-1)?.body).toEqual({ label_ids: [] }));
-  await waitFor(() => expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("false"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: t("labels") })).toBeNull());
 });
 
 test("the dependency sidebar links both directions and adds or removes blockers", async () => {
@@ -1028,9 +1101,10 @@ test("the dependency sidebar links both directions and adds or removes blockers"
   const section = await screen.findByRole("region", { name: t("issueDependencies") });
   expect(await within(section).findByRole("link", { name: "ACM-4 Cancelled work" })).toBeTruthy();
   expect(within(section).getByText(t("issueDependencyCancelled"))).toBeTruthy();
-  expect(within(section).getByRole("link", { name: "ACM-6 Follow-on" }).getAttribute("href")).toBe("/acme-inc/issues/ACM-6");
-  fireEvent.change(within(section).getByLabelText(t("issueDependencyIdentifier")), { target: { value: "ACM-5" } });
-  fireEvent.click(within(section).getByRole("button", { name: t("issueDependencyAdd") }));
+  expect(screen.getByRole("link", { name: "ACM-6 Follow-on" }).getAttribute("href")).toBe("/acme-inc/issues/ACM-6");
+  await openAddMenu(t("issueAddRelation"), t("issueRelationWait"));
+  fill(t("issueDependencyIdentifier"), "ACM-5");
+  click(t("issueDependencyAdd"));
   expect(await within(section).findByRole("link", { name: "ACM-5 More work" })).toBeTruthy();
   const remove = within(section).getByRole<HTMLButtonElement>("button", { name: t("issueDependencyRemoveNamed", { issue: "ACM-4" }) });
   await waitFor(() => expect(remove.disabled).toBe(false));
@@ -1058,8 +1132,8 @@ test("Relations creates and removes an outgoing dependency by writing the waitin
       }
     },
   });
-  const section = within(await screen.findByRole("region", { name: t("issueDependencies") }));
-  fireEvent.click(section.getByRole("button", { name: "关联操作" }));
+  const section = within(await screen.findByRole("region", { name: t("issueRelations") }));
+  fireEvent.click(section.getByRole("button", { name: t("issueAddRelation") }));
   expect(section.getByRole("menuitem", { name: "等待其他任务" })).toBeTruthy();
   expect(section.getByRole("menuitem", { name: "标记为重复（此任务将取消）" })).toBeTruthy();
   fireEvent.click(section.getByRole("menuitem", { name: "阻塞其他任务" }));
@@ -1076,7 +1150,7 @@ test("Relations creates and removes an outgoing dependency by writing the waitin
   ]);
 });
 
-test("shows workload in the native assignee option and renders partial issue usage", async () => {
+test("shows workload in the assignee picker and renders partial issue usage", async () => {
   mount({ respond: ({ path }) => {
     if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
     if (path === "/api/agents/workload") {
@@ -1088,8 +1162,12 @@ test("shows workload in the native assignee option and renders partial issue usa
       return Response.json({ totals, by_agent: [{ ...totals, total_tokens: 24, cost_missing_runs: 1, agent_id: activeAgent.id }] });
     }
   } });
-  expect(await screen.findByRole("option", { name: /离线.*排队 2.*执行中 1/ })).toBeTruthy();
-  const usage = within(await screen.findByRole("region", { name: t("issueUsageHeading") }));
+  const assignee = await openProperty(t("issueAssignee"));
+  expect(await assignee.findByRole("menuitemradio", { name: /离线.*排队 2.*执行中 1/ })).toBeTruthy();
+  const logs = within(await screen.findByRole("region", { name: t("runLogs") }));
+  expect(logs.queryByRole("region", { name: t("issueUsageHeading") })).toBeNull();
+  fireEvent.click(logs.getByRole("button", { name: t("issueRunUsage") }));
+  const usage = within(await logs.findByRole("region", { name: t("issueUsageHeading") }));
   expect(await usage.findByText("2 次运行未上报费用")).toBeTruthy();
   expect(usage.getByText("1,026")).toBeTruthy();
   expect(usage.getAllByText("$0.0000（部分）")).toHaveLength(2);
@@ -1191,15 +1269,20 @@ test("renders Draft PR external links on timeline runs and human review rounds, 
     },
   });
 
-  const reviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  const activity = await screen.findByRole("region", { name: t("issueActivityHeading") });
+  const reviewRegion = within(await within(activity).findByRole("region", { name: t("reviewTitle") }));
+  expect(reviewRegion.getByText(t("reviewPending"))).toBeTruthy();
+  expect(reviewRegion.queryByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") })).toBeNull();
+  fireEvent.click(reviewRegion.getByRole("button", { name: t("reviewTitle") }));
   const reviewPrLink = await reviewRegion.findByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") });
   expect(reviewPrLink.getAttribute("href")).toBe(prUrl);
   expect(reviewPrLink.getAttribute("target")).toBe("_blank");
   expect(reviewPrLink.getAttribute("rel")).toBe("noopener noreferrer");
 
-  const timeline = within(screen.getByRole("region", { name: t("issueActivityHeading") }));
-  const timelinePrLink = timeline.getByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") });
-  expect(timelinePrLink.getAttribute("href")).toBe(prUrl);
+  const timeline = within(activity);
+  const timelinePrLink = timeline.getAllByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") })
+    .find(link => link !== reviewPrLink);
+  expect(timelinePrLink?.getAttribute("href")).toBe(prUrl);
   expect(timeline.getByText(t("runTriggerSquadReview"))).toBeTruthy();
   expect(timeline.getByText(t("squadHandoffOutcomeMakerCheckerReview"))).toBeTruthy();
   expect(timeline.getByText(t("squadHandoffTimelineMakerCheckerReview", {
@@ -1292,7 +1375,7 @@ test("IssueSidebar renders live Pull Requests with link/unlink, Quick Actions to
   expect(prRegion.getByText(t("issuePrCiPassed"))).toBeTruthy();
 
   // Link a new PR inline.
-  fireEvent.click(prRegion.getByRole("button", { name: t("issuePrLinkButton") }));
+  await openAddMenu(t("issueAddRelation"), t("issuePrLinkButton"));
   fireEvent.change(prRegion.getByLabelText(t("issuePrUrlLabel")), { target: { value: "https://github.com/acme/baton/pull/99" } });
   fireEvent.click(prRegion.getByRole("button", { name: t("issuePrLinkSubmit") }));
   expect(await prRegion.findByText("fix: second PR")).toBeTruthy();
@@ -1327,7 +1410,7 @@ test("IssueSidebar renders live Pull Requests with link/unlink, Quick Actions to
       }
     },
   });
-  await screen.findByRole("heading", { name: t("issueFields") });
+  await screen.findByRole("complementary", { name: t("issueFields") });
   await waitFor(() => expect(screen.queryByRole("region", { name: t("issuePrHeading") })).toBeNull());
 });
 
@@ -1429,6 +1512,8 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   });
 
   const reviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  expect(reviewRegion.getByText(t("issueReviewAssignedToYou"))).toBeTruthy();
+  fireEvent.click(reviewRegion.getByRole("button", { name: t("reviewTitle") }));
   expect((await reviewRegion.findByText("All tests must pass")).tagName).toBe("STRONG");
   expect(reviewRegion.getByText("full coverage").tagName).toBe("STRONG");
   expect(reviewRegion.getByText("v0.7.0").tagName).toBe("CODE");
@@ -1473,6 +1558,7 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   });
 
   const memberReviewRegion = within(await screen.findByRole("region", { name: t("reviewTitle") }));
+  fireEvent.click(memberReviewRegion.getByRole("button", { name: t("reviewTitle") }));
   await memberReviewRegion.findByText("All tests must pass");
   expect(memberReviewRegion.queryByRole("button", { name: t("reviewCancel") })).toBeNull();
 });
@@ -1494,13 +1580,13 @@ test("the sidebar confirms starting the assignee when leaving backlog", async ()
   });
   const status = await screen.findByLabelText(t("issueStatus"));
   await waitFor(() => expect(status).toHaveProperty("disabled", false));
-  fill(t("issueStatus"), "todo");
+  await selectProperty(t("issueStatus"), t("statusTodo"));
   const dialog = await screen.findByRole("dialog", { name: "现在开始处理？" });
   expect(within(dialog).getByText(`把这个任务移到 ${t("statusTodo")}；符合运行条件时 ${activeAgent.name} 会立即开始处理。`)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: t("close") }));
-  expect(status).toHaveProperty("value", "backlog");
+  expect(status.textContent).toContain(t("statusBacklog"));
   expect(writes).toEqual([]);
-  fill(t("issueStatus"), "todo");
+  await selectProperty(t("issueStatus"), t("statusTodo"));
   fireEvent.click(await screen.findByRole("button", { name: "暂不开始" }));
   await waitFor(() => expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { status_key: "todo", defer_start: true } }]));
 });
@@ -1520,7 +1606,7 @@ test("a quick action moving out of backlog waits for start confirmation", async 
       }
     },
   });
-  await screen.findByRole("option", { name: activeAgent.name });
+  await waitFor(() => expect(screen.getByRole("button", { name: t("issueAssignee") }).textContent).toContain(activeAgent.name));
   fireEvent.click(await screen.findByRole("button", { name: "Run QA" }));
   const start = await screen.findByRole("dialog", { name: t("issueBacklogStartTitle") });
   expect(writes).toEqual([]);
@@ -1549,7 +1635,7 @@ test("backlog exit into a review step uses the delivery dialog", async () => {
   });
   const status = await screen.findByLabelText(t("issueStatus"));
   await waitFor(() => expect(status).toHaveProperty("disabled", false));
-  fill(t("issueStatus"), "review");
+  await selectProperty(t("issueStatus"), "review");
   const delivery = await screen.findByRole("dialog", { name: t("reviewSubmit") });
   expect(screen.getAllByRole("dialog")).toEqual([delivery]);
   expect(within(delivery).getByRole("button", { name: t("reviewSubmit") })).toHaveProperty("disabled", true);

@@ -327,6 +327,7 @@ test("IssuePage renders cross-status role handoff swimlane with forward, return 
     cachedMe: { ...me, workspaces: [{ ...workspace, role: "owner" }] },
   });
 
+  fireEvent.click(await screen.findByRole("button", { name: t("handoffSwimlaneHeading") }));
   const handoffSection = within(await screen.findByRole("region", { name: t("handoffSwimlaneHeading") }));
   expect(await handoffSection.findByText(t("handoffStatsVisits", { count: 5 }))).toBeTruthy();
   expect(handoffSection.getByText(t("handoffStatsReturns", { count: 1 }))).toBeTruthy();

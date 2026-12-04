@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t, type MessageKey } from "../packages/views/i18n";
 import { webUrl } from "./support/ports";
-import { column, createIssue, issueLink, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, createIssue, issueLink, workspace, write } from "./support/work";
 
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const sidebar = (page: Page) => page.getByRole("navigation", { name: t("workspaceNav"), exact: true });
@@ -9,7 +9,6 @@ const shell = (page: Page) => page.getByRole("complementary");
 const card = (root: Page | Locator, id: string) => root.locator(`li[data-issue-id="${id}"]`);
 const labelList = (page: Page) => page.getByRole("list", { name: t("labels"), exact: true });
 const labelRow = (page: Page, name: string) => labelList(page).getByRole("listitem").filter({ hasText: name });
-const picker = (root: Page | Locator) => root.getByRole("group", { name: t("labelPicker"), exact: true });
 
 function responseTo(page: Page, method: string, pathname: string | RegExp) {
   return page.waitForResponse(response => {
@@ -97,16 +96,21 @@ test("colorful labels flow from settings onto board, list, filters and the issue
 
   await issueLink(page, labeledTitle).click();
   await expect(page).toHaveURL(`/${owner.slug}/issues/${labeled.identifier}`);
-  const labels = picker(page);
-  await expect(button(labels, "高优缺陷")).toHaveAttribute("aria-pressed", "true");
-  await expect(button(labels, "界面优化")).toHaveAttribute("aria-pressed", "false");
+  const labels = button(page, t("labels"));
+  await labels.click();
+  const choices = page.getByRole("menu", { name: t("labels"), exact: true });
+  const bug = choices.getByRole("menuitemcheckbox", { name: "高优缺陷", exact: true });
+  const ui = choices.getByRole("menuitemcheckbox", { name: "界面优化", exact: true });
+  await expect(bug).toHaveAttribute("aria-checked", "true");
+  await expect(ui).toHaveAttribute("aria-checked", "false");
   const attached = responseTo(page, "PATCH", `/api/issues/${labeled.id}`);
-  await button(labels, "界面优化").click();
+  await chooseIssueProperty(page, "labels", "界面优化");
   expect((await attached).status()).toBe(200);
-  await expect(button(labels, "界面优化")).toHaveAttribute("aria-pressed", "true");
+  await expect(ui).toHaveAttribute("aria-checked", "true");
   await page.reload();
-  await expect(button(labels, "高优缺陷")).toHaveAttribute("aria-pressed", "true");
-  await expect(button(labels, "界面优化")).toHaveAttribute("aria-pressed", "true");
+  await labels.click();
+  await expect(bug).toHaveAttribute("aria-checked", "true");
+  await expect(ui).toHaveAttribute("aria-checked", "true");
 
   await page.goto(`/${owner.slug}/settings/labels`);
   await button(page, t("labelDeleteNamed", { name: "界面优化" })).click();
@@ -120,8 +124,9 @@ test("colorful labels flow from settings onto board, list, filters and the issue
   await expect(labelRow(page, "高优缺陷")).toBeVisible();
 
   await page.goto(`/${owner.slug}/issues/${labeled.identifier}`);
-  await expect(button(labels, "高优缺陷")).toHaveAttribute("aria-pressed", "true");
-  await expect(button(labels, "界面优化")).toHaveCount(0);
+  await labels.click();
+  await expect(bug).toHaveAttribute("aria-checked", "true");
+  await expect(ui).toHaveCount(0);
   await expect(page.getByText("界面优化", { exact: true })).toHaveCount(0);
 });
 

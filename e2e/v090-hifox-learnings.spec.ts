@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
-import { workspace, write } from "./support/work";
+import { chooseIssueProperty, workspace, write } from "./support/work";
 
 async function apiWrite<T>(
   page: Page,
@@ -219,20 +219,22 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     // 3. Issue Detail: Owner vs Executor + Summon Collaboration + Run Receipt
     // =========================================================================
     await page.getByRole("link", { name: "结算回调 502 突增止损" }).click();
-    const ownerSelect = page.getByRole("combobox", { name: t("issueOwnerLabel") });
+    const ownerSelect = page.getByRole("button", { name: t("issueOwnerLabel"), exact: true });
     await expect(ownerSelect).toBeVisible();
-    await ownerSelect.selectOption(bob.id);
+    await chooseIssueProperty(page, "issueOwnerLabel", `${bob.name} ${bob.email}`);
     await expect(ownerSelect).toBeEnabled();
-    await expect(ownerSelect).toHaveValue(bob.id);
+    await expect(ownerSelect).toHaveText(bob.name);
 
-    // Custom field `影响等级 = P0` + type-bound workflow (`线上工单`) are visible in BOTH sidebar AND handoff swimlane!
+    // Custom fields stay in the sidebar. The workflow source is in the expanded handoff section.
     await expect(page.getByLabel("影响等级")).toHaveValue("P0");
+    await page.getByRole("button", { name: t("handoffSwimlaneHeading"), exact: true }).click();
     await expect(page.getByText(t("workflowSourceIssueType", { name: "线上工单" }))).toBeVisible();
     const handoffRegion = page.getByRole("region", { name: t("handoffSwimlaneHeading") });
     await expect(handoffRegion).toBeVisible();
     await expect(handoffRegion.getByText("审核中")).toBeHidden();
 
     // Summon `安全审计智能体` (`auditAgent`) into an independent task-linked chat!
+    await page.getByRole("button", { name: t("summonSectionHeading"), exact: true }).click();
     const summonRegion = page.getByRole("region", { name: t("summonSectionHeading") });
     await summonRegion.getByRole("button", { name: t("summonOpenButton") }).click();
     const summonDialog = page.getByRole("dialog", { name: t("summonOpenButton") });
@@ -256,8 +258,8 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     await expect(summonRunLink).toBeVisible();
     await expect(summonRunLink).toHaveAttribute("href", /\/chats\/.+\?run=/u);
     await expect(page.getByRole("link", { name: /召唤了.*安全审计智能体.*开启独立协作会话/u })).toBeVisible();
-    await expect(ownerSelect).toHaveValue(bob.id);
-    await expect(page.getByLabel(t("issueAssignee"), { exact: true })).toHaveValue(`agent:${devAgentId}`);
+    await expect(ownerSelect).toHaveText(bob.name);
+    await expect(page.getByRole("button", { name: t("issueAssignee"), exact: true })).toHaveText("订单研发智能体");
     await page.evaluate(() => window.scrollTo(0, 0));
     await maybeShot(page, "v090_04a_issue_owner_summon_swimlane.png");
 

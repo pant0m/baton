@@ -212,6 +212,7 @@ test("same-task swimlanes E2E: parent-task horizontal board swimlanes, cross-col
 
     // 4. Open `subReview` Issue Detail Page and verify the Cross-Status Role Handoff Swimlane!
     await parentSwimlane.getByRole("link", { name: "接入回调验签模块" }).click();
+    await page.getByRole("button", { name: t("handoffSwimlaneHeading"), exact: true }).click();
     const handoffSection = page.getByRole("region", { name: t("handoffSwimlaneHeading") });
     await expect(handoffSection).toBeVisible();
     await expect(handoffSection.getByText(t("handoffStatsVisits", { count: 5 }))).toBeVisible();

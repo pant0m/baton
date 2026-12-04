@@ -31,21 +31,20 @@ const remainingLabels = {
   due: "wakeupRemainingDue", days: "wakeupRemainingDays", hours: "wakeupRemainingHours", minutes: "wakeupRemainingMinutes",
 } as const;
 
-export function IssueSubscriptionSection({ issue }: { issue: IssueDetail }) {
+export function IssueSubscriptionToggle({ issue }: { issue: IssueDetail }) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const toggleSubscribe = useSetIssueSubscribedMutation(api, wsId);
   const supported = typeof (api as { setIssueSubscribed?: unknown }).setIssueSubscribed === "function";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-divider/80 bg-surface-subtle/40 px-3 py-2">
-      <span className="text-caption text-muted tabular-nums">
-        {t("issueSubscriberCount", { count: issue.subscriberIds.length })}
-      </span>
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+      {issue.subscribedByAgent && <span className="text-caption text-muted">{t("issueSubscribedByAgent")}</span>}
       <Button
         variant={issue.subscribed ? "secondary" : "ghost"}
         size="sm"
         aria-pressed={issue.subscribed}
+        title={t("issueSubscriberCount", { count: issue.subscriberIds.length })}
         loading={toggleSubscribe.isPending}
         disabled={!supported}
         onClick={() => {

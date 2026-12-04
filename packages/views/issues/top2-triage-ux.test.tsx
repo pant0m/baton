@@ -149,10 +149,15 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
       },
     },
   );
-  const sidebarSelect = await screen.findByLabelText(t("issueAssignee"));
-  fireEvent.change(sidebarSelect, { target: { value: "member:alice" } });
+  const picker = await screen.findByRole("button", { name: t("issueAssignee") });
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Alice" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ assignee: { type: "member", id: "alice" } }));
-  expect(await screen.findByRole("group", { name: t("recentAssigneesLabel") })).toBeTruthy();
+  await waitFor(() => expect(picker).toHaveProperty("disabled", false));
+  fireEvent.click(picker);
+  const menu = within(await screen.findByRole("menu", { name: t("issueAssignee") }));
+  expect(menu.getByText(t("actorGroupRecent"))).toBeTruthy();
+  expect(menu.getAllByRole("menuitemradio", { name: "Alice" })).toHaveLength(1);
 });
 
 test("createdWindow and updatedWindow filters narrow board issues, clear cleanly, and persist in saved views", async () => {

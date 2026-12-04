@@ -14,6 +14,9 @@ export type IssueSwimlaneBy = "parent" | "assignee" | "priority" | "project";
 export type IssueSortBy = "position" | "updated" | "created" | "priority" | "number";
 export type IssueSortDir = "asc" | "desc";
 
+const issueSectionSchema = z.enum(["summon", "handoff", "deliverables", "usage"]);
+export type IssueSection = z.infer<typeof issueSectionSchema>;
+
 export const CARD_PROPERTY_KEYS = [
   "priority", "description", "assignee", "startDate", "dueDate", "project", "labels", "subtasks", "pr",
 ] as const;
@@ -57,6 +60,7 @@ export type IssueViewState = IssueDisplayOptions & {
   hiddenColumns: readonly string[];
   collapsedColumns: readonly string[];
   collapsedColumnsConfigured: boolean;
+  expandedIssueSections: readonly IssueSection[];
   filters: {
     workspace: IssueViewFilters;
     projects: Readonly<Record<string, IssueViewFilters | undefined>>;
@@ -76,6 +80,7 @@ export type IssueViewState = IssueDisplayOptions & {
   toggleColumn(statusKey: string): void;
   toggleCollapsedColumn(statusKey: string): void;
   setCollapsedColumns(keys: readonly string[], options?: { configured?: boolean }): void;
+  setIssueSectionOpen(section: IssueSection, open: boolean): void;
   setFilters(projectId: string | undefined, filters: IssueViewFilters): void;
   /** Shows a saved view on one page. Filters remembered for other pages stay as they are. */
   applyView(projectId: string | undefined, view: AppliedIssueView): void;
@@ -160,6 +165,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     hiddenColumns: ["cancelled"],
     collapsedColumns: [],
     collapsedColumnsConfigured: false,
+    expandedIssueSections: [],
     ...DEFAULT_ISSUE_DISPLAY,
     filters: { workspace: {}, projects: {} },
     activeViews: { projects: {} },
@@ -190,6 +196,11 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
       collapsedColumns: [...new Set(keys)],
       collapsedColumnsConfigured: options?.configured ?? collapsedColumnsConfigured,
     })),
+    setIssueSectionOpen: (section, open) => set(({ expandedIssueSections }) => ({
+      expandedIssueSections: open
+        ? [...new Set([...expandedIssueSections, section])]
+        : expandedIssueSections.filter(value => value !== section),
+    })),
     setFilters: (projectId, next) => set(({ filters }) => ({
       filters: projectId === undefined ? { ...filters, workspace: next } :
         { ...filters, projects: { ...filters.projects, [projectId]: next } },
@@ -216,16 +227,16 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     storage: createJSONStorage(() => storage),
     partialize: ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
-      groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties,
+      groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
     }) => ({
       view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
-      groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties,
+      groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
     }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
       const raw = stored as Partial<Record<
         | "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews"
-        | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties",
+        | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties" | "expandedIssueSections",
         unknown
       >>;
       const parsed = savedFilters.safeParse(raw.filters);
@@ -235,6 +246,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
       const parsedSortBy = sortBySchema.safeParse(raw.sortBy);
       const parsedSortDir = sortDirSchema.safeParse(raw.sortDir);
       const parsedCardProps = z.array(CardPropertyKeySchema).safeParse(raw.cardProperties);
+      const parsedSections = z.array(issueSectionSchema).safeParse(raw.expandedIssueSections);
       const nextView: IssueView = raw.view === "list" || raw.view === "swimlane" || raw.view === "table" || raw.view === "gantt"
         ? raw.view : "board";
       return {
@@ -248,6 +260,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         sortDir: parsedSortDir.success ? parsedSortDir.data : current.sortDir,
         includeSubtasks: typeof raw.includeSubtasks === "boolean" ? raw.includeSubtasks : current.includeSubtasks,
         cardProperties: parsedCardProps.success ? [...new Set(parsedCardProps.data)] : current.cardProperties,
+        expandedIssueSections: parsedSections.success ? [...new Set(parsedSections.data)] : current.expandedIssueSections,
         hiddenColumns: Array.isArray(raw.hiddenColumns) && raw.hiddenColumns.every(k => typeof k === "string")
           ? [...new Set(raw.hiddenColumns)] : current.hiddenColumns,
         collapsedColumns: Array.isArray(raw.collapsedColumns) && raw.collapsedColumns.every(k => typeof k === "string")

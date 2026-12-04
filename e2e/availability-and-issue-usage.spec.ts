@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { withDaemon } from "./support/daemon";
 import { observeRealtime } from "./support/realtime";
-import { column, issueLink, startDrag, workspace, write } from "./support/work";
+import { chooseIssueProperty, column, issueLink, startDrag, workspace, write } from "./support/work";
 
 async function agent(page: Page, workspaceId: string, name: string, runtimeId?: string) {
   const response = await write(page, "POST", "/api/agents", workspaceId, { name, runtime_id: runtimeId });
@@ -30,14 +30,17 @@ test("held and offline run reasons recur in the composer, timeline and run detai
 
   await expect(page.getByText(t("issueCurrentRun"), { exact: true })).toBeVisible();
   await expect(page.getByText(t("runWaitPrerequisites"), { exact: true })).toBeVisible();
-  const option = page.getByLabel(t("issueAssignee"), { exact: true }).locator(`option[value="agent:${agentId}"]`);
-  await expect(option).toHaveText(`Offline reviewer · ${t("workloadOffline")}`);
+  const assignee = page.getByRole("button", { name: t("issueAssignee"), exact: true });
+  await assignee.click();
+  const option = page.getByRole("menuitemradio", { name: /^Offline reviewer/u });
+  await expect(option).toContainText(`Offline reviewer · ${t("workloadOffline")}`);
 
   const done = await write(page, "PATCH", `/api/issues/${blocker.id}`, owner.id, { status_key: "done" });
   expect(done.status()).toBe(200);
   await expect(page.getByText(t("runWaitPrerequisites"), { exact: true })).toHaveCount(0);
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toHaveCount(2);
-  await expect(option).toHaveText(`Offline reviewer · ${t("workloadOffline")} · ${t("workloadQueued", { count: 1 })}`);
+  await expect(option).toContainText(`Offline reviewer · ${t("workloadOffline")} · ${t("workloadQueued", { count: 1 })}`);
+  await page.keyboard.press("Escape");
   await page.getByRole("link", { name: t("runViewLogs"), exact: true }).click();
   await expect(page.getByRole("heading", { name: t("runDetail"), exact: true })).toBeVisible();
   await expect(page.getByText(t("runWaitRuntimeOffline"), { exact: true })).toBeVisible();
@@ -53,10 +56,13 @@ test("issue usage refreshes after a fake CLI run and shows missing costs per run
     await page.goto(`/${owner.slug}/issues/${task.identifier}`);
     await socket.connected();
 
-    const section = page.getByRole("region", { name: t("issueUsageHeading"), exact: true });
-    await expect(section.locator(":scope > dl").getByText("$0.0012", { exact: true })).toBeVisible();
     const logs = page.getByRole("region", { name: t("runLogs"), exact: true });
-    const firstRun = logs.getByRole("listitem").filter({ hasText: t("issueFirstRun") });
+    const section = logs.getByRole("region", { name: t("issueUsageHeading"), exact: true });
+    await expect(section).toHaveCount(0);
+    await logs.getByRole("button", { name: t("issueRunUsage"), exact: true }).click();
+    await expect(section.locator(":scope > dl").getByText("$0.0012", { exact: true })).toBeVisible();
+    const runRows = logs.getByRole("list").first().getByRole("listitem");
+    const firstRun = runRows.filter({ hasText: t("issueFirstRun") });
     await expect(firstRun).toContainText(t("runCompleted"));
     await expect(firstRun.getByText("$0.0012", { exact: true })).toBeVisible();
 
@@ -73,8 +79,8 @@ test("issue usage refreshes after a fake CLI run and shows missing costs per run
     await expect(section.getByText("Usage executor", { exact: true })).toBeVisible();
     await expect(section.getByText("Unused executor", { exact: true })).toBeVisible();
     await expect(section.getByText(t("runUnknown"), { exact: true })).toBeVisible();
-    await expect(logs.getByRole("listitem").first()).toContainText(t("runQueued"));
-    await expect(logs.getByRole("listitem").last()).toContainText(t("issueFirstRun"));
+    await expect(runRows.first()).toContainText(t("runQueued"));
+    await expect(runRows.last()).toContainText(t("issueFirstRun"));
   });
 });
 
@@ -91,7 +97,7 @@ test("a waiting backlog issue remains deferred until a member starts it", async 
   const socket = await observeRealtime(page);
   await page.goto(`/${owner.slug}/issues/${task.identifier}`);
   await socket.connected();
-  await page.getByLabel(t("issueStatus"), { exact: true }).selectOption("todo");
+  await chooseIssueProperty(page, "issueStatus", t("statusTodo"));
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === `/api/issues/${task.id}` &&
     response.request().method() === "PATCH");
   await page.getByRole("dialog", { name: t("issueBacklogStartTitle"), exact: true })
