@@ -1,13 +1,13 @@
 import {
-  activeIssueRunsQueryOptions, adoptCommentRevision, generateClientOpId, parseBusyRunConflict, paths, QUICK_REACTION_EMOJIS,
-  useCreateCommentMutation, useDeleteCommentMutation, useResolveCommentMutation, useToggleCommentReactionMutation,
+  activeIssueRunsQueryOptions, adoptCommentRevision, COMMENT_PIN_LIMIT, generateClientOpId, parseBusyRunConflict, paths, QUICK_REACTION_EMOJIS,
+  useCreateCommentMutation, useDeleteCommentMutation, usePinCommentMutation, useResolveCommentMutation, useToggleCommentReactionMutation,
   useUpdateCommentMutation,
   type Actor, type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog, Menu, MoreHorizontalIcon, useCopy, type MenuItem } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog, Menu, MoreHorizontalIcon, PinIcon, useCopy, type MenuItem } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { errorMessage } from "../shared/error-message";
+import { describeError, errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -42,6 +42,8 @@ export type CommentContext = {
   membersTruncated?: boolean;
   apiBase: string;
   highlightedCommentId?: string | null;
+  /** Pinned comments on the issue; the pin action is offered only when it is known. */
+  pinnedCount?: number;
   onCreateSubtaskFromComment?: (comment: Comment) => void;
 };
 type Context = CommentContext;
@@ -252,12 +254,14 @@ function LiveComment({
   const { id, slug, role } = useWorkspace();
   const { me } = useAuth();
   const remove = useDeleteCommentMutation(api, id);
+  const pin = usePinCommentMutation(api, id);
   const tray = useOptionalAnnotationTray();
   const { copy: writeClipboard } = useCopy();
   const articleRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string>();
+  const [pinError, setPinError] = useState<string>();
   const [action, setAction] = useState<"reply" | "edit" | "delete">();
   const canManage = role === "owner" || role === "admin" ||
     (comment.author.type === "member" && comment.author.id === me.user.id);
@@ -292,10 +296,30 @@ function LiveComment({
     return `${origin}${base}#comment-${comment.id}`;
   }
 
+  function togglePin() {
+    setPinError(undefined);
+    const pinned = comment.pinnedAt === null;
+    void pin.mutateAsync({ issueId: context.issueId, commentId: comment.id, pinned })
+      .catch((cause: unknown) => setPinError(describeError(cause, { pinned_comment_limit: "commentPinLimitError" })));
+  }
+
+  const pinLimitReached = comment.pinnedAt === null && (context.pinnedCount ?? 0) >= COMMENT_PIN_LIMIT;
+  const pinnedBy = comment.pinnedBy
+    ? actorLabel(comment.pinnedBy, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents)
+    : undefined;
+
   const menuItems: MenuItem[] = [
+    ...(context.pinnedCount !== undefined ? [{
+      id: "pin",
+      label: t(comment.pinnedAt ? "commentActionUnpin" : "commentActionPin"),
+      disabled: pinLimitReached || pin.isPending,
+      description: pinLimitReached ? t("commentPinLimitReached", { limit: COMMENT_PIN_LIMIT }) : undefined,
+      onSelect: togglePin,
+    }] : []),
     {
       id: "copy-text",
       label: t("commentActionCopyText"),
+      separatorBefore: context.pinnedCount !== undefined,
       onSelect: () => copyWithNotice(comment.body, t("commentTextCopied")),
     },
     {
@@ -368,12 +392,16 @@ function LiveComment({
       <IssueTime value={comment.createdAt} />
       {comment.isNote && <Badge>{t("issueCommentNote")}</Badge>}
       {isRoot && comment.resolvedAt && <Badge tone="success">{t("commentResolvedBadge")}</Badge>}
+      {comment.pinnedAt && <span title={pinnedBy ? t("commentPinnedBy", { name: pinnedBy }) : undefined}>
+        <Badge tone="neutral"><PinIcon className="size-3 shrink-0" />{t("commentPinnedBadge")}</Badge>
+      </span>}
       <CommentSteering steering={comment.steering} />
       {copiedNotice && (
         <span role="status" className="rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-muted">
           {copiedNotice}
         </span>
       )}
+      {pinError && <span role="alert" className="text-dense text-danger-ink">{pinError}</span>}
       {!action && (
         <div className="ms-auto flex items-center gap-0.5">
           <Button variant="ghost" size="sm" className="min-h-6 px-2 text-caption" onClick={() => setAction("reply")}>

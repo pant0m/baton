@@ -1,5 +1,5 @@
 import {
-  activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions, paths, workflowsQueryOptions,
+  activeIssueRunsQueryOptions, activitiesQueryOptions, commentsQueryOptions, issueQueryOptions, issueRunsInfiniteQueryOptions, paths, pinnedComments, workflowsQueryOptions,
   type Activity, type Agent, type Actor, type Comment, type IssueDetail, type Member, type ProjectListItem, type Run, type Squad, type Status,
 } from "@baton/core";
 import { Avatar, Button } from "@baton/ui";
@@ -25,6 +25,7 @@ import { NewComment } from "./comment-thread";
 import { IssueCommentRunThread } from "./issue-comment-run-thread";
 import { actorLabel, IssueTime } from "./issue-display";
 import type { ReviewActivity } from "./issue-review-activity";
+import { PinnedComments } from "./pinned-comments";
 
 const RunLiveActivity = lazy(() => import("../shared/run-live-activity").then(module => ({ default: module.RunLiveActivity })));
 const CreateIssueDialog = lazy(() => import("./create-issue-dialog").then(module => ({ default: module.CreateIssueDialog })));
@@ -207,6 +208,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const activityNames = { ...names, squads: squads.data?.squads, openReviewRound: review?.openRound };
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);
+  const pinned = pinnedComments(comments.data?.comments ?? []);
 
   useEffect(() => {
     const syncHash = () => setHighlightedCommentId(readCommentHash());
@@ -271,6 +273,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     membersTruncated: names.membersTruncated,
     agents: names.agents,
     highlightedCommentId,
+    pinnedCount: comments.data ? pinned.length : undefined,
     onCreateSubtaskFromComment: issueIdentifier ? (item: Comment) => setSubtaskComment(item) : undefined,
   };
   const queries = [comments, activities, history, ...active];
@@ -357,6 +360,8 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
       <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueActivityHeading")}</h2>
       {subscription}
     </div>
+    <PinnedComments comments={pinned} members={names.members} membersReady={names.membersReady}
+      membersTruncated={names.membersTruncated} agents={names.agents} />
     {review?.pending}
     <LoadFeedback queries={queries} />
     {history.hasNextPage && <Button variant="ghost" size="sm" className="justify-self-start" disabled={history.isFetching}

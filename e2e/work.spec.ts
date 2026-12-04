@@ -446,15 +446,22 @@ test("issue page: edit description, comment, reply, edit and delete a comment wi
   await root.getByRole("button", { name: t("issueSend"), exact: true }).click();
   await expect(page.getByText("Changelog updated", { exact: true })).toBeVisible();
   await root.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("commentActionPin"), exact: true }).click();
+  const pinned = page.getByRole("region", { name: t("commentPinnedHeading"), exact: true });
+  await expect(pinned.getByRole("link")).toContainText("Start with the changelog");
+  await expect(root.getByText(t("commentPinnedBadge"), { exact: true })).toBeVisible();
+  await root.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
   await page.getByRole("menuitem", { name: t("issueEditComment"), exact: true }).click();
   await page.getByRole("textbox", { name: t("issueEditCommentBody"), exact: true }).fill("Review the changelog");
   await page.getByRole("button", { name: t("save"), exact: true }).click();
   const updated = page.getByRole("article").filter({ hasText: "Review the changelog" });
+  await expect(pinned.getByRole("link")).toContainText("Review the changelog");
   await updated.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
   await page.getByRole("menuitem", { name: t("issueDeleteComment"), exact: true }).click();
   await page.getByRole("dialog", { name: t("issueConfirmDeleteComment") })
     .getByRole("button", { name: t("issueConfirmDeleteComment"), exact: true }).click();
   await expect(page.getByText(t("issueCommentDeleted"), { exact: true })).toBeVisible();
+  await expect(pinned).toHaveCount(0);
   await expect(page.getByText("Changelog updated", { exact: true })).toBeVisible();
   expect(patches).toEqual([{ due_date: "2031-06-15" }]);
   await page.reload();

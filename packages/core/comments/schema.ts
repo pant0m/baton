@@ -39,6 +39,8 @@ export const CommentSchema = z.object({
   attachments: z.array(AttachmentSchema).default([]),
   resolved_at: timestamp.nullish().transform(value => value ?? null),
   resolved_by: z.string().nullish().transform(value => value ?? null),
+  pinned_at: timestamp.nullish().transform(value => value ?? null),
+  pinned_by: actorSchema.nullish().transform(value => value ?? null),
   reactions: z.array(CommentReactionSummarySchema).nullish().transform(items => items ?? []),
   steering: z.array(z.object({
     agent_id: z.string(),
@@ -47,15 +49,23 @@ export const CommentSchema = z.object({
   }).transform(({ agent_id, agent_name, delivered_at }) => ({
     agentId: agent_id, agentName: agent_name, deliveredAt: delivered_at ?? null,
   }))).default([]),
-}).transform(({ issue_id, root_id, reply_to_id, source_run_id, is_note, created_at, updated_at, resolved_at, resolved_by, ...comment }) => ({
+}).transform(({ issue_id, root_id, reply_to_id, source_run_id, is_note, created_at, updated_at, resolved_at, resolved_by, pinned_at, pinned_by, ...comment }) => ({
   ...comment, issueId: issue_id, rootId: root_id, replyToId: reply_to_id, isNote: is_note,
   ...(source_run_id ? { sourceRunId: source_run_id } : {}),
   createdAt: created_at, updatedAt: updated_at, resolvedAt: resolved_at, resolvedBy: resolved_by,
+  pinnedAt: pinned_at, pinnedBy: pinned_by,
 }));
+
+/** Matches the server's per-issue limit on pinned comments. */
+export const COMMENT_PIN_LIMIT = 3;
 
 export const CommentListSchema = z.object({ comments: z.array(CommentSchema) });
 export type Comment = z.infer<typeof CommentSchema>;
 export type CommentList = z.infer<typeof CommentListSchema> & { truncated: boolean };
+
+export function pinnedComments(comments: readonly Comment[]): Comment[] {
+  return comments.filter(comment => comment.pinnedAt !== null && !comment.deleted);
+}
 
 export interface CreateCommentResponse {
   comment: Comment;

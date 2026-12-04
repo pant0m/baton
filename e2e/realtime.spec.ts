@@ -42,6 +42,11 @@ test("a workspace member sees the owner’s issue, move and comment live and can
     await reader.getByRole("textbox", { name: t("issueReplyBody"), exact: true }).fill("Member reply");
     await thread.getByRole("button", { name: t("issueSend"), exact: true }).click();
     await expect(page.getByText("Member reply", { exact: true })).toBeVisible();
+    const ownerThread = page.getByRole("article").filter({ hasText: "Live comment" });
+    await ownerThread.getByRole("button", { name: t("commentMoreActions"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("commentActionPin"), exact: true }).click();
+    await expect(reader.getByRole("region", { name: t("commentPinnedHeading"), exact: true })).toContainText("Live comment");
+    await expect(thread.getByText(t("commentPinnedBadge"), { exact: true })).toBeVisible();
   } finally {
     await context.close();
   }

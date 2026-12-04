@@ -242,3 +242,9 @@ export function FolderIcon({ className = "size-4 shrink-0" }: { className?: stri
     <path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11Z" />
   </Icon>;
 }
+
+export function PinIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M9.5 3.5h5l-.75 5.25 3.25 3.5v1.75h-10v-1.75l3.25-3.5-.75-5.25Zm2.5 10.5v6.5" />
+  </Icon>;
+}

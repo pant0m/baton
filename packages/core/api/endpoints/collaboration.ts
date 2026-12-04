@@ -16,7 +16,7 @@ import type { ApiClient } from "../client-contract";
 import { type RequestContext, responseError, truncated, withQuery } from "../request";
 import {
   issuePath, commentPath, attachmentsPath, squadsPath, chatsPath, squadPath, chatPath, chatIssuePath, chatSuggestionsPath,
-  issueCommentResolvePath, issueCommentReactionsPath, chatWakeupsPath,
+  issueCommentResolvePath, issueCommentPinPath, issueCommentReactionsPath, chatWakeupsPath,
 } from "./paths";
 
 /** Squads, chats, issues published from chats, comments, activities, and attachments. */
@@ -204,6 +204,13 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
       return request(
         () => issueCommentResolvePath(issueId, commentId),
         { ...scope, method: "PATCH", body: { resolved } },
+        (data) => CommentSchema.parse(data),
+      );
+    },
+    pinComment(issueId, commentId, pinned, scope = {}) {
+      return request(
+        () => issueCommentPinPath(issueId, commentId),
+        { ...scope, method: "PATCH", body: { pinned } },
         (data) => CommentSchema.parse(data),
       );
     },

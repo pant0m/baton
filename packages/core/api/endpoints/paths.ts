@@ -95,6 +95,8 @@ export const issueSubscribePath = (id: string) => `${issuePath(id)}/subscribe`;
 export const issueReadPath = (id: string) => `${issuePath(id)}/read`;
 export const issueCommentResolvePath = (issueId: string, commentId: string) =>
   `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/resolve`;
+export const issueCommentPinPath = (issueId: string, commentId: string) =>
+  `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/pin`;
 export const issueCommentReactionsPath = (issueId: string, commentId: string) =>
   `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/reactions`;
 export const issueWakeupsPath = (issueId: string) => `${issuePath(issueId)}/wakeups`;
