@@ -775,11 +775,3 @@ export const issueMessages = {
   swimlaneUnassignedGroup: "未指派",
   swimlaneNoProjectGroup: "无项目",
 } as const;
-
-export const englishIssueMessages = {
-  reviewDiffOnlyChangedFiles: "Only files changed this round",
-  reviewDiffHiddenFiles: "{count} hidden",
-  reviewDiffChangedThisRound: "Changed this round",
-  reviewDiffRemovedThisRound: "Removed from the cumulative diff",
-  reviewDiffNoRoundChanges: "No files changed this round",
-} satisfies Partial<Record<keyof typeof issueMessages, string>>;

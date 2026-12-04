@@ -14,7 +14,7 @@ import {
 import { Avatar, Badge, Button, SegmentedControl } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { t } from "../i18n";
+import { formatUtcShortDate, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -52,13 +52,6 @@ export function getTodayIsoDate(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
-}
-
-function shortMonthDay(ms: number): string {
-  const dt = new Date(ms);
-  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(dt.getUTCDate()).padStart(2, "0");
-  return `${m}/${d}`;
 }
 
 function barToneClasses(issue: Issue, statuses: readonly Status[]): string {
@@ -119,9 +112,7 @@ function GanttLeftRow({
   const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
   const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
 
-  const dateBadge = issue.startDate && issue.dueDate
-    ? `${issue.startDate.slice(5)} → ${issue.dueDate.slice(5)}`
-    : (issue.startDate ?? issue.dueDate)?.slice(5);
+  const dateBadge = [issue.startDate, issue.dueDate].flatMap(date => date ? [formatUtcShortDate(date)] : []).join(" → ");
 
   return (
     <div
@@ -307,13 +298,12 @@ export function GanttView({
       if (!Number.isFinite(s) && Number.isFinite(e)) minMs = Math.min(minMs, e - 2 * DAY_MS);
     }
     const days = Math.max(14, Math.min(180, Math.round((maxMs - minMs) / DAY_MS) + 1));
-    const cols: { key: string; label: string; widthPx: number; isToday?: boolean }[] = [];
+    const cols: { key: string; widthPx: number; isToday?: boolean }[] = [];
     if (scale === "day") {
       for (let i = 0; i < days; i += 1) {
         const ms = minMs + i * DAY_MS;
         cols.push({
           key: formatIsoDateUtc(ms),
-          label: shortMonthDay(ms),
           widthPx: dayWidth,
           isToday: ms === todayMs,
         });
@@ -324,7 +314,6 @@ export function GanttView({
         const ms = minMs + i * DAY_MS;
         cols.push({
           key: formatIsoDateUtc(ms),
-          label: shortMonthDay(ms),
           widthPx: span * dayWidth,
         });
       }
@@ -450,7 +439,7 @@ export function GanttView({
                       col.isToday ? "bg-info-surface/70 font-semibold text-info-ink" : ""
                     }`}
                   >
-                    {col.label}
+                    {formatUtcShortDate(col.key)}
                   </div>
                 ))}
               </div>

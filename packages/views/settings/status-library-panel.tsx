@@ -22,7 +22,7 @@ const swatchNames = [
   "swatchSlate", "swatchClay", "swatchRose", "swatchOrange", "swatchGold", "swatchOlive",
   "swatchGreen", "swatchTeal", "swatchBlue", "swatchIndigo", "swatchViolet", "swatchMagenta",
 ] as const;
-const colorNames = new Map(swatchColors.map((color, i) => [String(color), t(swatchNames[i]!)]));
+const colorNames = new Map(swatchColors.map((color, i) => [String(color), swatchNames[i]!]));
 
 const builtinDescriptions: Partial<Record<string, MessageKey>> = {
   backlog: "statusDescBacklog",
@@ -238,7 +238,7 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
             label={t("statusColor")}
             value={color}
             disabled={pending}
-            colorName={value => colorNames.get(value) ?? t("swatchCustom", { color: value })}
+            colorName={value => t(colorNames.get(value) ?? "swatchCustom", { color: value })}
             aria-invalid={colorError ? true : undefined}
             aria-describedby={colorError ? colorErrorId : undefined}
             onChange={value => { setColor(value); setError(undefined); }}

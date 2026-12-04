@@ -12,7 +12,7 @@ import {
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import {
-  formatCount, formatDateTimeShort, formatUsd, formatUtcShortDate, t,
+  formatCalendarDate, formatCount, formatDateTimeShort, formatUsd, formatUtcShortDate, t, useLanguage,
 } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -108,6 +108,7 @@ function metricValueOf(day: DashboardDaily, metric: TrendMetric): number {
 }
 
 export function DashboardPage() {
+  useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const canManage = canManageAgents(workspace.role);
@@ -436,7 +437,7 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
                     tabIndex={0}
                     role="graphics-symbol"
                     data-trend-date={day.date}
-                    aria-label={`${day.date}: ${formatCount(day.runCount)}`}
+                    aria-label={`${formatCalendarDate(day.date)}: ${formatCount(day.runCount)}`}
                     onMouseEnter={() => setHoveredIndex(idx)}
                     onMouseLeave={() => setHoveredIndex(prev => (prev === idx ? null : prev))}
                     onFocus={() => setHoveredIndex(idx)}
@@ -454,7 +455,7 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
               data-testid="dashboard-trend-tooltip"
               className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2 text-caption text-ink tabular-nums"
             >
-              <span className="font-semibold">{activeDay.date}</span>
+              <span className="font-semibold">{formatCalendarDate(activeDay.date)}</span>
               <div className="flex flex-wrap items-center gap-3 text-muted">
                 <span>
                   {t("dashboardTooltipRuns", {
@@ -630,7 +631,7 @@ function ErrorAttributionPanel({
               {daily.map(day => {
                 const heightPct = (day.failedRuns / maxDailyFailures) * 100;
                 const tip = t("dashboardDailyFailureTooltip", {
-                  date: day.date,
+                  date: formatCalendarDate(day.date),
                   count: formatCount(day.failedRuns),
                 });
                 return (

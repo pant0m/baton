@@ -4,11 +4,11 @@ import {
   paths, sessionsQueryOptions, useRevokeOtherSessionsMutation, useRevokeSessionMutation, useUpdateMeMutation,
   type AuthSession, type SessionAuthMethod, type UpdateMeInput,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, Field, Input, Textarea } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Field, Input, Select, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
-import { formatDateTimeShort, t, type MessageKey } from "../i18n";
+import { formatDateTimeShort, loadLanguage, t, useLanguage, type MessageKey } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -35,6 +35,7 @@ export function ProfileSettingsPage() {
         aboutMe={me.user.aboutMe}
         avatar={me.user.avatar}
       />
+      <InterfaceLanguageCard />
       <SettingsCard title={t("profileWorkspaces")} description={t("profileWorkspacesHint")}>
         <ul aria-label={t("profileWorkspaces")} className="-mx-5 -mb-4 divide-y divide-divider border-t border-divider">
           {me.workspaces.map(workspace => (
@@ -59,6 +60,36 @@ export function ProfileSettingsPage() {
       <ActiveSessionsCard />
     </section>
   );
+}
+
+function InterfaceLanguageCard() {
+  const language = useLanguage();
+  const update = useUpdateMeMutation(useApi());
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<unknown>();
+
+  async function changeLanguage(next: string) {
+    if (next !== "en" && next !== "zh-CN") return;
+    setError(undefined);
+    setLoading(true);
+    try {
+      await loadLanguage(next);
+      await update.mutateAsync({ interfaceLanguage: next });
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return <SettingsCard title={t("profileLanguage")} description={t("profileLanguageHint")}>
+    <Select aria-label={t("profileLanguage")} className="max-w-xs" value={language} disabled={loading}
+      onChange={event => { void changeLanguage(event.currentTarget.value); }}>
+      <option value="zh-CN">{t("languageSimplifiedChinese")}</option>
+      <option value="en">{t("languageEnglish")}</option>
+    </Select>
+    {error !== undefined && <Callout tone="warning" role="alert">{errorMessage(error)}</Callout>}
+  </SettingsCard>;
 }
 
 const ABOUT_ME_MAX_LENGTH = 2000;

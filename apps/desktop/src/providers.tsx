@@ -14,13 +14,15 @@ import {
   ApiProvider,
   ChatDraftProvider,
   IssueViewProvider,
+  LanguageProvider,
   LastWorkspaceProvider,
   OnboardingGuideProvider,
   SidebarProvider,
   ThemeProvider,
   WorkspaceSetupGuide,
+  useNavigation,
 } from "@baton/views";
-import { t } from "@baton/views/i18n";
+import { t, useLanguage } from "@baton/views/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCsrfToken } from "./cookies";
@@ -70,7 +72,6 @@ export function Providers({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     syncInitialThemeFromStorage();
-    document.title = t("appName");
   }, []);
 
   useEffect(() => {
@@ -114,7 +115,7 @@ export function Providers({ children }: { children: ReactNode }) {
               <ThemeProvider store={theme}>
                 <OnboardingGuideProvider store={onboardingGuide} renderGuide={WorkspaceSetupGuide}>
                   <SidebarProvider store={sidebar}>
-                    <DesktopNavigation>{children}</DesktopNavigation>
+                    <DesktopNavigation><DesktopLanguage>{children}</DesktopLanguage></DesktopNavigation>
                   </SidebarProvider>
                 </OnboardingGuideProvider>
               </ThemeProvider>
@@ -124,4 +125,13 @@ export function Providers({ children }: { children: ReactNode }) {
       </ApiProvider>
     </QueryClientProvider>
   );
+}
+
+function DesktopLanguage({ children }: { children: ReactNode }) {
+  const { pathname } = useNavigation();
+  const language = useLanguage();
+  useEffect(() => {
+    document.title = t("appName");
+  }, [language]);
+  return <LanguageProvider publicPage={pathname === "/login" || pathname.startsWith("/invite/")}>{children}</LanguageProvider>;
 }

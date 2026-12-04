@@ -4,12 +4,13 @@ import { cliAuthCallbackUrl, parseCliAuthParams } from "@baton/core";
 import { Button, Callout } from "@baton/ui";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 
 export function CliAuthPage() {
+  useLanguage();
   const { search } = useNavigation();
   return <CliAuthorization key={search} search={search} />;
 }

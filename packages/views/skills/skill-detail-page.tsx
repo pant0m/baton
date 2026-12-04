@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -20,6 +20,7 @@ import { SkillSource } from "./skills-page";
 import { TeamShell } from "../shared/team-shell";
 
 export function SkillDetailPage({ id }: { id: string }) {
+  useLanguage();
   const workspace = useWorkspace();
   const skill = useQuery(skillQueryOptions(useApi(), workspace.id, id));
   return (

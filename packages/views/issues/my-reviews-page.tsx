@@ -16,7 +16,7 @@ import {
 } from "@baton/core";
 import { Badge, BadgeRibbonIcon, EmptyState } from "@baton/ui";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
@@ -50,6 +50,7 @@ function submitterLabel(
 }
 
 export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {}) {
+  useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();

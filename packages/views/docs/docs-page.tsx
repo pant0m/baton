@@ -11,7 +11,7 @@ import {
 import { Button, Callout, EmptyState } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -26,6 +26,7 @@ const DocumentWorkspace = lazy(() => import("./document-workspace"));
 const DocFolderDialogs = lazy(() => import("./doc-folder-dialogs"));
 
 export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
+  useLanguage();
   const api = useApi();
   const account = useAuth().me.user.id;
   const workspace = useWorkspace();

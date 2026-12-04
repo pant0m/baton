@@ -17,7 +17,7 @@ import {
 import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
-import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, type MessageKey } from "../i18n";
+import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -98,6 +98,7 @@ function inboxItemTarget(slug: string, item: InboxItem) {
 }
 
 export function InboxPage() {
+  useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();

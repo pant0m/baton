@@ -3,7 +3,7 @@
 import { setCurrentWorkspace, type Workspace } from "@baton/core";
 import { Callout } from "@baton/ui";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useLastWorkspace } from "./last-workspace";
 import { NavigationLink } from "./navigation";
 import { useAuth } from "./auth-context";
@@ -17,6 +17,7 @@ export function useWorkspace(): Workspace {
 }
 
 export function WorkspaceGuard({ slug, children }: { slug: string; children: ReactNode }) {
+  useLanguage();
   const { me } = useAuth();
   const workspace = me.workspaces.find((item) => item.slug === slug);
   const workspaceId = workspace?.id;

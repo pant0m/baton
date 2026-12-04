@@ -8,7 +8,7 @@ import {
 import { Badge, Button, EmptyState, InboxIcon, PlusIcon, SegmentedControl } from "@baton/ui";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -33,6 +33,7 @@ const tabCopy = {
 } as const;
 
 export function MyIssuesPage() {
+  useLanguage();
   const api = useApi();
   const { me } = useAuth();
   const workspace = useWorkspace();

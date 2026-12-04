@@ -32,7 +32,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -94,6 +94,7 @@ function summarizeFilters(view: SavedIssueView): string {
 }
 
 export function ViewsDirectoryPage() {
+  useLanguage();
   const api = useApi();
   const { id: wsId, slug } = useWorkspace();
   const { push } = useNavigation();

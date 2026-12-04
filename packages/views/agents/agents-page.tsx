@@ -7,7 +7,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { formatCount, formatDateTime, t } from "../i18n";
+import { formatCount, formatDateTime, t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -26,6 +26,7 @@ import { TeamShell } from "../shared/team-shell";
 type DialogState = { type: "generate" } | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
 
 export function AgentsPage() {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const { push } = useNavigation();

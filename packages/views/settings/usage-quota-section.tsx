@@ -23,17 +23,15 @@ type QuotaStatus = QuotaLevel | "unset";
 const nearRatio = 0.8;
 
 const periodLabels: Record<UsageBudgetPeriod, string> = {
-  "7d": t("usageQuotaPeriod7d"),
-  "30d": t("usageQuotaPeriod30d"),
+  get "7d"() { return t("usageQuotaPeriod7d"); },
+  get "30d"() { return t("usageQuotaPeriod30d"); },
 };
-const periodOptions = (["7d", "30d"] as const).map(value => ({ value, label: periodLabels[value] }));
-
-const statusBadges: Record<QuotaStatus, { tone: BadgeTone; label: string }> = {
-  ok: { tone: "success", label: t("usageQuotaStatusOk") },
-  near: { tone: "warning", label: t("usageQuotaStatusNear") },
-  over: { tone: "danger", label: t("usageQuotaStatusOver") },
-  unset: { tone: "neutral", label: t("usageQuotaStatusUnset") },
-};
+const statusBadges = {
+  ok: { tone: "success", get label() { return t("usageQuotaStatusOk"); } },
+  near: { tone: "warning", get label() { return t("usageQuotaStatusNear"); } },
+  over: { tone: "danger", get label() { return t("usageQuotaStatusOver"); } },
+  unset: { tone: "neutral", get label() { return t("usageQuotaStatusUnset"); } },
+} satisfies Record<QuotaStatus, { tone: BadgeTone; label: string }>;
 
 const barColors: Record<QuotaLevel, string> = { ok: "bg-action", near: "bg-warning-ink", over: "bg-danger-ink" };
 
@@ -213,7 +211,8 @@ function BudgetDialog({ budget, title, onClose }: { budget: UsageBudget; title: 
             <p className="text-caption text-muted">{t("usageQuotaIntro")}</p>
             <div className="grid justify-items-start gap-1.5">
               <span className="font-medium">{t("usageQuotaFormPeriod")}</span>
-              <SegmentedControl mode="radiogroup" label={t("usageQuotaFormPeriod")} options={periodOptions}
+              <SegmentedControl mode="radiogroup" label={t("usageQuotaFormPeriod")}
+                options={(["7d", "30d"] as const).map(value => ({ value, label: periodLabels[value] }))}
                 value={period} onChange={setPeriod} />
             </div>
             <Field label={t("usageQuotaFormTokens")}

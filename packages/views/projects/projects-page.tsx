@@ -10,7 +10,7 @@ import {
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -25,6 +25,7 @@ import { ProjectForm } from "./project-form";
 import { getProjectVisibility } from "./project-members-dialog";
 
 export function ProjectsPage() {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const queryClient = useQueryClient();

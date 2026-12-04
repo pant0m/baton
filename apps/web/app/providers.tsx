@@ -7,11 +7,13 @@ import {
 import { ApiProvider } from "@baton/views/platform/api-context";
 import { ChatDraftProvider } from "@baton/views/chats/chat-draft-store";
 import { IssueViewProvider } from "@baton/views/shared/issue-view-provider";
+import { LanguageProvider } from "@baton/views/platform/language-provider";
 import { LastWorkspaceProvider } from "@baton/views/platform/last-workspace";
 import { OnboardingGuideProvider } from "@baton/views/platform/onboarding-guide";
 import { SidebarProvider } from "@baton/views/layout/sidebar-provider";
 import { ThemeProvider } from "@baton/views/platform/theme-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
 import { lazy, useState, type ReactNode } from "react";
 import { getCsrfToken } from "../platform/cookies";
 import { WebNavigation } from "../platform/navigation";
@@ -22,6 +24,8 @@ const WorkspaceSetupGuide = lazy(() =>
 );
 
 export function Providers({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const publicPage = pathname === "/login" || pathname.startsWith("/invite/");
   const [client] = useState(() => new QueryClient({
     defaultOptions: {
       queries: { retry: shouldRetryRequest },
@@ -45,7 +49,7 @@ export function Providers({ children }: { children: ReactNode }) {
               <ThemeProvider store={theme}>
                 <OnboardingGuideProvider store={onboardingGuide} renderGuide={WorkspaceSetupGuide}>
                   <SidebarProvider store={sidebar}>
-                    <WebNavigation>{children}</WebNavigation>
+                    <WebNavigation><LanguageProvider publicPage={publicPage}>{children}</LanguageProvider></WebNavigation>
                   </SidebarProvider>
                 </OnboardingGuideProvider>
               </ThemeProvider>

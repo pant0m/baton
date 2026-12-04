@@ -8,7 +8,7 @@ import {
   Avatar, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
 } from "@baton/ui";
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useNavigation } from "../platform/navigation";
@@ -360,6 +360,7 @@ function ChatList({ selected }: { selected: boolean }) {
  * the selected chat; narrow screens show only one of them, depending on whether a chat is selected.
  */
 export function ChatsWorkbench({ children }: { children: ReactNode }) {
+  useLanguage();
   const workspace = useWorkspace();
   const { pathname } = useNavigation();
   const list = paths.chats(workspace.slug);
@@ -373,5 +374,6 @@ export function ChatsWorkbench({ children }: { children: ReactNode }) {
 }
 
 export function ChatsPage() {
+  useLanguage();
   return <p className="grid flex-1 place-items-center p-6 text-control text-muted">{t("chatSelectPrompt")}</p>;
 }

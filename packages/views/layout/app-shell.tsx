@@ -16,7 +16,7 @@ import {
 } from "react";
 import { errorMessage } from "../shared/error-message";
 import { OverlayLoading } from "../shared/load-feedback";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -70,35 +70,35 @@ const workNavItems: readonly NavItem[] = [
     key: "issues",
     href: paths.issues,
     matchPaths: [paths.issues, paths.myIssues, paths.inbox, paths.myReviews, paths.views],
-    label: t("issues"),
+    get label() { return t("issues"); },
     icon: ChecklistIcon,
   },
 ];
 
 const projectsNavItem: NavItem = {
-  key: "projects", href: paths.projects, label: t("projects"), icon: ProjectBoardIcon,
+  key: "projects", href: paths.projects, get label() { return t("projects"); }, icon: ProjectBoardIcon,
 };
 
 const workspaceNavItems: readonly NavItem[] = [
-  { key: "docs", href: paths.docs, label: t("navDocs"), icon: DocsBookIcon },
-  { key: "chats", href: paths.chats, label: t("navChats"), icon: SpeechIcon },
+  { key: "docs", href: paths.docs, get label() { return t("navDocs"); }, icon: DocsBookIcon },
+  { key: "chats", href: paths.chats, get label() { return t("navChats"); }, icon: SpeechIcon },
   {
     key: "workforce",
     href: paths.agents,
     matchPaths: [paths.agents, paths.squads, paths.members, paths.skills, paths.runtimes, paths.usage],
-    label: t("navWorkforce"),
+    get label() { return t("navWorkforce"); },
     icon: TeamIcon,
   },
 ];
 
 const dashboardNavItem: NavItem = {
-  key: "dashboard", href: paths.dashboard, label: t("navDashboard"), icon: BarChartIcon,
+  key: "dashboard", href: paths.dashboard, get label() { return t("navDashboard"); }, icon: BarChartIcon,
 };
 
 const settingsNavItem: NavItem = {
   key: "settings",
   href: paths.settings,
-  label: t("settings"),
+  get label() { return t("settings"); },
   icon: SettingsGearIcon,
 };
 
@@ -463,6 +463,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function AppShellFrame({ children }: { children: ReactNode }) {
+  useLanguage();
   const { me } = useAuth();
   useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();

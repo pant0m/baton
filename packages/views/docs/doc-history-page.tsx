@@ -19,7 +19,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { formatDateTimeShort, t } from "../i18n";
+import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -76,6 +76,7 @@ function RevisionProvenance({ revision, slug }: { revision: DocRevision; slug: s
 }
 
 export function DocHistoryPage({ docId }: { docId: string }) {
+  useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const { push } = useNavigation();

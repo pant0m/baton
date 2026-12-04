@@ -1,7 +1,7 @@
 import { createMemoryStorage, workKeys } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { IssueViewProvider } from "../shared/issue-view-provider";
 import { IssueBoard } from "../issues/issues-page";
 import { failure } from "../settings/settings-test-support";
@@ -22,7 +22,7 @@ test("project list shows progress and new projects bind the preselected default 
   const link = await screen.findByRole("link", { name: "Atlas" });
   expect(link.getAttribute("href")).toBe("/acme-inc/projects/project-1");
   expect(screen.getByRole("progressbar").getAttribute("value")).toBe("38");
-  for (const value of ["A", "3 / 8", "Alice", "2026-12-01", t("projectInProgress"),
+  for (const value of ["A", "3 / 8", "Alice", formatCalendarDate("2026-12-01"), t("projectInProgress"),
     t("projectCancelledCount", { count: 2 })]) expect(screen.getByText(value)).toBeTruthy();
   click(t("projectCreate"));
   const dialog = screen.getByRole("dialog", { name: t("projectCreate") });
@@ -542,7 +542,6 @@ test("private project deletion confirms the server's retained task and doc count
   const dialog = within(screen.getByRole("dialog"));
   fireEvent.click(dialog.getByRole("button", { name: t("projectConfirmDelete") }));
   await dialog.findByText(t("projectDeleteVisibilityWarning", counts));
-  expect(dialog.getByText(t("projectDeleteVisibilityWarningEn", counts))).toBeTruthy();
   expect(navigation.push).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: t("projectConfirmDelete") }));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/projects"));

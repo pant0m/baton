@@ -3,7 +3,7 @@
 import { matchesSection, paths } from "@baton/core";
 import { Button, CloseIcon, Icon, IconButton, Input, NavTabs, PanelDialog } from "@baton/ui";
 import { Suspense, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useQuickChat } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -57,6 +57,7 @@ function SectionGroup({ title, items, slug }: { title?: string; items: readonly 
 
 /** The settings panel. It reads the section from the navigation context, which the provider points at the settings path. */
 function SettingsDialog({ onClose }: { onClose: () => void }) {
+  useLanguage();
   const { slug } = useWorkspace();
   const { pathname, push } = useNavigation();
   const hasDesktop = useDesktopBridge() !== null;

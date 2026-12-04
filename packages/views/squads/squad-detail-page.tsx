@@ -9,7 +9,7 @@ import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, StatusDot } 
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { GlobalCreateIssue } from "../issues/global-create-issue";
 import { SubtaskDagSwimlane } from "../issues/subtask-dag-swimlane";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -27,6 +27,7 @@ import { TeamShell } from "../shared/team-shell";
 type ArchiveFeedback = SquadArchiveResult & { leaderWasActive: boolean };
 
 export function SquadDetailPage({ id }: { id: string }) {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const squad = useQuery(squadQueryOptions(api, workspace.id, id));

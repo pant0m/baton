@@ -5,5 +5,5 @@ export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/support/env.ts",
   workers: 1,
-  use: { browserName: "chromium", baseURL: webUrl },
+  use: { browserName: "chromium", baseURL: webUrl, locale: "zh-CN" },
 });

@@ -29,6 +29,7 @@
     "./onboarding/onboarding-page": "./onboarding/onboarding-page.tsx",
     "./onboarding/workspace-setup-guide": "./onboarding/workspace-setup-guide.tsx",
     "./platform/api-context": "./platform/api-context.tsx",
+    "./platform/language-provider": "./platform/language-provider.tsx",
     "./platform/last-workspace": "./platform/last-workspace.tsx",
     "./platform/navigation": "./platform/navigation.tsx",
     "./platform/onboarding-guide": "./platform/onboarding-guide.tsx",

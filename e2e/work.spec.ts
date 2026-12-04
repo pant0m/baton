@@ -13,8 +13,6 @@ import { closeSettings, openSettings, settingsContent, settingsDialog } from "./
 import { observeRealtime } from "./support/realtime";
 import { chooseIssueProperty, column, comment, createIssue, editDescription, issueLink, moveButton, startDrag, workspace, write } from "./support/work";
 
-test.use({ locale: "en-US" });
-
 async function createProject(page: Page, name: string) {
   await page.getByRole("link", { name: t("projects"), exact: true }).click();
   await page.getByRole("button", { name: t("projectCreate"), exact: true }).click();

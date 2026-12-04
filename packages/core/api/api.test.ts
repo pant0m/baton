@@ -46,9 +46,13 @@ describe("response schemas", () => {
     expect(SendCodeSchema.parse({ sent: true, expires_in: 600, dev_code: "123456" })).toEqual({
       expiresIn: 600, devCode: "123456",
     });
-    expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({ user: { ...user, aboutMe: "", avatar: "" }, isNew: true });
-    expect(VerifyCodeSchema.parse({ user: { ...user, about_me: "Prefer Go", avatar: "preset:animal-fox" }, is_new: false })).toEqual({
-      user: { ...user, aboutMe: "Prefer Go", avatar: "preset:animal-fox" },
+    expect(VerifyCodeSchema.parse({ user, is_new: true })).toEqual({
+      user: { ...user, aboutMe: "", avatar: "", interfaceLanguage: null }, isNew: true,
+    });
+    expect(VerifyCodeSchema.parse({
+      user: { ...user, about_me: "Prefer Go", avatar: "preset:animal-fox", interface_language: "en" }, is_new: false,
+    })).toEqual({
+      user: { ...user, aboutMe: "Prefer Go", avatar: "preset:animal-fox", interfaceLanguage: "en" },
       isNew: false,
     });
   });
@@ -237,6 +241,8 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     undefined, () => jsonResponse({ user, workspaces: [workspace] })],
   ["updateName", (api) => api.updateName(user.name), "PATCH", "/api/me",
     { name: user.name }, () => jsonResponse({ user })],
+  ["initialize language", (api) => api.updateMe({ interfaceLanguage: "en", interfaceLanguageIfUnset: true }), "PATCH", "/api/me",
+    { interface_language: "en", interface_language_if_unset: true }, () => jsonResponse({ user: { ...user, interface_language: "en" } })],
   ["createWorkspace", (api) => api.createWorkspace({ name: "Acme", slug: "acme", issuePrefix: "ACM" }),
     "POST", "/api/workspaces", { name: "Acme", slug: "acme", issue_prefix: "ACM" },
     () => jsonResponse(workspace)],

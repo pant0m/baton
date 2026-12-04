@@ -8,7 +8,7 @@ import {
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, Menu, StatusDot } from "@baton/ui";
 import { useState } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -19,6 +19,7 @@ import { ChatConversationAlerts, ChatConversationPane, useChatConversation } fro
 import { ChatSynthesisDialog } from "./chat-synthesis-dialog";
 
 export function ChatDetailPage({ id }: { id: string }) {
+  useLanguage();
   const workspace = useWorkspace();
   const { me } = useAuth();
   const api = useApi();

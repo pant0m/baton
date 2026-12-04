@@ -22,31 +22,31 @@ import { UsageQuotaSection } from "./usage-quota-section";
 type UsageMetric = "tokens" | "cost" | "duration" | "runs";
 
 const rangeOptions = [
-  { value: "7d", label: t("usageRange7d") },
-  { value: "30d", label: t("usageRange30d") },
-  { value: "all", label: t("usageRangeAll") },
+  { value: "7d", get label() { return t("usageRange7d"); } },
+  { value: "30d", get label() { return t("usageRange30d"); } },
+  { value: "all", get label() { return t("usageRangeAll"); } },
 ] as const satisfies readonly { value: UsageRange; label: string }[];
 const scopeOptions = [
-  { value: "issue", label: t("usageScopeIssue") },
-  { value: "my_chats", label: t("usageScopeMyChats") },
+  { value: "issue", get label() { return t("usageScopeIssue"); } },
+  { value: "my_chats", get label() { return t("usageScopeMyChats"); } },
 ] as const satisfies readonly { value: UsageScope; label: string }[];
 const dailyMetricOptions = [
-  { value: "tokens", label: t("usageDailyTokens") },
-  { value: "cost", label: t("usageDailyMetricCost") },
-  { value: "duration", label: t("usageDailyMetricDuration") },
-  { value: "runs", label: t("usageDailyRuns") },
+  { value: "tokens", get label() { return t("usageDailyTokens"); } },
+  { value: "cost", get label() { return t("usageDailyMetricCost"); } },
+  { value: "duration", get label() { return t("usageDailyMetricDuration"); } },
+  { value: "runs", get label() { return t("usageDailyRuns"); } },
 ] as const satisfies readonly { value: UsageMetric; label: string }[];
 const dailyMetricLabels: Record<UsageMetric, string> = {
-  tokens: t("usageDailyTokens"),
-  cost: t("usageDailyMetricCost"),
-  duration: t("usageDailyMetricDuration"),
-  runs: t("usageDailyRuns"),
+  get tokens() { return t("usageDailyTokens"); },
+  get cost() { return t("usageDailyMetricCost"); },
+  get duration() { return t("usageDailyMetricDuration"); },
+  get runs() { return t("usageDailyRuns"); },
 };
 const leaderboardSortOptions = [
-  { value: "tokens", label: t("usageSortTokens") },
-  { value: "cost", label: t("usageSortCost") },
-  { value: "duration", label: t("usageSortDuration") },
-  { value: "runs", label: t("usageSortRuns") },
+  { value: "tokens", get label() { return t("usageSortTokens"); } },
+  { value: "cost", get label() { return t("usageSortCost"); } },
+  { value: "duration", get label() { return t("usageSortDuration"); } },
+  { value: "runs", get label() { return t("usageSortRuns"); } },
 ] as const satisfies readonly { value: UsageMetric; label: string }[];
 const rangeDays: Partial<Record<UsageRange, number>> = { "7d": 7, "30d": 30 };
 
@@ -375,11 +375,11 @@ function UsageTable({ columns, children, empty }: {
 }
 
 const agentColumns = [
-  { key: "agent", label: t("usageColumnAgent") },
-  { key: "total", label: t("usageColumnTotal"), numeric: true },
-  { key: "cost", label: t("usageColumnCost"), numeric: true },
-  { key: "duration", label: t("usageColumnDuration"), numeric: true },
-  { key: "runs", label: t("usageColumnRuns"), numeric: true },
+  { key: "agent", get label() { return t("usageColumnAgent"); } },
+  { key: "total", get label() { return t("usageColumnTotal"); }, numeric: true },
+  { key: "cost", get label() { return t("usageColumnCost"); }, numeric: true },
+  { key: "duration", get label() { return t("usageColumnDuration"); }, numeric: true },
+  { key: "runs", get label() { return t("usageColumnRuns"); }, numeric: true },
 ] as const;
 
 function AgentLeaderboard({ rows, modelCount }: { rows: readonly UsageByAgent[]; modelCount: number }) {
@@ -450,14 +450,14 @@ function AgentLeaderboard({ rows, modelCount }: { rows: readonly UsageByAgent[];
 }
 
 const modelColumns = [
-  { key: "model", label: t("usageColumnModel") },
-  { key: "runs", label: t("usageColumnRuns"), numeric: true },
-  { key: "input", label: t("usageColumnInput"), numeric: true },
-  { key: "output", label: t("usageColumnOutput"), numeric: true },
-  { key: "cache", label: t("usageColumnCache"), numeric: true },
-  { key: "total", label: t("usageColumnTotal"), numeric: true },
-  { key: "duration", label: t("usageColumnDuration"), numeric: true },
-  { key: "cost", label: t("usageColumnCost"), numeric: true },
+  { key: "model", get label() { return t("usageColumnModel"); } },
+  { key: "runs", get label() { return t("usageColumnRuns"); }, numeric: true },
+  { key: "input", get label() { return t("usageColumnInput"); }, numeric: true },
+  { key: "output", get label() { return t("usageColumnOutput"); }, numeric: true },
+  { key: "cache", get label() { return t("usageColumnCache"); }, numeric: true },
+  { key: "total", get label() { return t("usageColumnTotal"); }, numeric: true },
+  { key: "duration", get label() { return t("usageColumnDuration"); }, numeric: true },
+  { key: "cost", get label() { return t("usageColumnCost"); }, numeric: true },
 ] as const;
 
 function ModelTable({ rows }: { rows: readonly UsageByModel[] }) {

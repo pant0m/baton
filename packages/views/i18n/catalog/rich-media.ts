@@ -19,25 +19,3 @@ export const richMediaMessages = {
   richMediaReloadSandbox: "刷新沙箱",
   richMediaSandboxTitle: "HTML 沙箱预览",
 } as const;
-
-export const richMediaEnMessages: Readonly<Record<keyof typeof richMediaMessages, string>> = {
-  richMediaDiagramTab: "Diagram",
-  richMediaCodeTab: "Code",
-  richMediaPreviewTab: "Preview",
-  richMediaZoomOut: "Zoom out",
-  richMediaZoomReset: "Reset zoom",
-  richMediaZoomIn: "Zoom in",
-  richMediaFullscreen: "Fullscreen",
-  richMediaFullscreenPreview: "Fullscreen preview",
-  richMediaCloseFullscreen: "Exit fullscreen",
-  richMediaCopySource: "Copy source",
-  richMediaCopied: "Copied",
-  richMediaMermaidTitle: "Mermaid diagram",
-  richMediaMermaidFallbackUnsupported: "Unsupported diagram syntax; showing source code",
-  richMediaMermaidFallbackOversized: "Diagram exceeds safe rendering limits; showing source code",
-  richMediaViewportAuto: "Auto",
-  richMediaViewportDesktop: "Desktop",
-  richMediaViewportMobile: "Mobile 375px",
-  richMediaReloadSandbox: "Reload sandbox",
-  richMediaSandboxTitle: "HTML sandbox preview",
-};

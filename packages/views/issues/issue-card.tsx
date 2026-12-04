@@ -5,7 +5,7 @@ import {
 import { Avatar, Badge, Button, Checkbox, Icon, Menu, StatusDot, type BadgeTone } from "@baton/ui";
 import { useSortable } from "@dnd-kit/sortable";
 import { useRef, type CSSProperties, type ReactNode } from "react";
-import { t } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { LabelChips } from "../labels/label-chip";
 import { useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink } from "../platform/navigation";
@@ -160,13 +160,13 @@ function CardContent({
   );
   const startDateBadge = showProp("startDate") && issue.startDate && (
     <span className="inline-flex shrink-0 items-center rounded-full bg-surface-subtle px-1.5 py-0.5 font-mono text-dense tabular-nums text-muted ring-1 ring-inset ring-divider">
-      {issue.startDate}
+      {formatCalendarDate(issue.startDate)}
     </span>
   );
   const isOverdue = Boolean(issue.dueDate && issue.dueDate < todayStr);
   const dueDateBadge = showProp("dueDate") && issue.dueDate && (
     <Badge tone={isOverdue ? "danger" : "neutral"}>
-      {isOverdue ? t("issueDueOverdueBadge", { date: issue.dueDate }) : issue.dueDate}
+      {isOverdue ? t("issueDueOverdueBadge", { date: formatCalendarDate(issue.dueDate) }) : formatCalendarDate(issue.dueDate)}
     </Badge>
   );
   const prBadge = showProp("pr") && issue.prCount ? (

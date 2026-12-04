@@ -25,7 +25,7 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { formatCount, t } from "../i18n";
+import { formatCount, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -176,6 +176,7 @@ function ToolDiffList({
 }
 
 export function RunComparePage({ leftRunId, rightRunId }: { leftRunId?: string; rightRunId?: string }) {
+  useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const { replace } = useNavigation();

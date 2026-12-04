@@ -14,7 +14,7 @@ import { useId, useState, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { useQuickChat } from "../chats/quick-chat-context";
 import { errorMessage } from "../shared/error-message";
-import { formatCount, formatDateTime, t } from "../i18n";
+import { formatCount, formatDateTime, t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
@@ -39,6 +39,7 @@ import { TeamShell } from "../shared/team-shell";
 const sevenDaysMs = 7 * 86_400_000;
 
 export function AgentDetailPage({ id }: { id: string }) {
+  useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
   const agent = useQuery(agentQueryOptions(api, workspace.id, id));

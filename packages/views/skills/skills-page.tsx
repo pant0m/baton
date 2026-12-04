@@ -7,7 +7,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../shared/agent-display";
-import { t, type MessageKey } from "../i18n";
+import { t, useLanguage, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -50,6 +50,7 @@ export function filterSkills(skills: readonly SkillSummary[], search: string, so
 }
 
 export function SkillsPage() {
+  useLanguage();
   const workspace = useWorkspace();
   const skills = useQuery(skillsQueryOptions(useApi(), workspace.id));
   const [dialog, setDialog] = useState<"create" | "import">();

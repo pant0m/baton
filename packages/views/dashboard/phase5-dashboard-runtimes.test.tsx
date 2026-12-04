@@ -1,7 +1,7 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { formatCalendarDate, formatUtcMonthDay, t } from "../i18n";
 import { AppShell } from "../layout/app-shell";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { RuntimesPage } from "../runtimes/runtimes-page";
@@ -200,7 +200,7 @@ test("DashboardPage renders KPI cards, interactive SVG trend chart, leaderboard,
   expect(targetBar).toBeTruthy();
   fireEvent.mouseEnter(targetBar);
   const tooltip = await screen.findByTestId("dashboard-trend-tooltip");
-  expect(tooltip.textContent).toContain("2026-12-01");
+  expect(tooltip.textContent).toContain(formatCalendarDate("2026-12-01"));
   expect(tooltip.textContent).toContain("$2.50");
 
   // Switch trend metric to Tokens and Spend
@@ -379,7 +379,7 @@ test("RuntimesPage renders 26-week ActivityHeatmap, RateLimitSection windows & e
   const peakCell = heatmapSection.querySelector('[data-date="2026-12-01"]') as HTMLElement;
   expect(peakCell.getAttribute("data-level")).toBe("4");
   fireEvent.mouseEnter(peakCell);
-  expect(within(heatmapSection).getByRole("status").textContent).toContain("2026-12-01");
+  expect(within(heatmapSection).getByRole("status").textContent).toContain(formatUtcMonthDay("2026-12-01"));
 
   // Verify RateLimitSection renders warning (>=80%) and danger (>=95%) windows + Configure dialog
   const rateSection = screen.getByRole("region", { name: t("runtimeRateLimitTitle") });

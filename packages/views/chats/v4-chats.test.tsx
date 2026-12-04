@@ -262,7 +262,7 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
   };
   const bobWorkspace = { ...workspace, role: "member" as const };
   const bobMe = {
-    user: { id: "bob", email: "bob@example.test", name: "Bob", aboutMe: "", avatar: "" },
+    user: { id: "bob", email: "bob@example.test", name: "Bob", aboutMe: "", avatar: "", interfaceLanguage: null },
     workspaces: [bobWorkspace],
   };
 

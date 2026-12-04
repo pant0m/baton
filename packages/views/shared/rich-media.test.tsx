@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { t } from "../i18n";
-import { richMediaEnMessages, richMediaMessages } from "../i18n/catalog/rich-media";
 import { HtmlSandboxBlock, SANDBOX_CSP_META, buildSandboxedHtmlDoc } from "./html-sandbox-block";
 import { MermaidDiagram } from "./mermaid-diagram";
 
@@ -242,14 +241,6 @@ describe("HtmlSandboxBlock", () => {
     expect(screen.queryByTitle(t("richMediaSandboxTitle"))).toBeNull();
   });
 
-  test("keeps rich-media en and zh-CN catalogs aligned", () => {
-    const zhKeys = Object.keys(richMediaMessages).sort();
-    const enKeys = Object.keys(richMediaEnMessages).sort();
-    expect(enKeys).toEqual(zhKeys);
-    for (const key of enKeys as Array<keyof typeof richMediaEnMessages>) {
-      expect(richMediaEnMessages[key].trim().length).toBeGreaterThan(0);
-    }
-  });
 });
 test.each([
   "<!doctype html><html lang='en'><title>Widget</title><body><p>preview</p></body></html>",
