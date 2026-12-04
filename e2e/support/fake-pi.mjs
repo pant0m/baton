@@ -121,6 +121,15 @@ function brainstormingMounted() {
   });
 }
 
+function chiefSkillMounted() {
+  const paths = args.flatMap((arg, index) => arg === "--skill" ? [args[index + 1]] : []);
+  return paths.some(path => {
+    const document = statSync(path).isDirectory() ? join(path, "SKILL.md") : path;
+    const content = readFileSync(document, "utf8");
+    return content.includes("name: baton-chief-of-staff\n") && content.includes("# Baton Chief of Staff Playbook");
+  });
+}
+
 function comment(issue, body, ...flags) {
   issueCLI("comment", "add", issue, "--body", body, ...flags);
 }
@@ -171,6 +180,18 @@ async function run(prompt) {
     } else if (prompt.endsWith("> /brainstorming")) {
       if (prompt.includes(skillRequest) || brainstormingMounted()) throw new Error("Literal skill text activated the brainstorming skill");
       delta("Quoted text stayed literal.");
+    } else if (prompt.endsWith("Verify server-delivered chief skill")) {
+      if (!chiefSkillMounted()) throw new Error("Expected server-delivered baton-chief-of-staff skill to be mounted");
+      const sysPrompt = arg("--append-system-prompt") ?? "";
+      if (!sysPrompt.includes("You are the workspace Chief of Staff") || !sysPrompt.includes("Follow the bundled baton-chief-of-staff skill.")) {
+        throw new Error("Expected server-composed Chief of Staff system section");
+      }
+      const sysModeMatches = sysPrompt.split("Execution mode: CONFIRM FIRST.").length - 1;
+      const promptModeMatches = prompt.split("Execution mode: CONFIRM FIRST.").length - 1;
+      if (sysModeMatches !== 1 || promptModeMatches !== 1) {
+        throw new Error(`Expected non-duplicated execution mode (sys=${sysModeMatches}, prompt=${promptModeMatches})`);
+      }
+      delta("Verified server-delivered chief skill and non-duplicated instructions.");
     } else {
       throw new Error("Unknown chat prompt");
     }
@@ -178,7 +199,7 @@ async function run(prompt) {
     return;
   }
 
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|quota|workflow|busy|squad|worktree|usage|receipt)\]/u.exec(prompt) ?? [];
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|quota|workflow|busy|squad|worktree|usage|receipt|chief-skill)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
@@ -251,6 +272,10 @@ async function run(prompt) {
     finish(streamedText);
   } else if (scenario === "usage") {
     delta("Summarized the release usage.");
+    finish(streamedText);
+  } else if (scenario === "chief-skill") {
+    if (!chiefSkillMounted()) throw new Error("Expected server-delivered baton-chief-of-staff skill on chief issue run");
+    delta("Chief issue ran with server-delivered built-in skill.");
     finish(streamedText);
   } else if (scenario === "squad") {
     if (!prompt.includes("Mode: leader_dispatch")) throw new Error("Missing squad mode");
