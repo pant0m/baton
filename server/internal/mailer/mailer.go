@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"baton/server/internal/config"
+	"baton/server/internal/locale"
 )
 
 const (
@@ -27,13 +28,13 @@ const (
 )
 
 type Sender interface {
-	SendVerificationCode(ctx context.Context, toEmail, code string) error
+	SendVerificationCode(ctx context.Context, toEmail, code, language string) error
 	SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error
 }
 
 type noopSender struct{}
 
-func (noopSender) SendVerificationCode(context.Context, string, string) error { return nil }
+func (noopSender) SendVerificationCode(context.Context, string, string, string) error { return nil }
 
 func (noopSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, _ string) error {
 	slog.InfoContext(ctx, "workspace invite email delivery unavailable", "recipient", toEmail, "workspace", workspaceName, "inviter", inviterName, "role", role)
@@ -91,10 +92,9 @@ type ResendSender struct {
 	Client *http.Client
 }
 
-func (s *ResendSender) SendVerificationCode(ctx context.Context, toEmail, code string) error {
-	code = sanitizeHeaderLine(code)
-	return s.send(ctx, toEmail, fmt.Sprintf("Your Baton sign-in code is %s", code),
-		fmt.Sprintf("Your Baton verification code is %s.\n\nThis code expires in 10 minutes.", code))
+func (s *ResendSender) SendVerificationCode(ctx context.Context, toEmail, code, language string) error {
+	subject, body := verificationCodeMessage(code, language)
+	return s.send(ctx, toEmail, subject, body)
 }
 
 func (s *ResendSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error {
@@ -154,10 +154,9 @@ type SMTPSender struct {
 	From string
 }
 
-func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code string) error {
-	code = sanitizeHeaderLine(code)
-	return s.send(ctx, toEmail, fmt.Sprintf("Your Baton sign-in code is %s", code),
-		fmt.Sprintf("Your Baton verification code is %s.\n\nThis code expires in 10 minutes.", code))
+func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code, language string) error {
+	subject, body := verificationCodeMessage(code, language)
+	return s.send(ctx, toEmail, subject, body)
 }
 
 func (s *SMTPSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error {
@@ -255,6 +254,13 @@ func (s *SMTPSender) send(ctx context.Context, toEmail, subject, message string)
 		return fmt.Errorf("finish SMTP DATA: %w", err)
 	}
 	return client.Quit()
+}
+
+func verificationCodeMessage(code, language string) (string, string) {
+	code = sanitizeHeaderLine(code)
+	return fmt.Sprintf(locale.Text(language, "接力登录验证码：%s", "Your Baton sign-in code is %s"), code),
+		fmt.Sprintf(locale.Text(language, "你的接力登录验证码为 %s。\n\n验证码在 10 分钟后失效。",
+			"Your Baton verification code is %s.\n\nThis code expires in 10 minutes."), code)
 }
 
 func workspaceInviteMessage(workspaceName, inviterName, role, inviteURL string) (string, string) {

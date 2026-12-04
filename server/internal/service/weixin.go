@@ -28,6 +28,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 
 	"baton/server/internal/config"
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -50,7 +51,6 @@ const (
 	weixinMaxReplyChunkRunes   = 1800
 	weixinSessionExpiredCode   = -14
 	weixinSessionExpiredReason = "WeChat session expired; please scan again"
-	weixinNewChatReply         = "已开启新对话，请直接发送消息。"
 )
 
 var (
@@ -897,6 +897,10 @@ func (s *WeixinService) handleIncomingMessage(
 	msg ilinkMessage,
 	text string,
 ) {
+	preference, err := memberInterfaceLanguage(ctx, s.queries, row.WorkspaceID, row.OwnerUserID)
+	if err != nil {
+		s.logger.Warn("read WeChat notification language", "channel_id", row.ID, "error", err)
+	}
 	if strings.EqualFold(text, "/new") {
 		row.ActiveChatID = pgtype.UUID{}
 		if err := s.queries.UpdateMessagingChannelActiveChat(ctx, db.UpdateMessagingChannelActiveChatParams{
@@ -906,7 +910,8 @@ func (s *WeixinService) handleIncomingMessage(
 		}); err != nil {
 			s.logger.Warn("clear weixin active chat failed", "channel_id", row.ID, "error", err)
 		}
-		if err := s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, weixinNewChatReply); err != nil {
+		reply := locale.Text(preference, "已开启新对话，请直接发送消息。", "New chat started. Send a message to continue.")
+		if err := s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, reply); err != nil {
 			s.logger.Warn("send weixin /new reply failed", "channel_id", row.ID, "error", err)
 		}
 		s.touchLastMessageAt(ctx, row.ID)
@@ -916,11 +921,13 @@ func (s *WeixinService) handleIncomingMessage(
 	chatID, err := s.ensureActiveChat(ctx, row)
 	if err != nil {
 		if errors.Is(err, ErrAgentNotFound) || errors.Is(err, ErrAgentAlreadyArchived) {
-			_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, "该智能体已归档或不存在，无法继续对话。")
+			_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken,
+				locale.Text(preference, "该智能体已归档或不存在，无法继续对话。", "This agent is archived or unavailable. The chat can't continue."))
 			return
 		}
 		s.logger.Warn("ensure active chat for weixin failed", "channel_id", row.ID, "error", err)
-		_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, "无法创建对话，请稍后重试。")
+		_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken,
+			locale.Text(preference, "无法创建对话，请稍后重试。", "Couldn't create the chat. Try again later."))
 		return
 	}
 
@@ -940,19 +947,21 @@ func (s *WeixinService) handleIncomingMessage(
 	}
 	if err != nil {
 		if errors.Is(err, ErrAgentAlreadyArchived) || errors.Is(err, ErrAgentNotFound) {
-			_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, "该智能体已归档或不存在，无法回复消息。")
+			_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken,
+				locale.Text(preference, "该智能体已归档或不存在，无法回复消息。", "This agent is archived or unavailable and can't reply."))
 			return
 		}
 		s.logger.Warn("send weixin chat message failed", "channel_id", row.ID, "error", err)
-		_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, "消息发送失败，请稍后重试。")
+		_ = s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken,
+			locale.Text(preference, "消息发送失败，请稍后重试。", "Couldn't send the message. Try again later."))
 		return
 	}
 
 	var reply string
 	if sendRes.Run != nil {
-		reply = s.waitForRunAndCollectReply(ctx, row.WorkspaceID, row.OwnerUserID, chatID, sendRes.Message, sendRes.Run.ID)
+		reply = s.waitForRunAndCollectReply(ctx, row.WorkspaceID, row.OwnerUserID, chatID, sendRes.Message, sendRes.Run.ID, preference)
 	} else {
-		reply = "消息已发送，请稍后在 Baton 中查看回复。"
+		reply = locale.Text(preference, "消息已发送，请稍后在 Baton 中查看回复。", "Message sent. Check Baton for a reply.")
 	}
 	if ctx.Err() != nil {
 		return
@@ -1012,6 +1021,7 @@ func (s *WeixinService) waitForRunAndCollectReply(
 	wsID, ownerUserID, chatID uuid.UUID,
 	userMsg db.ChatMessage,
 	runID uuid.UUID,
+	preference string,
 ) string {
 	pollEvery := s.runPollInterval()
 	timeout := s.replyTimeout()
@@ -1044,7 +1054,8 @@ func (s *WeixinService) waitForRunAndCollectReply(
 		case <-ctx.Done():
 			return ""
 		case <-deadline.C:
-			return "任务仍在后台执行，请稍后在 Baton 中查看完整回复。"
+			return locale.Text(preference, "任务仍在后台执行，请稍后在 Baton 中查看完整回复。",
+				"The agent is still running. Check Baton for the full reply.")
 		case <-ticker.C:
 			terminalRun, done = check()
 		}
@@ -1072,14 +1083,15 @@ func (s *WeixinService) waitForRunAndCollectReply(
 
 	switch terminalRun.Status {
 	case "failed":
-		if msg := strings.TrimSpace(terminalRun.FailureMessage); msg != "" {
-			return "任务执行失败：" + msg
+		message := PublicRunFailureMessage(terminalRun.Status, terminalRun.FailureKind, terminalRun.FailureMessage)
+		if translated, ok := chineseRunFailures[message]; ok {
+			return locale.Text(preference, "任务执行失败："+translated, message)
 		}
-		return "任务执行失败，请稍后在 Baton 中查看详情。"
+		return locale.Text(preference, "任务执行失败，请稍后在 Baton 中查看详情。", "Run failed. Check Baton for details.")
 	case "cancelled":
-		return "任务已取消。"
+		return locale.Text(preference, "任务已取消。", "Run canceled.")
 	default:
-		return "（已完成，无文本输出）"
+		return locale.Text(preference, "（已完成，无文本输出）", "(Completed without text output)")
 	}
 }
 

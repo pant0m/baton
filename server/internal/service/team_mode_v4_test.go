@@ -39,7 +39,7 @@ func TestTeamModeInviteAcceptanceAndSignup(t *testing.T) {
 	if err != nil || stored.ID != invite.ID || stored.Email != "invitee@example.com" || !stored.ExpiresAt.Equal(now.Add(7*24*time.Hour)) {
 		t.Fatalf("stored invitation = %+v, %v", stored, err)
 	}
-	if _, err := account.SendCode(ctx, "uninvited@example.com"); !errors.Is(err, service.ErrSignupNotAllowed) {
+	if _, err := account.SendCode(ctx, "uninvited@example.com", "zh-CN"); !errors.Is(err, service.ErrSignupNotAllowed) {
 		t.Fatalf("signup without invite = %v", err)
 	}
 	invitee, fresh := verifyCode(t, account, "INVITEE@example.com", sendCode(t, account, "invitee@example.com"))
@@ -94,7 +94,7 @@ func TestTeamModeInviteAcceptanceAndSignup(t *testing.T) {
 	now = expiring.ExpiresAt.Add(-time.Minute)
 	code := sendCode(t, account, expiring.Email)
 	now = expiring.ExpiresAt
-	if _, err := account.SendCode(ctx, expiring.Email); !errors.Is(err, service.ErrSignupNotAllowed) {
+	if _, err := account.SendCode(ctx, expiring.Email, "zh-CN"); !errors.Is(err, service.ErrSignupNotAllowed) {
 		t.Fatalf("signup for expired invite = %v", err)
 	}
 	if _, _, err := account.VerifyCode(ctx, expiring.Email, code); !errors.Is(err, service.ErrInvalidCode) {

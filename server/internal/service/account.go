@@ -18,6 +18,7 @@ import (
 
 	"baton/server/internal/auth"
 	"baton/server/internal/config"
+	"baton/server/internal/locale"
 	"baton/server/internal/mailer"
 	db "baton/server/pkg/db/generated"
 )
@@ -73,7 +74,7 @@ func (s *AccountService) SetMailer(m mailer.Sender) {
 	s.mailer = m
 }
 
-func (s *AccountService) SendCode(ctx context.Context, email string) (string, error) {
+func (s *AccountService) SendCode(ctx context.Context, email, recipientLanguage string) (string, error) {
 	email, err := validateEmail(email)
 	if err != nil {
 		return "", err
@@ -95,7 +96,7 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 			return fmt.Errorf("lock code issuance: %w", err)
 		}
 		now := s.now()
-		_, err := q.GetUserByEmail(ctx, email)
+		user, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			allowed, signupErr := s.signupAllowed(ctx, q, email, now)
@@ -107,6 +108,8 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 			}
 		case err != nil:
 			return fmt.Errorf("look up user by email: %w", err)
+		case user.InterfaceLanguage != "":
+			recipientLanguage = user.InterfaceLanguage
 		}
 		if devCode == "" {
 			if err := checkCodeIssuanceLimit(ctx, q, email, now); err != nil {
@@ -131,7 +134,7 @@ func (s *AccountService) SendCode(ctx context.Context, email string) (string, er
 	}
 	if devCode == "" {
 		if !mailer.IsNoop(s.mailer) {
-			if err := s.mailer.SendVerificationCode(ctx, email, code); err != nil {
+			if err := s.mailer.SendVerificationCode(ctx, email, code, recipientLanguage); err != nil {
 				return "", fmt.Errorf("deliver verification code email: %w", err)
 			}
 		} else {
@@ -269,7 +272,16 @@ func (s *AccountService) UpdateAboutMe(ctx context.Context, userID uuid.UUID, ab
 	return user, nil
 }
 
-func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, name *string, aboutMe *string, avatar *string) (db.User, error) {
+type UpdateProfileInput struct {
+	Name                     *string
+	AboutMe                  *string
+	Avatar                   *string
+	InterfaceLanguage        *string
+	InterfaceLanguageIfUnset bool
+}
+
+func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, input UpdateProfileInput) (db.User, error) {
+	name, aboutMe, avatar, language := input.Name, input.AboutMe, input.Avatar, input.InterfaceLanguage
 	var cleanName string
 	if name != nil {
 		var err error
@@ -294,7 +306,10 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, na
 			return db.User{}, err
 		}
 	}
-	if name == nil && aboutMe == nil && avatar == nil {
+	if language != nil && *language != locale.English && *language != locale.Chinese {
+		return db.User{}, ErrValidation{Field: "interface_language", Message: "interface_language must be en or zh-CN"}
+	}
+	if name == nil && aboutMe == nil && avatar == nil && language == nil {
 		return s.GetUserByID(ctx, userID)
 	}
 	var user db.User
@@ -317,6 +332,14 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, na
 			user, err = q.UpdateUserAvatar(ctx, db.UpdateUserAvatarParams{ID: userID, Avatar: cleanAvatar})
 			if err != nil {
 				return fmt.Errorf("update user avatar: %w", err)
+			}
+		}
+		if language != nil {
+			user, err = q.UpdateUserInterfaceLanguage(ctx, db.UpdateUserInterfaceLanguageParams{
+				ID: userID, InterfaceLanguage: *language, IfUnset: input.InterfaceLanguageIfUnset,
+			})
+			if err != nil {
+				return fmt.Errorf("update user interface language: %w", err)
 			}
 		}
 		return nil

@@ -29,6 +29,13 @@ SET avatar = $2
 WHERE id = $1
 RETURNING *;
 
+-- name: UpdateUserInterfaceLanguage :one
+UPDATE users
+SET interface_language = CASE WHEN @if_unset::boolean AND interface_language <> ''
+    THEN interface_language ELSE @interface_language::text END
+WHERE id = @id
+RETURNING *;
+
 -- name: UpdateUserNotificationPreferences :one
 UPDATE users
 SET notification_preferences = $2
