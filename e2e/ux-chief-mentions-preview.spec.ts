@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { t } from "../packages/views/i18n";
+import { releasePi, withDaemon } from "./support/daemon";
 import { workspace, write } from "./support/work";
 
 test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, and About You profile work end to end", async ({ page }) => {
@@ -95,4 +97,60 @@ test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, an
 
   await page.reload();
   await expect(page.getByLabel(t("profileAboutMe"), { exact: true })).toHaveValue("常用 Go + Next.js，禁止自动 git push。");
+});
+
+test("an imported skill is requested by the slash picker for one chat turn", async ({ page }) => {
+  const owner = await workspace(page);
+  const csrf = (await page.context().cookies(page.url())).find(cookie => cookie.name === "baton_csrf");
+  if (!csrf) throw new Error("Missing CSRF cookie");
+  const imported = await page.request.post("/api/skills/import/upload", {
+    headers: { "X-Workspace-ID": owner.id, "X-CSRF-Token": csrf.value },
+    multipart: {
+      files: {
+        name: "SKILL.md", mimeType: "text/markdown",
+        buffer: await readFile(new URL("../skills/brainstorming/SKILL.md", import.meta.url)),
+      },
+      paths: "SKILL.md",
+    },
+  });
+  expect(imported.status()).toBe(201);
+
+  await withDaemon(page, owner.id, async daemon => {
+    const createdAgent = await write(page, "POST", "/api/agents", owner.id, { name: "Brainstorming partner", runtime_id: daemon.runtimeId });
+    expect(createdAgent.status()).toBe(201);
+    const agent = await createdAgent.json() as { id: string };
+    const createdChat = await write(page, "POST", "/api/chats", owner.id, { agent_id: agent.id });
+    expect(createdChat.status()).toBe(201);
+    const { chat } = await createdChat.json() as { chat: { id: string } };
+    const path = `/api/chats/${chat.id}`;
+    await page.goto(`/${owner.slug}/chats/${chat.id}`);
+
+    const composer = page.getByLabel(t("chatComposerLabel"), { exact: true });
+    const stop = page.getByRole("button", { name: t("chatStop"), exact: true });
+    await composer.fill("Start the private conversation");
+    await composer.press("Enter");
+    await expect(page.getByText(/^Streaming the first reply\./u)).toBeVisible();
+    await page.getByRole("radio", { name: t("chatBusySteer"), exact: true }).check();
+    const live = await page.request.get(path, { headers: { "X-Workspace-ID": owner.id } });
+    expect(live.status()).toBe(200);
+    const { active_run: activeRun } = await live.json() as { active_run: { id: string } };
+
+    await composer.fill("Help plan the rollout /brainstorming");
+    const picker = page.getByRole("listbox", { name: t("composerSkillListLabel") });
+    await picker.getByRole("option", { name: /\/brainstorming/u }).click();
+    const queued = page.waitForResponse(response => new URL(response.url()).pathname === `${path}/messages` && response.request().method() === "POST");
+    await composer.press("Enter");
+    const submission = await queued;
+    expect(submission.status()).toBe(201);
+    expect(submission.request().postDataJSON()).toMatchObject({ busy_action: "queue", skill_slug: "brainstorming" });
+    await releasePi(daemon, activeRun.id, "finish");
+    await expect(page.getByText("Loaded the imported brainstorming skill for this turn. Its command is /brainstorming.")).toBeVisible();
+    await expect(stop).toBeHidden();
+
+    await composer.fill("> /brainstorming");
+    await expect(picker).toBeHidden();
+    await composer.press("Enter");
+    await expect(page.getByText("Quoted text stayed literal.", { exact: true })).toBeVisible();
+    await expect(stop).toBeHidden();
+  });
 });

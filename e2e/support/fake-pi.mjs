@@ -112,6 +112,15 @@ function issueCLI(...command) {
   });
 }
 
+function brainstormingMounted() {
+  const paths = args.flatMap((arg, index) => arg === "--skill" ? [args[index + 1]] : []);
+  return paths.some(path => {
+    const document = statSync(path).isDirectory() ? join(path, "SKILL.md") : path;
+    const content = readFileSync(document, "utf8");
+    return content.includes("name: brainstorming\n") && content.includes("# 头脑风暴");
+  });
+}
+
 function comment(issue, body, ...flags) {
   issueCLI("comment", "add", issue, "--body", body, ...flags);
 }
@@ -143,6 +152,7 @@ async function run(prompt) {
   }
   if (process.env.BATON_RUN_SCOPE === "chat") {
     const resumed = Boolean(arg("--session-id"));
+    const skillRequest = '## Requested Skill\nUse skill "brainstorming" for this turn.\n';
     if (prompt.endsWith("Resume the private conversation")) {
       if (!resumed) throw new Error("Expected the saved Pi session to be resumed");
       delta("Resumed the private conversation.");
@@ -155,6 +165,12 @@ async function run(prompt) {
       if (prompt.includes("<baton-followups>")) {
         delta("\n\n<baton-followups>\nIdentify release blockers\nDraft the release checklist\n</baton-followups>");
       }
+    } else if (prompt.endsWith(skillRequest)) {
+      if (!brainstormingMounted()) throw new Error("Expected the imported brainstorming skill to be mounted");
+      delta("Loaded the imported brainstorming skill for this turn. Its command is /brainstorming.");
+    } else if (prompt.endsWith("> /brainstorming")) {
+      if (prompt.includes(skillRequest) || brainstormingMounted()) throw new Error("Literal skill text activated the brainstorming skill");
+      delta("Quoted text stayed literal.");
     } else {
       throw new Error("Unknown chat prompt");
     }

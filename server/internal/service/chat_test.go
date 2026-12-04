@@ -54,6 +54,24 @@ func (f runFixture) startSteerable(t *testing.T, id uuid.UUID) {
 	}
 }
 
+func TestChatSkillSelectionRequiresNewTurn(t *testing.T) {
+	f := newRunFixture(t)
+	chats, chat := newRunChat(t, f)
+	ctx := t.Context()
+	if _, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "First question"}); err != nil {
+		t.Fatal(err)
+	}
+	current := f.claimCollaborationRun(t)
+	f.startSteerable(t, current.Run.ID)
+	_, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{
+		Body: "Help me plan", SkillSlug: "brainstorming", BusyAction: "steer", TargetRunID: &current.Run.ID,
+	})
+	var invalid service.ErrValidation
+	if !errors.As(err, &invalid) || invalid.Field != "busy_action" {
+		t.Fatalf("steer with a selected skill = %v, want a busy_action validation error", err)
+	}
+}
+
 func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := t.Context()
