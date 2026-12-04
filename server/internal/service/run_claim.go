@@ -191,6 +191,12 @@ func (s *RunService) checkClaimBundleSize(bundle *protocol.RunExecutionBundle) e
 }
 
 func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID, req protocol.ClaimRequest, candidate db.ListClaimCandidatesRow, now func() time.Time) (db.Run, error) {
+	if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.Run{}, errSkipRunCandidate
+		}
+		return db.Run{}, fmt.Errorf("lock claim workspace: %w", err)
+	}
 	runtime, err := q.LockRuntimeForClaim(ctx, db.LockRuntimeForClaimParams{WorkspaceID: wsID, ID: req.RuntimeID})
 	if err := verifyRunRuntime(runtime, err, owner, req.Generation); err != nil {
 		return db.Run{}, err

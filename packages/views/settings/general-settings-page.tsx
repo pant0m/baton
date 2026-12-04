@@ -1,11 +1,14 @@
 "use client";
 
-import { useUpdateWorkspaceMutation } from "@baton/core";
-import { Button, Callout, Field, Input } from "@baton/ui";
+import { paths, setCurrentWorkspace, useDeleteWorkspaceMutation, useUpdateWorkspaceMutation, type Workspace } from "@baton/core";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
+import { useLastWorkspace } from "../platform/last-workspace";
+import { useNavigation } from "../platform/navigation";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
 
 export function GeneralSettingsPage() {
@@ -29,6 +32,7 @@ export function GeneralSettingsPage() {
           <IdentityRow term={t("generalRole")}><RoleBadge role={workspace.role} /></IdentityRow>
         </dl>
       </SettingsCard>
+      {workspace.role === "owner" && <DeleteWorkspaceCard key={workspace.id} workspace={workspace} />}
     </section>
   );
 }
@@ -84,5 +88,61 @@ function WorkspaceNameForm({ name: stored, canEdit }: { name: string; canEdit: b
         {error && error.field !== "name" && <Callout tone="warning" role="alert">{error.message}</Callout>}
       </SettingsCard>
     </form>
+  );
+}
+
+function DeleteWorkspaceCard({ workspace }: { workspace: Workspace }) {
+  const { me } = useAuth();
+  const { replace } = useNavigation();
+  const lastWorkspace = useLastWorkspace();
+  const deletion = useDeleteWorkspaceMutation(useApi(), workspace.id);
+  const [open, setOpen] = useState(false);
+  const [confirmSlug, setConfirmSlug] = useState("");
+
+  function close() {
+    deletion.reset();
+    setConfirmSlug("");
+    setOpen(false);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (confirmSlug !== workspace.slug || deletion.isPending) return;
+    try {
+      await deletion.mutateAsync(confirmSlug);
+    } catch {
+      return;
+    }
+    const next = me.workspaces.find(item => item.id !== workspace.id);
+    setCurrentWorkspace(null, null);
+    lastWorkspace.getState().setSlug(next?.slug ?? null);
+    replace(next ? paths.workspace(next.slug) : paths.onboarding());
+  }
+
+  return (
+    <SettingsCard title={t("generalDeleteTitle")} description={t("generalDeleteHint")}
+      footer={<Button variant="danger" size="sm" onClick={() => setOpen(true)}>{t("generalDeleteTitle")}</Button>}>
+      {open && (
+        <Dialog title={t("generalDeleteTitle")} onClose={close} busy={deletion.isPending}>
+          <DialogForm onSubmit={event => { void submit(event); }}>
+            <DialogBody>
+              <div className="grid gap-3">
+                <p className="text-muted">{t("generalDeleteHint")}</p>
+                <Field label={t("generalDeleteConfirmSlug", { slug: workspace.slug })}>
+                  {props => <Input {...props} value={confirmSlug} autoComplete="off" spellCheck={false}
+                    disabled={deletion.isPending} onChange={event => setConfirmSlug(event.currentTarget.value)} />}
+                </Field>
+                {deletion.isError && <Callout tone="warning" role="alert">{settingsError(deletion.error).message}</Callout>}
+              </div>
+            </DialogBody>
+            <DialogFooter>
+              <Button autoFocus variant="ghost" onClick={close} disabled={deletion.isPending}>{t("cancel")}</Button>
+              <Button type="submit" variant="danger" loading={deletion.isPending}
+                disabled={confirmSlug !== workspace.slug || deletion.isPending}>{t("generalDeleteConfirm")}</Button>
+            </DialogFooter>
+          </DialogForm>
+        </Dialog>
+      )}
+    </SettingsCard>
   );
 }

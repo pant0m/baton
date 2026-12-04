@@ -780,6 +780,11 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				return fmt.Errorf("lock workspace for document project change: %w", err)
 			}
 		}
+		if in.live != nil && !in.SetProject {
+			if err := lockLiveDocWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+		}
 		if in.SetProject && in.ProjectID != nil {
 			if *in.ProjectID == uuid.Nil {
 				return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}

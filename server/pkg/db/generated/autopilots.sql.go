@@ -16,7 +16,8 @@ import (
 const claimDueAutopilot = `-- name: ClaimDueAutopilot :one
 UPDATE autopilots
 SET next_run_at = $1, updated_at = $2
-WHERE id = $3
+WHERE autopilots.id = $3
+    AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
     AND enabled
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at = $4
@@ -159,16 +160,16 @@ INSERT INTO autopilot_runs (
     workspace_id, autopilot_id, source, trigger_source, status,
     issue_id, issue_identifier, source_issue_id, source_comment_id,
     error_message, created_at
-) VALUES (
-    $1, $2, $3, $4, $5,
-    $6, $7, $8, $9,
-    $10, $11
 )
+SELECT w.id, $1, $2, $3, $4,
+    $5, $6, $7, $8,
+    $9, $10
+FROM workspaces w WHERE w.id = $11 AND w.deleted_at IS NULL
+FOR SHARE OF w
 RETURNING id, workspace_id, autopilot_id, source, status, issue_id, issue_identifier, error_message, created_at, trigger_source, source_issue_id, source_comment_id
 `
 
 type CreateAutopilotRunParams struct {
-	WorkspaceID     uuid.UUID   `json:"workspace_id"`
 	AutopilotID     uuid.UUID   `json:"autopilot_id"`
 	Source          string      `json:"source"`
 	TriggerSource   string      `json:"trigger_source"`
@@ -179,11 +180,11 @@ type CreateAutopilotRunParams struct {
 	SourceCommentID pgtype.UUID `json:"source_comment_id"`
 	ErrorMessage    string      `json:"error_message"`
 	CreatedAt       time.Time   `json:"created_at"`
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
 }
 
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
 	row := q.db.QueryRow(ctx, createAutopilotRun,
-		arg.WorkspaceID,
 		arg.AutopilotID,
 		arg.Source,
 		arg.TriggerSource,
@@ -194,6 +195,7 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 		arg.SourceCommentID,
 		arg.ErrorMessage,
 		arg.CreatedAt,
+		arg.WorkspaceID,
 	)
 	var i AutopilotRun
 	err := row.Scan(
@@ -287,7 +289,7 @@ func (q *Queries) GetAutopilot(ctx context.Context, arg GetAutopilotParams) (Aut
 
 const getAutopilotByWebhookToken = `-- name: GetAutopilotByWebhookToken :one
 SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
-WHERE webhook_token = $1 AND webhook_token <> ''
+WHERE webhook_token = $1 AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
 `
 
 func (q *Queries) GetAutopilotByWebhookToken(ctx context.Context, webhookToken string) (Autopilot, error) {
@@ -419,7 +421,7 @@ func (q *Queries) ListAutopilots(ctx context.Context, workspaceID uuid.UUID) ([]
 
 const listDueAutopilots = `-- name: ListDueAutopilots :many
 SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
-WHERE enabled
+WHERE enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL)
     AND (trigger_kind = 'schedule' OR trigger_kind = 'multi')
     AND next_run_at IS NOT NULL
     AND next_run_at <= $1
@@ -473,7 +475,7 @@ func (q *Queries) ListDueAutopilots(ctx context.Context, nextRunAt pgtype.Timest
 
 const listEnabledEventAutopilots = `-- name: ListEnabledEventAutopilots :many
 SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions FROM autopilots
-WHERE workspace_id = $1 AND enabled AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
+WHERE workspace_id = $1 AND enabled AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = autopilots.workspace_id AND deleted_at IS NULL) AND trigger_kind IN ('issue_status', 'comment_phrase', 'multi')
 ORDER BY created_at ASC, id ASC
 `
 

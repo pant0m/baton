@@ -271,6 +271,7 @@ func (q *Queries) DeleteIssueDeliverablesByIssue(ctx context.Context, arg Delete
 const getDownloadableIssueDeliverable = `-- name: GetDownloadableIssueDeliverable :one
 SELECT d.id, d.workspace_id, d.issue_id, d.slot_key, d.title, d.kind, d.current_version, d.current_attachment_id, d.current_doc_id, d.current_doc_revision, d.current_url, d.current_filename, d.current_content_type, d.current_size, d.accepted_version, d.accepted_review_id, d.accepted_at, d.created_by_type, d.created_by_id, d.created_at, d.updated_at FROM issue_deliverables d
 JOIN members m ON m.workspace_id = d.workspace_id AND m.user_id = $1
+JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
 WHERE d.id = $2
 `
 

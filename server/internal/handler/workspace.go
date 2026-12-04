@@ -50,6 +50,45 @@ func (h *Handler) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	if member.Role != service.RoleOwner {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	const field = "confirm_slug"
+	if r.ContentLength == 0 {
+		writeValidationError(w, field, "confirm_slug is required")
+		return
+	}
+	var fields map[string]json.RawMessage
+	if !h.readJSON(w, r, &fields, func() {
+		writeValidationError(w, field, "expected a JSON object with confirm_slug")
+	}) {
+		return
+	}
+	for key := range fields {
+		if key != field {
+			writeValidationError(w, key, "unknown workspace field")
+			return
+		}
+	}
+	var confirmSlug string
+	if json.Unmarshal(fields[field], &confirmSlug) != nil || confirmSlug == "" || confirmSlug != workspace.Slug {
+		writeValidationError(w, field, "confirm_slug must match the workspace slug")
+		return
+	}
+	if err := h.workspaces.Delete(r.Context(), workspace.ID, member.UserID); err != nil {
+		h.writeServiceError(w, "delete workspace", err,
+			serviceError{service.ErrForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+			forbiddenError(service.ErrRunForbidden), notFoundError(service.ErrWorkspaceNotFound))
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Deleted bool `json:"deleted"`
+	}{Deleted: true})
+}
+
 func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
 	if !h.readJSON(w, r, &fields, func() {

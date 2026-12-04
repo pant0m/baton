@@ -17,7 +17,7 @@ LEFT JOIN LATERAL (SELECT files_json, total_additions, total_deletions FROM run_
     ORDER BY cumulative DESC LIMIT 1) d ON true
 JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
 JOIN member_visible_issues v ON v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = r.reviewer_id
-JOIN workspaces w ON w.id = r.workspace_id
+JOIN workspaces w ON w.id = r.workspace_id AND w.deleted_at IS NULL
 WHERE r.workspace_id = @workspace_id AND r.reviewer_id = @reviewer_id AND r.state = 'pending'
 ORDER BY r.submitted_at, r.id;
 

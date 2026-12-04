@@ -1851,7 +1851,7 @@ func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, er
 
 const nextIssueNumber = `-- name: NextIssueNumber :one
 UPDATE workspaces SET issue_counter = issue_counter + 1
-WHERE id = $1
+WHERE id = $1 AND deleted_at IS NULL
 RETURNING issue_counter
 `
 

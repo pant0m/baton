@@ -27,13 +27,13 @@ SELECT
     i.max_uses, i.use_count,
     i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
 FROM workspace_invites i
-JOIN workspaces w ON w.id = i.workspace_id
+JOIN workspaces w ON w.id = i.workspace_id AND w.deleted_at IS NULL
 LEFT JOIN users u ON u.id = i.invited_by
 WHERE i.token_hash = @token_hash;
 
 -- name: LockWorkspaceInviteByTokenHash :one
 SELECT * FROM workspace_invites
-WHERE token_hash = @token_hash
+WHERE token_hash = @token_hash AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL)
 FOR UPDATE;
 
 -- name: RecordWorkspaceInviteUse :one
@@ -53,7 +53,7 @@ RETURNING *;
 -- name: HasPendingWorkspaceInviteForEmail :one
 SELECT EXISTS(
     SELECT 1 FROM workspace_invites
-    WHERE lower(email) = lower(@email)
+    WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL) AND lower(email) = lower(@email)
         AND email <> ''
         AND accepted_at IS NULL
         AND revoked_at IS NULL

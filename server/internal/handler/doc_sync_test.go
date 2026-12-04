@@ -295,7 +295,7 @@ func TestArchivingDocClosesLiveSocketWithArchivedReason(t *testing.T) {
 	}
 	defer pool.Close()
 	if _, err := pool.Exec(t.Context(), `
-		CREATE TABLE workspaces (id uuid PRIMARY KEY);
+		CREATE TABLE workspaces (id uuid PRIMARY KEY, deleted_at timestamptz);
 		CREATE TABLE members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id uuid NOT NULL, user_id uuid NOT NULL, role text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE projects (id uuid PRIMARY KEY, workspace_id uuid NOT NULL, visibility text NOT NULL DEFAULT 'workspace');
 		CREATE TABLE docs (

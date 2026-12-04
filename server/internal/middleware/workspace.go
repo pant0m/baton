@@ -47,6 +47,9 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 						return
 					}
 				}
+				if tracksWorkspaceWrite(r.Method) {
+					defer deps.Workspaces.TrackWorkspaceWrite(run.WorkspaceID)()
+				}
 				workspace, err := deps.Workspaces.GetForRun(r.Context(), run)
 				if errors.Is(err, service.ErrNotMember) {
 					httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
@@ -72,6 +75,9 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 				return
 			}
 			user, _ := UserFrom(r.Context())
+			if tracksWorkspaceWrite(r.Method) {
+				defer deps.Workspaces.TrackWorkspaceWrite(id)()
+			}
 			workspace, member, err := deps.Workspaces.GetForMember(r.Context(), id, user.ID)
 			switch {
 			case errors.Is(err, service.ErrNotMember):
@@ -88,4 +94,8 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 			}
 		})
 	}
+}
+
+func tracksWorkspaceWrite(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }

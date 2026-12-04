@@ -6,7 +6,7 @@ ORDER BY created_at DESC, id DESC;
 -- name: ListEnabledWorkspaceWebhooks :many
 SELECT * FROM workspace_webhooks
 WHERE workspace_id = @workspace_id
-  AND enabled = true
+  AND enabled = true AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_webhooks.workspace_id AND deleted_at IS NULL)
 ORDER BY created_at ASC, id ASC;
 
 -- name: GetWorkspaceWebhook :one
@@ -16,7 +16,7 @@ WHERE workspace_id = @workspace_id
 
 -- name: GetEnabledWebhookByInboundHash :one
 SELECT * FROM workspace_webhooks
-WHERE inbound_token_hash = @inbound_token_hash
+WHERE inbound_token_hash = @inbound_token_hash AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_webhooks.workspace_id AND deleted_at IS NULL)
   AND enabled = true;
 
 -- name: CreateWorkspaceWebhook :one

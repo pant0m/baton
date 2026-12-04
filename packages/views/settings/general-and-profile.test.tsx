@@ -1,3 +1,4 @@
+import { authKeys, paths, workspaceKey } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test } from "vitest";
@@ -70,6 +71,69 @@ test("members see workspace details read-only with an admin-only hint", async ()
   expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
   expect(screen.getByText(t("roleMember"))).toBeTruthy();
   expect(writes).toEqual([]);
+});
+
+test.each(["admin", "member"] as const)("%s cannot see workspace deletion controls", async role => {
+  mountWith(<GeneralSettingsPage />, role);
+  await screen.findByRole("heading", { name: t("settingsGeneral") });
+  expect(screen.queryByRole("button", { name: t("generalDeleteTitle") })).toBeNull();
+});
+
+test.each([
+  { remaining: [other], next: paths.workspace(other.slug), last: other.slug },
+  { remaining: [], next: paths.onboarding(), last: null },
+])("workspace deletion waits for confirmation and navigates to $next", async ({ remaining, next, last }) => {
+  let resolveDelete!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { resolveDelete = resolve; });
+  let deleted = false;
+  const { client, navigation, store, writes } = mountSettings(<GeneralSettingsPage />, (path, method) => {
+    if (path === "/api/workspace" && method === "DELETE") return pending;
+    if (path === "/api/me") return Response.json({ ...me, workspaces: deleted ? remaining : [
+      { ...workspace, issue_prefix: workspace.issuePrefix }, ...remaining,
+    ] });
+    return failure("not_found", 404);
+  });
+  client.setQueryData(authKeys.me, { ...me, workspaces: [
+    workspace, ...remaining.map(item => ({ ...item, issuePrefix: item.issue_prefix })),
+  ] });
+  const key = [...workspaceKey(workspace.id), "cache"];
+  const otherKey = [...workspaceKey(other.id), "cache"];
+  client.setQueryData(key, "previous workspace data");
+  client.setQueryData(otherKey, "other workspace data");
+
+  fireEvent.click(await screen.findByRole("button", { name: t("generalDeleteTitle") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("generalDeleteTitle") }));
+  const submit = dialog.getByRole("button", { name: t("generalDeleteConfirm") });
+  const label = t("generalDeleteConfirmSlug", { slug: workspace.slug });
+  expect(submit).toHaveProperty("disabled", true);
+  fill(label, `/${workspace.slug}`);
+  expect(submit).toHaveProperty("disabled", true);
+  fill(label, workspace.slug);
+  expect(submit).toHaveProperty("disabled", false);
+  fireEvent.click(submit);
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/workspace", method: "DELETE", body: { confirm_slug: workspace.slug } }]));
+  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(store.getState().slug).toBe(workspace.slug);
+  expect(client.getQueryData(key)).toBe("previous workspace data");
+
+  deleted = true;
+  resolveDelete(Response.json({ deleted: true }));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(next));
+  expect(store.getState().slug).toBe(last);
+  expect(client.getQueryData(key)).toBeUndefined();
+  expect(client.getQueryData(otherKey)).toBe("other workspace data");
+});
+
+test("a rejected deletion leaves the workspace selected and the dialog available", async () => {
+  const { client, navigation, store } = mountSettings(<GeneralSettingsPage />, () => failure("forbidden", 403));
+  fireEvent.click(await screen.findByRole("button", { name: t("generalDeleteTitle") }));
+  const dialog = within(screen.getByRole("dialog", { name: t("generalDeleteTitle") }));
+  fill(t("generalDeleteConfirmSlug", { slug: workspace.slug }), workspace.slug);
+  fireEvent.click(dialog.getByRole("button", { name: t("generalDeleteConfirm") }));
+  expect(await dialog.findByRole("alert")).toBeTruthy();
+  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(client.getQueryData<typeof me>(authKeys.me)?.workspaces[0]?.id).toBe(workspace.id);
+  expect(store.getState().slug).toBe(workspace.slug);
 });
 
 test("profile updates the display name and lists every joined workspace with its role", async () => {

@@ -95,6 +95,16 @@ func (h *Hub) DisconnectUser(userID uuid.UUID) {
 	}
 }
 
+func (h *Hub) DisconnectWorkspace(workspaceID uuid.UUID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, connections := range h.workspaces[workspaceID] {
+		for c := range connections {
+			h.remove(c, sessionExpired)
+		}
+	}
+}
+
 func (h *Hub) DisconnectWorkspaceUser(workspaceID, userID uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

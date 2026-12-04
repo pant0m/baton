@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createWorkspace = `-- name: CreateWorkspace :one
 INSERT INTO workspaces (name, slug, issue_prefix)
 VALUES ($1, $2, $3)
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at
 `
 
 type CreateWorkspaceParams struct {
@@ -35,13 +36,24 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.CreatedAt,
 		&i.IssueCounter,
 		&i.CodeSettings,
+		&i.DeletedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
+const deleteWorkspaceTombstone = `-- name: DeleteWorkspaceTombstone :exec
+DELETE FROM workspaces WHERE id = $1 AND deleted_at IS NOT NULL
+`
+
+func (q *Queries) DeleteWorkspaceTombstone(ctx context.Context, workspaceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceTombstone, workspaceID)
+	return err
+}
+
 const getWorkspaceByID = `-- name: GetWorkspaceByID :one
-SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings FROM workspaces
-WHERE id = $1
+SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at FROM workspaces
+WHERE id = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace, error) {
@@ -55,13 +67,15 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (Workspace
 		&i.CreatedAt,
 		&i.IssueCounter,
 		&i.CodeSettings,
+		&i.DeletedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getWorkspaceBySlug = `-- name: GetWorkspaceBySlug :one
-SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings FROM workspaces
-WHERE slug = $1
+SELECT id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at FROM workspaces
+WHERE slug = $1 AND deleted_at IS NULL
 `
 
 func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspace, error) {
@@ -75,12 +89,49 @@ func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspac
 		&i.CreatedAt,
 		&i.IssueCounter,
 		&i.CodeSettings,
+		&i.DeletedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
+const isWorkspaceDeleted = `-- name: IsWorkspaceDeleted :one
+SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = $1 AND deleted_at IS NOT NULL)
+`
+
+func (q *Queries) IsWorkspaceDeleted(ctx context.Context, workspaceID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isWorkspaceDeleted, workspaceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const listDeletedWorkspaceIDs = `-- name: ListDeletedWorkspaceIDs :many
+SELECT id FROM workspaces WHERE deleted_at IS NOT NULL ORDER BY deleted_at, id
+`
+
+func (q *Queries) ListDeletedWorkspaceIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDeletedWorkspaceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSweepWorkspaceIDs = `-- name: ListSweepWorkspaceIDs :many
-SELECT id FROM workspaces
+SELECT id FROM workspaces WHERE deleted_at IS NULL
 `
 
 func (q *Queries) ListSweepWorkspaceIDs(ctx context.Context) ([]uuid.UUID, error) {
@@ -107,7 +158,7 @@ const listWorkspacesForUser = `-- name: ListWorkspacesForUser :many
 SELECT w.id, w.name, w.slug, w.issue_prefix, w.created_at, m.role
 FROM workspaces w
 JOIN members m ON m.workspace_id = w.id
-WHERE m.user_id = $1
+WHERE m.user_id = $1 AND w.deleted_at IS NULL
 ORDER BY w.created_at, w.id
 `
 
@@ -147,8 +198,19 @@ func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID uuid.UUID) (
 	return items, nil
 }
 
+const lockActiveWorkspaceForShare = `-- name: LockActiveWorkspaceForShare :one
+SELECT id FROM workspaces WHERE id = $1 AND deleted_at IS NULL FOR SHARE
+`
+
+func (q *Queries) LockActiveWorkspaceForShare(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockActiveWorkspaceForShare, workspaceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockWorkspaceForWrite = `-- name: LockWorkspaceForWrite :one
-SELECT id FROM workspaces WHERE id = $1 FOR UPDATE
+SELECT id FROM workspaces WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
 `
 
 func (q *Queries) LockWorkspaceForWrite(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
@@ -158,10 +220,25 @@ func (q *Queries) LockWorkspaceForWrite(ctx context.Context, workspaceID uuid.UU
 	return id, err
 }
 
+const softDeleteWorkspace = `-- name: SoftDeleteWorkspace :exec
+UPDATE workspaces SET deleted_at = $1, updated_at = $1
+WHERE id = $2 AND deleted_at IS NULL
+`
+
+type SoftDeleteWorkspaceParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+}
+
+func (q *Queries) SoftDeleteWorkspace(ctx context.Context, arg SoftDeleteWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, softDeleteWorkspace, arg.Now, arg.WorkspaceID)
+	return err
+}
+
 const updateWorkspaceCodeSettings = `-- name: UpdateWorkspaceCodeSettings :one
-UPDATE workspaces SET code_settings = $1
-WHERE id = $2
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
+UPDATE workspaces SET code_settings = $1, updated_at = now()
+WHERE id = $2 AND deleted_at IS NULL
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at
 `
 
 type UpdateWorkspaceCodeSettingsParams struct {
@@ -180,14 +257,16 @@ func (q *Queries) UpdateWorkspaceCodeSettings(ctx context.Context, arg UpdateWor
 		&i.CreatedAt,
 		&i.IssueCounter,
 		&i.CodeSettings,
+		&i.DeletedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const updateWorkspaceName = `-- name: UpdateWorkspaceName :one
-UPDATE workspaces SET name = $1
-WHERE id = $2
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings
+UPDATE workspaces SET name = $1, updated_at = now()
+WHERE id = $2 AND deleted_at IS NULL
+RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at
 `
 
 type UpdateWorkspaceNameParams struct {
@@ -206,6 +285,8 @@ func (q *Queries) UpdateWorkspaceName(ctx context.Context, arg UpdateWorkspaceNa
 		&i.CreatedAt,
 		&i.IssueCounter,
 		&i.CodeSettings,
+		&i.DeletedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

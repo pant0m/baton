@@ -213,6 +213,7 @@ WITH document_refs AS (
 )
 SELECT a.id, a.workspace_id, a.uploader_type, a.uploader_id, a.issue_id, a.comment_id, a.filename, a.content_type, a.size, a.storage_key, a.created_at, a.bound_at, a.used_in_document, a.chat_id, a.chat_message_id FROM attachments a
 LEFT JOIN members m ON m.workspace_id = a.workspace_id AND m.user_id = $1::uuid
+JOIN workspaces w ON w.id = a.workspace_id AND w.deleted_at IS NULL
 WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
   AND ($3::uuid IS NULL OR a.workspace_id = $3)
   AND (m.user_id IS NOT NULL OR a.workspace_id = $3)

@@ -41,7 +41,7 @@ SELECT
         ''
     )::text AS actor_name
 FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id
+JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
     AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
@@ -88,7 +88,7 @@ SELECT
         ''
     )::text AS actor_name
 FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id
+JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
     AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
@@ -135,7 +135,7 @@ SELECT
         ''
     )::text AS actor_name
 FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id
+JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
     AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
@@ -192,7 +192,7 @@ SELECT
         ''
     )::text AS actor_name
 FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id
+JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
     AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)

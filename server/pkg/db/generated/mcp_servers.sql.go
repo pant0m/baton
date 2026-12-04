@@ -631,7 +631,8 @@ func (q *Queries) LockAgentForMCP(ctx context.Context, arg LockAgentForMCPParams
 }
 
 const lockMCPOAuthState = `-- name: LockMCPOAuthState :one
-SELECT state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at FROM mcp_oauth_states WHERE state = $1 FOR UPDATE
+SELECT s.state, s.workspace_id, s.mcp_server_id, s.user_id, s.code_verifier, s.expires_at, s.created_at FROM mcp_oauth_states s JOIN workspaces w ON w.id = s.workspace_id AND w.deleted_at IS NULL
+WHERE s.state = $1 FOR UPDATE OF s
 `
 
 func (q *Queries) LockMCPOAuthState(ctx context.Context, state string) (McpOauthState, error) {

@@ -225,8 +225,15 @@ func chatTitle(title string) (string, error) {
 func (s *ChatService) Create(ctx context.Context, ws, userID uuid.UUID, in CreateChatInput) (db.Chat, error) {
 	var chat db.Chat
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockActiveWorkspaceForShare(ctx, ws); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotMember
+			}
+			return fmt.Errorf("lock chat workspace: %w", err)
+		}
 		var err error
-		chat, _, err = s.createChat(ctx, s.queries.WithTx(tx), ws, userID, in)
+		chat, _, err = s.createChat(ctx, q, ws, userID, in)
 		return err
 	})
 	if err == nil {

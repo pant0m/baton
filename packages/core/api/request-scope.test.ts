@@ -167,3 +167,19 @@ test("a query aborted on unmount aborts its in-flight request", async () => {
   expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true);
   expect(new Headers(fetch.mock.calls[0]![1]?.headers).get("X-Workspace-ID")).toBe(ws);
 });
+
+test("workspace deletion submits the exact slug under the requested workspace and validates success", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(async () => Response.json({ deleted: true }))
+    .mockImplementationOnce(async () => Response.json({ deleted: false }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "ws-current" });
+
+  await expect(api.deleteWorkspace("acme", { workspaceId: ws })).resolves.toEqual({ deleted: true });
+  const [url, request] = fetch.mock.calls[0]!;
+  expect(url).toBe("https://baton.test/api/workspace");
+  expect(request?.method).toBe("DELETE");
+  expect(request?.body).toBe(JSON.stringify({ confirm_slug: "acme" }));
+  expect(new Headers(request?.headers).get("X-Workspace-ID")).toBe(ws);
+
+  await expect(api.deleteWorkspace("acme")).rejects.toThrow();
+});

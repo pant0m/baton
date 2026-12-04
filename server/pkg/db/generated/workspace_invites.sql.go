@@ -75,7 +75,7 @@ SELECT
     i.max_uses, i.use_count,
     i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
 FROM workspace_invites i
-JOIN workspaces w ON w.id = i.workspace_id
+JOIN workspaces w ON w.id = i.workspace_id AND w.deleted_at IS NULL
 LEFT JOIN users u ON u.id = i.invited_by
 WHERE i.token_hash = $1
 `
@@ -126,7 +126,7 @@ func (q *Queries) GetWorkspaceInviteByTokenHash(ctx context.Context, tokenHash s
 const hasPendingWorkspaceInviteForEmail = `-- name: HasPendingWorkspaceInviteForEmail :one
 SELECT EXISTS(
     SELECT 1 FROM workspace_invites
-    WHERE lower(email) = lower($1)
+    WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL) AND lower(email) = lower($1)
         AND email <> ''
         AND accepted_at IS NULL
         AND revoked_at IS NULL
@@ -219,7 +219,7 @@ func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInv
 
 const lockWorkspaceInviteByTokenHash = `-- name: LockWorkspaceInviteByTokenHash :one
 SELECT id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count FROM workspace_invites
-WHERE token_hash = $1
+WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL)
 FOR UPDATE
 `
 

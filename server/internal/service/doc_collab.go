@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"errors"
+	"fmt"
 
 	db "baton/server/pkg/db/generated"
 	"github.com/google/uuid"
@@ -27,10 +28,23 @@ func (s *DocService) CollabRecoverSnapshot(ctx context.Context, ws, id uuid.UUID
 	return s.collabSnapshot(ctx, ws, id, true)
 }
 
+func lockLiveDocWorkspace(ctx context.Context, q *db.Queries, ws uuid.UUID) error {
+	if _, err := q.LockActiveWorkspaceForShare(ctx, ws); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrDocNotFound
+		}
+		return fmt.Errorf("lock live document workspace: %w", err)
+	}
+	return nil
+}
+
 func (s *DocService) collabSnapshot(ctx context.Context, ws, id uuid.UUID, allowArchived bool) (CollabSnapshot, error) {
 	var snapshot CollabSnapshot
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if err := lockLiveDocWorkspace(ctx, q, ws); err != nil {
+			return err
+		}
 		d, err := visibleDoc(ctx, q, ws, id, true)
 		if err != nil {
 			return err

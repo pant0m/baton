@@ -290,6 +290,11 @@ func New(deps Deps) *Handler {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
 	}
+	h.workspaces.OnWorkspaceDeleted = func(wsID uuid.UUID) {
+		h.deps.Realtime.DisconnectWorkspace(wsID)
+		h.DaemonHub.DisconnectWorkspace(wsID)
+	}
+	h.workspaces.OnWorkspaceFilesQueued = h.attachments.Kick
 	h.DaemonHub.VerifyMembership = func(ctx context.Context, wsID, userID uuid.UUID) error {
 		_, _, err := h.workspaces.GetForMember(ctx, wsID, userID)
 		return err
@@ -331,6 +336,7 @@ func (h *Handler) CloseWakeups() {
 func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
+	workspacePurgeDone := h.workspaces.StartPurgeWorker(ctx, h.deps.Logger)
 	weixinDone := h.weixin.Start(ctx)
 	autopilotsDone := h.autopilots.Start(ctx)
 	wakeupsDone := h.wakeups.Start(ctx)
@@ -339,6 +345,7 @@ func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		<-attachmentsDone
 		<-sweeperDone
+		<-workspacePurgeDone
 		<-weixinDone
 		<-autopilotsDone
 		<-wakeupsDone
@@ -501,6 +508,7 @@ func (h *Handler) Routes() http.Handler {
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)
 			scoped.Get("/api/workspace", h.getWorkspace)
+			scoped.Delete("/api/workspace", h.deleteWorkspace)
 			scoped.Get("/api/workspace/code-settings", h.getWorkspaceCodeSettings)
 			scoped.Get("/api/workspace/repositories", h.listWorkspaceRepositories)
 			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)

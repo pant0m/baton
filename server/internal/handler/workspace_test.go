@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 
+	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
 )
@@ -188,4 +191,59 @@ func TestUpdateWorkspaceName(t *testing.T) {
 	}
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodPatch, "/api/workspace", `{"name":"No CSRF"}`)
 	assertStatusError(t, resp, body, http.StatusForbidden, "csrf", "")
+}
+
+func TestDeleteWorkspaceEndpoint(t *testing.T) {
+	f := newRunAuthFixture(t)
+	const path = "/api/workspace"
+	const confirm = `{"confirm_slug":"acme-inc"}`
+	for _, tc := range []struct {
+		input, field string
+	}{
+		{"", "confirm_slug"},
+		{`{}`, "confirm_slug"},
+		{`{"confirm_slug":"another-workspace"}`, "confirm_slug"},
+		{`{"confirm_slug":null}`, "confirm_slug"},
+		{`{"confirm_slug":"acme-inc","extra":true}`, "extra"},
+	} {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodDelete, path, tc.input)
+		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", tc.field)
+	}
+	for _, role := range []string{"admin", "member", "outsider"} {
+		email := role + "@x.com"
+		client, csrf := loginClientForEmail(t, f.server, email)
+		user, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if role != "outsider" {
+			testutil.AddWorkspaceMember(t, f.server.Pool, f.ws, user.ID, role)
+		}
+		resp, body := workspaceResourceRequest(t, client, f.server, f.ws, csrf, http.MethodDelete, path, confirm)
+		assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+	}
+	resp, body := f.bearer(t, f.bundle.RunToken, http.MethodDelete, path, confirm, f.ws.String())
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+
+	realtime := openRealtime(t, f.projectFixture)
+	daemon := openDaemon(t, f.projectFixture, f.pat, service.Runtime{
+		ID: f.bundle.Run.RuntimeID, Generation: f.bundle.Run.Generation,
+	})
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodDelete, path, confirm)
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, `{"deleted":true}`)
+	_ = realtime.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := realtime.ReadMessage(); !websocket.IsCloseError(err, 4401) {
+		t.Fatalf("deleted workspace realtime socket: %v", err)
+	}
+	expectDaemonClosed(t, daemon)
+	resp, body = f.bearer(t, f.pat, http.MethodPost, "/api/daemon/runs/claim", "{}", f.ws.String())
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+	resp, body = f.runRequest(t, http.MethodGet, f.issuePath, "")
+	assertStatusError(t, resp, body, http.StatusUnauthorized, "unauthorized", "")
+	// RequireWorkspace rejects an already deleted workspace before the handler.
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodDelete, path, confirm)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+	resp, body = authRequest(t, f.client, f.server, http.MethodGet, "/api/me", "", "")
+	fields := projectFields(t, resp, body, http.StatusOK)
+	issueField(t, fields, "workspaces", "[]")
 }

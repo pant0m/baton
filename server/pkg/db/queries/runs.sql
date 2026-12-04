@@ -27,7 +27,7 @@ FOR UPDATE OF r;
 WITH eligible AS NOT MATERIALIZED (
     SELECT r.* FROM runs r
     JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
-    WHERE r.workspace_id = $1 AND r.status = 'queued'
+    WHERE r.workspace_id = $1 AND r.status = 'queued' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = r.workspace_id AND deleted_at IS NULL)
         AND (r.trigger_kind NOT IN ('retry', 'failover') OR r.created_at <= @retry_cutoff::timestamptz OR NOT EXISTS (
             SELECT 1 FROM runs prior WHERE prior.workspace_id = r.workspace_id
                 AND prior.id = r.retry_of_run_id AND prior.failure_message = @rate_limit_message::text
@@ -106,7 +106,7 @@ UPDATE runs SET status = 'claimed', runtime_id = $3, generation = $4,
         WHEN runs.issue_id IS NOT NULL THEN COALESCE((SELECT i.activity_seq FROM issues i WHERE i.workspace_id = $1 AND i.id = runs.issue_id), 0)
         ELSE 0
     END
-WHERE runs.workspace_id = $1 AND runs.id = $2
+WHERE runs.workspace_id = $1 AND runs.id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = runs.workspace_id AND deleted_at IS NULL)
 RETURNING *;
 
 -- name: RequeueUndeliveredRun :one
@@ -166,7 +166,7 @@ UPDATE run_tokens SET revoked_at = $3 WHERE workspace_id = $1 AND run_id = $2 AN
 
 -- name: FindActiveRunTokenInternal :one
 SELECT t.* FROM run_tokens t JOIN runs r ON r.workspace_id = t.workspace_id AND r.id = t.run_id
-WHERE t.token_hash = @token_hash AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
+WHERE EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = t.workspace_id AND deleted_at IS NULL) AND t.token_hash = @token_hash AND t.expires_at > sqlc.arg(now)::timestamptz AND t.revoked_at IS NULL
     AND t.agent_id = r.agent_id AND t.issue_id IS NOT DISTINCT FROM r.issue_id
     AND t.chat_id IS NOT DISTINCT FROM r.chat_id AND r.status IN ('claimed', 'running');
 
@@ -302,7 +302,7 @@ SELECT status FROM runs WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2
+    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
         AND token_hash = $3 AND revoked_at IS NULL AND expires_at > sqlc.arg(now)::timestamptz
 );
 
@@ -523,7 +523,7 @@ WITH parent AS (
         COALESCE(last_synthesis.context_receipt->'child_deliveries','[]'::jsonb) AS consumed,
         last_failed.deliveries AS failed_deliveries, last_failed.created_at AS failed_at,
         COALESCE((last_synthesis.context_receipt->>'synthesis_sequence')::bigint,0)+1 AS sequence
-    FROM issues i JOIN workspaces w ON w.id=i.workspace_id
+    FROM issues i JOIN workspaces w ON w.id=i.workspace_id AND w.deleted_at IS NULL
     JOIN issue_statuses st ON st.workspace_id=i.workspace_id AND st.key=i.status_key
     LEFT JOIN squads sq ON sq.workspace_id=i.workspace_id AND i.assignee_type='squad' AND sq.id=i.assignee_id AND sq.archived_at IS NULL
     JOIN agents a ON a.workspace_id=i.workspace_id AND a.archived_at IS NULL

@@ -11,6 +11,10 @@
 
 ## 各操作的加锁序列
 
+- 工作区删除先锁定操作者的 `members` 行，在锁内确认是所有者，再按 `members → workspaces` 锁定活跃工作区并写入 `deleted_at`。提交后关闭该工作区的网页和执行端连接。执行端会按现有的权限撤销逻辑停止运行。
+- 工作区清理只处理已软删除的 ID。后台启动时恢复清理，之后每分钟重试；等待当前进程已经授权的工作区写请求结束后再开始。附件批次按 ID 锁定 `attachments` 并在同一事务写入 `attachment_file_deletions` 后移除附件。每个有序表和 `members` 各占独立事务，按 `id` 升序分批，`issue_statuses` 按 `key`，评论先锁根评论。其余表按业务范围分事务，并按主键升序分批。消息去重记录在对应渠道之前分批清理。最后单独删除 `workspaces` 的删除标记行。`attachment_file_deletions` 是持久出箱，文件清理器在提交后独立消费。
+- 接受邀请按 `members → workspaces (FOR SHARE)` 加锁。关联拉取请求、记录自动驾驶执行结果、写入即时通讯去重记录和线程会话前先以 `FOR SHARE` 锁定活跃工作区。独立创建聊天、初始化实时文档快照、协同服务保存文档时，也先确认并共享锁定活跃工作区。
+
 - 创建项目按 `workspaces → workflows` 加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
 - 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
@@ -26,13 +30,13 @@
 - `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
 - `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
-- `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
+- `Run.Claim` 按 `workspaces (FOR SHARE) → runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
 - 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
 - `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
 - `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。
 - `Run.FinishRun` 与 `RunSweeper` 共用按范围处理的终结逻辑。任务运行按 `workspaces → issue_statuses (todo) → issues → runtimes → squads → agents → runs → run_inputs` 加锁。若可能重排 `todo` 列，按 ID 将该列任务纳入任务锁集合。存在小队时锁定小队，并将失败智能体和小队队长纳入智能体锁集合。聊天运行按 `chats → runtimes → agents → runs → run_inputs` 加锁。
 - 聊天发送、停止和删除在 `chats` 之后按 ID 锁定附件，再按 `agents (发送时) → runs → run_inputs` 加锁。停止接口在取得运行锁后检查排队状态，编辑或删除都在同一事务撤回该消息，只有编辑写入草稿恢复。撤回消息时在同一事务恢复附件为草稿或释放文件。归档和恢复按 `chats → runs` 加锁。聊天归档与删除在相关运行之后按 ID 升序锁定关联的 `wakeups` 行。归档在事务内取消待触发的唤醒。删除在同一事务中释放该对话的消息和草稿附件、清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。
-- 唤醒创建按投递目标（`issues` 或 `chats`）→ 接收智能体 → 来源 `runs`（使用运行令牌时）加锁。编辑与重试按投递目标 → 来源 `runs`（使用运行令牌时）→ `wakeups` 加锁。取消和删除锁定投递目标后，把来源运行与要撤回的排队运行合并按 ID 升序加锁，再按 ID 升序更新待交付的 `run_inputs`，最后锁定规则。派发先无锁读取候选，再按投递目标 → 接收智能体 → 来源 `runs`（使用运行令牌立即唤醒时）→ 单条 `wakeups` 加锁。派发时对被观察对象和创建者权限的查询不加行锁。评论完成既有排队和引导流程后，按规则 ID 顺序更新合并的 `wakeups`，为已有运行追加唤醒输入。静默签到（`Wakeup.Checkin`）按 `runs → wakeups` 加锁并校验运行令牌。任务删除持有任务锁时按 ID 升序清理对应唤醒。
+- 唤醒创建按投递目标（`issues` 或 `chats`）→ 接收智能体 → 来源 `runs`（使用运行令牌时）加锁。编辑与重试按投递目标 → 来源 `runs`（使用运行令牌时）→ `wakeups` 加锁。取消和删除锁定投递目标后，把来源运行与要撤回的排队运行合并按 ID 升序加锁，再按 ID 升序更新待交付的 `run_inputs`，最后锁定规则。派发先无锁读取候选，再按活跃工作区（`FOR SHARE`）→ 投递目标 → 接收智能体 → 来源 `runs`（使用运行令牌立即唤醒时）→ 单条 `wakeups` 加锁。派发时对被观察对象和创建者权限的查询不加行锁。评论完成既有排队和引导流程后，按规则 ID 顺序更新合并的 `wakeups`，为已有运行追加唤醒输入。静默签到（`Wakeup.Checkin`）按 `runs → wakeups` 加锁并校验运行令牌。任务删除持有任务锁时按 ID 升序清理对应唤醒。
 - 成员从私聊发布任务时，在已有的工作区与状态锁之后锁定来源对话，再按 `labels → attachments → squads → agents` 加锁。接力官建任务时在校验运行令牌前锁定所引用的附件。来源附件与新任务的附件使用各自的 ID，旧记录在事务提交前始终持有锁。来源消息的回执和新任务在同一事务中提交，公开任务事件只携带任务字段。
 - 聊天标读和置顶按 `chats → chat_user_states` 加锁。标读在持有聊天锁时读取指定的已提交回复。删除聊天在清理关联唤醒后移除该聊天的成员状态。
 - 委托建任务先无锁验证所选项目，再沿用新私聊的创建与首轮入队事务。委托运行建任务时先锁工作区，复核项目可见性后走任务创建锁序，最后锁来源运行并检查令牌。代关注与任务同时写入。

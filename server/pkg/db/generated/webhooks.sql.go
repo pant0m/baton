@@ -97,7 +97,7 @@ func (q *Queries) DeleteWorkspaceWebhook(ctx context.Context, arg DeleteWorkspac
 
 const getEnabledWebhookByInboundHash = `-- name: GetEnabledWebhookByInboundHash :one
 SELECT id, workspace_id, name, kind, target_url, secret, events, enabled, inbound_token_hash, inbound_token_prefix, last_delivery_status, last_delivery_error, last_triggered_at, created_by, created_at, updated_at FROM workspace_webhooks
-WHERE inbound_token_hash = $1
+WHERE inbound_token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_webhooks.workspace_id AND deleted_at IS NULL)
   AND enabled = true
 `
 
@@ -163,7 +163,7 @@ func (q *Queries) GetWorkspaceWebhook(ctx context.Context, arg GetWorkspaceWebho
 const listEnabledWorkspaceWebhooks = `-- name: ListEnabledWorkspaceWebhooks :many
 SELECT id, workspace_id, name, kind, target_url, secret, events, enabled, inbound_token_hash, inbound_token_prefix, last_delivery_status, last_delivery_error, last_triggered_at, created_by, created_at, updated_at FROM workspace_webhooks
 WHERE workspace_id = $1
-  AND enabled = true
+  AND enabled = true AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_webhooks.workspace_id AND deleted_at IS NULL)
 ORDER BY created_at ASC, id ASC
 `
 

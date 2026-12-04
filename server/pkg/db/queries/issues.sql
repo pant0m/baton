@@ -11,7 +11,7 @@ WHERE m.workspace_id = @workspace_id AND m.user_id = ANY(@user_ids::uuid[])
 
 -- name: NextIssueNumber :one
 UPDATE workspaces SET issue_counter = issue_counter + 1
-WHERE id = @workspace_id
+WHERE id = @workspace_id AND deleted_at IS NULL
 RETURNING issue_counter;
 
 -- name: GetIssue :one
