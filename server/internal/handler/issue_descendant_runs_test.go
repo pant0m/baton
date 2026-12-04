@@ -216,7 +216,7 @@ func TestIssueDescendantRunsAndUsage(t *testing.T) {
 
 	// 6. Depth bound: chain to depth 11; depth 11 issue's run is excluded (max depth = 10).
 	parentID := grandID // already at depth 2
-	var depth10ID, depth11ID string
+	var depth10RunID, depth11RunID uuid.UUID
 	for depth := 3; depth <= 11; depth++ {
 		var body string
 		if depth == 10 || depth == 11 {
@@ -227,14 +227,12 @@ func TestIssueDescendantRunsAndUsage(t *testing.T) {
 		_, node := f.create(t, body)
 		parentID = fieldID(t, node["id"])
 		if depth == 10 {
-			depth10ID = parentID
+			depth10RunID = runAndFinish(parentID, 10, 10, 0.01)
 		}
 		if depth == 11 {
-			depth11ID = parentID
+			depth11RunID = runAndFinish(parentID, 20, 20, 0.02)
 		}
 	}
-	depth10RunID := runAndFinish(depth10ID, 10, 10, 0.01)
-	depth11RunID := runAndFinish(depth11ID, 20, 20, 0.02)
 
 	deepResp := f.write(t, "GET", rootPath+"/runs?include_descendants=true&limit=50", "", http.StatusOK)
 	var deepRuns []descRun
