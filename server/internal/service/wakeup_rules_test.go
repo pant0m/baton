@@ -65,6 +65,77 @@ func (f *wakeupRuleFixture) finish(t *testing.T, id uuid.UUID, outcome string) {
 	}
 }
 
+func TestChatWakeupReschedulesIdenticalPendingCondition(t *testing.T) {
+	f := newWakeupRuleFixture(t)
+	_, chat := newRunChat(t, f.runFixture)
+	schedule := func(in service.CreateChatWakeupInput) service.Wakeup {
+		t.Helper()
+		wakeup, err := f.wakeups.CreateForChat(f.ctx, f.ws, chat.ID, f.actor, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wakeup
+	}
+	original := schedule(service.CreateChatWakeupInput{
+		Prompt:    "Review the opening slogan",
+		Summary:   "Waiting for the first delivery",
+		Condition: &service.WakeupConditionInput{Type: "issue_status", Issue: f.issue.Identifier, Statuses: []string{"in_review", "done"}},
+	})
+	different := schedule(service.CreateChatWakeupInput{
+		Prompt:    "Watch for a blocker",
+		Condition: &service.WakeupConditionInput{Type: "issue_status", Issue: f.issue.Identifier, Statuses: []string{"blocked"}},
+	})
+	f.now = f.now.Add(time.Minute)
+	updated := schedule(service.CreateChatWakeupInput{
+		Prompt: "Review the opening slogan with the new requirements", DelayMinutes: new(60),
+		Summary:   "  等待修订的宣传语\n并验收  ",
+		Condition: &service.WakeupConditionInput{Type: "issue_status", Issue: f.issue.ID.String(), Statuses: []string{"done", "in_review", "done"}},
+	})
+	if updated.ID != original.ID || !updated.CreatedAt.Equal(original.CreatedAt) ||
+		!updated.FireAt.Equal(f.now.Add(time.Hour)) || updated.Prompt == original.Prompt || updated.Summary != "等待修订的宣传语 并验收" {
+		t.Fatalf("schedule did not update original rule: original=%+v updated=%+v", original, updated)
+	}
+	f.wakeups.RunDueOnce(f.ctx)
+	rows, err := f.wakeups.ListForChat(f.ctx, f.ws, chat.ID)
+	if err != nil || len(rows) != 2 || rows[0].ID != original.ID || rows[1].ID != different.ID {
+		t.Fatalf("expected two distinct rules on this chat, got %+v, %v", rows, err)
+	}
+
+	type result struct {
+		wakeup service.Wakeup
+		err    error
+	}
+	concurrent := make(chan result, 2)
+	for range 2 {
+		go func() {
+			w, err := f.wakeups.CreateForChat(f.ctx, f.ws, chat.ID, f.actor, service.CreateChatWakeupInput{
+				Prompt:    "Report the review decision",
+				Condition: &service.WakeupConditionInput{Type: "review_decided", Issue: f.issue.Identifier},
+			})
+			concurrent <- result{w, err}
+		}()
+	}
+	first, second := <-concurrent, <-concurrent
+	if first.err != nil || second.err != nil || first.wakeup.ID == uuid.Nil || first.wakeup.ID != second.wakeup.ID {
+		t.Fatalf("concurrent scheduling returned different rules: %s %v and %s %v", first.wakeup.ID, first.err, second.wakeup.ID, second.err)
+	}
+}
+
+func TestWakeupSummaryLength(t *testing.T) {
+	f := newWakeupRuleFixture(t)
+	in := service.CreateIssueWakeupInput{AgentID: &f.agent, Prompt: "Report", DelayMinutes: new(10), Summary: strings.Repeat("字", 161)}
+	_, err := f.wakeups.CreateForIssue(f.ctx, f.ws, f.issue.Identifier, f.actor, in)
+	var validation service.ErrValidation
+	if !errors.As(err, &validation) || validation.Field != "summary" {
+		t.Fatalf("oversized summary = %v", err)
+	}
+	in.Summary = strings.Repeat("字", 160)
+	row, err := f.wakeups.CreateForIssue(f.ctx, f.ws, f.issue.Identifier, f.actor, in)
+	if err != nil || row.Summary != in.Summary {
+		t.Fatalf("valid summary = %q, %v", row.Summary, err)
+	}
+}
+
 func TestWakeupRuleIssueRunRepeatIgnoresItsRuns(t *testing.T) {
 	f := newWakeupRuleFixture(t)
 	w := f.create(t, service.CreateIssueWakeupInput{

@@ -1102,6 +1102,10 @@ func batonMCPTools() []mcpToolDefinition {
 						"type":        "string",
 						"description": "Prompt text delivered when the wakeup fires.",
 					},
+					"summary": map[string]any{
+						"type": "string", "maxLength": 160,
+						"description": "Optional one-line summary shown in chat.",
+					},
 					"delay_minutes": map[string]any{
 						"type":        "integer",
 						"minimum":     1,
@@ -1119,7 +1123,7 @@ func batonMCPTools() []mcpToolDefinition {
 						"properties": map[string]any{
 							"type": map[string]any{
 								"type": "string",
-								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic"},
+								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"},
 							},
 							"issue": map[string]any{
 								"type": "string", "description": "Watched issue identifier or UUID. Defaults to the issue target.",

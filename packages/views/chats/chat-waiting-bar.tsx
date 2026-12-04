@@ -9,15 +9,17 @@ import { useWorkspace } from "../platform/workspace-guard";
 import {
   plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset,
 } from "../shared/wakeup-item-card";
-import { wakeupDescription, wakeupTimeLabel } from "../shared/wakeup-description";
+import { wakeupDescription } from "../shared/wakeup-description";
 import { chatErrorMessage } from "./chat-composer";
+import { chatWakeupReported, ChatWakeupStatus, ChatWakeupTime } from "./chat-wakeup-status";
 
-export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wakeups = [], queryError }: {
+export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wakeups = [], reportedRunIds, queryError }: {
   chatId: string;
   archived: boolean;
   scheduling: boolean;
   setScheduling: (open: boolean) => void;
   wakeups?: Wakeup[];
+  reportedRunIds: ReadonlySet<string>;
   queryError: Error | null;
 }) {
   const api = useApi();
@@ -35,6 +37,9 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
   const supported = typeof (api as { createChatWakeup?: unknown }).createChatWakeup === "function";
   const pendingWakeups = wakeups.filter(w => w.status === "pending");
   const nextPending = pendingWakeups.sort((a, b) => Date.parse(a.fireAt) - Date.parse(b.fireAt))[0];
+  const latestReported = wakeups.filter(wakeup => chatWakeupReported(wakeup, reportedRunIds))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+  const current = nextPending ?? latestReported;
   const panelId = useId();
   const expanded = open || scheduling;
   const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
@@ -88,19 +93,18 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
     >
       <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
         {wakeups.length > 0 && (
-          <Button variant="ghost" size="sm" className="min-h-6 min-w-0 max-w-full px-2 text-left text-caption"
+          <Button variant="ghost" size="sm" className="h-auto min-h-6 min-w-0 max-w-full justify-start flex-wrap gap-x-2 gap-y-1 whitespace-normal px-2 py-1 text-start text-caption"
             aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
             onClick={() => {
               if (expanded) setScheduling(false);
               setOpen(!expanded);
             }}
           >
-            <span className="wrap-anywhere">{nextPending
-              ? t("chatWakeupWaiting", {
-                condition: wakeupDescription(nextPending),
-                time: wakeupTimeLabel(nextPending),
-              })
+            <span className="min-w-0 wrap-anywhere">{current
+              ? current.summary || wakeupDescription(current)
               : t("chatWakeupsBannerLabel")}</span>
+            {current && <ChatWakeupStatus wakeup={current} reported={current === latestReported} />}
+            {nextPending && <ChatWakeupTime wakeup={nextPending} />}
             {pendingWakeups.length > 1 && <Badge tone="info">{t("wakeupPendingSummary", { count: pendingWakeups.length })}</Badge>}
             <span className={expanded ? "rotate-180" : undefined}><ArrowDownIcon /></span>
           </Button>

@@ -88,7 +88,7 @@ func TestWakeupCLIScheduleListCancelAndRunEnvDefaults(t *testing.T) {
 	t.Setenv("BATON_CHAT_ID", "")
 	var out bytes.Buffer
 	cmd := NewRootCmd(Deps{Out: &out, Err: &out})
-	cmd.SetArgs([]string{"wakeup", "schedule", "--delay-minutes", "30", "--prompt", "Check build status", "--output", "json"})
+	cmd.SetArgs([]string{"wakeup", "schedule", "--delay-minutes", "30", "--prompt", "Check build status", "--summary", "Check the build", "--output", "json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("wakeup schedule with BATON_ISSUE_ID: %v (out=%s)", err, out.String())
 	}
@@ -116,7 +116,8 @@ func TestWakeupCLIScheduleListCancelAndRunEnvDefaults(t *testing.T) {
 	if len(requests) != 3 {
 		t.Fatalf("requests = %v, want 3", requests)
 	}
-	if !strings.HasPrefix(requests[0], "POST /api/issues/"+issueID+"/wakeups ") {
+	if !strings.HasPrefix(requests[0], "POST /api/issues/"+issueID+"/wakeups ") ||
+		!strings.Contains(requests[0], `"summary":"Check the build"`) {
 		t.Fatalf("req[0] = %q", requests[0])
 	}
 	if !strings.HasPrefix(requests[1], "GET /api/chats/"+chatID+"/wakeups") {
@@ -140,7 +141,8 @@ func TestWakeupMCPTools(t *testing.T) {
 			var body map[string]json.RawMessage
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["condition"]) != `{"type":"pull_request","issue":"BAT-12","pr_states":["merged"]}` ||
 				body["delay_minutes"] != nil || body["fire_at"] != nil || string(body["mode"]) != `"repeat"` ||
-				string(body["max_fires"]) != "8" || string(body["deadline_action"]) != `"end"` {
+				string(body["max_fires"]) != "8" || string(body["deadline_action"]) != `"end"` ||
+				string(body["summary"]) != `"Review the merged pull request"` {
 				t.Errorf("unexpected MCP schedule request: %s, %v", body["condition"], err)
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -185,6 +187,7 @@ func TestWakeupMCPTools(t *testing.T) {
 			"name": "baton_wakeup_schedule",
 			"arguments": map[string]any{
 				"prompt":    "Re-check PR",
+				"summary":   "Review the merged pull request",
 				"condition": map[string]any{"type": "pull_request", "issue": "BAT-12", "pr_states": []string{"merged"}},
 				"mode":      "repeat", "max_fires": 8, "deadline_action": "end",
 			},
