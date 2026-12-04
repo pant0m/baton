@@ -23,6 +23,7 @@
 - 运行令牌编辑任务标题或描述时，`Issue.Update` 与 `Issue.EditDescription` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。此路径无需工作区锁。运行令牌删除自己创建的任务时，在 `Issue.Delete` 取消目标任务运行（`runs` 序 13）之后、清理 `run_inputs` 之前用 `FOR SHARE` 校验来源运行令牌。
 - 默认回复所需的来源运行和启动评论输入在锁定任务后、锁定评论根前无锁读取。评论实际投递给智能体时，可在已持有的任务锁下消费手动暂缓。令牌仍在来源运行锁下校验。`Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
+- `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
 - `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
 - `Run.Claim` 按 `runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。

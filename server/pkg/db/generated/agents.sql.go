@@ -244,6 +244,18 @@ func (q *Queries) CreateChiefOfStaffAgent(ctx context.Context, arg CreateChiefOf
 	return i, err
 }
 
+const firstRuntimeForChiefOfStaff = `-- name: FirstRuntimeForChiefOfStaff :one
+SELECT id FROM runtimes WHERE workspace_id = $1
+ORDER BY lower(machine_name), cli_kind, id LIMIT 1 FOR SHARE
+`
+
+func (q *Queries) FirstRuntimeForChiefOfStaff(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, firstRuntimeForChiefOfStaff, workspaceID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getAgent = `-- name: GetAgent :one
 SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility, conversation_starters FROM agents WHERE workspace_id = $1 AND id = $2
 `
@@ -513,6 +525,55 @@ type LockAgentForWriteParams struct {
 
 func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWriteParams) (Agent, error) {
 	row := q.db.QueryRow(ctx, lockAgentForWrite, arg.WorkspaceID, arg.ID)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.Name,
+		&i.Description,
+		&i.Instructions,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.EnvVars,
+		&i.CustomArgs,
+		&i.MaxConcurrency,
+		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
+		&i.IsChiefOfStaff,
+		&i.Avatar,
+		&i.FallbackRoutes,
+		&i.Visibility,
+		&i.ConversationStarters,
+	)
+	return i, err
+}
+
+const restoreChiefOfStaff = `-- name: RestoreChiefOfStaff :one
+UPDATE agents SET archived_at = NULL, name = $3, updated_at = $4
+WHERE workspace_id = $1 AND id = $2 AND is_chief_of_staff
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility, conversation_starters
+`
+
+type RestoreChiefOfStaffParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func (q *Queries) RestoreChiefOfStaff(ctx context.Context, arg RestoreChiefOfStaffParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, restoreChiefOfStaff,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Name,
+		arg.UpdatedAt,
+	)
 	var i Agent
 	err := row.Scan(
 		&i.ID,

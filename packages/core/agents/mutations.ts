@@ -17,6 +17,10 @@ function useAgentWrite<TInput>(wsId: string, mutationFn: (input: TInput) => Prom
   });
 }
 
+export function useEnableChiefOfStaffMutation(api: ApiClient, wsId: string) {
+  return useAgentWrite<void>(wsId, () => api.enableChiefOfStaff({ workspaceId: wsId }));
+}
+
 export function useCreateAgentMutation(api: ApiClient, wsId: string) {
   return useAgentWrite(wsId, (input: CreateAgentInput) => api.createAgent(input));
 }

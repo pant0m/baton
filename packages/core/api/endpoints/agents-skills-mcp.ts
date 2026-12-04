@@ -15,6 +15,9 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     getAgent(id, scope = {}) {
       return request(() => agentPath(id), scope, data => AgentSchema.parse(data));
     },
+    enableChiefOfStaff(scope = {}) {
+      return request(`${agentsPath}/chief-of-staff`, { ...scope, method: "POST" }, data => AgentSchema.parse(data));
+    },
     createAgent(input) {
       return request(agentsPath, { method: "POST", body: agentBody(input) }, data => AgentSchema.parse(data));
     },

@@ -261,6 +261,30 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agent)
 }
 
+func (h *Handler) enableChiefOfStaff(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 {
+		var body map[string]json.RawMessage
+		if !h.readCollaborationJSON(w, r, &body, 8<<10) {
+			return
+		}
+		if body == nil {
+			writeValidationError(w, "", "expected an empty object")
+			return
+		}
+		for field := range body {
+			writeValidationError(w, field, "unknown field")
+			return
+		}
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	agent, err := h.agents.EnableChiefOfStaff(r.Context(), ws.ID, member.UserID)
+	if err != nil {
+		h.writeAgentError(w, "enable chief of staff", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agent)
+}
+
 func (h *Handler) createAgent(w http.ResponseWriter, r *http.Request) {
 	in, ok := h.readAgentInput(w, r)
 	if !ok {

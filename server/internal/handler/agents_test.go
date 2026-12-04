@@ -179,3 +179,37 @@ func TestIssueAgentAssignmentAndWorkflowHandoff(t *testing.T) {
 		rejected = body
 	}
 }
+
+func TestEnableChiefOfStaffEndpoint(t *testing.T) {
+	f := newRunAuthFixture(t)
+	admin, _ := f.member(t, f.ws, "chief-admin@x.test", "admin")
+	member, _ := f.member(t, f.ws, "chief-member@x.test", "member")
+	const suffix = "/chief-of-staff"
+	resp, body := f.runRequest(t, "POST", "/api/agents"+suffix, "")
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = agentRequest(t, member, "POST", suffix, "{}")
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = agentRequest(t, admin, "POST", suffix, `{"name":"wrong"}`)
+	assertStatusError(t, resp, body, 400, "validation", "name")
+	for _, input := range []string{"null", "[]", "{} {}", "{"} {
+		resp, body = agentRequest(t, admin, "POST", suffix, input)
+		assertStatusError(t, resp, body, 400, "validation", "")
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), `DELETE FROM agents WHERE workspace_id=$1 AND is_chief_of_staff`, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = agentRequest(t, admin, "POST", suffix, "")
+	first := projectFields(t, resp, body, 200)
+	issueField(t, first, "is_chief_of_staff", "true")
+	id := fieldID(t, first["id"])
+	for _, input := range []string{"{}", ""} {
+		resp, body = agentRequest(t, admin, "POST", suffix, input)
+		fields := projectFields(t, resp, body, 200)
+		issueField(t, fields, "id", string(first["id"]))
+		issueField(t, fields, "archived_at", "null")
+		if input == "{}" {
+			resp, body = agentRequest(t, admin, "POST", "/"+id+"/archive", "")
+			projectFields(t, resp, body, 200)
+		}
+	}
+}

@@ -100,3 +100,12 @@ RETURNING *;
 UPDATE agents SET fallback_routes = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
+
+-- name: RestoreChiefOfStaff :one
+UPDATE agents SET archived_at = NULL, name = $3, updated_at = $4
+WHERE workspace_id = $1 AND id = $2 AND is_chief_of_staff
+RETURNING *;
+
+-- name: FirstRuntimeForChiefOfStaff :one
+SELECT id FROM runtimes WHERE workspace_id = $1
+ORDER BY lower(machine_name), cli_kind, id LIMIT 1 FOR SHARE;

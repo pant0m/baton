@@ -1,8 +1,8 @@
 "use client";
 
-import { agentsQueryOptions, paths, type GenerateAgentDraft } from "@baton/core";
+import { agentsQueryOptions, paths, useEnableChiefOfStaffMutation, type GenerateAgentDraft } from "@baton/core";
 import {
-  Avatar, Badge, BotIcon, Button, DataTable, EmptyState, SegmentedControl, StatusDot, TableBody, TableCell,
+  Avatar, Badge, BotIcon, Button, Callout, DataTable, EmptyState, SegmentedControl, StatusDot, TableBody, TableCell,
   TableHead, TableHeaderCell, TableRow,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../shared/runtime-display";
+import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageAgents } from "../shared/agent-display";
 import { useAgentWorkload } from "../shared/agent-workload";
@@ -29,6 +30,7 @@ export function AgentsPage() {
   const api = useApi();
   const { push } = useNavigation();
   const agentsQuery = useQuery(agentsQueryOptions(api, workspace.id, { includeArchived: true }));
+  const enableChief = useEnableChiefOfStaffMutation(api, workspace.id);
   const runtimesQuery = useRuntimes();
   const workloadByAgentId = useAgentWorkload();
   const [archived, setArchived] = useState(false);
@@ -75,6 +77,19 @@ export function AgentsPage() {
         />
       </div>
       <LoadFeedback queries={[agentsQuery, runtimesQuery]} />
+      {canManage && allAgents && !allAgents.some(agent => agent.isChiefOfStaff && !agent.archivedAt) && (
+        <div className="grid gap-2">
+          <Callout>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>{t("agentChiefInactive")}</p>
+              <Button size="sm" variant="secondary" loading={enableChief.isPending} onClick={() => enableChief.mutate()}>
+                {t("agentEnableChief")}
+              </Button>
+            </div>
+          </Callout>
+          {enableChief.isError && <Callout tone="warning" role="alert">{errorMessage(enableChief.error)}</Callout>}
+        </div>
+      )}
       {agents?.length === 0 && (
         <EmptyState
           icon={<BotIcon />}

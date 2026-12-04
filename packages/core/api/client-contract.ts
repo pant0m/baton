@@ -246,6 +246,7 @@ export interface ApiClient {
   getIssueUsage(issueRef: string, scope?: RequestScope): Promise<IssueUsage>;
   listAgents(input?: ListAgentsInput, scope?: RequestScope): Promise<AgentList>;
   getAgent(id: string, scope?: RequestScope): Promise<Agent>;
+  enableChiefOfStaff(scope?: WriteScope): Promise<Agent>;
   createAgent(input: CreateAgentInput): Promise<Agent>;
   updateAgent(id: string, input: UpdateAgentInput): Promise<Agent>;
   archiveAgent(id: string): Promise<Agent>;
