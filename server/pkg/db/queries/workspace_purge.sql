@@ -334,7 +334,17 @@ WITH removed_workflow_steps AS (
         ORDER BY id LIMIT 100 FOR UPDATE
     )
     RETURNING 1 AS deleted
-), removed_project_subscribers AS (
+)
+SELECT count(*) FROM (
+    SELECT deleted FROM removed_workflow_steps
+    UNION ALL
+    SELECT deleted FROM removed_project_members
+    UNION ALL
+    SELECT deleted FROM removed_project_resources
+) removed;
+
+-- name: PurgeWorkspaceProjectActivityDetails :one
+WITH removed_project_subscribers AS (
     DELETE FROM project_subscribers WHERE project_subscribers.workspace_id = @workspace_id AND ctid IN (
         SELECT ctid FROM project_subscribers WHERE project_subscribers.workspace_id = @workspace_id
         ORDER BY project_id, user_id LIMIT 100 FOR UPDATE
@@ -348,12 +358,6 @@ WITH removed_workflow_steps AS (
     RETURNING 1 AS deleted
 )
 SELECT count(*) FROM (
-    SELECT deleted FROM removed_workflow_steps
-    UNION ALL
-    SELECT deleted FROM removed_project_members
-    UNION ALL
-    SELECT deleted FROM removed_project_resources
-    UNION ALL
     SELECT deleted FROM removed_project_subscribers
     UNION ALL
     SELECT deleted FROM removed_project_activities

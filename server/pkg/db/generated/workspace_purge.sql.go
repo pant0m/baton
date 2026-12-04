@@ -550,6 +550,34 @@ func (q *Queries) PurgeWorkspacePlugins(ctx context.Context, workspaceID uuid.UU
 	return result.RowsAffected(), nil
 }
 
+const purgeWorkspaceProjectActivityDetails = `-- name: PurgeWorkspaceProjectActivityDetails :one
+WITH removed_project_subscribers AS (
+    DELETE FROM project_subscribers WHERE project_subscribers.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM project_subscribers WHERE project_subscribers.workspace_id = $1
+        ORDER BY project_id, user_id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+), removed_project_activities AS (
+    DELETE FROM project_activities WHERE project_activities.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM project_activities WHERE project_activities.workspace_id = $1
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM (
+    SELECT deleted FROM removed_project_subscribers
+    UNION ALL
+    SELECT deleted FROM removed_project_activities
+) removed
+`
+
+func (q *Queries) PurgeWorkspaceProjectActivityDetails(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, purgeWorkspaceProjectActivityDetails, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const purgeWorkspaceProjectWorkflowDetails = `-- name: PurgeWorkspaceProjectWorkflowDetails :one
 WITH removed_workflow_steps AS (
     DELETE FROM workflow_steps WHERE workflow_steps.workspace_id = $1 AND ctid IN (
@@ -569,18 +597,6 @@ WITH removed_workflow_steps AS (
         ORDER BY id LIMIT 100 FOR UPDATE
     )
     RETURNING 1 AS deleted
-), removed_project_subscribers AS (
-    DELETE FROM project_subscribers WHERE project_subscribers.workspace_id = $1 AND ctid IN (
-        SELECT ctid FROM project_subscribers WHERE project_subscribers.workspace_id = $1
-        ORDER BY project_id, user_id LIMIT 100 FOR UPDATE
-    )
-    RETURNING 1 AS deleted
-), removed_project_activities AS (
-    DELETE FROM project_activities WHERE project_activities.workspace_id = $1 AND ctid IN (
-        SELECT ctid FROM project_activities WHERE project_activities.workspace_id = $1
-        ORDER BY id LIMIT 100 FOR UPDATE
-    )
-    RETURNING 1 AS deleted
 )
 SELECT count(*) FROM (
     SELECT deleted FROM removed_workflow_steps
@@ -588,10 +604,6 @@ SELECT count(*) FROM (
     SELECT deleted FROM removed_project_members
     UNION ALL
     SELECT deleted FROM removed_project_resources
-    UNION ALL
-    SELECT deleted FROM removed_project_subscribers
-    UNION ALL
-    SELECT deleted FROM removed_project_activities
 ) removed
 `
 
