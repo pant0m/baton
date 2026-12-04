@@ -108,7 +108,7 @@ func commentCommand(deps Deps) *cobra.Command {
 			}
 			return nil
 		},
-	}, commentResolveCommand(deps))
+	}, commentResolveCommand(deps), commentPinCommand(deps))
 	return cmd
 }
 
@@ -139,5 +139,35 @@ func commentResolveCommand(deps Deps) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&unresolve, "unresolve", false, "Mark the comment as unresolved instead of resolved")
+	return cmd
+}
+
+func commentPinCommand(deps Deps) *cobra.Command {
+	var unpin bool
+	cmd := &cobra.Command{
+		Use:   "pin <issue> <comment-id>",
+		Short: "Pin (or unpin) an issue comment at the top of the issue",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			commentID, err := uuid.Parse(args[1])
+			if err != nil || commentID == uuid.Nil {
+				return usageError("comment-id must be a valid UUID")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPatch, issuePath(args[0])+"/comments/"+commentID.String()+"/pin", map[string]any{
+				"pinned": !unpin,
+			}, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []commentRow) error {
+				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&unpin, "unpin", false, "Unpin the comment instead of pinning it")
 	return cmd
 }

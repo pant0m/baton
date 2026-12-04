@@ -26,14 +26,14 @@ func TestCommentResponseShape(t *testing.T) {
 	if err := json.Unmarshal(root["id"], &rootID); err != nil || rootID == uuid.Nil {
 		t.Fatalf("comment id = %s, %v", root["id"], err)
 	}
-	if len(root) != 16 {
+	if len(root) != 18 {
 		t.Errorf("comment fields = %v", root)
 	}
 	for field, want := range map[string]string{
 		"issue_id": string(issue["id"]), "root_id": "null", "reply_to_id": "null",
 		"author": fmt.Sprintf(`{"type":"member","id":"%s"}`, user), "body": jsonString(body),
 		"is_note": "true", "mentions": fmt.Sprintf(`[{"type":"member","id":"%s"}]`, user),
-		"deleted": "false", "revision": "1", "resolved_at": "null", "resolved_by": "null", "reactions": "[]", "attachments": "[]",
+		"deleted": "false", "revision": "1", "resolved_at": "null", "resolved_by": "null", "pinned_at": "null", "pinned_by": "null", "reactions": "[]", "attachments": "[]",
 	} {
 		issueField(t, root, field, want)
 	}

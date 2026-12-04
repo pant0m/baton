@@ -29,6 +29,8 @@ type commentResponse struct {
 	Deleted     bool                             `json:"deleted"`
 	ResolvedAt  *time.Time                       `json:"resolved_at"`
 	ResolvedBy  *uuid.UUID                       `json:"resolved_by"`
+	PinnedAt    *time.Time                       `json:"pinned_at"`
+	PinnedBy    *projectPerson                   `json:"pinned_by"`
 	Reactions   []service.CommentReactionSummary `json:"reactions"`
 	Steering    []service.CommentSteerReceipt    `json:"steering,omitempty"`
 	CreatedAt   time.Time                        `json:"created_at"`
@@ -45,12 +47,17 @@ func toCommentResponse(row service.Comment) commentResponse {
 	if reactions == nil {
 		reactions = []service.CommentReactionSummary{}
 	}
+	var pinnedBy *projectPerson
+	if row.PinnedByType.Valid && row.PinnedByID.Valid {
+		pinnedBy = &projectPerson{Type: row.PinnedByType.String, ID: row.PinnedByID.Bytes}
+	}
 	return commentResponse{
 		ID: row.ID, IssueID: row.IssueID, RootID: pgconv.PtrUUID(row.RootID), ReplyToID: pgconv.PtrUUID(row.ReplyToID),
 		SourceRunID: pgconv.PtrUUID(row.SourceRunID),
 		Author:      projectPerson{Type: row.AuthorType, ID: row.AuthorID}, Body: service.NeutralDocMentions(row.Body), IsNote: row.IsNote,
 		Mentions: mentions, Revision: row.Revision, Deleted: row.DeletedAt.Valid,
 		ResolvedAt: pgconv.PtrTimestamptz(row.ResolvedAt), ResolvedBy: pgconv.PtrUUID(row.ResolvedBy),
+		PinnedAt: pgconv.PtrTimestamptz(row.PinnedAt), PinnedBy: pinnedBy,
 		Reactions: reactions, Steering: row.Steering, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Attachments: toAttachmentResponses(row.Attachments),
 	}
@@ -222,6 +229,35 @@ func (h *Handler) resolveComment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toCommentResponse(row))
 }
 
+func (h *Handler) pinComment(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrCommentNotFound)
+	if !ok {
+		return
+	}
+	var data struct {
+		Pinned *bool `json:"pinned"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	if data.Pinned == nil {
+		writeValidationError(w, "pinned", "pinned is required")
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "pin comment", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.comments.Pin(r.Context(), ws.ID, chi.URLParam(r, "issue"), id, actor, *data.Pinned)
+	if err != nil {
+		h.writeCommentError(w, "pin comment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toCommentResponse(row))
+}
+
 func (h *Handler) toggleCommentReaction(w http.ResponseWriter, r *http.Request) {
 	id, ok := readResourceIDWith(w, r, "id", service.ErrCommentNotFound)
 	if !ok {
@@ -305,6 +341,7 @@ func (h *Handler) writeCommentError(w http.ResponseWriter, action string, err er
 		forbiddenError(service.ErrCommentForbidden),
 		forbiddenError(service.ErrRunForbidden),
 		conflictError(service.ErrCommentDeleted, "comment_deleted"),
+		conflictError(service.ErrPinnedCommentLimit, "pinned_comment_limit"),
 	)
 }
 

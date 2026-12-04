@@ -30,7 +30,8 @@ RETURNING *;
 
 -- name: MarkCommentDeleted :exec
 UPDATE comments
-SET body = '', is_note = false, mentions = '[]'::jsonb, resolved_at = NULL, resolved_by = NULL, deleted_at = @deleted_at, updated_at = @deleted_at
+SET body = '', is_note = false, mentions = '[]'::jsonb, resolved_at = NULL, resolved_by = NULL,
+    pinned_at = NULL, pinned_by_type = NULL, pinned_by_id = NULL, deleted_at = @deleted_at, updated_at = @deleted_at
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SetCommentResolved :one
@@ -40,6 +41,18 @@ SET resolved_at = sqlc.narg(resolved_at),
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
+
+-- name: SetCommentPinned :one
+UPDATE comments
+SET pinned_at = sqlc.narg(pinned_at),
+    pinned_by_type = sqlc.narg(pinned_by_type),
+    pinned_by_id = sqlc.narg(pinned_by_id)
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: CountIssuePinnedComments :one
+SELECT count(*) FROM comments
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND pinned_at IS NOT NULL;
 
 -- name: DeleteComment :exec
 DELETE FROM comments WHERE workspace_id = @workspace_id AND id = @id;

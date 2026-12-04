@@ -475,6 +475,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issues/{issue}/comments", h.listComments)
 	actor.With(denyChatRunWrites, allowUnknownJSONFields).Post("/api/issues/{issue}/comments", h.createComment)
 	actor.With(denyChatRunWrites).Patch("/api/issues/{issue}/comments/{id}/resolve", h.resolveComment)
+	actor.With(denyChatRunWrites).Patch("/api/issues/{issue}/comments/{id}/pin", h.pinComment)
 	h.docRoutes(actor)
 	h.issueDeliverableRoutes(actor)
 	h.wakeupRoutes(actor)
