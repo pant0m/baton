@@ -327,7 +327,7 @@ test("supports inline comment selection bubble annotations with consolidated fee
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (method !== "GET") writes.push({ path: url.pathname, method, body });
+    if (method !== "GET" && !url.pathname.endsWith("/collab-ticket")) writes.push({ path: url.pathname, method, body });
 
     if (url.pathname === "/api/issues/id-1/comments" && method === "POST") {
       const payload = body as { body: string };
@@ -496,7 +496,7 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
     const path = url.pathname;
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (method !== "GET") writes.push({ path, method, body });
+    if (method !== "GET" && !path.endsWith("/collab-ticket")) writes.push({ path, method, body });
 
     if (path === "/api/statuses") {
       return Response.json({ statuses: [{ key: "todo", name: "Todo", category: "unstarted", position: 0, color: "#123456", is_builtin: true }] });

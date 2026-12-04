@@ -21,6 +21,7 @@ import {
   updateDocFolderBody,
 } from "../../docs/schema";
 import type { ApiClient } from "../client-contract";
+import { CollabTicketSchema } from "../collab-ticket";
 import { type RequestContext, withQuery } from "../request";
 import {
   docCommentPath,
@@ -58,11 +59,7 @@ export function docEndpoints({ request, requestText }: RequestContext) {
       }).parse(data));
     },
     docCollabTicket(id, scope = {}) {
-      return request(() => docPath(id) + "/collab-ticket", { ...scope, method: "POST" }, data =>
-        z.discriminatedUnion("enabled", [
-          z.object({ enabled: z.literal(false) }),
-          z.object({ enabled: z.literal(true), ticket: z.string().min(1), epoch: z.uuid(), expires_at: z.number().int() }),
-        ]).parse(data));
+      return request(() => docPath(id) + "/collab-ticket", { ...scope, method: "POST" }, data => CollabTicketSchema.parse(data));
     },
     listDocRecoveredDrafts(id, scope = {}) {
       return request(

@@ -1,4 +1,5 @@
 import { ProjectActivityListSchema } from "../../activities/schema";
+import { CollabTicketSchema } from "../collab-ticket";
 import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
 import { SubtaskGraphSchema } from "../../issues/dag-schema";
 import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews-schema";
@@ -244,11 +245,16 @@ export function workItemEndpoints({ request }: RequestContext) {
       return request(() => reviewLineCommentPath(issueId, reviewId, commentId), { ...scope, method: "DELETE" });
     },
     updateIssue(id, input) {
+      const text = input.title !== undefined || input.description !== undefined || input.descriptionAttachmentIds !== undefined;
       return request(() => issuePath(id), { method: "PATCH", body: {
         ...issueBody(input), description_attachment_ids: input.descriptionAttachmentIds,
-        revision: input.title !== undefined || input.description !== undefined || input.descriptionAttachmentIds !== undefined
-          ? input.revision : undefined,
+        revision: text ? input.revision : undefined,
+        title_revision: text ? input.titleRevision : undefined,
+        description_revision: text ? input.descriptionRevision : undefined,
       } }, (data) => IssueDetailSchema.parse(data));
+    },
+    issueCollabTicket(id, scope = {}) {
+      return request(() => issuePath(id) + "/collab-ticket", { ...scope, method: "POST" }, data => CollabTicketSchema.parse(data));
     },
     deleteIssue(id) {
       return request(() => issuePath(id), { method: "DELETE" });

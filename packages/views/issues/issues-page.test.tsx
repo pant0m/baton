@@ -475,7 +475,7 @@ test("context menu supports rename, create subtask, pin toggle, and agent start 
   await waitFor(() => expect(writes[0]).toEqual({
     path: "/api/issues/id-1",
     method: "PATCH",
-    body: { title: "Renamed task", revision: 1 },
+    body: { title: "Renamed task", title_revision: 1 },
   }));
 
   // Pin to sidebar.

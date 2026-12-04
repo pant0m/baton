@@ -217,6 +217,7 @@ export const issueMessages = {
   issueNotFound: "找不到此任务",
   issueTitleTooLong: "标题最多可填写 200 个字符。",
   issueEditDescription: "编辑描述",
+  issueLiveViewers: "正在查看描述：{names}",
   issueDescriptionEmpty: "还没有描述。",
   issuePreview: "预览",
   issueEditMarkdown: "返回编辑",

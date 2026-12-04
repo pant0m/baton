@@ -12,6 +12,7 @@ import { useAuth } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
+import { purgeLive } from "../shared/live-tickets";
 import { IssueHoverCard } from "../shared/issue-hover-card";
 import { statusLabel } from "../shared/status-label";
 
@@ -177,7 +178,10 @@ export function IssueActionsMenu({
           onClose={() => setConfirm(false)}
           onConfirm={() => {
             onDeleting?.(true);
-            void remove.mutateAsync(issue.id).then(onDeleted, () => onDeleting?.(false));
+            void remove.mutateAsync(issue.id).then(() => {
+              purgeLive(scope => scope.kind === "issue" && scope.id === issue.id);
+              onDeleted();
+            }, () => onDeleting?.(false));
           }}
         >
           <p className="text-muted">{t("issueDeleteWarning")}</p>

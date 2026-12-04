@@ -479,7 +479,7 @@ export function IssuePeekDrawer({
                   const retained = current.attachments.filter(file => !removed.includes(file.id)).map(file => file.id);
                   return {
                     description,
-                    revision: overwrite ? current.revision : revision,
+                    descriptionRevision: overwrite ? current.descriptionRevision : revision,
                     descriptionAttachmentIds: [...new Set([...retained, ...uploaded])],
                   };
                 })}

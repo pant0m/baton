@@ -3,6 +3,7 @@ import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, Member, MemberList, PublicInvite, WorkspaceInviteList,
 } from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
+import type { CollabTicket } from "./collab-ticket";
 import type { SquadActiveGraph, SubtaskGraph } from "../issues/dag-schema";
 import type { IssueReviews, PendingReviews, ReviewDecisionInput } from "../issues/reviews-schema";
 import type {
@@ -332,6 +333,7 @@ export interface ApiClient {
   createReviewLineComment(issueId: string, reviewId: string, input: CreateReviewLineCommentInput, scope?: WriteScope): Promise<ReviewLineComment>;
   deleteReviewLineComment(issueId: string, reviewId: string, commentId: string, scope?: WriteScope): Promise<void>;
   updateIssue(idOrIdentifier: string, input: UpdateIssueInput): Promise<IssueDetail>;
+  issueCollabTicket(id: string, scope?: RequestScope): Promise<CollabTicket>;
   deleteIssue(idOrIdentifier: string): Promise<void>;
   moveIssue(idOrIdentifier: string, input: MoveIssueInput, scope?: WriteScope): Promise<MovedIssue>;
   startDeferredIssue(idOrIdentifier: string, scope?: WriteScope): Promise<IssueDetail>;
@@ -366,7 +368,7 @@ export interface ApiClient {
   listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
   getDocReference(id: string, scope?: RequestScope): Promise<{status: "visible" | "forbidden" | "deleted"; title?: string}>;
-  docCollabTicket(id: string, scope?: RequestScope): Promise<{enabled: false} | {enabled: true; epoch: string; ticket: string; expires_at: number}>;
+  docCollabTicket(id: string, scope?: RequestScope): Promise<CollabTicket>;
   listDocRecoveredDrafts(id: string, scope?: RequestScope): Promise<DocRecoveredDraftSummary[]>;
   getDocRecoveredDraft(id: string, draftId: string, scope?: RequestScope): Promise<string>;
   getDoc(id: string, scope?: RequestScope): Promise<DocDetail>;

@@ -241,6 +241,7 @@ export const issueMessagesEn = {
   issueNotFound: "Issue not found",
   issueTitleTooLong: "The title can be up to 200 characters.",
   issueEditDescription: "Edit description",
+  issueLiveViewers: "Viewing the description: {names}",
   issueDescriptionEmpty: "No description yet.",
   issuePreview: "Preview",
   issueEditMarkdown: "Back to editing",
