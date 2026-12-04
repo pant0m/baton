@@ -799,4 +799,10 @@ export const issueMessages = {
   issueLookupPlaceholder: "输入编号或搜索标题…",
   issueAttachmentCopyLink: "复制文件链接",
   issueAttachmentLinkCopied: "已复制",
+  subIssueActiveRunsCount: "{count} 项运行中",
+  subIssueSelect: "选择子任务 {identifier}",
+  subIssueSelectAll: "全选子任务",
+  subIssueStatusAria: "{identifier} 状态",
+  subIssueAssigneeAria: "{identifier} 负责人",
+  subIssueToggleList: "展开或收起子任务列表",
 } as const;

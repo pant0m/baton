@@ -261,3 +261,94 @@ test("live agent header chip surfaces running and queued runs in an interactive 
   expect(within(popover).getByRole("button", { name: t("runFullLog") })).toBeTruthy();
   expect(within(popover).getByRole("button", { name: t("runStop") })).toBeTruthy();
 });
+
+test("sub-issues use a quiet empty state when empty and expose inline status, assignee, collapse, and batch actions when populated", async () => {
+  // 1. Quiet empty state omits 0/0 progress and empty paragraph, showing compact + button directly.
+  const emptyMount = mountDetail();
+  const emptySection = await screen.findByRole("region", { name: t("issueChildren") });
+  expect(within(emptySection).getByRole("button", { name: t("issueNewChild") })).toBeTruthy();
+  expect(within(emptySection).queryByText("0/0")).toBeNull();
+  expect(within(emptySection).queryByText(t("issueChildrenEmpty"))).toBeNull();
+  emptyMount.unmount();
+
+  // 2. Populated sub-issues support collapse, running count chip, inline status/assignee edits, and inline batch bar.
+  let child1 = {
+    ...issue(21, "in_progress", {
+      title: "Implement parser",
+      priority: "high",
+      due_date: "2020-01-01",
+      labels: [{ id: "bug", name: "Bug", color: "#ef4444" }],
+    }),
+    attachments: [],
+  };
+  let child2 = {
+    ...issue(22, "done", { title: "Write docs" }),
+    attachments: [],
+  };
+  const runningChildRun = {
+    id: "run-child-1",
+    workspace_id: workspace.id,
+    issue_id: child1.id,
+    agent_id: activeAgent.id,
+    runtime_id: null,
+    trigger_kind: "assign",
+    triggered_by_type: "member",
+    triggered_by_id: aliceId,
+    status: "running",
+    attempt: 1,
+    retry_of_run_id: null,
+    failure_kind: "",
+    failure_message: "",
+    claimed_at: date,
+    started_at: date,
+    finished_at: null,
+    last_heartbeat_at: date,
+    created_at: date,
+    updated_at: date,
+  };
+
+  const { writes } = mountDetail({
+    record: { sub_issue_count: 2, sub_issue_done_count: 1 },
+    respond: ({ path, method, body }) => {
+      if (path === "/api/issues/id-20/children") return Response.json({ issues: [child1, child2] });
+      if (path === "/api/runs") return Response.json({ runs: [runningChildRun], next_cursor: null });
+      if (path === `/api/issues/${child1.id}` && method === "PATCH" && body && typeof body === "object") {
+        child1 = { ...child1, ...(body as Record<string, unknown>) };
+        return Response.json(child1);
+      }
+      if (path === "/api/issues/batch" && method === "POST") {
+        child2 = { ...child2, status_key: "todo" };
+        return Response.json({ updated_ids: [child1.id, child2.id], deleted_ids: [], skipped: [] });
+      }
+    },
+  });
+
+  const subSection = await screen.findByRole("region", { name: t("issueChildren") });
+  expect(await within(subSection).findByText("Implement parser")).toBeTruthy();
+  expect(await within(subSection).findByTestId("sub-issues-running-summary")).toBeTruthy();
+  expect(within(subSection).getByText("Bug")).toBeTruthy();
+
+  // Inline status update on child1
+  fireEvent.click(within(subSection).getByRole("button", { name: t("subIssueStatusAria", { identifier: "ACM-21" }) }));
+  const childStatusMenu = await screen.findByRole("menu", { name: t("subIssueStatusAria", { identifier: "ACM-21" }) });
+  fireEvent.click(within(childStatusMenu).getByRole("menuitemradio", { name: t("statusDone") }));
+  await waitFor(() => expect(writes.some(w => w.path === `/api/issues/${child1.id}` && JSON.stringify(w.body) === JSON.stringify({ status_key: "done" }))).toBe(true));
+
+  // Inline assignee update on child1
+  fireEvent.click(within(subSection).getByRole("button", { name: t("subIssueAssigneeAria", { identifier: "ACM-21" }) }));
+  const childAssigneeMenu = await screen.findByRole("menu", { name: t("subIssueAssigneeAria", { identifier: "ACM-21" }) });
+  fireEvent.click(within(childAssigneeMenu).getByRole("menuitemradio", { name: "Bob" }));
+  await waitFor(() => expect(writes.some(w => w.path === `/api/issues/${child1.id}` && JSON.stringify(w.body) === JSON.stringify({ assignee: { type: "member", id: "bob" } }))).toBe(true));
+
+  // Select both children and verify inline batch toolbar appears inside sub-issues section
+  fireEvent.click(within(subSection).getByRole("checkbox", { name: t("subIssueSelect", { identifier: "ACM-21" }) }));
+  fireEvent.click(within(subSection).getByRole("checkbox", { name: t("subIssueSelect", { identifier: "ACM-22" }) }));
+  const toolbar = await within(subSection).findByRole("toolbar", { name: t("batchToolbarLabel") });
+  fireEvent.change(within(toolbar).getByRole("combobox", { name: t("batchActionStatus") }), { target: { value: "todo" } });
+  await waitFor(() => expect(writes.some(w => w.path === "/api/issues/batch")).toBe(true));
+
+  // Collapsing hides the list while keeping progress & running summary visible
+  fireEvent.click(within(subSection).getByRole("button", { name: t("subIssueToggleList") }));
+  expect(within(subSection).queryByText("Implement parser")).toBeNull();
+  expect(within(subSection).getByLabelText(t("issueSubtaskProgress", { done: 1, total: 2 }))).toBeTruthy();
+});

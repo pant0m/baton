@@ -823,4 +823,10 @@ export const issueMessagesEn = {
   issueLookupPlaceholder: "Enter ID or search by title…",
   issueAttachmentCopyLink: "Copy file link",
   issueAttachmentLinkCopied: "Copied",
+  subIssueActiveRunsCount: "{count} running",
+  subIssueSelect: "Select sub-issue {identifier}",
+  subIssueSelectAll: "Select all sub-issues",
+  subIssueStatusAria: "{identifier} status",
+  subIssueAssigneeAria: "{identifier} assignee",
+  subIssueToggleList: "Toggle sub-issues list",
 } satisfies Record<keyof typeof issueMessages, string>;
