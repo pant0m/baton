@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { ProjectDate, ProjectIcon, ProjectProgressBar } from "./project-display";
 import {
-  canChangeProjectLead, canDeleteProject, groupProjects, isProjectOverdue, type ProjectGroupBy,
+  canArchiveProject, canChangeProjectLead, canDeleteProject, groupProjects, isProjectOverdue, type ProjectGroupBy,
 } from "./project-list-model";
 import { getProjectVisibility } from "./project-members-dialog";
 import {
@@ -27,6 +27,8 @@ export function ProjectBoardView({
   onCopyLink,
   onCopyMarkdown,
   onEdit,
+  onArchive,
+  onRestore,
   onDelete,
   onContextMenu,
 }: {
@@ -43,6 +45,8 @@ export function ProjectBoardView({
   onCopyLink: (project: ProjectListItem) => void;
   onCopyMarkdown: (project: ProjectListItem) => void;
   onEdit: (project: ProjectListItem) => void;
+  onArchive?: (project: ProjectListItem) => void;
+  onRestore?: (project: ProjectListItem) => void;
   onDelete: (project: ProjectListItem) => void;
   onContextMenu: (project: ProjectListItem, x: number, y: number) => void;
 }) {
@@ -87,6 +91,9 @@ export function ProjectBoardView({
                       >
                         {project.name}
                       </NavigationLink>
+                      {project.archivedAt && (
+                        <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+                      )}
                       {isPrivate && (
                         <Badge tone="warning">
                           <Icon className="size-3 shrink-0">
@@ -101,12 +108,15 @@ export function ProjectBoardView({
                       project={project}
                       workspaceSlug={workspaceSlug}
                       pinned={pinnedIds.has(project.id)}
+                      canArchive={canArchiveProject(project, role, userId)}
                       canDelete={canDeleteProject(project, role, userId)}
                       onUpdate={input => onUpdate(project, input)}
                       onTogglePin={() => onTogglePin(project)}
                       onCopyLink={() => onCopyLink(project)}
                       onCopyMarkdown={() => onCopyMarkdown(project)}
                       onEdit={() => onEdit(project)}
+                      onArchive={onArchive ? () => onArchive(project) : undefined}
+                      onRestore={onRestore ? () => onRestore(project) : undefined}
                       onDelete={() => onDelete(project)}
                     />
                   </div>

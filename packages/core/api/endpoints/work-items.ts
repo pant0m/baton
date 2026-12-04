@@ -14,8 +14,8 @@ import { IssueTypeListSchema, issueTypeBody, parseIssueTypeResponse } from "../.
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import {
-  addProjectMemberBody, parseProjectMemberResponse, projectBody, ProjectListSchema,
-  ProjectMemberListSchema, ProjectSchema, ProjectWorkflowPreviewSchema,
+  addProjectMemberBody, parseProjectMemberResponse, projectBody, ProjectArchiveResultSchema, ProjectListSchema,
+  ProjectMemberListSchema, ProjectSchema, ProjectSubscriptionSchema, ProjectWorkflowPreviewSchema,
 } from "../../projects/schema";
 import { ProjectResourceSchema, ProjectResourceListSchema, addProjectResourceBody, updateProjectResourceBody } from "../../projects/resource-schema";
 import {
@@ -43,7 +43,7 @@ import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
   statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, resourcesPath,
-  projectMembers, projectMember,
+  projectMembers, projectMember, projectSubscription,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
   issueEnvironmentsPath, issueEnvironmentsControlPath, issueEnvironmentLogsPath,
   issueDeliverablesPath, issueDeliverablePath, issueDeliverableVersionsPath,
@@ -125,9 +125,24 @@ export function workItemEndpoints({ request }: RequestContext) {
     updateProject(id, input) {
       return request(() => projectPath(id), { method: "PATCH", body: projectBody(input) }, (data) => ProjectSchema.parse(data));
     },
+    archiveProject(id, scope = {}) {
+      return request(() => `${projectPath(id)}/archive`, { ...scope, method: "POST" }, (data) => ProjectArchiveResultSchema.parse(data));
+    },
+    restoreProject(id, scope = {}) {
+      return request(() => `${projectPath(id)}/restore`, { ...scope, method: "POST" }, (data) => ProjectSchema.parse(data));
+    },
     deleteProject(id, acknowledgement) {
       const query = acknowledgement ? `?acknowledge_public_tasks=${acknowledgement.tasks}&acknowledge_public_docs=${acknowledgement.docs}` : "";
       return request(() => projectPath(id) + query, { method: "DELETE" });
+    },
+    getProjectSubscription(projectId, scope = {}) {
+      return request(() => projectSubscription(projectId), scope, (data) => ProjectSubscriptionSchema.parse(data));
+    },
+    subscribeProject(projectId, scope = {}) {
+      return request(() => projectSubscription(projectId), { ...scope, method: "PUT" }, (data) => ProjectSubscriptionSchema.parse(data));
+    },
+    unsubscribeProject(projectId, scope = {}) {
+      return request(() => projectSubscription(projectId), { ...scope, method: "DELETE" }, (data) => ProjectSubscriptionSchema.parse(data));
     },
     previewProjectWorkflow(id, workflowId, scope = {}) {
       return request(() => `${projectPath(id)}/workflow-preview?workflow_id=${encodeURIComponent(workflowId ?? "")}`,

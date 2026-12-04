@@ -47,6 +47,68 @@ export function useUpdateProjectWorkflowMutation(api: ApiClient, wsId: string) {
   return useProjectWrite(wsId, ({ id, input }: { id: string; input: UpdateProjectWorkflowInput }) => api.updateProjectWorkflow(id, input), { changesWorkflow: true });
 }
 
+export function useArchiveProjectMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: string }) => api.archiveProject(id, { workspaceId: wsId }),
+    onSuccess: async ({ project, pausedAutopilotIds }) => {
+      const key = workKeys.project(wsId, project.id);
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, project);
+      const invalidations: Promise<unknown>[] = [
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.projectActivities(wsId, project.id) }),
+      ];
+      if (pausedAutopilotIds.length > 0) {
+        invalidations.push(client.invalidateQueries({ queryKey: workKeys.autopilots(wsId) }));
+      }
+      await Promise.all(invalidations);
+    },
+  });
+}
+
+export function useRestoreProjectMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: string }) => api.restoreProject(id, { workspaceId: wsId }),
+    onSuccess: async (project) => {
+      const key = workKeys.project(wsId, project.id);
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, project);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),
+        client.invalidateQueries({ queryKey: workKeys.projectActivities(wsId, project.id) }),
+      ]);
+    },
+  });
+}
+
+export function useSubscribeProjectMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ projectId }: { projectId: string }) => api.subscribeProject(projectId, { workspaceId: wsId }),
+    onSuccess: async (subscription, { projectId }) => {
+      const key = workKeys.projectSubscription(wsId, projectId);
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, subscription);
+      await client.invalidateQueries({ queryKey: key, exact: true });
+    },
+  });
+}
+
+export function useUnsubscribeProjectMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ projectId }: { projectId: string }) => api.unsubscribeProject(projectId, { workspaceId: wsId }),
+    onSuccess: async (subscription, { projectId }) => {
+      const key = workKeys.projectSubscription(wsId, projectId);
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, subscription);
+      await client.invalidateQueries({ queryKey: key, exact: true });
+    },
+  });
+}
+
 export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -57,6 +119,7 @@ export function useDeleteProjectMutation(api: ApiClient, wsId: string) {
       await client.cancelQueries({ ...detail, type: "inactive" });
       client.removeQueries({ queryKey: workKeys.projectResources(wsId, id), exact: true });
       client.removeQueries({ queryKey: workKeys.projectMembers(wsId, id), exact: true });
+      client.removeQueries({ queryKey: workKeys.projectSubscription(wsId, id), exact: true });
       await Promise.all([
         invalidateWithFreshRead(client, detail, { shouldRestart: query => query.isActive() }),
         client.invalidateQueries({ queryKey: workKeys.projects(wsId) }),

@@ -44,6 +44,7 @@ const messages = new Map<string, MessageKey>([
   ["pin_limit", "errorPinLimit"],
   ["agent_already_archived", "errorAgentAlreadyArchived"],
   ["agent_not_archived", "errorAgentNotArchived"],
+  ["project_archived", "errorProjectArchived"],
   ["runtime_offline", "errorRuntimeOffline"],
   ["runtime_online", "errorRuntimeOnline"],
   ["runtime_in_use", "errorRuntimeInUse"],

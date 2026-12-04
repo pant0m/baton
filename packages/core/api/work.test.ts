@@ -59,7 +59,7 @@ test("project schema maps fields and handles unfamiliar status, priority and lea
     id: "project", name: "Baton", icon: "", description: "", status: "unknown", priority: "unknown",
     lead: { type: "unknown", id: "lead" }, startDate: "2026-11-27", targetDate: null, workflowId: "workflow",
     visibility: "workspace", memberCount: 0, creator: user, createdAt: time, updatedAt: time,
-    progress: project.progress,
+    archivedAt: null, archivedBy: null, progress: project.progress,
   });
 });
 
@@ -218,6 +218,11 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
     "POST", "/projects", { name: "Baton", workflow_id: null }, project],
   ["updateProject", api => api.updateProject("project", { lead: null, startDate: null, targetDate: null }),
     "PATCH", "/projects/project", { lead: null, start_date: null, target_date: null }, project],
+  ["archiveProject", api => api.archiveProject("project"), "POST", "/projects/project/archive", undefined, { ...project, archived_at: time, archived_by: "user", paused_autopilot_ids: ["ap-1"] }],
+  ["restoreProject", api => api.restoreProject("project"), "POST", "/projects/project/restore", undefined, project],
+  ["getProjectSubscription", api => api.getProjectSubscription("project"), "GET", "/projects/project/subscription", undefined, { subscribed: true, subscriber_count: 2 }],
+  ["subscribeProject", api => api.subscribeProject("project"), "PUT", "/projects/project/subscription", undefined, { subscribed: true, subscriber_count: 2 }],
+  ["unsubscribeProject", api => api.unsubscribeProject("project"), "DELETE", "/projects/project/subscription", undefined, { subscribed: false, subscriber_count: 1 }],
   ["deleteProject", api => api.deleteProject("project"), "DELETE", "/projects/project", undefined, undefined],
   ["previewProjectWorkflow", api => api.previewProjectWorkflow("project", "workflow"),
     "GET", "/projects/project/workflow-preview?workflow_id=workflow", undefined, { missing: [{ status_key: "review", issue_count: 2 }] }],

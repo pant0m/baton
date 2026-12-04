@@ -2,8 +2,9 @@
 
 import {
   ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectsQueryOptions,
-  refreshProjectResources, refreshWorkspaceRepositories, useCreatePinMutation, useCreateProjectMutation,
-  useDeletePinMutation, useDeleteProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
+  refreshProjectResources, refreshWorkspaceRepositories, useArchiveProjectMutation, useCreatePinMutation,
+  useCreateProjectMutation, useDeletePinMutation, useDeleteProjectMutation, useRestoreProjectMutation,
+  useUpdateProjectMutation, workflowsQueryOptions,
   type Project, type ProjectContents, type ProjectListItem, type UpdateProjectInput,
 } from "@baton/core";
 import {
@@ -29,7 +30,7 @@ import {
 } from "./project-display";
 import { ProjectForm } from "./project-form";
 import {
-  canChangeProjectLead, canDeleteProject, DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects,
+  canArchiveProject, canChangeProjectLead, canDeleteProject, DEFAULT_PROJECT_COLUMNS, filterProjects, groupProjects,
   isProjectOverdue, projectScopeCounts, sortProjects,
   type ProjectColumnKey, type ProjectGroupBy, type ProjectLayout, type ProjectScope,
   type ProjectSortDir, type ProjectSortField,
@@ -64,6 +65,8 @@ export function ProjectsPage() {
 
   const create = useCreateProjectMutation(api, workspace.id);
   const update = useUpdateProjectMutation(api, workspace.id);
+  const archive = useArchiveProjectMutation(api, workspace.id);
+  const restore = useRestoreProjectMutation(api, workspace.id);
   const remove = useDeleteProjectMutation(api, workspace.id);
   const createPin = useCreatePinMutation(api, workspace.id);
   const deletePin = useDeletePinMutation(api, workspace.id);
@@ -169,6 +172,26 @@ export function ProjectsPage() {
     void update.mutateAsync({ id: project.id, input }).catch(cause => {
       setActionError(errorMessage(cause));
     });
+  }
+
+  function handleArchive(project: ProjectListItem) {
+    setActionError(undefined);
+    void archive.mutateAsync({ id: project.id }).then(
+      ({ pausedAutopilotIds }) => {
+        flashNotice(pausedAutopilotIds.length > 0
+          ? t("projectArchivedPausedAutopilots", { count: pausedAutopilotIds.length })
+          : t("projectArchivedNotice"));
+      },
+      cause => setActionError(errorMessage(cause)),
+    );
+  }
+
+  function handleRestore(project: ProjectListItem) {
+    setActionError(undefined);
+    void restore.mutateAsync({ id: project.id }).then(
+      () => flashNotice(t("projectRestoredNotice")),
+      cause => setActionError(errorMessage(cause)),
+    );
   }
 
   function handleTogglePin(project: ProjectListItem) {
@@ -341,6 +364,9 @@ export function ProjectsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <ProjectIcon icon={project.icon} />
                     <NavigationLink variant="title" href={paths.project(workspace.slug, project.id)}>{project.name}</NavigationLink>
+                    {project.archivedAt && (
+                      <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+                    )}
                     {getProjectVisibility(project as Project & { visibility?: string }) === "private" && (
                       <Badge tone="warning">
                         <Icon className="size-3 shrink-0">
@@ -415,12 +441,15 @@ export function ProjectsPage() {
                     project={project}
                     workspaceSlug={workspace.slug}
                     pinned={pinnedIds.has(project.id)}
+                    canArchive={canArchiveProject(project, workspace.role, me.user.id)}
                     canDelete={canDeleteProject(project, workspace.role, me.user.id)}
                     onUpdate={input => handleInlineUpdate(project, input)}
                     onTogglePin={() => handleTogglePin(project)}
                     onCopyLink={() => handleCopyLink(project, false)}
                     onCopyMarkdown={() => handleCopyLink(project, true)}
                     onEdit={() => setEditingId(project.id)}
+                    onArchive={() => handleArchive(project)}
+                    onRestore={() => handleRestore(project)}
                     onDelete={() => {
                       remove.reset();
                       setDeletingProject(project);
@@ -449,6 +478,7 @@ export function ProjectsPage() {
                 { value: "all", label: t("projectScopeAll"), count: scopeCounts.all },
                 { value: "active", label: t("projectScopeActive"), count: scopeCounts.active },
                 { value: "closed", label: t("projectScopeClosed"), count: scopeCounts.closed },
+                { value: "archived", label: t("projectScopeArchived"), count: scopeCounts.archived },
               ]}
             />
           )}
@@ -638,6 +668,8 @@ export function ProjectsPage() {
           onCopyLink={item => handleCopyLink(item, false)}
           onCopyMarkdown={item => handleCopyLink(item, true)}
           onEdit={item => setEditingId(item.id)}
+          onArchive={handleArchive}
+          onRestore={handleRestore}
           onDelete={item => {
             remove.reset();
             setDeletingProject(item);
@@ -656,12 +688,15 @@ export function ProjectsPage() {
             project: contextMenu.project,
             workspaceSlug: workspace.slug,
             pinned: pinnedIds.has(contextMenu.project.id),
+            canArchive: canArchiveProject(contextMenu.project, workspace.role, me.user.id),
             canDelete: canDeleteProject(contextMenu.project, workspace.role, me.user.id),
             onUpdate: input => handleInlineUpdate(contextMenu.project, input),
             onTogglePin: () => handleTogglePin(contextMenu.project),
             onCopyLink: () => handleCopyLink(contextMenu.project, false),
             onCopyMarkdown: () => handleCopyLink(contextMenu.project, true),
             onEdit: () => setEditingId(contextMenu.project.id),
+            onArchive: () => handleArchive(contextMenu.project),
+            onRestore: () => handleRestore(contextMenu.project),
             onDelete: () => {
               remove.reset();
               setDeletingProject(contextMenu.project);

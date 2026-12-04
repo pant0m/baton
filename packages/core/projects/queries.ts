@@ -28,9 +28,23 @@ export function projectActivitiesQueryOptions(api: ApiClient, wsId: string, proj
   });
 }
 
+export function projectSubscriptionQueryOptions(api: ApiClient, wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: workKeys.projectSubscription(wsId, projectId),
+    queryFn: ({ signal }) => api.getProjectSubscription(projectId, { workspaceId: wsId, signal }),
+  });
+}
+
 export function useProjectMembers(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
   return useQuery({
     ...projectMembersQueryOptions(api, wsId, projectId),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+  });
+}
+
+export function useProjectSubscription(api: ApiClient, wsId: string, projectId: string, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...projectSubscriptionQueryOptions(api, wsId, projectId),
     ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
   });
 }

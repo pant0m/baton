@@ -523,6 +523,38 @@ func (q *Queries) ListEnabledEventAutopilots(ctx context.Context, workspaceID uu
 	return items, nil
 }
 
+const pauseProjectAutopilots = `-- name: PauseProjectAutopilots :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, updated_at = $1
+WHERE workspace_id = $2 AND project_id = $3::uuid AND enabled
+RETURNING id
+`
+
+type PauseProjectAutopilotsParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) PauseProjectAutopilots(ctx context.Context, arg PauseProjectAutopilotsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, pauseProjectAutopilots, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordAutopilotExecution = `-- name: RecordAutopilotExecution :exec
 UPDATE autopilots
 SET last_run_at = $1, run_count = run_count + 1, updated_at = $2

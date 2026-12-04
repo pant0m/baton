@@ -176,7 +176,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
           display={projectValue ? projects.find(project => project.id === projectValue)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
           disabled={!projectsReady || needsDelivery} loading={projectField.pending} error={needsDelivery ? undefined : projectField.error}
           initialOpen={requested === "project"} onDismiss={dismiss("project")}
-          options={[{ id: "", label: t("issueNoProject") }, ...projects.map(project => ({ id: project.id, label: project.name }))]}
+          options={[{ id: "", label: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === issue.projectId).map(project => ({ id: project.id, label: project.name }))]}
           onSelect={id => { if (id !== (issue.projectId ?? "")) changeProject(id); }} />}
         {show("labels") && <LabelsProperty issue={issue} save={save} initialOpen={requested === "labels"} onDismiss={dismiss("labels")} />}
         {(properties.dates.present || datesOpen) && <Suspense fallback={null}>

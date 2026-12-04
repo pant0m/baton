@@ -276,10 +276,10 @@ export function CreateIssueDialog({
               : <>
                 <option value="">{t("issueProjectUnset")}</option>
                 <option value="none">{t("issueCreateNoProject")}</option>
-                {defaultProjectId && !projects.some(item => item.id === defaultProjectId) && (
+                {defaultProjectId && !defaultProject?.archivedAt && !projects.some(item => item.id === defaultProjectId && !item.archivedAt) && (
                   <option value={defaultProjectId}>{defaultProject?.name ?? t("loading")}</option>
                 )}
-                {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {projects.filter(item => !item.archivedAt).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </>}
           </Select>}</Field>
           <Field label={t("issueStatus")}>{props => <Select {...props} value={statusKey} disabled={!steps?.length}

@@ -19,20 +19,37 @@ const projectFields = z.object({
   creator: actorSchema,
   created_at: timestamp,
   updated_at: timestamp,
+  archived_at: timestamp.nullish().transform(value => value ?? null),
+  archived_by: z.string().nullish().transform(value => value ?? null),
   progress: z.object({ done: z.number(), total: z.number(), cancelled: z.number(), percent: z.number() }),
 });
 
 function mapProject<T extends z.infer<typeof projectFields>>({
-  start_date, target_date, workflow_id, member_count, created_at, updated_at, ...project
+  start_date, target_date, workflow_id, member_count, created_at, updated_at, archived_at, archived_by, ...project
 }: T) {
   return {
     ...project, startDate: start_date, targetDate: target_date, workflowId: workflow_id,
     memberCount: member_count, createdAt: created_at, updatedAt: updated_at,
+    archivedAt: archived_at, archivedBy: archived_by,
   };
 }
 
 export const ProjectListItemSchema = projectFields.transform(mapProject);
 export const ProjectSchema = projectFields.extend({ description: z.string() }).transform(mapProject);
+export const ProjectArchiveResultSchema = projectFields.extend({
+  description: z.string(),
+  paused_autopilot_ids: z.array(z.string()).nullish().transform(ids => ids ?? []),
+}).transform(({ paused_autopilot_ids, ...rest }) => ({
+  project: mapProject(rest),
+  pausedAutopilotIds: paused_autopilot_ids,
+}));
+export const ProjectSubscriptionSchema = z.object({
+  subscribed: z.boolean().nullish().transform(value => value ?? false),
+  subscriber_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
+}).transform(({ subscribed, subscriber_count }) => ({
+  subscribed,
+  subscriberCount: subscriber_count,
+}));
 export const ProjectListSchema = z.object({ projects: z.array(ProjectListItemSchema) });
 export const ProjectWorkflowPreviewSchema = z.object({ missing: z.array(statusUsageSchema) });
 
@@ -72,6 +89,8 @@ export function parseProjectMemberResponse(data: unknown): ProjectMember {
 
 export type ProjectVisibility = z.infer<typeof ProjectVisibilitySchema>;
 export type Project = z.infer<typeof ProjectSchema>;
+export type ProjectArchiveResult = z.infer<typeof ProjectArchiveResultSchema>;
+export type ProjectSubscription = z.infer<typeof ProjectSubscriptionSchema>;
 export type ProjectListItem = z.infer<typeof ProjectListItemSchema>;
 export type ProjectList = z.infer<typeof ProjectListSchema> & { truncated: boolean };
 export type ProjectStatus = Project["status"];

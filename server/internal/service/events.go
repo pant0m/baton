@@ -164,6 +164,16 @@ func (s eventSource) publishPin(wsID, userID uuid.UUID) {
 	}
 }
 
+func (s eventSource) publishInboxHints(actor Actor, hints *InboxHints) {
+	if s.publisher == nil || hints == nil {
+		return
+	}
+	for _, hint := range hints.drain() {
+		uid := hint.userID
+		s.publishScoped(hint.workspaceID, actor, &uid, EventInboxChanged, nil)
+	}
+}
+
 const maxIndividualIssueEvents = 20
 
 func (s eventSource) readIssueEventSnapshots(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) []Issue {

@@ -37,6 +37,7 @@ func (h *Handler) autopilotRoutes(_, writes chi.Router) {
 func (h *Handler) writeAutopilotError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrAutopilotNotFound),
+		conflictError(service.ErrProjectArchived, "project_archived"),
 		serviceError{service.ErrAutopilotWebhookInvalid, http.StatusUnauthorized, "unauthorized", service.ErrAutopilotWebhookInvalid.Error()},
 	)
 }

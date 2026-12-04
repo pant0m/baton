@@ -19,13 +19,20 @@ var (
 )
 
 type projectRow struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Status      string     `json:"status"`
-	Priority    string     `json:"priority"`
-	Icon        string     `json:"icon"`
-	Description string     `json:"description"`
-	Lead        *apiPerson `json:"lead"`
+	ID                 string     `json:"id"`
+	Name               string     `json:"name"`
+	Status             string     `json:"status"`
+	Priority           string     `json:"priority"`
+	Icon               string     `json:"icon"`
+	Description        string     `json:"description"`
+	Lead               *apiPerson `json:"lead"`
+	ArchivedAt         *string    `json:"archived_at,omitempty"`
+	PausedAutopilotIDs []string   `json:"paused_autopilot_ids,omitempty"`
+}
+
+type projectSubscriptionRow struct {
+	Subscribed      bool  `json:"subscribed"`
+	SubscriberCount int64 `json:"subscriber_count"`
 }
 
 func (row projectRow) cells() []string { return []string{row.ID, row.Status, row.Name} }
@@ -91,6 +98,10 @@ func projectCommand(deps Deps) *cobra.Command {
 		projectGetCommand(deps),
 		projectCreateCommand(deps),
 		projectUpdateCommand(deps),
+		projectArchiveCommand(deps),
+		projectRestoreCommand(deps),
+		projectSubscribeCommand(deps),
+		projectUnsubscribeCommand(deps),
 		projectActivitiesCommand(deps),
 		projectResourceCommand(deps),
 		projectWorkflowCommand(deps),
@@ -285,6 +296,103 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&icon, "icon", "", "Project icon")
 	cmd.Flags().StringVar(&leadMember, "lead-member", "", "Project lead member UUID or none")
 	return cmd
+}
+
+func projectArchiveCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "archive <project>",
+		Short: "Archive a project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, projectPath(args[0])+"/archive", nil, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []projectRow) error {
+				if err := printTable(cmd, projectColumns, rows, func(row projectRow) []string { return row.cells() }); err != nil {
+					return err
+				}
+				if n := len(rows[0].PausedAutopilotIDs); n > 0 {
+					noun := "autopilots"
+					if n == 1 {
+						noun = "autopilot"
+					}
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), "\nPaused %d %s\n", n, noun)
+					return err
+				}
+				return nil
+			})
+		},
+	}
+}
+
+func projectRestoreCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "restore <project>",
+		Short: "Restore an archived project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, projectPath(args[0])+"/restore", nil, &raw); err != nil {
+				return err
+			}
+			return printProjectResource(cmd, client, raw, false)
+		},
+	}
+}
+
+func projectSubscribeCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "subscribe <project>",
+		Short: "Subscribe to project activity notifications",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runProjectSubscription(cmd, deps, args[0], http.MethodPut, "Subscribed to")
+		},
+	}
+}
+
+func projectUnsubscribeCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "unsubscribe <project>",
+		Short: "Unsubscribe from project activity notifications",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runProjectSubscription(cmd, deps, args[0], http.MethodDelete, "Unsubscribed from")
+		},
+	}
+}
+
+func runProjectSubscription(cmd *cobra.Command, deps Deps, projectID, method, verb string) error {
+	client, err := workspaceClient(cmd, deps)
+	if err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := client.Do(cmd.Context(), method, projectPath(projectID)+"/subscription", nil, &raw); err != nil {
+		return err
+	}
+	if jsonOutput(cmd) {
+		return printJSON(cmd, client, raw)
+	}
+	var sub projectSubscriptionRow
+	if err := json.Unmarshal(raw, &sub); err != nil {
+		return err
+	}
+	noun := "subscribers"
+	if sub.SubscriberCount == 1 {
+		noun = "subscriber"
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s project %s (%d %s)\n", verb, terminalText(projectID), sub.SubscriberCount, noun)
+	return err
 }
 
 func projectResourceCommand(deps Deps) *cobra.Command {
@@ -514,7 +622,11 @@ type projectActivityRow struct {
 }
 
 func (r projectActivityRow) cells() []string {
-	return []string{r.IssueIdentifier, r.Action, r.CreatedAt, r.IssueTitle}
+	issue := r.IssueIdentifier
+	if issue == "" {
+		issue = "-"
+	}
+	return []string{issue, r.Action, r.CreatedAt, r.IssueTitle}
 }
 
 func projectActivitiesCommand(deps Deps) *cobra.Command {

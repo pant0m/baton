@@ -156,6 +156,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 	var queued []db.Run
 	var receipt db.ChatMessage
 	var receiptAudience *uuid.UUID
+	ctx, inboxHints := WithInboxHints(ctx)
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -189,11 +190,15 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		}
 		projectID := pgconv.UUIDPtr(in.ProjectID)
 		if projectID.Valid {
-			if _, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes}); err != nil {
+			project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
+			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
 				}
 				return fmt.Errorf("read project for issue bundle: %w", err)
+			}
+			if project.ArchivedAt.Valid {
+				return ErrProjectArchived
 			}
 		}
 		parentRow := db.Issue{
@@ -530,6 +535,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 	// Publish public issue events with ZERO chat provenance.
 	s.publish(wsID, actor, EventIssueCreated, result.Parent)
 	s.publish(wsID, actor, EventActivityCreated, result.Parent.ID)
+	s.publishInboxHints(actor, inboxHints)
 	for _, sub := range result.Subtasks {
 		s.publish(wsID, actor, EventIssueCreated, sub)
 		s.publish(wsID, actor, EventActivityCreated, sub.ID)

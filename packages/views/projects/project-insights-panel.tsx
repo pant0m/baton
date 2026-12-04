@@ -226,14 +226,24 @@ export function ProjectInsightsPanel({
           <ul className="grid gap-2">
             {recentActivities.map(item => (
               <li key={item.id} className="flex items-baseline justify-between gap-2 text-caption">
-                <NavigationLink
-                  variant="title"
-                  href={paths.issue(workspace.slug, item.issueIdentifier)}
-                  className="min-w-0 truncate text-ink!"
-                >
-                  <span className="mr-1.5 font-mono text-muted">{item.issueIdentifier}</span>
-                  <span>{item.issueTitle}</span>
-                </NavigationLink>
+                {item.issueIdentifier ? (
+                  <NavigationLink
+                    variant="title"
+                    href={paths.issue(workspace.slug, item.issueIdentifier)}
+                    className="min-w-0 truncate text-ink!"
+                  >
+                    <span className="mr-1.5 font-mono text-muted">{item.issueIdentifier}</span>
+                    <span>{item.issueTitle}</span>
+                  </NavigationLink>
+                ) : (
+                  <span className="min-w-0 truncate text-ink">
+                    {item.action === "project_archived"
+                      ? t("projectActivityArchivedShort")
+                      : item.action === "project_restored"
+                        ? t("projectActivityRestoredShort")
+                        : t("projectTabActivity")}
+                  </span>
+                )}
                 <span className="shrink-0 text-dense text-muted">{formatRelativeTime(item.createdAt)}</span>
               </li>
             ))}

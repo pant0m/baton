@@ -1,8 +1,10 @@
 import type { Member, ProjectListItem } from "@baton/core";
 import { describe, expect, test } from "vitest";
 import {
+  canArchiveProject,
   filterProjects,
   groupProjects,
+  isProjectArchived,
   isProjectOverdue,
   projectScopeCounts,
   sortProjects,
@@ -28,6 +30,8 @@ function makeProject(id: string, overrides: Partial<ProjectListItem> = {}): Proj
     creator: { type: "member", id: "alice" },
     createdAt: now,
     updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
     progress: { done: 2, total: 4, cancelled: 0, percent: 50 },
     ...overrides,
   };
@@ -38,12 +42,19 @@ describe("project-list-model", () => {
   const p2 = makeProject("2", { name: "Beacon", status: "planned", priority: "low", lead: { type: "member", id: "bob" }, targetDate: "2026-12-20", progress: { done: 3, total: 4, cancelled: 0, percent: 75 } });
   const p3 = makeProject("3", { name: "Cobalt", status: "completed", priority: "high", lead: null, targetDate: "2026-11-01", progress: { done: 4, total: 4, cancelled: 0, percent: 100 } });
   const p4 = makeProject("4", { name: "Delta", status: "cancelled", priority: "none", lead: null, targetDate: null, progress: { done: 0, total: 2, cancelled: 2, percent: 0 } });
+  const p5 = makeProject("5", { name: "Echo", status: "in_progress", priority: "high", targetDate: "2026-10-01", archivedAt: now, archivedBy: "alice" });
   const all = [p1, p2, p3, p4];
+  const withArchived = [...all, p5];
 
   test("computes lifecycle scope counts and filters by scope, priority, lead, and search", () => {
-    expect(projectScopeCounts(all)).toEqual({ all: 4, active: 2, closed: 2 });
-    expect(filterProjects(all, { scope: "active", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["1", "2"]);
-    expect(filterProjects(all, { scope: "closed", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["3", "4"]);
+    expect(projectScopeCounts(all)).toEqual({ all: 4, active: 2, closed: 2, archived: 0 });
+    expect(projectScopeCounts(withArchived)).toEqual({ all: 4, active: 2, closed: 2, archived: 1 });
+    expect(filterProjects(withArchived, { scope: "all", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["1", "2", "3", "4"]);
+    expect(filterProjects(withArchived, { scope: "active", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["1", "2"]);
+    expect(filterProjects(withArchived, { scope: "closed", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["3", "4"]);
+    expect(filterProjects(withArchived, { scope: "archived", search: "", status: "", priority: "", lead: "" }).map(p => p.id)).toEqual(["5"]);
+    expect(isProjectArchived(p5)).toBe(true);
+    expect(isProjectArchived(p1)).toBe(false);
     expect(filterProjects(all, { scope: "all", search: "", status: "", priority: "urgent", lead: "" }).map(p => p.id)).toEqual(["1"]);
     expect(filterProjects(all, { scope: "all", search: "", status: "", priority: "", lead: "none" }).map(p => p.id)).toEqual(["3", "4"]);
     expect(filterProjects(all, { scope: "all", search: "", status: "", priority: "", lead: "member:bob" }).map(p => p.id)).toEqual(["2"]);
@@ -72,5 +83,20 @@ describe("project-list-model", () => {
     expect(isProjectOverdue(p2, "2026-12-01")).toBe(false);
     expect(isProjectOverdue(p3, "2026-12-01")).toBe(false);
     expect(isProjectOverdue(p4, "2026-12-01")).toBe(false);
+    expect(isProjectOverdue(p5, "2026-12-01")).toBe(false);
+  });
+
+  test("checks archive/restore permission for owner, admin, creator, lead, and project member lead", () => {
+    expect(canArchiveProject(p2, "owner", "other")).toBe(true);
+    expect(canArchiveProject(p2, "admin", "other")).toBe(true);
+    expect(canArchiveProject(p2, "member", "alice")).toBe(true); // creator
+    expect(canArchiveProject(p2, "member", "bob")).toBe(true); // lead
+    expect(canArchiveProject(p2, "member", "carol")).toBe(false);
+    expect(canArchiveProject(p2, "member", "carol", [
+      { projectId: "2", userId: "carol", role: "member", name: "Carol", email: "c@example.test", avatar: "", addedBy: "alice", createdAt: now },
+    ])).toBe(false);
+    expect(canArchiveProject(p2, "member", "carol", [
+      { projectId: "2", userId: "carol", role: "lead", name: "Carol", email: "c@example.test", avatar: "", addedBy: "alice", createdAt: now },
+    ])).toBe(true);
   });
 });

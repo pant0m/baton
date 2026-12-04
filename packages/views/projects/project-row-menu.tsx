@@ -166,23 +166,29 @@ export function buildProjectActionItems({
   project,
   workspaceSlug,
   pinned,
+  canArchive,
   canDelete,
   onUpdate,
   onTogglePin,
   onCopyLink,
   onCopyMarkdown,
   onEdit,
+  onArchive,
+  onRestore,
   onDelete,
 }: {
   project: ProjectListItem;
   workspaceSlug: string;
   pinned: boolean;
+  canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
   onTogglePin: () => void;
   onCopyLink: () => void;
   onCopyMarkdown: () => void;
   onEdit: () => void;
+  onArchive?: () => void;
+  onRestore?: () => void;
   onDelete: () => void;
 }): MenuItem[] {
   const items: MenuItem[] = [
@@ -242,6 +248,24 @@ export function buildProjectActionItems({
     },
   ];
 
+  if (canArchive) {
+    if (project.archivedAt) {
+      if (onRestore) {
+        items.push({
+          id: "restore",
+          label: t("projectRestore"),
+          onSelect: onRestore,
+        });
+      }
+    } else if (onArchive) {
+      items.push({
+        id: "archive",
+        label: t("projectArchive"),
+        onSelect: onArchive,
+      });
+    }
+  }
+
   if (canDelete) {
     items.push({
       id: "delete",
@@ -259,35 +283,44 @@ export function ProjectRowActionsMenu({
   project,
   workspaceSlug,
   pinned,
+  canArchive,
   canDelete,
   onUpdate,
   onTogglePin,
   onCopyLink,
   onCopyMarkdown,
   onEdit,
+  onArchive,
+  onRestore,
   onDelete,
 }: {
   project: ProjectListItem;
   workspaceSlug: string;
   pinned: boolean;
+  canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
   onTogglePin: () => void;
   onCopyLink: () => void;
   onCopyMarkdown: () => void;
   onEdit: () => void;
+  onArchive?: () => void;
+  onRestore?: () => void;
   onDelete: () => void;
 }) {
   const items = buildProjectActionItems({
     project,
     workspaceSlug,
     pinned,
+    canArchive,
     canDelete,
     onUpdate,
     onTogglePin,
     onCopyLink,
     onCopyMarkdown,
     onEdit,
+    onArchive,
+    onRestore,
     onDelete,
   });
 

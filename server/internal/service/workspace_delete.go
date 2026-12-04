@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -112,6 +113,15 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 		{"issue details", q.PurgeWorkspaceIssueDetails},
 		{"settings", q.PurgeWorkspaceSettings},
 		{"project and workflow details", q.PurgeWorkspaceProjectWorkflowDetails},
+		{"project activity details", func(ctx context.Context, wsID uuid.UUID) (int64, error) {
+			n, err := q.PurgeWorkspaceProjectActivityDetails(ctx, wsID)
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+				// Tables added after migration 079 do not exist yet during older migration tests.
+				return 0, nil
+			}
+			return n, err
+		}},
 		{"document details", q.PurgeWorkspaceDocumentDetails},
 		{"discussion details", q.PurgeWorkspaceDiscussionDetails},
 		{"agent details", q.PurgeWorkspaceAgentDetails},

@@ -438,11 +438,14 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		}
 		return err
 	}
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		inboxHints.reset()
 		return create(tx, false)
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			inboxHints.reset()
 			return create(tx, true)
 		})
 	}
@@ -471,6 +474,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			s.publish(wsID, actor, EventIssueUpdated, *effects.assignedIssue)
 			s.publish(wsID, actor, EventActivityCreated, effects.assignedIssue.ID)
 		}
+		s.publishInboxHints(actor, inboxHints)
 		if startedIssue != nil {
 			s.publish(wsID, actor, EventIssueUpdated, *startedIssue)
 		}

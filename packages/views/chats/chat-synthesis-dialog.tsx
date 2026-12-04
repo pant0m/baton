@@ -450,7 +450,7 @@ export function ChatSynthesisDialog({
                         onChange={event => setProjectId(event.currentTarget.value)}
                       >
                         <option value="">{t("issueCreateNoProject")}</option>
-                        {(projectsQuery.data?.projects ?? []).map(project => (
+                        {(projectsQuery.data?.projects ?? []).filter(project => !project.archivedAt).map(project => (
                           <option key={project.id} value={project.id}>{project.name}</option>
                         ))}
                       </Select>

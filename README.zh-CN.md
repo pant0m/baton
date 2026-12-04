@@ -272,7 +272,7 @@ make update                            # 拉取最新代码、执行数据库迁
   - 在任务或项目详情页，可点「把当前页加为上下文」为下一条消息加上引用。发送前可移除，离开该页会清除选择。对话输入 `@` 时优先列出当前页和最多八个最近访问的任务或项目。新一轮执行会收到引用任务的描述和近期评论，范围限于发信人当时可查看的任务。
   - 智能体详情页在「发起私密对话」旁有「快捷对话」按钮；小队详情页的成员名单里，每个未归档的智能体都有「对话」按钮。两者都会打开快捷对话浮窗，并把该智能体排在首位标为「推荐」。
 - 项目列表与详情、「我的任务」、全局命令面板与快捷操作：
-  - **项目列表与详情**：支持按范围（全部 / 活跃 / 已结束）、状态、优先级和负责人筛选，支持表格与看板布局切换、排序、分组、可隐藏列、行内直接修改状态/优先级/负责人、逾期提示以及行操作/右键菜单（置顶、复制链接或 Markdown 标题链接、编辑、删除）。项目详情页在「任务 / 概览 / 文档 / 动态」四个标签页之间保持右侧可折叠详情侧栏（并同步 `?tab=` 参数），提供行内属性编辑、概览页行内图标/标题/说明编辑（切换标签时自动落盘）、按负责人/标签的任务分布以及近期动态摘要。
+  - **项目列表与详情**：支持按范围（全部 / 活跃 / 已结束 / 已归档）、状态、优先级和负责人筛选，支持表格与看板布局切换、排序、分组、可隐藏列、行内直接修改状态/优先级/负责人、逾期提示以及行操作/右键菜单（置顶、复制链接或 Markdown 标题链接、编辑、归档/恢复、删除）。归档项目会将其移出默认列表、在同一事务暂停关联的活跃自动驾驶，并拒绝向其中新建或移入任务（`409 project_archived`），已有任务不受影响；恢复不会自动重启已暂停的自动驾驶。项目详情页在「任务 / 概览 / 文档 / 动态」四个标签页之间保持右侧可折叠详情侧栏（并同步 `?tab=` 参数），提供归档横幅与恢复入口、仅成员可用的「订阅 / 已订阅」开关及订阅计数（将项目新任务、任务状态/负责人变更、项目状态变更与归档/恢复推送到收件箱，不通知操作者本人且不与已有任务通知重复）、行内属性编辑、概览页行内图标/标题/说明编辑（切换标签时自动落盘）、按负责人/标签的任务分布以及近期动态摘要。
   - **我的任务与内置视图**：「我的任务」支持「指派给我 / 进行中 / 我创建的 / 我的智能体 / 全部」五种范围（同步 `?scope=` 参数）及搜索、优先级筛选、隐藏已结束、排序与按状态分组，与任务导航栏内置的「运行中」「已订阅」视图协同工作。
   - **全局命令面板（`⌘K` / `Ctrl+K`）与任务页快捷键**：支持 `>`（命令）、`#`（任务）、`@`（成员/智能体/小队）前缀筛选，覆盖最近访问、成员、内置与保存视图、自动化和工作区切换，对匹配标题高亮并支持精确任务编号免防抖直查与 `⌘↵` / `Ctrl+↵` 新标签页打开；在任务或项目详情页自动提供上下文二级子菜单。
   - **快捷操作校验**：服务端与表单均拒绝提示词正文中的未插值 `{{…}}` 占位符（反引号代码内除外）和内嵌 `mention://` 链接，并在设置页与命令面板中标出目标已归档或不可用的快捷操作。
@@ -338,6 +338,10 @@ baton runtime models '<运行时 UUID>'
 baton skill list
 baton status list
 baton project list
+baton project archive <项目 UUID>
+baton project restore <项目 UUID>
+baton project subscribe <项目 UUID>
+baton project unsubscribe <项目 UUID>
 baton squad list
 ```
 
@@ -345,7 +349,7 @@ baton squad list
 
 用 `baton squad get <小队 UUID>` 查看队长和成员；`--assignee` 与 `baton issue assign` 支持 `me`、`none`、`member:<UUID>`、`agent:<UUID>` 和 `squad:<UUID>`（智能体与小队的 UUID 可由 `baton agent list`、`baton squad list` 查询）。
 
-对应 MCP 工具覆盖任务读写、批量更新（`baton_batch_update_issues`）、子任务与 PR 查询（`baton_list_issue_children`、`baton_list_issue_pull_requests`）、工作区与成员查询（`baton_get_workspace`、`baton_list_members`、`baton_search`）、项目资源与工作流（`baton_project_activities`、`baton_project_resource_*`、`baton_project_workflow_*`）、智能体与复制（`baton_create_agent`、`baton_copy_agent`、`baton_list_runtimes`、`baton_list_runtime_models`）、收件箱、唤醒更新（`baton_wakeup_update`）以及自动驾驶定时预览（`baton_autopilot_cron_preview`）。接力官运行按发起成员权限操作工作区资源，其他任务运行只能编辑自己的任务。创建或复制智能体、查询运行时模型及配置自动驾驶需要工作区管理员身份，管理员发起的接力官运行也可使用。
+对应 MCP 工具覆盖任务读写、批量更新（`baton_batch_update_issues`）、子任务与 PR 查询（`baton_list_issue_children`、`baton_list_issue_pull_requests`）、工作区与成员查询（`baton_get_workspace`、`baton_list_members`、`baton_search`）、项目资源与工作流（`baton_project_archive`、`baton_project_restore`、`baton_project_activities`、`baton_project_resource_*`、`baton_project_workflow_*`）、智能体与复制（`baton_create_agent`、`baton_copy_agent`、`baton_list_runtimes`、`baton_list_runtime_models`）、收件箱、唤醒更新（`baton_wakeup_update`）以及自动驾驶定时预览（`baton_autopilot_cron_preview`）。接力官运行按发起成员权限操作工作区资源，其他任务运行只能编辑自己的任务。创建或复制智能体、查询运行时模型及配置自动驾驶需要工作区管理员身份，管理员发起的接力官运行也可使用。
 
 默认显示表格。任务、评论和小队表格在能查到成员、智能体或小队名称时显示名称，否则回退显示类型和 ID。`--output json` 输出接口返回的对象或列表，可供脚本使用，访问令牌会在 JSON 的键和值中隐藏。此格式可能包含控制字符，请通过管道传给下游程序，避免直接在终端查看。任务列表还有更多结果或评论列表被截断时，提示写入标准错误。创建任务可不填描述，填写时可选 `--description`、`--description-file` 或用单独的 `-` 从标准输入读取。添加评论需要在 `--body`、`--body-file` 和 `-` 中选择一种，也可用 `--reply-to <评论 UUID>` 回复。创建时省略 `--project` 和 `--assignee` 会沿用服务端规则，显式传入 `none` 则指定为空。
 

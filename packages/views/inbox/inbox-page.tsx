@@ -69,6 +69,12 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   pr_merged: { label: "inboxKindPrMerged", tone: "success" },
   autopilot_triggered: { label: "inboxKindAutopilotTriggered", tone: "neutral" },
   autopilot: { label: "inboxKindAutopilotTriggered", tone: "neutral" },
+  project_issue_added: { label: "inboxKindProjectIssueAdded", tone: "info" },
+  project_issue_status_changed: { label: "inboxKindProjectIssueStatusChanged", tone: "info" },
+  project_issue_assignee_changed: { label: "inboxKindProjectIssueAssigneeChanged", tone: "info" },
+  project_status_changed: { label: "inboxKindProjectStatusChanged", tone: "info" },
+  project_archived: { label: "inboxKindProjectArchived", tone: "warning" },
+  project_restored: { label: "inboxKindProjectRestored", tone: "success" },
 };
 
 function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): string {
@@ -95,6 +101,7 @@ function inboxItemTarget(slug: string, item: InboxItem) {
   }
   const issue = item.issueIdentifier || item.issueId;
   if (issue) return paths.issue(slug, issue);
+  if (item.details?.project_id) return paths.project(slug, item.details.project_id);
   if (item.details?.run_id) return paths.run(slug, item.details.run_id);
 }
 

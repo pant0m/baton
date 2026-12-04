@@ -844,23 +844,37 @@ type PluginFile struct {
 }
 
 type Project struct {
-	ID          uuid.UUID   `json:"id"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	Name        string      `json:"name"`
-	Icon        string      `json:"icon"`
-	Description string      `json:"description"`
-	Status      string      `json:"status"`
-	Priority    string      `json:"priority"`
-	LeadType    pgtype.Text `json:"lead_type"`
-	LeadID      pgtype.UUID `json:"lead_id"`
-	StartDate   pgtype.Date `json:"start_date"`
-	TargetDate  pgtype.Date `json:"target_date"`
-	WorkflowID  uuid.UUID   `json:"workflow_id"`
-	CreatorType string      `json:"creator_type"`
-	CreatorID   uuid.UUID   `json:"creator_id"`
-	CreatedAt   time.Time   `json:"created_at"`
-	UpdatedAt   time.Time   `json:"updated_at"`
-	Visibility  string      `json:"visibility"`
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Icon        string             `json:"icon"`
+	Description string             `json:"description"`
+	Status      string             `json:"status"`
+	Priority    string             `json:"priority"`
+	LeadType    pgtype.Text        `json:"lead_type"`
+	LeadID      pgtype.UUID        `json:"lead_id"`
+	StartDate   pgtype.Date        `json:"start_date"`
+	TargetDate  pgtype.Date        `json:"target_date"`
+	WorkflowID  uuid.UUID          `json:"workflow_id"`
+	CreatorType string             `json:"creator_type"`
+	CreatorID   uuid.UUID          `json:"creator_id"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	Visibility  string             `json:"visibility"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	ArchivedBy  pgtype.UUID        `json:"archived_by"`
+}
+
+type ProjectActivity struct {
+	ID          int64     `json:"id"`
+	PublicID    uuid.UUID `json:"public_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	ActorType   string    `json:"actor_type"`
+	ActorID     uuid.UUID `json:"actor_id"`
+	Action      string    `json:"action"`
+	Details     []byte    `json:"details"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type ProjectMember struct {
@@ -884,6 +898,13 @@ type ProjectResource struct {
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 	VerificationPolicy []byte    `json:"verification_policy"`
+}
+
+type ProjectSubscriber struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type QuickAction struct {

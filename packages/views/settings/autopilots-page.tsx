@@ -522,7 +522,7 @@ function AutopilotFormDialog({
   onClose,
 }: {
   autopilot?: Autopilot;
-  projects: readonly Pick<Project, "id" | "name" | "icon">[];
+  projects: readonly Pick<Project, "id" | "name" | "icon" | "archivedAt">[];
   statuses?: readonly Status[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
@@ -1004,7 +1004,7 @@ function AutopilotFormDialog({
                     onChange={event => setProjectId(event.currentTarget.value)}
                   >
                     <option value="">{t("autopilotProjectNone")}</option>
-                    {projects.map(project => (
+                    {projects.filter(project => !project.archivedAt || project.id === projectId).map(project => (
                       <option key={project.id} value={project.id}>{project.name}</option>
                     ))}
                   </Select>

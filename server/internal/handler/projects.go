@@ -14,6 +14,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 type projectPerson struct {
@@ -36,7 +37,14 @@ type projectListItem struct {
 	Creator     projectPerson           `json:"creator"`
 	CreatedAt   time.Time               `json:"created_at"`
 	UpdatedAt   time.Time               `json:"updated_at"`
+	ArchivedAt  *time.Time              `json:"archived_at"`
+	ArchivedBy  *uuid.UUID              `json:"archived_by"`
 	Progress    projectProgressResponse `json:"progress"`
+}
+
+type projectArchiveResponse struct {
+	projectResponse
+	PausedAutopilotIDs []uuid.UUID `json:"paused_autopilot_ids"`
 }
 
 type projectResponse struct {
@@ -71,6 +79,7 @@ func toProjectResponse(row service.Project) projectResponse {
 			Status: row.Status, Priority: row.Priority, Visibility: row.Visibility, LeadType: row.LeadType, LeadID: row.LeadID,
 			StartDate: row.StartDate, TargetDate: row.TargetDate, WorkflowID: row.WorkflowID,
 			CreatorType: row.CreatorType, CreatorID: row.CreatorID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			ArchivedAt: row.ArchivedAt, ArchivedBy: row.ArchivedBy,
 			MemberCount: row.MemberCount,
 		},
 		Progress: row.Progress,
@@ -90,6 +99,7 @@ func toProjectListItem(row service.ProjectListItem) projectListItem {
 		WorkflowID: row.WorkflowID,
 		Progress:   projectProgressResponse(row.Progress),
 		Creator:    projectPerson{Type: row.CreatorType, ID: row.CreatorID}, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		ArchivedAt: pgconv.PtrTimestamptz(row.ArchivedAt), ArchivedBy: pgconv.PtrUUID(row.ArchivedBy),
 	}
 	if row.LeadType.Valid && row.LeadID.Valid {
 		out.Lead = &projectPerson{Type: row.LeadType.String, ID: row.LeadID.Bytes}
@@ -228,9 +238,14 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 type projectActivityResponse struct {
-	issueActivityResponse
-	IssueIdentifier string `json:"issue_identifier"`
-	IssueTitle      string `json:"issue_title"`
+	ID              uuid.UUID       `json:"id"`
+	IssueID         *uuid.UUID      `json:"issue_id"`
+	Actor           projectPerson   `json:"actor"`
+	Action          string          `json:"action"`
+	Details         json.RawMessage `json:"details"`
+	CreatedAt       time.Time       `json:"created_at"`
+	IssueIdentifier string          `json:"issue_identifier"`
+	IssueTitle      string          `json:"issue_title"`
 }
 
 func (h *Handler) listProjectActivities(w http.ResponseWriter, r *http.Request) {
@@ -246,15 +261,22 @@ func (h *Handler) listProjectActivities(w http.ResponseWriter, r *http.Request) 
 	}
 	out := make([]projectActivityResponse, 0, len(rows))
 	for _, row := range rows {
+		var issueID *uuid.UUID
+		if !row.ProjectLevel {
+			iid := row.IssueID
+			issueID = &iid
+		}
+		details := json.RawMessage(row.Details)
+		if len(details) == 0 {
+			details = json.RawMessage("{}")
+		}
 		out = append(out, projectActivityResponse{
-			issueActivityResponse: issueActivityResponse{
-				ID:        row.PublicID,
-				IssueID:   row.IssueID,
-				Actor:     projectPerson{Type: row.ActorType, ID: row.ActorID},
-				Action:    row.Action,
-				Details:   row.Details,
-				CreatedAt: row.CreatedAt,
-			},
+			ID:              row.PublicID,
+			IssueID:         issueID,
+			Actor:           projectPerson{Type: row.ActorType, ID: row.ActorID},
+			Action:          row.Action,
+			Details:         details,
+			CreatedAt:       row.CreatedAt,
 			IssueIdentifier: row.IssueIdentifier,
 			IssueTitle:      row.IssueTitle,
 		})
@@ -297,6 +319,77 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toProjectResponse(project))
+}
+
+func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	originator, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, role := actorUserAndRole(r.Context(), member)
+	result, err := h.projects.Archive(r.Context(), workspace.ID, id, originator, role)
+	if err != nil {
+		h.writeProjectError(w, "archive project", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, projectArchiveResponse{
+		projectResponse:    toProjectResponse(result.Project),
+		PausedAutopilotIDs: result.PausedAutopilotIDs,
+	})
+}
+
+func (h *Handler) restoreProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	originator, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	_, role := actorUserAndRole(r.Context(), member)
+	project, err := h.projects.Restore(r.Context(), workspace.ID, id, originator, role)
+	if err != nil {
+		h.writeProjectError(w, "restore project", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toProjectResponse(project))
+}
+
+func (h *Handler) getProjectSubscription(w http.ResponseWriter, r *http.Request) {
+	h.handleProjectSubscription(w, r, nil)
+}
+
+func (h *Handler) subscribeProject(w http.ResponseWriter, r *http.Request) {
+	subscribed := true
+	h.handleProjectSubscription(w, r, &subscribed)
+}
+
+func (h *Handler) unsubscribeProject(w http.ResponseWriter, r *http.Request) {
+	subscribed := false
+	h.handleProjectSubscription(w, r, &subscribed)
+}
+
+func (h *Handler) handleProjectSubscription(w http.ResponseWriter, r *http.Request, set *bool) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	if !ok {
+		return
+	}
+	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.projects.Subscription(r.Context(), workspace.ID, id, member.UserID, set)
+	if err != nil {
+		h.writeProjectError(w, "project subscription", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -588,9 +681,11 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 		notFoundError(service.ErrProjectMemberNotFound),
 		notFoundError(service.ErrProjectResourceNotFound),
 		forbiddenError(service.ErrProjectForbidden),
+		forbiddenError(service.ErrProjectArchiveForbidden),
 		forbiddenError(service.ErrProjectDeleteForbidden),
 		forbiddenError(service.ErrProjectLeadForbidden),
 		forbiddenError(service.ErrProjectWorkflowForbidden),
+		conflictError(service.ErrProjectArchived, "project_archived"),
 		serviceError{service.ErrNotSupportedYet, http.StatusBadRequest, "not_supported_yet", "agent and squad project leads are not supported yet"},
 		serviceError{service.ErrDuplicateResource, http.StatusConflict, "duplicate_resource", service.ErrDuplicateResource.Error()},
 		serviceError{service.ErrWorktreeUnsupported, http.StatusUnprocessableEntity, "runtime_worktree_unsupported", service.ErrWorktreeUnsupported.Error()},

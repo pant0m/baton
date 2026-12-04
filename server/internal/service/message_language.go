@@ -41,6 +41,12 @@ func inboxIssueTitle(preference, kind, identifier, title string) string {
 		summary = locale.Text(preference, "待你验收", "Review requested on")
 	case "run_failed":
 		summary = locale.Text(preference, "运行失败", "Run failed on")
+	case ProjectInboxIssueAdded:
+		summary = locale.Text(preference, "项目新任务", "New in project")
+	case ProjectInboxIssueStatusChanged:
+		summary = locale.Text(preference, "状态已更新", "Status changed on")
+	case ProjectInboxIssueAssigneeChanged:
+		summary = locale.Text(preference, "负责人已更新", "Assignee changed on")
 	default:
 		return title
 	}

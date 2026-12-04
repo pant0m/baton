@@ -104,7 +104,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 		return ws.ID
 	}
 	ws, other := create("acme"), create("other")
-	agent, workflow, issue, comment, chat, folder, channel := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	agent, workflow, project, issue, comment, chat, folder, channel := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -113,7 +113,9 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	}
 	exec("INSERT INTO agents (workspace_id, created_by, id, name, created_at, updated_at) VALUES ($1,$2,$3,'Agent',now(),now())", ws, owner, agent)
 	exec("INSERT INTO workflows (workspace_id, id, name, created_at, updated_at) VALUES ($1,$2,'Flow',now(),now())", ws, workflow)
-	exec("INSERT INTO projects (workspace_id, creator_id, workflow_id, name, creator_type, created_at, updated_at) VALUES ($1,$2,$3,'Project','member',now(),now())", ws, owner, workflow)
+	exec("INSERT INTO projects (workspace_id, id, creator_id, workflow_id, name, creator_type, created_at, updated_at) VALUES ($1,$2,$3,$4,'Project','member',now(),now())", ws, project, owner, workflow)
+	exec("INSERT INTO project_subscribers (workspace_id, project_id, user_id, created_at) VALUES ($1,$2,$3,now())", ws, project, owner)
+	exec("INSERT INTO project_activities (workspace_id, project_id, actor_type, actor_id, action, created_at) VALUES ($1,$2,'member',$3,'project_archived',now())", ws, project, owner)
 	exec("INSERT INTO issues (workspace_id, creator_id, id, number, title, status_key, priority, creator_type, position, created_at, updated_at) VALUES ($1,$2,$3,1,'Issue','todo','none','member',0,now(),now())", ws, owner, issue)
 	exec("INSERT INTO comments (workspace_id, author_id, issue_id, id, author_type, body, created_at, updated_at) VALUES ($1,$2,$3,$4,'member','Comment',now(),now())", ws, owner, issue, comment)
 	exec("INSERT INTO attachments (workspace_id, uploader_id, issue_id, comment_id, id, uploader_type, filename, storage_key, created_at, bound_at) VALUES ($1,$2,$3,$4,gen_random_uuid(),'member','bound.txt','files/bound',now(),now())", ws, owner, issue, comment)

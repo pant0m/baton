@@ -210,6 +210,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 	var issueID uuid.UUID
 	var formerReviewer uuid.UUID
 	var reassigned db.IssueReview
+	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
@@ -259,7 +260,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		if err != nil {
 			return err
 		}
-		if err := RecordIssueActivities(ctx, q, actor, &row, current, IssueActivityContext{}); err != nil {
+		if err := RecordIssueActivities(ctx, q, actor, &row, current, IssueActivityContext{SkipProjectInbox: []uuid.UUID{reviewer}}); err != nil {
 			return err
 		}
 		issueID = row.ID
@@ -270,6 +271,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 	})
 	if err == nil && issueID != uuid.Nil {
 		s.Inbox.publishInboxChanged(ws, formerReviewer, actor)
+		s.publishInboxHints(actor, inboxHints)
 		s.publish(ws, actor, EventActivityCreated, issueID)
 		if row, readErr := s.Get(ctx, ws, issueID.String()); readErr == nil {
 			s.publish(ws, actor, EventIssueUpdated, row)

@@ -136,6 +136,8 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
     workflowId: "wf-default",
     createdAt: now,
     updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
     progress: { done: 1, total: 4, cancelled: 0, percent: 25 },
     visibility: "private",
     memberCount: 1,
