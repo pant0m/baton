@@ -4,10 +4,14 @@ import {
   paths, sessionsQueryOptions, useRevokeOtherSessionsMutation, useRevokeSessionMutation, useUpdateMeMutation,
   type AuthSession, type SessionAuthMethod, type UpdateMeInput,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, Field, Input, Select, Textarea } from "@baton/ui";
+import {
+  Avatar, Badge, Button, Callout, Combobox, Field, Input, Select, Textarea,
+  type ComboboxGroup, type ComboboxLabels,
+} from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { errorMessage } from "../shared/error-message";
+import { useMemo, useState, type FormEvent } from "react";
+import { errorMessage, validationField } from "../shared/error-message";
+import { detectBrowserTimezone } from "../shared/timezone";
 import { formatDateTimeShort, loadLanguage, t, useLanguage, type MessageKey } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
@@ -36,6 +40,7 @@ export function ProfileSettingsPage() {
         avatar={me.user.avatar}
       />
       <InterfaceLanguageCard />
+      <TimezoneCard key={`tz:${me.user.id}`} storedTimezone={me.user.timezone} />
       <SettingsCard title={t("profileWorkspaces")} description={t("profileWorkspacesHint")}>
         <ul aria-label={t("profileWorkspaces")} className="-mx-5 -mb-4 divide-y divide-divider border-t border-divider">
           {me.workspaces.map(workspace => (
@@ -90,6 +95,154 @@ function InterfaceLanguageCard() {
     </Select>
     {error !== undefined && <Callout tone="warning" role="alert">{errorMessage(error)}</Callout>}
   </SettingsCard>;
+}
+
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "Asia/Shanghai",
+  "Asia/Tokyo",
+  "Asia/Singapore",
+  "Asia/Hong_Kong",
+  "Asia/Seoul",
+  "Europe/London",
+  "Europe/Berlin",
+  "Europe/Paris",
+  "America/New_York",
+  "America/Chicago",
+  "America/Los_Angeles",
+  "Australia/Sydney",
+] as const;
+
+function listSupportedTimezones(extras: readonly (string | null)[]): string[] {
+  const supported = (Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] })
+    .supportedValuesOf?.("timeZone");
+  const set = new Set<string>(supported && supported.length > 0 ? supported : FALLBACK_TIMEZONES);
+  set.add("UTC");
+  for (const extra of extras) {
+    const trimmed = extra?.trim();
+    if (trimmed) set.add(trimmed);
+  }
+  return [...set].sort((left, right) => {
+    if (left === "UTC") return -1;
+    if (right === "UTC") return 1;
+    return left.localeCompare(right);
+  });
+}
+
+function buildTimezoneGroups(extras: readonly (string | null)[]): ComboboxGroup[] {
+  const byRegion = new Map<string, { value: string; label: string }[]>();
+  const ungrouped: { value: string; label: string }[] = [];
+  for (const tz of listSupportedTimezones(extras)) {
+    const slash = tz.indexOf("/");
+    if (slash < 0) {
+      ungrouped.push({ value: tz, label: tz });
+      continue;
+    }
+    const region = tz.slice(0, slash);
+    const items = byRegion.get(region);
+    if (items) items.push({ value: tz, label: tz });
+    else byRegion.set(region, [{ value: tz, label: tz }]);
+  }
+  const groups: ComboboxGroup[] = [];
+  if (ungrouped.length > 0) groups.push({ options: ungrouped });
+  for (const [label, options] of byRegion) groups.push({ label, options });
+  return groups;
+}
+
+const timezoneComboboxLabels: ComboboxLabels = {
+  get list() { return t("profileTimezoneList"); },
+  get loading() { return t("loading"); },
+  get noMatches() { return t("profileTimezoneNoMatches"); },
+  custom: value => value,
+};
+
+function TimezoneCard({ storedTimezone }: { storedTimezone: string | null }) {
+  const update = useUpdateMeMutation(useApi());
+  const [detected] = useState<string | null>(() => detectBrowserTimezone());
+  const [draft, setDraft] = useState<string | undefined>(() =>
+    storedTimezone === null ? (detected ?? undefined) : undefined,
+  );
+  const [error, setError] = useState<SettingsError>();
+  const [saved, setSaved] = useState(false);
+
+  const value = draft ?? storedTimezone ?? "";
+  const effectiveValue = value.trim() || null;
+  const dirty = effectiveValue !== storedTimezone;
+  const isPrefilled = storedTimezone === null && detected !== null && draft === detected;
+  const groups = useMemo(() => buildTimezoneGroups([storedTimezone, detected]), [storedTimezone, detected]);
+  const pinned = [{ value: "", label: t("profileTimezoneUnset") }];
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!dirty) return;
+    setError(undefined);
+    try {
+      await update.mutateAsync({ timezone: effectiveValue });
+      setDraft(undefined);
+      setSaved(true);
+    } catch (cause) {
+      const field = validationField(cause);
+      setError({ field, message: field === "timezone" ? t("profileTimezoneInvalid") : errorMessage(cause) });
+    }
+  }
+
+  return (
+    <form noValidate onSubmit={event => { void submit(event); }}>
+      <SettingsCard
+        title={t("profileTimezone")}
+        description={t("profileTimezoneHint")}
+        footer={<>
+          <SavedStatus visible={saved && draft === undefined} />
+          <Button type="submit" variant="secondary" size="sm" loading={update.isPending} disabled={!dirty}>
+            {t("profileTimezoneSave")}
+          </Button>
+        </>}
+      >
+        <div className="max-w-lg">
+          <Field
+            label={t("profileTimezone")}
+            hint={isPrefilled ? t("profileTimezonePrefilledHint") : undefined}
+            error={error?.field === "timezone" ? error.message : undefined}
+          >
+            {props => (
+              <Combobox
+                {...props}
+                value={value}
+                groups={groups}
+                pinned={pinned}
+                disabled={update.isPending}
+                placeholder={t("profileTimezonePlaceholder")}
+                labels={timezoneComboboxLabels}
+                onChange={next => {
+                  setDraft(next);
+                  setSaved(false);
+                  setError(undefined);
+                }}
+                trailing={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={update.isPending || value === ""}
+                    onClick={() => {
+                      setDraft("");
+                      setSaved(false);
+                      setError(undefined);
+                    }}
+                  >
+                    {t("profileTimezoneClear")}
+                  </Button>
+                }
+              />
+            )}
+          </Field>
+        </div>
+        {error && error.field !== "timezone" && (
+          <Callout tone="warning" role="alert">{error.message}</Callout>
+        )}
+      </SettingsCard>
+    </form>
+  );
 }
 
 const ABOUT_ME_MAX_LENGTH = 2000;

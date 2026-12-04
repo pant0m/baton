@@ -126,6 +126,7 @@ export interface UpdateMeInput {
   avatar?: string;
   interfaceLanguage?: InterfaceLanguage;
   interfaceLanguageIfUnset?: boolean;
+  timezone?: string | null;
 }
 
 export type RunExportFormat = "html" | "mermaid";

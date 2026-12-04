@@ -50,6 +50,7 @@ import { ChatToolSteps } from "./chat-tool-steps";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
+import { detectBrowserTimezone } from "../shared/timezone";
 import { formatCompactDuration, formatRunTimeWindow } from "../runs/run-display";
 import { RunLogModal } from "../runs/run-log-modal";
 
@@ -68,40 +69,35 @@ const openingSuggestions = () => [
   t("chatSuggestionPlan"),
 ];
 
-export function detectBrowserTimezone(): string | null {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim();
-    return tz && tz.length > 0 ? tz : null;
-  } catch {
-    return null;
-  }
-}
+export { detectBrowserTimezone };
 
-const CHIEF_OF_STAFF_STARTERS = [
-  {
-    id: "setup-board",
-    get title() { return t("chatChiefStarterBoardTitle"); },
-    get description() { return t("chatChiefStarterBoardDesc"); },
-    get prompt() { return t("chatChiefStarterBoardPrompt"); },
-  },
-  {
-    id: "delegate-task",
-    get title() { return t("chatChiefStarterTaskTitle"); },
-    get description() { return t("chatChiefStarterTaskDesc"); },
-    get prompt() { return t("chatChiefStarterTaskPrompt"); },
-  },
-  {
-    id: "daily-digest",
-    get title() { return t("chatChiefStarterDigestTitle"); },
-    get description() { return t("chatChiefStarterDigestDesc"); },
-    get prompt() {
-      const timezone = detectBrowserTimezone();
-      return timezone
-        ? t("chatChiefStarterDigestPrompt", { timezone })
-        : t("chatChiefStarterDigestPromptNoTimezone");
+function chiefOfStaffStarters(profileTimezone: string | null) {
+  return [
+    {
+      id: "setup-board",
+      get title() { return t("chatChiefStarterBoardTitle"); },
+      get description() { return t("chatChiefStarterBoardDesc"); },
+      get prompt() { return t("chatChiefStarterBoardPrompt"); },
     },
-  },
-] as const;
+    {
+      id: "delegate-task",
+      get title() { return t("chatChiefStarterTaskTitle"); },
+      get description() { return t("chatChiefStarterTaskDesc"); },
+      get prompt() { return t("chatChiefStarterTaskPrompt"); },
+    },
+    {
+      id: "daily-digest",
+      get title() { return t("chatChiefStarterDigestTitle"); },
+      get description() { return t("chatChiefStarterDigestDesc"); },
+      get prompt() {
+        const timezone = profileTimezone?.trim() || detectBrowserTimezone();
+        return timezone
+          ? t("chatChiefStarterDigestPrompt", { timezone })
+          : t("chatChiefStarterDigestPromptNoTimezone");
+      },
+    },
+  ] as const;
+}
 
 function isTransientAckError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return true;
@@ -492,6 +488,7 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
     id,
     workspace,
     currentUserId: me.user.id,
+    currentUserTimezone: me.user.timezone,
     draftScope,
     draftStore,
     chatQuery,
@@ -565,7 +562,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const api = useApi();
   const navigation = useNavigation();
   const {
-    id, workspace, currentUserId, draftScope, draftStore, detail, chat, agent, agentLabel, executor,
+    id, workspace, currentUserId, currentUserTimezone, draftScope, draftStore, detail, chat, agent, agentLabel, executor,
     agentsQuery, membersQuery,
     orderedMessages, runSummaryById, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
     restoreChat, updateChat, send, stop,
@@ -758,9 +755,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                     {((agent?.conversationStarters?.length ?? 0) > 0
                       ? agent!.conversationStarters.map(starter => ({ title: starter.label, prompt: starter.prompt }))
                       : agent?.isChiefOfStaff
-                        ? CHIEF_OF_STAFF_STARTERS
+                        ? chiefOfStaffStarters(currentUserTimezone)
                         : openingSuggestions().map(prompt => ({ title: prompt, prompt }))).map((item, idx) => (
-                      <button key={`${idx}:${item.prompt}`} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
+                      <button key={"id" in item ? item.id : `${idx}:${item.title}`} type="button" className="rounded-control border border-divider bg-surface px-3 py-2 text-left text-control hover:bg-surface-subtle"
                         onClick={() => composerRef.current?.setPromptAndFocus(item.prompt)}>
                         <span>{item.title}</span>
                         {"description" in item && <span className="mt-1 block text-caption text-muted">{item.description}</span>}
