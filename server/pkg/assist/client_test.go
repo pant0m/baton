@@ -192,3 +192,56 @@ const validSuggestions = `[{"label":"**换个语气**","prompt":"我想要语气
 func writeCompletion(w http.ResponseWriter, content string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
 }
+
+func TestAssistAcceptsSuggestionsWrappedInAnObject(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeCompletion(w, `{"suggestions":[{"label":"确认执行","prompt":"确认，按预览执行。","primary":true},{"label":"指定模型","prompt":"请改用更快的模型。","primary":false},{"label":"多给几版","prompt":"请多给三版备选。","primary":false}]}`)
+	}))
+	defer upstream.Close()
+	client, err := New(upstream.URL, "test-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	suggestions, err := client.Suggestions(t.Context(), uuid.New(), "message", "reply", nil)
+	if err != nil || len(suggestions) != 3 || suggestions[0].Label != "确认执行" {
+		t.Fatalf("wrapped suggestions = %#v, %v", suggestions, err)
+	}
+}
+
+func TestAssistAllowsSlowSuggestionsAndTitles(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(6 * time.Second)
+		if calls.Add(1) == 1 {
+			writeCompletion(w, "慢速标题")
+			return
+		}
+		writeCompletion(w, `[{"label":"甲","prompt":"甲。","primary":true},{"label":"乙","prompt":"乙。","primary":false},{"label":"丙","prompt":"丙。","primary":false}]`)
+	}))
+	defer upstream.Close()
+	client, err := New(upstream.URL, "test-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title, err := client.Title(t.Context(), uuid.New(), "message"); err != nil || title != "慢速标题" {
+		t.Fatalf("slow title = %q, %v", title, err)
+	}
+	if suggestions, err := client.Suggestions(t.Context(), uuid.New(), "message", "reply", nil); err != nil || len(suggestions) != 3 {
+		t.Fatalf("slow suggestions = %#v, %v", suggestions, err)
+	}
+}
+
+func TestFailureReasonNamesTheCategoryOnly(t *testing.T) {
+	cases := map[error]string{
+		context.DeadlineExceeded: "timeout",
+		ErrInvalidOutput:         "invalid_output",
+		ErrDisabled:              "disabled",
+		&StatusError{Code: 429}:  "http_429",
+		errors.New("assist request failed: dial tcp"): "request_failed",
+	}
+	for err, want := range cases {
+		if got := FailureReason(err); got != want {
+			t.Errorf("FailureReason(%v) = %q, want %q", err, got, want)
+		}
+	}
+}

@@ -29,10 +29,10 @@ func (s *ChatService) SetAssist(client *assist.Client) {
 
 func (s *ChatService) runChatAssist(ctx context.Context, operation string, work func(context.Context) error) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
 		if err := work(ctx); err != nil && s.logger != nil {
-			s.logger.Warn("automatic chat assist failed", "operation", operation)
+			s.logger.Warn("automatic chat assist failed", "operation", operation, "reason", assist.FailureReason(err))
 		}
 	}()
 }
