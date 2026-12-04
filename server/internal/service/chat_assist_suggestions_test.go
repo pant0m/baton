@@ -84,3 +84,69 @@ func TestAssistSuggestionsPersistAndRefresh(t *testing.T) {
 		t.Fatalf("stored batch after failed refresh: %+v, %v", stored, err)
 	}
 }
+
+func TestAssistSuggestionsPendingAndFailureClearsPending(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+	client, err := assist.New(upstream.URL, "fake", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newRunFixture(t)
+	ctx := t.Context()
+	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
+	chats.SetAssist(client)
+	var eventsMu atomic.Int32
+	chats.SetPublisher(testEventPublisher(func(evt service.Event) {
+		if evt.Type == service.EventChatMessageChanged {
+			eventsMu.Add(1)
+		}
+	}))
+
+	chat, err := chats.Create(ctx, f.ws, f.owner, service.CreateChatInput{AgentID: f.agent, Title: "Pending test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := chats.SendMessage(ctx, f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Check deploy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeTestChatRun(t, f, chat.ID, sent.Run.ID, "Deploy looks healthy.")
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("assist upstream was not called")
+	}
+
+	beforeEvents := eventsMu.Load()
+	during, err := chats.Suggestions(ctx, f.ws, f.owner, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !during.Pending || len(during.Suggestions) != 0 {
+		t.Fatalf("expected Pending=true while assist is in flight, got %+v", during)
+	}
+
+	close(release)
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		after, err := chats.Suggestions(ctx, f.ws, f.owner, chat.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !after.Pending && eventsMu.Load() > beforeEvents {
+			return
+		}
+	}
+	t.Fatalf("expected pending to clear and EventChatMessageChanged to fire on assist failure")
+}

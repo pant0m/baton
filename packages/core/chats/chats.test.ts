@@ -5,6 +5,7 @@ import {
   ChatDetailSchema,
   ChatMessageSchema,
   ChatSchema,
+  ChatSuggestionListSchema,
   PublishedIssueBundleSchema,
   SendChatMessageResponseSchema,
   StopChatRunResponseSchema,
@@ -240,6 +241,20 @@ test("chat schemas apply defaults and unknown enum fallbacks", () => {
   });
   expect(stopped.run.status).toBe("cancelled");
   expect(stopped.restoredDraft).toBe("Unsent prompt");
+
+  const defaultBatch = ChatSuggestionListSchema.parse({
+    message_id: "msg-2",
+    suggestions: [],
+  });
+  expect(defaultBatch).toMatchObject({ messageId: "msg-2", suggestions: [], canRefresh: false, pending: false });
+
+  const pendingBatch = ChatSuggestionListSchema.parse({
+    message_id: "msg-2",
+    suggestions: [],
+    can_refresh: false,
+    pending: true,
+  });
+  expect(pendingBatch.pending).toBe(true);
 });
 
 test("chat API client functions call the frozen endpoints and serialize parameters", async () => {

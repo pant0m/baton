@@ -245,3 +245,77 @@ func TestFailureReasonNamesTheCategoryOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistClipsLongReplyHeadAndTail(t *testing.T) {
+	var sentReply string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Messages []struct{ Role, Content string } `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Errorf("decode request: %v", err)
+			w.WriteHeader(400)
+			return
+		}
+		var payload struct {
+			Reply string `json:"reply"`
+		}
+		if err := json.Unmarshal([]byte(in.Messages[1].Content), &payload); err != nil {
+			t.Errorf("decode user payload: %v", err)
+			w.WriteHeader(400)
+			return
+		}
+		sentReply = payload.Reply
+		writeCompletion(w, validSuggestions)
+	}))
+	defer upstream.Close()
+	client, err := New(upstream.URL, "test-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	longReply := "HEAD_MARKER " + strings.Repeat("中", 9500) + " TAIL_NEXT_STEP_MARKER"
+	if _, err := client.Suggestions(t.Context(), uuid.New(), "帮我看方案", longReply, nil); err != nil {
+		t.Fatalf("suggestions failed: %v", err)
+	}
+	if len([]rune(sentReply)) > 8000 {
+		t.Fatalf("reply runes = %d, want <= 8000", len([]rune(sentReply)))
+	}
+	if !strings.Contains(sentReply, "HEAD_MARKER") || !strings.Contains(sentReply, "TAIL_NEXT_STEP_MARKER") {
+		t.Fatalf("expected both head and tail markers preserved in clipped reply (len=%d)", len([]rune(sentReply)))
+	}
+}
+
+func TestAssistDecodesProseWrappedAndTrailingTokenOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output string
+	}{
+		{
+			name:   "prose before fenced json",
+			output: "Here are three suggested follow-ups:\n```json\n" + validSuggestions + "\n```\nHope this helps!",
+		},
+		{
+			name:   "trailing prose and duplicate block",
+			output: validSuggestions + "\nNote: generated for latest turn.\n" + validSuggestions,
+		},
+		{
+			name:   "leading prose before object wrapper",
+			output: `Sure! {"suggestions":` + validSuggestions + `} trailing text`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeCompletion(w, tc.output)
+			}))
+			defer upstream.Close()
+			client, err := New(upstream.URL, "test-model", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.Suggestions(t.Context(), uuid.New(), "周末推广", "现有文案", nil)
+			if err != nil || len(got) != 3 || !got[1].Primary {
+				t.Fatalf("got = %+v, err = %v", got, err)
+			}
+		})
+	}
+}

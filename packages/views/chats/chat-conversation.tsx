@@ -204,6 +204,9 @@ export function ChatMessageCard({
       )}
       {hasAttachments && <div className={hasBody ? "mt-2" : undefined}><ChatMessageAttachments files={message.attachments} /></div>}
       </div>
+      {!isUser && message.status === "committed" && !hasBody && !hasAttachments && (
+        <p className="text-caption text-muted">{t("chatMessageNoResponse")}</p>
+      )}
       {message.status === "cancelled" && !hasBody && (
         <p className="text-caption text-muted">{t("chatMessageStoppedBeforeReply")}</p>
       )}

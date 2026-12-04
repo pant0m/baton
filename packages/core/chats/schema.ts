@@ -227,8 +227,9 @@ export const ChatSuggestionListSchema = z.object({
   message_id: z.string().nullable(),
   suggestions: z.array(ChatSuggestionSchema).nullish().transform(items => items ?? []),
   can_refresh: z.boolean().default(false),
-}).transform(({ message_id, suggestions, can_refresh }) => ({
-  messageId: message_id, suggestions, canRefresh: can_refresh,
+  pending: z.boolean().default(false),
+}).transform(({ message_id, suggestions, can_refresh, pending }) => ({
+  messageId: message_id, suggestions, canRefresh: can_refresh, pending,
 }));
 
 export type ChatVisibility = z.infer<typeof ChatVisibilitySchema>;

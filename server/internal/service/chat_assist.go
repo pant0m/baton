@@ -31,6 +31,11 @@ func (s *ChatService) runChatAssist(ctx context.Context, operation string, work 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
 		defer cancel()
+		defer func() {
+			if r := recover(); r != nil && s.logger != nil {
+				s.logger.Error("automatic chat assist panicked", "operation", operation, "panic", fmt.Sprint(r))
+			}
+		}()
 		if err := work(ctx); err != nil && s.logger != nil {
 			s.logger.Warn("automatic chat assist failed", "operation", operation, "reason", assist.FailureReason(err))
 		}
@@ -41,7 +46,17 @@ func (s *ChatService) startAssistSuggestions(ctx context.Context, reply db.ChatM
 	if strings.TrimSpace(reply.Body) == "" {
 		return
 	}
+	s.assistPending.Store(reply.ID, struct{}{})
 	s.runChatAssist(ctx, "suggestions", func(ctx context.Context) error {
+		var loadedChat db.Chat
+		var savedOK bool
+		defer func() {
+			s.assistPending.Delete(reply.ID)
+			// On failure or early exit, still notify subscribed clients so pending skeletons clear immediately.
+			if !savedOK && loadedChat.ID != uuid.Nil {
+				s.publishScoped(loadedChat.WorkspaceID, Actor{Type: ActorAgent, ID: reply.AuthorID}, chatAudience(loadedChat), EventChatMessageChanged, reply)
+			}
+		}()
 		chat, err := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: reply.WorkspaceID, ID: reply.ChatID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -52,12 +67,16 @@ func (s *ChatService) startAssistSuggestions(ctx context.Context, reply db.ChatM
 		if chat.DocID.Valid || chat.ArchivedAt.Valid {
 			return nil
 		}
+		loadedChat = chat
 		items, err := s.generateAssistSuggestions(ctx, reply, nil)
 		if err != nil {
 			return err
 		}
-		_, err = s.saveAssistSuggestions(ctx, uuid.Nil, reply, items)
-		return err
+		if _, err := s.saveAssistSuggestions(ctx, uuid.Nil, reply, items); err != nil {
+			return err
+		}
+		savedOK = true
+		return nil
 	})
 }
 

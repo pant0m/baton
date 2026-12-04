@@ -30,6 +30,7 @@ type ChatSuggestionBatch struct {
 	MessageID   *uuid.UUID       `json:"message_id"`
 	Suggestions []ChatSuggestion `json:"suggestions"`
 	CanRefresh  bool             `json:"can_refresh"`
+	Pending     bool             `json:"pending,omitempty"`
 }
 
 func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid.UUID) (ChatSuggestionBatch, error) {
@@ -37,7 +38,16 @@ func (s *ChatService) Suggestions(ctx context.Context, wsID, userID, chatID uuid
 	if err != nil {
 		return ChatSuggestionBatch{}, err
 	}
-	return chatSuggestionBatch(reply, s.assist.Enabled())
+	batch, err := chatSuggestionBatch(reply, s.assist.Enabled())
+	if err != nil {
+		return ChatSuggestionBatch{}, err
+	}
+	if s.assist.Enabled() && reply.ID != uuid.Nil && len(batch.Suggestions) == 0 {
+		if _, pending := s.assistPending.Load(reply.ID); pending {
+			batch.Pending = true
+		}
+	}
+	return batch, nil
 }
 
 func (s *ChatService) suggestionReply(ctx context.Context, wsID, userID, chatID uuid.UUID) (db.ChatMessage, error) {

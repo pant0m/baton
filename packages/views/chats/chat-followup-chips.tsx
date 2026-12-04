@@ -56,6 +56,7 @@ export function ChatFollowUpChips({
   const api = useApi();
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [localSending, setLocalSending] = useState(false);
+  const [pendingTimedOut, setPendingTimedOut] = useState(false);
   const sendingLockRef = useRef(false);
   const mountedRef = useRef(true);
   const basePreviewId = useId();
@@ -81,11 +82,35 @@ export function ChatFollowUpChips({
   });
   const refresh = useRefreshChatSuggestions(api, workspaceId, chatId, latestMessageId);
 
-  if (!eligible) return null;
-
   const batch = suggestionsQuery.data?.messageId === latestMessageId ? suggestionsQuery.data : undefined;
   const visibleSuggestions = (batch?.suggestions ?? []).slice(0, 3);
+  const isPendingBatch = eligible && Boolean(batch?.pending) && visibleSuggestions.length === 0;
+
+  useEffect(() => {
+    setPendingTimedOut(false);
+    if (!isPendingBatch) return;
+    const timer = window.setTimeout(() => setPendingTimedOut(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [isPendingBatch, latestMessageId]);
+
+  if (!eligible) return null;
+
   if (visibleSuggestions.length === 0) {
+    if (isPendingBatch && !pendingTimedOut) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label={t("chatFollowUpLoading")}
+          data-testid="followup-chips-skeleton"
+          className="flex flex-wrap items-center gap-2 pt-0.5"
+        >
+          <span className="h-7 w-24 animate-pulse rounded-full bg-surface-subtle" />
+          <span className="h-7 w-28 animate-pulse rounded-full bg-surface-subtle" />
+          <span className="h-7 w-20 animate-pulse rounded-full bg-surface-subtle" />
+        </div>
+      );
+    }
     return suggestionsQuery.isError
       ? <p role="alert" className="text-caption text-danger-ink">{t("chatFollowUpLoadFailed")}</p>
       : null;
@@ -145,7 +170,14 @@ export function ChatFollowUpChips({
                 disabled={chipsDisabled}
                 aria-label={t("chatFollowUpSendAria", { label: item.label })}
                 aria-describedby={showPreview ? tooltipId : undefined}
-                onClick={() => void handleOneClickSend(item.prompt)}
+                onClick={event => {
+                  if (event.shiftKey) {
+                    setPreviewId(null);
+                    onInsertPrompt(item.prompt);
+                    return;
+                  }
+                  void handleOneClickSend(item.prompt);
+                }}
                 className="inline-flex min-h-7 cursor-pointer items-center px-3 py-1 text-caption font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed"
               >
                 <span>{item.label}</span>

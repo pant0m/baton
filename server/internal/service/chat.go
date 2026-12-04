@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -82,8 +83,9 @@ type ChatService struct {
 	queries   *db.Queries
 	now       func() time.Time
 	masterKey []byte
-	assist    *assist.Client
-	Runs      *RunService
+	assist        *assist.Client
+	assistPending sync.Map // uuid.UUID (reply message ID) -> struct{}
+	Runs          *RunService
 }
 
 func NewChatService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, runs ...*RunService) *ChatService {
