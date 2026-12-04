@@ -59,7 +59,7 @@ export default function AgentCreateIssuePanel({
             <option value="">{t("issueNoProject")}</option>
             {fixedProject && !projects.some(project => project.id === fixedProject.id) &&
               <option value={fixedProject.id}>{fixedProject.name}</option>}
-            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            {projects.filter(project => !project.archivedAt).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </Select>}
         </Field>
         <Field label={t("issueCreateAgentPrompt")} hint={t("issueCreateAgentProgress")}>

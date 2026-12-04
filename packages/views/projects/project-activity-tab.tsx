@@ -83,6 +83,14 @@ function describeActivity(
       return t("issueActivityTitle", { actor, from: item.details.from, to: item.details.to });
     case "description_changed":
       return t("issueActivityDescription", { actor });
+    case "project_archived": {
+      const paused = item.details.paused_autopilot_ids.length;
+      return paused > 0
+        ? t("projectActivityArchivedPaused", { actor, count: paused })
+        : t("projectActivityArchived", { actor });
+    }
+    case "project_restored":
+      return t("projectActivityRestored", { actor });
     default:
       return t("issueActivityUnknown", { actor });
   }

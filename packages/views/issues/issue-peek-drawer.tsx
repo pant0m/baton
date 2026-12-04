@@ -408,7 +408,7 @@ export function IssuePeekDrawer({
                   display={detail.projectId ? projects.find(p => p.id === detail.projectId)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
                   loading={projectField.pending}
                   disabled={Boolean(deliveryProjectId)}
-                  options={[{ id: "", label: t("issueNoProject") }, ...projects.map(project => ({ id: project.id, label: project.name }))]}
+                  options={[{ id: "", label: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === detail.projectId).map(project => ({ id: project.id, label: project.name }))]}
                   onSelect={next => {
                     if (next !== (detail.projectId ?? "")) void changeProject(next);
                   }}

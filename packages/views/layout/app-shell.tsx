@@ -161,7 +161,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
-  const sidebarProjects = (projectsQuery.data?.projects ?? []).filter(p => p.status !== "cancelled").slice(0, 8);
+  const sidebarProjects = (projectsQuery.data?.projects ?? []).filter(p => !p.archivedAt && p.status !== "cancelled").slice(0, 8);
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
     const badgeCount = key === "issues" ? inboxUnreadCount + reviewsPendingCount : key === "chats" ? unreadChatCount : 0;

@@ -265,7 +265,7 @@ export function BatchActionToolbar({
             >
               <option value="">{t("batchActionProject")}</option>
               <option value="__clear__">{t("issueNoProject")}</option>
-              {projects.map(project => (
+              {projects.filter(project => !project.archivedAt).map(project => (
                 <option key={project.id} value={project.id}>
                   {project.name}
                 </option>

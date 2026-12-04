@@ -1,8 +1,8 @@
-import type { Member, Project, ProjectListItem, WorkspaceRole } from "@baton/core";
+import type { Member, Project, ProjectListItem, ProjectMember, WorkspaceRole } from "@baton/core";
 import { t } from "../i18n";
 import { projectLeadLabel, projectPriorityLabel, projectStatusLabel } from "./project-display";
 
-export type ProjectScope = "all" | "active" | "closed";
+export type ProjectScope = "all" | "active" | "closed" | "archived";
 export type ProjectLayout = "table" | "board";
 export type ProjectGroupBy = "none" | "status" | "priority" | "lead";
 export type ProjectSortField = "default" | "name" | "status" | "priority" | "progress" | "startDate" | "targetDate" | "updatedAt";
@@ -40,27 +40,39 @@ const PRIORITY_RANK: Record<string, number> = {
   unknown: 5,
 };
 
-export function isProjectActive(project: Pick<ProjectListItem, "status">): boolean {
-  return ACTIVE_STATUSES.has(project.status);
+export function isProjectArchived(project: Pick<ProjectListItem, "archivedAt">): boolean {
+  return Boolean(project.archivedAt);
 }
 
-export function isProjectClosed(project: Pick<ProjectListItem, "status">): boolean {
-  return CLOSED_STATUSES.has(project.status);
+export function isProjectActive(project: Pick<ProjectListItem, "status" | "archivedAt">): boolean {
+  return !isProjectArchived(project) && ACTIVE_STATUSES.has(project.status);
+}
+
+export function isProjectClosed(project: Pick<ProjectListItem, "status" | "archivedAt">): boolean {
+  return !isProjectArchived(project) && CLOSED_STATUSES.has(project.status);
 }
 
 export function projectScopeCounts(projects: readonly ProjectListItem[]): Record<ProjectScope, number> {
   let active = 0;
   let closed = 0;
+  let archived = 0;
   for (const project of projects) {
-    if (isProjectClosed(project)) closed += 1;
+    if (isProjectArchived(project)) archived += 1;
+    else if (isProjectClosed(project)) closed += 1;
     else active += 1;
   }
-  return { all: projects.length, active, closed };
+  return { all: active + closed, active, closed, archived };
 }
 
 export function filterProjects(projects: readonly ProjectListItem[], filters: ProjectFilterState): ProjectListItem[] {
   const needle = filters.search.trim().toLocaleLowerCase();
   return projects.filter(project => {
+    const archived = isProjectArchived(project);
+    if (filters.scope === "archived") {
+      if (!archived) return false;
+    } else if (archived) {
+      return false;
+    }
     if (filters.scope === "active" && !isProjectActive(project)) return false;
     if (filters.scope === "closed" && !isProjectClosed(project)) return false;
     if (filters.status && project.status !== filters.status) return false;
@@ -169,7 +181,7 @@ export function groupProjects(
 }
 
 export function isProjectOverdue(
-  project: Pick<ProjectListItem, "status" | "targetDate">,
+  project: Pick<ProjectListItem, "status" | "targetDate" | "archivedAt">,
   todayIso = new Date().toISOString().slice(0, 10),
 ): boolean {
   if (!project.targetDate || !isProjectActive(project)) return false;
@@ -185,6 +197,16 @@ export function canChangeProjectLead(
   if (project.lead?.type === "member" && project.lead.id === userId) return true;
   if (project.creator.type === "member" && project.creator.id === userId) return true;
   return false;
+}
+
+export function canArchiveProject(
+  project: Pick<ProjectListItem, "lead" | "creator">,
+  role: WorkspaceRole,
+  userId: string,
+  projectMembers?: readonly ProjectMember[],
+): boolean {
+  if (canChangeProjectLead(project, role, userId)) return true;
+  return Boolean(projectMembers?.some(member => member.userId === userId && member.role === "lead"));
 }
 
 export function canDeleteProject(

@@ -200,7 +200,7 @@ export function IssueDetailQuickDialogs({
             <DialogBody>
               <div className="grid gap-1.5">
                 <p className="truncate text-caption text-muted">{issue.title}</p>
-                {[{ id: "", name: t("issueNoProject") }, ...projects].map((item, idx) => {
+                {[{ id: "", name: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === issue.projectId)].map((item, idx) => {
                   const selected = (issue.projectId ?? "") === item.id;
                   return (
                     <button

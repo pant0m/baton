@@ -1,11 +1,13 @@
 "use client";
 
 import {
-  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, useCreatePinMutation,
-  useDeletePinMutation, useDeleteProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
+  ApiError, membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectSubscriptionQueryOptions,
+  useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation, useDeleteProjectMutation,
+  useProjectMembers, useRestoreProjectMutation, useSubscribeProjectMutation, useUnsubscribeProjectMutation,
+  useUpdateProjectMutation, workflowsQueryOptions,
   type Project, type ProjectContents,
 } from "@baton/core";
-import { Badge, Button, ConfirmDialog, FlowchartIcon, Icon, Menu, MoreHorizontalIcon, useCopy } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog, FlowchartIcon, Icon, Menu, MoreHorizontalIcon, useCopy } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
@@ -19,6 +21,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { ProjectIcon } from "./project-display";
 import { ProjectForm } from "./project-form";
 import { ProjectInsightsPanel } from "./project-insights-panel";
+import { canArchiveProject } from "./project-list-model";
 import { getProjectVisibility, ProjectMembersDialog } from "./project-members-dialog";
 import { ProjectOverviewTab } from "./project-overview-tab";
 import { ProjectPropertiesPanel } from "./project-properties-panel";
@@ -93,13 +96,23 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const workflows = useQuery(workflowsQueryOptions(api, workspace.id));
   const pinsQuery = useQuery({ ...pinsQueryOptions(api, workspace.id), enabled: !deleting, retry: false });
+  const subscriptionQuery = useQuery({
+    ...projectSubscriptionQueryOptions(api, workspace.id, project.id),
+    enabled: !deleting,
+    retry: false,
+  });
   const update = useUpdateProjectMutation(api, workspace.id);
+  const archive = useArchiveProjectMutation(api, workspace.id);
+  const restore = useRestoreProjectMutation(api, workspace.id);
+  const subscribe = useSubscribeProjectMutation(api, workspace.id);
+  const unsubscribe = useUnsubscribeProjectMutation(api, workspace.id);
   const createPin = useCreatePinMutation(api, workspace.id);
   const deletePin = useDeletePinMutation(api, workspace.id);
 
   const [dialog, setDialog] = useState<"edit" | "delete" | "members">();
   const [activeTab, setActiveTab] = useState<ProjectTab>(() => parseProjectTab(search) ?? "tasks");
   const [actionNotice, setActionNotice] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   // Component state on purpose: the panel reopens on the next visit.
   const [detailsOpen, setDetailsOpen] = useState(true);
   const detailsId = useId();
@@ -122,13 +135,18 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const canSwitch = canAdminister || (project.lead?.type === "member" && project.lead.id === me.user.id);
   const canDelete = canAdminister || (project.creator.type === "member" && project.creator.id === me.user.id);
   const canChangeLead = canSwitch || canDelete;
+  const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
+  const projectMembersQuery = useProjectMembers(api, workspace.id, project.id, {
+    enabled: !deleting && isPrivate && !canChangeLead,
+  });
+  const canArchive = canArchiveProject(project, workspace.role, me.user.id, projectMembersQuery.data?.members);
   const close = () => setDialog(undefined);
   const activeWorkflow = workflows.data?.workflows.find(workflow => workflow.id === project.workflowId);
 
   const details = remove.variables?.id === project.id && remove.error instanceof ApiError ? remove.error.details : undefined;
   const retained = details && "tasks" in details ? details : undefined;
-  const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
   const pinned = (pinsQuery.data?.pins ?? []).some(pin => pin.itemType === "project" && pin.itemId === project.id);
+  const subscribed = subscriptionQuery.data?.subscribed ?? false;
 
   function copyProjectUrl(markdown = false) {
     const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
@@ -147,6 +165,34 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
     }
   }
 
+  function handleArchive() {
+    setActionError(undefined);
+    void archive.mutateAsync({ id: project.id }).then(
+      ({ pausedAutopilotIds }) => {
+        setActionNotice(pausedAutopilotIds.length > 0
+          ? t("projectArchivedPausedAutopilots", { count: pausedAutopilotIds.length })
+          : t("projectArchivedNotice"));
+      },
+      cause => setActionError(errorMessage(cause)),
+    );
+  }
+
+  function handleRestore() {
+    setActionError(undefined);
+    void restore.mutateAsync({ id: project.id }).then(
+      () => setActionNotice(t("projectRestoredNotice")),
+      cause => setActionError(errorMessage(cause)),
+    );
+  }
+
+  function toggleSubscription() {
+    setActionError(undefined);
+    const work = subscribed
+      ? unsubscribe.mutateAsync({ projectId: project.id })
+      : subscribe.mutateAsync({ projectId: project.id });
+    void work.catch(cause => setActionError(errorMessage(cause)));
+  }
+
   return (
     <>
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -155,6 +201,9 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             <ProjectIcon icon={project.icon} />
             <span className="min-w-0">{project.name}</span>
           </h1>
+          {project.archivedAt && (
+            <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+          )}
           {isPrivate && (
             <Badge tone="warning">
               <Icon className="size-3 shrink-0">
@@ -176,6 +225,24 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant={subscribed ? "secondary" : "ghost"}
+            aria-pressed={subscribed}
+            loading={subscribe.isPending || unsubscribe.isPending}
+            disabled={subscriptionQuery.isPending}
+            onClick={toggleSubscription}
+          >
+            <Icon className="size-3.5 shrink-0">
+              <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </Icon>
+            <span>{t(subscribed ? "projectSubscribed" : "projectSubscribe")}</span>
+            {subscriptionQuery.data && (
+              <span className="rounded-full bg-surface-subtle px-1.5 py-0.25 text-dense tabular-nums text-muted ring-1 ring-divider/70">
+                {subscriptionQuery.data.subscriberCount}
+              </span>
+            )}
+          </Button>
           <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("members")}>
             {t("projectManageAccess")}
           </Button>
@@ -216,15 +283,41 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
                   window.open(paths.project(workspace.slug, project.id), "_blank", "noopener,noreferrer");
                 },
               },
+              ...(canArchive ? [project.archivedAt ? {
+                id: "restore",
+                label: t("projectRestore"),
+                separatorBefore: true,
+                onSelect: handleRestore,
+              } : {
+                id: "archive",
+                label: t("projectArchive"),
+                separatorBefore: true,
+                onSelect: handleArchive,
+              }] : []),
             ]}
           />
         </div>
       </header>
 
+      {project.archivedAt && (
+        <Callout tone="warning" role="status">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("projectArchivedBanner")}</span>
+            {canArchive && (
+              <Button variant="secondary" size="sm" loading={restore.isPending} onClick={handleRestore}>
+                {t("projectRestore")}
+              </Button>
+            )}
+          </div>
+        </Callout>
+      )}
       {actionNotice && (
         <p role="status" className="justify-self-start rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-xs">
           {actionNotice}
         </p>
+      )}
+      {actionError && (
+        <Callout tone="warning" role="alert">{actionError}</Callout>
       )}
       <LoadFeedback queries={[members]} />
 
