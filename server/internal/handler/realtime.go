@@ -189,12 +189,13 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("encode realtime event", "type", event.Type, "error", err)
 			return
 		}
-		if p.webhooks != nil && !event.Shared {
+		if p.webhooks != nil && !event.Shared && !event.SkipWebhook {
 			neutral := event
 			if issue, ok := neutral.Value.(service.Issue); ok {
 				issue.Subscribed = false
 				issue.SubscribedByAgent = false
 				issue.Unread = false
+				issue.Reactions = service.PersonalizeIssueReactions(issue.Reactions, uuid.Nil)
 				neutral.Value = issue
 			} else if comment, ok := neutral.Value.(service.Comment); ok {
 				neutral.Value = personalizeCommentForUser(comment, uuid.Nil)
@@ -227,6 +228,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 					userEvent.Value = p.issues.PersonalizeIssueForUser(ctx, event.WorkspaceID, recipientID, val)
 				} else {
 					val.Subscribed = slices.Contains(val.SubscriberIDs, recipientID)
+					val.Reactions = service.PersonalizeIssueReactions(val.Reactions, recipientID)
 					userEvent.Value = val
 				}
 			case service.Comment:

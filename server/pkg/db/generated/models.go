@@ -603,6 +603,16 @@ type IssuePullRequest struct {
 	UpdatedAt    time.Time          `json:"updated_at"`
 }
 
+type IssueReaction struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	ActorType   string    `json:"actor_type"`
+	ActorID     uuid.UUID `json:"actor_id"`
+	Emoji       string    `json:"emoji"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type IssueRead struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	IssueID     uuid.UUID `json:"issue_id"`

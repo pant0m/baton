@@ -62,13 +62,18 @@ type issueResponse struct {
 
 type issueDetailResponse struct {
 	issueResponse
-	AcceptanceCriteria string               `json:"acceptance_criteria,omitempty"`
-	WaitReason         string               `json:"wait_reason,omitempty"`
-	Attachments        []attachmentResponse `json:"attachments"`
+	AcceptanceCriteria string                         `json:"acceptance_criteria,omitempty"`
+	WaitReason         string                         `json:"wait_reason,omitempty"`
+	Attachments        []attachmentResponse           `json:"attachments"`
+	Reactions          []service.IssueReactionSummary `json:"reactions"`
 }
 
 func toIssueDetailResponse(row service.Issue) issueDetailResponse {
-	out := issueDetailResponse{issueResponse: toIssueResponse(row), AcceptanceCriteria: row.AcceptanceCriteria, Attachments: toAttachmentResponses(row.Attachments)}
+	reactions := row.Reactions
+	if reactions == nil {
+		reactions = []service.IssueReactionSummary{}
+	}
+	out := issueDetailResponse{issueResponse: toIssueResponse(row), AcceptanceCriteria: row.AcceptanceCriteria, Attachments: toAttachmentResponses(row.Attachments), Reactions: reactions}
 	if row.DependencyStartHeld {
 		out.WaitReason = "prerequisites"
 	}
@@ -891,6 +896,44 @@ func (h *Handler) markIssueRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) toggleIssueReaction(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		Emoji string `json:"emoji"`
+	}
+	if !h.readCollaborationJSON(w, r, &data, 8<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	reactions, err := h.issues.ToggleReaction(r.Context(), ws.ID, chi.URLParam(r, "issue"), data.Emoji)
+	if err != nil {
+		h.writeIssueError(w, "toggle issue reaction", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reactions []service.IssueReactionSummary `json:"reactions"`
+	}{Reactions: reactions})
+}
+
+func (h *Handler) deleteIssueReaction(w http.ResponseWriter, r *http.Request) {
+	rawEmoji := chi.URLParam(r, "emoji")
+	if rawEmoji != "" {
+		if unescaped, err := url.PathUnescape(rawEmoji); err == nil {
+			rawEmoji = unescaped
+		}
+	} else {
+		rawEmoji = r.URL.Query().Get("emoji")
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	reactions, err := h.issues.RemoveReaction(r.Context(), ws.ID, chi.URLParam(r, "issue"), rawEmoji)
+	if err != nil {
+		h.writeIssueError(w, "remove issue reaction", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reactions []service.IssueReactionSummary `json:"reactions"`
+	}{Reactions: reactions})
 }
 
 func (h *Handler) markIssueDuplicate(w http.ResponseWriter, r *http.Request) {

@@ -152,6 +152,7 @@ func (s *IssueService) ConnectedReaders(ctx context.Context, ws, issue uuid.UUID
 
 func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID uuid.UUID, row Issue) Issue {
 	out := row
+	out.Reactions = PersonalizeIssueReactions(out.Reactions, userID)
 	if userID == uuid.Nil {
 		out.Subscribed = false
 		out.SubscribedByAgent = false

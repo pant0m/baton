@@ -58,6 +58,7 @@ type Issue struct {
 	ActiveAgentName       string
 	PRCount               int64
 	PRState               string
+	Reactions             []IssueReactionSummary
 }
 
 type IssueInput struct {
@@ -1076,6 +1077,9 @@ func (s *IssueService) executeIssueDeleteTx(
 	if err := q.DeleteIssueReadsByIssue(ctx, db.DeleteIssueReadsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reads: %w", err)
 	}
+	if err := q.DeleteIssueReactionsByIssue(ctx, db.DeleteIssueReactionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reactions: %w", err)
+	}
 	if err := q.DeleteWakeupsByIssue(ctx, db.DeleteWakeupsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue wakeups: %w", err)
 	}
@@ -1211,6 +1215,14 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 	issues := []Issue{issue}
 	if err := attachIssueLabels(ctx, q, row.WorkspaceID, issues); err != nil {
 		return Issue{}, err
+	}
+	reactionsByIssue, err := listIssueReactionSummaries(ctx, q, row.WorkspaceID, []uuid.UUID{row.ID})
+	if err != nil {
+		return Issue{}, err
+	}
+	issues[0].Reactions = reactionsByIssue[row.ID]
+	if issues[0].Reactions == nil {
+		issues[0].Reactions = []IssueReactionSummary{}
 	}
 	return issues[0], nil
 }
