@@ -145,3 +145,15 @@ test("a prefetched ticket is used once and only while far from expiry", async ()
   await vi.advanceTimersByTimeAsync(0);
   expect(takeLiveTicket(scope("b"))).toBeUndefined();
 });
+
+test("a limit refusal frees the slots of left sessions", async () => {
+  const { openLiveSession, releaseLiveSession, yieldWarmSessions } = await import("./live-sessions");
+  const left = openLiveSession({ url, scope: scope("a"), grant: grant(), renew });
+  const open = openLiveSession({ url, scope: scope("b"), grant: grant(), renew });
+  releaseLiveSession(left, true);
+  expect(yieldWarmSessions("rejected")).toBe(false);
+  expect(left.ended).toBe(false);
+  expect(yieldWarmSessions("visitor_limit")).toBe(true);
+  expect([left.ended, open.ended]).toEqual([true, false]);
+  expect(yieldWarmSessions("workspace_limit")).toBe(false);
+});

@@ -17,6 +17,7 @@ import {
   openLiveSession,
   releaseLiveSession,
   TERMINAL_REASONS,
+  yieldWarmSessions,
   type LiveVisitor,
 } from "../shared/live-sessions";
 import type { DocumentSession } from "./document-session";
@@ -39,7 +40,8 @@ export function connectEditor(options: {
   renew: () => Promise<Awaited<ReturnType<ApiClient["docCollabTicket"]>>>;
   publish: (presence: Presence) => void;
   bound: (active: boolean) => void;
-  ended: (reason: string) => void;
+  /** `retrySoon` is set when a join can be retried right away. */
+  ended: (reason: string, retrySoon?: boolean) => void;
 }) {
   const { editor, session, grant, publish } = options;
   const live = openLiveSession({
@@ -107,7 +109,7 @@ export function connectEditor(options: {
     // Leaving a doc keeps its session connected for a quick return; any other
     // end means the session cannot continue.
     releaseLiveSession(live, reason === "unmount");
-    if (notify) options.ended(reason);
+    if (notify) options.ended(reason, yieldWarmSessions(reason));
   }
   function bind() {
     if (stopped || !provider.synced) return;

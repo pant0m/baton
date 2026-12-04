@@ -113,7 +113,7 @@ test("closing a live connection because the document was archived records no rec
   editor.commands.setContent(decode("acknowledged before archive", editor.schema));
   lastProvider!.onClose?.({ event: { code: 1000, reason: "archived" } });
 
-  expect(ended).toHaveBeenCalledWith("archived");
+  expect(ended).toHaveBeenCalledWith("archived", false);
   expect(session.closedLive).toBeUndefined();
   expect(session.rejectedLive).toBe(false);
 });
@@ -140,7 +140,7 @@ test("token renewal disabled after archive stops cleanly without recording stale
   await expect(lastProvider!.token()).rejects.toThrow("archived");
   await new Promise<void>((r) => queueMicrotask(r));
 
-  expect(ended).toHaveBeenCalledWith("archived");
+  expect(ended).toHaveBeenCalledWith("archived", false);
   expect(session.closedLive).toBeUndefined();
 });
 

@@ -648,7 +648,7 @@ export function RichBody(props: Props) {
           bound: (active) => {
             session.liveBody = bound.current = active;
           },
-          ended: (reason) => {
+          ended: (reason, retrySoon) => {
             if (shown.current !== session.draft.content) {
               shown.current = session.draft.content;
               ed.chain()
@@ -672,7 +672,9 @@ export function RichBody(props: Props) {
               rejoin.current = () => void join();
               return;
             }
-            retry = setTimeout(join, reason === "stale_epoch" ? 0 : 5000);
+            // Left sessions just gave up their slots; the service sees the
+            // closes within a moment.
+            retry = setTimeout(join, reason === "stale_epoch" ? 0 : retrySoon ? 300 : 5000);
           },
         });
       } catch (err) {

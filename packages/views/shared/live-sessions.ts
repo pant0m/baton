@@ -299,8 +299,24 @@ export function releaseLiveSession(session: LiveSession, keepWarm: boolean) {
 }
 
 export function purgeLiveSessions(match: (scope: LiveScope) => boolean) {
+  let purged = false;
   for (const session of [...registry.values()])
-    if (!session.bound && match(session.scope)) session.destroy();
+    if (!session.bound && match(session.scope)) {
+      session.destroy();
+      purged = true;
+    }
+  return purged;
+}
+
+/** Reasons that count every connected session, left ones included. */
+export const LIMIT_REASONS = ["visitor_limit", "workspace_limit"];
+
+/**
+ * Frees the slots of left sessions after the service refused a join for a
+ * limit. Returns whether a retry may now succeed.
+ */
+export function yieldWarmSessions(reason: string) {
+  return LIMIT_REASONS.includes(reason) && purgeLiveSessions(() => true);
 }
 
 onLivePurge(purgeLiveSessions);
