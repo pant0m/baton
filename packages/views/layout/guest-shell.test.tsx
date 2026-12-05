@@ -7,12 +7,13 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { me, setup, workspace } from "../test-support";
 import { getSettingsSections } from "../settings/settings-sections";
 import { settingsViewOf } from "../settings/settings-dialog";
+import { ChiefEmptyAction } from "../shared/chief-empty-action";
 import { AppShell } from "./app-shell";
 
 test("a guest's shell keeps their projects' work and leaves out members' tools", async () => {
   const getChatSummary = vi.fn();
   const listMyReviews = vi.fn();
-  setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>content</AppShell></WorkspaceGuard></AuthGuard>, {
+  setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>content<ChiefEmptyAction prompt="Plan" /></AppShell></WorkspaceGuard></AuthGuard>, {
     cachedMe: { ...me, workspaces: [{ ...workspace, role: "guest" }] },
     api: { listPins: vi.fn().mockResolvedValue({ pins: [] }), getChatSummary, listMyReviews },
   });
@@ -23,6 +24,7 @@ test("a guest's shell keeps their projects' work and leaves out members' tools",
   expect(within(nav).queryByRole("button", { name: t("navNewProject") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("quickChatLauncher") })).toBeNull();
   expect(screen.getByText("content")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate", { name: t("chiefDefaultName") }) })).toBeNull();
   expect(getChatSummary).not.toHaveBeenCalled();
   expect(listMyReviews).not.toHaveBeenCalled();
 });

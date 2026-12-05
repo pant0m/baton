@@ -481,9 +481,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const chatSummaryOptions = chatSummaryQueryOptions(useApi(), workspace.id);
   const { data: chatSummary } = useQuery({ ...chatSummaryOptions, enabled: !guest && chatSummaryOptions.enabled !== false });
   const { pathname, push } = useNavigation();
-  // Chats are for members; a guest has no quick chat.
-  const memberQuickChat = useQuickChat();
-  const quickChat = guest ? null : memberQuickChat;
+  const quickChat = useQuickChat();
   const quickChatOpen = quickChat?.open ?? false;
   const [lastQuickChatOpen, setLastQuickChatOpen] = useState(quickChatOpen);
   const [restoreLauncherFocus, setRestoreLauncherFocus] = useState(false);
