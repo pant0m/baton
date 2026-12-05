@@ -20,6 +20,7 @@ export const richMediaMessagesEn = {
   richMediaViewportMobile: "Mobile 375px",
   richMediaReloadSandbox: "Reload sandbox",
   richMediaSandboxTitle: "HTML sandbox preview",
+  richMediaTableExpand: "Expand table",
   richMediaTableTitle: "Table",
   richMediaTableFilter: "Filter rows",
   richMediaTableRowCount: "{shown} of {total} [total|row|rows]",

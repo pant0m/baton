@@ -18,6 +18,7 @@ export const richMediaMessages = {
   richMediaViewportMobile: "移动 375px",
   richMediaReloadSandbox: "刷新沙箱",
   richMediaSandboxTitle: "HTML 沙箱预览",
+  richMediaTableExpand: "放大查看",
   richMediaTableTitle: "表格",
   richMediaTableFilter: "筛选行",
   richMediaTableRowCount: "{shown} / {total} 行",
