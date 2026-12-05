@@ -154,16 +154,19 @@ WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXIST
 ORDER BY i.archived_at DESC, i.id DESC
 LIMIT @page_size;
 
--- name: CountUnreadInboxItems :one
-SELECT count(*)::bigint
-FROM visible_inbox_items i
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = @workspace_id
-    AND i.user_id = @user_id
-    AND i.read_at IS NULL
-    AND i.archived_at IS NULL
-    AND (i.snoozed_until IS NULL OR i.snoozed_until <= @now);
+-- name: GetInboxCount :one
+WITH visible AS (
+    SELECT i.read_at, i.snoozed_until
+    FROM visible_inbox_items i
+    WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.archived_at IS NULL
+        AND (i.read_at IS NULL OR i.snoozed_until > @now)
+        AND (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (
+            SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id = i.workspace_id AND dr.user_id = i.user_id AND dr.doc_id::text = i.details->>'doc_id'
+        ))
+)
+SELECT (SELECT count(*) FROM visible WHERE read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= @now))::bigint AS unread_count,
+    (SELECT snoozed_until FROM visible WHERE snoozed_until > @now ORDER BY snoozed_until LIMIT 1) AS next_snooze_wake_at;
 
 -- name: GetInboxItemEnriched :one
 SELECT

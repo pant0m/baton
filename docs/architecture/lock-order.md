@@ -40,6 +40,7 @@
 - 运行令牌编辑任务标题、描述或描述附件时，`Issue.Update` 先锁目标任务，带描述附件时再按 ID 升序锁定附件，最后用 `FOR SHARE` 锁来源运行并重新校验令牌。`Issue.EditDescription` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。两条路径都无需工作区锁。
 - 任务描述有实时会话时，`PATCH /api/issues/{id}`（含描述或描述附件）和 `Issue.EditDescription` 先经协同服务把会话中待保存的输入落库，再在回调中按原有顺序执行写入，自身不另加锁。协同服务保存描述（`Issue.SaveLiveDescription`）按 `workspaces (FOR SHARE) → issues → attachments (id asc)` 加锁：锁定任务后按 `description_revision` 校验基线，绑定新引用且由会话写入者上传的附件，再在同一事务内更新或续延描述动态并写入 `issue_collab_states`。初始化描述协同快照（`Issue.CollabSnapshot`）只锁 `workspaces (FOR SHARE)`，不锁任务。删除任务时在同一事务内删除其 `issue_collab_states` 行。运行令牌删除自己创建的任务时，在 `Issue.Delete` 取消目标任务运行（`runs` 序 13）之后、清理 `run_inputs` 之前用 `FOR SHARE` 校验来源运行令牌。
 - 默认回复所需的来源运行和启动评论输入在锁定任务后、锁定评论根前无锁读取。评论实际投递给智能体时，可在已持有的任务锁下消费手动暂缓。令牌仍在来源运行锁下校验。`Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
+- 普通改派与小队归档的 `assignee_changed` 动态在原事务内写入双方的名称快照。名称查询按工作区读取成员、小队和智能体，使用普通快照读。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
 - `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，在同一事务内清理该智能体的 `chat_pinned_agents`，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。

@@ -39,31 +39,6 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 	return result.RowsAffected(), nil
 }
 
-const countUnreadInboxItems = `-- name: CountUnreadInboxItems :one
-SELECT count(*)::bigint
-FROM visible_inbox_items i
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.read_at IS NULL
-    AND i.archived_at IS NULL
-    AND (i.snoozed_until IS NULL OR i.snoozed_until <= $3)
-`
-
-type CountUnreadInboxItemsParams struct {
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	UserID      uuid.UUID          `json:"user_id"`
-	Now         pgtype.Timestamptz `json:"now"`
-}
-
-func (q *Queries) CountUnreadInboxItems(ctx context.Context, arg CountUnreadInboxItemsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countUnreadInboxItems, arg.WorkspaceID, arg.UserID, arg.Now)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const createInboxItem = `-- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at
@@ -169,6 +144,39 @@ func (q *Queries) DeletePassiveDeliveryNotices(ctx context.Context, arg DeletePa
 		arg.SourceRunID,
 	)
 	return err
+}
+
+const getInboxCount = `-- name: GetInboxCount :one
+WITH visible AS (
+    SELECT i.read_at, i.snoozed_until
+    FROM visible_inbox_items i
+    WHERE i.workspace_id = $2 AND i.user_id = $3 AND i.archived_at IS NULL
+        AND (i.read_at IS NULL OR i.snoozed_until > $1)
+        AND (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (
+            SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id = i.workspace_id AND dr.user_id = i.user_id AND dr.doc_id::text = i.details->>'doc_id'
+        ))
+)
+SELECT (SELECT count(*) FROM visible WHERE read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= $1))::bigint AS unread_count,
+    (SELECT snoozed_until FROM visible WHERE snoozed_until > $1 ORDER BY snoozed_until LIMIT 1) AS next_snooze_wake_at
+`
+
+type GetInboxCountParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+}
+
+type GetInboxCountRow struct {
+	UnreadCount      int64              `json:"unread_count"`
+	NextSnoozeWakeAt pgtype.Timestamptz `json:"next_snooze_wake_at"`
+}
+
+func (q *Queries) GetInboxCount(ctx context.Context, arg GetInboxCountParams) (GetInboxCountRow, error) {
+	row := q.db.QueryRow(ctx, getInboxCount, arg.Now, arg.WorkspaceID, arg.UserID)
+	var i GetInboxCountRow
+	err := row.Scan(&i.UnreadCount, &i.NextSnoozeWakeAt)
+	return i, err
 }
 
 const getInboxItemEnriched = `-- name: GetInboxItemEnriched :one

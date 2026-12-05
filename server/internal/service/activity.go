@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -188,7 +189,11 @@ func (s *IssueService) Activities(ctx context.Context, wsID uuid.UUID, ref strin
 		if truncated {
 			rows = rows[:issueActivitiesLimit]
 		}
+		assignees := make(map[int64]*db.IssueActivity)
 		for i, row := range rows {
+			if row.Action == "assignee_changed" {
+				assignees[row.ID] = &rows[i]
+			}
 			if row.Action != "review_returned" {
 				continue
 			}
@@ -220,10 +225,30 @@ func (s *IssueService) Activities(ctx context.Context, wsID uuid.UUID, ref strin
 				return err
 			}
 		}
+		if err := redactAssigneeNames(ctx, q, wsID, assignees); err != nil {
+			return err
+		}
 		slices.Reverse(rows)
 		return resolveSummonActivities(ctx, q, wsID, issue.ID, rows)
 	})
 	return rows, truncated, err
+}
+
+func redactAssigneeNames(ctx context.Context, q *db.Queries, wsID uuid.UUID, activities map[int64]*db.IssueActivity) error {
+	if len(activities) == 0 {
+		return nil
+	}
+	actor, _ := ActorFromContext(ctx)
+	rows, err := q.RedactedAssigneeActivityDetails(ctx, db.RedactedAssigneeActivityDetailsParams{
+		WorkspaceID: wsID, ViewerID: agentRequester(ctx, actor), Ids: slices.Collect(maps.Keys(activities)),
+	})
+	if err != nil {
+		return fmt.Errorf("filter issue activity assignee names: %w", err)
+	}
+	for _, row := range rows {
+		activities[row.ID].Details = row.Details
+	}
+	return nil
 }
 
 func resolveSummonActivities(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, rows []db.IssueActivity) error {
@@ -328,7 +353,13 @@ func (s *IssueService) ProjectActivities(ctx context.Context, wsID, projectID uu
 		if truncated {
 			out = out[:issueActivitiesLimit]
 		}
-		return nil
+		assignees := make(map[int64]*db.IssueActivity)
+		for i := range out {
+			if out[i].Action == "assignee_changed" {
+				assignees[out[i].ID] = &out[i].IssueActivity
+			}
+		}
+		return redactAssigneeNames(ctx, q, wsID, assignees)
 	})
 	return out, truncated, err
 }

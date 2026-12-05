@@ -67,3 +67,35 @@ func TestChangedIssueActivities(t *testing.T) {
 		})
 	}
 }
+
+func TestReassignmentRecordsNamesForEachAssigneeType(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	squads := service.NewSquadService(f.pool, f.q, statusClock)
+	primary := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Primary", nil)
+	relief := createTestSquad(t, squads, f.ws, f.owner, f.agent, "Relief", nil)
+	issue := f.createRunIssue(t, "todo")
+	from := ""
+	for _, next := range []struct {
+		actor service.Actor
+		name  string
+	}{
+		{service.Actor{Type: "member", ID: f.owner}, "Workspace creator"},
+		{service.Actor{Type: "agent", ID: f.agent}, "Runner"},
+		{service.Actor{Type: "squad", ID: primary.ID}, primary.Name},
+		{service.Actor{Type: "squad", ID: relief.ID}, relief.Name},
+	} {
+		_, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Assignee: &next.actor, SetAssignee: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fromName, toName string
+		err = f.pool.QueryRow(ctx, `SELECT coalesce(details->>'from_name',''), coalesce(details->>'to_name','')
+			FROM issue_activities WHERE workspace_id = $1 AND issue_id = $2 AND action = 'assignee_changed'
+			AND details->'to'->>'id' = $3`, f.ws, issue.ID, next.actor.ID.String()).Scan(&fromName, &toName)
+		if err != nil || fromName != from || toName != next.name {
+			t.Errorf("assignee names = %q → %q, %v, want %q → %q", fromName, toName, err, from, next.name)
+		}
+		from = next.name
+	}
+}

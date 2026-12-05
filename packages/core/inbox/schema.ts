@@ -77,9 +77,18 @@ export const InboxItemSchema = z.object({
   createdAt: created_at,
 }));
 
+const unreadCount = z.number().int().nonnegative().optional().default(0);
+
+export const InboxCountSchema = z.object({
+  unread_count: unreadCount,
+  next_snooze_wake_at: timestamp.nullish(),
+}).transform(row => ({ unreadCount: row.unread_count, nextSnoozeWakeAt: row.next_snooze_wake_at ?? null }));
+
+export type InboxCount = z.infer<typeof InboxCountSchema>;
+
 export const InboxListSchema = z.object({
   items: z.array(InboxItemSchema).nullish().transform((items) => items ?? []),
-  unread_count: z.number().int().nonnegative().optional().default(0),
+  unread_count: unreadCount,
 }).transform(({ items, unread_count }) => ({
   items,
   unreadCount: unread_count,

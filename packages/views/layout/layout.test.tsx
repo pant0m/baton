@@ -213,7 +213,7 @@ test("issues is active across task, inbox, review, and view routes and combines 
       navigation: { pathname },
       api: {
         listPins: vi.fn().mockResolvedValue({ pins: [] }),
-        listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
+        getInboxCount: vi.fn().mockResolvedValue({ unreadCount: 4, nextSnoozeWakeAt: null }),
         listMyReviews: vi.fn().mockResolvedValue({
           reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Need check", round: 1 }],
         }),

@@ -272,7 +272,7 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
       latest.current.onEnded(reason, draft, yieldWarmSessions(reason));
     }
 
-    live.handlers = {
+    live.setHandlers({
       onSynced: state => {
         if (!state) return;
         clearTimeout(deadline);
@@ -289,7 +289,7 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
       onAwarenessChange: visitors => {
         if (!ended) setLiveDescriptionVisitors(issue.id, visitors);
       },
-    };
+    });
     live.provider.composing = () => ed.view.composing;
     if (live.provider.synced) queueMicrotask(bind);
     else deadline = setTimeout(() => end("sync_timeout"), DISCONNECT_MS);

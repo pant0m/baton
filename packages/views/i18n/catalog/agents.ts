@@ -49,6 +49,7 @@ export const agentMessages = {
   agentRuntime: "绑定的运行时",
   agentNoRuntime: "未绑定运行时",
   agentRuntimeUnavailable: "运行时不可用",
+  agentRuntimeNotShared: "绑定的机器未与你共享",
   agentRuntimeOption: "{name}（{status}）",
   agentRuntimeOptionCli: "{name} · {cli} {version}（{status}）",
   agentModel: "模型",

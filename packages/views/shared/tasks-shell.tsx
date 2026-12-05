@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  inboxQueryOptions, myReviewsQuery, paths, savedIssueViewsQueryOptions,
+  inboxCountQueryOptions, myReviewsQuery, paths, savedIssueViewsQueryOptions,
 } from "@baton/core";
 import { StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -81,7 +81,7 @@ export function TasksShell({
   const guest = useIsGuest();
   const issueView = useOptionalIssueView(workspace.id);
 
-  const inboxQuery = useQuery({ ...inboxQueryOptions(api, workspace.id, "inbox"), retry: false });
+  const inboxQuery = useQuery({ ...inboxCountQueryOptions(api, workspace.id), retry: false });
   const reviewsQuery = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest, retry: false });
   const viewsQuery = useQuery({ ...savedIssueViewsQueryOptions(api, workspace.id), enabled: !guest, retry: false });
 

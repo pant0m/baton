@@ -7,6 +7,7 @@ const base = z.object({
   id: z.uuid(), issue_id: z.string(), actor: actorSchema, created_at: timestamp,
 });
 const difference = <T extends z.ZodType>(value: T) => z.object({ from: value, to: value });
+const assigneeName = z.string().optional().catch(undefined);
 const entry = <const Action extends string, Details extends z.ZodType>(action: Action, details: Details) =>
   z.object({ action: z.literal(action), details });
 
@@ -36,6 +37,8 @@ const known = z.discriminatedUnion("action", [
     reason: withUnknown(["workflow_switch", "workflow_step_removed", "project_move", "run_failed", "run_started"]).optional(),
   })),
   entry("assignee_changed", difference(actorSchema.nullable()).extend({
+    from_name: assigneeName,
+    to_name: assigneeName,
     reason: withUnknown(["squad_archived"]).optional(),
   })),
   entry("squad_handoff", z.object({

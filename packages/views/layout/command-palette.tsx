@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  autopilotsQueryOptions, inboxQueryOptions, issueQueryOptions, issueSearchQueryOptions,
+  autopilotsQueryOptions, inboxCountQueryOptions, issueQueryOptions, issueSearchQueryOptions,
   membersQueryOptions, paths, pinsQueryOptions, projectQueryOptions, projectsQueryOptions,
   savedIssueViewsQueryOptions, skillsQueryOptions, statusesQueryOptions, useCreatePinMutation,
   useDeletePinMutation, useMarkAllInboxReadMutation, useSetIssueSubscribedMutation,
@@ -395,7 +395,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
     retry: false,
   });
   const inboxQuery = useQuery({
-    ...inboxQueryOptions(api, workspace.id, "inbox"),
+    ...inboxCountQueryOptions(api, workspace.id),
     enabled: !subpage && scope !== "issues" && scope !== "people",
     retry: false,
   });

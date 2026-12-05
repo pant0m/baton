@@ -45,7 +45,7 @@ function mountTasksShell(
     {
       cachedMe: me,
       api: {
-        listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 3 }),
+        getInboxCount: vi.fn().mockResolvedValue({ unreadCount: 3, nextSnoozeWakeAt: null }),
         listMyReviews: vi.fn().mockResolvedValue({
           reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Review me", round: 1 }],
         }),

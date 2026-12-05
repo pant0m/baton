@@ -50,6 +50,7 @@ export const agentMessagesEn = {
   agentRuntime: "Runtime",
   agentNoRuntime: "No runtime assigned",
   agentRuntimeUnavailable: "Runtime unavailable",
+  agentRuntimeNotShared: "The bound machine isn’t shared with you",
   agentRuntimeOption: "{name} ({status})",
   agentRuntimeOptionCli: "{name} · {cli} {version} ({status})",
   agentModel: "Model",

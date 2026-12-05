@@ -97,6 +97,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   docComments: ["doc-1"],
   docDiscussionRuns: ["doc-1"],
   inbox: ["inbox"],
+  inboxCount: [],
   plugins: [],
   pluginCatalog: [],
   agentPlugins: ["agent-1"],
@@ -158,6 +159,7 @@ test("keys sit under their prefixes", () => {
   under(workKeys.messagingChannels(ws), workPrefixes.messagingChannels(ws));
   under(workKeys.inbox(ws, "inbox"), workPrefixes.inbox(ws));
   under(workKeys.inbox(ws, "snoozed"), workPrefixes.inbox(ws));
+  under(workKeys.inboxCount(ws), workPrefixes.inbox(ws));
   under(workKeys.agentPlugins(ws, "agent-1"), workPrefixes.agentPlugins(ws));
   under(workKeys.issuePullRequests(ws, "issue-1"), workPrefixes.issuePullRequests(ws));
   under(workKeys.issueEnvironments(ws, "issue-1"), workPrefixes.issueEnvironments(ws));

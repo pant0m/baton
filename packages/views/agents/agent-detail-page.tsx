@@ -21,7 +21,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RuntimeTimestamp, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
-import { AgentRuntime, canManageAgents, thinkingLabel } from "../shared/agent-display";
+import { AgentRuntime, agentRuntimeStatus, canManageAgents, thinkingLabel } from "../shared/agent-display";
 import { RunDuration, RunStatusBadge } from "../runs/run-display";
 import { AgentLastRunSummary, useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
@@ -97,7 +97,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const close = () => setDialog(undefined);
   const statusMutation = dialog === "archive" ? archive : restore;
   const activeRun = runningRuns.data?.runs[0] ?? claimedRuns.data?.runs[0];
-  const dotTone = agent.archivedAt ? "warning" : runtime?.online ? (activeRun ? "busy" : "online") : "offline";
+  const dotTone = agent.archivedAt ? "warning" : agentRuntimeStatus(agent, runtime, workload, !!activeRun);
   const statusLabel = {
     warning: "agentStatusArchived", offline: "agentStatusOffline",
     busy: "agentStatusOnlineRunning", online: "agentStatusOnlineIdle",
@@ -193,7 +193,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         <div className="grid w-full min-w-0 flex-1 gap-8">
           <div className="flex min-w-0 items-start gap-3">
             <Avatar name={agent.name} kind="agent" size="lg" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-              badge={<StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
+              badge={dotTone && <StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
             <div className="grid min-w-0 gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{agent.name}</h1>
@@ -289,8 +289,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
               <dl className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3 text-control">
                 <Detail label={t("agentStatus")} inline>
                   <span className="flex items-center gap-2">
-                    <StatusDot tone={dotTone} pulse={dotTone === "busy"} />
-                    {t(statusLabel[dotTone])}
+                    {dotTone && <StatusDot tone={dotTone} pulse={dotTone === "busy"} />}
+                    {t(dotTone ? statusLabel[dotTone] : "agentHealthUnavailable")}
                   </span>
                 </Detail>
                 <Detail label={t("agentOwner")} inline>

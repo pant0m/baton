@@ -30,14 +30,12 @@ func (h *Handler) getInboxCount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	unread, err := h.inbox.CountUnread(r.Context(), ws.ID, userID)
+	count, err := h.inbox.Count(r.Context(), ws.ID, userID)
 	if err != nil {
 		h.writeInboxError(w, "count unread inbox", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		UnreadCount int64 `json:"unread_count"`
-	}{UnreadCount: unread})
+	writeJSON(w, http.StatusOK, count)
 }
 
 func (h *Handler) writeInboxError(w http.ResponseWriter, action string, err error) {

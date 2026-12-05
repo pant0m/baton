@@ -3,6 +3,8 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   createApiClient,
+  InboxCountSchema,
+  inboxCountQueryOptions,
   InboxItemSchema,
   InboxListSchema,
   inboxQueryOptions,
@@ -100,6 +102,8 @@ test("inbox schemas map snake_case fields and safe nullable defaults", () => {
   });
 
   expect(InboxListSchema.parse({ items: null })).toEqual({ items: [], unreadCount: 0 });
+  expect(InboxCountSchema.parse({ unread_count: 2 })).toEqual({ unreadCount: 2, nextSnoozeWakeAt: null });
+  expect(InboxCountSchema.safeParse({ unread_count: 2, next_snooze_wake_at: "later" }).success).toBe(false);
   expect(InboxListSchema.parse({ items: [wireItem], unread_count: 3 })).toMatchObject({
     items: [{ id: "inb/1", issueIdentifier: "BAT-42" }],
     unreadCount: 3,
@@ -115,6 +119,7 @@ test("inbox API client, query options, mutations, and refreshInbox wire routes a
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, headers, body });
 
+    if (url.endsWith("/api/inbox/count")) return Response.json({ unread_count: 1, next_snooze_wake_at: snoozeAt });
     if (url.includes("/api/inbox") && method === "GET") {
       return Response.json({ items: [wireItem], unread_count: 1 });
     }
@@ -132,13 +137,20 @@ test("inbox API client, query options, mutations, and refreshInbox wire routes a
   expect(inbox.unreadCount).toBe(1);
   expect(calls.at(-1)?.url).toBe("https://baton.test/api/inbox?tab=snoozed");
   expect(calls.at(-1)?.headers.get("X-Workspace-ID")).toBe(ws);
+  const count = await client.fetchQuery(inboxCountQueryOptions(api, ws));
+  expect(count).toEqual({ unreadCount: 1, nextSnoozeWakeAt: snoozeAt });
+  expect(calls.at(-1)?.headers.get("X-Workspace-ID")).toBe(ws);
 
   const seed = () => {
+    client.setQueryData(workKeys.inboxCount(ws), count);
+    client.setQueryData(workKeys.inboxCount("ws-other"), count);
     client.setQueryData(workKeys.inbox(ws, "inbox"), inbox);
     client.setQueryData(workKeys.inbox(ws, "snoozed"), inbox);
     client.setQueryData(workKeys.inbox("ws-other", "inbox"), inbox);
   };
   const assertInvalidated = () => {
+    expect(client.getQueryState(workKeys.inboxCount(ws))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(workKeys.inboxCount("ws-other"))?.isInvalidated).toBe(false);
     expect(client.getQueryState(workKeys.inbox(ws, "inbox"))?.isInvalidated).toBe(true);
     expect(client.getQueryState(workKeys.inbox(ws, "snoozed"))?.isInvalidated).toBe(true);
     expect(client.getQueryState(workKeys.inbox("ws-other", "inbox"))?.isInvalidated).toBe(false);

@@ -7,7 +7,7 @@ import {
   parseAutopilotRunResponse,
   updateAutopilotBody,
 } from "../../autopilots/schema";
-import { InboxListSchema } from "../../inbox/schema";
+import { InboxCountSchema, InboxListSchema } from "../../inbox/schema";
 import {
   AgentPluginListSchema,
   createPluginBody,
@@ -64,6 +64,9 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
         scope,
         (data) => InboxListSchema.parse(data),
       );
+    },
+    getInboxCount(scope = {}) {
+      return request(`${inboxPath}/count`, scope, data => InboxCountSchema.parse(data));
     },
     markInboxRead(id, scope = {}) {
       return request(() => `${inboxItemPath(id)}/read`, { ...scope, method: "POST" });

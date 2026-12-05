@@ -6,7 +6,7 @@ import { Avatar, Button } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { agentName, useWorkspaceSquads } from "../shared/actor-options";
-import { findById } from "../shared/actor-directory";
+import { findById, findMember } from "../shared/actor-directory";
 import { formatCalendarDate, t } from "../i18n";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -23,7 +23,7 @@ import { buildTimeline, type TimelineRow } from "./build-timeline";
 import { CommentAnnotationTray, CommentAnnotationTrayProvider, useAnnotationTrayState, useOptionalAnnotationTray } from "./comment-annotations";
 import { NewComment } from "./comment-thread";
 import { IssueCommentRunThread } from "./issue-comment-run-thread";
-import { actorLabel, IssueTime } from "./issue-display";
+import { actorLabel, assigneeActivityText, IssueTime } from "./issue-display";
 import type { ReviewActivity } from "./issue-review-activity";
 import { PinnedComments } from "./pinned-comments";
 
@@ -41,7 +41,7 @@ function readCommentHash(): string | null {
 type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[]; openReviewRound?: ReviewActivity["openRound"] };
 
 function activityMessage(activity: Activity, { members, membersReady, membersTruncated, agents, squads, statuses, projects, openReviewRound }: Names, parent: (id: string) => string, slug: string) {
-  const label = (actor: Actor | null) => actorLabel(actor, membersReady ? members : undefined, membersTruncated, agents);
+  const label = (actor: Actor | null) => actorLabel(actor, membersReady ? members : undefined, membersTruncated, agents, squads);
   const actor = label(activity.actor);
   const unset = t("projectUnset");
   const status = (key: string) => statusLabel(statuses.find(item => item.key === key) ?? key);
@@ -101,8 +101,18 @@ function activityMessage(activity: Activity, { members, membersReady, membersTru
         reason: automatic ? t(automatic, { actor }) : "",
       });
     }
-    case "assignee_changed": return t("issueActivityAssignee", { actor,
-      from: label(activity.details.from), to: label(activity.details.to) });
+    case "assignee_changed": {
+      const { from, to, from_name, to_name, reason } = activity.details;
+      function assigneeName(person: Actor | null, snapshot?: string) {
+        if (!person) return label(null);
+        const current = person.type === "squad" ? findById(squads, person.id) :
+          person.type === "agent" ? findById(agents, person.id) :
+          person.type === "member" ? findMember(members, person.id) : undefined;
+        if (current && "archivedAt" in current && current.archivedAt && snapshot) return snapshot;
+        return current?.name || snapshot || label(person);
+      }
+      return assigneeActivityText({ actor, from: assigneeName(from, from_name), to: to && assigneeName(to, to_name), reason });
+    }
     case "squad_handoff": {
       const fromName = activity.details.from_agent_id ? agentName(activity.details.from_agent_id, agents) : actor;
       const toName = activity.details.to_id
@@ -204,9 +214,12 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const comments = useQuery(commentsQueryOptions(api, id, issueId));
   const activities = useQuery(activitiesQueryOptions(api, id, issueId));
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: subtaskComment !== null });
-  const hasSquadSummon = activities.data?.activities.some(activity =>
-    activity.action === "issue_summoned" && activity.details.target_type === "squad");
-  const squads = useWorkspaceSquads(!!hasSquadSummon);
+  const hasSquadActivity = activities.data?.activities.some(activity =>
+    activity.actor.type === "squad" ||
+    activity.action === "issue_summoned" && activity.details.target_type === "squad" ||
+    activity.action === "assignee_changed" && (activity.details.from?.type === "squad" || activity.details.to?.type === "squad") ||
+    activity.action === "status_changed" && activity.details.handoff?.type === "squad");
+  const squads = useWorkspaceSquads(!!hasSquadActivity);
   const activityNames = { ...names, squads: squads.data?.squads, openReviewRound: review?.openRound };
   const timeline = buildTimeline(comments.data ?? { comments: [], truncated: false },
     activities.data ?? { activities: [], truncated: false }, runs);

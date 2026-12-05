@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  chatSummaryQueryOptions, inboxQueryOptions, matchesSection, myReviewsQuery, paths,
+  chatSummaryQueryOptions, inboxCountQueryOptions, matchesSection, myReviewsQuery, paths,
   projectsQueryOptions,
 } from "@baton/core";
 import {
@@ -32,6 +32,7 @@ import {
   GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, shouldIgnorePageShortcut,
 } from "../shared/shortcut-guard";
 import { Pins } from "./pins";
+import { useInboxSnoozeWake } from "./use-inbox-snooze-wake";
 import { useSidebar } from "./sidebar-provider";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 
@@ -162,7 +163,8 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const [projectsExpanded, setProjectsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
-  const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
+  const inbox = useQuery(inboxCountQueryOptions(api, workspace.id));
+  useInboxSnoozeWake(workspace.id, inbox.data?.nextSnoozeWakeAt);
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;

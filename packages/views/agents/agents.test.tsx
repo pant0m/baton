@@ -76,6 +76,29 @@ function openAgentMenu() {
   return within(screen.getByRole("menu", { name: t("agentMoreActions") }));
 }
 
+test.each([
+  { online: true, running: 1, label: "agentStatusOnlineRunning" },
+  { online: true, running: 0, label: "agentStatusOnlineIdle" },
+  { online: false, running: 0, label: "agentStatusOffline" },
+] as const)("a bound unshared runtime reports $label on agent details", async ({ online, running, label }) => {
+  mountAgents(<AgentDetailPage id={agent.id} />, path => {
+    if (path === "/api/agents/workload") return Response.json({ agents: [{ agent_id: agent.id, online, running, queued: 0 }] });
+  }, { role: "member", runtimes: [] });
+  await screen.findByRole("heading", { name: agent.name });
+  await waitFor(() => expect(screen.getByText(t("agentStatus")).nextElementSibling?.textContent).toBe(t(label)));
+  expect(screen.getByText(t("agentRuntimeProperty"), { selector: "dt" }).nextElementSibling?.textContent).toBe(t("agentRuntimeNotShared"));
+  expect(screen.queryByText(runtime.machine_name)).toBeNull();
+});
+
+test("the agent list shows work in progress on an unshared machine", async () => {
+  mountAgents(<AgentsPage />, path => {
+    if (path === "/api/agents/workload") return Response.json({ agents: [{ agent_id: agent.id, online: true, running: 1, queued: 0 }] });
+  }, { role: "member", runtimes: [] });
+  const row = (await screen.findByRole("link", { name: agent.name })).closest("tr")!;
+  expect(await within(row).findByText(t("agentStatusOnlineRunning"))).toBeTruthy();
+  expect(within(row).getByText(t("agentRuntimeNotShared"))).toBeTruthy();
+});
+
 function selectAgentAction(label: string) {
   fireEvent.click(openAgentMenu().getByRole("menuitem", { name: label }));
 }
