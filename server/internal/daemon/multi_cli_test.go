@@ -114,9 +114,12 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 	var mu sync.Mutex
 	var machineID string
 	claimed := map[string]bool{}
+	type finishedRun struct {
+		kind string
+		req  protocol.FinishRunRequest
+	}
 	rpcReplies := make(chan [2]string, 8) // runtime kind, provider list
-	finished := make(chan protocol.FinishRunRequest, 8)
-	finishKinds := make(chan string, 8)
+	finished := make(chan finishedRun, 8)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -254,8 +257,7 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 				if in.RuntimeID != runtimeIDs[kind] {
 					t.Errorf("%s finished on runtime %s", kind, in.RuntimeID)
 				}
-				finished <- in
-				finishKinds <- kind
+				finished <- finishedRun{kind: kind, req: in}
 				respond(t, w, protocol.FinishRunResponse{})
 			default:
 				t.Errorf("unexpected run action %s", parts[4])
@@ -278,8 +280,8 @@ func TestDaemonRunsMultipleCLIRuntimes(t *testing.T) {
 	statuses := map[string]string{}
 	for len(results) < len(kinds) || len(statuses) < len(kinds) {
 		select {
-		case in := <-finished:
-			results[<-finishKinds] = in
+		case f := <-finished:
+			results[f.kind] = f.req
 		case reply := <-rpcReplies:
 			statuses[reply[0]] = reply[1]
 		case err := <-done:

@@ -255,7 +255,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                   event.stopPropagation();
                   selectFromPanel(root.id);
                   const scrollTarget = () =>
-                    document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)?.scrollIntoView({ block: "center" });
+                    document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)?.scrollIntoView?.({ block: "center" });
                   if (document.querySelector(`[data-thread="${CSS.escape(root.id)}"]`)) {
                     scrollTarget();
                   } else {

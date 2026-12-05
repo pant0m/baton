@@ -792,6 +792,9 @@ test("discussions sync active body highlight, hide inactive resolved highlights,
   await waitFor(() => {
     expect(bodyEl.querySelector('[data-thread="t-closed"][data-thread-active="true"]')).toBeTruthy();
   });
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+  });
 
   // Reopening switches directly to the Open tab and activates the reopened thread.
   fireEvent.click(within(resolvedCard).getByRole("button", { name: t("docCommentReopenAction") }));

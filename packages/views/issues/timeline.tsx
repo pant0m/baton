@@ -435,7 +435,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
           className={`ms-auto ${!atBottom || newCommentsWhileAway > 0 ? "" : "[@media(max-height:55.99rem)]:hidden"}`}
           onClick={() => {
             setNewCommentsWhileAway(0);
-            section.current?.scrollIntoView({ block: "end" });
+            section.current?.scrollIntoView?.({ block: "end" });
           }}
         >
           {newCommentsWhileAway > 0
