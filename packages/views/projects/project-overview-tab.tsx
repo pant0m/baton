@@ -4,6 +4,7 @@ import type { Project, UpdateProjectInput } from "@baton/core";
 import { Badge, Callout, IconPicker, Input, Textarea } from "@baton/ui";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
+import { useIsGuest } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { ProjectDate, ProjectProgressBar, projectPriorityLabel, projectStatusLabel, projectStatusTones } from "./project-display";
 import { ResourcesPanel } from "./resources-panel";
@@ -26,6 +27,7 @@ export function ProjectOverviewTab({
   onUpdate: (input: UpdateProjectInput) => Promise<unknown>;
 }) {
   const descHeadingId = useId();
+  const guest = useIsGuest();
   const [iconOpen, setIconOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(project.name);
   const [descriptionDraft, setDescriptionDraft] = useState(project.description);
@@ -225,7 +227,7 @@ export function ProjectOverviewTab({
         </section>
       )}
 
-      <ResourcesPanel projectId={project.id} deleting={deleting} />
+      {!guest && <ResourcesPanel projectId={project.id} deleting={deleting} />}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { IssueDependenciesSection } from "./issue-dependencies";
 import { IssueLookupInput } from "./issue-lookup-input";
@@ -117,8 +117,10 @@ export function IssueRelations({ issue, statuses, save }: {
 }) {
   const api = useApi();
   const { id } = useWorkspace();
-  const codeSettings = useQuery(workspaceCodeSettingsQueryOptions(api, id));
-  const showPRs = codeSettings.data?.prSidebarEnabled !== false;
+  // A guest may set the parent; dependencies, duplicates and pull requests are members' tools.
+  const guest = useIsGuest();
+  const codeSettings = useQuery({ ...workspaceCodeSettingsQueryOptions(api, id), enabled: !guest });
+  const showPRs = !guest && codeSettings.data?.prSidebarEnabled !== false;
   const [editing, setEditing] = useState<Relation>();
   const [open, setOpen] = useState(true);
   const close = (relation: Relation | undefined) => setEditing(current => current === relation ? undefined : current);
@@ -128,9 +130,11 @@ export function IssueRelations({ issue, statuses, save }: {
   };
   const options = [
     { id: "parent", label: t("issueParent"), onSelect: () => startEditing("parent") },
-    { id: "wait", label: t("issueRelationWait"), onSelect: () => startEditing("wait") },
-    { id: "block", label: t("issueRelationBlock"), onSelect: () => startEditing("block") },
-    { id: "duplicate", label: t("issueRelationDuplicate"), onSelect: () => startEditing("duplicate"), disabled: !!issue.duplicateOfId },
+    ...(guest ? [] : [
+      { id: "wait", label: t("issueRelationWait"), onSelect: () => startEditing("wait") },
+      { id: "block", label: t("issueRelationBlock"), onSelect: () => startEditing("block") },
+      { id: "duplicate", label: t("issueRelationDuplicate"), onSelect: () => startEditing("duplicate"), disabled: !!issue.duplicateOfId },
+    ]),
     ...(showPRs ? [{ id: "pr", label: t("issuePrLinkButton"), onSelect: () => startEditing("pr") }] : []),
   ];
   const knownCount = (issue.parentId ? 1 : 0) + (issue.duplicateOfId ? 1 : 0) + (issue.duplicates?.length ?? 0) + issue.waitingCount;

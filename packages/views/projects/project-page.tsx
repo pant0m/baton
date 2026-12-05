@@ -15,7 +15,7 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ProjectIcon } from "./project-display";
@@ -133,6 +133,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   }
 
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
+  // Project resources point at members' machines and repositories.
+  const guest = useIsGuest();
   const canSwitch = canAdminister || (project.lead?.type === "member" && project.lead.id === me.user.id);
   const canDelete = canAdminister || (project.creator.type === "member" && project.creator.id === me.user.id);
   const canChangeLead = canSwitch || canDelete;
@@ -411,7 +413,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               onViewAllActivity={() => selectTab("activity")}
             />
 
-            {activeTab !== "overview" && <ResourcesPanel projectId={project.id} deleting={deleting} />}
+            {activeTab !== "overview" && !guest && <ResourcesPanel projectId={project.id} deleting={deleting} />}
           </aside>
         )}
       </div>
