@@ -26,6 +26,7 @@ import { RunDuration, RunStatusBadge } from "../runs/run-display";
 import { AgentLastRunSummary, useAgentWorkload } from "../shared/agent-workload";
 import { AgentGuardrailBadges } from "./agent-fields";
 import { AgentForm } from "./agent-form";
+import { AgentPromptHistoryDialog } from "./agent-prompt-history";
 import { AgentRecentRuns } from "./agent-recent-runs";
 import { formatAgentRelativeTime } from "./agent-relative-time";
 import { AgentRuntimePopover, AgentRuntimeValue } from "./agent-runtime-popover";
@@ -88,7 +89,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const archive = useArchiveAgentMutation(api, workspace.id);
   const restore = useRestoreAgentMutation(api, workspace.id);
   const smokeTest = useSmokeTestAgentMutation(api, workspace.id);
-  const [dialog, setDialog] = useState<"settings" | "edit" | "archive" | "restore" | "chat" | "assign">();
+  const [dialog, setDialog] = useState<"settings" | "edit" | "archive" | "restore" | "chat" | "assign" | "promptHistory">();
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const propertiesId = useId();
   const propertiesHeading = useId();
@@ -258,11 +259,16 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           <section className="grid gap-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-heading font-semibold">{t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}</h2>
-              {canManage && (
-                <Button variant="ghost" size="sm" onClick={() => setDialog("edit")}>
-                  {t("agentInstructionsEdit")}
+              <div className="flex flex-wrap items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => setDialog("promptHistory")}>
+                  {t("agentPromptHistoryTitle")}
                 </Button>
-              )}
+                {canManage && (
+                  <Button variant="ghost" size="sm" onClick={() => setDialog("edit")}>
+                    {t("agentInstructionsEdit")}
+                  </Button>
+                )}
+              </div>
             </div>
             <p className="max-w-prose text-control whitespace-pre-wrap wrap-anywhere">
               {agent.instructions || <span className="text-muted">{t("agentInstructionsEmpty")}</span>}
@@ -368,6 +374,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
         <AgentSettingsDialog agent={agent} runtimes={runtimes ?? []} canManage={canManage} onClose={close} />
       )}
       {canManage && dialog === "edit" && <AgentForm agent={agent} runtimes={runtimes ?? []} onClose={close} />}
+      {dialog === "promptHistory" && <AgentPromptHistoryDialog agent={agent} canManage={canManage} onClose={close} />}
       {canManage && (dialog === "archive" || dialog === "restore") && (
         <ConfirmDialog title={t(dialog === "archive" ? "agentConfirmArchive" : "agentConfirmRestore")}
           cancelLabel={t("cancel")} pending={statusMutation.isPending}

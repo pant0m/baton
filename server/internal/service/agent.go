@@ -351,12 +351,17 @@ func (s *AgentService) ensureChiefOfStaff(ctx context.Context, wsID, actorID uui
 				} else if !errors.Is(err, pgx.ErrNoRows) {
 					return fmt.Errorf("select runtime for chief of staff: %w", err)
 				}
+				now := s.now()
 				row, err = q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
 					WorkspaceID: wsID, RuntimeID: runtimeID, Name: chiefName(ChiefOfStaffDefaultName, suffix),
-					Description: ChiefOfStaffDefaultDescription, CreatedBy: actorID, CreatedAt: s.now(),
+					Description: ChiefOfStaffDefaultDescription, CreatedBy: actorID, CreatedAt: now,
 				})
 				if err != nil {
 					return agentWriteError("create chief of staff", err)
+				}
+				if err := recordAgentPromptRevision(ctx, q, row, nil, agentPromptOf(row),
+					revisionWrite{source: RevisionSourceCreate, author: revisionAuthor(ctx, actorID), at: now}); err != nil {
+					return err
 				}
 				changed = true
 			case err != nil:
@@ -440,6 +445,10 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		if err != nil {
 			return row, agentWriteError("create agent", err)
 		}
+		if err := recordAgentPromptRevision(ctx, q, row, nil, agentPromptOf(row),
+			revisionWrite{source: RevisionSourceCreate, author: revisionAuthor(ctx, actor), at: now}); err != nil {
+			return db.Agent{}, err
+		}
 		if err := syncAgentSecretsTx(ctx, q, wsID, row.ID, in.EnvVars, s.masterKey, now); err != nil {
 			return db.Agent{}, err
 		}
@@ -518,6 +527,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		if !canAccessAgent(row, userID) {
 			return db.Agent{}, ErrAgentNotFound
 		}
+		prompt := agentPromptOf(row)
 		becamePrivate = in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate && row.Visibility != AgentVisibilityPrivate
 		if becamePrivate {
 			if row.IsChiefOfStaff {
@@ -557,6 +567,10 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		})
 		if err != nil {
 			return row, agentWriteError("update agent", err)
+		}
+		if err := recordAgentPromptRevision(ctx, q, row, &prompt, agentPromptOf(row),
+			revisionWrite{source: RevisionSourceUpdate, author: revisionAuthor(ctx, row.CreatedBy), at: now}); err != nil {
+			return db.Agent{}, err
 		}
 		if becamePrivate {
 			removedPinUsers, err = q.DeleteChatPinnedAgentsByAgentExceptUser(ctx, db.DeleteChatPinnedAgentsByAgentExceptUserParams{

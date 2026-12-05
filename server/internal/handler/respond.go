@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -249,6 +250,17 @@ func readValidatedID(w http.ResponseWriter, r *http.Request, key, message string
 		writeValidationError(w, key, message)
 	}
 	return id, ok
+}
+
+// readRevisionNumber reads the {revision} path parameter of a history route,
+// a positive revision number.
+func readRevisionNumber(w http.ResponseWriter, r *http.Request) (int32, bool) {
+	n, err := strconv.ParseInt(chi.URLParam(r, "revision"), 10, 32)
+	if err != nil || n < 1 {
+		writeValidationError(w, "revision", "expected a positive revision")
+		return 0, false
+	}
+	return int32(n), true
 }
 
 func parsePathID(r *http.Request, key string) (uuid.UUID, bool) {

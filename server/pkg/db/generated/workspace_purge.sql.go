@@ -700,6 +700,34 @@ func (q *Queries) PurgeWorkspaceProjects(ctx context.Context, workspaceID uuid.U
 	return result.RowsAffected(), nil
 }
 
+const purgeWorkspaceRevisions = `-- name: PurgeWorkspaceRevisions :one
+WITH removed_skill_revisions AS (
+    DELETE FROM skill_revisions WHERE skill_revisions.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM skill_revisions WHERE skill_revisions.workspace_id = $1
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+), removed_agent_prompt_revisions AS (
+    DELETE FROM agent_prompt_revisions WHERE agent_prompt_revisions.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM agent_prompt_revisions WHERE agent_prompt_revisions.workspace_id = $1
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM (
+    SELECT deleted FROM removed_skill_revisions
+    UNION ALL
+    SELECT deleted FROM removed_agent_prompt_revisions
+) removed
+`
+
+func (q *Queries) PurgeWorkspaceRevisions(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, purgeWorkspaceRevisions, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const purgeWorkspaceRunDetails = `-- name: PurgeWorkspaceRunDetails :one
 WITH removed_run_events AS (
     DELETE FROM run_events WHERE run_events.workspace_id = $1 AND ctid IN (

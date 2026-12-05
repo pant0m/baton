@@ -41,7 +41,11 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   chatIssueReceipt: ["user-1", "chat-1", "message-1", "issue-1"],
   skills: [],
   skill: ["skill-1"],
+  skillRevisions: ["skill-1"],
+  skillRevision: ["skill-1", 2],
   agentSkills: ["agent-1"],
+  agentPromptRevisions: ["agent-1"],
+  agentPromptRevision: ["agent-1", 3],
   mcpServers: [],
   agentMCPServers: ["agent-1"],
   agentPrivateMCPServers: ["agent-1"],
@@ -161,6 +165,10 @@ test("keys sit under their prefixes", () => {
   under(workKeys.docs(ws, { projectId: "project-1" }), workPrefixes.docs(ws));
   under(workKeys.doc(ws, "doc-1"), workPrefixes.doc(ws));
   under(workKeys.docRevisions(ws, "doc-1"), workPrefixes.docRevisions(ws));
+  under(workKeys.skillRevision(ws, "skill-1", 2), workKeys.skillRevisions(ws, "skill-1"));
+  under(workKeys.skillRevisions(ws, "skill-1"), workPrefixes.skillRevisions(ws));
+  under(workKeys.agentPromptRevision(ws, "agent-1", 3), workKeys.agentPromptRevisions(ws, "agent-1"));
+  under(workKeys.agentPromptRevisions(ws, "agent-1"), workPrefixes.agentPromptRevisions(ws));
   under(workKeys.docComments(ws, "doc-1"), workPrefixes.docComments(ws));
   under(workKeys.runtimeProfiles(ws), workPrefixes.runtimeProfiles(ws));
   under(workKeys.issueSummons(ws, "issue-1"), workPrefixes.issueSummons(ws));

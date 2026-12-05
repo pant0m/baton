@@ -44,6 +44,8 @@
 - `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，在同一事务内清理该智能体的 `chat_pinned_agents`，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
 - `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行，并在同一事务内移除除创建者外其他成员对该智能体的 `chat_pinned_agents`。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
+- 智能体提示词历史（`agent_prompt_revisions`）只插入、不加行锁，不在 `lockRanks` 中。`Agent.Create`、接力官的新建（工作区创建与 `Agent.EnsureChiefOfStaff`）在插入智能体的事务内写入第 1 版。`Agent.Update` 与 `Agent.RollbackPrompt` 在已持有的 `agents (FOR UPDATE)` 锁内比较描述、指令和推荐开场的哈希，有变化才追加一版，版本号取锁内已有最大值加一；从未记录过的智能体先写入改前内容作为基线。
+- 技能版本历史（`skill_revisions`）同样只插入、不加行锁。新建技能和以新名称导入在插入技能行的事务内写入第 1 版。`Skill.Update`、`PutFile`、`DeleteFile`、覆盖导入、`RefreshFromGitHub` 和 `Skill.Rollback` 在已持有的 `skills (FOR UPDATE)` 锁内读取附带文件、比较哈希并追加一版；回滚时无锁按名称查询其他技能，名称已被占用则保留当前名称。删除技能在同一事务删除其 `skill_revisions`。
 - `Run.Claim` 按 `workspaces (FOR SHARE) → runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
 - 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
 - `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。

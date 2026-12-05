@@ -120,6 +120,13 @@ func TestChiefOpsEndpointsAndOriginatorBoundaries(t *testing.T) {
 	projectFields(t, r, b, 200)
 	r, b = f.bearer(t, adminChief.RunToken, http.MethodPatch, "/api/skills/"+skillID, `{"description":"Updated by chief"}`)
 	projectFields(t, r, b, 200)
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodPost, "/api/skills/"+skillID+"/revisions/1/rollback", "")
+	issueField(t, projectFields(t, r, b, 200), "description", `"Created by chief"`)
+	r, b = f.bearer(t, adminChief.RunToken, http.MethodGet, "/api/skills/"+skillID+"/revisions", "")
+	if latest := attachmentRows(t, projectFields(t, r, b, 200)["revisions"])[0]; string(latest["source_kind"]) != `"rollback"` ||
+		string(latest["created_by_type"]) != `"agent"` || fieldID(t, latest["created_by_id"]) != chief.ID.String() {
+		t.Fatalf("Chief of Staff rollback revision = %v", latest)
+	}
 
 	r, b = f.bearer(t, adminChief.RunToken, http.MethodPut, "/api/agents/"+workerID+"/skills/"+skillID, `{"enabled":true}`)
 	projectFields(t, r, b, 200)
@@ -238,6 +245,8 @@ func TestChiefOpsEndpointsAndOriginatorBoundaries(t *testing.T) {
 		{http.MethodPost, "/api/autopilots/" + apID + "/trigger", `{}`},
 		{http.MethodPost, "/api/skills", `{"name":"denied-skill","description":"no","content":"no"}`},
 		{http.MethodPatch, "/api/skills/" + skillID, `{"description":"no"}`},
+		{http.MethodPost, "/api/skills/" + skillID + "/revisions/1/rollback", ""},
+		{http.MethodPost, "/api/agents/" + workerID + "/prompt-revisions/1/rollback", ""},
 		{http.MethodPost, "/api/agents/" + workerID + "/archive", ""},
 		{http.MethodPost, "/api/labels", `{"name":"denied-lbl","color":"#000000"}`},
 	} {

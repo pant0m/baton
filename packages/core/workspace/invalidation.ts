@@ -164,8 +164,8 @@ export function refreshEncryptionStatus(client: QueryClient, wsId: string): Prom
 // Agents, skills, and MCP servers
 
 /**
- * Writes a saved agent into its detail cache and marks the agent lists and detail stale. When the saving dialog is
- * no longer on screen (`isCurrent` is false), nothing refetches until the caches are observed again.
+ * Writes a saved agent into its detail cache and marks the agent lists, detail and prompt history stale. When the
+ * saving dialog is no longer on screen (`isCurrent` is false), nothing refetches until the caches are observed again.
  */
 export async function cacheSavedAgent(client: QueryClient, wsId: string, saved: Agent, isCurrent: () => boolean) {
   const list = { queryKey: workPrefixes.agents(wsId) };
@@ -175,6 +175,7 @@ export async function cacheSavedAgent(client: QueryClient, wsId: string, saved: 
   const refetchType = isCurrent() ? "active" : "none";
   void client.invalidateQueries({ ...list, refetchType });
   void client.invalidateQueries({ ...detail, refetchType });
+  void client.invalidateQueries({ queryKey: workKeys.agentPromptRevisions(wsId, saved.id), exact: true, refetchType });
 }
 
 export function refreshAgentSkills(client: QueryClient, wsId: string, agentId: string): Promise<void> {

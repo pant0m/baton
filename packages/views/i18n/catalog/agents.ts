@@ -465,4 +465,13 @@ export const agentMessages = {
   imChannelsCompactTitle: "消息渠道",
   imChannelAddButton: "添加消息渠道",
   imChannelsCompactEmpty: "尚未连接消息渠道。",
+  skillHistoryTitle: "版本历史",
+  skillHistoryFileAdded: "新文件",
+  skillHistoryFileDeleted: "已删除",
+  skillHistoryFilesUnchanged: "{count} 个附带文件未改动",
+  skillHistoryRestoreBody: "描述、SKILL.md 和附带文件会替换为 #{revision} 的内容，替换前的内容仍保留在历史中。",
+  skillHistoryRestoreName: "名称会改回 {name}；如果其他技能已在使用这个名称，则保留当前名称。",
+  agentPromptHistoryTitle: "提示词历史",
+  agentPromptHistoryRestoreBody: "描述、指令和推荐开场会替换为 #{revision} 的内容，替换前的内容仍保留在历史中。",
+  agentPromptHistoryRestoreUnsaved: "表单中未保存的描述和指令修改也会被替换。",
 } as const;

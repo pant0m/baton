@@ -16,6 +16,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeTimestamp } from "../shared/runtime-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SkillForm } from "./skill-form";
+import { SkillRevisionHistoryDialog } from "./skill-revision-history";
 import { SkillSource } from "./skills-page";
 import { TeamShell } from "../shared/team-shell";
 
@@ -35,7 +36,7 @@ export function SkillDetailPage({ id }: { id: string }) {
 }
 
 type DetailAction =
-  | { kind: "edit" | "addFile" }
+  | { kind: "edit" | "addFile" | "history" }
   | { kind: "delete" }
   | { kind: "refresh" }
   | { kind: "editFile" | "deleteFile"; file: SkillFile };
@@ -67,11 +68,12 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
               {skill.autoBind && <Badge tone="info">{t("skillAutoBindBadge")}</Badge>}
             </div>
           </div>
-          {canManage && <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "edit" })}>{t("skillEdit")}</Button>
-            {isGitHub && <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "refresh" })}>{t("skillRefresh")}</Button>}
-            <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>
-          </div>}
+          <div className="flex flex-wrap gap-2">
+            {canManage && <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "edit" })}>{t("skillEdit")}</Button>}
+            <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "history" })}>{t("skillHistoryTitle")}</Button>
+            {canManage && isGitHub && <Button variant="secondary" size="sm" onClick={() => setAction({ kind: "refresh" })}>{t("skillRefresh")}</Button>}
+            {canManage && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" onClick={() => setAction({ kind: "delete" })}>{t("skillDelete")}</Button>}
+          </div>
         </div>
         {skill.description && <p className="max-w-prose whitespace-pre-wrap wrap-anywhere">{skill.description}</p>}
         <dl className="flex flex-wrap gap-x-8 gap-y-3">
@@ -139,6 +141,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
         </ul> : <EmptyState title={t("skillFilesEmpty")} className="py-6" />}
       </section>
       {canManage && action?.kind === "edit" && <SkillForm skill={skill} onClose={close} />}
+      {action?.kind === "history" && <SkillRevisionHistoryDialog skill={skill} canManage={canManage} onClose={close} />}
       {canManage && (action?.kind === "addFile" || action?.kind === "editFile") &&
         <SkillFileForm skill={skill} file={action.kind === "editFile" ? action.file : undefined} onClose={close} />}
       {canManage && (action?.kind === "delete" || action?.kind === "refresh" || action?.kind === "deleteFile") &&

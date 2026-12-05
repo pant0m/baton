@@ -1,9 +1,9 @@
-import { AgentSchema, AgentListSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody, generateAgentDraftBody } from "../../agents/schema";
+import { AgentSchema, AgentListSchema, AgentPromptRevisionListSchema, AgentPromptRevisionSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody, generateAgentDraftBody } from "../../agents/schema";
 import { MCPServerSchema, MCPServerListSchema, MCPOAuthStartResponseSchema, parseMCPServerResponse, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
-import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
+import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, SkillRevisionListSchema, SkillRevisionSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, parseCreateInput } from "../request";
-import { agentsPath, skillsPath, mcpServersPath, agentPath, skillPath, mcpServerPath, mcpServerOAuthStartPath, mcpServerOAuthDisconnectPath, agentSkillsPath, agentMCPPath, agentPrivateMCPPath } from "./paths";
+import { agentsPath, skillsPath, mcpServersPath, agentPath, skillPath, mcpServerPath, mcpServerOAuthStartPath, mcpServerOAuthDisconnectPath, agentSkillsPath, agentMCPPath, agentPrivateMCPPath, skillRevisionsPath, skillRevisionPath, agentPromptRevisionsPath, agentPromptRevisionPath } from "./paths";
 
 /** Agents, skills and their bindings, and shared and agent-private MCP servers. */
 export function agentSkillMCPEndpoints({ request }: RequestContext) {
@@ -29,6 +29,16 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     },
     restoreAgent(id) {
       return request(() => `${agentPath(id)}/restore`, { method: "POST" }, data => AgentSchema.parse(data));
+    },
+    listAgentPromptRevisions(agentId, scope = {}) {
+      return request(() => agentPromptRevisionsPath(agentId), scope, data => AgentPromptRevisionListSchema.parse(data));
+    },
+    getAgentPromptRevision(agentId, revision, scope = {}) {
+      return request(() => agentPromptRevisionPath(agentId, revision), scope, data => AgentPromptRevisionSchema.parse(data));
+    },
+    rollbackAgentPrompt(agentId, revision, scope = {}) {
+      return request(() => `${agentPromptRevisionPath(agentId, revision)}/rollback`, { ...scope, method: "POST" },
+        data => AgentSchema.parse(data));
     },
     generateAgentDraft(input) {
       return request(`${agentsPath}/generate`, { method: "POST", body: generateAgentDraftBody(input) },
@@ -81,6 +91,16 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     },
     refreshSkill(id) {
       return request(() => `${skillPath(id)}/refresh`, { method: "POST" }, data => SkillDetailSchema.parse(data));
+    },
+    listSkillRevisions(skillId, scope = {}) {
+      return request(() => skillRevisionsPath(skillId), scope, data => SkillRevisionListSchema.parse(data));
+    },
+    getSkillRevision(skillId, revision, scope = {}) {
+      return request(() => skillRevisionPath(skillId, revision), scope, data => SkillRevisionSchema.parse(data));
+    },
+    rollbackSkill(skillId, revision, scope = {}) {
+      return request(() => `${skillRevisionPath(skillId, revision)}/rollback`, { ...scope, method: "POST" },
+        data => SkillDetailSchema.parse(data));
     },
     listAgentSkills(agentId, scope = {}) {
       return request(() => agentSkillsPath(agentId), scope, data => AgentSkillListSchema.parse(data));

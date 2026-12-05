@@ -2157,3 +2157,84 @@ test("one-click creation shows failed skill bindings and retries them", async ()
     generatePath, agentsPath, `${agentPath}/skills/${skill.id}`, `${agentPath}/skills/${otherSkill.id}`, `${agentPath}/skills/${otherSkill.id}`,
   ]);
 });
+
+function promptHistoryResponder() {
+  const hashes = { first: "a".repeat(64), second: "b".repeat(64) };
+  const revision = (number: number, source: string, hash: string, author = { type: "member", id: "alice" }) => ({
+    id: `prompt-${number}`, revision: number, source_kind: source, description: agent.description, conversation_starter_count: 0,
+    content_sha256: hash, created_by_type: author.type, created_by_id: author.id, created_at: timestamp,
+  });
+  const instructions: Record<number, string> = { 1: "Review the change.", 2: agent.instructions, 3: "Review the change." };
+  const state = {
+    agent: { ...agent },
+    currentHash: hashes.second,
+    revisions: [revision(2, "update", hashes.second, { type: "agent", id: agent.id }), revision(1, "create", hashes.first)],
+  };
+  const respond = (path: string, method: string) => {
+    if (path === agentPath && method === "GET") return Response.json(state.agent);
+    if (path === `${agentPath}/prompt-revisions`) return Response.json({ current_sha256: state.currentHash, revisions: state.revisions });
+    const match = /\/prompt-revisions\/(\d+)(\/rollback)?$/u.exec(path);
+    if (match && method === "GET") {
+      const number = Number(match[1]);
+      return Response.json({ ...state.revisions.find(item => item.revision === number), instructions: instructions[number], conversation_starters: [] });
+    }
+    if (match?.[2] && method === "POST") {
+      state.agent = { ...state.agent, instructions: instructions[1]!, updated_at: "2026-11-28T00:00:00Z" };
+      state.currentHash = hashes.first;
+      state.revisions = [revision(3, "rollback", hashes.first), ...state.revisions];
+      return Response.json(state.agent);
+    }
+    return undefined;
+  };
+  return { state, respond };
+}
+
+test("agent prompt history diffs instructions and restores an earlier version on the agent page", async () => {
+  const { respond } = promptHistoryResponder();
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, respond);
+  await screen.findByRole("heading", { name: agent.name });
+  click(t("agentPromptHistoryTitle"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("agentPromptHistoryTitle") }));
+  const list = within(dialog.getByRole("complementary", { name: t("revisionListLabel") }));
+  const latest = await list.findByRole("button", { name: /#2/u });
+  expect(latest.getAttribute("aria-current")).toBe("true");
+  await waitFor(() => expect(latest.textContent).toContain(agent.name));
+  const instructions = within(await dialog.findByRole("region", { name: t("agentInstructions") }));
+  expect(instructions.getByText("Write a summary.").parentElement?.className).toContain("bg-success-surface");
+  expect(within(dialog.getByRole("region", { name: t("agentDescription") })).getByText(t("revisionDiffUnchanged"))).toBeTruthy();
+
+  fireEvent.click(list.getByRole("button", { name: /#1/u }));
+  fireEvent.click(await dialog.findByRole("button", { name: t("revisionRestore") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("revisionRestoreConfirmTitle", { revision: 1 }) }));
+  expect(confirm.queryByText(t("agentPromptHistoryRestoreUnsaved"))).toBeNull();
+  fireEvent.click(confirm.getByRole("button", { name: t("revisionRestore") }));
+  await waitFor(() => expect(list.getByRole("button", { name: /#3/u }).getAttribute("aria-current")).toBe("true"));
+  expect(writes).toEqual([{ path: `${agentPath}/prompt-revisions/1/rollback`, method: "POST", body: undefined }]);
+
+  fireEvent.click(dialog.getByRole("button", { name: t("close") }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("agentPromptHistoryTitle") })).toBeNull());
+  const section = screen.getByRole("heading", { name: t("agentInstructions") }).closest("section");
+  await waitFor(() => expect(section?.textContent).toContain("Review the change."));
+  expect(section?.textContent).not.toContain("Write a summary.");
+});
+
+test("restoring a prompt from agent settings replaces unsaved instruction edits in the form", async () => {
+  const { respond } = promptHistoryResponder();
+  mountAgents(<AgentDetailPage id={agent.id} />, respond);
+  await screen.findByRole("heading", { name: agent.name });
+  selectAgentAction(t("agentRuntimeSettings"));
+  const settings = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+  const field = settings.getByLabelText(t("agentInstructions")) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "Draft that is not saved" } });
+  expect(settings.getByText(t("agentSettingsUnsavedBadge"))).toBeTruthy();
+
+  fireEvent.click(settings.getByRole("button", { name: t("agentPromptHistoryTitle") }));
+  const history = within(await screen.findByRole("dialog", { name: t("agentPromptHistoryTitle") }));
+  fireEvent.click(await history.findByRole("button", { name: /#1/u }));
+  fireEvent.click(await history.findByRole("button", { name: t("revisionRestore") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("revisionRestoreConfirmTitle", { revision: 1 }) }));
+  expect(confirm.getByText(t("agentPromptHistoryRestoreUnsaved"))).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: t("revisionRestore") }));
+  await waitFor(() => expect(field.value).toBe("Review the change."));
+  expect(settings.queryByText(t("agentSettingsUnsavedBadge"))).toBeNull();
+});

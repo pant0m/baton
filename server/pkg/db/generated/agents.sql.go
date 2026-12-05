@@ -824,3 +824,56 @@ func (q *Queries) UpdateAgentFallbackRoutes(ctx context.Context, arg UpdateAgent
 	)
 	return i, err
 }
+
+const updateAgentPrompt = `-- name: UpdateAgentPrompt :one
+UPDATE agents SET description = $3, instructions = $4, conversation_starters = $5, updated_at = $6
+WHERE workspace_id = $1 AND id = $2
+RETURNING id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility, conversation_starters
+`
+
+type UpdateAgentPromptParams struct {
+	WorkspaceID          uuid.UUID `json:"workspace_id"`
+	ID                   uuid.UUID `json:"id"`
+	Description          string    `json:"description"`
+	Instructions         string    `json:"instructions"`
+	ConversationStarters []byte    `json:"conversation_starters"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateAgentPrompt(ctx context.Context, arg UpdateAgentPromptParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, updateAgentPrompt,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Description,
+		arg.Instructions,
+		arg.ConversationStarters,
+		arg.UpdatedAt,
+	)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.Name,
+		&i.Description,
+		&i.Instructions,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.EnvVars,
+		&i.CustomArgs,
+		&i.MaxConcurrency,
+		&i.ArchivedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MaxRunTokens,
+		&i.MaxRunCostUsd,
+		&i.DoomLoopProtection,
+		&i.IsChiefOfStaff,
+		&i.Avatar,
+		&i.FallbackRoutes,
+		&i.Visibility,
+		&i.ConversationStarters,
+	)
+	return i, err
+}

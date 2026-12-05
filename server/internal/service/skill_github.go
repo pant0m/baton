@@ -268,15 +268,17 @@ func (s *SkillService) RefreshFromGitHub(ctx context.Context, wsID, id uuid.UUID
 			row.SourceKind != original.SourceKind || row.SourceUrl != original.SourceUrl || row.SourceRef != original.SourceRef {
 			return bundle.Name, ErrSkillStaleRevision
 		}
-		now := s.now()
-		row, err := replaceSkill(ctx, q, row, bundle, now)
+		before, err := readSkillSnapshot(ctx, q, row)
 		if err != nil {
 			return bundle.Name, err
 		}
-		result, err := finishSkillImport(ctx, q, row, bundle.Files, now, "overwritten")
-		if err == nil {
-			detail = *result.Skill
+		now := s.now()
+		row, err = replaceSkill(ctx, q, row, bundle, now)
+		if err != nil {
+			return bundle.Name, err
 		}
+		detail, err = writeSkillFiles(ctx, q, row, bundle.Files, now, &before,
+			revisionWrite{source: RevisionSourceRefresh, author: revisionAuthor(ctx, row.CreatedBy), at: now})
 		return bundle.Name, err
 	})
 	return detail, err

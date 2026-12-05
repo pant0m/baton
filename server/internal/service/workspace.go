@@ -215,15 +215,20 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 		if err := seedDefaultWorkflow(ctx, q, created.ID, userID, s.statuses.now()); err != nil {
 			return err
 		}
-		if _, err := q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
+		chief, err := q.CreateChiefOfStaffAgent(ctx, db.CreateChiefOfStaffAgentParams{
 			WorkspaceID:  created.ID,
 			Name:         ChiefOfStaffDefaultName,
 			Description:  ChiefOfStaffDefaultDescription,
 			Instructions: "",
 			CreatedBy:    userID,
 			CreatedAt:    s.statuses.now(),
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("seed chief of staff agent: %w", err)
+		}
+		if err := recordAgentPromptRevision(ctx, q, chief, nil, agentPromptOf(chief),
+			revisionWrite{source: RevisionSourceCreate, author: revisionAuthor(ctx, userID), at: chief.CreatedAt}); err != nil {
+			return err
 		}
 		workspace = created
 		return nil

@@ -353,6 +353,58 @@ func (h *Handler) updateAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, agent)
 }
 
+func (h *Handler) listAgentPromptRevisions(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	list, err := h.agents.ListPromptRevisions(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeAgentError(w, "list agent prompt revisions", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (h *Handler) getAgentPromptRevision(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	revision, ok := readRevisionNumber(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.agents.PromptRevision(r.Context(), ws.ID, id, revision)
+	if err != nil {
+		h.writeAgentError(w, "get agent prompt revision", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) rollbackAgentPrompt(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	if !ok {
+		return
+	}
+	revision, ok := readRevisionNumber(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	agent, err := h.agents.RollbackPrompt(r.Context(), ws.ID, id, revision)
+	if err != nil {
+		h.writeAgentError(w, "roll back agent prompt", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agent)
+}
+
 func (h *Handler) archiveAgent(w http.ResponseWriter, r *http.Request) {
 	h.setAgentArchived(w, r, true)
 }
@@ -385,6 +437,7 @@ func (h *Handler) writeAgentError(w http.ResponseWriter, action string, err erro
 	h.writeServiceError(w, action, err,
 		forbiddenError(service.ErrRunForbidden),
 		notFoundError(service.ErrAgentNotFound),
+		notFoundError(service.ErrAgentPromptRevisionNotFound),
 		conflictError(service.ErrAgentNameConflict, "agent_name_conflict"),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),
 		conflictError(service.ErrAgentNotArchived, "agent_not_archived"),

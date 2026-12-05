@@ -12,6 +12,7 @@ function useAgentWrite<TInput>(wsId: string, mutationFn: (input: TInput) => Prom
       await Promise.all([
         invalidateWithFreshRead(client, { queryKey: workKeys.agent(wsId, id), exact: true }),
         invalidateWithFreshRead(client, { queryKey: workPrefixes.agents(wsId) }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.agentPromptRevisions(wsId, id), exact: true }),
       ]);
     },
   });
@@ -27,6 +28,11 @@ export function useCreateAgentMutation(api: ApiClient, wsId: string) {
 
 export function useUpdateAgentMutation(api: ApiClient, wsId: string) {
   return useAgentWrite(wsId, ({ id, input }: { id: string; input: UpdateAgentInput }) => api.updateAgent(id, input));
+}
+
+export function useRollbackAgentPromptMutation(api: ApiClient, wsId: string) {
+  return useAgentWrite(wsId, ({ id, revision }: { id: string; revision: number }) =>
+    api.rollbackAgentPrompt(id, revision, { workspaceId: wsId }));
 }
 
 export function useArchiveAgentMutation(api: ApiClient, wsId: string) {

@@ -17,3 +17,19 @@ export function agentWorkloadQueryOptions(api: ApiClient, wsId: string) {
     queryFn: ({ signal }) => api.getAgentWorkload({ workspaceId: wsId, signal }),
   });
 }
+
+export function agentPromptRevisionsQueryOptions(api: ApiClient, wsId: string, agentId: string) {
+  return queryOptions({
+    queryKey: workKeys.agentPromptRevisions(wsId, agentId),
+    queryFn: ({ signal }) => api.listAgentPromptRevisions(agentId, { workspaceId: wsId, signal }),
+  });
+}
+
+/** A revision never changes once written, so its snapshot stays fresh. */
+export function agentPromptRevisionQueryOptions(api: ApiClient, wsId: string, agentId: string, revision: number) {
+  return queryOptions({
+    queryKey: workKeys.agentPromptRevision(wsId, agentId, revision),
+    queryFn: ({ signal }) => api.getAgentPromptRevision(agentId, revision, { workspaceId: wsId, signal }),
+    staleTime: Infinity,
+  });
+}

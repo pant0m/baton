@@ -17,8 +17,8 @@ import type {
 } from "../comments/schema";
 import type { Pin, PinList, CreatePinInput, PinItemType } from "../pins/schema";
 import type {
-  AgentSmokeTestResult, AgentWorkloadList, Agent, AgentList, CreateAgentInput, GenerateAgentDraft,
-  GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput,
+  AgentPromptRevision, AgentPromptRevisionList, AgentSmokeTestResult, AgentWorkloadList, Agent, AgentList, CreateAgentInput,
+  GenerateAgentDraft, GenerateAgentDraftInput, ListAgentsInput, UpdateAgentInput,
 } from "../agents/schema";
 import type { Squad, SquadList, SquadArchiveResult, SquadBriefPreviewList, ListSquadsInput, CreateSquadInput, UpdateSquadInput } from "../squads/schema";
 import type {
@@ -35,7 +35,7 @@ import type {
 } from "../runtimes/schema";
 import type { DashboardSummary, DashboardSummaryInput } from "../dashboard/schema";
 import type { EncryptionStatus } from "../security/schema";
-import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
+import type { SkillList, SkillDetail, SkillFile, SkillImportResult, SkillRevision, SkillRevisionList, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
 import type {
   Run, RunCompare, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
   IssueRunListFilters, ListRunEventsInput,
@@ -289,6 +289,9 @@ export interface ApiClient {
   updateAgent(id: string, input: UpdateAgentInput): Promise<Agent>;
   archiveAgent(id: string): Promise<Agent>;
   restoreAgent(id: string): Promise<Agent>;
+  listAgentPromptRevisions(agentId: string, scope?: RequestScope): Promise<AgentPromptRevisionList>;
+  getAgentPromptRevision(agentId: string, revision: number, scope?: RequestScope): Promise<AgentPromptRevision>;
+  rollbackAgentPrompt(agentId: string, revision: number, scope?: WriteScope): Promise<Agent>;
   generateAgentDraft(input: GenerateAgentDraftInput): Promise<GenerateAgentDraft>;
   smokeTestAgent(agentId: string, scope?: RequestScope): Promise<AgentSmokeTestResult>;
   listSquads(input?: ListSquadsInput, scope?: RequestScope): Promise<SquadList>;
@@ -329,6 +332,9 @@ export interface ApiClient {
   importSkillGitHub(input: ImportSkillGitHubInput): Promise<SkillImportResult>;
   importSkillRuntime(input: ImportSkillRuntimeInput): Promise<SkillImportResult>;
   refreshSkill(id: string): Promise<SkillDetail>;
+  listSkillRevisions(skillId: string, scope?: RequestScope): Promise<SkillRevisionList>;
+  getSkillRevision(skillId: string, revision: number, scope?: RequestScope): Promise<SkillRevision>;
+  rollbackSkill(skillId: string, revision: number, scope?: WriteScope): Promise<SkillDetail>;
   listAgentSkills(agentId: string, scope?: RequestScope): Promise<AgentSkillList>;
   bindAgentSkill(agentId: string, skillId: string, enabled: boolean): Promise<AgentSkillBinding>;
   unbindAgentSkill(agentId: string, skillId: string): Promise<void>;

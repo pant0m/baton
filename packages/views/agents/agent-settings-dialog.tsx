@@ -72,6 +72,7 @@ import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-
 import { AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields } from "./agent-fields";
 import { useAuth } from "../platform/auth-context";
 import { AgentModelField } from "./agent-model-field";
+import { AgentPromptHistoryDialog } from "./agent-prompt-history";
 import { useSaveScope } from "./agent-save";
 import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
 
@@ -309,6 +310,7 @@ export function AgentSettingsDialog({
   const [savedNotice, setSavedNotice] = useState(false);
   const [failoverError, setFailoverError] = useState<string>();
   const [failoverSavedNotice, setFailoverSavedNotice] = useState(false);
+  const [promptHistoryOpen, setPromptHistoryOpen] = useState(false);
   const { current, isCurrent } = useSaveScope(workspace.id);
 
   const activeDef = SETTINGS_TABS.find(item => item.key === activeTab) ?? SETTINGS_TABS[0]!;
@@ -362,6 +364,17 @@ export function AgentSettingsDialog({
   function updateFields(patch: Partial<AgentFieldValues>) {
     setSavedNotice(false);
     change(patch);
+  }
+
+  function applyRestoredPrompt(restored: Agent) {
+    setSavedBaseline(baseline => ({
+      ...baseline,
+      description: restored.description,
+      instructions: restored.instructions,
+      conversationStarters: restored.conversationStarters,
+      updatedAt: restored.updatedAt,
+    }));
+    change({ description: restored.description, instructions: restored.instructions });
   }
 
   function updateFailoverRows(next: FailoverRouteDraft[]) {
@@ -585,6 +598,7 @@ export function AgentSettingsDialog({
                     change={updateFields}
                     runtimes={liveRuntimes}
                     workspaceId={workspace.id}
+                    onOpenPromptHistory={() => setPromptHistoryOpen(true)}
                   />
                 )}
                 {activeTab === "guardrails" && (
@@ -652,6 +666,15 @@ export function AgentSettingsDialog({
           )}
         </div>
       </div>
+      {promptHistoryOpen && (
+        <AgentPromptHistoryDialog
+          agent={agent}
+          canManage={canManage}
+          unsavedEdits={values.description !== savedBaseline.description || values.instructions !== savedBaseline.instructions}
+          onRestored={applyRestoredPrompt}
+          onClose={() => setPromptHistoryOpen(false)}
+        />
+      )}
     </PanelDialog>
   );
 }
@@ -662,12 +685,14 @@ function GeneralSettingsSection({
   change,
   runtimes,
   workspaceId,
+  onOpenPromptHistory,
 }: {
   agent: Agent;
   values: AgentFieldValues;
   change: ChangeAgentFields;
   runtimes: readonly Runtime[];
   workspaceId: string;
+  onOpenPromptHistory: () => void;
 }) {
   const selectedRuntime = findById(runtimes, values.runtimeId);
   const { me } = useAuth();
@@ -763,16 +788,21 @@ function GeneralSettingsSection({
           </Select>
         )}
       </Field>
-      <Field label={t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}>
-        {control => (
-          <Textarea
-            {...control}
-            rows={6}
-            value={values.instructions}
-            onChange={event => change({ instructions: event.target.value })}
-          />
-        )}
-      </Field>
+      <div className="grid gap-1.5">
+        <Field label={t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}>
+          {control => (
+            <Textarea
+              {...control}
+              rows={6}
+              value={values.instructions}
+              onChange={event => change({ instructions: event.target.value })}
+            />
+          )}
+        </Field>
+        <Button variant="ghost" size="sm" className="justify-self-start" onClick={onOpenPromptHistory}>
+          {t("agentPromptHistoryTitle")}
+        </Button>
+      </div>
     </>
   );
 }
