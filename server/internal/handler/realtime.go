@@ -294,8 +294,23 @@ func (p realtimePublisher) publishWire(event service.Event) {
 // runtimes and workspace settings never reach guests, and project events lose
 // their payload because a guest may not see the project.
 func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Event) {
-	if event.Shared {
+	wire, ok := guestRealtimeWire(event, wire)
+	if !ok {
 		return
+	}
+	frame, err := wire.Encode()
+	if err != nil {
+		p.logger.Error("encode guest realtime event", "type", event.Type, "error", err)
+		return
+	}
+	p.hub.PublishRestricted(wire.WorkspaceID, frame)
+}
+
+// guestRealtimeWire returns the frame a guest connection gets for a
+// workspace-wide event, or false when guests get none.
+func guestRealtimeWire(event service.Event, wire realtime.Event) (realtime.Event, bool) {
+	if event.Shared {
+		return wire, false
 	}
 	switch event.Type {
 	case service.EventIssueDeleted, service.EventCommentDeleted, service.EventActivityCreated, service.EventIssueAttachmentsChanged,
@@ -307,13 +322,13 @@ func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Ev
 	case service.EventProjectCreated, service.EventProjectUpdated:
 		project, ok := event.Value.(service.Project)
 		if !ok {
-			return
+			return wire, false
 		}
 		wire.Payload = map[string]uuid.UUID{"id": project.ID}
 	case service.EventRunChanged:
 		run, ok := event.Value.(service.RunChanged)
 		if !ok || run.Scope == "chat" || run.ChatID != nil {
-			return
+			return wire, false
 		}
 		wire.Payload = struct {
 			ID      uuid.UUID  `json:"id"`
@@ -324,14 +339,9 @@ func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Ev
 			Status  string     `json:"status"`
 		}{run.ID, run.Scope, run.IssueID, run.SquadID, run.AgentID, run.Status}
 	default:
-		return
+		return wire, false
 	}
-	frame, err := wire.Encode()
-	if err != nil {
-		p.logger.Error("encode guest realtime event", "type", event.Type, "error", err)
-		return
-	}
-	p.hub.PublishRestricted(wire.WorkspaceID, frame)
+	return wire, true
 }
 
 // realtimePayload builds the wire payload of a service event. It never
