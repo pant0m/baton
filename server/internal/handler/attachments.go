@@ -354,6 +354,7 @@ func (h *Handler) writeAttachmentError(w http.ResponseWriter, action string, err
 		serviceError{service.ErrFileTooLarge, http.StatusRequestEntityTooLarge, "file_too_large", service.ErrFileTooLarge.Error()},
 		serviceError{service.ErrAttachmentNotFound, http.StatusNotFound, "not_found", "not found"},
 		serviceError{service.ErrAttachmentForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+		serviceError{service.ErrRunForbidden, http.StatusForbidden, "forbidden", "forbidden"},
 		serviceError{service.ErrAttachmentNotPreviewable, http.StatusUnsupportedMediaType, "unsupported_media_type", service.ErrAttachmentNotPreviewable.Error()},
 	)
 }

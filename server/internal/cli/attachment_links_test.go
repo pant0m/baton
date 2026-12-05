@@ -387,38 +387,19 @@ func TestIssueCreateAttachments(t *testing.T) {
 		}
 	})
 
-	workDir(t, map[string]string{"shot.png": pngBytes})
-	created := `{"id":"` + testIssueID + `","identifier":"ALP-12","revision":1,"attachments":[{"id":"` + keptID + `"}]}`
-	final := `{"id":"` + testIssueID + `","identifier":"ALP-12","revision":2,"attachments":[{"id":"` + keptID + `"},{"id":"` + chartID + `"}]}`
-	calls := func(bind apiCall) []apiCall {
-		return []apiCall{
-			uploadCall(chartID, "shot.png", pngBytes),
-			{method: "POST", path: "/api/issues", body: map[string]any{
-				"title": "Shot", "description": "Before ![shot](/api/attachments/" + chartID + ")", "attachment_ids": []string{givenID},
-			}, status: 201, response: created},
-			bind,
-		}
-	}
-	bind := apiCall{method: "PATCH", path: "/api/issues/" + testIssueID, body: map[string]any{
-		"revision": 1, "description_attachment_ids": []string{keptID, chartID},
-	}}
-	args := []string{"issue", "create", "--title", "Shot", "--description", "Before ![shot](./shot.png)", "--attachment", "shot.png", "--attachment", givenID, "--output", "json"}
-
 	t.Run("local file", func(t *testing.T) {
-		ok := bind
-		ok.response = final
-		useLogin(t, fakeAttachmentAPI(t, testToken, calls(ok)...))
-		stdout, stderr, err := runIssueCLI(t, "", args...)
-		if err != nil || stderr != "" || stdout != final+"\n" {
-			t.Fatalf("create = %q, %q, %v", stdout, stderr, err)
-		}
-	})
-	t.Run("binding fails", func(t *testing.T) {
-		stale := bind
-		stale.status, stale.response = 409, `{"error":{"code":"stale_revision","message":"stale"}}`
-		useLogin(t, fakeAttachmentAPI(t, testToken, calls(stale)...))
-		stdout, stderr, err := runIssueCLI(t, "", args...)
-		if err == nil || stdout != "" || !strings.Contains(stderr, "created issue ALP-12, but attaching the uploaded files failed") || !strings.Contains(stderr, "stale_revision") {
+		workDir(t, map[string]string{"shot.png": pngBytes})
+		created := `{"id":"` + testIssueID + `","identifier":"ALP-12","revision":1,"attachments":[{"id":"` + keptID + `"},{"id":"` + chartID + `"}]}`
+		useLogin(t, fakeAttachmentAPI(t, testToken,
+			uploadCall(chartID, "shot.png", pngBytes),
+			apiCall{method: "POST", path: "/api/issues", body: map[string]any{
+				"title": "Shot", "description": "Before ![shot](/api/attachments/" + chartID + ")",
+				"attachment_ids": []string{givenID}, "description_attachment_ids": []string{chartID},
+			}, status: 201, response: created},
+		))
+		stdout, stderr, err := runIssueCLI(t, "", "issue", "create", "--title", "Shot", "--description", "Before ![shot](./shot.png)",
+			"--attachment", "shot.png", "--attachment", givenID, "--output", "json")
+		if err != nil || stderr != "" || stdout != created+"\n" {
 			t.Fatalf("create = %q, %q, %v", stdout, stderr, err)
 		}
 	})

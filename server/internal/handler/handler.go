@@ -440,6 +440,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireUserOrChiefOfStaff).Get("/api/skills", h.listSkills)
 	h.chiefSkillRoutes(actor)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
+	// Runs upload as their own agent; deleting an attachment stays with members.
+	actor.Post("/api/attachments", h.uploadAttachment)
 	actor.Get("/api/statuses", h.listStatuses)
 	actor.Get("/api/labels", h.listLabels)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/labels", h.createLabel)
@@ -572,7 +574,6 @@ func (h *Handler) Routes() http.Handler {
 			scoped.With(rejectRun).Post("/api/issues/{issue}/start", h.startDeferredIssue)
 			scoped.With(rejectRun).Post("/api/issues/delegate", h.delegateIssueCreation)
 			scoped.Delete("/api/issue-views/{id}", h.deleteIssueView)
-			scoped.Post("/api/attachments", h.uploadAttachment)
 			scoped.Delete("/api/attachments/{id}", h.deleteAttachment)
 			scoped.Delete("/api/projects/{id}", h.deleteProject)
 			scoped.Get("/api/projects/{id}/subscription", h.getProjectSubscription)

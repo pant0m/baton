@@ -25,7 +25,7 @@
 - 项目文件夹（`project_folders`）的创建按 `workspaces` 加锁，更新按 `workspaces → project_folders` 加锁，删除按 `workspaces → project_folders → projects (id asc)` 加锁并在同一事务内把该文件夹下所有项目的 `folder_id` 清空为 `NULL` 后再删除文件夹。更改项目所属文件夹（`Project.Update` 携带 `folder_id`）按 `workspaces → project_folders (目标非空时 FOR SHARE) → projects` 加锁，使移动项目与删除文件夹串行化。
 - 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers`、`chat_pinned_agents` 与 `project_members` 后再锁 `workspaces`，这一清理与注销账号退出工作区共用同一实现。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
-- 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
+- 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。创建任务时，要复制的对话附件和要绑定到描述的上传附件在同一条语句中按 ID 升序锁定，插入任务后再绑定这些已锁定的附件。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
 - 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
 - `Status.Create` 先锁 `workspaces`，再插入 `issue_statuses`。`Status.Reorder` 和 `Status.Archive` 按 `workspaces → issue_statuses` 加锁。归档在锁内查询任务和工作流的状态引用。
 - 关闭任务或重派原负责人为智能体的任务时，在小队和智能体之后按 ID 升序一并锁定来源运行和受影响的排队运行。取消这些排队运行后，按 ID 升序处理其待交付的运行输入。
@@ -37,7 +37,7 @@
 - `Comment.Pin` 先用 `FOR UPDATE` 锁任务行，再锁评论行，在任务锁内统计该任务的置顶评论数后写入，使并发置顶不会超过上限。取消置顶走同一顺序。删除评论在已持有的评论锁内清除置顶。
 - `Issue.ToggleReaction` 与 `Issue.RemoveReaction` 先用 `FOR UPDATE` 锁目标任务行，使用运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，随后写入或删除 `issue_reactions`。任务删除在已有事务内清理 `issue_reactions`。
 - `Issue.ManageSubscriber` 先用 `FOR SHARE` 锁目标任务行，使用接力官运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，在锁内校验操作者权限及目标成员可见性后写入或删除 `issue_subscribers`。
-- 运行令牌编辑任务标题或描述时，`Issue.Update` 与 `Issue.EditDescription` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。此路径无需工作区锁。
+- 运行令牌编辑任务标题、描述或描述附件时，`Issue.Update` 先锁目标任务，带描述附件时再按 ID 升序锁定附件，最后用 `FOR SHARE` 锁来源运行并重新校验令牌。`Issue.EditDescription` 先锁目标任务，再用 `FOR SHARE` 锁来源运行并重新校验令牌。两条路径都无需工作区锁。
 - 任务描述有实时会话时，`PATCH /api/issues/{id}`（含描述或描述附件）和 `Issue.EditDescription` 先经协同服务把会话中待保存的输入落库，再在回调中按原有顺序执行写入，自身不另加锁。协同服务保存描述（`Issue.SaveLiveDescription`）按 `workspaces (FOR SHARE) → issues → attachments (id asc)` 加锁：锁定任务后按 `description_revision` 校验基线，绑定新引用且由会话写入者上传的附件，再在同一事务内更新或续延描述动态并写入 `issue_collab_states`。初始化描述协同快照（`Issue.CollabSnapshot`）只锁 `workspaces (FOR SHARE)`，不锁任务。删除任务时在同一事务内删除其 `issue_collab_states` 行。运行令牌删除自己创建的任务时，在 `Issue.Delete` 取消目标任务运行（`runs` 序 13）之后、清理 `run_inputs` 之前用 `FOR SHARE` 校验来源运行令牌。
 - 默认回复所需的来源运行和启动评论输入在锁定任务后、锁定评论根前无锁读取。评论实际投递给智能体时，可在已持有的任务锁下消费手动暂缓。令牌仍在来源运行锁下校验。`Comment.PreviewRouting` 在 `REPEATABLE READ READ ONLY` 中以无行锁查询读取路由所需的数据。
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。

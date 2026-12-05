@@ -154,13 +154,13 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		writeValidationError(w, "", "expected a JSON object with issue fields")
 		return service.IssueInput{}, false
 	}
-	allowedRunFields := []string{"title", "description", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
+	allowedRunFields := []string{"title", "description", "description_attachment_ids", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields"}
 	principal, run := middleware.RunPrincipalFrom(r.Context())
 	if !principal.IssueCreation {
 		dropUnknownJSONFields(r, fields, issueInputFields...)
 	}
 	if r.Method == http.MethodPost && principal.IssueCreation {
-		allowedRunFields = []string{"title", "description", "priority", "status_key", "project_id", "issue_type_key", "custom_fields"}
+		allowedRunFields = []string{"title", "description", "description_attachment_ids", "priority", "status_key", "project_id", "issue_type_key", "custom_fields"}
 	}
 	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
 		allowedRunFields = append(allowedRunFields, "assignee", "project_id", "depends_on")
@@ -173,13 +173,13 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 		switch {
 		case principal.IsChiefOfStaff && !principal.IssueCreation:
 			allowedRunFields = []string{
-				"title", "description", "acceptance_criteria", "revision", "title_revision", "description_revision",
+				"title", "description", "description_attachment_ids", "acceptance_criteria", "revision", "title_revision", "description_revision",
 				"assignee", "priority", "project_id", "label_ids", "parent_id",
 				"due_date", "start_date", "custom_fields", "issue_type_key",
 				"status_key", "owner_id", "review_summary", "review_comment_id",
 			}
-		case fields["title"] != nil || fields["description"] != nil:
-			allowedRunFields = []string{"title", "description", "revision", "title_revision", "description_revision"}
+		case fields["title"] != nil || fields["description"] != nil || fields["description_attachment_ids"] != nil:
+			allowedRunFields = []string{"title", "description", "description_attachment_ids", "revision", "title_revision", "description_revision"}
 		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:
 			allowedRunFields = []string{"assignee"}
 		default:

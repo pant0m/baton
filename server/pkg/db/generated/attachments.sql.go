@@ -218,8 +218,9 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
   AND ($3::uuid IS NULL OR a.workspace_id = $3)
   AND (m.user_id IS NOT NULL OR a.workspace_id = $3)
   AND (
-    (m.user_id IS NOT NULL AND a.issue_id IS NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
-        AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    ((m.user_id IS NOT NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
+      OR (a.uploader_type = 'agent' AND a.uploader_id = $4::uuid))
+      AND a.issue_id IS NULL AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,$1::uuid)
     )
@@ -230,7 +231,7 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
               SELECT v.issue_id FROM issue_deliverable_versions v
               WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
           ))
-          AND (i.id = $4::uuid
+          AND (i.id = $5::uuid
               OR (m.role <> 'guest' AND (i.project_id IS NULL OR m.role = 'owner'
                   OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
                   OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
@@ -244,6 +245,7 @@ type GetDownloadableAttachmentParams struct {
 	UserID         uuid.UUID   `json:"user_id"`
 	ID             uuid.UUID   `json:"id"`
 	RunWorkspaceID pgtype.UUID `json:"run_workspace_id"`
+	RunAgentID     pgtype.UUID `json:"run_agent_id"`
 	RunIssueID     pgtype.UUID `json:"run_issue_id"`
 }
 
@@ -252,6 +254,7 @@ func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownload
 		arg.UserID,
 		arg.ID,
 		arg.RunWorkspaceID,
+		arg.RunAgentID,
 		arg.RunIssueID,
 	)
 	var i Attachment

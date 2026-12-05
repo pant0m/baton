@@ -207,7 +207,7 @@ make update                            # 拉取最新代码、执行数据库迁
 
 附件保存在 `BATON_STORAGE_DIR` 指定的目录，默认是服务端启动目录下的 `./data/storage`。请将该目录与 PostgreSQL 数据库一起备份。单个附件的大小上限默认为 25 MiB，可通过 `BATON_MAX_UPLOAD_MB` 设为 1 到 1024 MiB。服务端检测到上传请求体读取中断时，将错误归为文件字段的 `400 validation`。
 
-通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。未绑定的上传文件和评论附件只允许上传者或工作区所有者、管理员删除。工作区成员可以通过编辑描述附件集合或直接调用 `DELETE /api/attachments/{id}` 删除描述附件。两种方式都会增加任务版本号，并记录操作者的 `description_changed` 动态，即使描述文字没有改动。
+通过 `PATCH /api/issues/{issue}` 替换描述附件时，需在 `description_attachment_ids` 之外提交当前 `revision`。版本已过期时，接口返回 `409 stale_revision`。`POST /api/issues` 也接受 `description_attachment_ids`，创建者自己上传、尚未绑定的文件在同一请求中成为新任务的描述附件。附件集合、标题或描述有实际改动时，同一次请求只增加一次版本号。未绑定的上传文件和评论附件只允许上传者或工作区所有者、管理员删除。工作区成员可以通过编辑描述附件集合或直接调用 `DELETE /api/attachments/{id}` 删除描述附件。两种方式都会增加任务版本号，并记录操作者的 `description_changed` 动态，即使描述文字没有改动。
 
 启用实时文档协作服务时，任务描述支持多人同时原地编辑：显示他人光标，任务页头显示正在查看描述的成员，输入自动保存。@ 提及、拖拽或粘贴文件、划词批注与编辑模式一致。网页、接口、命令行、MCP 和智能体对描述的修改会合并进正在进行的会话。同一成员连续输入只记一条「修改了描述」动态，停顿超过 10 分钟后再输入会另起一条。标题和描述各有版本号（`title_revision`、`description_revision`），保存其一不会与另一项的修改冲突；合并的 `revision` 含义不变，`baton issue edit-description --description-revision` 与 MCP `baton_edit_issue_description.description_revision` 只校验描述版本号。未启用协作服务时，描述仍是编辑后保存，冲突时显示对比对话框。
 
@@ -450,7 +450,9 @@ baton skill import ./release-check --on-conflict=rename
 
 `baton comment add`、`baton issue create` 和 `baton issue update` 的 `--attachment` 可重复，接受附件 UUID 或本机文件。命令行先上传文件，再把正文中指向该文件的行内链接和图片改为 `/api/attachments/<id>`，非图片文件的链接加 `?download=1`。行内代码、代码块和引用式链接保持原文。评论把文件作为评论附件，任务把文件加入描述附件。`baton issue create` 的 UUID 仍表示带入的对话附件。`baton attachment upload <文件>` 单独上传一个文件，输出附件 ID 和地址，加 `--json` 输出接口返回的内容。
 
-使用 `BATON_RUN_TOKEN` 时，上述命令以及 `baton doc create`、`update`、`edit` 遇到指向执行端本机文件的 Markdown 链接或图片会以退出码 2 结束。本机文件包括 `file:` 地址、盘符或 `~/` 路径、`/Users/`、`/home/`、`/tmp/` 等本机目录下或工作目录内的绝对路径，以及存在的文件路径。错误信息列出每个目标和上传方法。被修改的正文中原有的链接不受检查。个人令牌不做此检查。上传接口目前只接受成员凭据，用运行令牌上传会返回 403。
+使用 `BATON_RUN_TOKEN` 时，上述命令以及 `baton doc create`、`update`、`edit` 遇到指向执行端本机文件的 Markdown 链接或图片会以退出码 2 结束。本机文件包括 `file:` 地址、盘符或 `~/` 路径、`/Users/`、`/home/`、`/tmp/` 等本机目录下或工作目录内的绝对路径，以及存在的文件路径。错误信息列出每个目标和上传方法。被修改的正文中原有的链接不受检查。个人令牌不做此检查。
+
+运行上传的文件记在本次运行的智能体名下。任务运行、接力官运行、委托建任务的运行和文档讨论运行可以调用 `POST /api/attachments`，其他对话运行返回 `403`。运行只能使用本智能体上传、尚未绑定的文件，用于自己发表的评论、有权编辑的任务描述和自己新建的任务。使用别人上传的文件返回 `400`。运行可以添加描述附件，但不能移除（`403`），`DELETE /api/attachments/{id}` 仍只接受成员凭据。运行可以下载本智能体尚未绑定的上传，这些文件和成员尚未绑定的上传一样，一天后被删除。
 
 运行认领响应的 JSON 大小上限为 64 MiB，包含智能体启用的全部技能及其附件。超出上限时，服务端撤销本次签发的令牌并将运行放回队列。
 

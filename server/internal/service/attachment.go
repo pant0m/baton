@@ -50,6 +50,9 @@ func NewAttachmentService(pool *pgxpool.Pool, queries *db.Queries, store storage
 }
 
 func (s *AttachmentService) Upload(ctx context.Context, wsID uuid.UUID, actor Actor, filename string, r io.Reader, limit int64) (db.Attachment, error) {
+	if err := checkRunUpload(ctx, wsID, actor); err != nil {
+		return db.Attachment{}, err
+	}
 	bounded := &boundedUpload{LimitedReader: io.LimitedReader{R: r, N: limit}}
 	var prefix [512]byte
 	n, err := io.ReadFull(bounded, prefix[:])
@@ -86,6 +89,21 @@ func (s *AttachmentService) Upload(ctx context.Context, wsID uuid.UUID, actor Ac
 		return db.Attachment{}, fmt.Errorf("finalize upload: %w", err)
 	}
 	return row, nil
+}
+
+// checkRunUpload lets a run upload as its own agent when it can write
+// something that holds files: an issue, a comment or a document. Binding
+// rechecks the run token.
+func checkRunUpload(ctx context.Context, wsID uuid.UUID, actor Actor) error {
+	run, ok := RunPrincipalFrom(ctx)
+	if !ok {
+		return nil
+	}
+	ordinaryChat := run.Scope == "chat" && !run.IsChiefOfStaff && !run.IssueCreation && !run.IsDocDiscussion
+	if ordinaryChat || run.WorkspaceID != wsID || actor != (Actor{Type: ActorAgent, ID: run.AgentID}) {
+		return ErrRunForbidden
+	}
+	return nil
 }
 
 func (s *AttachmentService) cleanupUpload(ctx context.Context, wsID, id uuid.UUID, lateKey string) {
@@ -155,6 +173,7 @@ func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID
 		params.UserID = run.TriggerUserID
 		params.RunWorkspaceID = pgconv.UUID(run.WorkspaceID)
 		params.RunIssueID = pgconv.UUID(run.IssueID)
+		params.RunAgentID = pgconv.UUID(run.AgentID)
 	}
 	return q.GetDownloadableAttachment(ctx, params)
 }
@@ -388,6 +407,10 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 	}
 	if len(requested) > 0 {
 		return false, AttachmentIDsError(field)
+	}
+	// Removal deletes the file, and deleting attachments stays with members.
+	if _, fromRun := RunPrincipalFrom(ctx); fromRun && len(remove) > 0 {
+		return false, ErrRunForbidden
 	}
 	if len(bind) > 0 {
 		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{

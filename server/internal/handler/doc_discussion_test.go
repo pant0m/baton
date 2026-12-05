@@ -48,6 +48,14 @@ func TestChiefDocumentDiscussionEditsAndRepliesWithoutIssue(t *testing.T) {
 		`{"old":"Opening day","new":"Opening day\n\n1. Prepare\n2. Open\n3. Review"}`)
 	updated := projectFields(t, r, b, http.StatusOK)
 	issueField(t, updated, "content", jsonString("Opening day\n\n1. Prepare\n2. Open\n3. Review"))
+	r, b = f.upload(t, bundle.RunToken, "plan.png", runTestPNG)
+	image := fieldID(t, projectFields(t, r, b, http.StatusCreated)["id"])
+	r, b = f.bearer(t, bundle.RunToken, http.MethodPost, path+"/edit", fmt.Sprintf(`{"old":"3. Review","new":"3. Review\n\n![plan](/api/attachments/%s)"}`, image))
+	projectFields(t, r, b, http.StatusOK)
+	r, b = download(t, f.projectFixture, image, "")
+	if r.StatusCode != http.StatusOK || b != runTestPNG {
+		t.Fatalf("member reads the discussion run's image = %d %q", r.StatusCode, b)
+	}
 	r, b = daemonRequest(t, f.projectFixture, f.pat, "/api/daemon/runs/"+runID+"/finish", protocol.FinishRunRequest{
 		RuntimeID: rt.ID, Generation: rt.Generation, Outcome: "completed", FinalText: "I added the three steps.",
 	})

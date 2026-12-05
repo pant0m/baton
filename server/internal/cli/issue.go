@@ -756,21 +756,10 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			if description != nil {
 				input["description"] = *description
 			}
-			files := attachments.files()
-			if len(files) == 0 {
-				return requestIssue(cmd, client, http.MethodPost, issuesPath, input)
+			if ids := attachments.files().ids(); len(ids) > 0 {
+				input["description_attachment_ids"] = ids
 			}
-			var created issueDescriptionState
-			if err := client.Do(cmd.Context(), http.MethodPost, issuesPath, input, &created); err != nil {
-				return err
-			}
-			// Creation copies only chat files, and the server deletes unbound
-			// uploads after a day, so the uploads join the new description.
-			issue, err := created.addAttachments(cmd.Context(), client, files.ids(), nil)
-			if err != nil {
-				return fmt.Errorf("created issue %s, but attaching the uploaded files failed: %w", created.label(), err)
-			}
-			return printResource(cmd, client, issue, issueTablePrinter(cmd, client, false))
+			return requestIssue(cmd, client, http.MethodPost, issuesPath, input)
 		},
 	}
 	cmd.Flags().String("title", "", "Issue title")
@@ -829,7 +818,6 @@ type issueAttachmentUpdate struct {
 // needs to know about the issue.
 type issueDescriptionState struct {
 	ID          uuid.UUID `json:"id"`
-	Identifier  string    `json:"identifier"`
 	Description string    `json:"description"`
 	Revision    int32     `json:"revision"`
 	Attachments []struct {
@@ -837,23 +825,13 @@ type issueDescriptionState struct {
 	} `json:"attachments"`
 }
 
-func (issue issueDescriptionState) label() string {
-	if issue.Identifier != "" {
-		return issue.Identifier
-	}
-	return issue.ID.String()
-}
-
 // addAttachments adds ids to the issue's description attachments, along with
 // any text change. The server replaces the whole set and wants a revision.
-func (issue issueDescriptionState) addAttachments(ctx context.Context, client *Client, ids []string, text *issueTextUpdate) (json.RawMessage, error) {
+func (issue issueDescriptionState) addAttachments(ctx context.Context, client *Client, ids []string, text issueTextUpdate) (json.RawMessage, error) {
 	if issue.ID == uuid.Nil {
 		return nil, errors.New("the API returned no issue ID")
 	}
-	update := issueAttachmentUpdate{DescriptionAttachmentIDs: make([]string, 0, len(issue.Attachments)+len(ids))}
-	if text != nil {
-		update.issueTextUpdate = *text
-	}
+	update := issueAttachmentUpdate{issueTextUpdate: text, DescriptionAttachmentIDs: make([]string, 0, len(issue.Attachments)+len(ids))}
 	if update.Revision == nil {
 		update.Revision = &issue.Revision
 	}
@@ -927,7 +905,7 @@ func issueUpdateCommand(deps Deps) *cobra.Command {
 			if len(attachments) == 0 {
 				return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), input)
 			}
-			issue, err := current.addAttachments(cmd.Context(), client, attachments.ids(), &input)
+			issue, err := current.addAttachments(cmd.Context(), client, attachments.ids(), input)
 			if err != nil {
 				return err
 			}

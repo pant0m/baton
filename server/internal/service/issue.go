@@ -264,9 +264,6 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if err := checkGuestText(ctx, actor, in.Description, in.AcceptanceCriteria); err != nil {
 		return Issue{}, err
 	}
-	if in.DescriptionAttachmentIDs != nil {
-		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
-	}
 	if in.Title == nil {
 		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
 	}
@@ -407,7 +404,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
-		attachmentIDs, err := lockIssueChatAttachments(ctx, q, wsID, actor, in)
+		attachmentIDs, err := lockNewIssueAttachments(ctx, q, wsID, actor, in)
 		if err != nil {
 			return err
 		}
@@ -439,6 +436,18 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			})
 			if err != nil {
 				return fmt.Errorf("copy chat attachments to issue: %w", err)
+			}
+		}
+		if len(in.DescriptionAttachmentIDs) > 0 {
+			// lockNewIssueAttachments holds these rows.
+			if err := q.BindAttachments(ctx, db.BindAttachmentsParams{
+				WorkspaceID: wsID, IssueID: pgconv.UUID(created.ID), Ids: in.DescriptionAttachmentIDs,
+				BoundAt: pgconv.Timestamptz(created.CreatedAt),
+			}); err != nil {
+				return fmt.Errorf("bind new issue description attachments: %w", err)
+			}
+			if attachments, err = listIssueAttachments(ctx, q, created, true); err != nil {
+				return err
 			}
 		}
 		if in.SetLabels {
@@ -674,8 +683,9 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	}
 	chiefWrite := run && principal.IsChiefOfStaff && !principal.IssueCreation
 	runWrite := run && !chiefWrite && !(batch && principal.IsChiefOfStaff)
-	runTextEdit := runWrite && (in.Title != nil || in.Description != nil) &&
-		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision, TitleRevision: in.TitleRevision, DescriptionRevision: in.DescriptionRevision})
+	runTextEdit := runWrite && (in.Title != nil || in.Description != nil || in.DescriptionAttachmentIDs != nil) &&
+		reflect.DeepEqual(in, IssueInput{Title: in.Title, Description: in.Description, Revision: in.Revision, TitleRevision: in.TitleRevision,
+			DescriptionRevision: in.DescriptionRevision, DescriptionAttachmentIDs: in.DescriptionAttachmentIDs})
 	changesPlacement := func(row db.Issue) bool {
 		return (in.StatusKey != nil && *in.StatusKey != row.StatusKey) ||
 			(in.ProjectID != nil && *in.ProjectID != row.ProjectID) ||
@@ -749,9 +759,6 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		} else if runTextEdit {
 			if principal.WorkspaceID != wsID || !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
 				return ErrRunForbidden
-			}
-			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
-				return err
 			}
 		} else if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
 			return ErrRunForbidden
@@ -869,6 +876,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)
 			if err != nil {
+				return err
+			}
+		}
+		if runTextEdit {
+			// The source run ranks after the attachments bound above.
+			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
 				return err
 			}
 		}

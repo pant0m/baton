@@ -41,8 +41,9 @@ WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
   AND (sqlc.narg(run_workspace_id)::uuid IS NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (
-    (m.user_id IS NOT NULL AND a.issue_id IS NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
-        AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    ((m.user_id IS NOT NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
+      OR (a.uploader_type = 'agent' AND a.uploader_id = sqlc.narg(run_agent_id)::uuid))
+      AND a.issue_id IS NULL AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,@user_id::uuid)
     )
