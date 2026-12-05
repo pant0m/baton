@@ -55,6 +55,7 @@ type issueResponse struct {
 	Labels                []labelSummaryResponse `json:"labels"`
 	IssueTypeKey          string                 `json:"issue_type_key,omitempty"`
 	CustomFields          map[string]string      `json:"custom_fields,omitempty"`
+	PropertyValues        map[string]any         `json:"property_values"`
 	OwnerID               *uuid.UUID             `json:"owner_id,omitempty"`
 	ActiveRunStatus       string                 `json:"active_run_status,omitempty"`
 	ActiveAgentName       string                 `json:"active_agent_name,omitempty"`
@@ -114,7 +115,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
 		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup, StartDeferred: row.StartDeferred,
-		Labels: toLabelSummaryResponses(row.Labels),
+		Labels: toLabelSummaryResponses(row.Labels), PropertyValues: propertyValuesResponse(row.PropertyValues),
 	}
 	if row.IssueTypeKey != "" && row.IssueTypeKey != service.DefaultIssueTypeKey {
 		out.IssueTypeKey = row.IssueTypeKey

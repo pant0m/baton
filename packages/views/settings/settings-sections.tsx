@@ -32,6 +32,9 @@ const GeneralSettingsPage = lazy(() =>
 const IssueTypesPage = lazy(() =>
   import("./issue-types-page").then(({ IssueTypesPage }) => ({ default: IssueTypesPage })),
 );
+const IssuePropertiesPage = lazy(() =>
+  import("./issue-properties-page").then(({ IssuePropertiesPage }) => ({ default: IssuePropertiesPage })),
+);
 const MembersSettingsPage = lazy(() =>
   import("./members-settings-page").then(({ MembersSettingsPage }) => ({ default: MembersSettingsPage })),
 );
@@ -125,6 +128,17 @@ function IssueTypesIcon() {
   );
 }
 
+function IssuePropertiesIcon() {
+  return (
+    <Icon>
+      <rect x="3.5" y="4.5" width="5" height="5" rx="1" />
+      <path d="M11.5 7h9" />
+      <rect x="3.5" y="14.5" width="5" height="5" rx="1" />
+      <path d="M11.5 17h9" />
+    </Icon>
+  );
+}
+
 function ShieldLockIcon() {
   return (
     <Icon>
@@ -136,7 +150,7 @@ function ShieldLockIcon() {
 }
 
 export type SettingsSectionKey =
-  | "general" | "members" | "security" | "statuses" | "labels" | "issueTypes" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
+  | "general" | "members" | "security" | "statuses" | "labels" | "issueTypes" | "issueProperties" | "workflows" | "code" | "mcpSettings" | "plugins" | "quickActions" | "autopilots" | "webhooks" | "usage"
   | "desktop" | "profile" | "notifications" | "tokens" | "appearance";
 
 export type SettingsView = { section: SettingsSectionKey; workflow?: "new" | { id: string } };
@@ -193,6 +207,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     key: "issueTypes", tier: "advanced", href: paths.settingsIssueTypes, labelKey: "issueTypeCfgNav", icon: IssueTypesIcon,
     get keywords() { return `issue types templates custom fields bug research ${t("issueTypeCfgKeywords")} ${issueKeywords()}`; },
     render: () => <IssueTypesPage />,
+  },
+  {
+    key: "issueProperties", tier: "advanced", href: paths.settingsIssueProperties, labelKey: "issuePropertiesNav", icon: IssuePropertiesIcon,
+    get keywords() { return `issue properties custom fields ${t("issuePropertiesKeywords")} ${issueKeywords()}`; },
+    render: () => <IssuePropertiesPage />,
   },
   {
     key: "workflows", tier: "core", group: "workspace", href: paths.settingsWorkflows, labelKey: "workflows", icon: FlowchartIcon,

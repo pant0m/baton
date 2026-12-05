@@ -30,6 +30,10 @@ WHERE m.workspace_id = @workspace_id
 ORDER BY lower(u.name), m.user_id
 LIMIT sqlc.arg(limit_rows);
 
+-- name: ListWorkspaceMemberUserIDs :many
+SELECT user_id FROM members
+WHERE workspace_id = @workspace_id AND user_id = ANY(@user_ids::uuid[]);
+
 -- name: LockWorkspaceMemberForUpdate :one
 SELECT * FROM members WHERE workspace_id = @workspace_id AND user_id = @user_id FOR UPDATE;
 

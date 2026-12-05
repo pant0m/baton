@@ -96,6 +96,7 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 		{"workflows", q.PurgeWorkspaceWorkflows},
 		{"project folders", q.PurgeWorkspaceProjectFolders},
 		{"projects", q.PurgeWorkspaceProjects},
+		{"issue properties", q.PurgeWorkspaceIssueProperties},
 		{"issues", q.PurgeWorkspaceIssues},
 		{"chats", q.PurgeWorkspaceChats},
 		{"labels", q.PurgeWorkspaceLabels},

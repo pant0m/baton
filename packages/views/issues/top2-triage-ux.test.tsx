@@ -113,6 +113,7 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
     attachments: [],
     reactions: [],
     duplicates: [],
+    propertyValues: {},
   };
   setup(
     <AuthGuard>

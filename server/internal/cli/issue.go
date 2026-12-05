@@ -603,7 +603,7 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 func issueCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Manage issues"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueReactCommand(deps), issueSubscribersCommand(deps), issueRunsCommand(deps), issueChildrenCommand(deps), issuePullRequestsCommand(deps), issueBatchCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), &cobra.Command{
+	cmd.AddCommand(issueListCommand(deps), issueCreateCommand(deps), issueUpdateCommand(deps), issueEditDescriptionCommand(deps), issueDeleteCommand(deps), issueDuplicateCommand(deps), issueReactCommand(deps), issueSubscribersCommand(deps), issueRunsCommand(deps), issueChildrenCommand(deps), issuePullRequestsCommand(deps), issueBatchCommand(deps), issueStatusCommand(deps), issueAssignCommand(deps), issueCIReportCommand(deps), issueCheckpointCommand(deps), commentCommand(deps), issueDependencyCommand(deps), issuePropertyCommand(deps), &cobra.Command{
 		Use:   "get <id|identifier>",
 		Short: "Show an issue",
 		Args:  cobra.ExactArgs(1),

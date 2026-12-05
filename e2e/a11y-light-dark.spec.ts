@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { auditPageA11y, expectDualThemeA11y, setThemeMode } from "./support/a11y";
 import { webUrl } from "./support/ports";
-import { openSettings } from "./support/settings";
+import { openSettings, settingsContent } from "./support/settings";
 import { workspace, write } from "./support/work";
 
 test("auditPageA11y detects unlabeled controls, aria-hidden focus traps, positive tabindex, pointer-events-none disabled buttons, low contrast, and horizontal overflow", async ({ page }) => {
@@ -56,6 +56,18 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   expect(issueResp.status()).toBe(201);
   const issue = await issueResp.json() as { id: string; identifier: string };
 
+  for (const { value, ...definition } of [
+    { name: "Severity", kind: "select", options: ["Low", "High"], value: "High" },
+    { name: "Estimate", kind: "number", value: 3 },
+    { name: "Spec", kind: "url", value: "https://example.com/spec" },
+    { name: "Blocked", kind: "checkbox", value: true },
+  ]) {
+    const propertyResp = await write(page, "POST", "/api/issue-properties", owner.id, definition);
+    expect(propertyResp.status()).toBe(201);
+    const property = await propertyResp.json() as { id: string };
+    expect((await write(page, "PUT", `/api/issues/${issue.id}/properties/${property.id}`, owner.id, { value })).status()).toBe(200);
+  }
+
   const docResp = await write(page, "POST", "/api/docs", owner.id, {
     title: "Design Token Checklist",
     content: "## Overview\n\n- Semantic surfaces\n- Keyboard focus restoration\n",
@@ -92,6 +104,7 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   // 2. Issue detail page + `S` quick status modal
   await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
   await expect(page.getByRole("heading", { name: "Verify WCAG contrast across light and dark themes" })).toBeVisible();
+  await expect(page.getByRole("group", { name: t("issueCustomProperties"), exact: true }).getByLabel("Estimate", { exact: true })).toHaveValue("3");
   await expectDualThemeA11y(page, "Issue detail page");
 
   await page.locator("body").click({ position: { x: 8, y: 8 } });
@@ -157,6 +170,20 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   await expectDualThemeA11y(page, "Settings panel dialog");
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
+
+  // 7. Issue properties settings and the property dialog
+  await openSettings(page, "issuePropertiesNav");
+  const propertySettings = settingsContent(page, "issuePropertiesNav");
+  await expect(propertySettings.getByText("Severity", { exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Issue properties settings");
+  const newProperty = propertySettings.getByRole("button", { name: t("issuePropertyNew"), exact: true });
+  await newProperty.click();
+  const propertyDialog = page.getByRole("dialog", { name: t("issuePropertyNew"), exact: true });
+  await expect(propertyDialog).toBeVisible();
+  await expectDualThemeA11y(page, "Issue property dialog");
+  await page.keyboard.press("Escape");
+  await expect(propertyDialog).toBeHidden();
+  await expect(newProperty).toBeFocused();
 
   await setThemeMode(page, "light");
 });

@@ -12,6 +12,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { AttachmentList } from "./attachment-list";
 import { ReviewDeliveryConfirm } from "./handoff-confirm";
 import { IssueAssigneeProperty } from "./issue-assignee-property";
+import { IssueCustomProperties } from "./issue-custom-properties";
 import { issueCreationText, IssueTime, memberName, SquadAssigneeBadge } from "./issue-display";
 import { IssuePeerAsksSection } from "./issue-peer-asks-section";
 import { IssueProperty, SavedIssueProperty, useFieldSave, type IssueSave } from "./issue-property-field";
@@ -184,6 +185,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         </Suspense>}
         {addItems.length > 0 && <Menu label={t("issueAddProperty")} align="end" items={addItems} triggerClassName="min-h-7 px-1.5 text-caption"
           icon={<span className="flex items-center gap-1.5"><PlusIcon />{t("issueAddProperty")}</span>} />}
+        <IssueCustomProperties issue={issue} members={membersReady ? members : undefined} membersTruncated={membersTruncated} agents={agents} />
       </div>
     </SidebarSection>
     {needsDelivery && <ReviewDeliveryConfirm issueId={issue.id}

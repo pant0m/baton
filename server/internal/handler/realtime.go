@@ -361,7 +361,7 @@ func realtimePayload(event service.Event) (any, error) {
 		return mapRealtimeValue(event, func(id uuid.UUID) map[string]uuid.UUID { return map[string]uuid.UUID{"project_id": id} })
 	case service.EventIssuePositionsChanged:
 		return mapRealtimeValue(event, func(key string) map[string]string { return map[string]string{"status_key": key} })
-	case service.EventDocAccessChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged, service.EventChatViewChanged, service.EventChatPinnedAgentsChanged:
+	case service.EventDocAccessChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventPinChanged, service.EventInboxChanged, service.EventChatViewChanged, service.EventChatPinnedAgentsChanged, service.EventIssuePropertyChanged:
 		// These only tell clients to refetch; any Value is ignored.
 		return struct{}{}, nil
 	default:

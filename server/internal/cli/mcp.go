@@ -530,7 +530,7 @@ func isReadOnlyMCPTool(name string) bool {
 		return true
 	}
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
+	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_issue_property_list", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
 		return true
 	default:
@@ -1313,7 +1313,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
-	}, append(append(chiefWorkflowMCPTools(), docExtraMCPTools()...), chiefOpsMCPTools()...)...)
+	}, slices.Concat(issuePropertyMCPTools(), chiefWorkflowMCPTools(), docExtraMCPTools(), chiefOpsMCPTools())...)
 }
 
 func toolSuccessResult(value any) mcpCallToolResult {
@@ -1380,7 +1380,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
 		switch params.Name {
 		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment", "baton_add_issue_dependency", "baton_remove_issue_dependency",
-			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint", "baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models":
+			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint", "baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models",
+			"baton_issue_property_set":
 			return jsonRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
@@ -1452,6 +1453,10 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		result = s.callPeerReply(ctx, params.Arguments)
 	case "baton_issue_checkpoint":
 		result = s.callIssueCheckpoint(ctx, params.Arguments)
+	case "baton_issue_property_list":
+		result = s.callIssuePropertyList(ctx, params.Arguments)
+	case "baton_issue_property_set":
+		result = s.callIssuePropertySet(ctx, params.Arguments)
 	default:
 		if r, handled := s.callExtraDocTool(ctx, params.Name, params.Arguments); handled {
 			result = r

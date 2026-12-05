@@ -46,6 +46,9 @@ import type {
 import type { Status, CreateStatusInput, UpdateStatusInput, ReorderStatusesInput } from "../statuses/schema";
 import type { CreateLabelInput, Label, LabelList, UpdateLabelInput } from "../labels/schema";
 import type { CreateIssueTypeInput, IssueType, IssueTypeList, UpdateIssueTypeInput } from "../issue-types/schema";
+import type {
+  CreateIssuePropertyInput, IssueProperty, IssuePropertyList, IssuePropertyWriteValue, UpdateIssuePropertyInput,
+} from "../issue-properties/schema";
 import type { CreatedWebhook, CreateWebhookInput, UpdateWebhookInput, Webhook, WebhookList } from "../webhooks/schema";
 import type {
   UpdateWorkspaceCodeSettingsInput, WorkspaceCodeSettings, WorkspaceRepositoryList,
@@ -207,6 +210,14 @@ export interface ApiClient {
   createIssueType(input: CreateIssueTypeInput, scope?: WriteScope): Promise<IssueType>;
   updateIssueType(id: string, input: UpdateIssueTypeInput, scope?: WriteScope): Promise<IssueType>;
   deleteIssueType(id: string, scope?: WriteScope): Promise<void>;
+  listIssueProperties(scope?: RequestScope): Promise<IssuePropertyList>;
+  createIssueProperty(input: CreateIssuePropertyInput, scope?: WriteScope): Promise<IssueProperty>;
+  updateIssueProperty(id: string, input: UpdateIssuePropertyInput, scope?: WriteScope): Promise<IssueProperty>;
+  reorderIssueProperties(ids: readonly string[], scope?: WriteScope): Promise<IssuePropertyList>;
+  archiveIssueProperty(id: string, scope?: WriteScope): Promise<IssueProperty>;
+  restoreIssueProperty(id: string, scope?: WriteScope): Promise<IssueProperty>;
+  /** Writes one property of an issue; null clears it. Answers with the updated issue. */
+  setIssuePropertyValue(issueId: string, propertyId: string, value: IssuePropertyWriteValue, scope?: WriteScope): Promise<IssueDetail>;
   listWorkflows(scope?: RequestScope): Promise<{ workflows: Workflow[] }>;
   getWorkflow(id: string, scope?: RequestScope): Promise<Workflow>;
   createWorkflow(input: CreateWorkflowInput): Promise<Workflow>;

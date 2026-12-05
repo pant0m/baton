@@ -437,6 +437,23 @@ func (q *Queries) PurgeWorkspaceIssueDetails(ctx context.Context, workspaceID uu
 	return count, err
 }
 
+const purgeWorkspaceIssueProperties = `-- name: PurgeWorkspaceIssueProperties :execrows
+WITH locked AS MATERIALIZED (
+    SELECT id FROM issue_properties WHERE issue_properties.workspace_id = $1
+    ORDER BY id LIMIT 500 FOR UPDATE
+)
+DELETE FROM issue_properties
+WHERE issue_properties.workspace_id = $1 AND issue_properties.id IN (SELECT id FROM locked)
+`
+
+func (q *Queries) PurgeWorkspaceIssueProperties(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeWorkspaceIssueProperties, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeWorkspaceIssueStatuses = `-- name: PurgeWorkspaceIssueStatuses :execrows
 WITH locked AS MATERIALIZED (
     SELECT key FROM issue_statuses WHERE issue_statuses.workspace_id = $1

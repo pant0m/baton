@@ -151,6 +151,7 @@ export const workKeys = {
   statuses: (wsId: string) => work(wsId, "statuses"),
   labels: (wsId: string) => work(wsId, "labels"),
   issueTypes: workPrefixes.issueTypes,
+  issueProperties: (wsId: string) => work(wsId, "issue-properties"),
   webhooks: (wsId: string) => work(wsId, "webhooks"),
   codeSettings: (wsId: string) => work(wsId, "code-settings"),
   workspaceRepositories: (wsId: string) => work(wsId, "workspace-repositories"),

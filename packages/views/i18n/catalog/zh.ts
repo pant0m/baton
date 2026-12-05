@@ -4,6 +4,7 @@ import { collabMessages } from "./collab";
 import { commonMessages } from "./common";
 import { docMessages } from "./docs";
 import { issueMessages } from "./issues";
+import { issuePropertyMessages } from "./issue-properties";
 import { projectMessages } from "./projects";
 import { wakeupEditorCopy } from "./issue-wakeup-editor";
 import { richMediaMessages } from "./rich-media";
@@ -31,6 +32,7 @@ export const catalogSlices = {
   views: viewMessages,
   voiceAndSuggestions: voiceAndSuggestionMessages,
   issueWakeupEditor: wakeupEditorCopy,
+  issueProperties: issuePropertyMessages,
 } as const;
 
 type Slices = typeof catalogSlices;
@@ -47,10 +49,10 @@ export type CatalogDuplicateKeys = AssertNoDuplicateKeys<DuplicateKeys>;
 export const zh: Readonly<typeof commonMessages & typeof docMessages & typeof issueMessages & typeof projectMessages
   & typeof richMediaMessages & typeof agentMessages & typeof runMessages & typeof settingsMessages & typeof collabMessages
   & typeof chatMessages & typeof squadMessages & typeof usageMessages & typeof viewMessages
-  & typeof voiceAndSuggestionMessages & typeof wakeupEditorCopy> = Object.freeze({
+  & typeof voiceAndSuggestionMessages & typeof wakeupEditorCopy & typeof issuePropertyMessages> = Object.freeze({
   ...commonMessages, ...docMessages, ...issueMessages, ...projectMessages, ...richMediaMessages, ...agentMessages, ...runMessages,
   ...settingsMessages, ...collabMessages, ...chatMessages, ...squadMessages, ...usageMessages, ...viewMessages,
-  ...voiceAndSuggestionMessages, ...wakeupEditorCopy,
+  ...voiceAndSuggestionMessages, ...wakeupEditorCopy, ...issuePropertyMessages,
 });
 
 export type MessageKey = keyof typeof zh;

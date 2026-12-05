@@ -122,6 +122,36 @@ func (q *Queries) GetWorkspaceInterfaceLanguage(ctx context.Context, workspaceID
 	return interface_language, err
 }
 
+const listWorkspaceMemberUserIDs = `-- name: ListWorkspaceMemberUserIDs :many
+SELECT user_id FROM members
+WHERE workspace_id = $1 AND user_id = ANY($2::uuid[])
+`
+
+type ListWorkspaceMemberUserIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+func (q *Queries) ListWorkspaceMemberUserIDs(ctx context.Context, arg ListWorkspaceMemberUserIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceMemberUserIDs, arg.WorkspaceID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspaceMembers = `-- name: ListWorkspaceMembers :many
 SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m

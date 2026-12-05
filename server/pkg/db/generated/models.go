@@ -504,6 +504,7 @@ type Issue struct {
 	OnBehalfOfUserID    pgtype.UUID `json:"on_behalf_of_user_id"`
 	TitleRevision       int32       `json:"title_revision"`
 	DescriptionRevision int32       `json:"description_revision"`
+	PropertyValues      []byte      `json:"property_values"`
 }
 
 type IssueActivity struct {
@@ -606,6 +607,20 @@ type IssueLabel struct {
 	IssueID     uuid.UUID `json:"issue_id"`
 	LabelID     uuid.UUID `json:"label_id"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type IssueProperty struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Kind        string             `json:"kind"`
+	Options     []byte             `json:"options"`
+	Position    int32              `json:"position"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	CreatedBy   uuid.UUID          `json:"created_by"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
 }
 
 type IssuePullRequest struct {

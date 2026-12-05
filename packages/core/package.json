@@ -15,6 +15,7 @@
     "./statuses": "./statuses/index.ts",
     "./labels": "./labels/index.ts",
     "./issue-types": "./issue-types/index.ts",
+    "./issue-properties": "./issue-properties/index.ts",
     "./workflows": "./workflows/index.ts",
     "./projects": "./projects/index.ts",
     "./docs": "./docs/index.ts",

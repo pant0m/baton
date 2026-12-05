@@ -6,7 +6,7 @@
 
 ## 总顺序和通用规则
 
-- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `project_folders (3.5, id asc)` → `projects (4, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `project_folders (3.5, id asc)` → `projects (4, id asc)` → `issue_properties (4.5, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
 - 取得后序锁后不得回头取得前序锁。`issues (5a)` 与 `chats (5b)` 互斥，每个运行和运行令牌只能绑定其中一种范围，由数据库 CHECK 保证。校验小队及其队长、成员时，先按 ID 升序锁定所有涉及的小队，再按 ID 升序锁定所有涉及的智能体。
 
 ## 各操作的加锁序列
@@ -32,6 +32,8 @@
 - 状态变更在已持有任务锁时写入手动暂缓标记。`Issue.StartDeferred` 按 `workspaces → issues → squads → agents → runs` 锁定，校验任务和负责人后，在同一事务消费暂缓并入队或标记等待前置。
 - `Comment.Create` 先用 `LockIssueForWrite` 取得任务的 `FOR UPDATE` 锁，以锁定后读取的状态、负责人和项目为准。随后锁定评论根与回复并绑定附件，再锁定所有相关小队和智能体。会修改队列的接收者一开始就用 `FOR UPDATE`，只读校验用 `FOR SHARE`。把来访令牌对应的运行与所有接收者的活跃及排队运行合并，按 ID 升序加锁，在已持有的运行锁下重新校验令牌。随后按 ID 升序处理 `run_inputs`，使用已锁定的行处理排队、取消及合并。
 - 指定 `steer_agent_id` 时，`Comment.Create` 锁任务后用无锁查询解析可见的智能体并补齐提及，再在已有的运行锁下决定引导或排队。评论列表在只读事务中查询接收者与确认时间。
+- 任务属性定义（`issue_properties`）的创建、更新、排序、归档和恢复都按 `workspaces (FOR UPDATE) → issue_properties (id asc)` 加锁。在工作区锁内统计启用中的属性（上限 20 个）并计算排序位置；排序按 ID 升序锁定全部启用中的属性后写入新位置；恢复在锁内重新检查上限和同名冲突。
+- 设置或清除任务属性值（`Issue.SetPropertyValue`）不锁工作区：无锁解析任务并校验可见性后，按 `issue_properties (FOR SHARE) → issues (FOR UPDATE) → agents (FOR SHARE, id asc，值引用智能体时) → runs (FOR SHARE，使用运行令牌时)` 加锁，与归档和修改选项串行化。值引用的成员用无锁查询校验，因为有序表之后不得再锁 `members`。写入只用 `jsonb_set` 或 `-` 改动该属性的键，同一任务不同属性的并发写入互不覆盖。
 - `Comment.Pin` 先用 `FOR UPDATE` 锁任务行，再锁评论行，在任务锁内统计该任务的置顶评论数后写入，使并发置顶不会超过上限。取消置顶走同一顺序。删除评论在已持有的评论锁内清除置顶。
 - `Issue.ToggleReaction` 与 `Issue.RemoveReaction` 先用 `FOR UPDATE` 锁目标任务行，使用运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，随后写入或删除 `issue_reactions`。任务删除在已有事务内清理 `issue_reactions`。
 - `Issue.ManageSubscriber` 先用 `FOR SHARE` 锁目标任务行，使用接力官运行令牌时再以 `FOR SHARE` 锁来源 `runs` 行校验令牌，在锁内校验操作者权限及目标成员可见性后写入或删除 `issue_subscribers`。

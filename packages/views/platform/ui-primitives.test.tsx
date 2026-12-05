@@ -1,5 +1,5 @@
 import {
-  CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, IconPicker, PropertyChip, TableBody, TableCell, TableHead,
+  CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, IconPicker, PanelDialog, PropertyChip, TableBody, TableCell, TableHead,
   TableHeaderCell, TableRow,
 } from "@baton/ui";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -90,6 +90,18 @@ test("useModalDialog ignores Escape and reopens native closes while busy", () =>
   rerender(<Dialog title="Saving" onClose={onClose}>Body</Dialog>);
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+test("Escape in a dialog opened inside another closes only the inner one", () => {
+  const outer = vi.fn();
+  const inner = vi.fn();
+  render(<PanelDialog label="Settings" onClose={outer}><Dialog title="New property" onClose={inner}>Body</Dialog></PanelDialog>);
+  const dialog = screen.getByRole("dialog", { name: "New property" }) as HTMLDialogElement;
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  dialog.close();
+  fireEvent(dialog, new Event("close"));
+  expect(inner).toHaveBeenCalled();
+  expect(outer).not.toHaveBeenCalled();
 });
 
 test("IconPicker selects a preset, supports custom input and clearing, and closes on Escape", () => {

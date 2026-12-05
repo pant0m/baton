@@ -113,6 +113,7 @@ export function issue(number: number, status_key = "todo", fields: Partial<{
   duplicate_of_id: string | null; duplicate_of_identifier: string | null;
   unread: boolean; subscribed: boolean; subscriber_ids: string[];
   description: string; active_run_status: string; active_agent_name: string; pr_count: number; pr_state: string;
+  property_values: Record<string, unknown>;
 }> = {}) {
   return {
     id: `id-${number}`, number, identifier: `ACM-${number}`, title: `Task ${number}`, description: "",
@@ -171,6 +172,7 @@ export function mountIssues(children: ReactNode, options: {
     if (path === "/api/squads") return Response.json({ squads: [] });
     if (path === "/api/labels") return Response.json({ labels });
     if (path === "/api/issue-types") return Response.json({ issue_types: builtinIssueTypes });
+    if (path === "/api/issue-properties") return Response.json({ issue_properties: [] });
     if (path === "/api/issue-views") return Response.json({ views: [] });
     if (path === "/api/projects") return Response.json({ projects: [project] });
     if (path === "/api/projects/atlas") return Response.json(project);
