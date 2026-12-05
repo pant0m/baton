@@ -370,6 +370,8 @@ baton issue status BAT-12 in_progress
 baton issue status BAT-12 in_review --review-summary "All checks green"
 baton issue assign BAT-12 agent:<agent-uuid>
 baton issue comment add BAT-12 --body "Starting investigation"
+baton issue comment add BAT-12 --body '![Result](./out/chart.png)' --attachment ./out/chart.png
+baton attachment upload ./out/report.html
 baton comment add BAT-12 --steer '<agent-uuid>' --body 'Also check the changelog. [@Reviewer](mention://agent/<agent-uuid>)'
 baton issue comment list BAT-12
 baton comment pin BAT-12 <comment-uuid>
@@ -411,6 +413,10 @@ The dependency commands and the repeatable `--depends-on` flag accept issue iden
 From the repository root, run `baton skill import ./skills/brainstorming` to add the Chinese brainstorming skill to the selected workspace. You can also upload the file in the skill library. To make it available across an agent’s runs, enable it in the agent’s Skills settings. For an explicit request, type `/` in the chat composer, choose `/brainstorming`, then send your message. The selection applies to that message. If a reply is in progress, the message goes into the queue so the skill can load on its own turn. [SKILL.md](skills/brainstorming/SKILL.md)
 
 During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `BATON_API_URL`, and `BATON_WORKSPACE_ID` exclusively into the agent subprocess environment (never into prompts, logs, or files). The server derives actor authorship strictly from the run token and revokes it as soon as the run finishes or is canceled.
+
+`baton comment add`, `baton issue create`, and `baton issue update` take repeatable `--attachment` values: an attachment UUID or a local file. The CLI uploads each file and points the inline Markdown links and images that name it at `/api/attachments/<id>`, adding `?download=1` to links to files that are not images. Code spans, code blocks, and reference-style links keep their text. A comment attaches the files, and an issue adds them to its description attachments. For `baton issue create`, a UUID still carries a chat attachment. `baton attachment upload <file>` uploads one file and prints its ID and URL, or the API response with `--json`.
+
+With `BATON_RUN_TOKEN`, those commands and `baton doc create`, `update`, and `edit` exit with code 2 when a Markdown link or image points at the runtime's own files: a `file:` URL, a drive or `~/` path, an absolute path under a local directory such as `/Users/`, `/home/`, or `/tmp/` or inside the working directory, or the path of a file that exists. The error names each target and how to upload it. Links the edited text already had are not checked. Personal tokens are not checked. The upload endpoint accepts member credentials only for now, so an upload with a run token returns 403.
 
 The matching MCP tools are `baton_update_issue`, `baton_add_comment`, `baton_react_issue`, `baton_manage_issue_subscriber`, `baton_list_issue_runs` (with optional `include_descendants`), `baton_get_issue_usage`, `baton_create_agent`, `baton_list_runtimes`, `baton_list_runtime_models`, and `baton_autopilot_*` (with `execution_mode`: `create_issue` or `run_only`). A Chief of Staff run may change issue titles and descriptions across its workspace. Other issue runs may change the title and description of their own issue. Agent creation, autopilot management, and model discovery use the existing workspace administrator permission, including Chief of Staff runs initiated by an administrator.
 

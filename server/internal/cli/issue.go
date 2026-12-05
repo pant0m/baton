@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -677,13 +678,17 @@ func issueListCommand(deps Deps) *cobra.Command {
 }
 
 func issueCreateCommand(deps Deps) *cobra.Command {
-	var dependsOn, attachments []string
+	var dependsOn, attachmentValues []string
 	cmd := &cobra.Command{
-		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-]",
+		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-] [--attachment <path|uuid>]...",
 		Short: "Create an issue",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			description, err := readIssueDescriptionSource(cmd, args)
+			if err != nil {
+				return err
+			}
+			attachments, err := parseAttachmentArgs(attachmentValues)
 			if err != nil {
 				return err
 			}
@@ -709,11 +714,9 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			if len(dependsOn) > 0 {
 				input["depends_on"] = dependsOn
 			}
-			if len(attachments) > 0 {
-				input["attachment_ids"] = attachments
-			}
-			if description != nil {
-				input["description"] = *description
+			// An attachment UUID names a chat file the new issue copies.
+			if ids := attachments.uuids().ids(); len(ids) > 0 {
+				input["attachment_ids"] = ids
 			}
 			for flag, field := range map[string]string{"status": "status_key", "priority": "priority", "project": "project_id"} {
 				if cmd.Flags().Changed(flag) {
@@ -747,7 +750,27 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 					return err
 				}
 			}
-			return requestIssue(cmd, client, http.MethodPost, issuesPath, input)
+			if err := publishMarkdown(cmd.Context(), client, "description", description, attachments, nil, attachLocalFilesHint); err != nil {
+				return err
+			}
+			if description != nil {
+				input["description"] = *description
+			}
+			files := attachments.files()
+			if len(files) == 0 {
+				return requestIssue(cmd, client, http.MethodPost, issuesPath, input)
+			}
+			var created issueDescriptionState
+			if err := client.Do(cmd.Context(), http.MethodPost, issuesPath, input, &created); err != nil {
+				return err
+			}
+			// Creation copies only chat files, and the server deletes unbound
+			// uploads after a day, so the uploads join the new description.
+			issue, err := created.addAttachments(cmd.Context(), client, files.ids(), nil)
+			if err != nil {
+				return fmt.Errorf("created issue %s, but attaching the uploaded files failed: %w", created.label(), err)
+			}
+			return printResource(cmd, client, issue, issueTablePrinter(cmd, client, false))
 		},
 	}
 	cmd.Flags().String("title", "", "Issue title")
@@ -759,7 +782,7 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("status", "", "Initial status key")
 	cmd.Flags().String("priority", "", "Issue priority")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
-	cmd.Flags().StringArrayVar(&attachments, "attachment", nil, "Carry a chat attachment UUID to the issue (repeatable)")
+	cmd.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Carry a chat attachment UUID, or attach a local file that inline description links can name (repeatable)")
 	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable)")
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
@@ -787,21 +810,80 @@ func (in issueTextUpdate) validate() error {
 	if in.Title == nil && in.Description == nil {
 		return usageError("provide a title or description to update")
 	}
+	return in.validateRevision()
+}
+
+func (in issueTextUpdate) validateRevision() error {
 	if in.Revision != nil && *in.Revision < 1 {
 		return usageError("revision must be positive")
 	}
 	return nil
 }
 
+type issueAttachmentUpdate struct {
+	issueTextUpdate
+	DescriptionAttachmentIDs []string `json:"description_attachment_ids"`
+}
+
+// issueDescriptionState is what changing an issue's description attachments
+// needs to know about the issue.
+type issueDescriptionState struct {
+	ID          uuid.UUID `json:"id"`
+	Identifier  string    `json:"identifier"`
+	Description string    `json:"description"`
+	Revision    int32     `json:"revision"`
+	Attachments []struct {
+		ID uuid.UUID `json:"id"`
+	} `json:"attachments"`
+}
+
+func (issue issueDescriptionState) label() string {
+	if issue.Identifier != "" {
+		return issue.Identifier
+	}
+	return issue.ID.String()
+}
+
+// addAttachments adds ids to the issue's description attachments, along with
+// any text change. The server replaces the whole set and wants a revision.
+func (issue issueDescriptionState) addAttachments(ctx context.Context, client *Client, ids []string, text *issueTextUpdate) (json.RawMessage, error) {
+	if issue.ID == uuid.Nil {
+		return nil, errors.New("the API returned no issue ID")
+	}
+	update := issueAttachmentUpdate{DescriptionAttachmentIDs: make([]string, 0, len(issue.Attachments)+len(ids))}
+	if text != nil {
+		update.issueTextUpdate = *text
+	}
+	if update.Revision == nil {
+		update.Revision = &issue.Revision
+	}
+	for _, attachment := range issue.Attachments {
+		update.DescriptionAttachmentIDs = append(update.DescriptionAttachmentIDs, attachment.ID.String())
+	}
+	for _, id := range ids {
+		if !slices.Contains(update.DescriptionAttachmentIDs, id) {
+			update.DescriptionAttachmentIDs = append(update.DescriptionAttachmentIDs, id)
+		}
+	}
+	var updated json.RawMessage
+	err := client.Do(ctx, http.MethodPatch, issuePath(issue.ID.String()), update, &updated)
+	return updated, err
+}
+
 func issueUpdateCommand(deps Deps) *cobra.Command {
 	var title string
 	var revision int32
+	var attachmentValues []string
 	cmd := &cobra.Command{
-		Use:   "update <id|identifier> [--title <title>] [--description <text>|--description-file <path>|-]",
-		Short: "Update the title or description of an issue",
+		Use:   "update <id|identifier> [--title <title>] [--description <text>|--description-file <path>|-] [--attachment <path|uuid>]...",
+		Short: "Update the title, description or description attachments of an issue",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			description, err := readTextSource(cmd, "description", args[1:], false)
+			if err != nil {
+				return err
+			}
+			attachments, err := parseAttachmentArgs(attachmentValues)
 			if err != nil {
 				return err
 			}
@@ -812,20 +894,51 @@ func issueUpdateCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("revision") {
 				input.Revision = &revision
 			}
-			if err := input.validate(); err != nil {
+			validate := input.validate
+			if len(attachments) > 0 {
+				validate = input.validateRevision
+			}
+			if err := validate(); err != nil {
 				return err
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
-			return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), input)
+			var current *issueDescriptionState
+			load := func() (string, error) {
+				if current == nil {
+					var issue issueDescriptionState
+					if err := client.Do(cmd.Context(), http.MethodGet, issuePath(args[0]), nil, &issue); err != nil {
+						return "", err
+					}
+					current = &issue
+				}
+				return current.Description, nil
+			}
+			if len(attachments) > 0 {
+				if _, err := load(); err != nil {
+					return err
+				}
+			}
+			if err := publishMarkdown(cmd.Context(), client, "description", description, attachments, load, attachLocalFilesHint); err != nil {
+				return err
+			}
+			if len(attachments) == 0 {
+				return requestIssue(cmd, client, http.MethodPatch, issuePath(args[0]), input)
+			}
+			issue, err := current.addAttachments(cmd.Context(), client, attachments.ids(), &input)
+			if err != nil {
+				return err
+			}
+			return printResource(cmd, client, issue, issueTablePrinter(cmd, client, false))
 		},
 	}
 	cmd.Flags().StringVar(&title, "title", "", "New issue title")
 	cmd.Flags().String("description", "", "New issue description (pass an empty string to clear)")
 	cmd.Flags().String("description-file", "", "Read the description from a file")
 	cmd.Flags().Int32Var(&revision, "revision", 0, "Only change issue text at this revision")
+	cmd.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Add a local file or an uploaded attachment UUID to the description attachments; inline links naming the file point at the upload (repeatable)")
 	return cmd
 }
 

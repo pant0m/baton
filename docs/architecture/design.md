@@ -193,6 +193,7 @@ flowchart LR
 - `POST /api/chats/{id}/messages` 在发送事务中绑定上传完成的附件。单条消息沿用评论的 20 个附件上限，可以只有附件。对话文件通过现有下载接口授权，私聊仅限创建者及该对话的运行令牌，工作区对话还允许该工作区成员下载。附件随无输出停止或排队编辑归还上传者，保存在服务端直至重发、移除或删除对话。已恢复的文件只对上传者开放。
 - 智能体收到附件元数据和下载命令，实时引导也包含附件。运行通过 `baton attachment download <id> --output <path>` 或 `baton_download_attachment` 下载到执行端为本轮创建的临时目录。运行结束后清理该目录。任务运行也可下载自身任务和评论的附件。
 - 「建为任务」携带所选消息的附件。接力官可在建任务时用 `--attachment <id>` 或 MCP 的 `attachment_ids` 选择本对话的文件。任务和对话各有附件 ID，分别按各自的权限授权，共享不可变的文件内容。删除事务移除本侧附件并写入文件清理队列。清理器在最后一个附件引用移除后删除文件。
+- `baton attachment upload <文件>` 上传本机文件，输出附件 ID 和 `/api/attachments/<id>`。`baton comment add`、`baton issue create` 与 `baton issue update` 的 `--attachment` 可重复，接受附件 UUID 或本机文件。文件先上传，正文里指向它的行内链接和图片随后改写为附件地址：图片用 `/api/attachments/<id>`，非图片文件的链接加 `?download=1`。代码块、行内代码和引用式链接保持原文。评论通过 `attachment_ids` 绑定附件。`issue update` 把附件并入描述附件集合，并随请求提交 `revision`。创建任务时 UUID 仍表示带入的对话附件；上传的文件在任务创建后补绑到描述附件，补绑失败时命令报告已创建的任务编号。
 - **推荐追问**在普通对话的助手回复提交后异步生成三条，包含短标签、可直接发送的提示词和一条重点建议；长回复采用首尾截断（总长不超过 8,000 字符）以保留末尾结论与建议。建议随回复保存，会话空闲时展示最新一轮的建议；按住 `Shift` 点击或点击铅笔可填入输入框编辑。启用辅助模型且已有建议时可「换一批」，排除上一批标签。自动生成失败时沿用已有建议并通知前端清除加载骨架，手动重新生成失败时显示提示。关闭辅助模型时使用智能体随回复提供的建议。已完成但正文和附件均为空的助手消息展示中性无回复提示。
 - `GET /api/chats/{id}/suggestions` 返回最新回复的 `message_id`、`suggestions`、`can_refresh` 及异步生成期间的 `pending`。成员用 `POST /api/chats/{id}/suggestions/refresh` 提交 `message_id` 重新生成。只有当前可访问的最新已提交回复可以换一批。
 - 对话的 `[@全体成员](mention://all/all)` 表示面向工作区成员的上下文。它遵循所在对话的可见性和投递范围。正文中的当前工作区任务引用按读者权限查询任务的当前名称和状态。
@@ -241,6 +242,7 @@ sequenceDiagram
 - `POST /api/issues/{issue}/dependencies` 和 `DELETE /api/issues/{issue}/dependencies/{blocker_id}` 接受任务运行令牌。普通任务运行可修改自己的任务依赖，队长也可修改其管理的直接子任务，接力官可修改工作区内可访问任务的依赖。前置任务可选用同一工作区内可访问的任务。访客和对话运行无权增删依赖。`POST /api/issues` 中，接力官可设置 `depends_on`，其他运行中只有非访客队长为自己的任务创建子任务时可设置该字段，也可在同一次创建中设置指派。
 - 使用运行令牌读取 `GET /api/agents` 或 `GET /api/agents/{id}` 时，智能体包含 `runtime_status`。未绑定执行端时为 `unbound`，绑定本工作区的在线执行端时为 `online`，执行端离线或在本工作区找不到时为 `offline`。普通运行能读取的执行端信息仅限此状态，接力官运行仍可按原有权限读取绑定 ID。会话和个人令牌继续使用原有字段。`GET /api/runtimes` 仍需成员身份或接力官运行权限。
 - `baton_update_issue` 与 `baton issue update` 通过任务更新接口修改标题和描述，可携带 `revision` 防止覆盖较新的编辑。接力官运行可修改本工作区的任务，其他任务运行只能编辑其令牌绑定的任务。创建智能体和查询运行时模型沿用管理员权限，接力官运行的权限由发起成员的角色决定。接力官也可查询工作区技能目录。
+- 使用运行令牌时，`baton comment add`、`baton issue create`、`baton issue update` 和 `baton doc create`、`baton doc update`、`baton doc edit` 在发送前检查 Markdown 链接、图片和自动链接，代码块与行内代码不算链接。目标指向执行端本机文件时，命令以退出码 2 拒绝。本机文件包括 `file:` 地址、Windows 盘符路径、`~/` 路径、`/Users/`、`/home/`、`/tmp/`、`/var/`、`/private/` 等本机目录下或工作目录内的绝对路径，以及指向现有文件的路径（相对路径按工作目录解析）。`/api/attachments/<id>`、外部网址、`mention://` 链接、页内锚点和 `/<工作区>/issues/<编号>` 这类应用内链接不受影响。错误信息列出这些目标，并提示改用 `--attachment` 或 `baton attachment upload` 上传后引用 `/api/attachments/<id>`，作为文字的路径放进反引号。`--attachment` 文件对应的行内链接会被改写，不算违规。更新文档或任务描述时，原文已有的链接目标不受检查，`doc edit` 以 `--old` 的原文为准。个人令牌不做此检查。上传接口 `POST /api/attachments` 目前只接受成员凭据，运行令牌上传返回 403。
 
 ### 4.3 三级本地目录隔离：`in_place`、`worktree` 与 `docker_worktree`
 项目绑定执行端本地目录后，支持按资源粒度随时切换三种工作目录隔离策略：

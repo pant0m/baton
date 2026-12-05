@@ -204,6 +204,9 @@ func docCreateCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := publishMarkdown(cmd.Context(), client, "document", content, nil, nil, uploadLocalFilesHint); err != nil {
+				return err
+			}
 			var raw json.RawMessage
 			if err := client.Do(cmd.Context(), http.MethodPost, docsPath, payload, &raw); err != nil {
 				return err
@@ -283,6 +286,14 @@ func docUpdateCommand(deps Deps) *cobra.Command {
 
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
+				return err
+			}
+			current := func() (string, error) {
+				var doc docRow
+				err := client.Do(cmd.Context(), http.MethodGet, docPath(id.String()), nil, &doc)
+				return doc.Content, err
+			}
+			if err := publishMarkdown(cmd.Context(), client, "document", content, nil, current, uploadLocalFilesHint); err != nil {
 				return err
 			}
 			var raw json.RawMessage
