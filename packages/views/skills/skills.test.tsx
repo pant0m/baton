@@ -160,6 +160,36 @@ test.each([
   ]);
 });
 
+test("GitHub import curated preset fills the URL input, marks aria-pressed, and submits cleanly", async () => {
+  const { writes } = mountSettings(<SkillsPage />, (path, method) => {
+    if (path === catalogue) return Response.json({ skills: [] });
+    if (path === `${catalogue}/import/github` && method === "POST") {
+      return Response.json({ action: "created", skill: { ...skill, name: "gemini-frontend-design", files: [] } });
+    }
+    return failure("unexpected", 500);
+  });
+  openImport("skillImportGitHub");
+  const presetsGroup = screen.getByRole("region", { name: t("skillGitHubPresets") });
+  const presetBtn = within(presetsGroup).getByRole("button", { name: /gemini-frontend-design/u });
+  expect(presetBtn.getAttribute("aria-pressed")).toBe("false");
+
+  fireEvent.click(presetBtn);
+  expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+  const urlInput = screen.getByRole("textbox", { name: t("skillGitHubUrl") }) as HTMLInputElement;
+  expect(urlInput.value).toBe("https://github.com/google-gemini/demolab/tree/main/skills/gemini-frontend-design");
+
+  click(t("skillImportSubmit"));
+  await waitForImportClose();
+  expect(writes).toEqual([{
+    path: `${catalogue}/import/github`,
+    method: "POST",
+    body: {
+      url: "https://github.com/google-gemini/demolab/tree/main/skills/gemini-frontend-design",
+      on_conflict: "abort",
+    },
+  }]);
+});
+
 test("shows GitHub origin and warns before refreshing the skill", async () => {
   let content = skill.content;
   const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (path) => {

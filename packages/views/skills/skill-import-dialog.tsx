@@ -17,6 +17,33 @@ const modes = ["upload", "github", "runtime"] as const;
 const modeLabels = { upload: "skillImportUpload", github: "skillImportGitHub", runtime: "skillImportRuntime" } as const;
 const resolutions = { overwrite: "skillConflictOverwrite", rename: "skillConflictRename", skip: "skillConflictSkip" } as const;
 
+export const CURATED_GITHUB_SKILLS = [
+  {
+    slug: "gemini-frontend-design",
+    repo: "google-gemini/demolab",
+    url: "https://github.com/google-gemini/demolab/tree/main/skills/gemini-frontend-design",
+    descriptionKey: "skillPresetFrontendDesignDesc",
+  },
+  {
+    slug: "a11y-debugging",
+    repo: "ChromeDevTools/chrome-devtools-mcp",
+    url: "https://github.com/ChromeDevTools/chrome-devtools-mcp/tree/main/skills/a11y-debugging",
+    descriptionKey: "skillPresetA11yDebuggingDesc",
+  },
+  {
+    slug: "extract-design-md",
+    repo: "google-labs-code/stitch-skills",
+    url: "https://github.com/google-labs-code/stitch-skills/tree/main/plugins/stitch-design/skills/extract-design-md",
+    descriptionKey: "skillPresetExtractDesignMdDesc",
+  },
+  {
+    slug: "enhance-prompt",
+    repo: "google-labs-code/stitch-skills",
+    url: "https://github.com/google-labs-code/stitch-skills/tree/main/plugins/stitch-utilities/skills/enhance-prompt",
+    descriptionKey: "skillPresetEnhancePromptDesc",
+  },
+] as const;
+
 type ImportJob = {
   name?: string;
   run: (onConflict: SkillConflictPolicy) => Promise<SkillImportResult>;
@@ -26,9 +53,11 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
   const api = useApi();
   const { id } = useWorkspace();
   const tabsId = useId();
+  const presetsId = useId();
   const conflictHeading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const githubInput = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<typeof modes[number]>("upload");
   const [local, setLocal] = useState<ImportSkillUploadInput>();
   const [url, setUrl] = useState("");
@@ -174,10 +203,43 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                     count: local.archive ? 1 : local.files.length,
                   })}</p>}
                 </>}
-                {mode === "github" && <Field label={t("skillGitHubUrl")} hint={t("skillGitHubHint")}>
-                  {control => <Input {...control} type="url" required value={url} placeholder="https://github.com/owner/repo/tree/ref/path"
-                    onChange={event => setUrl(event.target.value)} />}
-                </Field>}
+                {mode === "github" && <>
+                  <Field label={t("skillGitHubUrl")} hint={t("skillGitHubHint")}>
+                    {control => <Input {...control} ref={githubInput} type="url" required value={url}
+                      placeholder="https://github.com/owner/repo/tree/ref/path"
+                      onChange={event => setUrl(event.target.value)} />}
+                  </Field>
+                  <section aria-labelledby={presetsId} className="grid min-w-0 gap-2">
+                    <p id={presetsId} className="text-caption font-medium text-muted">{t("skillGitHubPresets")}</p>
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                      {CURATED_GITHUB_SKILLS.map(preset => {
+                        const active = url.trim() === preset.url;
+                        return (
+                          <button
+                            key={preset.slug}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              setUrl(preset.url);
+                              githubInput.current?.focus();
+                            }}
+                            className={`grid min-w-0 cursor-pointer gap-1 rounded-control border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+                              active
+                                ? "border-action bg-info-surface text-ink"
+                                : "border-divider bg-surface text-ink hover:border-border-strong hover:bg-surface-subtle"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-baseline justify-between gap-2">
+                              <span className="truncate font-mono text-control font-medium">{preset.slug}</span>
+                            </span>
+                            <span className="truncate font-mono text-dense text-muted">{preset.repo}</span>
+                            <span className="text-caption text-muted">{t(preset.descriptionKey)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                </>}
                 {mode === "runtime" && <>
                   <LoadFeedback queries={[runtimes]} />
                   {runtimes.data && !online.length && <p className="text-muted">{t("skillRuntimeOffline")}</p>}

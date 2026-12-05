@@ -135,6 +135,16 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   await expect(page.getByRole("heading", { name: t("agents"), level: 1 })).toBeVisible();
   await expectDualThemeA11y(page, "Agents hub page");
 
+  await page.goto(`/${owner.slug}/skills`);
+  await page.getByRole("button", { name: t("skillImport"), exact: true }).click();
+  const skillImportDialog = page.getByRole("dialog", { name: t("skillImport"), exact: true });
+  await expect(skillImportDialog).toBeVisible();
+  await skillImportDialog.getByRole("tab", { name: t("skillImportGitHub"), exact: true }).click();
+  await skillImportDialog.getByRole("button", { name: /gemini-frontend-design/u }).click();
+  await expectDualThemeA11y(page, "Skill import GitHub presets dialog");
+  await page.keyboard.press("Escape");
+  await expect(skillImportDialog).toBeHidden();
+
   // 6. Command Palette (⌘K) & Settings PanelDialog in both themes
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: t("commandPaletteLabel"), exact: true });
