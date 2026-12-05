@@ -1361,6 +1361,7 @@ test("reconstructChatStream decodes canonical block, thinking, and paired tool e
       end: laterTime,
       isError: false,
       truncated: false,
+      redacted: false,
     },
   ]);
   expect(stream.errors).toEqual([]);

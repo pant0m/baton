@@ -52,6 +52,9 @@ export async function auditPageA11y(page: Page, theme: ThemeMode): Promise<A11yA
 
     const isVisible = (el: Element): boolean => {
       if (el.closest("[inert]")) return false;
+      // Content the browser skips rendering, such as a closed <details>, still has a layout box, but its styles
+      // are not refreshed with the theme until it is shown.
+      if (!el.checkVisibility()) return false;
       let cur: Element | null = el;
       while (cur) {
         const st = getComputedStyle(cur);

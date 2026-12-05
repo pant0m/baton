@@ -47,6 +47,8 @@ export function AgentForm({ agent, runtimes, onClose }: {
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
         visibility: input.visibility === agent.visibility ? undefined : input.visibility,
+        toolDetailsVisibility: values.toolDetailsVisibility === agent.toolDetailsVisibility || values.toolDetailsVisibility === "unknown"
+          ? undefined : values.toolDetailsVisibility,
         avatar: values.avatar === agent.avatar ? undefined : values.avatar,
         description: input.description === agent.description ? undefined : input.description,
         instructions: input.instructions === agent.instructions ? undefined : input.instructions,

@@ -69,6 +69,7 @@ function ToolStep({ tool, live }: { tool: ChatStreamTool; live: boolean }) {
       </summary>
       {expanded && (
         <div className="mt-2 grid gap-2 ps-4">
+          {tool.redacted && <p className="text-caption text-muted">{t("runToolDetailsHidden")}</p>}
           {tool.truncated && <p className="text-caption text-muted">{t("chatStreamToolTruncated")}</p>}
           {tool.args !== undefined && <ToolPayload label={t("chatStreamToolArgs")} value={tool.args} />}
           {tool.result !== undefined && <ToolPayload label={t("chatStreamToolResult")} value={tool.result} />}

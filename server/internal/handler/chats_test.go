@@ -267,7 +267,8 @@ func TestChatGetRunSummaries(t *testing.T) {
 		t.Fatalf("run_summaries len = %d, want 2: %+v", len(summaries), summaries)
 	}
 	rawSummaries := attachmentRows(t, detail["run_summaries"])
-	assertWorkflowKeys(t, rawSummaries[0], "id", "status", "trigger_kind", "created_at", "started_at", "finished_at", "duration_ms", "total_tokens", "cost_usd", "tool_count")
+	assertWorkflowKeys(t, rawSummaries[0], "id", "status", "trigger_kind", "created_at", "started_at", "finished_at", "duration_ms", "total_tokens", "cost_usd", "tool_count", "transcript_purged_at")
+	issueField(t, rawSummaries[0], "transcript_purged_at", "null")
 
 	s1 := summaries[0]
 	if s1.ID.String() != run1ID || s1.Status != "completed" || s1.TriggerKind != "chat" ||

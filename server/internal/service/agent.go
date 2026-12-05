@@ -208,6 +208,7 @@ type AgentResponse struct {
 	DoomLoopProtection  bool            `json:"doom_loop_protection"`
 	IsChiefOfStaff      bool            `json:"is_chief_of_staff"`
 	Visibility           string                `json:"visibility"`
+	ToolDetailsVisibility string               `json:"tool_details_visibility"`
 	FallbackRoutes       []FallbackRoute       `json:"fallback_routes"`
 	ConversationStarters []ConversationStarter `json:"conversation_starters"`
 	ArchivedAt           *time.Time            `json:"archived_at"`
@@ -235,6 +236,7 @@ type AgentInput struct {
 	FallbackRoutes       *[]FallbackRoute       `json:"fallback_routes"`
 	ConversationStarters *[]ConversationStarter `json:"conversation_starters"`
 	Visibility           *string                `json:"visibility"`
+	ToolDetailsVisibility *string               `json:"tool_details_visibility"`
 	// A nil pointer leaves the binding alone. An invalid UUID clears it.
 	RuntimeID *pgtype.UUID `json:"-"`
 }
@@ -269,6 +271,7 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		EnvVarKeys: []string{}, CustomArgs: []string{}, MaxConcurrency: row.MaxConcurrency,
 		MaxRunTokens: pgconv.PtrInt8(row.MaxRunTokens), MaxRunCostUSD: pgconv.PtrFloat8(row.MaxRunCostUsd),
 		DoomLoopProtection: row.DoomLoopProtection, IsChiefOfStaff: row.IsChiefOfStaff, Visibility: row.Visibility,
+		ToolDetailsVisibility: row.ToolDetailsVisibility,
 		FallbackRoutes:       decodeFallbackRoutes(row.FallbackRoutes),
 		ConversationStarters: decodeConversationStarters(row.ConversationStarters),
 		CreatedBy:            row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
@@ -424,7 +427,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
 			return db.Agent{}, err
 		}
-		row := db.Agent{Visibility: AgentVisibilityWorkspace, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]"), ConversationStarters: []byte("[]")}
+		row := db.Agent{Visibility: AgentVisibilityWorkspace, ToolDetailsVisibility: ToolDetailsEveryone, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]"), ConversationStarters: []byte("[]")}
 		if err := applyAgentInput(&row, in); err != nil {
 			return db.Agent{}, err
 		}
@@ -440,7 +443,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, CreatedBy: actor, CreatedAt: now, Visibility: row.Visibility,
-			ConversationStarters: row.ConversationStarters,
+			ConversationStarters: row.ConversationStarters, ToolDetailsVisibility: row.ToolDetailsVisibility,
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
@@ -563,7 +566,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
 			MaxRunTokens: row.MaxRunTokens, MaxRunCostUsd: row.MaxRunCostUsd,
 			DoomLoopProtection: row.DoomLoopProtection, UpdatedAt: now, Visibility: row.Visibility,
-			ConversationStarters: row.ConversationStarters,
+			ConversationStarters: row.ConversationStarters, ToolDetailsVisibility: row.ToolDetailsVisibility,
 		})
 		if err != nil {
 			return row, agentWriteError("update agent", err)
@@ -832,6 +835,9 @@ func validateAgentInput(in *AgentInput) error {
 	if in.Visibility != nil && *in.Visibility != AgentVisibilityWorkspace && *in.Visibility != AgentVisibilityPrivate {
 		return ErrValidation{Field: "visibility", Message: "visibility must be workspace or private"}
 	}
+	if in.ToolDetailsVisibility != nil && *in.ToolDetailsVisibility != ToolDetailsEveryone && *in.ToolDetailsVisibility != ToolDetailsRestricted {
+		return ErrValidation{Field: "tool_details_visibility", Message: "tool_details_visibility must be everyone or restricted"}
+	}
 	if in.Name != nil {
 		name, err := validateDisplayName(*in.Name)
 		if err != nil {
@@ -914,6 +920,9 @@ func validateAgentInput(in *AgentInput) error {
 func applyAgentInput(row *db.Agent, in AgentInput) error {
 	if in.Visibility != nil {
 		row.Visibility = *in.Visibility
+	}
+	if in.ToolDetailsVisibility != nil {
+		row.ToolDetailsVisibility = *in.ToolDetailsVisibility
 	}
 	if in.RuntimeID != nil {
 		row.RuntimeID = *in.RuntimeID

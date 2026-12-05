@@ -47,6 +47,7 @@
 - 智能体提示词历史（`agent_prompt_revisions`）只插入、不加行锁，不在 `lockRanks` 中。`Agent.Create`、接力官的新建（工作区创建与 `Agent.EnsureChiefOfStaff`）在插入智能体的事务内写入第 1 版。`Agent.Update` 与 `Agent.RollbackPrompt` 在已持有的 `agents (FOR UPDATE)` 锁内比较描述、指令和推荐开场的哈希，有变化才追加一版，版本号取锁内已有最大值加一；从未记录过的智能体先写入改前内容作为基线。
 - 技能版本历史（`skill_revisions`）同样只插入、不加行锁。新建技能和以新名称导入在插入技能行的事务内写入第 1 版。`Skill.Update`、`PutFile`、`DeleteFile`、覆盖导入、`RefreshFromGitHub` 和 `Skill.Rollback` 在已持有的 `skills (FOR UPDATE)` 锁内读取附带文件、比较哈希并追加一版；回滚时无锁按名称查询其他技能，名称已被占用则保留当前名称。删除技能在同一事务删除其 `skill_revisions`。
 - `Run.Claim` 按 `workspaces (FOR SHARE) → runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
+- `Run.PurgeTranscript`（`POST /api/runs/{id}/purge-transcript`）先无锁读取运行属于任务还是对话，再用 `FOR UPDATE` 只锁这一行 `runs`：对话运行在同一语句中按请求者校验对话可见性，不锁 `chats` 行。在锁内确认运行已结束后删除它的 `run_events` 并写入清除标记，不锁任务、智能体或运行时。执行端只能向进行中的运行写入事件，已结束的运行不会回到进行中，所以清除之后不会再有新事件。
 - 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
 - `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
 - `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。

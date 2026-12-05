@@ -59,7 +59,7 @@ describe("normalizeRunEvent", () => {
     expect(shape(event)).toEqual(expected);
   });
 
-  const toolBase = { isError: false, partial: false, truncated: false };
+  const toolBase = { isError: false, partial: false, truncated: false, redacted: false };
   test.each<[string, RunEvent, Shape]>([
     ["tool_start", ev(1, "tool_start", { callId: "c", name: "search", args: { q: 1 } }),
       { ...toolBase, kind: "tool", phase: "start", callId: "c", name: "search", args: { q: 1 } }],
@@ -122,6 +122,11 @@ describe("normalizeRunEvent", () => {
     expect(normalizeRunEvent(event)).toEqual({ kind: "other", event });
   });
 
+  test("a tool call whose details the server withheld keeps its name, status and duration", () => {
+    expect(shape(ev(1, "tool_end", { callId: "c", name: "shell", isError: true, durationMs: 9, redacted: true })))
+      .toEqual({ ...toolBase, kind: "tool", phase: "end", callId: "c", name: "shell", isError: true, durationMs: 9, redacted: true });
+  });
+
   test("tool and status events read only canonical fields", () => {
     expect(shape(ev(1, "tool_end", { id: "c", input: { q: 1 }, output: "x", is_error: true, truncation: { truncated: true } })))
       .toEqual({ ...toolBase, kind: "tool", phase: "end" });
@@ -152,7 +157,7 @@ describe("assembleRunLog", () => {
       { kind: "text", text: "Final answer", seq: 3, key: "block-3", start: at(3), end: at(4) },
       {
         kind: "tool", seq: 5, observedAt: at(5), name: "search", args: { q: "x" }, result: "hits",
-        start: at(5), end: at(6), isError: false, truncated: false,
+        start: at(5), end: at(6), isError: false, truncated: false, redacted: false,
       },
     ]);
   });
@@ -213,8 +218,28 @@ describe("assembleRunLog", () => {
     ]);
     expect(step).toEqual({
       kind: "tool", seq: 1, observedAt: at(1), name: "Late", args: { target: 1 }, result: "Failed",
-      start: at(2), end: at(1), durationMs: 30, isError: true, truncated: false,
+      start: at(2), end: at(1), durationMs: 30, isError: true, truncated: false, redacted: false,
     });
+  });
+});
+
+describe("withheld tool details", () => {
+  const withheld = [
+    ev(1, "tool_start", { callId: "c", name: "shell", redacted: true }),
+    ev(2, "tool_end", { callId: "c", name: "shell", durationMs: 4, redacted: true }),
+  ];
+
+  test("mark the run log card and carry no input or output", () => {
+    expect(assembleRunLog(withheld)).toEqual([{
+      kind: "tool", seq: 1, observedAt: at(1), name: "shell", start: at(1), end: at(2), durationMs: 4,
+      isError: false, truncated: false, redacted: true,
+    }]);
+  });
+
+  test("mark the live chat tool", () => {
+    expect(reconstructChatStream(withheld).tools).toEqual([
+      { id: "c", seq: 1, name: "shell", start: at(1), end: at(2), durationMs: 4, isError: false, truncated: false, redacted: true },
+    ]);
   });
 });
 
@@ -267,7 +292,7 @@ describe("reconstructChatStream", () => {
     ]);
     expect(stream.text).toBe("Looking.\n\nDone.");
     expect(stream.tools).toEqual([
-      { id: "a", seq: 2, name: "Bash", start: at(2), end: at(3), result: "ok", isError: false, truncated: false },
+      { id: "a", seq: 2, name: "Bash", start: at(2), end: at(3), result: "ok", isError: false, truncated: false, redacted: false },
     ]);
   });
 

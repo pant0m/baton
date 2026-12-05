@@ -715,12 +715,3 @@ func redactRunEventPayload(kind string, payload json.RawMessage, secrets []strin
 	}
 	return encoded
 }
-
-func redactRunEventItems(items []protocol.RunEventItem, secrets []string) []protocol.RunEventItem {
-	out := make([]protocol.RunEventItem, len(items))
-	for i, item := range items {
-		item.Payload = redactRunEventPayload(item.Kind, item.Payload, secrets)
-		out[i] = item
-	}
-	return out
-}

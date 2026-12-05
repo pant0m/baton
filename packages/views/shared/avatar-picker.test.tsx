@@ -133,3 +133,11 @@ test("AvatarPicker rejects unsupported upload file types with a localized alert"
   expect(alert.textContent).toBe(t("avatarUploadUnsupported"));
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("AvatarPicker names its hidden file input and keeps it out of the tab order behind the upload button", () => {
+  const { container } = render(<AvatarPicker kind="agent" value="" name="Atlas" onChange={() => {}} />);
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+  expect(fileInput?.getAttribute("aria-label")).toBe(t("avatarUpload"));
+  expect(fileInput?.tabIndex).toBe(-1);
+  expect(screen.getByRole("button", { name: t("avatarUpload") })).toBeTruthy();
+});

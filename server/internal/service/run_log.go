@@ -149,12 +149,12 @@ func (s *RunService) ListEvents(ctx context.Context, wsID, runID uuid.UUID, afte
 		items = append(items, protocol.RunEventItem{Seq: row.Seq, Kind: row.Kind, Payload: row.Payload, CreatedAt: row.CreatedAt})
 	}
 	page := contiguousRunEvents(items, after, limit)
-	if shouldRedactRunForViewer(ctx) && len(page.Events) > 0 {
-		secrets, err := loadRedactionSecretsForAgent(ctx, s.queries, wsID, run.AgentID, s.masterKey)
+	if len(page.Events) > 0 {
+		view, err := loadRunEventView(ctx, s.queries, run, s.masterKey)
 		if err != nil {
 			return RunEventPage{}, err
 		}
-		page.Events = redactRunEventItems(page.Events, secrets)
+		page.Events = view.items(page.Events)
 	}
 	return page, nil
 }

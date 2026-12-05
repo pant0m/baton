@@ -142,6 +142,14 @@ UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
+-- name: MarkRunTranscriptPurged :one
+-- A second purge keeps the first purge's time and author.
+UPDATE runs SET transcript_purged_at = COALESCE(transcript_purged_at, @purged_at::timestamptz),
+    transcript_purged_by = COALESCE(transcript_purged_by, @purged_by::uuid),
+    failure_message = @failure_message, updated_at = @purged_at::timestamptz
+WHERE workspace_id = @workspace_id AND id = @id AND status IN ('completed', 'failed', 'cancelled')
+RETURNING *;
+
 -- name: SetRunVerificationResults :one
 UPDATE runs SET verification_results = @verification_results, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
@@ -482,6 +490,7 @@ SELECT
     r.created_at,
     r.started_at,
     r.finished_at,
+    r.transcript_purged_at,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
     count(u.cost_usd)::bigint AS cost_reported_rows,
@@ -489,7 +498,7 @@ SELECT
 FROM runs r
 LEFT JOIN run_usage u ON u.workspace_id = r.workspace_id AND u.run_id = r.id
 WHERE r.workspace_id = @workspace_id AND r.id = ANY(@ids::uuid[])
-GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at
+GROUP BY r.id, r.workspace_id, r.status, r.trigger_kind, r.created_at, r.started_at, r.finished_at, r.transcript_purged_at
 ORDER BY r.created_at ASC, r.id ASC;
 
 -- name: ListRunCosts :many

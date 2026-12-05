@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys";
+import { resetRunEventCaches } from "./cache";
 import type { FallbackRunInputResult } from "./schema";
 
 export function fallbackRunInput(
@@ -47,6 +48,30 @@ export function useRetryRunMutation(api: ApiClient, wsId: string) {
         invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, {
           shouldRestart: query => query.getObserversCount() > 0,
         }),
+      ]);
+    },
+  });
+}
+
+export interface PurgeRunTranscriptVariables {
+  runId: string;
+  /** The chat whose detail lists the run, for a chat run. */
+  chatId?: string | null;
+}
+
+export function usePurgeRunTranscriptMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runs(wsId), "purge-transcript"],
+    mutationFn: ({ runId }: PurgeRunTranscriptVariables) => api.purgeRunTranscript(runId, { workspaceId: wsId }),
+    onSuccess: async (_purge, { runId, chatId }) => {
+      const observed = { shouldRestart: (query: { getObserversCount(): number }) => query.getObserversCount() > 0 };
+      await Promise.all([
+        resetRunEventCaches(client, wsId, runId),
+        invalidateWithFreshRead(client, { queryKey: workKeys.run(wsId, runId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.issueRuns(wsId) }, observed),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.runs(wsId) }, observed),
+        ...(chatId ? [invalidateWithFreshRead(client, { queryKey: workKeys.chat(wsId, chatId) }, observed)] : []),
       ]);
     },
   });

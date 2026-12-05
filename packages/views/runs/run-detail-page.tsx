@@ -19,6 +19,7 @@ import { RunContextReceipt, RunVerificationResults } from "./run-context-receipt
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
 import { RunExecutionSwimlane } from "./run-log-modal";
+import { RunPurgeTranscriptButton, RunTranscriptPurgedNotice } from "./run-transcript-purge";
 import { findById } from "../shared/actor-directory";
 
 const usageColumns = [
@@ -219,6 +220,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <RunExportActions key={`export:${run.id}`} runId={run.id} workspaceId={workspaceId} />
               <RunRetryButton key={`retry:${run.id}`} run={run} onRetried={retried => push(paths.run(slug, retried.id))} />
               <RunStopButton key={run.id} run={run} />
+              <RunPurgeTranscriptButton key={`purge:${run.id}`} runId={run.id} status={run.status} purgedAt={run.transcriptPurgedAt} />
             </div>
           )}
         </div>
@@ -320,6 +322,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
       </header>
       {run && <section className="flex min-h-0 min-w-0 flex-col gap-2">
         <h2 className="text-heading font-semibold">{t("runLogs")}</h2>
+        <RunTranscriptPurgedNotice purgedAt={run.transcriptPurgedAt} />
         <LoadFeedback queries={[events]} />
         {events.data && events.data.events.length > 0 && (
           <RunExecutionSwimlane

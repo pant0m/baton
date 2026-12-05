@@ -7,6 +7,9 @@ const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "x
 const stringList = z.array(z.string()).nullish().transform(items => items ?? []);
 const agentVisibility = ["workspace", "private"] as const;
 export type AgentVisibility = (typeof agentVisibility)[number];
+/** Who may read the inputs and outputs of the agent's tool calls in run logs. */
+export const agentToolDetailsVisibilities = ["everyone", "restricted"] as const;
+export type AgentToolDetailsVisibility = (typeof agentToolDetailsVisibilities)[number];
 
 export const fallbackRouteErrors = [
   "quota_exceeded",
@@ -56,6 +59,8 @@ export const AgentSchema = z.object({
   doom_loop_protection: z.boolean().nullish(),
   is_chief_of_staff: z.boolean().nullish(),
   visibility: withUnknown(agentVisibility).default("workspace"),
+  // Servers before tool call privacy show every reader the details.
+  tool_details_visibility: withUnknown(agentToolDetailsVisibilities).default("everyone"),
   archived_at: timestamp.nullish(),
   created_by: z.string(),
   created_at: timestamp,
@@ -81,6 +86,7 @@ export const AgentSchema = z.object({
   doomLoopProtection: row.doom_loop_protection ?? true,
   isChiefOfStaff: row.is_chief_of_staff ?? false,
   visibility: row.visibility,
+  toolDetailsVisibility: row.tool_details_visibility,
   archivedAt: row.archived_at ?? null,
   createdBy: row.created_by,
   createdAt: row.created_at,
@@ -190,6 +196,7 @@ export interface UpdateAgentInput {
   maxRunCostUsd?: number | null;
   doomLoopProtection?: boolean;
   visibility?: AgentVisibility;
+  toolDetailsVisibility?: AgentToolDetailsVisibility;
 }
 
 export interface CreateAgentInput extends UpdateAgentInput {
@@ -264,6 +271,7 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
     max_run_cost_usd: input.maxRunCostUsd,
     doom_loop_protection: input.doomLoopProtection,
     visibility: input.visibility,
+    tool_details_visibility: input.toolDetailsVisibility,
     auto_bind_defaults: input.autoBindDefaults,
   };
 }

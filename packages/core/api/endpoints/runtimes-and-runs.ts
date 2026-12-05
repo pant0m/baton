@@ -9,7 +9,7 @@ import {
 } from "../../runtimes/schema";
 import {
   RunSchema, RunCompareSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema,
-  FallbackRunInputResultSchema,
+  FallbackRunInputResultSchema, RunTranscriptPurgeSchema,
 } from "../../runs/schema";
 import {
   IssueUsageSchema, ModelPricingListSchema, parseModelPricingResponse, upsertModelPricingBody,
@@ -47,6 +47,10 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     },
     retryRun(id, scope = {}) {
       return request(() => `${runPath(id)}/retry`, { ...scope, method: "POST" }, data => RunSchema.parse(data));
+    },
+    purgeRunTranscript(id, scope = {}) {
+      return request(() => `${runPath(id)}/purge-transcript`, { ...scope, method: "POST" },
+        data => RunTranscriptPurgeSchema.parse(data));
     },
     listRunEvents(id, { afterSeq, limit } = {}, scope = {}) {
       return request(() => withQuery(`${runPath(id)}/events`, { after_seq: afterSeq, limit }),

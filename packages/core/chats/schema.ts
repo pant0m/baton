@@ -121,6 +121,7 @@ export const ChatRunSummarySchema = z.object({
   total_tokens: z.number().int().nonnegative().optional().default(0),
   cost_usd: z.number().nullish(),
   tool_count: z.number().int().nonnegative().optional().default(0),
+  transcript_purged_at: timestamp.nullish(),
 }).transform(row => ({
   id: row.id,
   status: row.status,
@@ -132,6 +133,7 @@ export const ChatRunSummarySchema = z.object({
   totalTokens: row.total_tokens,
   costUsd: row.cost_usd ?? null,
   toolCount: row.tool_count,
+  transcriptPurgedAt: row.transcript_purged_at ?? null,
 }));
 
 export const ChatDetailSchema = z.object({

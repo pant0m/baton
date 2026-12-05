@@ -2238,3 +2238,40 @@ test("restoring a prompt from agent settings replaces unsaved instruction edits 
   await waitFor(() => expect(field.value).toBe("Review the change."));
   expect(settings.queryByText(t("agentSettingsUnsavedBadge"))).toBeNull();
 });
+
+test("the creation wizard sends tool call details visibility only when it is restricted", async () => {
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === agentsPath && method === "POST") return Response.json({ ...agent, tool_details_visibility: "restricted" });
+  }, { runtimes: [offlineRuntime] });
+
+  await screen.findByText(t("agentGenerateOfflineHint"));
+  openCreateDetails();
+  fill(t("agentName"), "Vault reader");
+  expect(screen.getByLabelText(t("agentToolDetailsVisibility"))).toHaveProperty("value", "everyone");
+  fill(t("agentToolDetailsVisibility"), "restricted");
+  click(t("agentCreateSubmit"));
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes[0]).toMatchObject({ path: agentsPath, method: "POST", body: { name: "Vault reader", tool_details_visibility: "restricted" } });
+});
+
+test("the settings dialog saves a changed tool call details visibility on its own", async () => {
+  let stored = { ...agent, tool_details_visibility: "restricted" };
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath && method === "GET") return Response.json(stored);
+    if (path === agentPath && method === "PATCH") {
+      stored = { ...stored, tool_details_visibility: "everyone" };
+      return Response.json(stored);
+    }
+  });
+
+  await screen.findByRole("heading", { name: agent.name });
+  selectAgentAction(t("agentRuntimeSettings"));
+  const dialog = within(screen.getByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+  const field = dialog.getByLabelText(t("agentToolDetailsVisibility"));
+  expect(field).toHaveProperty("value", "restricted");
+  fireEvent.change(field, { target: { value: "everyone" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(await dialog.findByText(t("agentSettingsSaved"))).toBeTruthy();
+  expect(writes).toEqual([{ path: agentPath, method: "PATCH", body: { tool_details_visibility: "everyone" } }]);
+  expect(dialog.getByLabelText(t("agentToolDetailsVisibility"))).toHaveProperty("value", "everyone");
+});

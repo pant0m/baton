@@ -140,7 +140,8 @@ func guestAgent(agent service.AgentResponse) service.AgentResponse {
 		ID: agent.ID, WorkspaceID: agent.WorkspaceID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
 		EnvVarKeys: []string{}, CustomArgs: []string{}, FallbackRoutes: []service.FallbackRoute{},
 		ConversationStarters: []service.ConversationStarter{}, IsChiefOfStaff: agent.IsChiefOfStaff, Visibility: agent.Visibility,
-		ArchivedAt: agent.ArchivedAt, CreatedBy: agent.CreatedBy, CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
+		ToolDetailsVisibility: service.ToolDetailsEveryone,
+		ArchivedAt:            agent.ArchivedAt, CreatedBy: agent.CreatedBy, CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
 	}
 }
 

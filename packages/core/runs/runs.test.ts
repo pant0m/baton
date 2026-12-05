@@ -5,8 +5,8 @@ import {
   RunContextReceiptSchema, RunInputSchema, RunSchema, RunStatusSchema,
   createApiClient, drainRunEvents, issueRunsQueryOptions, runCompareQueryOptions, runEventsQueryOptions,
   runInputsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation,
-  useFallbackRunInput, useRetryRunMutation,
-  workKeys, type ApiClient,
+  useFallbackRunInput, usePurgeRunTranscriptMutation, useRetryRunMutation,
+  workKeys, type ApiClient, type RunEventPage,
 } from "../index";
 
 const now = "2026-11-27T01:00:00.123456Z";
@@ -28,6 +28,7 @@ const runView = {
   failureKind: "", failureMessage: "",
   branchName: "", leftoverRef: "", prUrl: "",
   steerable: false, runMode: "json", contextReceipt: null, verificationResults: [],
+  transcriptPurgedAt: null, transcriptPurgedBy: null,
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
 const event = (seq: number) => ({ seq, kind: "message", payload: { type: "block", text: "hello" }, created_at: now });
@@ -89,6 +90,12 @@ test.each<Endpoint>([
   [api => api.listRunEvents(id), "GET", "/runs/run%2F%23/events",
     { events: [{ ...event(1), id: "event", run_id: id }], has_more: false, next_after_seq: 1 },
     { events: [{ ...eventView(1), id: "event", runId: id }], hasMore: false, nextAfterSeq: 1 }],
+  [api => api.purgeRunTranscript(id), "POST", "/runs/run%2F%23/purge-transcript",
+    { transcript_purged_at: now, transcript_purged_by: "admin", events_deleted: 12 },
+    { transcriptPurgedAt: now, transcriptPurgedBy: "admin", eventsDeleted: 12 }],
+  [api => api.getRun(id), "GET", "/runs/run%2F%23",
+    { ...run, status: "completed", transcript_purged_at: now, transcript_purged_by: "admin" },
+    { ...runView, status: "completed", transcriptPurgedAt: now, transcriptPurgedBy: "admin" }],
   [api => api.getRunUsage(id), "GET", "/runs/run%2F%23/usage",
     { usage: [usage, { ...usage, cost_usd: 0, updated_at: now }] },
     { usage: [usageView, { ...usageView, costUsd: 0, updatedAt: now }] }],
@@ -393,6 +400,34 @@ test("retrying a failed run calls retryRun and invalidates run lists and origina
   expect(api.retryRun).toHaveBeenCalledWith(id, { workspaceId: ws });
   for (const key of lists) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+});
+
+test("purging a transcript drops the run's cached events and refreshes the run and its lists", async () => {
+  const purge = { transcriptPurgedAt: now, transcriptPurgedBy: "admin", eventsDeleted: 2 };
+  const fresh = { events: [], hasMore: false, nextAfterSeq: 0 };
+  const api = {
+    ...createApiClient({ baseUrl: "" }),
+    purgeRunTranscript: vi.fn<ApiClient["purgeRunTranscript"]>().mockResolvedValue(purge),
+    listRunEvents: vi.fn<ApiClient["listRunEvents"]>().mockResolvedValue(fresh),
+  };
+  const cached: RunEventPage = { events: [eventView(1), eventView(2)], hasMore: false, nextAfterSeq: 2 };
+  const logs = [workKeys.runEvents(ws, id), workKeys.chatRunEvents(ws, "chat", id)];
+  const keptLogs = [workKeys.runEvents(ws, "other"), workKeys.chatRunEvents(ws, "chat", "other"), workKeys.runEvents("other", id)];
+  for (const key of [...logs, ...keptLogs]) client.setQueryData(key, cached);
+  const refreshed = [workKeys.run(ws, id), workKeys.runs(ws), workKeys.issueRuns(ws, "issue"), workKeys.chat(ws, "chat")];
+  for (const key of refreshed) client.setQueryData(key, "before");
+  const observer = new QueryObserver(client, runEventsQueryOptions(api, ws, id));
+  const unsubscribe = observer.subscribe(() => {});
+
+  await expect(usePurgeRunTranscriptMutation(api, ws).mutateAsync({ runId: id, chatId: "chat" })).resolves.toBe(purge);
+  expect(api.purgeRunTranscript).toHaveBeenCalledWith(id, { workspaceId: ws });
+  await vi.waitFor(() => expect(client.getQueryData(workKeys.runEvents(ws, id))).toEqual(fresh));
+  // The refetch starts from the first event rather than after the deleted ones.
+  expect(api.listRunEvents).toHaveBeenCalledWith(id, { afterSeq: 0 }, expect.anything());
+  expect(client.getQueryData(workKeys.chatRunEvents(ws, "chat", id))).toBeUndefined();
+  for (const key of keptLogs) expect(client.getQueryData(key)).toEqual(cached);
+  for (const key of refreshed) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  unsubscribe();
 });
 
 test("RunSchema supports chat/squad fields, rpc mode, steerable flag, and unknown enum fallbacks", () => {

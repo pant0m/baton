@@ -326,6 +326,8 @@ type ChatRunSummary struct {
 	TotalTokens int64      `json:"total_tokens"`
 	CostUSD     *float64   `json:"cost_usd"`
 	ToolCount   int64      `json:"tool_count"`
+	// Set when an owner or admin deleted the run's event log.
+	TranscriptPurgedAt *time.Time `json:"transcript_purged_at"`
 }
 
 type ChatDetail struct {
@@ -449,6 +451,7 @@ func (s *ChatService) Get(ctx context.Context, ws, userID, id uuid.UUID, in Chat
 					TotalTokens: row.TotalTokens,
 					CostUSD:     reportedCost(row.CostUsd, row.CostReportedRows),
 					ToolCount:   row.ToolCount,
+					TranscriptPurgedAt: pgconv.PtrTimestamptz(row.TranscriptPurgedAt),
 				})
 			}
 		}
@@ -1052,16 +1055,16 @@ func (s *ChatService) ListRunEvents(ctx context.Context, ws, userID, id, runID u
 			items = append(items, protocol.RunEventItem{Seq: r.Seq, Kind: r.Kind, Payload: r.Payload, CreatedAt: r.CreatedAt})
 		}
 		out = contiguousRunEvents(items, after, limit)
-		if shouldRedactRunForViewer(ctx) && len(out.Events) > 0 {
+		if len(out.Events) > 0 {
 			key := s.masterKey
 			if len(key) == 0 && s.Runs != nil {
 				key = s.Runs.masterKey
 			}
-			secrets, err := loadRedactionSecretsForAgent(ctx, q, ws, chatRun.AgentID, key)
+			view, err := loadRunEventView(ctx, q, chatRun, key)
 			if err != nil {
 				return err
 			}
-			out.Events = redactRunEventItems(out.Events, secrets)
+			out.Events = view.items(out.Events)
 		}
 		return nil
 	})
