@@ -328,6 +328,9 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 			if err := receive(t, done); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := os.Stat(filepath.Join(cfg.DataDir, runActivityFile)); !os.IsNotExist(err) {
+				t.Fatalf("a clean exit left the run activity file: %v", err)
+			}
 			want := "cancelled"
 			if mode == "complete" {
 				want = "completed"

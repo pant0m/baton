@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -51,6 +52,11 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer lock.Close()
+	activity, err := startRunActivity(cfg.DataDir, os.Getpid(), time.Now, cfg.Log)
+	if err != nil {
+		return err
+	}
+	defer activity.close()
 
 	skills := SkillManager{DataDir: cfg.DataDir}
 	if err := skills.sweepStagedSkills(); err != nil {
@@ -158,7 +164,7 @@ func RunMultiWorkspace(ctx context.Context, cfg Config) error {
 			wcfg.AllWorkspaces = true
 			wcfg.CheckUpdate = nil
 
-			err := runWorkspaceWithEnv(wctx, wcfg, id, available, probes, locks, skills, &draining, func(ds []*daemon) {
+			err := runWorkspaceWithEnv(wctx, wcfg, id, available, probes, locks, skills, &draining, activity, func(ds []*daemon) {
 				worker.mu.Lock()
 				worker.daemons = ds
 				worker.mu.Unlock()
